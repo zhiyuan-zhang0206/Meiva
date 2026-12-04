@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 from collections.abc import Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Literal, cast
 from uuid import UUID, uuid4
@@ -16,7 +16,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 from langgraph.checkpoint.base import ChannelVersions, CheckpointMetadata, empty_checkpoint
 from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel
 
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
@@ -29,7 +29,6 @@ from base.agents.runtime_events.live_drafts import RuntimeDraftSnapshot, read_li
 from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.runtime_event import ActiveDraftBlock, format_utc_ms, parse_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database, create_agent
@@ -55,6 +54,13 @@ from services.agent_runner.agent_host.scheduling.record_recovery.owner import Ow
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
+from services.agent_runner.agent_host.tests.history.timeline.recorded_live_replay import (
+    RECORDED_HARNESSES,
+    RECORDINGS,
+    SteppableClock,
+    read_recording,
+    replay_before_terminal,
+)
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
 from services.agent_runner.agent_host.timeline.native import NativeTimelineWriter
 from services.agent_runner.agent_host.timeline.runtime_timeline_effects import (
@@ -72,20 +78,6 @@ async def _no_wakes(
     _conn: psycopg.AsyncConnection, _source: PreparedSource, _facts: tuple[SourceCandidate, ...]
 ) -> tuple[str, ...]:
     return ()
-
-
-class _SteppableClock:
-    def __init__(self, initial: datetime) -> None:
-        self._now = initial
-
-    def set(self, at: datetime) -> None:
-        self._now = at
-
-    def now(self) -> datetime:
-        return self._now
-
-    def clock(self) -> Clock:
-        return Clock(ClockConfig("UTC", None, False), timers=SYSTEM_TIMERS, now=self.now)
 
 
 async def _noop_stop(_verb: Literal["restart", "terminate"] | None) -> None:
@@ -223,7 +215,7 @@ def _load_persisted_rows(db_conn: psycopg.Connection, agent: int) -> list[_Timed
 
 
 def _drive_native_live(
-    drafts_writer: NativeDrafts, step_clock: _SteppableClock, agent: int, times: _TurnTimes
+    drafts_writer: NativeDrafts, step_clock: SteppableClock, agent: int, times: _TurnTimes
 ) -> list[live_ev.TimelineDraft]:
     t0, t_r1, t_c1, t_e1, t_r2, t_rep = times
     emitted: list[str] = []
@@ -307,7 +299,7 @@ async def test_i1_and_i2_native_live_snapshot_and_persisted_equal(
     assert owner is not None and owner.write_lease is not None
     lease = owner.write_lease
 
-    step_clock = _SteppableClock(t0)
+    step_clock = SteppableClock(t0)
     scope = TimelineScope(0, ctx_id, UserDeliveryMode.NAIVE.value, reference_ready=True)
     native_turn = NativeTurn(agent, lease.id, 1, _noop_stop, started_at=t0)
     native_turn.context_version = context_version
@@ -374,34 +366,6 @@ async def test_i1_and_i2_native_live_snapshot_and_persisted_equal(
     _assert_i2_parity(snapshot.blocks, persisted)
 
 
-_RECORDINGS = Path(__file__).resolve().parents[6] / "tests/fixtures/runtime_timeline/recorded"
-_RECORDED_HARNESSES = ("antigravity", "claude_code", "codex")
-_BRIDGE_TYPES = {
-    event.__name__: TypeAdapter(event)
-    for event in (
-        lh.TurnStarted,
-        lh.InputInContext,
-        lh.ReasoningDelta,
-        lh.ReasoningText,
-        lh.TextDelta,
-        lh.TextBlockCompleted,
-        lh.AssistantText,
-        lh.ToolUse,
-        lh.ToolResult,
-        lh.TurnCompleted,
-    )
-}
-
-
-def _recording(harness: str) -> list[tuple[datetime, lh.BridgeEvent]]:
-    events: list[tuple[datetime, lh.BridgeEvent]] = []
-    for line in (_RECORDINGS / harness / "bridge.jsonl").read_text().splitlines():
-        frame = json.loads(line)
-        event = _BRIDGE_TYPES[frame["kind"]].validate_python(frame["event"])
-        events.append((datetime.fromisoformat(frame["observed_at"]), event))
-    return events
-
-
 async def _register_record(
     db_conn: psycopg.Connection,
     pool: AsyncConnectionPool,
@@ -454,7 +418,7 @@ async def _register_record(
 
 
 def _fill_record(path: Path, harness: str) -> None:
-    source = _RECORDINGS / harness
+    source = RECORDINGS / harness
     path.write_bytes((source / "record.jsonl").read_bytes())
     sidecar = source / "meiva-inputs.jsonl"
     if sidecar.exists():
@@ -470,7 +434,7 @@ def _recover_record(store: RecordStore, batch_rows: int) -> OwnerRecordRecovery:
     )
 
 
-@pytest.mark.parametrize("harness", _RECORDED_HARNESSES)
+@pytest.mark.parametrize("harness", RECORDED_HARNESSES)
 @pytest.mark.parametrize(
     ("batch_rows", "finish_first"),
     [(1, False), (2, True), (256, False), (seeded_rng(9499).randint(3, 8), True)],
@@ -485,7 +449,7 @@ async def test_i1_i2_real_cli_record_matches_live_by_block_identity(
     batch_rows: int,
     finish_first: bool,
 ) -> None:
-    events = _recording(harness)
+    events = read_recording(harness)
     t0, opened = events[0]
     _, ended = events[-1]
     assert isinstance(opened, lh.TurnStarted) and len(opened.keys) == 1
@@ -503,7 +467,7 @@ async def test_i1_i2_real_cli_record_matches_live_by_block_identity(
         observations=observations,
         at=t0,
     )
-    clock, emitted = _SteppableClock(t0), list[str]()
+    clock, emitted = SteppableClock(t0), list[str]()
     observer = ExternalDrafts(
         aops_pool,
         owner,
@@ -553,7 +517,7 @@ async def test_crash_recovery_uses_real_record_before_closing_turn(
     tmp_path: Path,
     harness: str,
 ) -> None:
-    events = _recording(harness)
+    events = read_recording(harness)
     t0, opened = events[0]
     _, completed = events[-1]
     assert isinstance(opened, lh.TurnStarted) and isinstance(completed, lh.TurnCompleted)
@@ -571,7 +535,7 @@ async def test_crash_recovery_uses_real_record_before_closing_turn(
         observations=ObservationLedger(128),
         at=t0,
     )
-    clock = _SteppableClock(t0)
+    clock = SteppableClock(t0)
     observer = ExternalDrafts(
         aops_pool,
         owner,
@@ -597,7 +561,7 @@ async def test_crash_recovery_uses_real_record_before_closing_turn(
     assert by_kind["turn_ended"][1] == max(row[3] for row in rows[:-1])
 
 
-@pytest.mark.parametrize("harness", _RECORDED_HARNESSES)
+@pytest.mark.parametrize("harness", RECORDED_HARNESSES)
 @pytest.mark.parametrize("observe_reply", [True, False])
 async def test_reply_is_published_before_an_unfinished_tool_closes(
     db_conn: psycopg.Connection,
@@ -608,7 +572,7 @@ async def test_reply_is_published_before_an_unfinished_tool_closes(
     harness: str,
     observe_reply: bool,
 ) -> None:
-    events = _recording(harness)
+    events = read_recording(harness)
     t0, opened = events[0]
     _, completed = events[-1]
     assert isinstance(opened, lh.TurnStarted) and isinstance(completed, lh.TurnCompleted)
@@ -627,7 +591,7 @@ async def test_reply_is_published_before_an_unfinished_tool_closes(
         observations=observations,
         at=t0,
     )
-    clock = _SteppableClock(t0)
+    clock = SteppableClock(t0)
     recovery = _recover_record(store, 2)
     observer = ExternalDrafts(
         aops_pool,
@@ -637,27 +601,26 @@ async def test_reply_is_published_before_an_unfinished_tool_closes(
         None,
         clock=clock.clock(),
         observations=observations,
+        ingest=partial(recovery.seal_live, owner, machine),
+        bus=event_bus,
     )
-    for at, event in events:
-        if isinstance(event, (lh.ToolResult, lh.TurnCompleted)):
-            continue
-        if not observe_reply and isinstance(
-            event, (lh.AssistantText, lh.TextBlockCompleted, lh.TextDelta)
-        ):
-            continue
-        clock.set(at)
-        await observer.observe(event, session)
-    _fill_record(record_path, harness)
-    await recovery.recover(owner, machine)
+    await replay_before_terminal(
+        observer,
+        events,
+        clock,
+        session,
+        partial(_fill_record, record_path, harness),
+        lambda: not any(row[0] == "reply" for row in _load_persisted_rows(db_conn, agent)),
+        observe_reply=observe_reply,
+    )
     await _assert_early_publication(db_conn, database, event_bus, agent, machine, clock)
-    if not observe_reply:
-        reply = next(row for row in _load_persisted_rows(db_conn, agent) if row[0] == "reply")
-        assert parse_utc_ms(format_utc_ms(t0)) <= reply[2] <= reply[3] <= clock.now()
+    snapshot = await read_live_drafts(event_bus, agent)
+    assert snapshot is not None and all(block.kind != "reply" for block in snapshot.blocks)
     for _, event in events:
         if isinstance(event, (lh.ToolResult, lh.TurnCompleted)):
             clock.set(clock.now() + timedelta(seconds=1))
             await observer.observe(event, session)
-    await recovery.recover(owner, machine)
+    _ = await observer.flush_completed()
     assert db_conn.execute(
         "SELECT count(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='tool_result'",
         (agent,),
@@ -671,7 +634,7 @@ async def _assert_early_publication(
     bus: EventBus,
     agent: int,
     machine: str,
-    clock: _SteppableClock,
+    clock: SteppableClock,
 ) -> None:
     assert conn.execute(
         "SELECT kind FROM agent_runtime_events WHERE agent_id=%s AND kind IN ('reply','tool_result')",
@@ -710,7 +673,7 @@ async def test_native_publishes_reply_while_a_tool_output_is_open(
     owner = await admit_hosted_runtime(aops_pool, agent, machine, uuid4(), db=database)
     assert owner is not None and owner.write_lease is not None
     lease = owner.write_lease
-    clock, observations = _SteppableClock(t0), ObservationLedger(64)
+    clock, observations = SteppableClock(t0), ObservationLedger(64)
     resources = HostedTurnResources(
         native_turn=NativeTurn(agent, lease.id, 1, _noop_stop, started_at=t0)
     )
@@ -775,3 +738,51 @@ async def test_native_publishes_reply_while_a_tool_output_is_open(
     await _assert_early_publication(db_conn, database, event_bus, agent, machine, clock)
     assert drafts.close_open_blocks(no_frame)
     await drafts.finish()
+
+
+async def test_observed_turn_end_precedes_the_bounded_record_flush(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+) -> None:
+    machine = "runtime-slow-record"
+    events = read_recording("claude_code")
+    t0, opened = events[0]
+    ended, completed = events[-1]
+    assert isinstance(opened, lh.TurnStarted) and isinstance(completed, lh.TurnCompleted)
+    agent, _ = _seed_agent_stream(db_conn, harness="claude_code", machine=machine)
+    _ = insert(db_conn, agent)
+    owner = await admit_hosted_runtime(aops_pool, agent, machine, uuid4(), db=database)
+    assert owner is not None
+    clock = SteppableClock(t0)
+    entered = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def stalled_ingest(_settled: object) -> bool:
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+        return False
+
+    observer = ExternalDrafts(
+        aops_pool,
+        owner,
+        UserDeliveryMode.NAIVE,
+        lambda _: None,
+        None,
+        clock=clock.clock(),
+        ingest=stalled_ingest,
+    )
+    _ = await observer.observe(opened, completed.session_id)
+    clock.set(ended)
+    async with asyncio.timeout(6):
+        _ = await observer.observe(completed, completed.session_id)
+        assert not entered.is_set()
+        assert db_conn.execute(
+            "SELECT ended_at FROM agent_runtime_events WHERE agent_id=%s AND kind='turn_ended'",
+            (agent,),
+        ).fetchone() == (parse_utc_ms(format_utc_ms(ended)),)
+        assert not await observer.flush_completed()
+        assert entered.is_set() and cancelled.is_set()

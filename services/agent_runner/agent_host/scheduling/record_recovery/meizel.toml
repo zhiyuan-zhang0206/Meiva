@@ -1,4 +1,4 @@
-exports = ["catalog.py", "files.py", "host_recovery.py", "locators.py", "model.py", "owner.py", "scanner.py", "store.py", "tests", "timeline.py", "timeline_turns.py"]
+exports = ["catalog.py", "files.py", "host_recovery.py", "locators.py", "model.py", "owner.py", "scanner.py", "store.py", "tests", "timeline.py", "timeline_turns.py", "usage_records.py"]
 
 [purity]
 "__init__.py" = "strict"
@@ -13,7 +13,7 @@ exports = ["catalog.py", "files.py", "host_recovery.py", "locators.py", "model.p
 "import_proof.py" = ["files.py", "model.py", "sidecars.py"]
 "model.py" = ["files.py"]
 "owner.py" = ["catalog.py", "model.py", "scanner.py", "store.py"]
-"scanner.py" = ["catalog.py", "files.py", "import_proof.py", "locators.py", "model.py", "sidecars.py", "store.py"]
+"scanner.py" = ["catalog.py", "files.py", "import_proof.py", "locators.py", "model.py", "sidecars.py", "store.py", "usage_records.py"]
 "sidecars.py" = ["files.py"]
 "store.py" = ["catalog.py", "files.py", "ledger.py", "model.py", "usage_records.py"]
 "switch.py" = ["catalog.py", "files.py", "launches.py", "model.py", "scanner.py", "sidecars.py", "store.py"]

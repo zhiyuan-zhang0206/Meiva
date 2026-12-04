@@ -642,7 +642,7 @@ class AgentHost:
             publish_timeline_head=self._publish_timeline_head,
             observations=self._observations,
             pending_ends=self._record_recovery.pending_ends,
-            recover=partial(self._record_recovery.recover, incarnation),
+            ingest=partial(self._record_recovery.persist_live, incarnation),
         )
         ctx = MeivaContext(
             machine=self._machine_identity,
@@ -655,10 +655,6 @@ class AgentHost:
             if runtime.harness is not Harness.MEIVA
             else None,
             provider_keys=self._policy.provider_keys,
-            event_publisher=live.publisher,
-            observe_external_timeline=(
-                live.external_drafts.observe if live.external_drafts else None
-            ),
             db=self._db,
             clock_factory=self._policy.clock_factory,
             meiva_home=self._home,
@@ -710,7 +706,7 @@ class AgentHost:
                 live.close_open_blocks()
 
         async with live.lifetime():
-            return await drive_context(agent_id, ctx, invoke)
+            return await drive_context(agent_id, live.bind_context(ctx), invoke)
 
     def _prepare_lifecycle(self, owner: RuntimeIncarnation) -> PrepareLifecycle:
         return partial(

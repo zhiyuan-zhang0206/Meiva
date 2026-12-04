@@ -281,7 +281,8 @@ async def seal_external_receipts[Row](
               AND u.generation=b.process_generation::text
             JOIN runtime_source_facts f ON f.binding_id=b.binding_id AND f.source_kind='record'
               AND f.fact_key=u.record_key
-            WHERE b.binding_id=%s AND b.state IN ('active','recovering') AND u.seal_id IS NULL
+            WHERE b.binding_id=%s AND b.state IN ('active','recovering','sealed')
+              AND u.seal_id IS NULL
               AND f.source_offset >= w.legacy_settled_cut AND f.source_offset < %s
             ORDER BY f.source_offset,u.business_key LIMIT %s
         )

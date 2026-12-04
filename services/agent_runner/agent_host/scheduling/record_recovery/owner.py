@@ -8,6 +8,7 @@ from psycopg import Error as DatabaseError
 from psycopg_pool import PoolTimeout
 
 from agent.ownership.inbound import RuntimeOwnershipLostError
+from base.agents.runtime_events.timing import BlockIdentity
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import StaleSourceError
@@ -28,37 +29,61 @@ class OwnerRecordRecovery:
     async def recover(
         self, incarnation: RuntimeIncarnation, machine: str, *, frozen: FrozenSources | None = None
     ) -> None:
+        _ = await self._seal(incarnation, machine, frozen=frozen)
+
+    async def seal_live(
+        self,
+        incarnation: RuntimeIncarnation,
+        machine: str,
+        settled: Callable[[tuple[BlockIdentity, ...]], None],
+    ) -> bool:
+        lease = incarnation.write_lease
+        if lease is None or lease.epoch is None:
+            return False
+        return await self._seal(incarnation, machine, epoch=lease.epoch, settled=settled)
+
+    async def _seal(
+        self,
+        incarnation: RuntimeIncarnation,
+        machine: str,
+        *,
+        epoch: int | None = None,
+        frozen: FrozenSources | None = None,
+        settled: Callable[[tuple[BlockIdentity, ...]], None] | None = None,
+    ) -> bool:
         while True:
             try:
-                if frozen is None:
-                    prepared = await self.scanner.prepare(incarnation, machine)
-                else:
-                    prepared = await self.scanner.prepare(incarnation, machine, frozen=frozen)
+                prepared = await self.scanner.prepare(
+                    incarnation, machine, epoch=epoch, frozen=frozen
+                )
             except (DatabaseError, PoolTimeout) as exc:
                 logger.warning(
-                    "record recovery could not load the source cursor: {}", type(exc).__name__
+                    "record writer could not load the source cursor: {}", type(exc).__name__
                 )
-                return
+                return False
             if not prepared:
-                return
+                return True
             progressed = False
+            deferred = False
             for source in prepared:
                 try:
                     sealed = await self.scanner.store.seal(
-                        incarnation, source, self.new_seal_id(), reduce=self.reduce
+                        incarnation, source, self.new_seal_id(), reduce=self.reduce, settled=settled
                     )
                 except (RuntimeOwnershipLostError, StaleIncarnationError):
-                    return
+                    return False
                 except StaleSourceError as exc:
-                    logger.debug("record recovery will retry with a fresh source: {}", str(exc))
+                    deferred = True
+                    logger.debug("record writer will retry with a fresh source: {}", str(exc))
                     continue
                 except (DatabaseError, PoolTimeout) as exc:
-                    logger.warning("record recovery will retry its seal: {}", type(exc).__name__)
+                    deferred = True
+                    logger.warning("record writer will retry its seal: {}", type(exc).__name__)
                     continue
                 if _made_progress(source, sealed=sealed):
                     progressed = True
             if not progressed:
-                return
+                return not deferred
 
 
 def _made_progress(source: PreparedSource, *, sealed: bool) -> bool:

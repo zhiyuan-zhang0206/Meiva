@@ -706,6 +706,7 @@ async def test_scan_and_registration_tolerate_pre_forward_schema(
         store = RecordStore(aops_pool)
         assert not await store.register(owner, binding, writer_closed=False)
         assert await _scanner(store).wake_ids(_MACHINE) == []
+        await store.retry_usage(owner, _MACHINE)
         assert await _scanner(store).prepare(owner, _MACHINE) == []
     finally:
         _ = db_conn.execute(

@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from base.agents.context import MeivaContext
 from base.agents.history.transcript_timeline.record.harness import session_file
@@ -13,6 +13,8 @@ from base.lm.harness.session.evidence.model import (
     OutputEvidence,
     RecordBinding,
 )
+from base.lm.harness.session.transcript.entries import AgentText, HumanInput, ToolCall
+from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, FileRow, RecordFile
 from base.paths import workspace_dir
 
 # meiva:link base/lm/harness/docs/input-output-evidence.md
@@ -51,3 +53,55 @@ async def output_evidence(
         }
 
     return await asyncio.to_thread(inspect_all)
+
+
+RECORD_OUTPUT_SCAN_BYTES = 4 * 1024 * 1024
+
+
+def _has_recorded_output(entry: object) -> bool:
+    return bool(entry.text.strip()) if isinstance(entry, AgentText) else isinstance(entry, ToolCall)
+
+
+def _scan_block_for_output(
+    entries: Sequence[object],
+    remaining: set[str],
+    wire_to_key: Mapping[str, str],
+    answered: set[str],
+    *,
+    saw_output: bool,
+) -> bool:
+    for entry in reversed(entries):
+        if _has_recorded_output(entry):
+            saw_output = True
+        elif isinstance(entry, HumanInput) and entry.wire_id in remaining:
+            if saw_output:
+                answered.add(wire_to_key[entry.wire_id])
+            remaining.remove(entry.wire_id)
+            if not remaining:
+                break
+    return saw_output
+
+
+def scan_output_keys(
+    file: RecordFile,
+    wire_to_key: Mapping[str, str],
+    read_entries: Callable[[Sequence[FileRow]], Sequence[object]],
+    *,
+    max_scan_bytes: int,
+) -> frozenset[str]:
+    if not wire_to_key:
+        return frozenset()
+    remaining, answered = set(wire_to_key), set[str]()
+    cursor = file.complete_end()
+    floor, saw_output = max(0, cursor - max_scan_bytes), False
+    while cursor > floor and remaining:
+        block = file.rows_before(cursor, want=BLOCK_BYTES)
+        if block.start >= cursor:
+            break
+        if block.rows:
+            entries = read_entries(block.rows)
+            saw_output = _scan_block_for_output(
+                entries, remaining, wire_to_key, answered, saw_output=saw_output
+            )
+        cursor = block.start
+    return frozenset(answered)

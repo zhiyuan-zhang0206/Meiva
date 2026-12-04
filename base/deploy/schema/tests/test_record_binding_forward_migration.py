@@ -37,11 +37,13 @@ def test_record_bindings_are_an_optional_forward_expansion(db_conn: psycopg.Conn
                 RUNTIME_PUBLICATION_REFERENCE,
                 RUNTIME_PUBLICATION_FEED_INDEX,
                 RUNTIME_USAGE_RECEIPTS,
+                "20261204T125900_runtime-record-usage-pending",
             ],
         ),
     )
     _ = db_conn.execute(
-        "DROP TABLE public.runtime_record_refresh_intents, public.runtime_source_facts, public.runtime_source_seals, "
+        "DROP TABLE public.runtime_record_usage_pending, public.runtime_record_refresh_intents, "
+        "public.runtime_source_facts, public.runtime_source_seals, "
         "public.runtime_source_watermarks, public.runtime_record_bindings"
     )
     _ = db_conn.execute("DELETE FROM schema_migrations WHERE name = %s", (marker.name,))

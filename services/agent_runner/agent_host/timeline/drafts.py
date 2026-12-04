@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,7 +18,11 @@ from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.runtime_events.boundaries import turn_event
 from base.agents.runtime_events.live_drafts import clear_live_drafts
 from base.agents.runtime_events.model import TurnAnchor
-from base.agents.runtime_events.timing import ObservationLedger
+from base.agents.runtime_events.timing import (
+    TIMELINE_DRAIN_SECONDS,
+    BlockIdentity,
+    ObservationLedger,
+)
 from base.api_contracts.runtime_event import TimelineDraftKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Clock
@@ -81,6 +86,9 @@ class _ExternalTurn:
     started_at: datetime
 
 
+type LiveRecordIngest = Callable[[Callable[[tuple[BlockIdentity, ...]], None]], Awaitable[bool]]
+
+
 class ExternalDrafts:
     def __init__(
         self,
@@ -93,8 +101,8 @@ class ExternalDrafts:
         bus: EventBus | None = None,
         clock: Clock,
         observations: ObservationLedger | None = None,
-        recover: Callable[[], Awaitable[None]] | None = None,
         pending_ends: PendingTurnEnds | None = None,
+        ingest: LiveRecordIngest | None = None,
     ) -> None:
         self._pool = pool
         self._incarnation = incarnation
@@ -104,8 +112,9 @@ class ExternalDrafts:
         self._bus = bus
         self._clock = clock
         self._observations = observations
-        self._recover = recover
         self._pending_ends = pending_ends if pending_ends is not None else PendingTurnEnds()
+        self._ingest = ingest
+        self._ingest_lock = asyncio.Lock()
         self._turn: _ExternalTurn | None = None
         self._tracker: LiveBlockTracker | None = None
         self._ended_at: datetime | None = None
@@ -114,29 +123,28 @@ class ExternalDrafts:
         self._emitted_inbounds: set[int] = set()
         self._compact_counter = 0
 
-    async def observe(self, event: BridgeEvent, session_id: str | None) -> None:
+    async def observe(self, event: BridgeEvent, session_id: str | None) -> bool:
         lease = self._eligible_lease(event, session_id)
         if lease is None or not session_id:
-            return
+            return False
         if isinstance(event, TurnStarted):
             await self._open(lease, event, session_id)
-            return
+            return False
         if isinstance(event, InputInContext):
             await self._on_input_in_context(event)
-            return
+            return False
         if isinstance(event, ContextCompacted):
             self._on_compacted(event)
-            return
+            return False
         if isinstance(event, (TurnCompleted, TurnFaulted)):
             if self._turn is not None and self._turn.bridge_id == event.turn_id:
                 await self._end_turn(_now_utc(self._clock))
-                await self._recover_after_end()
-            return
+                return True
+            return False
         force_sync = self._apply_turn_event(event)
         if force_sync is not None and self._tracker is not None:
             await self._tracker.sync_snapshot(self._bus, force=force_sync, clock=self._clock)
-        if self._recover is not None and _may_have_sealed_body(event):
-            await self._recover()
+        return bool(force_sync)
 
     def _eligible_lease(
         self, event: BridgeEvent, session_id: str | None
@@ -498,16 +506,31 @@ class ExternalDrafts:
             return
         if self._turn is not None:
             await self._end_turn(_now_utc(self._clock))
-            await self._recover_after_end()
         if self._tracker is not None:
             await self._tracker.stop_snapshots()
         if self._bus is not None:
             _ = await clear_live_drafts(self._bus, self._incarnation.agent_id)
         self._reset_turn(None)
 
-    async def _recover_after_end(self) -> None:
-        if self._recover is not None:
-            await self._recover()
+    async def flush_completed(self) -> bool:
+        try:
+            async with asyncio.timeout(TIMELINE_DRAIN_SECONDS):
+                return await self._flush_record()
+        except TimeoutError:
+            logger.warning("Live record flush timed out for agent {}", self._incarnation.agent_id)
+            return False
+
+    async def _flush_record(self) -> bool:
+        ingest = self._ingest
+        if ingest is None:
+            return True
+        async with self._ingest_lock:
+            tracker = self._tracker
+            if tracker is None:
+                return True
+            settled = await ingest(tracker.retire_sealed)
+            await tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
+            return settled and not tracker.has_unsealed_completed()
 
     async def _end_turn(self, now: datetime) -> None:
         turn = self._turn
@@ -529,6 +552,8 @@ class ExternalDrafts:
             at=self._ended_at,
         )
         self._pending_ends.remember(agent, event)
+        if self._observations is not None:
+            self._observations.end_turn(str(turn.event_id))
         try:
             async with async_write_transaction(self._pool) as conn:
                 _ = await lock_runtime_writer(conn, self._incarnation)
@@ -543,8 +568,6 @@ class ExternalDrafts:
                 )
             self._pending_ends.committed(agent, pending)
             self._end_written = True
-            if self._observations is not None:
-                self._observations.end_turn(str(turn.event_id))
             await self._publish(head)
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
             logger.warning(
@@ -571,14 +594,6 @@ class ExternalDrafts:
     async def _publish(self, head: int | None) -> None:
         if head is not None and self._hint is not None:
             await self._hint(self._incarnation.agent_id, head)
-
-
-def _may_have_sealed_body(event: BridgeEvent) -> bool:
-    if isinstance(event, TextBlockCompleted):
-        return event.kind == "reply"
-    if isinstance(event, AssistantText):
-        return not event.already_streamed
-    return isinstance(event, ToolResult)
 
 
 def _ineligible_reason(lease: RuntimeWriteLease | None, session_id: str | None) -> str | None:

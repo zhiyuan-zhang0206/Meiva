@@ -197,7 +197,8 @@ class MeivaContext:
     degrades the live view instead of stalling the agent's control flow (the
     exec poll loop that watches cancel/deadline, the llm stream loop)."""
 
-    observe_external_timeline: Callable[[BridgeEvent, str | None], Awaitable[None]] | None = None
+    observe_external_timeline: Callable[[BridgeEvent, str | None], Awaitable[bool]] | None = None
+    flush_external_timeline: Callable[[], Awaitable[bool]] | None = None
 
     ops_pool: AsyncConnectionPool | None = None
     """Pool for all kernel-side transactional SQL (claim_inbound_batch /
