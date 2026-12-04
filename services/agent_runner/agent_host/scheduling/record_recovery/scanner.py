@@ -154,6 +154,7 @@ class RecordRecovery:
         machine: str,
         *,
         frozen: FrozenSources | None = None,
+        epoch: int | None = None,
     ) -> list[PreparedSource]:
         async with self.store.pool.connection() as conn:
             if not await available(conn):
@@ -164,6 +165,8 @@ class RecordRecovery:
                 bindings = [
                     item for item in bindings if lease is not None and item.epoch == lease.epoch
                 ]
+            if epoch is not None:
+                bindings = [item for item in bindings if item.epoch == epoch]
             sources = await sources_for(conn, [binding.binding_id for binding in bindings])
             usage = await unsealed_bindings(conn, [binding.binding_id for binding in bindings])
 

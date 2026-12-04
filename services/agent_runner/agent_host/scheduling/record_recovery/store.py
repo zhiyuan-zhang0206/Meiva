@@ -8,7 +8,7 @@ from psycopg import AsyncConnection, sql
 
 from base.agents.runtime_events.model import SealBatch
 from base.agents.runtime_events.store import append_usage_effects
-from base.agents.runtime_events.timing import ObservationLedger
+from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger
 from base.agents.runtime_events.usage import seal_external_receipts, usage_schema
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.log import logger
@@ -176,6 +176,7 @@ class RecordStore:
         *,
         reduce: Reducer,
         timeline_batch: SealBatch | None = None,
+        settled: Callable[[tuple[BlockIdentity, ...]], None] | None = None,
     ) -> bool:
         binding = prepared.binding
         _ = incarnation.require_agent(binding.agent_id)
@@ -213,6 +214,8 @@ class RecordStore:
                 harness=binding.harness,
                 count=timeline.untimed_rows,
             )
+        if settled is not None and timeline.matched:
+            settled(timeline.matched)
         if timeline.head is not None and self._publish_head is not None:
             await self._publish_head(incarnation.agent_id, timeline.head)
         return True

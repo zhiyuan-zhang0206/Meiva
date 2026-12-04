@@ -6,6 +6,7 @@ import re
 from collections.abc import Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Literal, cast
 from uuid import UUID, uuid4
@@ -637,7 +638,40 @@ async def test_reply_is_published_before_an_unfinished_tool_closes(
         None,
         clock=clock.clock(),
         observations=observations,
+        ingest=partial(recovery.seal_live, owner, machine),
+        bus=event_bus,
     )
+    await _replay_before_terminal(
+        observer, events, clock, session, record_path, harness, observe_reply=observe_reply
+    )
+    await _assert_early_publication(db_conn, database, event_bus, agent, machine, clock)
+    reply = next(row for row in _load_persisted_rows(db_conn, agent) if row[0] == "reply")
+    if observe_reply:
+        snapshot = await read_live_drafts(event_bus, agent)
+        assert snapshot is not None and all(block.kind != "reply" for block in snapshot.blocks)
+    else:
+        assert parse_utc_ms(format_utc_ms(t0)) <= reply[2] <= reply[3] <= clock.now()
+    for _, event in events:
+        if isinstance(event, (lh.ToolResult, lh.TurnCompleted)):
+            clock.set(clock.now() + timedelta(seconds=1))
+            await observer.observe(event, session)
+    assert db_conn.execute(
+        "SELECT count(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='tool_result'",
+        (agent,),
+    ).fetchone() == (1,)
+    await observer.finish(force=True)
+
+
+async def _replay_before_terminal(
+    observer: ExternalDrafts,
+    events: list[tuple[datetime, lh.BridgeEvent]],
+    clock: _SteppableClock,
+    session: str,
+    record_path: Path,
+    harness: str,
+    *,
+    observe_reply: bool,
+) -> None:
     for at, event in events:
         if isinstance(event, (lh.ToolResult, lh.TurnCompleted)):
             continue
@@ -646,23 +680,12 @@ async def test_reply_is_published_before_an_unfinished_tool_closes(
         ):
             continue
         clock.set(at)
+        if observe_reply and event is events[-2][1]:
+            _fill_record(record_path, harness)
         await observer.observe(event, session)
-    _fill_record(record_path, harness)
-    await recovery.recover(owner, machine)
-    await _assert_early_publication(db_conn, database, event_bus, agent, machine, clock)
     if not observe_reply:
-        reply = next(row for row in _load_persisted_rows(db_conn, agent) if row[0] == "reply")
-        assert parse_utc_ms(format_utc_ms(t0)) <= reply[2] <= reply[3] <= clock.now()
-    for _, event in events:
-        if isinstance(event, (lh.ToolResult, lh.TurnCompleted)):
-            clock.set(clock.now() + timedelta(seconds=1))
-            await observer.observe(event, session)
-    await recovery.recover(owner, machine)
-    assert db_conn.execute(
-        "SELECT count(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='tool_result'",
-        (agent,),
-    ).fetchone() == (1,)
-    await observer.finish(force=True)
+        _fill_record(record_path, harness)
+        _ = await observer.flush_completed()
 
 
 async def _assert_early_publication(

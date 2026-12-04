@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from base.agents.context import MeivaContext
 from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
@@ -14,7 +15,11 @@ from base.events.live.publisher import AgentEventPublisher
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources
 from services.agent_runner.agent_host.runtime_timeline import PendingTurnEnds, active_scope
-from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
+from services.agent_runner.agent_host.timeline.drafts import (
+    ExternalDrafts,
+    LiveRecordIngest,
+    NativeDrafts,
+)
 
 
 @dataclass(frozen=True)
@@ -22,7 +27,15 @@ class TurnLiveWiring:
     publisher: AgentEventPublisher
     native_drafts: NativeDrafts | None
     external_drafts: ExternalDrafts | None
-    recover: Callable[[], Awaitable[None]]
+
+    def bind_context(self, ctx: MeivaContext) -> MeivaContext:
+        drafts = self.external_drafts
+        return replace(
+            ctx,
+            event_publisher=self.publisher,
+            observe_external_timeline=drafts.observe if drafts is not None else None,
+            flush_external_timeline=drafts.flush_completed if drafts is not None else None,
+        )
 
     def close_open_blocks(self) -> None:
         if self.native_drafts is not None:
@@ -39,7 +52,6 @@ class TurnLiveWiring:
                 await self.native_drafts.finish()
             if self.external_drafts is not None:
                 await self.external_drafts.finish(force=True)
-            await self.recover()
 
 
 async def build_turn_live_wiring(
@@ -53,24 +65,28 @@ async def build_turn_live_wiring(
     clock: Clock,
     observations: ObservationLedger,
     pending_ends: PendingTurnEnds,
-    recover: Callable[[], Awaitable[None]],
+    ingest: LiveRecordIngest,
     publish_timeline_head: Callable[[int, int], Awaitable[None]] | None,
 ) -> TurnLiveWiring:
     lease = incarnation.write_lease
     native_drafts: NativeDrafts | None = None
-    if resources is not None and lease is not None and lease.harness == "meiva":
-        async with control_pool.connection() as conn:
-            scope = await active_scope(conn, incarnation.agent_id, delivery_mode)
-        if scope is not None:
-            native_drafts = NativeDrafts(
-                scope,
-                lease,
-                resources,
-                agent_id=incarnation.agent_id,
-                bus=bus,
-                clock=clock,
-                observations=observations,
-            )
+    async with control_pool.connection() as conn:
+        scope = await active_scope(conn, incarnation.agent_id, delivery_mode)
+    if (
+        resources is not None
+        and lease is not None
+        and lease.harness == "meiva"
+        and scope is not None
+    ):
+        native_drafts = NativeDrafts(
+            scope,
+            lease,
+            resources,
+            agent_id=incarnation.agent_id,
+            bus=bus,
+            clock=clock,
+            observations=observations,
+        )
     publisher = AgentEventPublisher(
         bus.async_redis(),
         bus.channel,
@@ -90,14 +106,13 @@ async def build_turn_live_wiring(
             clock=clock,
             observations=observations,
             pending_ends=pending_ends,
-            recover=recover,
+            ingest=ingest,
         )
-        if harness is not Harness.MEIVA
+        if harness is not Harness.MEIVA and scope is not None and scope.reference_ready
         else None
     )
     return TurnLiveWiring(
         publisher=publisher,
         native_drafts=native_drafts,
         external_drafts=external_drafts,
-        recover=recover,
     )

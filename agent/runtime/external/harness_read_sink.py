@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from os import DirEntry, scandir
@@ -9,6 +9,7 @@ from pathlib import Path
 
 from agent.llm.user_delivery import capture_keyed_items
 from agent.runtime.external.harness_overlay import LiveOverlay
+from agent.runtime.external.output_evidence import RECORD_OUTPUT_SCAN_BYTES, scan_output_keys
 from base.agents.context import MeivaContext
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
@@ -56,9 +57,8 @@ from base.lm.harness import (
 )
 from base.lm.harness.engine import HarnessTurn, TimingRefreshing
 from base.lm.harness.registry import FileSessionRegistry
-from base.lm.harness.session.transcript.entries import AgentText, HumanInput, ToolCall
+from base.lm.harness.session.transcript.entries import AgentText, HumanInput
 from base.lm.harness.session.transcript.record_file import (
-    BLOCK_BYTES,
     FileRow,
     RecordFile,
     UnreadRows,
@@ -179,8 +179,9 @@ class ReadTimelineSink:
         self._history_end: int | None = None
         self._startup_readable = False
         self._seen_stat: tuple[int, ...] | None = None
-        with self._log_projection_failure():
-            self._snapshot_start()
+        if ctx.flush_external_timeline is None:
+            with self._log_projection_failure():
+                self._snapshot_start()
         self._floor: int | None = None
         self._input_keys: list[str] = []
         self._fork_source_loaded = False
@@ -202,9 +203,11 @@ class ReadTimelineSink:
         if isinstance(event, (ToolUse, ToolResult)) and event.parent_tool_use_id is not None:
             return
         with self._log_projection_failure():
-            self._overlay.on_event(event)
             if self._ctx.observe_external_timeline is not None:
                 await self._ctx.observe_external_timeline(event, self._session_id())
+            if self._ctx.flush_external_timeline is not None:
+                return
+            self._overlay.on_event(event)
         if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
             await self._read_logged(anchor=event)
         self._dirty.set()
@@ -231,6 +234,9 @@ class ReadTimelineSink:
     # rows to disk while stdout is silent (such as Antigravity reactive-IDLE with RPC steer) still
     # reaches SSE and publications without reading the file or opening the database when idle.
     async def flush_text(self) -> None:
+        if self._ctx.flush_external_timeline is not None:
+            await self._watch_host_record(self._ctx.flush_external_timeline)
+            return
         while True:
             try:
                 _ = await asyncio.wait_for(self._dirty.wait(), timeout=self._poll_seconds)
@@ -244,11 +250,20 @@ class ReadTimelineSink:
             self._dirty.clear()
             await self._read_logged()
 
-    def _has_disk_change(self) -> bool:
+    async def _watch_host_record(self, flush: Callable[[], Awaitable[bool]]) -> None:
+        while True:
+            await self._ctx.require_clock().asleep(self._poll_seconds)
+            with self._log_projection_failure():
+                signature = await asyncio.to_thread(self._watch_signature)
+                if signature is not None and signature != self._seen_stat and await flush():
+                    self._seen_stat = signature
+
+    def _watch_signature(self) -> tuple[int, ...] | None:
         file = self._resolve()
-        if file is None:
-            return False
-        current = file.watch_signature()
+        return file.watch_signature() if file is not None else None
+
+    def _has_disk_change(self) -> bool:
+        current = self._watch_signature()
         return current is not None and current != self._seen_stat
 
     def _expects_closing_row(
@@ -271,6 +286,10 @@ class ReadTimelineSink:
         self.note_input_keys(input_keys)
         clock = self._ctx.require_clock()
         deadline = clock.monotonic() + END_WAIT_SECONDS
+        if (flush := self._ctx.flush_external_timeline) is not None:
+            while not await flush() and (remaining := deadline - clock.monotonic()) > 0:
+                await clock.asleep(min(END_POLL_SECONDS, remaining))
+            return
         wait = self._expects_closing_row(turns, interrupted=interrupted, error=error)
         if wait:
             self._finished_turns += len(turns) if turns else 1
@@ -742,33 +761,6 @@ class ReadTimelineSink:
             return frozenset()
 
 
-RECORD_OUTPUT_SCAN_BYTES = 4 * 1024 * 1024
-
-
-def _has_recorded_output(entry: object) -> bool:
-    return bool(entry.text.strip()) if isinstance(entry, AgentText) else isinstance(entry, ToolCall)
-
-
-def _scan_block_for_output(
-    entries: Sequence[object],
-    remaining: set[str],
-    wire_to_key: Mapping[str, str],
-    answered: set[str],
-    *,
-    saw_output: bool,
-) -> bool:
-    for entry in reversed(entries):
-        if _has_recorded_output(entry):
-            saw_output = True
-        elif isinstance(entry, HumanInput) and entry.wire_id in remaining:
-            if saw_output:
-                answered.add(wire_to_key[entry.wire_id])
-            remaining.remove(entry.wire_id)
-            if not remaining:
-                break
-    return saw_output
-
-
 def recorded_output_keys_in_file(
     harness: str,
     file: RecordFile,
@@ -776,23 +768,10 @@ def recorded_output_keys_in_file(
     *,
     max_scan_bytes: int = RECORD_OUTPUT_SCAN_BYTES,
 ) -> frozenset[str]:
-    if not keys:
-        return frozenset()
-    wire_to_key = {wire_id(harness, key): key for key in keys}
-    remaining, answered, unread = set(wire_to_key), set[str](), UnreadRows()
-    cursor = file.complete_end()
-    floor, saw_output = max(0, cursor - max_scan_bytes), False
-    while cursor > floor and remaining:
-        block = file.rows_before(cursor, want=BLOCK_BYTES)
-        if block.start >= cursor:
-            break
-        if block.rows:
-            entries = entry_reader(harness, unread).entries(block.rows)
-            saw_output = _scan_block_for_output(
-                entries, remaining, wire_to_key, answered, saw_output=saw_output
-            )
-        cursor = block.start
-    return frozenset(answered)
-
-
-__all__ = ["ReadTimelineSink", "recorded_output_keys_in_file"]
+    unread = UnreadRows()
+    return scan_output_keys(
+        file,
+        {wire_id(harness, key): key for key in keys},
+        lambda rows: entry_reader(harness, unread).entries(rows),
+        max_scan_bytes=max_scan_bytes,
+    )

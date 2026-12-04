@@ -14,7 +14,7 @@ from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.agents.epochs.extent import extent_reader
 from base.agents.epochs.session_facts import record_session_creation, session_is_blocked
 from base.agents.runtime_events.model import TimelineConflictError
-from base.agents.runtime_events.timing import ObservationLedger
+from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Timers
@@ -223,6 +223,20 @@ class HostRecordRecovery:
                 await self._publish_head(incarnation.agent_id, head)
 
         return await self._run_step(incarnation.agent_id, "close_turn", close)
+
+    async def persist_live(
+        self, incarnation: RuntimeIncarnation, settled: Callable[[tuple[BlockIdentity, ...]], None]
+    ) -> bool:
+        try:
+            await self._launches.attach(incarnation, self._machine)
+            return await self._recovery.seal_live(incarnation, self._machine, settled)
+        except (*_OWNERSHIP_ERRORS, *_STEP_ERRORS) as exc:
+            logger.warning(
+                "Live record seal deferred for agent {}: {}",
+                incarnation.agent_id,
+                type(exc).__name__,
+            )
+            return False
 
     async def recover(self, incarnation: RuntimeIncarnation) -> None:
         agent_id = incarnation.agent_id
