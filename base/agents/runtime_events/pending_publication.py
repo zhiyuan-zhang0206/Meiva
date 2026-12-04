@@ -13,7 +13,7 @@ from base.agents.runtime_events.model import (
     publication_receipt_digest,
 )
 from base.agents.runtime_events.record_publication import RecordPublicationBoundary
-from base.agents.runtime_events.timing import ObservationLedger
+from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_all
 from base.log import logger
@@ -92,6 +92,8 @@ async def pending_publications(
             f.content_digest AS text_digest
         FROM runtime_source_facts f
         JOIN runtime_record_bindings b USING (binding_id)
+        JOIN runtime_source_watermarks w
+          ON w.binding_id=f.binding_id AND w.source_kind='record'
         JOIN agent_runtime_events e
           ON e.agent_id=b.agent_id AND e.binding_id=b.binding_id
           AND e.source_key=decode(
@@ -103,6 +105,7 @@ async def pending_publications(
           ON duplicate.binding_id=f.binding_id AND duplicate.source_kind='record'
           AND duplicate.fact_key=%s || substring(f.fact_key from %s)
         WHERE f.binding_id=%s AND f.source_kind='record' AND f.fact_key LIKE %s
+          AND e.start_pos>=w.legacy_settled_cut
           AND NOT EXISTS (
             SELECT 1 FROM agent_runtime_effects p
             WHERE p.agent_id=e.agent_id AND p.kind='publication'
@@ -133,6 +136,7 @@ class _ConsumedObservation:
 class PublicationResolution:
     effects: tuple[EffectIntent, ...] = ()
     unresolved: tuple[PendingPublication, ...] = ()
+    digest_mismatches: tuple[PendingPublication, ...] = ()
 
 
 async def resolve_pending_publications(
@@ -143,7 +147,7 @@ async def resolve_pending_publications(
     observations: ObservationLedger | None,
     *,
     boundary: RecordPublicationBoundary | None = None,
-    turn_ended: bool = False,
+    ended_turn: UUID | None = None,
 ) -> PublicationResolution:
     if mode is UserDeliveryMode.SDK:
         return PublicationResolution()
@@ -154,6 +158,7 @@ async def resolve_pending_publications(
     effects: list[EffectIntent] = []
     duplicates: list[PendingPublication] = []
     waiting: list[PendingPublication] = []
+    published_blocks: set[UUID] = set()
     for row in rows:
         if row.duplicate:
             continue
@@ -164,15 +169,82 @@ async def resolve_pending_publications(
             duplicates.append(row)
         elif evidence == "confirmed" or _after_input(row, boundary):
             effects.append(row.effect(mode))
+            published_blocks.add(row.block_id)
         else:
             waiting.append(row)
-    await _report_candidates(conn, binding_id, duplicates, prefix=_DUPLICATE)
+    _ = await _report_candidates(conn, binding_id, duplicates, prefix=_DUPLICATE)
+    if ended_turn is None or observations is None:
+        return PublicationResolution(tuple(effects))
+    fallback, unresolved = await _finish_unclaimed_replies(
+        conn, binding_id, ended_turn, observations, waiting, consumed, published_blocks
+    )
+    effects.extend(row.effect(mode) for row in fallback)
     return PublicationResolution(
         tuple(effects),
-        tuple(await _report_candidates(conn, binding_id, waiting, prefix=_REPORTED))
-        if turn_ended
-        else (),
+        tuple(await _report_candidates(conn, binding_id, unresolved, prefix=_REPORTED)),
+        tuple(fallback),
     )
+
+
+@dataclass(frozen=True)
+class _PublishedBlock:
+    block_id: UUID
+
+
+async def _finish_unclaimed_replies(
+    conn: AsyncConnection,
+    binding_id: UUID,
+    turn: UUID,
+    observations: ObservationLedger,
+    waiting: Sequence[PendingPublication],
+    consumed: dict[str, dict[str, _ConsumedObservation]],
+    published_blocks: set[UUID],
+) -> tuple[list[PendingPublication], list[PendingPublication]]:
+    candidates: dict[UUID, list[PendingPublication]] = {}
+    for row in waiting:
+        if _unclaimed_reply(row, str(turn), observations, consumed, published_blocks):
+            candidates.setdefault(row.block_id, []).append(row)
+    unique = [rows[0] for rows in candidates.values() if len(rows) == 1]
+    published = await _already_published_blocks(conn, binding_id, turn, unique)
+    fallback = [row for row in unique if row.block_id not in published]
+    for row in fallback:
+        await _consume_observation(conn, binding_id, row, str(turn))
+    matched = {row.fact_key for row in fallback}
+    return fallback, [row for row in waiting if row.fact_key not in matched]
+
+
+def _unclaimed_reply(
+    row: PendingPublication,
+    turn: str,
+    observations: ObservationLedger,
+    consumed: dict[str, dict[str, _ConsumedObservation]],
+    published_blocks: set[UUID],
+) -> bool:
+    if row.block_id in published_blocks or turn in consumed.get(str(row.block_id), {}):
+        return False
+    reading = observations.get(BlockIdentity(turn, "reply", str(row.block_id)))
+    return reading is not None and reading.reply_digest is not None
+
+
+async def _already_published_blocks(
+    conn: AsyncConnection, binding_id: UUID, turn: UUID, rows: Sequence[PendingPublication]
+) -> set[UUID]:
+    if not rows:
+        return set()
+    return {
+        row.block_id
+        for row in await aquery_all(
+            conn,
+            _PublishedBlock,
+            """
+            SELECT DISTINCT e.block_id
+            FROM agent_runtime_events e JOIN agent_runtime_effects p USING (agent_id, source_key)
+            WHERE e.binding_id=%s AND p.kind='publication' AND e.block_id=ANY(%s)
+              AND (e.turn_id=%s OR e.turn_id IS NULL)
+            """,
+            (binding_id, [row.block_id for row in rows], turn),
+        )
+    }
 
 
 def _after_input(row: PendingPublication, boundary: RecordPublicationBoundary | None) -> bool:
@@ -223,7 +295,14 @@ async def _observe_publication(
     identity, _ = match
     if (saved := prior.get(identity.turn_id)) is not None:
         return _prior_attribution(row, saved)
-    key = f"{_OBSERVATION}{block}:{identity.turn_id}"
+    prior[identity.turn_id] = await _consume_observation(conn, binding_id, row, identity.turn_id)
+    return "confirmed"
+
+
+async def _consume_observation(
+    conn: AsyncConnection, binding_id: UUID, row: PendingPublication, turn: str
+) -> _ConsumedObservation:
+    key = f"{_OBSERVATION}{row.block_id}:{turn}"
     _ = await conn.execute(
         """
         INSERT INTO runtime_source_facts
@@ -233,8 +312,7 @@ async def _observe_publication(
         """,
         (binding_id, key, row.text_digest, row.start_pos),
     )
-    prior[identity.turn_id] = _ConsumedObservation(key, row.start_pos, row.text_digest)
-    return "confirmed"
+    return _ConsumedObservation(key, row.start_pos, row.text_digest)
 
 
 def _unique_observation(prior: dict[str, _ConsumedObservation]) -> _ConsumedObservation | None:
@@ -286,6 +364,25 @@ def warn_unattributed_publications(
             event="runtime_publication_unattributed",
             agent_id=agent_id,
             reason=reason,
+            count=count,
+            start_pos=start,
+            end_pos=end,
+        )
+
+
+def warn_reply_digest_mismatches(agent_id: int, rows: Sequence[PendingPublication]) -> None:
+    if rows:
+        start = min(row.start_pos for row in rows)
+        end = max(row.end_pos for row in rows)
+        count = len({row.start_pos for row in rows})
+        logger.warning(
+            "Runtime publication used unique record rows for agent {} despite a reply digest mismatch: {} rows in bytes [{}, {})",
+            agent_id,
+            count,
+            start,
+            end,
+            event="runtime_publication_digest_mismatch",
+            agent_id=agent_id,
             count=count,
             start_pos=start,
             end_pos=end,

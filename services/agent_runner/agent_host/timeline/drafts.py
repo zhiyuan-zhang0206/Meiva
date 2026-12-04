@@ -138,9 +138,7 @@ class ExternalDrafts:
     async def _recover_observed(self, event: BridgeEvent) -> None:
         if self._recover is not None and _may_have_sealed_body(event):
             await self._recover()
-        if isinstance(event, AssistantText) or (
-            isinstance(event, TextBlockCompleted) and event.kind == "reply"
-        ):
+        if isinstance(event, AssistantText):
             await self._reconcile_publications(turn_ended=False)
 
     def _eligible_lease(
@@ -390,10 +388,8 @@ class ExternalDrafts:
             _ = tracker.emit(
                 block_id, kind, event.text, replace=True, done=True, now=now, enqueue=self._enqueue
             )
-        if kind == "reply":
-            tracker.confirm_reply(
-                block_id, event.text if isinstance(event, AssistantText) else None
-            )
+        if isinstance(event, AssistantText):
+            tracker.confirm_reply(block_id, event.text)
 
     def _complete_unkeyed(
         self,
@@ -546,7 +542,7 @@ class ExternalDrafts:
                 turn.scope,
                 turn.origin,
                 self._observations,
-                turn_ended=turn_ended,
+                ended_turn=turn.event_id if turn_ended else None,
             )
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
             logger.warning(
@@ -609,9 +605,7 @@ class ExternalDrafts:
 def _may_have_sealed_body(event: BridgeEvent) -> bool:
     if isinstance(event, TextBlockCompleted):
         return event.kind == "reply"
-    if isinstance(event, AssistantText):
-        return not event.already_streamed
-    return isinstance(event, ToolResult)
+    return isinstance(event, (AssistantText, ToolResult))
 
 
 def _ineligible_reason(lease: RuntimeWriteLease | None, session_id: str | None) -> str | None:

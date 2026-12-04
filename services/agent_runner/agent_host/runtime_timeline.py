@@ -19,6 +19,7 @@ from base.agents.runtime_events.model import (
 )
 from base.agents.runtime_events.pending_publication import (
     resolve_pending_publications,
+    warn_reply_digest_mismatches,
     warn_unattributed_publications,
 )
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
@@ -217,7 +218,7 @@ async def reconcile_record_publications(
     origin: str,
     observations: ObservationLedger,
     *,
-    turn_ended: bool,
+    ended_turn: UUID | None,
 ) -> None:
     agent_id = incarnation.agent_id
     mode = UserDeliveryMode(scope.mode)
@@ -243,11 +244,12 @@ async def reconcile_record_publications(
         if binding is None:
             return
         resolution = await resolve_pending_publications(
-            conn, binding.binding_id, agent_id, mode, observations, turn_ended=turn_ended
+            conn, binding.binding_id, agent_id, mode, observations, ended_turn=ended_turn
         )
         _ = await append_batches(
             conn, incarnation, scope.epoch, scope.context_id, (), resolution.effects
         )
+    warn_reply_digest_mismatches(agent_id, resolution.digest_mismatches)
     warn_unattributed_publications(agent_id, resolution.unresolved, reason="missing_evidence")
 
 

@@ -140,6 +140,10 @@ def _assert_admission_watermark(db_conn: psycopg.Connection, agent: int, cutoff:
         ("claude_code", 0, None, f"collision-{order}-{route}")
         for order in ("old-first", "old-last", "duplicate")
         for route in ("direct", "pending")
+    ]
+    + [
+        ("claude_code", 0, None, mode)
+        for mode in ("newline", "nfc", "block-stop-direct", "terminal-fallback")
     ],
 )
 async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
@@ -303,11 +307,13 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
 
 
 def _assert_attribution_warning(records: LogRecords, agent: int, input_mode: str) -> None:
-    if not input_mode.startswith("collision-"):
-        return
+    if input_mode == "terminal-fallback":
+        (warning,) = records.extras(event="runtime_publication_digest_mismatch", level="WARNING")
+        assert warning["agent_id"] == agent and warning["count"] == 1
     warnings = records.extras(event="runtime_publication_unattributed", level="WARNING")
-    if "duplicate" in input_mode:
-        assert not warnings
+    if not input_mode.startswith("collision-") or "duplicate" in input_mode:
+        if input_mode in {"newline", "nfc", "block-stop-direct", "terminal-fallback"}:
+            assert not warnings
         return
     (warning,) = warnings
     assert warning["agent_id"] == agent
@@ -426,7 +432,7 @@ async def _assert_observed_reply(
     reply = _write_unattributed_reply(path, session, cwd, harness, instant, new_key, input_mode)
     if append_old_reply is not None:
         append_old_reply()
-    event = AssistantText("host-new", "New reply", block=reply.block)
+    event = AssistantText("host-new", _observed_text(input_mode), block=reply.block)
     await _attribute_reply(
         db_conn,
         recovery,
@@ -488,10 +494,7 @@ async def _attribute_reply(
     input_mode: str,
 ) -> None:
     if input_mode.endswith("-direct"):
-        assert event.block is not None
-        await observer.observe(TextDelta(event.turn_id, "New ", block=event.block), session)
-        await observer.observe(TextDelta(event.turn_id, "reply", block=event.block), session)
-        await observer.observe(TextBlockCompleted(event.turn_id, event.block, "reply"), session)
+        await _complete_streamed_reply(observer, event, session, input_mode)
     await _seal_record(recovery, owner, machine)
     count = db_conn.execute(
         "SELECT count(*) FROM agent_runtime_effects WHERE agent_id=%s AND kind='publication'",
@@ -499,6 +502,30 @@ async def _attribute_reply(
     ).fetchone()
     assert count == (int(input_mode.endswith("-direct")),)
     await observer.observe(event, session)
+    if input_mode == "terminal-fallback":
+        assert db_conn.execute(
+            "SELECT count(*) FROM agent_runtime_effects WHERE agent_id=%s AND kind='publication'",
+            (owner.agent_id,),
+        ).fetchone() == (0,)
+
+
+async def _complete_streamed_reply(
+    observer: ExternalDrafts, event: AssistantText, session: str, mode: str
+) -> None:
+    assert event.block is not None
+    await observer.observe(TextDelta(event.turn_id, "New ", block=event.block), session)
+    partial = "reply draft" if mode == "block-stop-direct" else "reply"
+    await observer.observe(TextDelta(event.turn_id, partial, block=event.block), session)
+    await observer.observe(event, session)
+    await observer.observe(TextBlockCompleted(event.turn_id, event.block, "reply"), session)
+
+
+def _observed_text(input_mode: str) -> str:
+    return {
+        "newline": "New reply\r\n",
+        "nfc": "New reply caf\u00e9",
+        "terminal-fallback": "Final provider frame differs",
+    }.get(input_mode, "New reply")
 
 
 def _write_unattributed_reply(
@@ -512,7 +539,8 @@ def _write_unattributed_reply(
 ) -> AgentText:
     start = path.stat().st_size
     wire_key = str(uuid4()) if input_mode in {"rewritten", "retry"} else new_key
-    if input_mode == "missing" or input_mode.startswith("collision-"):
+    record_text = "New reply cafe\u0301" if input_mode == "nfc" else "New reply"
+    if input_mode not in {"rewritten", "retry"}:
         rows = external_turn_rows(
             harness,
             session_id=session,
@@ -520,7 +548,7 @@ def _write_unattributed_reply(
             turn_tag="new",
             input_key=wire_key,
             prompt="New prompt",
-            reply="New reply",
+            reply=record_text,
             stamp=instant,
         )
         if input_mode.startswith("collision-"):
@@ -535,7 +563,7 @@ def _write_unattributed_reply(
             turn_tag="new",
             input_key=wire_key,
             prompt="New prompt",
-            reply="New reply",
+            reply=record_text,
             append=True,
             stamp=instant,
         )
@@ -547,7 +575,7 @@ def _write_unattributed_reply(
         assert replies[0].key != replies[1].key and replies[0].block == replies[1].block
     else:
         assert len(replies) == 1
-    reply = next(entry for entry in replies if entry.text == "New reply")
+    reply = next(entry for entry in replies if entry.text == record_text)
     assert reply.block is not None
     return reply
 

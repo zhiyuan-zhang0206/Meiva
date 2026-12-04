@@ -232,6 +232,7 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `runtime_timeline_timing_coverage` | host runtime timeline coverage for one turn, including matched observations and file-derived times | observation | — | — | events |
 | `runtime_timeline_untimed_record_rows` | count of record seal candidates without host observations or bounded file times | observation | — | — | events |
 | `runtime_publication_unattributed` | visible runtime reply rows held for missing or ambiguous publication attribution | anomaly | — | — | events |
+| `runtime_publication_digest_mismatch` | a turn's unique record reply was published on block identity despite a text digest mismatch | anomaly | — | — | events |
 | `harness_live_timeline_failed` | the live read of a harness's CLI record for the running turn failed; the next read tries again | anomaly | — | — | events |
 | `harness_record_not_found` | a harness is running but its CLI record file was not found, so nothing of the turn reaches the timeline yet | anomaly | — | — | events |
 | `harness_record_unreadable` | a harness session's record file is there but in a form the reader does not read, so the timeline is empty | anomaly | — | — | events |

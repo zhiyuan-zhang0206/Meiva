@@ -134,8 +134,11 @@ lease-backed External Host reducer.
 For an existing session's first V2 admission, the verified record end separates
 the indexed historical prefix from the suffix that recovery can still read.
 A completed host reply observation can establish ownership of a suffix row by
-its provider block identity and completed text digest. Sealing and later
-evidence use the same resolver, which consumes an observation once. Repeated
+its provider block identity and completed text digest. Both sides normalize
+Unicode to NFC, line endings to LF, and surrounding whitespace. The host hashes
+the final full reply. A streaming block stop closes the draft's timing and
+leaves publication attribution to the final reply. Sealing and later evidence
+use the same resolver, which consumes an observation once. Repeated
 rows with the same identity and text digest record a duplicate receipt. A row
 with a different digest still requires separate attribution. A submitted input
 key found in the source establishes a publication boundary, and an explicit
@@ -145,6 +148,8 @@ Recovery indexes visible replies whose ownership is unresolved and records each
 publication candidate in the same transaction. Later evidence can register its
 publication effect using the existing event's source key. The publication
 worker reconciles that effect through the normal durable idempotency key. At
-turn end a warning records the distinct row count and byte range of newly
-reported candidates. The stored report flag deduplicates warnings and lets a
+turn end an unmatched host observation can be consumed when exactly one
+unpublished row in its binding has the same block identity. The fallback
+publishes that row and records a digest mismatch warning. Still unresolved
+rows contribute a separate warning with their count and byte range. The stored report flag deduplicates warnings and lets a
 later observation still resolve the candidate.

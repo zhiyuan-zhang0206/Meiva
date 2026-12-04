@@ -258,6 +258,10 @@ def _delta(delta: dict[str, object], turn_id: str, block: str | None) -> list[Br
     return []
 
 
+def _assistant_block_id(message_id: str | None, index: int) -> str | None:
+    return f"{message_id}:{index}" if message_id else None
+
+
 def _assistant(
     message: object, turn_id: str | None, streamed: StreamedMessage | None
 ) -> list[BridgeEvent]:
@@ -272,7 +276,7 @@ def _assistant(
     message_id = _text(getattr(message, "message_id", None))
     covered = streamed.seen if streamed is not None and streamed.message_id == message_id else ()
     for index, block in enumerate(blocks):
-        block_id = f"{message_id}:{index}" if message_id and len(blocks) > 1 else None
+        block_id = _assistant_block_id(message_id, index) if len(blocks) > 1 else None
         kind = type(block).__name__
         if kind == "ThinkingBlock":
             thinking = _text(getattr(block, "thinking", None))
@@ -283,7 +287,10 @@ def _assistant(
             if text:
                 events.append(
                     AssistantText(
-                        turn_id, text, block=block_id, already_streamed="reply" in covered
+                        turn_id,
+                        text,
+                        block=_assistant_block_id(message_id, index),
+                        already_streamed="reply" in covered,
                     )
                 )
         elif kind == "ToolUseBlock":
