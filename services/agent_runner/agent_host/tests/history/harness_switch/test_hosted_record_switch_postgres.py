@@ -23,6 +23,7 @@ from agent.ownership.hosted import (
     admit_hosted_runtime,
 )
 from agent.ownership.tests.ownership_support import insert
+from base.agents.epochs.session_facts import record_session_creation, session_is_blocked
 from base.agents.incarnation.restart_transition import RestartTransition
 from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
 from base.agents.runtime_events.boundaries import dangling_turns
@@ -79,7 +80,7 @@ async def _stage_recording(
     session_id = frames[-1]["event"]["session_id"]
     agent = owner.agent_id
     stamp = datetime.now(UTC).isoformat()
-    assert owner.write_lease is not None
+    await record_session_creation(env.aops_pool, owner, session_id)
     env.registry.save(
         SessionRecord(
             agent,
@@ -90,7 +91,6 @@ async def _stage_recording(
             stamp,
             harness.value,
             1,
-            created_epoch=owner.write_lease.epoch,
         )
     )
     match harness:
@@ -321,7 +321,8 @@ async def test_exit_timeout_commits_switch_and_records_gap(
     assert session is not None
     registry_after_restart = FileSessionRegistry(env.registry.root)
     reopened = registry_after_restart.load(agent, harness=_CLAUDE.value)
-    assert reopened is not None and reopened.blocked_session_id == session.session_id
+    assert reopened is not None and reopened.session_id == session.session_id
+    assert await session_is_blocked(aops_pool, agent, _CLAUDE.value, session.session_id)
     _ = await _switch(env, replacement, _CLAUDE)
     with db_conn.transaction():
         assert db_conn.execute(
@@ -584,13 +585,19 @@ async def test_late_file_uses_epoch_creation_to_choose_its_start(
                 stamp,
                 _CLAUDE.value,
                 1,
-                created_epoch=created_epoch,
             )
         )
 
     existing_session = created_epoch != 1
     if existing_session:
         register_session("2026-12-03T00:00:00+00:00")
+    if created_epoch == 0:
+        with db_conn.transaction():
+            _ = db_conn.execute(
+                "INSERT INTO runtime_harness_session_facts"
+                "(agent_id,harness,session_id,created_epoch) VALUES (%s,%s,%s,0)",
+                (agent, _CLAUDE.value, session),
+            )
     _ = await _switch(env, await _admit(env, agent), _CLAUDE)
     epoch = db_conn.execute(
         "SELECT session_id,source_start,started_at FROM agent_harness_epochs WHERE agent_id=%s AND seq=1",
@@ -600,6 +607,8 @@ async def test_late_file_uses_epoch_creation_to_choose_its_start(
     db_conn.commit()
     register_session((epoch[2] + timedelta(milliseconds=offset_ms)).isoformat())
     owner = await _admit(env, agent)
+    if not existing_session:
+        await record_session_creation(aops_pool, owner, session)
     turn = TurnStarted(**frames[0]["event"])
     with db_conn.transaction():
         _ = db_conn.execute(

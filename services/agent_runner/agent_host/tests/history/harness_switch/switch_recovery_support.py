@@ -19,6 +19,7 @@ from agent.db import claim_inbound_batch
 from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from base.agents.epochs.extent import extent_reader_at
+from base.agents.epochs.session_facts import record_session_creation
 from base.agents.epochs.write import SwitchFacts, harness_switch
 from base.agents.history.runtime_locators import (
     RecordBodyBatch,
@@ -449,7 +450,9 @@ class SwitchEnv:
         input_key = insert_claimed_chat(self.db_conn, agent, f"Prompt {turn_tag}")
         stored = self.registry.load(agent, harness=harness.value)
         generation = 1 if stored is None else stored.generation + 1
-        if stored is not None:
+        if stored is None:
+            await record_session_creation(self.aops_pool, incarnation, session_id)
+        else:
             assert stored.session_id == session_id
         now_iso = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS).now().isoformat()
         created_at = now_iso if stored is None or not stored.created_at else stored.created_at
@@ -463,9 +466,6 @@ class SwitchEnv:
                 now_iso,
                 harness.value,
                 generation,
-                created_epoch=incarnation.write_lease.epoch
-                if stored is None
-                else stored.created_epoch,
             )
         )
 

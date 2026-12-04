@@ -10,6 +10,11 @@ from psycopg import AsyncConnection, sql
 
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.agents.epochs.model import RecordExtent
+from base.agents.epochs.session_facts import (
+    block_session_resume,
+    read_session_facts,
+    session_is_blocked,
+)
 from base.agents.history.transcript_timeline.record.fork_floor import fork_floor_path
 from base.api_contracts.agent_contract import Harness
 from base.clock import Timers
@@ -76,19 +81,28 @@ class Launches:
     def set_timers(self, timers: Timers) -> None:
         self._backoff.set_timers(timers)
 
-    async def block_resume(self, agent: int, harness: str) -> None:
-        await asyncio.to_thread(self._registry.block_resume, agent, harness)
+    async def block_resume(self, owner: RuntimeIncarnation, harness: str) -> None:
+        lease = owner.write_lease
+        if lease is None or lease.epoch is None or lease.harness != harness:
+            return
+        record = await asyncio.to_thread(self._registry.load, owner.agent_id, harness=harness)
+        sessions = {lease.session_id, record.session_id if record is not None else None}
+        for session in sessions:
+            if session is not None:
+                await block_session_resume(self._store.pool, owner, session)
 
-    def _load_session(self, agent_id: int, harness: str) -> SessionRecord | None:
-        stored = self._registry.load(agent_id, harness=harness)
-        if stored is not None and stored.blocked_session_id == stored.session_id:
+    async def _load_resumable(self, agent_id: int, harness: str) -> SessionRecord | None:
+        stored = await asyncio.to_thread(self._registry.load, agent_id, harness=harness)
+        if stored is not None and await session_is_blocked(
+            self._store.pool, agent_id, harness, stored.session_id
+        ):
             return None
         return stored
 
     async def resolve_switch_session(
         self, spec: BindingSpec
     ) -> tuple[BindingSpec, SessionRecord | None]:
-        stored = await asyncio.to_thread(self._load_session, spec.agent_id, spec.harness)
+        stored = await self._load_resumable(spec.agent_id, spec.harness)
         if stored is None:
             return spec, None
         if (stored.agent_id, stored.harness) != (spec.agent_id, spec.harness):
@@ -205,7 +219,7 @@ class Launches:
             self._backoff.record(agent_id, row.seq)
             return
         try:
-            stored = await asyncio.to_thread(self._load_session, agent_id, row.harness)
+            stored = await self._load_resumable(agent_id, row.harness)
         except (OSError, TypeError, ValueError) as exc:
             log_registry_failure(agent_id, exc)
             self._backoff.record(agent_id, row.seq)
@@ -425,7 +439,8 @@ class Launches:
         main_identity = f"{row.harness}:{stored.session_id}"
         async with self._store.pool.connection() as conn:
             prior = await prior_range(conn, agent_id, machine, main_identity, str(local.record))
-        session_new = prior is None and stored.created_epoch == row.seq
+            facts = await read_session_facts(conn, agent_id, row.harness, stored.session_id)
+        session_new = prior is None and facts.created_epoch == row.seq
         spec = BindingSpec(
             self._new_id(),
             agent_id,
@@ -483,9 +498,7 @@ class Launches:
         spec = row.spec()
         if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
             return
-        record = await asyncio.to_thread(
-            self._matching_record, spec, warn_mismatch=True, switched=row.switched
-        )
+        record = await self._match_resumable(spec, switched=row.switched)
         if record is None:
             return
         if spec.session_id is None:
@@ -519,6 +532,7 @@ class Launches:
                 str(local.record),
                 exclude_binding_id=spec.binding_id,
             )
+            facts = await read_session_facts(conn, spec.agent_id, spec.harness, record.session_id)
         registration = await asyncio.to_thread(
             build_launch_sources_safe,
             spec,
@@ -527,7 +541,7 @@ class Launches:
             self._budget,
             source_start=row.source_start,
             prior=prior,
-            session_new_in_epoch=prior is None and record.created_epoch == spec.epoch,
+            session_new_in_epoch=prior is None and facts.created_epoch == spec.epoch,
         )
         if registration is None:
             return
@@ -616,7 +630,7 @@ class Launches:
         ready: list[int] = []
         for epoch in epochs:
             try:
-                record = self._load_session(epoch.agent_id, epoch.harness)
+                record = self._registry.load(epoch.agent_id, harness=epoch.harness)
                 if record is None or (
                     epoch.session_id is not None and record.session_id != epoch.session_id
                 ):
@@ -653,11 +667,21 @@ class Launches:
             log_registry_failure(agent_id, exc)
             return None
 
+    async def _match_resumable(self, spec: BindingSpec, *, switched: bool) -> SessionRecord | None:
+        record = await asyncio.to_thread(
+            self._matching_record, spec, warn_mismatch=True, switched=switched
+        )
+        if record is not None and await session_is_blocked(
+            self._store.pool, spec.agent_id, spec.harness, record.session_id
+        ):
+            return None
+        return record
+
     def _matching_record(
         self, spec: BindingSpec, *, warn_mismatch: bool, switched: bool
     ) -> SessionRecord | None:
         try:
-            record = self._load_session(spec.agent_id, spec.harness)
+            record = self._registry.load(spec.agent_id, harness=spec.harness)
             if record is None:
                 return None
             if matches_launch(record, spec, switched=switched):

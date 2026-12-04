@@ -4,6 +4,7 @@ import psycopg
 import pytest
 
 from base.cluster.machine import MachineIdentityReader
+from base.db.rows import IdRow, query_one
 from base.deploy.schema.forward_apply import apply_forward_sql
 from base.deploy.schema.forward_markers import EXTERNAL_FORK_BIRTH, FORWARD_MIGRATIONS
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR, list_migration_files
@@ -59,3 +60,37 @@ def test_old_schema_defers_external_birth_and_expansion_preserves_pairs(
                 "fork_source_machine='local-test', fork_source_locator='provider-session', "
                 "fork_clone_op_id=gen_random_uuid() WHERE id=916002"
             )
+
+
+_MIGRATION = "20261204T135300_runtime-harness-session-facts"
+
+
+def test_session_facts_migrate_without_reclassifying_existing_epochs(
+    db_conn: psycopg.Connection,
+    machine_identity: MachineIdentityReader,
+) -> None:
+    db_conn.commit()
+    with db_conn.transaction(force_rollback=True):
+        assert _MIGRATION in applied_migration_names(db_conn)
+        agent = query_one(db_conn, IdRow, "INSERT INTO agents DEFAULT VALUES RETURNING id")
+        assert agent is not None
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs (agent_id,seq,harness,session_id,switched_by) "
+            "VALUES (%s,0,'codex','older-thread','birth')",
+            (agent.id,),
+        )
+        _ = db_conn.execute("DROP TABLE runtime_harness_session_facts")
+        _ = db_conn.execute("DELETE FROM schema_migrations WHERE name=%s", (_MIGRATION,))
+        _ = apply_pending_migrations(
+            db_conn,
+            machine_name=machine_identity.name,
+            migrations_dir=MIGRATIONS_DIR,
+            home=resolve_meiva_home(),
+        )
+        assert _MIGRATION in applied_migration_names(db_conn)
+        assert db_conn.execute(
+            "SELECT seq,session_id FROM agent_harness_epochs WHERE agent_id=%s", (agent.id,)
+        ).fetchall() == [(0, "older-thread")]
+        assert db_conn.execute("SELECT count(*) FROM runtime_harness_session_facts").fetchone() == (
+            0,
+        )

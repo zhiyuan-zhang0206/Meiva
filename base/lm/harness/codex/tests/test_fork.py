@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 
-from base.lm.harness.base_session import ForkSourceUnavailableError
+from base.lm.harness.base_session import ForkSourceUnavailableError, SessionAuthority
 from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import start
 from base.lm.harness.events import SessionBound, TurnCompleted
@@ -41,14 +41,25 @@ async def test_first_start_clones_the_sources_thread_then_resumes_the_clone(
     registry = FileSessionRegistry(tmp_path / "registry")
     _register(registry, SOURCE, "thread-src", tmp_path / "source-workspace")
     server = FakeAppServer(fork_thread_id=CLONE)
+    created: list[str] = []
+
+    async def is_blocked(_session: str) -> bool:
+        return False
+
+    async def record_creation(session: str) -> None:
+        assert registry.load(CHILD, harness="codex") is None
+        created.append(session)
+
     harness = await start(
         tmp_path,
         server=server,
         registry=registry,
         agent_id=CHILD,
         fork_source_agent_id=SOURCE,
+        authority=SessionAuthority(is_blocked, record_creation),
     )
     try:
+        assert created == [CLONE]
         assert server.methods().index("thread/fork") < server.methods().index("thread/resume")
         assert "thread/start" not in server.methods()
         fork_params = server.params_for("thread/fork")[0]

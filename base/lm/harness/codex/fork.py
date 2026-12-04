@@ -469,6 +469,7 @@ async def clone_codex(
     origin: SessionRecord,
     *,
     version: str,
+    on_created: Callable[[str], Awaitable[None]] | None = None,
 ) -> CloneEvidence:
     reserved = await asyncio.to_thread(journal.reserve)
     sealed = await asyncio.to_thread(journal.recover)
@@ -501,5 +502,7 @@ async def clone_codex(
     )
     floor = await asyncio.to_thread(_rollout_floor, home, context, receipt)
     evidence = CloneEvidence(context=context, effect_floor=floor)
+    if reserved and on_created is not None:
+        await on_created(child)
     await asyncio.to_thread(journal.seal, evidence)
     return evidence

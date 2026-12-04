@@ -11,12 +11,18 @@ import hashlib
 import json
 import sqlite3
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
+import psycopg
 import pytest
+from psycopg_pool import AsyncConnectionPool
 
 from base import paths
+from base.agents.epochs.session_facts import session_is_blocked
+from base.db.rows import IdRow, query_one
 from base.lm.harness import BackgroundItem, BackgroundKind
+from base.lm.harness.base_session import SessionAuthority
 from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import start as start_codex
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
@@ -329,10 +335,15 @@ def test_codex_transfer_collect_and_apply(tmp_path: Path) -> None:
     _assert_codex_refuses_foreign_history_row(dst_home, dst_user, payload)
 
 
-async def test_transferred_blocked_codex_session_opens_a_fresh_thread(tmp_path: Path) -> None:
+async def test_transferred_blocked_codex_session_opens_a_fresh_thread(
+    tmp_path: Path, db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
+) -> None:
     source_home, target_home = tmp_path / "source-home", tmp_path / "target-home"
     source_user, target_user = tmp_path / "source-user", tmp_path / "target-user"
-    agent = 7181
+    with db_conn.transaction():
+        row = query_one(db_conn, IdRow, "INSERT INTO agents DEFAULT VALUES RETURNING id")
+        assert row is not None
+        agent = row.id
     original = "01a182a6-b411-7c73-a6b1-02647427ab48"
     replacement = "01a182a6-b411-7c73-a6b1-02647427ab49"
     cwd = str(paths.workspace_path(source_home, agent))
@@ -340,9 +351,12 @@ async def test_transferred_blocked_codex_session_opens_a_fresh_thread(tmp_path: 
     source = FileSessionRegistry(paths.harness_sessions_dir(home=source_home))
     record = source.load(agent, harness="codex")
     assert record is not None
-    source.save(replace(record, created_epoch=2))
-    source.block_resume(agent, "codex")
-    source.save(replace(record, created_epoch=2, generation=3))
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO runtime_harness_session_facts "
+            "(agent_id,harness,session_id,created_epoch,blocked_epoch) VALUES (%s,'codex',%s,2,3)",
+            (agent, original),
+        )
     rollout = (
         source_user
         / ".codex"
@@ -366,30 +380,33 @@ async def test_transferred_blocked_codex_session_opens_a_fresh_thread(tmp_path: 
     )
     target = FileSessionRegistry(paths.harness_sessions_dir(home=target_home))
     moved = target.load(agent, harness="codex")
-    assert moved is not None
-    assert (moved.session_id, moved.blocked_session_id, moved.created_epoch) == (
-        original,
-        original,
-        2,
+    assert moved is not None and moved.session_id == original
+    assert (
+        json.loads(target.path(agent, "codex").read_bytes()).keys()
+        == json.loads(source.path(agent, "codex").read_bytes()).keys()
+    )
+    created: list[str] = []
+
+    async def record_creation(session: str) -> None:
+        created.append(session)
+
+    authority = SessionAuthority(
+        partial(session_is_blocked, aops_pool, agent, "codex"), record_creation
     )
     engine = await start_codex(
         target_user,
         server=FakeAppServer(thread_id=replacement),
         agent_id=agent,
         registry=target,
-        creation_epoch=9,
+        authority=authority,
     )
     try:
         assert "thread/start" in engine.server.methods()
         assert "thread/resume" not in engine.server.methods()
-        target.save(moved)
         fresh = target.load(agent, harness="codex")
-        assert fresh is not None
-        assert (fresh.session_id, fresh.blocked_session_id, fresh.created_epoch) == (
-            replacement,
-            original,
-            9,
-        )
+        assert fresh is not None and fresh.session_id == replacement
+        assert created == [replacement]
+        assert await session_is_blocked(aops_pool, agent, "codex", original)
     finally:
         await engine.stop()
 

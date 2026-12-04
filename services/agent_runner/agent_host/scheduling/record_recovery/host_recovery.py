@@ -12,6 +12,7 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from agent.ownership.hosted import admit_record_writer
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.agents.epochs.extent import extent_reader
+from base.agents.epochs.session_facts import record_session_creation, session_is_blocked
 from base.agents.runtime_events.model import TimelineConflictError
 from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.agent_contract import Harness
@@ -19,6 +20,7 @@ from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Timers
 from base.events.live.bus import EventBus
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES
+from base.lm.harness.base_session import SessionAuthority
 from base.lm.harness.registration import SecureRandom
 from base.lm.harness.registry import FileSessionRegistry
 from base.lm.harness.session.transcript.record_file import (
@@ -70,6 +72,14 @@ _STEP_ERRORS = (
 
 
 class HostRecordRecovery:
+    def session_authority(self, owner: RuntimeIncarnation | None) -> SessionAuthority | None:
+        if owner is None or (lease := owner.write_lease) is None:
+            return None
+        return SessionAuthority(
+            partial(session_is_blocked, self._pool, owner.agent_id, lease.harness),
+            partial(record_session_creation, self._pool, owner),
+        )
+
     def __init__(
         self,
         pool: AsyncConnectionPool[AsyncConnection],

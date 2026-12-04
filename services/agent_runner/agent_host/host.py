@@ -461,7 +461,6 @@ class AgentHost:
             await consume_claimed_inbounds(
                 self._pool, agent_id, incarnation=incarnation, unknown_execution=True
             )
-        lease = incarnation.write_lease if incarnation is not None else None
         return await build_runtime(
             agent_id,
             fingerprint,
@@ -480,7 +479,7 @@ class AgentHost:
             harness_environ=self._policy.harness_environ,
             harness_root=BridgeRootValues(
                 clock=self._policy.clock_factory(),
-                creation_epoch=lease.epoch if lease is not None else None,
+                session_authority=self._record_recovery.session_authority(incarnation),
                 controller_pid=self._policy.pid,
                 caller_registry=self._policy.browser_authority,
                 telemetry=self._policy.harness_otlp,

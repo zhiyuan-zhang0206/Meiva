@@ -8,7 +8,7 @@ from typing import Any
 
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_list
-from base.lm.harness.base_session import SessionBinding, SessionClock
+from base.lm.harness.base_session import SessionAuthority, SessionBinding, SessionClock
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.frames import as_object, as_text
 from base.lm.harness.codex.session import CodexSession
@@ -145,7 +145,7 @@ async def start(
     fork_source_agent_id: int | None = None,
     pinned_fork: PinnedFork | None = None,
     machine: str | None = None,
-    creation_epoch: int | None = None,
+    authority: SessionAuthority | None = None,
     **config_overrides: Any,
 ) -> Harness:
     fake = server if server is not None else FakeAppServer(pid=CODEX_PID if observe_pid else None)
@@ -163,7 +163,7 @@ async def start(
             fork_source_agent_id,
             pinned_fork,
             machine=machine,
-            creation_epoch=creation_epoch,
+            authority=authority,
         ),
         transport=fake,
         probe=scripted_probe,

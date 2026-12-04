@@ -1,4 +1,4 @@
-exports = ["chain.py", "extent.py", "model.py", "native_slice.py", "read.py", "write.py"]
+exports = ["chain.py", "extent.py", "model.py", "native_slice.py", "read.py", "session_facts.py", "write.py"]
 
 [uses]
 "chain.py" = ["model.py"]
