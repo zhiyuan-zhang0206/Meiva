@@ -241,3 +241,36 @@ def test_every_workflow_with_a_schedule_trigger_is_read_by_the_watch() -> None:
         "a workflow with a `schedule:` trigger that main-red-watch does not read is a red nobody "
         f"sees: {sorted(timed - watched)}"
     )
+
+
+def _assigned(path: Path, name: str) -> ast.expr:
+    for node in ast.parse(path.read_text()).body:
+        if isinstance(node, ast.Assign) and [
+            t.id for t in node.targets if isinstance(t, ast.Name)
+        ] == [name]:
+            return node.value
+    raise AssertionError(f"{name} not assigned in {path.name}")
+
+
+def test_the_round_runs_every_five_minutes_and_the_manifest_says_so() -> None:
+    import json
+
+    assert ast.literal_eval(_assigned(_ENTRY, "CRON")) == "*/5 * * * *"
+    manifest = json.loads((_ENTRY.parents[2] / "manifest.json").read_text())
+    (watch,) = [job for job in manifest["builtin_schedules"] if job["name"] == "main-red-watch"]
+    assert watch["cron_expr"] == "*/5 * * * *"
+
+
+def test_the_release_gate_stream_reads_main_only_so_pull_request_verifications_stay_out() -> None:
+    narrowed = ast.unparse(_assigned(_ENTRY, "_PR_RUNNING_WORKFLOWS"))
+    assert "_RELEASE_GATE" in narrowed
+
+
+def test_a_card_reaches_the_lead_and_the_cluster_operator_once_each() -> None:
+    notify = ast.unparse(_function(_ENTRY, "_notify_lead"))
+    assert "dict.fromkeys((report_agent, _COPY_AGENT))" in notify
+    assert ast.literal_eval(_assigned(_ENTRY, "_COPY_AGENT")) == 1818
+
+
+def test_the_push_gate_stream_is_gone() -> None:
+    assert "main-push.yml" not in _ENTRY.read_text()

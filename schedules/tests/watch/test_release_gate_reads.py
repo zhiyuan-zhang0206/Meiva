@@ -63,6 +63,7 @@ def test_the_window_is_paginated_using_api_total_count() -> None:
     [
         ("event", "workflow_dispatch"),
         ("event", "pull_request"),
+        ("event", "push"),
         ("head_branch", "feature"),
         ("path", ".github/workflows/refresh-test-durations.yml"),
         ("created_at", "not-a-date"),
@@ -101,3 +102,9 @@ def test_documented_path_ref_suffix_is_accepted() -> None:
     actual = {**row(), "path": ".github/workflows/release-gate.yml@main"}
     starts, _ = read_pages([response([actual]), response([actual])])
     assert starts == (NOW,)
+
+
+def test_push_verifications_never_count_as_cron_slots() -> None:
+    push = row(3, at=NOW - timedelta(minutes=10)) | {"event": "push"}
+    with pytest.raises(ValueError, match="does not belong to the requested stream"):
+        read_pages([response([row()], 100000), response([push, row()])])

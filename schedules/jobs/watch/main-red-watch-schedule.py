@@ -1,11 +1,12 @@
 # meiva:note
-# The main-red watch: every thirty minutes, read the newest post-merge runs of `main` and turn a
+# The main-red watch: every five minutes, read the newest post-merge runs of `main` and turn a
 # red that no green run explains into one card for the P0 lead.
 #
 # It exists because the queue that used to verify a merged tree is gone (retired 2026-11-01) and
-# `ci.yml` runs on no push to `main`: the six-hourly `release-gate`, the nightly duration refresh
-# and the nightly full run of `ci.yml` are the only evidence that `main` is green, and on
-# 2026-11-01 both scheduled runs of the gate went red without anyone seeing them. A red page is
+# `ci.yml` runs on no push to `main`: the `release-gate` verification of every merge (and its
+# six-hourly cron), the nightly duration refresh and the nightly full run of `ci.yml` are the
+# evidence that `main` is green, and on 2026-11-01 both scheduled runs of the gate went red without
+# anyone seeing them. A red page is
 # not a signal nobody is watching for; it is no signal at all.
 #
 # The decision lives in `schedules/plans/main_red.py` and the effects in
@@ -50,7 +51,6 @@ from schedules.plans.watch.main_red import (
     parse_failures,
     AUDIT_CHECK_STEPS,
     Failure,
-    GATE_CHECK_STEPS,
     NIGHTLY_STALE_AFTER,
     RunFacts,
     WEEKLY_STALE_AFTER,
@@ -62,13 +62,13 @@ from schedules.plans.watch.release_gate_slot import RELEASE_GATE_SLOT_CADENCE, S
 
 RunProcess = Callable[..., subprocess.CompletedProcess[str]]
 
-CRON = "*/30 * * * *"
+CRON = "*/5 * * * *"
+_FETCH_PAGE = 30
 _PROCESS_NAME = "main-red-watch"
 _EVENT_NAME = "main_red_watch_round"
 _RELEASE_GATE = "release-gate.yml"
 _NIGHTLY = "refresh-test-durations.yml"
 _CI_NIGHTLY = "ci.yml"
-_MAIN_PUSH = "main-push.yml"
 _SCHEDULED_AUDITS = "scheduled-audits.yml"
 _MODEL_PRICING = "update-model-pricing.yml"
 _BRANCH_PROTECTION = "audit-branch-protection.yml"
@@ -98,13 +98,14 @@ _PARTIAL_JOBS = frozenset({"data plane (macOS)"})
 # touched - its reds are confirmed and closed against the full-suite runs like everything else.
 _FULL_SUITE_WORKFLOWS = frozenset({_RELEASE_GATE, _NIGHTLY, _CI_NIGHTLY})
 _REPORT_AGENT = 405
+_COPY_AGENT = 1818
 _ENV_REPORT_AGENT = "MEIVA_MAIN_RED_REPORT_AGENT"
 _REPO = "zhiyuan-zhang0206/Meiva"
 # meiva:note
 # `ci.yml` also runs on every pull request, so its runs must be narrowed to the default branch:
 # a red pull-request run is that pull request's business, and reading it here would open cards
 # against `main` for a branch nobody merged.
-_PR_RUNNING_WORKFLOWS = frozenset({_CI_NIGHTLY})
+_PR_RUNNING_WORKFLOWS = frozenset({_CI_NIGHTLY, _RELEASE_GATE})
 
 
 def _state_path(home: Path) -> Path:
@@ -325,7 +326,7 @@ def _artifact_case_ids(artifact_id: int, scratch: Path, run_process: RunProcess)
 # meiva:note
 # `seen_at`/`seen_attempt` are the round's watermark, and they are applied here rather than only on
 # the way out: reading a run costs a jobs listing and one log download per failing job, and a round
-# that paid for runs it had already read would spend the difference every thirty minutes (task
+# that paid for runs it had already read would spend the difference every five minutes (task
 # #6509). It is also what keeps one broken run from blinding the stream -- a run whose jobs endpoint
 # answers 502 fails only the round that first had to read it, and the rounds after that skip it.
 # meiva:note
@@ -345,7 +346,7 @@ def fetch_runs(
 ) -> tuple[RunFacts, ...]:
     import json
 
-    listing = json.loads(_api(_runs_path(workflow, 10), run_process))
+    listing = json.loads(_api(_runs_path(workflow, _FETCH_PAGE), run_process))
     definitions: dict[str, str] = {}
     facts: list[RunFacts] = []
     for item in listing.get("workflow_runs", []):
@@ -373,13 +374,7 @@ def fetch_runs(
             failed = [job for job in jobs if job.get("conclusion") == "failure"]
             job_names = tuple(name for job in failed if isinstance(name := job.get("name"), str))
             parsed: list[Failure] = []
-            check_steps = (
-                GATE_CHECK_STEPS
-                if workflow == _MAIN_PUSH
-                else AUDIT_CHECK_STEPS
-                if workflow in _ALARM_WORKFLOWS
-                else frozenset[str]()
-            )
+            check_steps = AUDIT_CHECK_STEPS if workflow in _ALARM_WORKFLOWS else frozenset[str]()
             for job in failed:
                 name = job.get("name", "")
                 parsed.extend(
@@ -591,10 +586,11 @@ def _uncertified_commits(run_process: RunProcess) -> tuple[int | None, str | Non
 
 # meiva:note
 # The notice the watch owes whoever acts on its alerts: new `main-red` GitHub Issues (with link)
-# and the one-shot first-suspect notice reach the report lead via agent messaging rather than
-# retired task tracker.
+# and the one-shot first-suspect notice reach the report lead, copied to the Cluster Operator, via
+# agent messaging rather than retired task tracker.
 def _notify_lead(text: str, report_agent: int) -> None:
-    meiva.agents.send_message(report_agent, text)
+    for recipient in dict.fromkeys((report_agent, _COPY_AGENT)):
+        meiva.agents.send_message(recipient, text)
 
 
 def watch_round(*, inputs: ScheduleInputs, home: Path, report_agent: int) -> None:
@@ -630,7 +626,6 @@ def watch_round(*, inputs: ScheduleInputs, home: Path, report_agent: int) -> Non
             _RELEASE_GATE,
             _NIGHTLY,
             _CI_NIGHTLY,
-            _MAIN_PUSH,
             _SCHEDULED_AUDITS,
             _MODEL_PRICING,
             _BRANCH_PROTECTION,

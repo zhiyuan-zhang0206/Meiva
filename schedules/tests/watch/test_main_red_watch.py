@@ -399,11 +399,11 @@ def test_a_green_narrow_gate_does_not_close_a_card_the_nightly_opened(tmp_path: 
 
     _watch(
         tmp_path,
-        [_green("main-push.yml", "sha3", second, full_suite=False)],
+        [_green("scheduled-audits.yml", "sha3", second, full_suite=False)],
         opened=opened,
         closed=closed,
         heartbeats=[],
-        workflows=("main-push.yml",),
+        workflows=("scheduled-audits.yml",),
     )
     assert closed == []
 
@@ -460,7 +460,7 @@ def test_one_unreadable_stream_leaves_the_others_read_and_the_round_whole(tmp_pa
         workflow: str, _seen_at: datetime | None, _seen_attempt: int | None
     ) -> tuple[RunFacts, ...]:
         asked.append(workflow)
-        if workflow == "main-push.yml":
+        if workflow == "scheduled-audits.yml":
             raise RuntimeError(
                 "gh api repos/o/r/actions/runs/1/jobs failed: gh: Server Error (HTTP 502)"
             )
@@ -474,13 +474,13 @@ def test_one_unreadable_stream_leaves_the_others_read_and_the_round_whole(tmp_pa
         open_card=lambda card: opened.append(card) or 899,
         close_card=lambda task_id, reason: closed.append((task_id, reason)),
         emit=lambda payload: heartbeats.append(dict(payload)),
-        workflows=("release-gate.yml", "main-push.yml"),
+        workflows=("release-gate.yml", "scheduled-audits.yml"),
         liveness=(LivenessStream("nightly", "refresh-test-durations.yml", NIGHTLY_STALE_AFTER),),
         notify=None,
     )
 
-    assert asked == ["release-gate.yml", "main-push.yml"]
-    assert "stream main-push.yml unreadable" in line
+    assert asked == ["release-gate.yml", "scheduled-audits.yml"]
+    assert "stream scheduled-audits.yml unreadable" in line
     assert "HTTP 502" in line
     assert heartbeats[0] | {"suspects": None, "suspects_dropped": None} == {
         "rounds": 1,
@@ -494,7 +494,7 @@ def test_one_unreadable_stream_leaves_the_others_read_and_the_round_whole(tmp_pa
         "unreadable": 1,
         "stream_errors": [
             {
-                "workflow": "main-push.yml",
+                "workflow": "scheduled-audits.yml",
                 "error": (
                     "RuntimeError: gh api repos/o/r/actions/runs/1/jobs failed: "
                     "gh: Server Error (HTTP 502)"
@@ -735,7 +735,7 @@ def test_an_unreadable_range_still_opens_the_card_and_says_so(tmp_path: Path) ->
 
 # meiva:note
 # A slot leg that cannot be read is not a quiet slot. Skipping it keeps the round and its heartbeat
-# alive, which is right -- but three quiet rounds in a row would otherwise be indistinguishable from
+# alive, which is right -- but eighteen quiet rounds in a row would otherwise be indistinguishable from
 # a gate that keeps its schedule. The count lives in the ledger so the round says so, and the first
 # readable round afterwards says how long it was dark.
 def test_an_unreadable_slot_leg_reports_itself_instead_of_going_quiet(tmp_path: Path) -> None:
@@ -750,7 +750,7 @@ def test_an_unreadable_slot_leg_reports_itself_instead_of_going_quiet(tmp_path: 
             close_card=lambda _task, _reason: None,
             unreadable="RuntimeError: 502",
         )
-        for _ in range(3)
+        for _ in range(18)
     ]
     back = slot_round(
         state_path=path,
@@ -766,9 +766,9 @@ def test_an_unreadable_slot_leg_reports_itself_instead_of_going_quiet(tmp_path: 
         close_card=lambda _task, _reason: None,
     )
 
-    assert quiet[:2] == [None, None]
-    assert quiet[2] is not None and "3 consecutive rounds" in quiet[2]
-    assert back is not None and "readable again after 3 unreadable" in back
+    assert quiet[:17] == [None] * 17
+    assert quiet[17] is not None and "18 consecutive rounds" in quiet[17]
+    assert back is not None and "readable again after 18 unreadable" in back
 
 
 # meiva:note

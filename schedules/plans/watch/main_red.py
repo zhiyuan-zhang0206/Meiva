@@ -29,7 +29,6 @@ __all__ = [
     "FAILURE_INFRA",
     "FAILURE_TEST",
     "FAILURE_UNNAMED",
-    "GATE_CHECK_STEPS",
     "NIGHTLY_STALE_AFTER",
     "STATE_CONFIRMED",
     "STATE_INFRA",
@@ -319,17 +318,6 @@ def _infrastructure_marker(log_text: str) -> str | None:
 
 
 # meiva:note
-# The steps of the push gate that are themselves the checks. A gate run cannot report a JUnit
-# failure for `meizel check` — it prints no `FAILED <test>` line — so the step that failed has to
-# name the red, or a real violation would be read as an infra fault and open no card.
-GATE_CHECK_STEPS = frozenset(
-    {
-        "Locality gate (full meizel check)",
-        "Every hook script enters a scratch home before application code",
-    }
-)
-
-# meiva:note
 # The steps of the alarm workflows (`_ALARM_WORKFLOWS`) that are themselves the checks: the two
 # audits of `scheduled-audits.yml`; the two steps of `update-model-pricing.yml` that read the
 # vendors' pages and write the catalog; and the step of `audit-branch-protection.yml` that ends the
@@ -371,8 +359,7 @@ def parse_failures(
     # meiva:link docs/history/2026-11-15/scheduled-audits-gitleaks-watch.md
     for step in failed_steps:
         if step in check_steps:
-            kind = FAILURE_CHECK if step in AUDIT_CHECK_STEPS else FAILURE_TEST
-            return (Failure(f"{job_name} / {step}", kind, job_name),)
+            return (Failure(f"{job_name} / {step}", FAILURE_CHECK, job_name),)
     # meiva:note
     # The run's own JUnit artifact, when the log named nothing (task #6487). The id is built the way
     # the log builds it -- `file::name` -- so one test keeps one fingerprint whichever route named
@@ -490,11 +477,14 @@ def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bo
             # meiva:note
             # An unnameable red is confirmed on its first sighting: there is nothing to wait for a
             # second time, because the doubt two strikes answer -- "is this case flaky?" -- does not
-            # exist when the doubt is "can the watch read this log at all". Every other class keeps
-            # the second sighting, which is what stops one bad runner from opening a card.
+            # exist when the doubt is "can the watch read this log at all". A red that survived a
+            # rerun (`attempt > 1`: the failed jobs of the same commit ran again and failed again)
+            # has been executed twice, so it is confirmed on first sight too. Every other class
+            # keeps the second sighting, which is what stops one bad runner from opening a card.
             state = (
                 STATE_CONFIRMED
                 if failure.kind in {FAILURE_UNNAMED, FAILURE_CHECK}
+                or (failure.kind == FAILURE_TEST and run.attempt > 1)
                 else STATE_SUSPECTED
             )
             created = Entry(

@@ -5,7 +5,7 @@
 #
 # Nothing here decides whether a red is real; that is the plan's judgement. This file owns the two
 # things the plan cannot know: which runs were already read (a watermark per workflow, so a
-# thirty-minute cadence does not re-download logs), and the state ledger that maps open reds to
+# five-minute cadence does not re-download logs), and the state ledger that maps open reds to
 # their GitHub Issues (`issue_number`).
 #
 # A round reads several streams and each read can fail on its own: a renamed or disabled workflow

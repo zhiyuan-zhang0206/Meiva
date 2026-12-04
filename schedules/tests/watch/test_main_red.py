@@ -14,7 +14,6 @@ from schedules.plans.watch.main_red import (
     FAILURE_CHECK,
     JunitEvidence,
     FAILURE_INFRA,
-    GATE_CHECK_STEPS,
     FAILURE_TEST,
     FAILURE_UNNAMED,
     NIGHTLY_STALE_AFTER,
@@ -114,6 +113,36 @@ def test_the_same_red_twice_on_one_commit_confirms() -> None:
     assert first.confirmed == ()
     assert len(second.confirmed) == 1
     assert second.confirmed[0].red_count == 2
+
+
+def test_a_red_that_survived_a_rerun_confirms_on_its_first_sighting() -> None:
+    rerun = replace(_red(_GATE, "aaa111", "2026-12-04T08:00:00+00:00", _WATCH_WORK), attempt=2)
+
+    plan = apply_run({}, rerun)
+
+    assert len(plan.confirmed) == 1
+    assert plan.confirmed[0].state == STATE_CONFIRMED
+    assert plan.confirmed[0].first_seen_sha == "aaa111"
+
+
+def test_a_first_attempt_red_still_waits_for_its_second_sighting() -> None:
+    plan = apply_run({}, _red(_GATE, "aaa111", "2026-12-04T08:00:00+00:00", _WATCH_WORK))
+
+    assert plan.confirmed == ()
+    assert [entry.state for entry in dict(plan.entries).values()] == [STATE_SUSPECTED]
+
+
+def test_an_infrastructure_failure_on_a_rerun_is_still_never_confirmed() -> None:
+    run = replace(
+        _red(_GATE, "aaa111", "2026-12-04T08:00:00+00:00"),
+        failures=(Failure("runner shutdown", FAILURE_INFRA),),
+        attempt=2,
+    )
+
+    plan = apply_run({}, run)
+
+    assert plan.confirmed == ()
+    assert dict(plan.entries) == {}
 
 
 def test_four_red_slots_produce_one_card_and_a_count_of_four() -> None:
@@ -450,68 +479,6 @@ def test_a_stream_not_yet_observed_for_a_threshold_is_not_reported() -> None:
 
 
 # meiva:note
-# The push gate's checks print no JUnit line, so a failed check step is the only thing that can name
-# its red. Without this a `meizel check` violation would read as an unnamed failure — infra — and
-# open no card, which is the case the gate exists for.
-def test_a_failed_gate_check_step_names_the_red_instead_of_going_infra() -> None:
-    named = parse_failures(
-        "meizel: 1 violations [unresolved-import: 1]",
-        job_name="main push gate (locality graph + hook scripts)",
-        suite_step_failed=True,
-        failed_steps=("Locality gate (full meizel check)",),
-        check_steps=GATE_CHECK_STEPS,
-    )
-    unnamed = parse_failures(
-        "meizel: 1 violations [unresolved-import: 1]",
-        job_name="main push gate (locality graph + hook scripts)",
-        suite_step_failed=True,
-        failed_steps=("Install Python deps",),
-        check_steps=GATE_CHECK_STEPS,
-    )
-
-    assert [failure.kind for failure in named] == [FAILURE_TEST]
-    assert "Locality gate (full meizel check)" in named[0].test_id
-    # meiva:note
-    # 2026-11-07 changed what an unnamed step means. It used to be infra -- "installs fail for
-    # reasons that are nobody's regression" -- and that judgement is what let a red structure lane
-    # on `main` leave no record at all. It now reports as `unnamed`, naming the step, and the step
-    # name in the fingerprint is the list a mapping would have to cover.
-    assert [failure.kind for failure in unnamed] == [FAILURE_UNNAMED]
-    assert "Install Python deps" in unnamed[0].test_id
-
-
-# meiva:note
-# A runner that never started a step is GitHub's fault, not `main`'s: the infra marker still wins,
-# so a codeload outage cannot be read as a red of the tree.
-def test_a_runner_that_never_started_stays_infra_even_for_the_gate() -> None:
-    failures = parse_failures(
-        "An action could not be found at the URI 'https://codeload.github.com/...'",
-        job_name="main push gate (locality graph + hook scripts)",
-        suite_step_failed=True,
-        failed_steps=("Locality gate (full meizel check)",),
-        check_steps=GATE_CHECK_STEPS,
-    )
-
-    assert [failure.kind for failure in failures] == [FAILURE_INFRA]
-
-
-# meiva:note
-# The step names are the contract between the workflow and the watch: renaming a step in
-# `main-push.yml` would silently stop a failing check from naming itself, which is a hole no other
-# test would see.
-def test_the_gate_step_names_exist_in_the_workflow() -> None:
-    from pathlib import Path
-
-    import yaml
-
-    root = Path(__file__).resolve().parents[3]
-    workflow = yaml.safe_load((root / ".github" / "workflows" / "main-push.yml").read_text())
-    names = {step.get("name") for step in workflow["jobs"]["gate"]["steps"]}
-
-    assert names >= GATE_CHECK_STEPS, GATE_CHECK_STEPS - names
-
-
-# meiva:note
 # A stale note that stops at "check whether GitHub delayed it" hands the reader a diagnosis and no
 # action. The stream that knows what its own workflow costs supplies the make-up command, and the
 # note ends with it; a stream that never supplied one keeps exactly the note it had before.
@@ -676,24 +643,6 @@ def test_an_unnamed_log_takes_its_case_from_the_artifact() -> None:
     assert [failure.test_id for failure in from_log] == [
         "tests/e2e/fakes/test_a.py::test_from_the_log"
     ], "a log that named a case is not overridden by the artifact"
-
-
-# meiva:note
-# The check step of the push gate is a red of that check, not of a test, so it is answered before
-# the artifact is even consulted -- the gate publishes no JUnit and its step name is the whole
-# evidence.
-def test_a_gate_check_step_wins_over_the_artifact() -> None:
-    step = "Locality gate (full meizel check)"
-    parsed = parse_failures(
-        "some output\n",
-        job_name="meizel gate",
-        suite_step_failed=True,
-        failed_steps=(step,),
-        check_steps=GATE_CHECK_STEPS,
-        junit=JunitEvidence(("tests/x.py::test_y",)),
-    )
-
-    assert [failure.test_id for failure in parsed] == [f"meizel gate / {step}"]
 
 
 # meiva:note

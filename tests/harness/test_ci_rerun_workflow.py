@@ -186,12 +186,47 @@ def test_verified_fork_head_is_not_confused_with_base_repository(tmp_path: Path)
         {"RUN_ATTEMPT": "2"},
         {"RUN_CONCLUSION": "skipped"},
         {"NEWEST_RUN": "101"},
-        {"RUN_EVENT": "push"},
         {"RUN_EVENT": "workflow_dispatch"},
     ],
 )
 def test_stale_or_unverified_event_never_posts(tmp_path: Path, overrides: dict[str, str]) -> None:
     result, calls = run_retry(tmp_path, **overrides)
+    assert result.returncode == 0, result.stderr
+    assert not any("POST" in call for call in calls)
+
+
+_PUSH = {
+    "RUN_EVENT": "push",
+    "WORKFLOW_NAME": "Release gate",
+    "HEAD_BRANCH": "main",
+    "PR_NUMBER": "",
+}
+
+
+def test_a_failed_verification_of_main_reruns_once_without_a_pull_request(tmp_path: Path) -> None:
+    result, calls = run_retry(tmp_path, **_PUSH)
+    assert result.returncode == 0, result.stderr
+    assert [call for call in calls if "POST" in call] == [
+        ["api", "--method", "POST", f"repos/{REPO}/actions/runs/100/rerun-failed-jobs"]
+    ]
+    assert not any("/pulls/" in arg for call in calls for arg in call)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"HEAD_BRANCH": "feature"},
+        {"HEAD_REPO": "other/repo"},
+        {"RUN_ATTEMPT": "2"},
+        {"RUN_CONCLUSION": "cancelled"},
+        {"RUN_CONCLUSION": "skipped"},
+        {"NEWEST_RUN": "101"},
+    ],
+)
+def test_a_push_run_that_is_not_a_first_failed_verification_of_main_never_posts(
+    tmp_path: Path, overrides: dict[str, str]
+) -> None:
+    result, calls = run_retry(tmp_path, **{**_PUSH, **overrides})
     assert result.returncode == 0, result.stderr
     assert not any("POST" in call for call in calls)
 
@@ -249,10 +284,10 @@ def test_ci_flow_never_queries_job_conclusions(tmp_path: Path) -> None:
     assert not any("/jobs" in arg for call in calls for arg in call)
 
 
-def test_trigger_whitelist_names_the_ci_workflow() -> None:
+def test_trigger_whitelist_names_the_ci_and_release_gate_workflows() -> None:
     # YAML 1.1 parses the bare `on` key as boolean True, not the string "on".
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci-rerun.yml").read_text())
-    assert workflow[True]["workflow_run"]["workflows"] == ["CI"]
+    assert workflow[True]["workflow_run"]["workflows"] == ["CI", "Release gate"]
     env = workflow["jobs"]["rerun-failed-jobs"]["env"]
     assert env["WORKFLOW_NAME"] == "${{ github.event.workflow_run.name }}"
 
@@ -268,6 +303,9 @@ def test_dispatcher_prefilter_mirrors_the_first_guard_clauses() -> None:
         contains(fromJSON('["failure","timed_out","action_required","startup_failure","cancelled"]'),
                   github.event.workflow_run.conclusion)
         && github.event.workflow_run.run_attempt == 1
-        && github.event.workflow_run.event == 'pull_request'"""
+        && ((github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.name == 'CI')
+            || (github.event.workflow_run.event == 'push' && github.event.workflow_run.name == 'Release gate'
+                && github.event.workflow_run.conclusion != 'cancelled'
+                && github.event.workflow_run.head_branch == 'main'))"""
     assert condition == " ".join(expected.split())
     assert "does not need a rerun" in retry_script()
