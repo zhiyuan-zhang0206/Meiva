@@ -9,6 +9,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, sql
 
+from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.agents.history.transcript_timeline.record.fork_floor import fork_floor_path
 from base.api_contracts.agent_contract import Harness
 from base.clock import Timers
@@ -16,7 +17,7 @@ from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import async_write_transaction
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.log import logger
-from base.native_process.runtime_incarnation import RuntimeIncarnation
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     PriorRange,
     available,
@@ -213,6 +214,8 @@ class Launches:
             _ = await self._store.register(
                 incarnation, spec, writer_closed=True, seal_open_prior=True
             )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
         except Exception:
             self._backoff.record(agent_id, row.seq)
             raise
@@ -353,6 +356,8 @@ class Launches:
             await self._store.identify_launch(
                 incarnation, replace(pending, session_id=stored.session_id)
             )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
         except Exception:
             self._backoff.record(agent_id, row.seq)
             raise
@@ -425,6 +430,8 @@ class Launches:
             _ = await self._store.register(
                 incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
             )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
         except Exception:
             self._backoff.record(agent_id, row.seq)
             raise
@@ -449,6 +456,8 @@ class Launches:
         if row is None:
             return
         spec = row.spec()
+        if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
+            return
         record = await asyncio.to_thread(self._matching_record, spec, warn_mismatch=True)
         if record is None:
             return
@@ -493,9 +502,16 @@ class Launches:
         if registration is None:
             return
         attached, sources = registration
-        _ = await self._store.register(
-            incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
-        )
+        try:
+            _ = await self._store.register(
+                incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
+            )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
+        except Exception:
+            self._backoff.record(spec.agent_id, spec.epoch)
+            raise
+        self._backoff.clear(spec.agent_id, spec.epoch)
 
     async def wake_ids(self, machine: str, *, limit: int, interval_s: float) -> list[int]:
         async with async_write_transaction(self._store.pool) as conn:
@@ -582,6 +598,8 @@ class Launches:
         ready: list[int] = []
         for row in due:
             spec = row.spec()
+            if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
+                continue
             record = self._matching_record(spec, warn_mismatch=False)
             if record is not None and (
                 spec.session_id is None or self._locate_ready(spec, record, row.source_start)
