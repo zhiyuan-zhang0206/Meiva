@@ -253,6 +253,8 @@ class RecordStore:
 
     async def retry_usage(self, owner: RuntimeIncarnation, machine: str) -> None:
         async with self.pool.connection() as conn:
+            if not await available(conn):
+                return
             work = await usage_work(conn, owner.agent_id, machine, _USAGE_RETRY_BATCH)
         for item in work:
             await self._settle_usage_after_commit(owner, machine, item)

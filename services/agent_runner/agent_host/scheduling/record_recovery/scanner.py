@@ -144,6 +144,8 @@ class RecordRecovery:
     async def wake_ids(self, machine: str) -> list[int]:
         bindings = await due_bindings(self.store.pool, machine, self._limit, self._interval_s)
         async with self.store.pool.connection() as conn:
+            if not await available(conn):
+                return []
             pending = await pending_usage_agents(conn, machine, self._limit)
             sources = await sources_for(conn, [binding.binding_id for binding in bindings])
             usage = await unsealed_bindings(conn, [binding.binding_id for binding in bindings])
