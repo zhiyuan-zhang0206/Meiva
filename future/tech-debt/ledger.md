@@ -184,3 +184,10 @@ fixture/incident scope.
 - **evidence**: `tests/fixtures/leak_guard.py` reads signal handlers through the C module `_signal.getsignal` directly (the `signal.getsignal` wrapper costs three Python frames per signal and per read, and the guard reads them around every test). The `_signal` module ships no stub, so the import carries its original `# pyright: ignore[reportMissingImports]` and the callable is typed by a cast (`_getsignal = cast("Callable[[int], Any]", _signal.getsignal)`). Revive when the stdlib stubs cover `_signal`, or when the guard's read is cheap enough to go through `signal.getsignal`; the ignore then goes.
 - **first-seen**: 2026-11-03 (top-level tests/ promotion)
 - **last-verified**: 2026-11-03
+
+### boundary:tests-clock-shift-baseline
+- **class**: boundary
+- **status**: open
+- **evidence**: `tests/clock_shift_baseline.txt` lists 113 tests that fail when only the Python wall clock is shifted ahead (`--clock-at=in:24h`): rows stamped by PostgreSQL `now()`, TTLs and file/process timestamps keep real time, and about 20 tests read the system clock next to an injected time. The smell is production code that reads `datetime.now()`/`now()` (106 direct reads and 202 SQL `now()` sites on 2026-12-04) instead of taking an injected `Clock` and passing its time into SQL. Each entry is deleted when its test is rewritten to take `Clock`; the file only shrinks.
+- **first-seen**: 2026-12-04 (PR #9506)
+- **last-verified**: 2026-12-04
