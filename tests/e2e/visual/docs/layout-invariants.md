@@ -103,7 +103,7 @@ reached exactly one handler. "After 24 chunks" is therefore a fact about the
 events fed — no sleep, no animation-frame count, and no waiting on a real turn.
 Two cases; only the second can fail:
 
-- Both rules are measured at rest and after the chunks: the 0.5 s `llm_keepalive`
+- Both rules are measured at rest and after the chunks: the scripted stream cadence
   beats re-render this surface twice a second, and the floor must not move.
 - A 10-line draft has already grown the composer band, and the sidebar rule must
   hold its resting y through the draft and through every chunk while the band

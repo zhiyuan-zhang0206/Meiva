@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, assert_never
 
@@ -42,7 +42,6 @@ from base.lm.system_note import unwrap_system_note
 
 __all__ = [
     "build_timeline_items",
-    "timeline_default_limit",
 ]
 
 
@@ -412,11 +411,6 @@ def _fallback_human_item(msg_idx: int, content: str, created_at: str | None) -> 
         created_at=created_at,
         inbound_id=None,
     )
-
-
-# meiva:link base/agents/history/docs/timeline/timeline.md
-def timeline_default_limit(*, limit_reader: Callable[[], int]) -> int:
-    return limit_reader()
 
 
 def ai_message_items(

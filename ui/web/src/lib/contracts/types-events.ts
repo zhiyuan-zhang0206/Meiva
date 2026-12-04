@@ -155,11 +155,6 @@ export interface TokenUsageEvent extends BaseEvent {
   readonly output_tokens: number;
   readonly reasoning_tokens?: number;
 }
-export interface LLMKeepaliveEvent extends BaseEvent {
-  readonly role: "llm_keepalive";
-  readonly msg_idx: number;
-  readonly content: "";
-}
 export interface LLMDoneEvent extends BaseEvent {
   readonly role: "llm_done";
 }
@@ -265,7 +260,6 @@ export type SystemEvent =
   | OngoingChangedEvent
   | WorkspacePanelsResyncEvent
   | TokenUsageEvent
-  | LLMKeepaliveEvent
   | LLMDoneEvent
   | AgentSpawnedEvent
   | AgentUpdatedEvent

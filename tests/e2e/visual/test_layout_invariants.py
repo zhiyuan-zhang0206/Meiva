@@ -615,7 +615,7 @@ def test_bottom_rule_gap_is_halved(
 
 # meiva:note
 # A streaming turn re-renders this surface at the turn's own pace — the 0.5 s
-# `llm_keepalive` beats make that rate a property of the protocol. The bottom rule
+# The synthetic SSE stream drives these chunks at a fixed cadence. The bottom rule
 # is the floor of the screen: chunks arriving must not move it. The stream here is
 # driven from Python (`scripted_sse`), so "after 24 chunks" is a fact about the
 # events fed rather than about a sleep, and the assertion is a distance in pixels

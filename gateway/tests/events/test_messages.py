@@ -587,54 +587,36 @@ def test_new_quote_post_rejects_eval_isolated_result_reader(
     assert _pending_rows(db_conn, tid) == []
 
 
-def test_quote_post_rejects_unretained_and_out_of_depth_checkpoints(
+def test_quote_post_rejects_a_positional_id_even_for_retained_history(
     db_conn: psycopg.Connection, *, machine_identity: MachineIdentityReader
 ) -> None:
     from langchain_core.messages import AIMessage, SystemMessage
 
     from base.config import settings
-    from gateway.tests.auth.gateway_config import reconfigure
     from gateway.tests.support.checkpoints.stored import put_checkpoint
 
     tid = _seed_agent(db_conn, local_machine=machine_identity)
-    older = put_checkpoint(
+    stored = put_checkpoint(
         settings.data_plane.db_url,
         tid,
-        [SystemMessage(content="system"), AIMessage(id="old-source", content="old")],
+        [SystemMessage(content="system"), AIMessage(id="retained-source", content="old text")],
         version="1",
         boundary=True,
     )
-    _ = put_checkpoint(
-        settings.data_plane.db_url,
-        tid,
-        [SystemMessage(content="system"), AIMessage(id="newer-source", content="newer")],
-        version="2",
-        boundary=True,
-    )
-    live = put_checkpoint(
-        settings.data_plane.db_url, tid, [AIMessage(id="live-source", content="live")], version="3"
-    )
     with gateway_test_client(machine=machine_identity) as client:
-        _ = reconfigure(client, timeline_compact_history=1)
-        for source_item_id, source_message_id in [
-            (f"s2.{older}.0.0", "old-source"),
-            (f"s1.{live}.0.0", "live-source"),
-            ("s1.nonexistent-checkpoint.0.0", "missing"),
-        ]:
-            response = client.post(
-                f"/api/agents/{tid}/messages",
-                json={
-                    "content": "Explain",
-                    "source": "user",
-                    "quote": {
-                        "source_agent_id": tid,
-                        "source_item_id": source_item_id,
-                        "source_message_id": source_message_id,
-                        "author": "Agent",
-                        "text": "selection",
-                    },
+        response = client.post(
+            f"/api/agents/{tid}/messages",
+            json={
+                "content": "Explain",
+                "source": "user",
+                "quote": {
+                    "source_agent_id": tid,
+                    "source_item_id": f"s1.{stored}.0.0",
+                    "author": "Agent",
+                    "text": "old text",
                 },
-            )
-            assert response.status_code == 422, response.text
-            assert "Retained quote source is no longer available" in response.json()["detail"]
+            },
+        )
+    assert response.status_code == 422, response.text
+    assert "stable identity" in response.json()["detail"]
     assert _pending_rows(db_conn, tid) == []

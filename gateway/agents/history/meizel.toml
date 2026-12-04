@@ -9,5 +9,4 @@ exports = ["configuration.py", "conversation.py", "inbound.py", "record_timeline
 
 [purity]
 "__init__.py" = "strict"
-"cursor.py" = "strict"
 "read_inputs.py" = "strict"
