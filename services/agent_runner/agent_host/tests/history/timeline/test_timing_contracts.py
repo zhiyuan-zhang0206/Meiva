@@ -1,17 +1,15 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.runtime_events.timing import (
     BlockIdentity,
-    BlockObservation,
     ObservationLedger,
     TurnTiming,
 )
 from base.api_contracts.runtime_event import format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.events.live.projection import ReasoningStart, TimelineDraft
-from services.agent_runner.agent_host.runtime_timeline import TimelineScope, publication_intent
+from services.agent_runner.agent_host.runtime_timeline import TimelineScope
 from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
 
 
@@ -122,13 +120,10 @@ def test_unkeyed_drafts_leave_capacity_for_delayed_durable_observations() -> Non
 
 
 def test_native_message_position_has_a_new_identity_after_compaction() -> None:
-    from uuid import uuid4
 
-    from base.api_contracts.user_delivery import UserDeliveryMode
     from base.clock.tests.fakes import clock_at
     from base.native_process.runtime_incarnation import RuntimeWriteLease
     from base.native_process.turn_identity import HostedTurnResources, NativeTurn
-    from services.agent_runner.agent_host.runtime_timeline import TimelineScope
     from services.agent_runner.agent_host.timeline.drafts import NativeDrafts
 
     opened = datetime(2026, 12, 4, 5, 0, 0, tzinfo=UTC)
@@ -160,12 +155,9 @@ def test_native_message_position_has_a_new_identity_after_compaction() -> None:
 
 
 def test_native_block_without_an_observation_or_message_time_is_untimed() -> None:
-    from uuid import uuid4
 
     from langchain_core.messages import AIMessage
 
-    from base.api_contracts.user_delivery import UserDeliveryMode
-    from services.agent_runner.agent_host.runtime_timeline import TimelineScope
     from services.agent_runner.agent_host.timeline.native import project_native_messages
 
     context = uuid4()
@@ -182,21 +174,3 @@ def test_native_block_without_an_observation_or_message_time_is_untimed() -> Non
     )
     assert len(events) == 1
     assert (events[0].started_at, events[0].ended_at) == (None, None)
-
-
-def test_on_admission_activation_publishes_only_replies_from_the_new_stream() -> None:
-    cutoff = datetime(2026, 12, 4, 11, tzinfo=UTC)
-    scope = TimelineScope(0, uuid4(), UserDeliveryMode.PREFIX.value, True, cutoff)
-    key = "A" * 43
-    historical = TimelineItem(
-        item_id="1.0",
-        kind="agent_chat",
-        payload="previous reply",
-        created_at=format_utc_ms(cutoff - timedelta(seconds=1)),
-    )
-    assert publication_intent(historical, key, "previous", scope) is None
-    unknown = historical.model_copy(update={"created_at": None})
-    assert publication_intent(unknown, key, "unknown", scope) is None
-    observation = BlockObservation(started_at=cutoff, ended_at=cutoff)
-    live = publication_intent(unknown, key, "new", scope, observation=observation)
-    assert live is not None and live.business_key == "new"

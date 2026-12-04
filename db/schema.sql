@@ -475,7 +475,7 @@ CREATE TABLE IF NOT EXISTS public.agent_runtime_streams (
     active BOOLEAN NOT NULL DEFAULT false,
     epoch INTEGER NOT NULL,
     context_id UUID NOT NULL,
-    admitted_history_cutoff_at TIMESTAMPTZ,
+    native_history_checkpoint_id TEXT,
     CHECK (retention_floor >= 0 AND last_seq >= retention_floor),
     FOREIGN KEY (agent_id, epoch) REFERENCES public.agent_harness_epochs(agent_id, seq)
         ON DELETE CASCADE
@@ -740,9 +740,9 @@ BEGIN
     IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'meiva_runner') THEN
         REVOKE ALL ON public.agent_runtime_import_proofs, public.agent_runtime_legacy_aliases FROM meiva_runner;
         GRANT SELECT ON public.agent_runtime_streams TO meiva_runner;
-        GRANT INSERT (agent_id, epoch, context_id, active, admitted_history_cutoff_at)
+        GRANT INSERT (agent_id, epoch, context_id, active, native_history_checkpoint_id)
             ON public.agent_runtime_streams TO meiva_runner;
-        GRANT UPDATE (last_seq, epoch, context_id, active, admitted_history_cutoff_at)
+        GRANT UPDATE (last_seq, epoch, context_id, active, native_history_checkpoint_id)
             ON public.agent_runtime_streams TO meiva_runner;
         GRANT SELECT, INSERT ON public.agent_runtime_events, public.agent_runtime_effect_cursors,
             public.agent_runtime_effects TO meiva_runner;
@@ -2104,6 +2104,7 @@ INSERT INTO schema_migrations (name) VALUES ('20261101T170000_schema-baseline');
 INSERT INTO schema_migrations (name) VALUES ('20261130T042900_harness-auth-retirement');
 INSERT INTO schema_migrations (name) VALUES ('20261130T043400_agent-display-to-user');
 INSERT INTO schema_migrations (name) VALUES ('20261129T221343_runtime-write-lease');
+INSERT INTO schema_migrations (name) VALUES ('20261204T115350_runtime-stream-admission');
 INSERT INTO schema_migrations (name) VALUES ('20261128T155000_external-fork-birth');
 
 -- The eight deltas the 2026-11-01 reset folded into this file, stamped so a fresh

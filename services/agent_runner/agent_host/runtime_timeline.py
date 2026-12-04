@@ -1,7 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from psycopg import AsyncConnection
@@ -20,7 +19,7 @@ from base.agents.runtime_events.model import (
 )
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
 from base.agents.runtime_events.timing import BlockIdentity, BlockObservation, ObservationLedger
-from base.api_contracts.runtime_event import RuntimeEventKind, parse_utc_ms
+from base.api_contracts.runtime_event import RuntimeEventKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
@@ -53,7 +52,6 @@ class TimelineScope:
     context_id: UUID
     mode: str
     reference_ready: bool
-    admitted_history_cutoff_at: datetime | None = None
 
 
 async def active_scope[Row](
@@ -67,8 +65,7 @@ async def active_scope[Row](
         """
         SELECT s.epoch,s.context_id,COALESCE(a.config_overlay->>'user_delivery_mode',
                a.birth_config->>'user_delivery_mode',%s) AS mode,
-               EXISTS(SELECT 1 FROM schema_migrations WHERE name=%s) AS reference_ready,
-               s.admitted_history_cutoff_at
+               EXISTS(SELECT 1 FROM schema_migrations WHERE name=%s) AS reference_ready
         FROM agent_runtime_streams s JOIN agents_meta a ON a.id=s.agent_id
         WHERE s.agent_id=%s AND s.active
         """,
@@ -141,8 +138,6 @@ def publication_intent(
     key: str,
     business_key: str,
     scope: TimelineScope,
-    *,
-    observation: BlockObservation | None = None,
 ) -> EffectIntent | None:
     mode = UserDeliveryMode(scope.mode)
     if not scope.reference_ready or mode is UserDeliveryMode.SDK:
@@ -154,15 +149,6 @@ def publication_intent(
         or not item.payload.strip()
     ):
         return None
-    if scope.admitted_history_cutoff_at is not None:
-        observed_end = None if observation is None else observation.ended_at
-        if observed_end is None and item.created_at is not None:
-            try:
-                observed_end = parse_utc_ms(item.created_at)
-            except ValueError:
-                return None
-        if observed_end is None or observed_end < scope.admitted_history_cutoff_at:
-            return None
     return EffectIntent(
         kind=EffectKind.PUBLICATION,
         business_key=business_key,

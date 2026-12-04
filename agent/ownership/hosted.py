@@ -47,6 +47,7 @@ from agent.ownership.lifecycle_plan import (
 from agent.ownership.lifecycle_plan import (
     TurnSettlement as TurnSettlement,
 )
+from agent.ownership.runtime_stream import BindAdmittedRecord as BindAdmittedRecord
 from agent.ownership.runtime_stream import activate_admitted_stream
 from agent.ownership.transfer_admission import lock_launchable_placement, lock_local_placement
 from base.agents.epochs.model import RecordExtentReader, SwitchExtents
@@ -355,6 +356,7 @@ async def admit_hosted_runtime(
     resident: RuntimeIncarnation | None = None,
     admission_attempt_id: UUID | None = None,
     check_receipt: bool = True,
+    bind_admitted_record: BindAdmittedRecord | None = None,
 ) -> RuntimeIncarnation | None:
     _ = db
     prepared: tuple[UUID, RuntimeIncarnation, Event] | None = None
@@ -379,7 +381,7 @@ async def admit_hosted_runtime(
                 if row is None:
                     return None
                 prepared = await _admit_locked(
-                    conn, agent_id, owner, row, resident, admission_attempt_id
+                    conn, agent_id, owner, row, resident, admission_attempt_id, bind_admitted_record
                 )
         except OperationalError:
             if prepared is None:
@@ -465,6 +467,7 @@ async def _admit_locked(
     row: LockedOwner,
     resident: RuntimeIncarnation | None,
     admission_attempt_id: UUID | None,
+    bind_admitted_record: BindAdmittedRecord | None,
 ) -> tuple[UUID, RuntimeIncarnation, Event] | None:
     from base.agents.recovery.breaker import admit_pending_wake_locked
 
@@ -490,7 +493,7 @@ async def _admit_locked(
     generation, attempt_id = claimed[0], claimed[1]
     lease = await _grant_write_lease(conn, agent_id, owner, row, resident)
     if lease is not None:
-        lease = await activate_admitted_stream(conn, agent_id, row, lease)
+        lease = await activate_admitted_stream(conn, agent_id, row, lease, bind_admitted_record)
     incarnation = RuntimeIncarnation(agent_id, generation, owner, lease)
     event = prepare_event_log(
         event_type="status_change",

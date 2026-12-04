@@ -38,7 +38,7 @@ from uuid import UUID
 
 from psycopg import OperationalError
 
-from agent.ownership.hosted import admit_hosted_runtime
+from agent.ownership.hosted import BindAdmittedRecord, admit_hosted_runtime
 from base.clock.ids import new_uuid
 from base.db.protocols import AsyncPool, DatabaseLike
 from base.native_process.runtime_incarnation import RuntimeIncarnation
@@ -144,10 +144,18 @@ class TurnAdmission:
 
 
 class AdmissionAttempts:
-    def __init__(self, rng: Random, pool: AsyncPool, *, home: Path) -> None:
+    def __init__(
+        self,
+        rng: Random,
+        pool: AsyncPool,
+        *,
+        home: Path,
+        bind_admitted_record: BindAdmittedRecord | None = None,
+    ) -> None:
         self._rng = rng
         self._pool = pool
         self._home = home
+        self._bind_admitted_record = bind_admitted_record
         self._unresolved: dict[int, UUID] = {}
 
     async def claim(
@@ -172,6 +180,7 @@ class AdmissionAttempts:
                 resident=resident,
                 admission_attempt_id=attempt_id,
                 check_receipt=previous is not None,
+                bind_admitted_record=self._bind_admitted_record,
             )
         except BlockingIOError:
             return None

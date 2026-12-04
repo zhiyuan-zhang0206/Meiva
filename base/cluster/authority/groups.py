@@ -179,18 +179,18 @@ def _grant_timeline_runner(conn: Conn, runner: str) -> None:
     if conn.execute(
         "SELECT EXISTS (SELECT FROM pg_attribute WHERE "
         "attrelid='public.agent_runtime_streams'::regclass "
-        "AND attname='admitted_history_cutoff_at' AND NOT attisdropped)"
+        "AND attname='native_history_checkpoint_id' AND NOT attisdropped)"
     ).fetchone() == (True,):
         _grant(
             conn,
-            "GRANT INSERT (agent_id, epoch, context_id, active, admitted_history_cutoff_at)"
+            "GRANT INSERT (agent_id, epoch, context_id, active, native_history_checkpoint_id)"
             " ON {} TO {}",
             "agent_runtime_streams",
             runner,
         )
         _grant(
             conn,
-            "GRANT UPDATE (active, admitted_history_cutoff_at) ON {} TO {}",
+            "GRANT UPDATE (active, native_history_checkpoint_id) ON {} TO {}",
             "agent_runtime_streams",
             runner,
         )

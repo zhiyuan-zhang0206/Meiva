@@ -186,6 +186,49 @@ def _earliest_message_ts(messages: Sequence[BaseMessage], start: int) -> datetim
 
 
 @dataclass(frozen=True)
+class _AdmissionCheckpoint:
+    checkpoint_id: str | None
+
+
+async def _new_native_publications(
+    conn: AsyncConnection[DictRow],
+    agent: int,
+    scope: TimelineScope,
+    epoch: int,
+    effects: list[EffectIntent],
+    load_messages: Callable[[str], Awaitable[list[BaseMessage]]],
+) -> list[EffectIntent]:
+    if not effects:
+        return effects
+    boundary = await aquery_one(
+        conn,
+        _AdmissionCheckpoint,
+        """
+        SELECT to_jsonb(s)->>'native_history_checkpoint_id' AS checkpoint_id
+        FROM agent_runtime_streams s WHERE s.agent_id=%s
+        """,
+        (agent,),
+    )
+    if boundary is None or boundary.checkpoint_id is None:
+        return effects
+    # meiva:link agent/ownership/README.md
+    messages = await load_messages(boundary.checkpoint_id)
+    historical, _ = project_native_messages(
+        agent,
+        epoch,
+        scope.context_id,
+        scope.context_id,
+        boundary.checkpoint_id,
+        messages,
+        0,
+        scope,
+        emit_publications=False,
+    )
+    old_sources = {event.source_key for event in historical if event.kind == "reply"}
+    return [effect for effect in effects if effect.source_key not in old_sources]
+
+
+@dataclass(frozen=True)
 class NativeTimelineWriter:
     mode: UserDeliveryMode
     now: Callable[[], datetime]
@@ -197,7 +240,7 @@ class NativeTimelineWriter:
         incarnation: RuntimeIncarnation,
         checkpoint_id: str,
         turn_number: int,
-        load_messages: Callable[[], Awaitable[list[BaseMessage]]],
+        load_messages: Callable[[str], Awaitable[list[BaseMessage]]],
         *,
         final: bool,
         turn_started_at: datetime | None = None,
@@ -209,7 +252,7 @@ class NativeTimelineWriter:
         scope = await active_scope(conn, incarnation.agent_id, self.mode)
         if scope is None:
             return TimelineCommit()
-        messages = await load_messages()
+        messages = await load_messages(checkpoint_id)
         origin = f"{incarnation.agent_id}/{lease.epoch}/native"
         context = scope.context_id if scope.epoch == lease.epoch else timeline_id(origin, "context")
         previous = await aquery_one(
@@ -261,6 +304,9 @@ class NativeTimelineWriter:
         )
         body_events, effects = await reuse_native_bodies(
             conn, incarnation.agent_id, lease.epoch, context, body_events, effects, at=now
+        )
+        effects = await _new_native_publications(
+            conn, incarnation.agent_id, scope, lease.epoch, effects, load_messages
         )
         events = [
             turn_event(
@@ -476,7 +522,6 @@ def _project_native_item(
             key,
             f"assistant:{message_id}:0.{block}",
             scope,
-            observation=timeline_observation(observations, identity),
         )
     return event, intent
 

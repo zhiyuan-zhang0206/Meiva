@@ -8,6 +8,7 @@ from psycopg import AsyncConnection, sql
 
 from agent.ownership.inbound import lock_inbound_owner
 from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
+from base.db.protocols import AsyncConnectionLike
 from base.db.rows import IdRow, aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
@@ -405,7 +406,9 @@ async def seal_open_prior_bindings(
     return PriorSealSummary(tuple(sealed), tuple(skipped_unbound), tuple(cleared_ids))
 
 
-async def publish_binding(conn: AsyncConnection, spec: BindingSpec, state: str) -> bool:
+async def publish_binding(
+    conn: AsyncConnection | AsyncConnectionLike, spec: BindingSpec, state: str
+) -> bool:
     result = await conn.execute(
         """
         INSERT INTO runtime_record_bindings
@@ -444,7 +447,9 @@ async def publish_binding(conn: AsyncConnection, spec: BindingSpec, state: str) 
 
 
 async def insert_sources(
-    conn: AsyncConnection, binding_id: UUID, sources: tuple[SourceRegistration, ...]
+    conn: AsyncConnection | AsyncConnectionLike,
+    binding_id: UUID,
+    sources: tuple[SourceRegistration, ...],
 ) -> None:
     for source in sources:
         _ = await conn.execute(

@@ -1,11 +1,12 @@
-exports = ["catalog.py", "files.py", "host_recovery.py", "locators.py", "model.py", "owner.py", "scanner.py", "store.py", "tests", "timeline.py", "timeline_turns.py"]
+exports = ["admitted_record.py", "catalog.py", "files.py", "host_recovery.py", "locators.py", "model.py", "owner.py", "scanner.py", "store.py", "tests", "timeline.py", "timeline_turns.py"]
 
 [purity]
 "__init__.py" = "strict"
 
 [uses]
+"admitted_record.py" = ["catalog.py", "files.py", "locators.py", "model.py"]
 "effects.py" = ["catalog.py", "files.py", "model.py"]
-"host_recovery.py" = ["effects.py", "files.py", "launches.py", "owner.py", "scanner.py", "store.py", "timeline.py"]
+"host_recovery.py" = ["admitted_record.py", "effects.py", "files.py", "launches.py", "owner.py", "scanner.py", "store.py", "timeline.py"]
 "launches.py" = ["catalog.py", "files.py", "launch_sources.py", "locators.py", "model.py", "store.py"]
 "launch_sources.py" = ["catalog.py", "files.py", "locators.py", "model.py"]
 "catalog.py" = ["files.py", "model.py"]

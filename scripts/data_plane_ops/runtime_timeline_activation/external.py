@@ -46,6 +46,9 @@ from services.agent_runner.agent_host.runtime_timeline import (
     external_timeline_origin,
     timeline_id,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.admitted_record import (
+    settled_record_sources,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     insert_sources,
     publish_binding,
@@ -63,14 +66,13 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     probe,
     read_jsonl,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.locators import locate_session
+from services.agent_runner.agent_host.scheduling.record_recovery.locators import (
+    LocalSessionSources,
+    locate_session,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
-    LEDGER,
-    RECORD,
-    TIMING,
     BindingSpec,
     RecoveryBinding,
-    SourceRegistration,
     SourceWatermark,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import (
@@ -418,43 +420,17 @@ async def _create_binding_and_sources(
         clone_floor_ref=prepared.clone_floor_ref,
     )
     _ = await publish_binding(conn, spec, "active")
-    main_identity = f"{target.harness}:{prepared.session_id}"
-    sources: list[SourceRegistration] = [
-        SourceRegistration(
-            kind=RECORD,
-            identity=main_identity,
-            path=prepared.record_path,
-            revision=prepared.session_id,
-            start=prepared.start_cut,
-            settled=prepared.end_cut,
-            handoff=prepared.end_cut,
-        )
-    ]
-    if prepared.timing_path is not None:
-        sources.append(
-            SourceRegistration(
-                kind=TIMING,
-                identity=f"{main_identity}:{TIMING}",
-                path=prepared.timing_path,
-                revision=prepared.session_id,
-                start=ZERO_CUT,
-                settled=ZERO_CUT,
-                handoff=ZERO_CUT,
-            )
-        )
-    if prepared.ledger_path is not None:
-        sources.append(
-            SourceRegistration(
-                kind=LEDGER,
-                identity=f"{main_identity}:{LEDGER}",
-                path=prepared.ledger_path,
-                revision=prepared.session_id,
-                start=ZERO_CUT,
-                settled=prepared.ledger_cut,
-                handoff=prepared.ledger_cut,
-            )
-        )
-    await insert_sources(conn, binding_id, tuple(sources))
+    sources = settled_record_sources(
+        target.harness,
+        prepared.session_id,
+        LocalSessionSources(
+            prepared.record_path, prepared.timing_path, prepared.ledger_path, None, None
+        ),
+        prepared.start_cut,
+        prepared.end_cut,
+        prepared.ledger_cut,
+    )
+    await insert_sources(conn, binding_id, sources)
     _ = await conn.execute(
         "INSERT INTO runtime_source_seals (binding_id, source_kind, seal_id, batch_digest) "
         "VALUES (%s, 'record', %s, %s)",

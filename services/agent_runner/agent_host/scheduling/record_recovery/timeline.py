@@ -519,7 +519,6 @@ def index_record_rows(
                 event.source_key,
                 business_key,
                 scope,
-                observation=reading,
             )
             if intent is not None:
                 effects.append(intent)

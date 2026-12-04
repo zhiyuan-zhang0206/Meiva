@@ -1,6 +1,7 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
 from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -29,6 +30,9 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleInc
 from services.agent_runner.agent_host.runtime_timeline import (
     close_dangling_turn,
     seal_record_timeline,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.admitted_record import (
+    bind_admitted_record,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
     announce_refreshes,
@@ -100,6 +104,14 @@ class HostRecordRecovery:
         def new_id() -> UUID:
             return UUID(bytes=rng.randbytes(16), version=4)
 
+        self.bind_admitted_record = partial(
+            bind_admitted_record,
+            registry=registry,
+            home=home,
+            environ=environ,
+            budget=_SOURCE_READ,
+            new_id=new_id,
+        )
         self._launches = Launches(
             store,
             registry,

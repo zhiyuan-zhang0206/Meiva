@@ -143,12 +143,12 @@ async def test_admission_activates_missing_stream_once(
     )
     assert first is not None and first.write_lease is not None
     stream_query = (
-        "SELECT active, epoch, context_id, admitted_history_cutoff_at "
+        "SELECT active, epoch, context_id, native_history_checkpoint_id "
         "FROM agent_runtime_streams WHERE agent_id=%s"
     )
     saved = db_conn.execute(stream_query, (agent_id,)).fetchone()
     assert saved is not None and saved[:2] == (True, first.write_lease.epoch)
-    assert saved[3] is not None
+    assert saved[3] is None
     retry = await admit_hosted_runtime(
         aops_pool, agent_id, "host-test", owner, db=database, admission_attempt_id=attempt
     )
