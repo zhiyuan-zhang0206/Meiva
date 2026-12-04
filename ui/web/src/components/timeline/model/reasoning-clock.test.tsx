@@ -12,10 +12,10 @@ import {
   isLiveExecution,
   isLiveReasoning,
   itemDurationMs,
-  itemEndedAtMs,
   itemStartedAtMs,
   LiveClockGate,
   liveClockSubscriberCount,
+  resetClockWarningsForTest,
   ServerClockOffset,
   useNow,
 } from "./reasoning-clock";
@@ -32,6 +32,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
+  resetClockWarningsForTest();
 });
 
 describe("useNow shared ticker and server clock offset", () => {
@@ -114,33 +116,55 @@ describe("server timestamp item predicates", () => {
     created_at: null,
     started_at: start,
     ended_at: null,
+    partial: true,
     inbound_id: null,
     show_timestamp: true,
   };
 
-  it("marks items live iff started_at is set, ended_at is null, and not interrupted", () => {
+  it("marks items live iff partial=true, not interrupted, and started_at is set (done governs live state)", () => {
     expect(isLiveCode(base)).toBe(true);
-    expect(isLiveCode({ ...base, ended_at: end })).toBe(false);
+    expect(isLiveCode({ ...base, partial: false, ended_at: end })).toBe(false);
+    expect(isLiveCode({ ...base, partial: false, ended_at: null })).toBe(false);
     expect(isLiveCode({ ...base, interrupted: true })).toBe(false);
     expect(isLiveCode({ ...base, started_at: null })).toBe(false);
 
     expect(isLiveReasoning({ ...base, kind: "agent_reasoning" })).toBe(true);
-    expect(isLiveReasoning({ ...base, kind: "agent_reasoning", ended_at: end })).toBe(false);
+    expect(isLiveReasoning({ ...base, kind: "agent_reasoning", partial: false })).toBe(false);
 
     expect(isLiveExecution({ ...base, kind: "code_output" })).toBe(true);
-    expect(isLiveExecution({ ...base, kind: "code_output", ended_at: end })).toBe(false);
+    expect(isLiveExecution({ ...base, kind: "code_output", partial: false })).toBe(false);
   });
 
-  it("derives itemDurationMs strictly from ended_at - started_at", () => {
+  it("derives itemDurationMs strictly from ended_at - started_at and warns once if a done work item lacks ended_at", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     expect(itemStartedAtMs(base)).toBe(Date.parse(start));
-    expect(itemEndedAtMs(base)).toBeNull();
     expect(itemDurationMs(base)).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
 
-    const completed: BackendTimelineItem = { ...base, ended_at: end };
-    expect(itemEndedAtMs(completed)).toBe(Date.parse(end));
+    const historicalUntimed: BackendTimelineItem = {
+      ...base,
+      item_id: "hist-1",
+      partial: false,
+      started_at: null,
+      ended_at: null,
+    };
+    expect(itemDurationMs(historicalUntimed)).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+
+    const doneMissingEnd: BackendTimelineItem = {
+      ...base,
+      item_id: "broken-done",
+      partial: false,
+      ended_at: null,
+    };
+    expect(itemDurationMs(doneMissingEnd)).toBeNull();
+    expect(itemDurationMs(doneMissingEnd)).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    const completed: BackendTimelineItem = { ...base, partial: false, ended_at: end };
     expect(itemDurationMs(completed)).toBe(4_250);
 
-    const inverted: BackendTimelineItem = { ...base, started_at: end, ended_at: start };
+    const inverted: BackendTimelineItem = { ...base, partial: false, started_at: end, ended_at: start };
     expect(itemDurationMs(inverted)).toBeNull();
   });
 
@@ -151,6 +175,7 @@ describe("server timestamp item predicates", () => {
       source: "Bash",
       payload: "print(1)",
       created_at: start,
+      partial: true,
       inbound_id: null,
       show_timestamp: true,
       activity_pending: true,

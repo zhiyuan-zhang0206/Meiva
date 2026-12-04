@@ -135,20 +135,92 @@ describe("RuntimeTimelineStore", () => {
     expect(store.working).toBe(false);
   });
 
-  it("preserves text and signals a gap on skipped delta_seq, and fences late deltas", () => {
+  it("buffers out-of-order/gapped deltas, overwrites from newer snapshot + replays buffered frames, and fences late deltas (spec section 7)", () => {
     const store = new RuntimeTimelineStore(42);
     store.acceptPage(page(), "tail");
     expect(store.draft(draft("1", "first"))).toBe("applied");
     expect(store.draft(draft("1", "duplicate"))).toBe("ignored");
     expect(store.items().map((item) => item.payload)).toEqual(["first"]);
-    expect(store.draft(draft("3", "missing middle"))).toBe("gap");
+    expect(store.draft(draft("3", "-third"))).toBe("buffered");
+    expect(store.hasUnresolvedDraftGap()).toBe(true);
     expect(store.items().map((item) => item.payload)).toEqual(["first"]);
-    expect(store.draft(draft("4", "still gapped"))).toBe("gap");
+    expect(store.draft(draft("4", "-fourth"))).toBe("buffered");
     expect(store.items().map((item) => item.payload)).toEqual(["first"]);
+
+    store.acceptPage(
+      page({
+        active_drafts: [
+          {
+            turn_id: "turn", block_id: "block", kind: "reply", delta_seq: "1",
+            text: "first", started_at: SERVER_T0, ended_at: null, done: false,
+          },
+        ],
+      }),
+      "after",
+    );
+    expect(store.hasUnresolvedDraftGap()).toBe(true);
+    expect(store.items().map((item) => item.payload)).toEqual(["first"]);
+
+    store.acceptPage(
+      page({
+        active_drafts: [
+          {
+            turn_id: "turn", block_id: "block", kind: "reply", delta_seq: "2",
+            text: "first-second", started_at: SERVER_T0, ended_at: null, done: false,
+          },
+        ],
+      }),
+      "after",
+    );
+    expect(store.hasUnresolvedDraftGap()).toBe(false);
+    expect(store.items().map((item) => item.payload)).toEqual(["first-second-third-fourth"]);
+
     store.clearDrafts();
     store.acceptPage(page({ fence: ["block"] }), "after");
     expect(store.draft(draft("1", "late"))).toBe("ignored");
     expect(store.items()).toEqual([]);
+  });
+
+  it("projects historical untimed events with null timestamps, keeps created_at null when absent, and warns on done draft without ended_at", () => {
+    const warnings: string[] = [];
+    const store = new RuntimeTimelineStore(42, (message) => warnings.push(message));
+    store.acceptPage(
+      page({
+        head_seq: "2",
+        scanned_through: "2",
+        items: [
+          {
+            schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "context",
+            kind: "reasoning", source_key: "hist-1", turn_id: null, block_id: null,
+            provenance: "native", started_at: null, ended_at: null, body_state: "available",
+            body: { type: "reasoning", text: "Old thought" },
+          },
+          {
+            schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "context",
+            kind: "reasoning", source_key: "new-1", turn_id: "turn", block_id: "b1",
+            provenance: "native", started_at: SERVER_T0, ended_at: serverAt(500), body_state: "available",
+            body: { type: "reasoning", text: "Timed thought" },
+          },
+        ],
+      }),
+      "tail",
+    );
+    expect(store.items()[0]).toMatchObject({
+      item_id: "hist-1",
+      started_at: null,
+      ended_at: null,
+      created_at: null,
+    });
+    expect(store.items()[1]).toMatchObject({
+      item_id: "new-1",
+      started_at: SERVER_T0,
+      ended_at: serverAt(500),
+      created_at: null,
+    });
+
+    store.draft(draft("1", "done without end", { block_id: "b-bad", kind: "reasoning", done: true, ended_at: null }));
+    expect(warnings).toHaveLength(1);
+    expect(store.items().at(-1)).toMatchObject({ partial: false, ended_at: null });
   });
 
   it("replaces an offline row in place without moving the live scan", () => {
@@ -555,17 +627,15 @@ describe("RuntimeTimelineStore", () => {
       ],
     });
     const store1 = new RuntimeTimelineStore(42);
-    store1.acceptPage(reloadPage, "tail", SERVER_T0_MS + 12_000);
+    store1.acceptPage(reloadPage, "tail");
     const store2 = new RuntimeTimelineStore(42);
-    store2.acceptPage(reloadPage, "tail", SERVER_T0_MS + 3_612_000);
+    store2.acceptPage(reloadPage, "tail");
 
     expect(store1.items().map((it) => [it.kind, it.payload, it.started_at, it.ended_at])).toEqual([
       ["inbound_chat", "Reload test prompt", SERVER_T0, SERVER_T0],
       ["agent_reasoning", "Halfway ", serverAt(1_000), null],
     ]);
     expect(store2.items()).toEqual(store1.items());
-    expect(store1.serverClockOffsetMs).toBe(0);
-    expect(store2.serverClockOffsetMs).toBe(-3_600_000);
     expect(store2.activeTurnStartedAt).toBe(SERVER_T0);
 
     store1.draft(draft("3", "through", { block_id: "live_1", kind: "reasoning", started_at: serverAt(1_000), ended_at: null }));

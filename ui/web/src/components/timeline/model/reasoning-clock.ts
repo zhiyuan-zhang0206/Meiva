@@ -14,23 +14,45 @@ export function parseServerTimestampMs(iso: string | null | undefined): number |
   return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 
+const warnedDoneWithoutEndedAt = new Set<string>();
+
+export function resetClockWarningsForTest(): void {
+  warnedDoneWithoutEndedAt.clear();
+}
+
 export function itemStartedAtMs(item: BackendTimelineItem): number | null {
   return parseServerTimestampMs(item.started_at);
 }
 
-export function itemEndedAtMs(item: BackendTimelineItem): number | null {
+function itemEndedAtMs(item: BackendTimelineItem): number | null {
   return parseServerTimestampMs(item.ended_at);
 }
 
 export function itemDurationMs(item: BackendTimelineItem): number | null {
   const start = itemStartedAtMs(item);
   const end = itemEndedAtMs(item);
+  if (
+    start !== null &&
+    end === null &&
+    !item.partial &&
+    !item.interrupted &&
+    (item.kind === "agent_reasoning" || item.kind === "agent_code" || item.kind === "code_output")
+  ) {
+    if (!warnedDoneWithoutEndedAt.has(item.item_id)) {
+      warnedDoneWithoutEndedAt.add(item.item_id);
+      console.warn("[timeline] completed work item missing ended_at", {
+        item_id: item.item_id,
+        kind: item.kind,
+      });
+    }
+    return null;
+  }
   if (start === null || end === null || end < start) return null;
   return end - start;
 }
 
 function isLiveTimedItem(item: BackendTimelineItem): boolean {
-  return itemStartedAtMs(item) !== null && itemEndedAtMs(item) === null && !item.interrupted;
+  return Boolean(item.partial) && !item.interrupted && itemStartedAtMs(item) !== null;
 }
 
 export function isLiveReasoning(item: BackendTimelineItem): boolean {

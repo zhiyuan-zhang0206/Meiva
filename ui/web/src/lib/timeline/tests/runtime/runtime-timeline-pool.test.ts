@@ -636,7 +636,9 @@ describe("RuntimeTimelinePool", () => {
     pool.handleConnectionEvent({ type: "reconnecting" });
     expect(pool.getView(1).working).toBe(true);
     expect(pool.getView(1).activeTurnStartedAt).toBe(POOL_T0);
+    expect(pool.getView(1).items.at(-1)?.payload).toBe("working...");
     pool.handleConnectionEvent({ type: "open" });
+    expect(pool.getView(1).items.at(-1)?.payload).toBe("working...");
     await waitFor(() => expect(pool.getView(1).items.at(-1)?.payload).toBe("working..."));
     expect(pool.getView(1).items.at(-1)?.started_at).toBe(POOL_T0);
     expect(pool.getView(1).serverClockOffsetMs).toBe(20_000);

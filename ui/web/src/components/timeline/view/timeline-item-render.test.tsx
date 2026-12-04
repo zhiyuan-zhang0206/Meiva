@@ -148,6 +148,7 @@ describe("toggle chip: summary on expanded items", () => {
           makeItem({
             kind: "agent_reasoning",
             payload: "ponder",
+            partial: true,
             started_at: new Date(Date.now() - 3000).toISOString(),
             ended_at: null,
           }),
@@ -262,6 +263,7 @@ describe("toggle chip: summary on expanded items", () => {
           makeItem({
             kind: "code_output",
             payload: "stdout: hi",
+            partial: true,
             started_at: new Date(Date.now() - 3000).toISOString(),
             ended_at: null,
           }),

@@ -186,14 +186,36 @@ describe("summarizeTurn — server-timestamp definition A", () => {
     expect(s.endedAtMs).toBe(t0 + 80 * MIN);
   });
 
-  it("keeps endedAtMs null while the last item is still running", () => {
+  it("uses the latest known server timestamp when the last item has no ended_at", () => {
     const run = [
-      item("agent_reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(5_000) }),
+      item("agent_reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(4_000) }),
       item("code_output", null, "2.0", { started_at: iso(5_000), ended_at: null }),
     ];
     const s = summarizeTurn(run);
     expect(s.startedAtMs).toBe(t0);
-    expect(s.endedAtMs).toBeNull();
+    expect(s.endedAtMs).toBe(t0 + 5_000);
+
+    const singleOpen = [
+      item("agent_reasoning", null, "3.0", { started_at: iso(2_000), ended_at: null }),
+    ];
+    const s2 = summarizeTurn(singleOpen);
+    expect(s2.startedAtMs).toBe(t0 + 2_000);
+    expect(s2.endedAtMs).toBe(t0 + 2_000);
+  });
+
+  it("handles historical rows with null started_at/ended_at cleanly", () => {
+    const allUntimed = [
+      item("agent_reasoning", null, "1.0", { started_at: null, ended_at: null }),
+      item("code_output", null, "2.0", { started_at: null, ended_at: null }),
+    ];
+    expect(summarizeTurn(allUntimed)).toMatchObject({ startedAtMs: null, endedAtMs: null });
+
+    const mixed = [
+      item("agent_reasoning", null, "1.0", { started_at: null, ended_at: null }),
+      item("agent_code", null, "2.0", { started_at: iso(1_000), ended_at: iso(4_000) }),
+      item("code_output", null, "3.0", { started_at: null, ended_at: null }),
+    ];
+    expect(summarizeTurn(mixed)).toMatchObject({ startedAtMs: t0 + 1_000, endedAtMs: t0 + 4_000 });
   });
 
   it("ignores standing context items and ephemeral error markers when locating block boundaries", () => {

@@ -328,6 +328,19 @@ export function TimelineGroupList({
         lastGroup.member.item.kind === "inbound_chat" &&
         inboundKind(lastGroup.member.item.source) === "human"));
   const activeTurnStartedAtMs = parseServerTimestampMs(activeTurnStartedAt);
+  const lastItemEndedAtMs = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const ended = parseServerTimestampMs(items[i].ended_at);
+      if (ended !== null) return ended;
+    }
+    return null;
+  }, [items]);
+  const emptyBlockStartMs =
+    activeTurnStartedAtMs === null
+      ? null
+      : lastItemEndedAtMs !== null
+        ? Math.max(activeTurnStartedAtMs, lastItemEndedAtMs)
+        : activeTurnStartedAtMs;
 
   return (
     <>
@@ -359,7 +372,7 @@ export function TimelineGroupList({
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={isLiveTurn}
-                activeTurnStartedAtMs={isLiveTurn ? activeTurnStartedAtMs : null}
+                activeTurnStartedAtMs={isLiveTurn ? emptyBlockStartMs : null}
                 liveWindow={isLiveTurn}
                 timelineSource={anchor.source}
                 displayRank={anchor.rank}
@@ -387,7 +400,7 @@ export function TimelineGroupList({
         })}
         {showPendingActivityWindow ? (
           <div className="py-1">
-            <PendingLiveActivityWindow startedAtMs={activeTurnStartedAtMs} />
+            <PendingLiveActivityWindow startedAtMs={emptyBlockStartMs} />
           </div>
         ) : null}
       </LiveClockGate>

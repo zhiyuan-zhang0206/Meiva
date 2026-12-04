@@ -25,7 +25,7 @@ import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { usePendingMessages, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import { useAgentVisibility } from "@/lib/agents/use-agent-visibility";
-import type { useAgents } from "@/lib/agents/use-agents";
+import { isAgentRunning, type useAgents } from "@/lib/agents/use-agents";
 import type { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useReplySuggestion } from "@/lib/composer/use-reply-suggestion";
 import { useToUser } from "@/lib/context/use-to-user";
@@ -422,9 +422,10 @@ function HomeContent({
     () => withoutTimelineDuplicates(pendingMessages, items),
     [pendingMessages, items],
   );
+  const activeAgentRunning = isAgentRunning(activeAgent);
   const agentBusy = timeline.runtimeCoordinates
-    ? activeAgent?.status === "running"
-    : turnActive || activeAgent?.status === "running";
+    ? activeAgentRunning
+    : turnActive || activeAgentRunning;
 
   const handleSend = useCallback(
     async (
@@ -479,7 +480,7 @@ function HomeContent({
     ? `Agent #${activeAgent.agent_id}${activeAgent.label ? ` \u00b7 ${activeAgent.label}` : ""}`
     : "\u2026";
   const timelineWorking = timeline.runtimeCoordinates
-    ? turnActive && activeAgent?.status === "running"
+    ? turnActive && activeAgentRunning
     : agentBusy && !awaitingPickup;
   const composerMode: "disabled" | "idle" | "busy" =
     activeId == null ? "disabled" : agentBusy ? "busy" : "idle";

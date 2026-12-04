@@ -140,7 +140,7 @@ export interface TimelineState {
 
   beginLoadOlder: () => void;
 
-  settleTurn: (nowMs?: number) => void;
+  settleTurn: () => void;
 
   prependOlder: (older: BackendTimelineItem[], hasMoreOlder: boolean) => void;
 

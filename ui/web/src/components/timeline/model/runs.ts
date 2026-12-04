@@ -165,17 +165,18 @@ function summarizeBlockTiming(items: readonly BackendTimelineItem[]): {
   readonly startedAtMs: number | null;
   readonly endedAtMs: number | null;
 } {
-  const timed = items.filter(isBlockTimedItem);
-  if (timed.length === 0) return { startedAtMs: null, endedAtMs: null };
   let startedAtMs: number | null = null;
-  for (const it of timed) {
-    startedAtMs = parseServerTimestampMs(it.started_at);
-    if (startedAtMs !== null) break;
+  let endedAtMs: number | null = null;
+  for (const it of items) {
+    if (!isBlockTimedItem(it)) continue;
+    const start = parseServerTimestampMs(it.started_at);
+    if (startedAtMs === null && start !== null) startedAtMs = start;
+    const latest = parseServerTimestampMs(it.ended_at) ?? start;
+    if (latest !== null && (endedAtMs === null || latest > endedAtMs)) {
+      endedAtMs = latest;
+    }
   }
-  return {
-    startedAtMs,
-    endedAtMs: parseServerTimestampMs(timed[timed.length - 1].ended_at),
-  };
+  return { startedAtMs, endedAtMs };
 }
 
 export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummary {

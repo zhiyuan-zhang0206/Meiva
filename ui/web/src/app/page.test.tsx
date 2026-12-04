@@ -488,4 +488,15 @@ describe("V2 active turn requires running agent status (spec section 4)", () => 
     expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("0");
     expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("idle");
   });
+
+  it("treats an offline agent as not running even if status is still 'running' (shared isAgentRunning)", () => {
+    hooksState.activeId = 5;
+    hooksState.runtimeCoordinates = true;
+    hooksState.turnActive = true;
+    hooksState.activeTurnStartedAt = "2026-12-04T05:00:00.000Z";
+    hooksState.agents = [makeAgent({ agent_id: 5, status: "running", liveness_state: "offline" })];
+    wrap(<HomePage />);
+    expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("0");
+    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("idle");
+  });
 });

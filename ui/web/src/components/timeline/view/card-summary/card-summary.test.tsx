@@ -6,10 +6,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 import { CardHeader, messageCardConfig } from "../../card";
-import { LiveClockGate, ServerClockOffset } from "../../model/reasoning-clock";
+import { LiveClockGate, resetClockWarningsForTest, ServerClockOffset } from "../../model/reasoning-clock";
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
+  resetClockWarningsForTest();
 });
 
 const T0 = "2026-12-04T05:00:00.000Z";
@@ -74,11 +76,12 @@ describe("CardHeader rich summaries", () => {
     expect(container.textContent).not.toContain("tokens");
   });
 
-  it("reasoning with started_at and null ended_at renders live 'Thinking for' shifted by ServerClockOffset", () => {
+  it("reasoning with partial=true and started_at renders live 'Thinking for' shifted by ServerClockOffset", () => {
     vi.useFakeTimers();
     vi.setSystemTime(T0_MS + 1_000);
     const rItem = item("agent_reasoning", {
       payload: "t",
+      partial: true,
       started_at: T0,
       ended_at: null,
     });
@@ -91,13 +94,35 @@ describe("CardHeader rich summaries", () => {
     expect(container.textContent).toContain("Thinking for 3s");
   });
 
-  it("reasoning without timing → bare 'Thinking'", () => {
-    const rItem = item("agent_reasoning", { payload: "old" });
+  it("completed reasoning (partial=false) missing ended_at never ticks and warns once", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0_MS + 5_000);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const rItem = item("agent_reasoning", {
+      item_id: "done-no-end",
+      payload: "t",
+      partial: false,
+      started_at: T0,
+      ended_at: null,
+    });
+    const cfg = messageCardConfig(rItem)!;
+    const { container } = renderWithQuery(
+      <CardHeader item={rItem} config={cfg} expanded={false} onToggle={noop} />,
+    );
+    expect(container.textContent).toBe("Thinking");
+    expect(container.textContent).not.toContain("Thinking for");
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("historical untimed reasoning (started_at=null, ended_at=null) renders bare 'Thinking' without warning", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const rItem = item("agent_reasoning", { payload: "old", started_at: null, ended_at: null });
     const cfg = messageCardConfig(rItem)!;
     const { container } = renderWithQuery(
       <CardHeader item={rItem} config={cfg} expanded={false} onToggle={noop} />,
     );
     expect(container.textContent).toContain("Thinking");
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("agent_code with SDK calls shows method names", () => {
@@ -134,11 +159,12 @@ describe("CardHeader rich summaries", () => {
     expect(methods).toEqual(["agents.spawn", "files.read", "files.write", "shell.run"]);
   });
 
-  it("agent_code streaming (started_at set, ended_at null) → live 'Writing code for'", () => {
+  it("agent_code streaming (partial=true, started_at set) → live 'Writing code for'", () => {
     vi.useFakeTimers();
     vi.setSystemTime(T0_MS + 2_000);
     const cItem = item("agent_code", {
       payload: "x = 1",
+      partial: true,
       started_at: T0,
       ended_at: null,
     });
@@ -249,11 +275,12 @@ describe("CardHeader rich summaries", () => {
     expect(container.textContent).not.toContain("line");
   });
 
-  it("code_output live execution (started_at set, ended_at null) shows 'Running for' and freezes when LiveClockGate closes", () => {
+  it("code_output live execution (partial=true, started_at set) shows 'Running for' and freezes when LiveClockGate closes", () => {
     vi.useFakeTimers();
     vi.setSystemTime(T0_MS + 2_000);
     const oItem = item("code_output", {
       payload: "running...",
+      partial: true,
       started_at: T0,
       ended_at: null,
     });

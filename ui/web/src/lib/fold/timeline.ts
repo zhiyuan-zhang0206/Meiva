@@ -429,7 +429,7 @@ export function applySystemEvent(
  * Rules:
  * 1. item_id in the snapshot → the snapshot's commit version wins
  *    (replaces a streaming partial with the full content, and carries
- *    the committed metadata: reasoning_ms / exec_ms / inbound_id);
+ *    the committed metadata);
  * 2. every prev item NOT in the snapshot is kept verbatim — committed
  *    items, scroll-loaded history, ephemeral markers (they carry "this
  *    happened" info), and 0.0 when an incremental snapshot doesn't carry

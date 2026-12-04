@@ -14,7 +14,7 @@ import { useStore } from "../state/store";
 import { useApi } from "../transport/transport-context";
 import { useAgentActions } from "./use-agent-actions";
 
-export { AGENTS_QUERY_KEY } from "../fold/agents";
+export { AGENTS_QUERY_KEY, isAgentRunning } from "../fold/agents";
 export type { PendingAction } from "./use-agent-actions";
 
 const EMPTY_ROSTER: AgentRoster = { agents: [], ancestors: [] };

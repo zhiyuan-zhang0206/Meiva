@@ -242,6 +242,7 @@ describe("detail-block duration display", () => {
             item_id: "2.0",
             kind: "agent_code",
             payload: "x = 1",
+            partial: true,
             started_at: new Date(Date.now() - 3_000).toISOString(),
             ended_at: null,
           }),
@@ -268,7 +269,7 @@ describe("detail-block duration display", () => {
   });
   it.each([
     ["model keepalive", { llmWaiting: true, partial: true }],
-    ["empty reasoning start", { started_at: new Date(Date.now() - 2_000).toISOString(), ended_at: null }],
+    ["empty reasoning start", { partial: true, started_at: new Date(Date.now() - 2_000).toISOString(), ended_at: null }],
   ])("shows a %s as an inline status until there are steps to expand", (_label, placeholder) => {
     setUserSettings({ "display.expand_working_block": true });
     render(
@@ -502,6 +503,58 @@ describe("detail-block duration display", () => {
     expect(pending.textContent).toBe("Working for 1s");
     expect(pending.querySelector("svg")).toBeTruthy();
     expect(pending.querySelector(".animate-spin")).toBeNull();
+  });
+
+  it("anchors an empty work block after a mid-turn visible reply to max(active_turn_started_at, last_ended_at) (spec section 6)", () => {
+    const now = Date.now();
+    const turnStart = new Date(now - 12 * 60_000).toISOString();
+    const block1End = new Date(now - 11 * 60_000).toISOString();
+    const replyEnd = new Date(now - 2_000).toISOString();
+    const baseItems = [
+      makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "go", started_at: turnStart, ended_at: turnStart }),
+      makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "step 1", started_at: turnStart, ended_at: block1End }),
+      makeItem({ item_id: "3.0", kind: "agent_chat", payload: "progress update", started_at: block1End, ended_at: replyEnd }),
+    ];
+    const untimedNote = makeItem({ item_id: "3.5", kind: "system_marker", source: "sdk_hint", payload: "continuing" });
+    const { rerender } = render(
+      <TimelineView turnActive activeTurnStartedAt={turnStart} items={[...baseItems, untimedNote]} />,
+    );
+    const togglesBefore = screen.getAllByTestId("turn-toggle");
+    expect(togglesBefore[0]?.textContent).toBe("Worked for 1m");
+    expect(togglesBefore[1]?.textContent).toBe("Working for 2s");
+
+    const block2Start = new Date(now - 2_000).toISOString();
+    rerender(
+      <TimelineView
+        turnActive
+        activeTurnStartedAt={turnStart}
+        items={[
+          ...baseItems,
+          untimedNote,
+          makeItem({ item_id: "4.0", kind: "agent_reasoning", payload: "step 2", partial: true, started_at: block2Start, ended_at: null }),
+        ]}
+      />,
+    );
+    const togglesAfter = screen.getAllByTestId("turn-toggle");
+    expect(togglesAfter[0]?.textContent).toBe("Worked for 1m");
+    expect(togglesAfter[1]?.textContent).toBe("Working for 2s");
+  });
+
+  it("anchors an empty work block after a mid-turn user message to the user message ended_at", () => {
+    const now = Date.now();
+    const turnStart = new Date(now - 5 * 60_000).toISOString();
+    const steerAt = new Date(now - 3_000).toISOString();
+    render(
+      <TimelineView
+        turnActive
+        activeTurnStartedAt={turnStart}
+        items={[
+          makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "step 1", started_at: turnStart, ended_at: new Date(now - 4 * 60_000).toISOString() }),
+          makeItem({ item_id: "2.0", kind: "inbound_chat", source: "user", payload: "also check tests", started_at: steerAt, ended_at: steerAt }),
+        ]}
+      />,
+    );
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 3s");
   });
   it("active last turn stays expanded across streaming commits; collapses when a reply lands below", () => {
     setUserSettings({ "display.expand_working_block": true });

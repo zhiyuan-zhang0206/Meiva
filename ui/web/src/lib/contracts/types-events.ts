@@ -218,8 +218,8 @@ export type RuntimeEventV2 = Omit<
   Schemas["RuntimeEventV2"],
   "started_at" | "ended_at"
 > & {
-  readonly started_at: string;
-  readonly ended_at: string;
+  readonly started_at?: string | null;
+  readonly ended_at?: string | null;
 };
 
 export type RuntimeTimelinePage = Omit<

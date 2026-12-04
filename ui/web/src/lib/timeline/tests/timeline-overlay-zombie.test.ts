@@ -144,7 +144,7 @@ describe("an overlay whose retirement was lost does not outlive its turn", () =>
     firstTurnWithLostRetires();
     expect(liveIds()).toEqual(["live.t1.msg_a:0", "live.t1.msg_c:0"]);
 
-    act(() => store().settleTurn(FIRST_TURN_START + 62_000));
+    act(() => store().settleTurn());
 
     expect(liveIds()).toEqual([]);
   });
@@ -197,7 +197,7 @@ describe("a host that was replaced mid-turn leaves its overlay rows behind", () 
     );
     expect(liveIds()).toEqual(["live.old.msg_a:0", "live.new.msg_b:1"]);
 
-    act(() => store().settleTurn(SECOND_TURN_START + 5_000));
+    act(() => store().settleTurn());
     expect(liveIds()).toEqual([]);
   });
 });

@@ -46,7 +46,7 @@ describe("model waiting keepalives", () => {
     useTimelineStore.getState().switchThread(1, null, false);
     useTimelineStore.getState().processSseEvent(beat, 1000);
     expect(useTimelineStore.getState().items.some((item) => item.llmWaiting)).toBe(true);
-    useTimelineStore.getState().settleTurn(2000);
+    useTimelineStore.getState().settleTurn();
     expect(useTimelineStore.getState().items).toEqual([]);
   });
 

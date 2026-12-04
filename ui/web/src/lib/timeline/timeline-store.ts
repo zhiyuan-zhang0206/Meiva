@@ -63,7 +63,7 @@ function hasLiveClockItem(items: readonly BackendTimelineItem[]): boolean {
     (it) =>
       it.activity_pending === true ||
       it.execPending === true ||
-      (it.kind === "code_output" && it.payload === "" && it.ended_at == null) ||
+      (it.kind === "code_output" && it.payload === "" && it.exec_ms == null) ||
       isLiveOverlayId(it.item_id),
   );
 }
@@ -71,7 +71,7 @@ function hasLiveClockItem(items: readonly BackendTimelineItem[]): boolean {
 function settleTimelineItems(items: BackendTimelineItem[]): BackendTimelineItem[] {
   const hasLiveClock = hasLiveClockItem(items);
   const cleaned = dropLiveOverlays(items).filter(
-    (it) => !it.llmWaiting && !(it.kind === "code_output" && it.payload === "" && it.ended_at == null),
+    (it) => !it.llmWaiting && !(it.kind === "code_output" && it.payload === "" && it.exec_ms == null),
   );
   return hasLiveClock ? clearPendingActivityFlags(cleaned) : cleaned;
 }
