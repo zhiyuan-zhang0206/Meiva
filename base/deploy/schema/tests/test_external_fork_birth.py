@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from base.cluster.machine import MachineIdentityReader
 from base.db.rows import IdRow, query_one
 from base.deploy.schema.forward_apply import apply_forward_sql
 from base.deploy.schema.forward_markers import EXTERNAL_FORK_BIRTH, FORWARD_MIGRATIONS
+from base.deploy.schema.migration_errors import CodeBehindSchema
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR, list_migration_files
 from base.deploy.schema.migrations import (
     applied_migration_names,
@@ -62,16 +64,25 @@ def test_old_schema_defers_external_birth_and_expansion_preserves_pairs(
             )
 
 
-_MIGRATION = "20261204T135300_runtime-harness-session-facts"
-
-
-def test_session_facts_migrate_without_reclassifying_existing_epochs(
+@pytest.mark.parametrize(
+    ("name", "table"),
+    [
+        ("20261204T135300_runtime-harness-session-facts", "runtime_harness_session_facts"),
+        ("20261204T125900_runtime-record-usage-pending", "runtime_record_usage_pending"),
+    ],
+)
+def test_runtime_forward_markers_keep_the_compatibility_release_startable(
     db_conn: psycopg.Connection,
     machine_identity: MachineIdentityReader,
+    name: str,
+    table: str,
 ) -> None:
+    marker = next(entry for entry in FORWARD_MIGRATIONS if entry.name == name)
+    path = dict(list_migration_files(migrations_dir=MIGRATIONS_DIR))[name]
     db_conn.commit()
     with db_conn.transaction(force_rollback=True):
-        assert _MIGRATION in applied_migration_names(db_conn)
+        _ = db_conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+        _ = db_conn.execute("DELETE FROM schema_migrations WHERE name=%s", (name,))
         agent = query_one(db_conn, IdRow, "INSERT INTO agents DEFAULT VALUES RETURNING id")
         assert agent is not None
         _ = db_conn.execute(
@@ -79,18 +90,27 @@ def test_session_facts_migrate_without_reclassifying_existing_epochs(
             "VALUES (%s,0,'codex','older-thread','birth')",
             (agent.id,),
         )
-        _ = db_conn.execute("DROP TABLE runtime_harness_session_facts")
-        _ = db_conn.execute("DELETE FROM schema_migrations WHERE name=%s", (_MIGRATION,))
-        _ = apply_pending_migrations(
+
+        assert name not in apply_pending_migrations(
             db_conn,
             machine_name=machine_identity.name,
             migrations_dir=MIGRATIONS_DIR,
             home=resolve_meiva_home(),
         )
-        assert _MIGRATION in applied_migration_names(db_conn)
+        assert db_conn.execute("SELECT to_regclass(%s)", (f"public.{table}",)).fetchone() == (None,)
+        check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
+
+        apply_forward_sql(db_conn, marker, path)
+        assert name in applied_migration_names(db_conn)
+        check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
         assert db_conn.execute(
             "SELECT seq,session_id FROM agent_harness_epochs WHERE agent_id=%s", (agent.id,)
         ).fetchall() == [(0, "older-thread")]
-        assert db_conn.execute("SELECT count(*) FROM runtime_harness_session_facts").fetchone() == (
-            0,
-        )
+        assert db_conn.execute(
+            sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
+        ).fetchone() == (0,)
+
+        unknown = "20261204T135301_unknown-runtime-schema-fixture"
+        _ = db_conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (unknown,))
+        with pytest.raises(CodeBehindSchema, match=unknown):
+            check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)

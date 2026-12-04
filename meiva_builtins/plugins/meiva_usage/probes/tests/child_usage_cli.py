@@ -43,12 +43,14 @@ def main(argv: list[str]) -> None:
     if argv[0] == "signed-out":
         print("Please sign in to continue", flush=True)
         return
-    if argv[0] != "hang":
+    if argv[0] not in {"hang", "orphan"}:
         raise AssertionError("unexpected child process")
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
     fd = os.open(argv[1], os.O_CREAT | os.O_RDWR, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
-    _ = os.fork()
+    if os.fork() and argv[0] == "orphan":
+        return
     signal.pause()
 
 
