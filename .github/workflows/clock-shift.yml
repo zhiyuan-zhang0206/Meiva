@@ -9,6 +9,10 @@
 # static groups as `ci.yml`, judged by the same baseline (tests/clock_shift_baseline.txt): only a
 # failure outside it turns a job red.
 #
+# The commit and the six instants are fixed once, in the `plan` job, and every job checks out that
+# commit and uses those instants: a merge while the matrix runs, or a queue that crosses a local
+# midnight, cannot mix commits or days inside one run.
+#
 # It is an alarm and nothing else: it runs on no pull request, is not a required check, and
 # `main-red-watch` reads it like the random-order run (a red run is a card on first sight).
 # Reproduce a failure locally with the point the job names:
@@ -29,9 +33,9 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag, or commit to run (default main)
+        description: Branch, tag, or commit to run (default the commit that triggered the run)
         required: false
-        default: 'main'
+        default: ''
 
 permissions:
   contents: read
@@ -46,18 +50,45 @@ concurrency:
 
 jobs:
   plan:
-    name: resolve the durations
+    name: pin the commit and the clock points
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
     outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+      points: ${{ steps.points.outputs.points }}
       durations_key: ${{ steps.durations.outputs.key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || 'main' }}
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Pin the commit every job checks out
+        id: pin
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.13.1
+          enable-cache: true
+
+      - name: Install Python deps
+        uses: ./.github/actions/uv-sync
+
+      - name: Resolve the clock points to absolute instants
+        id: points
+        run: |
+          points="$(env -u VIRTUAL_ENV uv run python -m tests.fixtures.clock_shift points)"
+          echo "points=$points" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Clock-shift run"
+            echo
+            echo "- commit: \`${{ steps.pin.outputs.sha }}\`"
+            echo "- points: \`$points\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Resolve the test durations
         id: durations
@@ -96,7 +127,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || 'main' }}
+          ref: ${{ needs.plan.outputs.sha }}
 
       - name: Restore the test durations
         uses: ./.github/actions/restore-test-durations
@@ -125,18 +156,11 @@ jobs:
         uses: ./.github/actions/pnpm-install
 
       - name: Name the clock point
+        env:
+          CLOCK_AT_ISO: ${{ fromJSON(needs.plan.outputs.points)[matrix.point] }}
         run: |
-          case "${{ matrix.point }}" in
-            utc-evening) spec='next:UTC@23:30' ;;
-            utc-after-midnight) spec='next:UTC@00:30' ;;
-            shanghai-evening) spec='next:Asia/Shanghai@23:30' ;;
-            shanghai-after-midnight) spec='next:Asia/Shanghai@00:30' ;;
-            los-angeles-evening) spec='next:America/Los_Angeles@23:30' ;;
-            los-angeles-after-midnight) spec='next:America/Los_Angeles@00:30' ;;
-            *) echo "::error::unknown clock point ${{ matrix.point }}"; exit 1 ;;
-          esac
-          echo "CLOCK_AT=$spec" >> "$GITHUB_ENV"
-          echo "### ${{ matrix.point }} (\`$spec\`), group ${{ matrix.group }}/8" >> "$GITHUB_STEP_SUMMARY"
+          echo "CLOCK_AT=$CLOCK_AT_ISO" >> "$GITHUB_ENV"
+          echo "### ${{ matrix.point }} (\`$CLOCK_AT_ISO\`), group ${{ matrix.group }}/8, commit \`${{ needs.plan.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run the native shard under the shifted clock
         run: |

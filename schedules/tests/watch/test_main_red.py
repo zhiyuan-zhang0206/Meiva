@@ -913,3 +913,31 @@ def test_a_skipped_audit_job_in_a_green_run_does_not_close_the_red_card() -> Non
         ),
     )
     assert dict(sharded_green.entries) == {}
+
+
+_CLOCK_LOG = """\
+2026-12-05T06:10:00.1Z FAILED pkg/tests/test_old.py::test_known - assert False
+2026-12-05T06:10:00.2Z FAILED pkg/tests/test_new.py::test_fresh - assert False
+2026-12-05T06:10:00.3Z ============================= clock-shift baseline =============================
+2026-12-05T06:10:00.4Z 1 failure(s) outside the baseline; 0 baseline entr(ies) now pass
+2026-12-05T06:10:00.5Z NEW pkg/tests/test_new.py::test_fresh
+"""
+
+
+def test_a_shifted_clock_log_names_only_the_failures_outside_the_baseline() -> None:
+    parsed = parse_failures(
+        _CLOCK_LOG, job_name="los-angeles-after-midnight (1/8)", suite_step_failed=True
+    )
+
+    assert [failure.test_id for failure in parsed] == ["pkg/tests/test_new.py::test_fresh"]
+
+
+def test_an_ordinary_log_still_names_every_failed_line() -> None:
+    log = "\n".join(line for line in _CLOCK_LOG.splitlines() if "clock-shift" not in line)
+
+    parsed = parse_failures(log, job_name="Backend", suite_step_failed=True)
+
+    assert [failure.test_id for failure in parsed] == [
+        "pkg/tests/test_old.py::test_known",
+        "pkg/tests/test_new.py::test_fresh",
+    ]

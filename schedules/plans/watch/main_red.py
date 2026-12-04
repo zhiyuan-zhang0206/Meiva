@@ -33,6 +33,7 @@ __all__ = [
     "STATE_CONFIRMED",
     "STATE_INFRA",
     "STATE_SUSPECTED",
+    "TIME_DEPENDENT_WORKFLOWS",
     "WEEKLY_STALE_AFTER",
     "Card",
     "Entry",
@@ -87,6 +88,13 @@ _FAILED_LINE = re.compile(
     r"\s*FAILED\s+(?P<test_id>[^\s(]+)",
     re.MULTILINE,
 )
+
+_NEW_LINE = re.compile(
+    r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z\s+)?NEW\s+(?P<test_id>\S+)",
+    re.MULTILINE,
+)
+_CLOCK_SHIFT_SECTION = "clock-shift baseline"
+TIME_DEPENDENT_WORKFLOWS = frozenset({"clock-shift.yml"})
 
 # meiva:note
 # pytest's own summary banner. A job that printed it ran the suite, so a summary that names no
@@ -361,9 +369,10 @@ def parse_failures(
     marker = _infrastructure_marker(log_text)
     if marker is not None:
         return (Failure(f"{job_name} runner: {marker}", FAILURE_INFRA, job_name),)
+    failed_line = _NEW_LINE if _CLOCK_SHIFT_SECTION in log_text else _FAILED_LINE
     found = tuple(
         Failure(match.group("test_id").strip(), FAILURE_TEST, job_name)
-        for match in _FAILED_LINE.finditer(log_text)
+        for match in failed_line.finditer(log_text)
     )
     if found:
         return found
@@ -597,6 +606,19 @@ def _artifact_line(entry: Entry) -> str:
     return f"Candidate artifacts (none matched this job): {named}\n\n"
 
 
+def _commit_section(workflow: str, commits: str) -> str:
+    if workflow in TIME_DEPENDENT_WORKFLOWS:
+        return (
+            "Run commit (evidence of the run only, not a culprit range: a red that depends on the "
+            "clock does not belong to the commits since the last green):\n\n"
+            f"```\n{commits}\n```\n\n"
+        )
+    return (
+        f"Candidate commits ({workflow}, last green to latest red, {_CANDIDATE_LIMIT} lines max):\n\n"
+        f"```\n{commits}\n```\n\n"
+    )
+
+
 def card_body(
     entry: Entry,
     *,
@@ -639,8 +661,7 @@ def card_body(
         f"Latest red: `{entry.last_red_sha}` at {entry.last_red_at.isoformat()}\n\n"
         f"Red runs: {entry.red_count}\n\n"
         f"Last green: `{entry.last_green_sha or '-'}`\n\n"
-        f"Candidate commits ({workflow}, last green to latest red, {_CANDIDATE_LIMIT} lines max):\n\n"
-        f"```\n{commits}\n```\n\n"
+        f"{_commit_section(workflow, commits)}"
         f"Class: `{entry.kind}`\n\n"
         f"{closes}"
     )
