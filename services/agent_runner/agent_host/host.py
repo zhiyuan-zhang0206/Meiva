@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -17,8 +16,7 @@ import psycopg
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
-from agent.db import claim_inbound_batch
-from agent.ownership.hosted import explain_admission_refusal
+from agent.ownership.hosted import PrepareLifecycle, explain_admission_refusal
 from agent.runtime.external.session import record_retired_stops
 from agent.runtime.native_contract import LoadNativeFactory, NativeResume, NativeSessionFactory
 from agent.runtime.native_faults import (
@@ -299,14 +297,11 @@ class AgentHost:
             except asyncio.CancelledError:
                 # meiva:note
                 # A cancelled turn (stale-turn scan, cancel route, force terminate, shutdown)
-                # must not keep its runtime either: the next wake re-runs the
-                # startup reconcile. External cancellation is not a corpse.
+                # drops its runtime so the next wake re-runs startup reconciliation.
                 self.drop_agent(agent_id)
                 raise
             except Exception as exc:
-                # The scheduler logs and drops the task; dropping the runtime
-                # ensures the next admission re-runs startup reconciliation.
-                # Record the first unresolved failure and settle the turn to idling.
+                # Dropping the runtime makes the next admission reconcile from startup.
                 self.drop_agent(agent_id)
                 outcome = TurnOutcome(
                     exited=False,
@@ -351,7 +346,9 @@ class AgentHost:
         try:
             if resident is None and cached is not None and cached.harness_bridge is not None:
                 self.drop_agent(agent_id)
-            await self._sessions.join(agent_id)
+            await self._sessions.join(
+                agent_id, timeout=self._policy.harness_switch_stage_timeout_seconds
+            )
             incarnation = await self._admission_attempts.claim(
                 agent_id,
                 self._machine,
@@ -442,11 +439,6 @@ class AgentHost:
             incarnation=incarnation,
         )
 
-    # meiva:note
-    # Every hosted turn builds its runtime here, so this is where the agent's retired
-    # session is joined: without that wait the next turn starts a second CLI on the
-    # session id the first one still holds.
-    # meiva:link agent/graph/docs/harness-turn.md
     async def _build_runtime(
         self,
         agent_id: int,
@@ -459,8 +451,9 @@ class AgentHost:
         fork_source: int | PinnedFork | None = None,
         oom_score_adj: int | None = None,
     ) -> AgentRuntime:
-        """Reconcile claimed inbounds, then prepare the model."""
-        await self._sessions.join(agent_id)
+        await self._sessions.join(
+            agent_id, timeout=self._policy.harness_switch_stage_timeout_seconds
+        )
         extensions = self._extensions_for(harness)
         if harness is Harness.MEIVA:
             from agent.startup import consume_claimed_inbounds
@@ -486,6 +479,7 @@ class AgentHost:
             harness_environ=self._policy.harness_environ,
             harness_root=BridgeRootValues(
                 clock=self._policy.clock_factory(),
+                session_authority=self._record_recovery.session_authority(incarnation),
                 controller_pid=self._policy.pid,
                 caller_registry=self._policy.browser_authority,
                 telemetry=self._policy.harness_otlp,
@@ -647,6 +641,7 @@ class AgentHost:
             clock=self._policy.clock_factory(),
             publish_timeline_head=self._publish_timeline_head,
             observations=self._observations,
+            pending_ends=self._record_recovery.pending_ends,
             recover=partial(self._record_recovery.recover, incarnation),
         )
         ctx = MeivaContext(
@@ -709,12 +704,25 @@ class AgentHost:
                     drop_agent=self.drop_agent,
                     wake_resumed=self._wake_resumed,
                     join_session=self._sessions.join,
+                    prepare_lifecycle=self._prepare_lifecycle(incarnation),
                 )
             finally:
                 live.close_open_blocks()
 
         async with live.lifetime():
             return await drive_context(agent_id, ctx, invoke)
+
+    def _prepare_lifecycle(self, owner: RuntimeIncarnation) -> PrepareLifecycle:
+        return partial(
+            self._record_recovery.switch_writer.prepare,
+            owner,
+            self._sessions.join,
+            self._policy.harness_switch_stage_timeout_seconds,
+            self._policy.clock_factory().now,
+            abandon=self._sessions.abandon_retired,
+            force_exit=self._sessions.retiring_processes.force_exit,
+            retire=self.drop_agent,
+        )
 
     async def _get_native_factory(self) -> NativeSessionFactory:
         async with self._native_lock:
@@ -731,24 +739,15 @@ class AgentHost:
     async def _run_native(
         self, agent_id: int, ctx: MeivaContext, resume: NativeResume | None
     ) -> tuple[TurnOutcome, NativeResume | None]:
-        from base.agents.epochs.extent import extent_reader_at
         from services.agent_runner.agent_host.invocation.driver import (
             InvocationHooks,
             drive_native_session,
             hosted_native_stops,
+            prepare_native_inbox,
         )
         from services.agent_runner.agent_host.timeline.native import NativeBoundaryWriter
 
-        if ctx.hosted_resources is not None and ctx.ops_pool is not None:
-            ctx = replace(
-                ctx,
-                claim_native_inbox=partial(
-                    claim_inbound_batch,
-                    ctx.ops_pool,
-                    agent_id,
-                    incarnation=ctx.original_incarnation,
-                ),
-            )
+        ctx = prepare_native_inbox(ctx, agent_id)
         write_boundary = NativeBoundaryWriter(
             self._control_pool,
             ctx.require_original_incarnation(agent_id),
@@ -772,9 +771,10 @@ class AgentHost:
                 drop_agent=self.drop_agent,
                 wake_resumed=self._wake_resumed,
                 home=self._home,
-                read_extent=extent_reader_at(self._home, self._policy.environ),
-                join_session=self._sessions.join,
                 write_native_boundary=write_boundary,
+                prepare_lifecycle=self._prepare_lifecycle(
+                    ctx.require_original_incarnation(agent_id)
+                ),
             ),
         )
 

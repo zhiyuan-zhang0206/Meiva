@@ -27,7 +27,7 @@ class HarnessEpoch:
 
 @dataclass(frozen=True, slots=True)
 class RecordExtent:
-    session_id: str
+    session_id: str | None
     offset: int
 
 

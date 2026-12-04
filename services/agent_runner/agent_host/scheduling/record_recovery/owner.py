@@ -12,7 +12,10 @@ from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import StaleSourceError
 from services.agent_runner.agent_host.scheduling.record_recovery.model import PreparedSource
-from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
+from services.agent_runner.agent_host.scheduling.record_recovery.scanner import (
+    FrozenSources,
+    RecordRecovery,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.store import Reducer
 
 
@@ -22,10 +25,15 @@ class OwnerRecordRecovery:
     reduce: Reducer
     new_seal_id: Callable[[], UUID]
 
-    async def recover(self, incarnation: RuntimeIncarnation, machine: str) -> None:
+    async def recover(
+        self, incarnation: RuntimeIncarnation, machine: str, *, frozen: FrozenSources | None = None
+    ) -> None:
         while True:
             try:
-                prepared = await self.scanner.prepare(incarnation, machine)
+                if frozen is None:
+                    prepared = await self.scanner.prepare(incarnation, machine)
+                else:
+                    prepared = await self.scanner.prepare(incarnation, machine, frozen=frozen)
             except (DatabaseError, PoolTimeout) as exc:
                 logger.warning(
                     "record recovery could not load the source cursor: {}", type(exc).__name__

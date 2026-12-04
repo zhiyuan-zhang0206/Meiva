@@ -41,7 +41,7 @@ from base.lm.harness import (
 )
 from base.lm.harness.engine import CloseEvidence, CredentialAuthority, TurnEngine
 from base.lm.harness.handoff import HarnessContribution
-from base.lm.harness.process import CloseResidueError
+from base.lm.harness.process import CloseResidueError, RetiringProcesses
 from base.lm.harness.registration import RegistrationStore, SecureRandom
 from base.lm.harness.registry import SessionRegistry
 from base.lm.harness.session.evidence.fork import PinnedFork
@@ -153,6 +153,7 @@ class HostPolicy:
     harness_otlp: HarnessOtlp | None = None
     harness_oom: HarnessOomPolicy = field(default_factory=HarnessOomPolicy)
     user_delivery_mode: UserDeliveryMode = UserDeliveryMode.SDK
+    harness_switch_stage_timeout_seconds: float = 10.0
 
     def resolve_slices(
         self,
@@ -600,6 +601,7 @@ class HarnessSessions:
         self._started = False
         self._pending: set[asyncio.Task[BaseException | None]] = set()
         self._retiring: dict[int, asyncio.Task[BaseException | None]] = {}
+        self.retiring_processes = RetiringProcesses(clock)
         self.failures: list[BaseException] = []
 
     async def start(self) -> None:
@@ -621,6 +623,8 @@ class HarnessSessions:
             )
         if agent_id in self._retiring:
             raise RuntimeError(f"agent {agent_id} already has a retiring harness session")
+        if isinstance(bridge, HarnessBridge):
+            self.retiring_processes.watch(agent_id, bridge.track_process_exit())
         task = self._tasks.create_task(
             self._close(agent_id, bridge, reason, runtime.incarnation),
             name=f"harness-close-{runtime.harness.value}-{agent_id}",
@@ -629,22 +633,23 @@ class HarnessSessions:
         self._retiring[agent_id] = task
         task.add_done_callback(self._collect)
 
+    def abandon_retired(self, agent_id: int) -> None:
+        self.retiring_processes.release(agent_id)
+        if (task := self._retiring.pop(agent_id, None)) is not None:
+            _ = task.cancel()
+            logger.warning(
+                "Released the previous harness close fence for agent {} after switching", agent_id
+            )
+
     # meiva:note
-    # Wait for this agent's retired session to finish closing, if one is. The next turn
-    # calls it before it builds a runtime, which is the only ordering that keeps one
-    # resumed session id from having two CLIs at once. A cancelled waiter leaves the
-    # close running. A failed close keeps refusing admission for as long as what it
-    # guards may still hold: a close that left processes running is asked again on each
-    # join and lifts once none of them is alive, and a close that failed any other way
-    # cannot say, so it keeps refusing (task #7074). Each refusal is a new error caused
-    # by the stored one: raising the stored error again would grow its traceback on
-    # every join and, for a stored cancellation, read as the caller being cancelled.
+    # A retired writer fences reuse of the same provider session until it exits.
     # meiva:link agent/graph/docs/harness-turn.md
-    async def join(self, agent_id: int) -> None:
+    async def join(self, agent_id: int, *, timeout: float | None = None) -> None:
         task = self._retiring.get(agent_id)
         if task is None:
             return
-        error = await asyncio.shield(task)
+        async with asyncio.timeout(timeout):
+            error = await asyncio.shield(task)
         if error is not None:
             running = error.running() if isinstance(error, CloseResidueError) else None
             if running != ():
@@ -659,8 +664,10 @@ class HarnessSessions:
                     f"exited; admitting a new session"
                 ),
             )
+        await self.retiring_processes.verify(agent_id)
         if self._retiring.get(agent_id) is task:
             del self._retiring[agent_id]
+            self.retiring_processes.release(agent_id)
 
     def notify(
         self,

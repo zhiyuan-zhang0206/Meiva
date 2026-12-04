@@ -11,12 +11,20 @@ import hashlib
 import json
 import sqlite3
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
+import psycopg
 import pytest
+from psycopg_pool import AsyncConnectionPool
 
 from base import paths
+from base.agents.epochs.session_facts import session_is_blocked
+from base.db.rows import IdRow, query_one
 from base.lm.harness import BackgroundItem, BackgroundKind
+from base.lm.harness.base_session import SessionAuthority
+from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
+from base.lm.harness.codex.tests.support import start as start_codex
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from ops.agent_transfer.agy_protobuf import path_to_file_uri
 from ops.agent_transfer.archive_io import pack_workspace
@@ -325,6 +333,82 @@ def test_codex_transfer_collect_and_apply(tmp_path: Path) -> None:
     _assert_codex_requires_declared_store(tmp_path, agent_id, payload)
     _assert_codex_index_lock(dst_home, dst_user, payload)
     _assert_codex_refuses_foreign_history_row(dst_home, dst_user, payload)
+
+
+async def test_transferred_blocked_codex_session_opens_a_fresh_thread(
+    tmp_path: Path, db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
+) -> None:
+    source_home, target_home = tmp_path / "source-home", tmp_path / "target-home"
+    source_user, target_user = tmp_path / "source-user", tmp_path / "target-user"
+    with db_conn.transaction():
+        row = query_one(db_conn, IdRow, "INSERT INTO agents DEFAULT VALUES RETURNING id")
+        assert row is not None
+        agent = row.id
+    original = "01a182a6-b411-7c73-a6b1-02647427ab48"
+    replacement = "01a182a6-b411-7c73-a6b1-02647427ab49"
+    cwd = str(paths.workspace_path(source_home, agent))
+    _write_record(source_home, agent, "codex", original, cwd)
+    source = FileSessionRegistry(paths.harness_sessions_dir(home=source_home))
+    record = source.load(agent, harness="codex")
+    assert record is not None
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO runtime_harness_session_facts "
+            "(agent_id,harness,session_id,created_epoch,blocked_epoch) VALUES (%s,'codex',%s,2,3)",
+            (agent, original),
+        )
+    rollout = (
+        source_user
+        / ".codex"
+        / "sessions"
+        / "2026"
+        / "10"
+        / "28"
+        / f"rollout-2026-10-28T21-15-27-{original}.jsonl"
+    )
+    rollout.parent.mkdir(parents=True)
+    _ = rollout.write_text(
+        json.dumps({"type": "session_meta", "payload": {"id": original, "cwd": cwd}}) + "\n"
+    )
+    (payloads, left_behind) = collect_harness_transfers(
+        home=source_home, agent_id=agent, user_home=source_user
+    )
+    assert not left_behind
+    [payload] = payloads
+    apply_harness_transfer(
+        home=target_home, payload=payload, to_machine="target", user_home=target_user
+    )
+    target = FileSessionRegistry(paths.harness_sessions_dir(home=target_home))
+    moved = target.load(agent, harness="codex")
+    assert moved is not None and moved.session_id == original
+    assert (
+        json.loads(target.path(agent, "codex").read_bytes()).keys()
+        == json.loads(source.path(agent, "codex").read_bytes()).keys()
+    )
+    created: list[str] = []
+
+    async def record_creation(session: str, _epoch: int | None) -> None:
+        created.append(session)
+
+    authority = SessionAuthority(
+        partial(session_is_blocked, aops_pool, agent, "codex"), record_creation
+    )
+    engine = await start_codex(
+        target_user,
+        server=FakeAppServer(thread_id=replacement),
+        agent_id=agent,
+        registry=target,
+        authority=authority,
+    )
+    try:
+        assert "thread/start" in engine.server.methods()
+        assert "thread/resume" not in engine.server.methods()
+        fresh = target.load(agent, harness="codex")
+        assert fresh is not None and fresh.session_id == replacement
+        assert created == [replacement]
+        assert await session_is_blocked(aops_pool, agent, "codex", original)
+    finally:
+        await engine.stop()
 
 
 def _seed_codex_projection(home: Path, rows: list[tuple[str, int]]) -> None:

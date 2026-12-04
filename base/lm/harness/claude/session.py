@@ -193,15 +193,15 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             raise RuntimeError("session already started")
         if self._closed:
             raise SessionClosedError("session is closed")
-        resume = self._resolve_resume(resume)
+        resume = await self._resolve_resume(resume)
         _ = self._begin_generation()
-        evidence = await asyncio.to_thread(self._known_clone, resume)
+        evidence = await self._known_clone(resume)
         origin = None if evidence is not None else self._fork_origin(resume)
         if origin is not None:
             home = claude_home(self.config.auth.config_dir, self._environ)
             evidence = await clone_claude(self._clone_journal(origin), home, origin)
         if evidence is not None and resume is None:
-            resume = await asyncio.to_thread(self._bind_clone, evidence)
+            resume = await self._bind_clone(evidence)
         client = self._sdk.ClaudeSDKClient(options=self._build_options(resume))
         await client.connect()
         self._client = client
@@ -397,7 +397,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         client = self._require_client()
         try:
             async for message in client.receive_messages():
-                self._handle(message)
+                await self._handle(message)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -423,7 +423,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
     # boundary, the task messages are reports about work outside the turn, the session
     # messages are about the session, and everything else is inside the running turn.
     # meiva:link base/lm/harness/claude/docs/background-tasks.md
-    def _handle(self, message: object) -> None:
+    async def _handle(self, message: object) -> None:
         kind = message_kind(type(message).__name__)
         match kind:
             case MessageKind.RESULT:
@@ -435,20 +435,20 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             case MessageKind.TASK_UPDATED:
                 self._track_task_update(message)
             case MessageKind.SESSION:
-                self._handle_session_message(message)
+                await self._handle_session_message(message)
             case MessageKind.TURN:
                 self._handle_turn_message(message)
             case _:
                 assert_never(kind)
 
-    def _handle_session_message(self, message: object) -> None:
+    async def _handle_session_message(self, message: object) -> None:
         for event in map_message(message, turn_id=None):
             if isinstance(event, SessionStarted):
                 identity = started_identity(event, session_id=self._session_id, model=self._model)
                 self._session_id = identity.session_id
                 self._model = identity.model
                 self._emit(event)
-                self._bind()
+                await self._bind()
                 continue
             self._emit(event)
 

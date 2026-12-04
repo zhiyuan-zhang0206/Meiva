@@ -13,6 +13,7 @@ from base.lm.harness.base_session import SessionClock
 from base.lm.harness.delivery import HarnessInput, Reconciliation, ReconciliationUnavailableError
 from base.lm.harness.engine import (
     BackgroundWaitReporting,
+    CliProcessReporting,
     CloseEvidence,
     CloseIsolationReporting,
     ContextDigestKeeping,
@@ -43,7 +44,7 @@ from base.lm.harness.handoff import (
     RefreshContext,
     compaction_reminder,
 )
-from base.lm.harness.process import CloseResidueError
+from base.lm.harness.process import CloseResidueError, HarnessProcessExit, PsutilChildProbe
 from base.lm.harness.pump import EventPump, Subscription
 from base.lm.harness.registration import (
     ATTACHED,
@@ -202,6 +203,12 @@ class HarnessBridge:
     @property
     def session_active(self) -> bool:
         return self._session is not None
+
+    def track_process_exit(self) -> HarnessProcessExit | None:
+        session = self._session
+        if isinstance(session, CliProcessReporting) and (pid := session.cli_pid) is not None:
+            return HarnessProcessExit(pid, PsutilChildProbe())
+        return None
 
     # meiva:note
     # The generation of the process the bridge's session runs, 0 while there is none. It grows

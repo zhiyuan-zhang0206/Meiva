@@ -107,17 +107,14 @@ async def test_t5_ownership_loss_stops_before_turn_and_halts_recover(
     )
     assert inc is not None
 
-    orig_retire = env.recovery._launches.retire_ended_launches
     orig_attach = env.recovery._launches.attach
     orig_ensure = env.recovery._launches.ensure_current
     orig_prepare = env.recovery._recovery.scanner.prepare
     orig_reserve = env.recovery._launches.reserve
 
-    attach_mock = AsyncMock()
     ensure_mock = AsyncMock()
     seal_mock = AsyncMock()
-    env.recovery._launches.retire_ended_launches = AsyncMock(side_effect=exc_factory())
-    env.recovery._launches.attach = attach_mock
+    env.recovery._launches.attach = AsyncMock(side_effect=exc_factory())
     env.recovery._launches.ensure_current = ensure_mock
     env.recovery._recovery.scanner.prepare = seal_mock
     cap = _WarnCapture.start()
@@ -125,12 +122,10 @@ async def test_t5_ownership_loss_stops_before_turn_and_halts_recover(
         await env.recovery.recover(inc)
     finally:
         cap.stop()
-        env.recovery._launches.retire_ended_launches = orig_retire
         env.recovery._launches.attach = orig_attach
         env.recovery._launches.ensure_current = orig_ensure
         env.recovery._recovery.scanner.prepare = orig_prepare
 
-    assert attach_mock.await_count == 0
     assert ensure_mock.await_count == 0
     assert seal_mock.await_count == 0
     assert any(f"agent {agent}" in msg and "stopped" in msg for msg in cap.messages)
@@ -150,7 +145,7 @@ async def test_t5_ownership_loss_stops_before_turn_and_halts_recover(
 
 @pytest.mark.parametrize(
     "step_name",
-    ["retire_ended_launches", "attach", "ensure_current", "reserve"],
+    ["attach", "ensure_current", "reserve"],
 )
 @pytest.mark.parametrize(
     "exc_cls",
@@ -185,13 +180,10 @@ async def test_t5_step_failures_isolated_and_never_block_turns_or_seal(
     assert inc is not None
 
     injected = AsyncMock(side_effect=exc_cls("injected"))
-    orig_retire = env.recovery._launches.retire_ended_launches
     orig_attach = env.recovery._launches.attach
     orig_ensure = env.recovery._launches.ensure_current
     orig_reserve = env.recovery._launches.reserve
-    if step_name == "retire_ended_launches":
-        env.recovery._launches.retire_ended_launches = injected
-    elif step_name == "attach":
+    if step_name == "attach":
         env.recovery._launches.attach = injected
     elif step_name == "ensure_current":
         env.recovery._launches.ensure_current = injected
@@ -202,7 +194,6 @@ async def test_t5_step_failures_isolated_and_never_block_turns_or_seal(
         allowed = await env.recovery.before_turn(inc, Harness.ANTIGRAVITY)
     finally:
         cap.stop()
-        env.recovery._launches.retire_ended_launches = orig_retire
         env.recovery._launches.attach = orig_attach
         env.recovery._launches.ensure_current = orig_ensure
         env.recovery._launches.reserve = orig_reserve
