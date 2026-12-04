@@ -235,8 +235,8 @@ class RecordStore:
                 pending = (*pending, *timeline.pending)
             await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
         if self._observations is not None:
-            self._observations.acknowledge(timeline.matched)
             self._observations.note_file_timings(dict(timeline.file_derived))
+            self._observations.acknowledge(timeline.matched)
         if timeline.untimed_rows:
             logger.warning(
                 "Sealed {} runtime rows with unknown times",

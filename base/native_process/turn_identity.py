@@ -203,6 +203,7 @@ class NativeTurn:
         self.lease_id = lease_id
         self.turn = turn
         self.started_at: datetime | None = started_at
+        self.context_version = 0
         self.poll_stop = poll_stop
         self.deliver_stop: Callable[[StopRequest], bool] = self.accept_stop
         self._verdicts: dict[ClaimAttempt, RowDisposition] = {}

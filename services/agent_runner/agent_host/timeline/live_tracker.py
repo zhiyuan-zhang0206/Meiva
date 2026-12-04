@@ -162,7 +162,7 @@ class LiveBlockTracker:
         if completed:
             self._finish_block_timing(state, kind, block_id, now=now, call_key=call_key)
         if state.seq == 0 or completed:
-            self._observe(state)
+            self._observe(state, initial=state.seq == 0)
         state.text = text if replace else state.text + text
         self._emit_chunks(
             state,
@@ -180,12 +180,17 @@ class LiveBlockTracker:
             self._clear_streaming_refs(kind, block_id)
         return True
 
-    def _observe(self, state: DraftState) -> None:
-        if self._observations is None or state.block_id is None:
+    def _observe(self, state: DraftState, *, initial: bool) -> None:
+        if self._observations is None:
+            return
+        if state.block_id is None or state.block_id.startswith("live_"):
+            if initial:
+                self._observations.note_unkeyed(self.turn_id)
             return
         evicted = self._observations.observe(
             BlockIdentity(self.turn_id, state.kind, state.block_id),
             BlockObservation(state.started_at, state.ended_at),
+            initial=initial,
         )
         if evicted is not None:
             logger.warning(
@@ -314,7 +319,12 @@ class LiveBlockTracker:
                     return
                 remaining = self._snapshot_due_at - clock.monotonic()
                 if remaining <= 0:
-                    await self._write_snapshot(bus, clock)
+                    try:
+                        await self._write_snapshot(bus, clock)
+                    except Exception:
+                        logger.opt(exception=True).warning(
+                            "Trailing timeline snapshot failed for agent {}", self.agent_id
+                        )
                     return
             await clock.asleep(remaining)
 

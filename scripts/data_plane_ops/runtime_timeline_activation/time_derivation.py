@@ -7,6 +7,7 @@ from uuid import UUID
 
 from base.agents.history.timeline_item import ResolvedTimelineBody
 from base.agents.runtime_events import reader
+from base.agents.runtime_events.timing import TurnTiming
 from base.api_contracts.runtime_event import (
     RuntimeBodyState,
     parse_utc_ms,
@@ -127,8 +128,9 @@ def _derive_row_time(
     row: reader.EventRow,
     body: ResolvedTimelineBody | None,
     *,
-    cursor: datetime | None,
-    call_end: datetime | None,
+    timing: TurnTiming | None,
+    cursor_known: bool,
+    closed: datetime | None,
 ) -> tuple[tuple[datetime, datetime] | None, str]:
     if not has_body_locator(row):
         return None, "no_body_locator"
@@ -137,15 +139,30 @@ def _derive_row_time(
         return None, reason or "unresolved"
     if row.kind not in INTERVAL_KINDS:
         return (end, end), ""
+    return _derive_interval(row, body, end, timing=timing, cursor_known=cursor_known, closed=closed)
+
+
+def _derive_interval(
+    row: reader.EventRow,
+    body: ResolvedTimelineBody | None,
+    end: datetime,
+    *,
+    timing: TurnTiming | None,
+    cursor_known: bool,
+    closed: datetime | None,
+) -> tuple[tuple[datetime, datetime] | None, str]:
     duration = _measured_duration(row, body)
+    key = _call_identity(row)
+    start = _known_block_start(timing, row.kind, key, cursor_known=cursor_known)
     if duration is not None and row.kind == "reasoning" and row.checkpoint_id is not None:
-        return _measured_native_reasoning(cursor, end, duration)
-    start = _block_start(row.kind, duration, end, cursor, call_end)
-    if start is None:
+        return _measured_native_reasoning(start, end, duration)
+    if duration is not None and (start is None or row.kind == "reasoning"):
+        return (end - duration, end), ""
+    if start is None or timing is None:
         return None, "missing_block_start"
-    if start > end:
+    if end < max(start, timing.cursor) or (closed is not None and end > closed):
         return None, "time_out_of_order"
-    return (start, end), ""
+    return timing.complete(row.kind, end, call_key=key), ""
 
 
 def _measured_native_reasoning(
@@ -156,17 +173,14 @@ def _measured_native_reasoning(
     return (start, start + duration), ""
 
 
-def _block_start(
-    kind: str,
-    duration: timedelta | None,
-    end: datetime,
-    cursor: datetime | None,
-    call_end: datetime | None,
+def _known_block_start(
+    timing: TurnTiming | None, kind: str, key: str | None, *, cursor_known: bool
 ) -> datetime | None:
-    start = call_end if kind == "tool_result" else cursor
-    return (
-        end - duration if duration is not None and (start is None or kind == "reasoning") else start
-    )
+    if timing is None:
+        return None
+    if kind == "tool_result":
+        return timing.call_end(key)
+    return timing.start_for(kind) if cursor_known else None
 
 
 def derive_turn_times(
@@ -179,39 +193,48 @@ def derive_turn_times(
     opened = next((row.started_at for row in turn_rows if row.kind == "turn_opened"), None)
     closed = next((row.ended_at for row in turn_rows if row.kind == "turn_ended"), None)
     turn_date = opened.astimezone(UTC).strftime("%Y-%m-%d") if opened is not None else None
-    call_ends: dict[UUID | None, datetime] = {}
     updates: dict[int, tuple[datetime, datetime]] = {}
-    cursor: datetime | None = None
-    latest: datetime | None = opened
+    timing = TurnTiming(opened) if opened is not None else None
+    cursor_known = False
     unresolved = 0
     for row in turn_rows:
-        if row.started_at is not None and row.ended_at is not None:
-            latest = cursor = truncate_utc_ms(row.ended_at)
-        else:
+        prior = timing.cursor if timing is not None else None
+        pair = _stored_times(row)
+        if pair is None:
             pair, reason = _derive_row_time(
                 row,
                 resolved.get(row.seq),
-                cursor=cursor,
-                call_end=call_ends.get(row.block_id),
+                timing=timing,
+                cursor_known=cursor_known,
+                closed=closed,
             )
-            if pair is not None and _fits_turn(pair, opened=opened, closed=closed, latest=latest):
-                updates[row.seq] = pair
-                latest = cursor = pair[1]
-            else:
+            if pair is None or not _fits_turn(pair, opened=opened, closed=closed, latest=prior):
                 unresolved += 1
                 reason = reason or "time_out_of_turn"
                 reasons[reason] += 1
                 date_reasons[
                     (_row_date_bucket(row, epoch_starts, turn_date=turn_date), reason)
                 ] += 1
-                cursor = None
-        if (ref := _tool_call_id(row)) is not None and cursor is not None:
-            call_ends[ref] = cursor
+                cursor_known = False
+                continue
+            updates[row.seq] = pair
+        start, end = pair
+        if timing is None:
+            timing = TurnTiming(start)
+        key = _call_identity(row)
+        _ = timing.finish(row.kind, start, end, call_key=key)
+        cursor_known = True
     return updates, unresolved
 
 
-def _tool_call_id(row: reader.EventRow) -> UUID | None:
-    return row.block_id if row.kind == "tool_call" else None
+def _stored_times(row: reader.EventRow) -> tuple[datetime, datetime] | None:
+    if row.started_at is None or row.ended_at is None:
+        return None
+    return truncate_utc_ms(row.started_at), truncate_utc_ms(row.ended_at)
+
+
+def _call_identity(row: reader.EventRow) -> str | None:
+    return str(row.block_id) if row.block_id is not None else None
 
 
 def _fits_turn(

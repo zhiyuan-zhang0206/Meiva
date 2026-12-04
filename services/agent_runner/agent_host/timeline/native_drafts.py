@@ -29,7 +29,11 @@ from base.events.live.projection import (
 )
 from base.native_process.runtime_incarnation import RuntimeWriteLease
 from base.native_process.turn_identity import HostedTurnResources
-from services.agent_runner.agent_host.runtime_timeline import TimelineScope, timeline_id
+from services.agent_runner.agent_host.runtime_timeline import (
+    TimelineScope,
+    native_block_id,
+    timeline_id,
+)
 from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
 from services.agent_runner.agent_host.timeline.live_tracker import now_utc as _now_utc
 
@@ -66,6 +70,7 @@ class NativeDrafts:
         self._observations = observations
         self._previous_tracker: LiveBlockTracker | None = None
         self._turn: int | None = None
+        self._context_version = 0
         self._tracker: LiveBlockTracker | None = None
         self._snapshot_dirty = False
         self._snapshot_force = False
@@ -96,6 +101,7 @@ class NativeDrafts:
             )
             self._snapshot_dirty = False
             self._snapshot_force = False
+        self._context_version = current.context_version
         self._dispatch(event, self._tracker, now, enqueue)
 
     def snapshot(self) -> RuntimeDraftSnapshot | None:
@@ -136,7 +142,7 @@ class NativeDrafts:
         self._snapshot_force = False
 
     def _block_id(self, tracker: LiveBlockTracker, item_id: str) -> str:
-        return str(timeline_id(tracker.turn_id, item_id))
+        return str(native_block_id(tracker.turn_id, self._context_version, item_id))
 
     def _mark_dirty(self, *, force: bool = False) -> None:
         self._snapshot_dirty = True

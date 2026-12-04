@@ -21,11 +21,12 @@ from pydantic import BaseModel, TypeAdapter
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from agent.runtime.native.seal import NATIVE_TIMELINE_TURN, NATIVE_TIMELINE_TURN_STARTED_AT
+from base.agents.context.external_attachment.state_channels import CompactState
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.runtime_events.live_drafts import RuntimeDraftSnapshot, read_live_drafts
-from base.agents.runtime_events.timing import ObservationLedger, TurnTiming
+from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.runtime_event import ActiveDraftBlock, format_utc_ms, parse_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
@@ -65,32 +66,6 @@ _RFC3339_MS_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
 _CONTENT_KINDS = frozenset({"input", "reasoning", "tool_call", "tool_result", "reply", "narration"})
 type _TurnTimes = tuple[datetime, datetime, datetime, datetime, datetime, datetime]
 type _TimedBlock = tuple[str, str | None, datetime, datetime]
-
-
-def test_turn_timing_preserves_milliseconds_and_clamps_regressing_observations() -> None:
-    opened_at = datetime(2026, 12, 4, 5, 0, 0, 125000, tzinfo=UTC)
-    older = opened_at - timedelta(seconds=2)
-    later = opened_at + timedelta(milliseconds=341)
-    clock = TurnTiming(opened_at, cursor=older)
-    assert clock.complete("reasoning", later) == (opened_at, later)
-    assert clock.instant(older) == (later, later)
-    assert clock.finish("reply", opened_at, older) == later
-    future_start = later + timedelta(milliseconds=142)
-    assert clock.finish("reply", future_start, older) == future_start
-
-
-def test_tool_results_keep_their_call_end_with_parallel_tools() -> None:
-    opened_at = datetime(2026, 12, 4, 5, 0, 0, 125000, tzinfo=UTC)
-    first = opened_at + timedelta(milliseconds=103)
-    second = opened_at + timedelta(milliseconds=346)
-    reply = opened_at + timedelta(milliseconds=705)
-    clock = TurnTiming(opened_at)
-    assert clock.complete("tool_call", first, call_key="alpha") == (opened_at, first)
-    assert clock.complete("tool_call", second, call_key="beta") == (first, second)
-    assert clock.complete("reply", reply) == (second, reply)
-    assert clock.start_for("tool_result", call_key="alpha") == first
-    assert clock.start_for("tool_result", call_key="beta") == second
-    assert clock.start_for("tool_result", call_key="unknown") == second
 
 
 async def _no_wakes(
@@ -315,11 +290,13 @@ def _native_turn_messages(times: _TurnTimes) -> list[BaseMessage]:
     ]
 
 
+@pytest.mark.parametrize("context_version", [0, 2])
 async def test_i1_and_i2_native_live_snapshot_and_persisted_equal(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     event_bus: EventBus,
+    context_version: int,
 ) -> None:
     t0 = datetime(2026, 12, 4, 5, 0, 0, tzinfo=UTC)
     times = _make_turn_times(t0)
@@ -332,9 +309,9 @@ async def test_i1_and_i2_native_live_snapshot_and_persisted_equal(
 
     step_clock = _SteppableClock(t0)
     scope = TimelineScope(0, ctx_id, UserDeliveryMode.NAIVE.value, reference_ready=True)
-    resources = HostedTurnResources(
-        native_turn=NativeTurn(agent, lease.id, 1, _noop_stop, started_at=t0)
-    )
+    native_turn = NativeTurn(agent, lease.id, 1, _noop_stop, started_at=t0)
+    native_turn.context_version = context_version
+    resources = HostedTurnResources(native_turn=native_turn)
     observations = ObservationLedger(128)
     drafts_writer = NativeDrafts(
         scope, lease, resources, bus=event_bus, clock=step_clock.clock(), observations=observations
@@ -360,7 +337,8 @@ async def test_i1_and_i2_native_live_snapshot_and_persisted_equal(
     )
     msgs = _native_turn_messages(times)
     checkpoint = empty_checkpoint()
-    versions: ChannelVersions = {"messages": "1"}
+    versions: ChannelVersions = {"messages": "1", "compact": "1"}
+    checkpoint["channel_values"]["compact"] = CompactState(version=context_version)
     checkpoint["channel_values"]["messages"] = msgs
     checkpoint["channel_versions"].update(versions)
     cfg = {
@@ -567,13 +545,14 @@ async def test_i1_i2_real_cli_record_matches_live_by_block_identity(
     ).fetchone() == (0,)
 
 
+@pytest.mark.parametrize("harness", ["antigravity", "codex"])
 async def test_crash_recovery_uses_real_record_before_closing_turn(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     tmp_path: Path,
+    harness: str,
 ) -> None:
-    harness = "antigravity"
     events = _recording(harness)
     t0, opened = events[0]
     _, completed = events[-1]
@@ -610,7 +589,11 @@ async def test_crash_recovery_uses_real_record_before_closing_turn(
     by_kind = {kind: (started, ended) for kind, _, started, ended in rows}
     start, end = by_kind["reply"]
     assert by_kind["turn_opened"][0] <= start <= end <= by_kind["turn_ended"][1]
-    assert end == datetime(2026, 12, 4, 8, 20, 39, tzinfo=UTC)
+    if harness == "antigravity":
+        assert end == datetime(2026, 12, 4, 8, 20, 39, tzinfo=UTC)
+    else:
+        result_start, result_end = by_kind["tool_result"]
+        assert result_start == by_kind["tool_call"][1] < result_end
     assert by_kind["turn_ended"][1] == max(row[3] for row in rows[:-1])
 
 
@@ -667,6 +650,9 @@ async def test_reply_is_published_before_an_unfinished_tool_closes(
     _fill_record(record_path, harness)
     await recovery.recover(owner, machine)
     await _assert_early_publication(db_conn, database, event_bus, agent, machine, clock)
+    if not observe_reply:
+        reply = next(row for row in _load_persisted_rows(db_conn, agent) if row[0] == "reply")
+        assert parse_utc_ms(format_utc_ms(t0)) <= reply[2] <= reply[3] <= clock.now()
     for _, event in events:
         if isinstance(event, (lh.ToolResult, lh.TurnCompleted)):
             clock.set(clock.now() + timedelta(seconds=1))

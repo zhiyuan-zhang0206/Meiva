@@ -35,6 +35,7 @@ from agent.runtime.native.seal import (
     native_checkpoint_seal,
     save_with_native_seal,
 )
+from base.agents.context.external_attachment.state_channels import CompactState
 from base.agents.history.delta_read_compat import (
     areconstruct_delta_messages,
     as_messages,
@@ -373,6 +374,7 @@ class StageTimeline(Protocol):
         *,
         final: bool,
         turn_started_at: datetime | None = None,
+        context_version: int = 0,
     ) -> TimelineCommit: ...
 
 
@@ -650,6 +652,7 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
             turn_started_at = (
                 raw_turn_started_at if isinstance(raw_turn_started_at, datetime) else None
             )
+            compact = checkpoint["channel_values"].get("compact")
             timeline = await self._save_timeline(
                 conn,
                 saved_config,
@@ -658,6 +661,7 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
                 configurable.get(NATIVE_TIMELINE_TURN),
                 final=seal is not None and seal.final,
                 turn_started_at=turn_started_at,
+                context_version=compact.version if isinstance(compact, CompactState) else 0,
             )
         if timeline.committed is not None:
             timeline.committed()
@@ -679,6 +683,7 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
         *,
         final: bool,
         turn_started_at: datetime | None = None,
+        context_version: int = 0,
     ) -> TimelineCommit:
         if self._stage_timeline is None or incarnation is None or not isinstance(turn, int):
             return TimelineCommit()
@@ -701,6 +706,7 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
             load,
             final=final,
             turn_started_at=turn_started_at,
+            context_version=context_version,
         )
 
     async def aput_writes(

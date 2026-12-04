@@ -324,10 +324,10 @@ def test_native_drafts_emit_reasoning_code_exec_completion_and_reply_kinds() -> 
         ("tool_result", "3", "replace", "final ok\n", True, turn),
         ("reply", "1", "append", "done", None, turn),
     ]
-    assert drafts[0].block_id == str(timeline_id(turn, "1.0"))
-    assert drafts[3].block_id == str(timeline_id(turn, "1.1"))
-    assert drafts[6].block_id == str(timeline_id(turn, "2.0"))
-    assert drafts[9].block_id == str(timeline_id(turn, "3.0"))
+    assert drafts[0].block_id == str(timeline_id(turn, "0/1.0"))
+    assert drafts[3].block_id == str(timeline_id(turn, "0/1.1"))
+    assert drafts[6].block_id == str(timeline_id(turn, "0/2.0"))
+    assert drafts[9].block_id == str(timeline_id(turn, "0/3.0"))
     assert all(d.started_at for d in drafts)
     assert all(d.ended_at is not None for d in drafts if d.done is True)
     assert all(d.ended_at is None for d in drafts if not d.done)

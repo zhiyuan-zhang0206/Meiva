@@ -73,6 +73,8 @@ async def init_context_node(
         timeline_limit=runtime.context.require_agent().read("display", "timeline_default_limit"),
         publish_timeline=True,
         epoch_slice=runtime.context.native_epoch_slice,
+        native_turn=runtime.context.native_turn,
+        context_version=state.compact.version,
     ):
         cwd_update = await ValidateCwdAfterInitHook()(state, runtime, config)
         reset = state.context_reset
