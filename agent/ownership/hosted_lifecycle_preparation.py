@@ -37,6 +37,7 @@ class PreparedHarnessSwitch:
     extents: SwitchExtents
     commit: Callable[[AsyncConnectionLike], Awaitable[None]] | None = None
     after_commit: Callable[[], None] | None = None
+    failure: str | None = None
 
 
 type PrepareLifecycle = Callable[[int, str, str | None], Awaitable[PreparedHarnessSwitch]]

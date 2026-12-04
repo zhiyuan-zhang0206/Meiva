@@ -65,8 +65,8 @@ async def _apply_control(
         or item.source == "self"
         or (item.source == HOST_RESTART_SOURCE and await turn_crash_marked(control_pool, agent_id))
     )
-    drop_agent(agent_id)
     if prepare is None:
+        drop_agent(agent_id)
         await join_session(agent_id)
     kind = await apply_lifecycle_command(
         control_pool,

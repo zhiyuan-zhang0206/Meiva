@@ -19,6 +19,7 @@ from base.db.protocols import AsyncPool
 from base.db.transaction import async_write_transaction
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
+from base.events.live.projection import Error
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from ops.cluster_status import ShellCleanup
@@ -157,6 +158,14 @@ async def apply_lifecycle_command(
         )
     attempt.command_id = None
     if applied is None:
+        return None
+    if applied.failure is not None:
+        event = Error(
+            agent_id=applied.agent_id,
+            content=f"Harness switch failed: {applied.failure}",
+            error_class="HarnessSwitchFailed",
+        )
+        _ = await bus.publish_best_effort(event.model_dump_json(), context="failed harness switch")
         return None
     if applied.kind == "terminate":
         await finish_termination(

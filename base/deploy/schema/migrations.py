@@ -89,7 +89,12 @@ from base.deploy.schema.forward_fence import (
     raise_minimum,
     require_drained_writers,
 )
-from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, ForwardMigration, forward_by_name
+from base.deploy.schema.forward_markers import (
+    FORWARD_MIGRATIONS,
+    RUNTIME_TIMELINE_INDEX,
+    ForwardMigration,
+    forward_by_name,
+)
 from base.deploy.schema.migration_errors import CodeBehindSchema as CodeBehindSchema
 from base.deploy.schema.migration_errors import (
     MigrationAuthorityMismatch as MigrationAuthorityMismatch,
@@ -133,6 +138,7 @@ from base.paths.home import home_checkout_error
 # Fixed key for the Postgres advisory lock that serializes the whole apply loop
 # (see `schema_mutation_lock`). Arbitrary but stable cluster-wide; ASCII "AVMI".
 MIGRATION_LOCK_KEY = 0x41564D49
+RUNTIME_EFFECTS_GATEWAY_READ = "20261204T111951_gateway-read-runtime-effects"
 
 
 def _schema_migrations_shape(conn: psycopg.Connection) -> str:
@@ -175,6 +181,12 @@ def applied_migration_names(conn: psycopg.Connection) -> set[str]:
     return _applied_migration_set(conn)
 
 
+def _required_ordinary_migrations(names: set[str], applied: set[str]) -> set[str]:
+    if RUNTIME_TIMELINE_INDEX in applied or RUNTIME_EFFECTS_GATEWAY_READ in applied:
+        return names
+    return names - {RUNTIME_EFFECTS_GATEWAY_READ}
+
+
 def schema_migration_sets(
     conn: psycopg.Connection,
     *,
@@ -183,8 +195,10 @@ def schema_migration_sets(
 ) -> tuple[set[str], set[str]]:
     """Return required/applied names, including validated forward markers already present."""
     markers = forward_by_name(manifest)
-    required = required_migration_set(migrations_dir=migrations_dir) - markers.keys()
     applied = _applied_migration_set(conn)
+    required = _required_ordinary_migrations(
+        required_migration_set(migrations_dir=migrations_dir) - markers.keys(), applied
+    )
     _verify_applied_forward(conn, applied, markers)
     return required | (applied & markers.keys()), applied
 
@@ -370,12 +384,13 @@ def _plan_pending_migrations(
         if name not in markers
     ]
     applied = _applied_migration_set(conn)
-    required = {BASELINE_NAME} | {name for name, _ in files}
+    required = _required_ordinary_migrations({BASELINE_NAME} | {name for name, _ in files}, applied)
     if gate is not None:
         gate.observe_minimum(read_minimum_code_version(conn))
     squash = _reset_candidates(conn, applied, required, markers)
-    pending = [(name, path) for name, path in files if name not in applied]
-    return required - applied, pending, squash
+    unapplied = required - applied
+    pending = [(name, path) for name, path in files if name in unapplied]
+    return unapplied, pending, squash
 
 
 def apply_pending_migrations(
@@ -524,7 +539,8 @@ def apply_forward_migration(
         )
         if name in applied:
             return
-        path = dict(list_migration_files(migrations_dir=migrations_dir)).get(name)
+        paths = dict(list_migration_files(migrations_dir=migrations_dir))
+        path = paths.get(name)
         if path is None:
             raise MigrationLayoutError(f"No tracked SQL for forward migration {name}")
         observed, target = require_fleet(marker)
@@ -537,4 +553,14 @@ def apply_forward_migration(
             unnamed_retry_delay_s=unnamed_retry_delay_s,
             sleep=sleep,
         )
-        apply_forward_sql(conn, marker, path)
+        grant_path = paths.get(RUNTIME_EFFECTS_GATEWAY_READ)
+        if (
+            name != RUNTIME_TIMELINE_INDEX
+            or RUNTIME_EFFECTS_GATEWAY_READ in applied
+            or grant_path is None
+        ):
+            apply_forward_sql(conn, marker, path)
+            return
+        with conn.transaction():
+            apply_forward_sql(conn, marker, path)
+            _apply_migration(conn, RUNTIME_EFFECTS_GATEWAY_READ, grant_path, set())

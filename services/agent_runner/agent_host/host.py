@@ -721,6 +721,7 @@ class AgentHost:
             self._policy.clock_factory().now,
             abandon=self._sessions.abandon_retired,
             force_exit=self._sessions.retiring_processes.force_exit,
+            retire=self.drop_agent,
         )
 
     async def _get_native_factory(self) -> NativeSessionFactory:

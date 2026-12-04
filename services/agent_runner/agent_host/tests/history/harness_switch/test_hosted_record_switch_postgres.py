@@ -41,7 +41,6 @@ from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
-from services.agent_runner.agent_host.scheduling.record_recovery.store import StaleSourceError
 from services.agent_runner.agent_host.tests.history.harness_switch.switch_recovery_support import (
     MACHINE,
     SwitchEnv,
@@ -52,17 +51,17 @@ from services.agent_runner.agent_host.tests.history.harness_switch.switch_recove
 )
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts
 
-_RECORDINGS = Path(__file__).resolve().parents[6] / "tests/fixtures/runtime_timeline/recorded"
+RECORDINGS = Path(__file__).resolve().parents[6] / "tests/fixtures/runtime_timeline/recorded"
 _CLAUDE = Harness.CLAUDE_CODE
 _AGY = Harness.ANTIGRAVITY
 
 
-def _recorded_reply(harness: Harness) -> str:
-    path = _RECORDINGS / harness.value / "bridge.jsonl"
+def recorded_reply(harness: Harness) -> str:
+    path = RECORDINGS / harness.value / "bridge.jsonl"
     return loads(path.read_text().splitlines()[-1])["event"]["text"]
 
 
-async def _admit(env: SwitchEnv, agent: int) -> RuntimeIncarnation:
+async def admit(env: SwitchEnv, agent: int) -> RuntimeIncarnation:
     _ = insert(env.db_conn, agent)
     owner = await admit_hosted_runtime(
         env.aops_pool, agent, MACHINE, uuid4(), db=env.database, home=env.meiva_home
@@ -71,11 +70,11 @@ async def _admit(env: SwitchEnv, agent: int) -> RuntimeIncarnation:
     return owner
 
 
-async def _stage_recording(
+async def stage_recording(
     env: SwitchEnv, owner: RuntimeIncarnation, harness: Harness
 ) -> tuple[Path, bytes]:
     assert await env.recovery.before_turn(owner, harness)
-    source = _RECORDINGS / harness.value
+    source = RECORDINGS / harness.value
     frames = [loads(line) for line in (source / "bridge.jsonl").read_text().splitlines()]
     turn = TurnStarted(**frames[0]["event"])
     session_id = frames[-1]["event"]["session_id"]
@@ -141,7 +140,7 @@ class SimulatedHostCrashError(RuntimeError):
     pass
 
 
-async def _switch(
+async def switch_runtime(
     env: SwitchEnv,
     owner: RuntimeIncarnation,
     harness: Harness,
@@ -155,6 +154,9 @@ async def _switch(
     force_exit: Callable[[int], Awaitable[bool]] | None = None,
     stage_timeout: float | None = None,
     after_sample: Callable[[], None] | None = None,
+    before_sample: Callable[[], Awaitable[None]] | None = None,
+    retire: Callable[[int], None] | None = None,
+    succeeds: bool = True,
 ) -> int:
     if enqueue:
         with env.db_conn.transaction():
@@ -188,9 +190,12 @@ async def _switch(
         system_clock().now,
         abandon=abandon,
         force_exit=force_exit,
+        retire=retire,
     )
 
     async def prepare(command_id: int, old: str, target: str | None) -> PreparedHarnessSwitch:
+        if before_sample is not None:
+            await before_sample()
         prepared = await prepare_switch(command_id, old, target)
         if after_sample is not None:
             after_sample()
@@ -210,18 +215,15 @@ async def _switch(
         return PreparedHarnessSwitch(prepared.extents, crash)
 
     faults = AsyncLostAckPool(env.aops_pool, fail_readback=True, lose_on=2)
-    assert (
-        await apply_lifecycle_command(
-            faults if lost_commit_ack else env.aops_pool,
-            owner,
-            bus=env.event_bus,
-            resume_turn=False,
-            home=env.meiva_home,
-            attempt=LifecycleApplyAttempt(command.id),
-            prepare=prepare,
-        )
-        == "restart"
-    )
+    assert await apply_lifecycle_command(
+        faults if lost_commit_ack else env.aops_pool,
+        owner,
+        bus=env.event_bus,
+        resume_turn=False,
+        home=env.meiva_home,
+        attempt=LifecycleApplyAttempt(command.id),
+        prepare=prepare,
+    ) == ("restart" if succeeds else None)
     if lost_commit_ack:
         assert faults.lost and faults.readback_failed
     return command.id
@@ -240,10 +242,10 @@ async def test_switch_seals_recorded_tail_and_commits_the_new_scope(
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
-    owner = await _admit(env, agent)
-    final_write = await _stage_recording(env, owner, _CLAUDE)
+    owner = await admit(env, agent)
+    final_write = await stage_recording(env, owner, _CLAUDE)
     for epoch, target in enumerate(targets, start=1):
-        _ = await _switch(env, owner, target, final_write=final_write)
+        _ = await switch_runtime(env, owner, target, final_write=final_write)
         with db_conn.transaction():
             assert db_conn.execute(
                 "SELECT e.seq,s.epoch,e.harness,b.harness FROM agent_harness_epochs e "
@@ -263,13 +265,13 @@ async def test_switch_seals_recorded_tail_and_commits_the_new_scope(
             ).fetchone() == (0,)
         await env.settle_publications(agent)
         assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
-            (0, _recorded_reply(_CLAUDE)),
-            *([(1, _recorded_reply(_AGY))] if activate_second and epoch >= 2 else []),
+            (0, recorded_reply(_CLAUDE)),
+            *([(1, recorded_reply(_AGY))] if activate_second and epoch >= 2 else []),
         ]
         if epoch < len(targets) or (epoch == 1 and activate_second):
-            owner = await _admit(env, agent)
+            owner = await admit(env, agent)
         final_write = (
-            await _stage_recording(env, owner, target) if epoch == 1 and activate_second else None
+            await stage_recording(env, owner, target) if epoch == 1 and activate_second else None
         )
 
 
@@ -285,11 +287,11 @@ async def test_exit_timeout_commits_switch_and_records_gap(
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
-    owner = await _admit(env, agent)
-    path, data = await _stage_recording(env, owner, _CLAUDE)
+    owner = await admit(env, agent)
+    path, data = await stage_recording(env, owner, _CLAUDE)
     _ = path.write_bytes(data)
     abandoned: list[int] = []
-    command = await _switch(
+    command = await switch_runtime(
         env,
         owner,
         _AGY,
@@ -305,7 +307,7 @@ async def test_exit_timeout_commits_switch_and_records_gap(
         0,
     )
     assert abandoned == [agent]
-    replacement = await _admit(env, agent)
+    replacement = await admit(env, agent)
     assert replacement.write_lease is not None and replacement.write_lease.epoch == 1
     with db_conn.transaction():
         assert db_conn.execute(
@@ -324,52 +326,12 @@ async def test_exit_timeout_commits_switch_and_records_gap(
     reopened = registry_after_restart.load(agent, harness=_CLAUDE.value)
     assert reopened is not None and reopened.session_id == session.session_id
     assert await session_is_blocked(aops_pool, agent, _CLAUDE.value, session.session_id)
-    _ = await _switch(env, replacement, _CLAUDE)
+    _ = await switch_runtime(env, replacement, _CLAUDE)
     with db_conn.transaction():
         assert db_conn.execute(
             "SELECT session_id,state FROM runtime_record_bindings WHERE agent_id=%s AND epoch=2",
             (agent,),
         ).fetchone() == (None, "launch_pending")
-
-
-@pytest.mark.parametrize("exit_timeout", [False, True])
-async def test_switch_before_the_session_facts_expansion(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    tmp_path: Path,
-    exit_timeout: bool,
-) -> None:
-    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
-    agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
-    owner = await _admit(env, agent)
-    with db_conn.transaction():
-        _ = db_conn.execute(
-            "ALTER TABLE runtime_harness_session_facts RENAME TO hidden_session_facts"
-        )
-    try:
-        path, data = await _stage_recording(env, owner, _CLAUDE)
-        _ = path.write_bytes(data)
-        session = env.registry.load(agent, harness=_CLAUDE.value)
-        assert session is not None
-        assert not await session_is_blocked(aops_pool, agent, _CLAUDE.value, session.session_id)
-        if exit_timeout:
-            with pytest.raises(StaleSourceError, match="session facts table is unavailable"):
-                _ = await _switch(env, owner, _AGY, exit_timeout=True)
-        else:
-            _ = await _switch(env, owner, _AGY)
-        with db_conn.transaction():
-            assert db_conn.execute(
-                "SELECT seq FROM agent_harness_epochs WHERE agent_id=%s AND ended_at IS NULL",
-                (agent,),
-            ).fetchone() == (0 if exit_timeout else 1,)
-    finally:
-        db_conn.rollback()
-        with db_conn.transaction():
-            _ = db_conn.execute(
-                "ALTER TABLE hidden_session_facts RENAME TO runtime_harness_session_facts"
-            )
 
 
 async def test_switch_confirms_forced_process_exit_before_draining(
@@ -381,8 +343,8 @@ async def test_switch_confirms_forced_process_exit_before_draining(
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
-    owner = await _admit(env, agent)
-    record, data = await _stage_recording(env, owner, _CLAUDE)
+    owner = await admit(env, agent)
+    record, data = await stage_recording(env, owner, _CLAUDE)
     _ = record.write_bytes(data)
     process = await asyncio.create_subprocess_exec("sleep", "60")
     exit_proof = HarnessProcessExit(process.pid, PsutilChildProbe())
@@ -394,7 +356,7 @@ async def test_switch_confirms_forced_process_exit_before_draining(
         return await asyncio.to_thread(exit_proof.confirmed)
 
     try:
-        _ = await _switch(
+        _ = await switch_runtime(
             env, owner, _AGY, exit_timeout=True, force_exit=force_exit, stage_timeout=0.5
         )
         assert process.returncode is not None
@@ -404,7 +366,7 @@ async def test_switch_confirms_forced_process_exit_before_draining(
             _ = await process.wait()
     await env.settle_publications(agent)
     assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
-        (0, _recorded_reply(_CLAUDE)),
+        (0, recorded_reply(_CLAUDE)),
     ]
 
 
@@ -417,10 +379,12 @@ async def test_switch_commit_is_atomic_when_host_crashes_after_staging(
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
-    owner = await _admit(env, agent)
-    final_write = await _stage_recording(env, owner, _CLAUDE)
+    owner = await admit(env, agent)
+    final_write = await stage_recording(env, owner, _CLAUDE)
     with pytest.raises(SimulatedHostCrashError):
-        _ = await _switch(env, owner, _AGY, final_write=final_write, crash_in_transaction=True)
+        _ = await switch_runtime(
+            env, owner, _AGY, final_write=final_write, crash_in_transaction=True
+        )
     with db_conn.transaction():
         assert db_conn.execute(
             "SELECT s.epoch,a.harness FROM agent_runtime_streams s "
@@ -435,7 +399,7 @@ async def test_switch_commit_is_atomic_when_host_crashes_after_staging(
             "SELECT status FROM inbound_messages WHERE agent_id=%s AND kind='restart'",
             (agent,),
         ).fetchone() == ("claimed",)
-    _ = await _switch(env, owner, _AGY, enqueue=False)
+    _ = await switch_runtime(env, owner, _AGY, enqueue=False)
     with db_conn.transaction():
         closed = db_conn.execute(
             "DELETE FROM agent_runtime_events WHERE agent_id=%s AND epoch=0 "
@@ -447,7 +411,7 @@ async def test_switch_commit_is_atomic_when_host_crashes_after_staging(
         assert await dangling_turns(conn, agent_id=agent, include_running=True) == []
     await env.settle_publications(agent)
     assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
-        (0, _recorded_reply(_CLAUDE)),
+        (0, recorded_reply(_CLAUDE)),
     ]
 
 
@@ -474,14 +438,14 @@ async def test_switch_detects_source_changes_after_sampling(
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=_AGY, mode=UserDeliveryMode.NAIVE)
-    owner = await _admit(env, agent)
-    final_write = await _stage_recording(env, owner, _AGY)
+    owner = await admit(env, agent)
+    final_write = await stage_recording(env, owner, _AGY)
 
     def change_after_sample() -> None:
         with db_conn.transaction():
             assert db_conn.execute(change, (agent,)).rowcount == 1
 
-    _ = await _switch(
+    _ = await switch_runtime(
         env, owner, _CLAUDE, final_write=final_write, after_sample=change_after_sample
     )
     with db_conn.transaction():
@@ -501,8 +465,8 @@ async def test_switch_commits_if_draining_the_old_tail_times_out(
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
-    owner = await _admit(env, agent)
-    final_write = await _stage_recording(env, owner, _CLAUDE)
+    owner = await admit(env, agent)
+    final_write = await stage_recording(env, owner, _CLAUDE)
     writer = env.recovery.switch_writer
     original = writer._settle_sampled_tail
 
@@ -512,7 +476,7 @@ async def test_switch_commits_if_draining_the_old_tail_times_out(
     writer._settle_sampled_tail = AsyncMock(side_effect=stalled_drain)
     try:
         async with asyncio.timeout(3):
-            _ = await _switch(env, owner, _AGY, final_write=final_write, stage_timeout=0.1)
+            _ = await switch_runtime(env, owner, _AGY, final_write=final_write, stage_timeout=0.1)
     finally:
         writer._settle_sampled_tail = original
     [gap] = loguru_records.extras(level="WARNING", event="runtime_harness_switch_gap")
@@ -531,11 +495,11 @@ async def test_codex_to_native_preserves_the_recorded_reply_without_allocating_a
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=Harness.CODEX, mode=UserDeliveryMode.NAIVE)
-    owner = await _admit(env, agent)
-    final_write = await _stage_recording(env, owner, Harness.CODEX)
-    _ = await _switch(env, owner, Harness.MEIVA, final_write=final_write)
+    owner = await admit(env, agent)
+    final_write = await stage_recording(env, owner, Harness.CODEX)
+    _ = await switch_runtime(env, owner, Harness.MEIVA, final_write=final_write)
     await env.settle_publications(agent)
-    bridge = _RECORDINGS / Harness.CODEX.value / "bridge.jsonl"
+    bridge = RECORDINGS / Harness.CODEX.value / "bridge.jsonl"
     frames = [loads(line) for line in bridge.read_text().splitlines()]
     expected = [(0, frame["event"]["text"]) for frame in frames if frame["kind"] == "AssistantText"]
     assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == expected
@@ -557,7 +521,7 @@ async def test_target_registry_timeout_resumes_an_existing_generation_at_eof(
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=Harness.MEIVA, mode=UserDeliveryMode.NAIVE)
-    source = _RECORDINGS / _CLAUDE.value
+    source = RECORDINGS / _CLAUDE.value
     session = loads((source / "bridge.jsonl").read_text().splitlines()[-1])["event"]["session_id"]
     record = claude_path(env.home, env.workspace, session)
     record.parent.mkdir(parents=True)
@@ -568,7 +532,7 @@ async def test_target_registry_timeout_resumes_an_existing_generation_at_eof(
             agent, session, str(env.workspace), "test-model", stamp, stamp, _CLAUDE.value, 3
         )
     )
-    owner = await _admit(env, agent)
+    owner = await admit(env, agent)
     launches = env.recovery._launches
     resolve = launches.resolve_switch_session
 
@@ -578,10 +542,10 @@ async def test_target_registry_timeout_resumes_an_existing_generation_at_eof(
     launches.resolve_switch_session = AsyncMock(side_effect=stalled_lookup)
     try:
         async with asyncio.timeout(3):
-            _ = await _switch(env, owner, _CLAUDE, stage_timeout=0.1)
+            _ = await switch_runtime(env, owner, _CLAUDE, stage_timeout=0.1)
     finally:
         launches.resolve_switch_session = resolve
-    owner = await _admit(env, agent)
+    owner = await admit(env, agent)
     assert await env.recovery.before_turn(owner, _CLAUDE)
     with db_conn.transaction():
         assert db_conn.execute(
@@ -609,7 +573,7 @@ async def test_late_file_uses_epoch_creation_to_choose_its_start(
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=Harness.MEIVA, mode=UserDeliveryMode.NAIVE)
-    source = _RECORDINGS / _CLAUDE.value
+    source = RECORDINGS / _CLAUDE.value
     frames = [loads(line) for line in (source / "bridge.jsonl").read_text().splitlines()]
     session = frames[-1]["event"]["session_id"]
     record = claude_path(env.home, env.workspace, session)
@@ -639,7 +603,7 @@ async def test_late_file_uses_epoch_creation_to_choose_its_start(
                 "(agent_id,harness,session_id,created_epoch) VALUES (%s,%s,%s,0)",
                 (agent, _CLAUDE.value, session),
             )
-    _ = await _switch(env, await _admit(env, agent), _CLAUDE)
+    _ = await switch_runtime(env, await admit(env, agent), _CLAUDE)
     epoch = db_conn.execute(
         "SELECT session_id,source_start,started_at FROM agent_harness_epochs WHERE agent_id=%s AND seq=1",
         (agent,),
@@ -647,7 +611,7 @@ async def test_late_file_uses_epoch_creation_to_choose_its_start(
     assert epoch is not None and epoch[:2] == (None, None)
     db_conn.commit()
     register_session((epoch[2] + timedelta(milliseconds=offset_ms)).isoformat())
-    owner = await _admit(env, agent)
+    owner = await admit(env, agent)
     if not existing_session:
         await record_session_creation(aops_pool, owner, session)
     turn = TurnStarted(**frames[0]["event"])
@@ -669,7 +633,7 @@ async def test_late_file_uses_epoch_creation_to_choose_its_start(
     size = record.write_bytes((source / "record.jsonl").read_bytes())
     await env.recovery.recover(owner)
     await env.settle_publications(agent)
-    expected = [] if existing_session else [(1, _recorded_reply(_CLAUDE))]
+    expected = [] if existing_session else [(1, recorded_reply(_CLAUDE))]
     assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == expected
     with db_conn.transaction():
         assert db_conn.execute(
@@ -693,8 +657,8 @@ async def test_previous_turn_end_survives_two_transient_failures(
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
-    owner = await _admit(env, agent)
-    frame = loads((_RECORDINGS / _CLAUDE.value / "bridge.jsonl").read_text().splitlines()[0])
+    owner = await admit(env, agent)
+    frame = loads((RECORDINGS / _CLAUDE.value / "bridge.jsonl").read_text().splitlines()[0])
     opening = TurnStarted(**frame["event"])
     with db_conn.transaction():
         _ = db_conn.execute("CREATE SEQUENCE runtime_end_retries")

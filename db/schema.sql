@@ -2555,3 +2555,5 @@ BEGIN
 END $$;
 
 INSERT INTO schema_migrations (name) VALUES ('20261204T135300_runtime-harness-session-facts');
+ALTER TABLE public.runtime_harness_session_facts ADD COLUMN released_at TIMESTAMPTZ;
+INSERT INTO schema_migrations (name) VALUES ('20261204T143800_runtime-harness-resume-release');

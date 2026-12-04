@@ -143,7 +143,14 @@ entry and can verify the resulting schema.
 
 The ordinary start applier defers manifest entries even if the checkout carries
 their SQL. Schema startup and fleet readiness accept each applied forward marker
-only after checking its dependencies and schema contract. An unrecognized marker
+only after checking its dependencies and schema contract. The ordinary gateway
+runtime-effects grant waits for the runtime timeline marker. A fresh database
+gets the marker from the baseline. On an older database, the explicit timeline
+expansion commits the table, pending grant, and both markers together. This
+leaves the database ready for a retry or the next forward step. A historical
+grant stamp from a run without a gateway group remains valid. The normal
+authority convergence reconciles its permissions once that role and the table
+both exist. An unrecognized marker
 blocks startup and apply. A historical reset deletes only names from its frozen,
 complete history under its anchor. Forward markers and their still-required
 dependencies survive.
