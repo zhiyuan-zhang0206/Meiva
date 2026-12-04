@@ -1,6 +1,6 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from uuid import UUID
 
@@ -10,6 +10,7 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from agent.ownership.hosted import admit_record_writer
 from agent.ownership.inbound import RuntimeOwnershipLostError
+from base.agents.runtime_events.model import TimelineConflictError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Timers
@@ -50,6 +51,14 @@ _SOURCE_READ = ReadBudget(
 )
 _SCAN_PAGE = 64
 _RESCAN_SECONDS = 1.0
+_OWNERSHIP_ERRORS = (RuntimeOwnershipLostError, StaleIncarnationError)
+_STEP_ERRORS = (
+    DatabaseError,
+    PoolTimeout,
+    StaleSourceError,
+    TimelineConflictError,
+    ValueError,
+)
 
 
 class HostRecordRecovery:
@@ -84,7 +93,13 @@ class HostRecordRecovery:
             return UUID(bytes=rng.randbytes(16), version=4)
 
         self._launches = Launches(
-            store, registry, home=home, environ=environ, budget=_SOURCE_READ, new_id=new_id
+            store,
+            registry,
+            home=home,
+            environ=environ,
+            budget=_SOURCE_READ,
+            new_id=new_id,
+            timers=timers,
         )
         self._recovery = OwnerRecordRecovery(
             RecordRecovery(
@@ -100,6 +115,7 @@ class HostRecordRecovery:
 
     async def run(self, *, interval: float, timers: Timers) -> None:
         self._recovery.scanner.set_timers(timers)
+        self._launches.set_timers(timers)
         while True:
             await self.recover_once()
             await timers.asleep(interval)
@@ -107,14 +123,14 @@ class HostRecordRecovery:
     async def recover_once(self) -> None:
         try:
             changed = await self._recovery.scanner.wake_ids(self._machine)
-        except (DatabaseError, PoolTimeout) as exc:
+        except (DatabaseError, PoolTimeout, ValueError) as exc:
             logger.warning("record recovery scan deferred: {}", type(exc).__name__)
             changed = []
         try:
             opened = await self._launches.wake_ids(
                 self._machine, limit=_SCAN_PAGE, interval_s=_RESCAN_SECONDS
             )
-        except (DatabaseError, PoolTimeout) as exc:
+        except (DatabaseError, PoolTimeout, ValueError) as exc:
             logger.warning("record launch scan deferred: {}", type(exc).__name__)
             opened = []
         for agent_id in dict.fromkeys((*changed, *opened)):
@@ -129,8 +145,10 @@ class HostRecordRecovery:
             incarnation = await admit_record_writer(
                 self._pool, agent_id, self._machine, self._runtime_owner, home=self._home
             )
-        except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
-            logger.warning("idle record writer deferred: {}", type(exc).__name__)
+        except (DatabaseError, PoolTimeout, StaleIncarnationError, ValueError) as exc:
+            logger.warning(
+                "idle record writer deferred for agent {}: {}", agent_id, type(exc).__name__
+            )
             return
         if incarnation is not None:
             await self.recover(incarnation)
@@ -143,26 +161,61 @@ class HostRecordRecovery:
         await self.recover(incarnation)
         try:
             await self._launches.reserve(incarnation, self._machine, harness)
-        except (
-            DatabaseError,
-            PoolTimeout,
-            RuntimeOwnershipLostError,
-            StaleSourceError,
-            StaleIncarnationError,
-        ) as exc:
-            logger.warning("record launch intent deferred: {}", type(exc).__name__)
+        except _OWNERSHIP_ERRORS as exc:
+            logger.warning(
+                "record launch intent deferred for agent {} harness {}: {}",
+                incarnation.agent_id,
+                harness.value,
+                type(exc).__name__,
+            )
             return False
+        except _STEP_ERRORS as exc:
+            logger.warning(
+                "record launch reserve failed for agent {} harness {} (continuing turn): {}: {}",
+                incarnation.agent_id,
+                harness.value,
+                type(exc).__name__,
+                exc,
+            )
         return True
 
     async def recover(self, incarnation: RuntimeIncarnation) -> None:
+        agent_id = incarnation.agent_id
+        steps: tuple[tuple[str, Callable[[], Awaitable[object]]], ...] = (
+            (
+                "retire_ended_launches",
+                lambda: self._launches.retire_ended_launches(incarnation, self._machine),
+            ),
+            ("attach", lambda: self._launches.attach(incarnation, self._machine)),
+            ("ensure_current", lambda: self._launches.ensure_current(incarnation, self._machine)),
+            ("seal", lambda: self._recovery.recover(incarnation, self._machine)),
+        )
+        for step_name, run in steps:
+            if not await self._run_step(agent_id, step_name, run):
+                return
+
+    async def _run_step(
+        self,
+        agent_id: int,
+        step_name: str,
+        run: Callable[[], Awaitable[object]],
+    ) -> bool:
         try:
-            await self._launches.attach(incarnation, self._machine)
-            await self._recovery.recover(incarnation, self._machine)
-        except (
-            DatabaseError,
-            PoolTimeout,
-            RuntimeOwnershipLostError,
-            StaleSourceError,
-            StaleIncarnationError,
-        ) as exc:
-            logger.warning("record recovery deferred: {}", type(exc).__name__)
+            _ = await run()
+        except _OWNERSHIP_ERRORS as exc:
+            logger.warning(
+                "record recovery {} stopped for agent {}: {}",
+                step_name,
+                agent_id,
+                type(exc).__name__,
+            )
+            return False
+        except _STEP_ERRORS as exc:
+            logger.warning(
+                "record recovery {} deferred for agent {}: {}: {}",
+                step_name,
+                agent_id,
+                type(exc).__name__,
+                exc,
+            )
+        return True
