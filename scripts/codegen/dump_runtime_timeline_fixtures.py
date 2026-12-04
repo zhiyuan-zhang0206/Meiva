@@ -10,6 +10,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from base.host.env.boot_actions import enter_scratch_home  # noqa: E402
+
+if __name__ == "__main__":
+    enter_scratch_home()
+
 from base.agents.runtime_events.timing import TurnTiming  # noqa: E402
 from base.api_contracts.runtime_event import (  # noqa: E402
     ActiveDraftBlock,
