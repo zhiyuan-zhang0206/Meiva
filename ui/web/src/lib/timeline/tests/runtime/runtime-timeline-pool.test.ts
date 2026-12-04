@@ -35,6 +35,7 @@ function makeV2Page(
 ): RuntimeTimelinePage {
   return {
     route: "v2",
+    server_now: "2026-12-02T00:00:05.000Z",
     head_seq: seq,
     scanned_through: seq,
     retention_floor: "0",
@@ -42,7 +43,6 @@ function makeV2Page(
     active_epoch: 0,
     active_turn_id: null,
     active_turn_started_at: null,
-    server_now: POOL_T0,
     fence: [],
     fence_after_seq: null,
     older_before_seq: null,

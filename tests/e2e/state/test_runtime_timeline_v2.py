@@ -57,8 +57,9 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
             """
             INSERT INTO agent_runtime_events
                 (agent_id,seq,epoch,context_id,kind,source_key,semantic_digest,provenance,visible,
-                 quote_eligible,fact_code)
-            SELECT agent_id,last_seq+1,epoch,context_id,'history_gap',%s,%s,'host',true,false,2
+                 quote_eligible,started_at,ended_at,fact_code)
+            SELECT agent_id,last_seq+1,epoch,context_id,'history_gap',%s,%s,'host',true,false,
+                   '2026-12-04T05:00:00.000Z','2026-12-04T05:00:00.000Z',2
             FROM agent_runtime_streams WHERE agent_id=%s
             """,
             (key_bytes(key), bytes(32), agent),

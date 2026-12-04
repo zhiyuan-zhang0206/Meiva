@@ -294,18 +294,24 @@ class RecordRecovery:
             if routed is None:
                 return None
             batch = routed
-        timeline_input_keys = (
-            _agy_timeline_inputs(source, batch)
+        timeline_input_keys, timeline_reasoning_ms = (
+            _agy_timeline_enrichments(source, batch)
             if source.source_kind == RECORD
             and binding.state == "active"
             and binding.harness == "antigravity"
-            else ()
+            else ((), ())
         )
         if signature != _signature(main, source):
             raise SourceUnprovenError("the source changed before its observation was sealed")
         observation = _format_observation(batch, continuation=continuation, signature=signature)
         return PreparedSource(
-            binding, source, batch, observation, ledger_entries, timeline_input_keys
+            binding,
+            source,
+            batch,
+            observation,
+            ledger_entries,
+            timeline_input_keys,
+            timeline_reasoning_ms,
         )
 
     def _read_source(
@@ -358,9 +364,13 @@ def route_sidecar(main: SourceWatermark, batch: FileBatch, budget: ReadBudget) -
     return replace(batch, candidates=tuple(attributed))
 
 
-def _agy_timeline_inputs(source: SourceWatermark, batch: FileBatch) -> tuple[tuple[int, str], ...]:
-    if not any(item.data.get("type") == "USER_INPUT" for item in batch.candidates):
-        return ()
+def _agy_timeline_enrichments(
+    source: SourceWatermark, batch: FileBatch
+) -> tuple[tuple[tuple[int, str], ...], tuple[tuple[int, int], ...]]:
+    if not any(
+        item.data.get("type") in ("USER_INPUT", "PLANNER_RESPONSE") for item in batch.candidates
+    ):
+        return (), ()
     record = AntigravityRecordFile(Path(source.locator))
     signature = record.watch_signature()
     rows = tuple(
@@ -371,15 +381,21 @@ def _agy_timeline_inputs(source: SourceWatermark, batch: FileBatch) -> tuple[tup
     try:
         block = record.enrich_sealed_rows(Block(source.complete_position, batch.cut.position, rows))
     except (OSError, RecordReadBudgetError):
-        return ()
+        return (), ()
     if record.watch_signature() != signature:
-        return ()
-    return tuple(
+        return (), ()
+    input_keys = tuple(
         (row.offset, key)
         for row in block.rows
         if row.offset not in block.unavailable_offsets
         and isinstance(key := row.row.get(ROW_KEY), str)
     )
+    reasoning_ms = tuple(
+        (row.offset, ms)
+        for row in block.rows
+        if isinstance(ms := row.row.get("meiva_reasoning_ms"), int) and not isinstance(ms, bool)
+    )
+    return input_keys, reasoning_ms
 
 
 def _registry_proof_matches(

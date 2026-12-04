@@ -239,9 +239,10 @@ async def fetch_tail_rows(
             """
             SELECT * FROM (
                 SELECT e.agent_id, e.seq, e.epoch, e.context_id, e.kind, e.source_key,
-                       e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.binding_id,
-                       e.checkpoint_id, e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
-                       e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to
+                       e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.started_at,
+                       e.ended_at, e.binding_id, e.checkpoint_id, e.start_pos, e.end_pos,
+                       e.block_pos, e.anchor_digest, e.fact_ref, e.fact_code, e.related_key,
+                       e.member_from, e.member_to
                 FROM agent_runtime_events e
                 WHERE e.agent_id = %s AND e.seq <= %s AND e.visible
                   AND e.kind NOT IN ('turn_opened', 'turn_ended')

@@ -1144,6 +1144,7 @@ describe("warm V2 agent switches without flash", () => {
     const headSeq = entries.at(-1)?.seq ?? "0";
     return {
       route: "v2",
+      server_now: "2026-12-02T00:00:05.000Z",
       head_seq: headSeq,
       scanned_through: headSeq,
       retention_floor: "0",
@@ -1151,7 +1152,6 @@ describe("warm V2 agent switches without flash", () => {
       active_epoch: 0,
       active_turn_id: null,
       active_turn_started_at: null,
-      server_now: "2026-12-02T00:00:10.000Z",
       fence: [],
       fence_after_seq: null,
       older_before_seq: null,
@@ -1170,7 +1170,7 @@ describe("warm V2 agent switches without flash", () => {
         block_id: null,
         provenance: "native",
         started_at: "2026-12-02T00:00:00.000Z",
-        ended_at: "2026-12-02T00:00:00.000Z",
+        ended_at: "2026-12-02T00:00:01.000Z",
         body_state: "available",
         body: entry.kind === "input"
           ? {

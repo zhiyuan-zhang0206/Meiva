@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from hashlib import sha256
 from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -107,6 +108,7 @@ def turn_event(
     turn: UUID,
     *,
     boundary: Literal["opened", "ended"],
+    at: datetime,
 ) -> IndexedEvent:
     kind = RuntimeEventKind(f"turn_{boundary}")
     key = source_key(agent, str(context), str(turn), kind.value)
@@ -119,6 +121,8 @@ def turn_event(
         semantic_digest=sha256(key.encode()).hexdigest(),
         visible=True,
         provenance=RuntimeProvenance.HOST,
+        started_at=at,
+        ended_at=at,
     )
 
 

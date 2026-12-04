@@ -1,20 +1,26 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 from enum import StrEnum
 from hashlib import sha256
 from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from base.agents.history.runtime_locators import Digest, Position
-from base.api_contracts.runtime_event import Epoch, RuntimeEventKind, RuntimeProvenance, SourceKey
+from base.api_contracts.runtime_event import (
+    Epoch,
+    RuntimeEventKind,
+    RuntimeProvenance,
+    SourceKey,
+    truncate_utc_ms,
+)
 from base.api_contracts.user_delivery import UserDeliveryMode
 
 MAX_SEAL_EVENTS = 128
 MAX_SEAL_EFFECTS = 128
-PHASES = ("active_foreground", "waiting_background", "idle")
 GAP_REASONS = ("withdrawn", "expired", "unrecoverable")
 FAULTS = ("auth", "quota", "transport", "rejected", "delivery_unknown", "execution")
 
@@ -57,6 +63,19 @@ class IndexedEvent(BaseModel):
     related_key: SourceKey | None = None
     member_from: Position | None = None
     member_to: Position | None = None
+    started_at: datetime
+    ended_at: datetime
+
+    @field_validator("started_at", "ended_at")
+    @classmethod
+    def _normalize_timestamp(cls, value: datetime) -> datetime:
+        return truncate_utc_ms(value)
+
+    @model_validator(mode="after")
+    def _check_time_order(self) -> Self:
+        if self.ended_at < self.started_at:
+            raise ValueError("IndexedEvent ended_at must not precede started_at")
+        return self
 
 
 class EffectKind(StrEnum):

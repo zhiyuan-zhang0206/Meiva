@@ -172,12 +172,15 @@ class MatrixTurn:
         lease = owner.write_lease
         assert lease is not None
         turn = timeline_id(str(lease.id), "1")
+        opened_at = datetime(2026, 12, 4, 5, 0, tzinfo=UTC)
         head = await NativeTimelineSeal(pool)(
             owner,
             SealBatch(
                 epoch=0,
                 context_id=self.context,
-                events=(turn_event(self.agent, 0, self.context, turn, boundary="opened"),),
+                events=(
+                    turn_event(self.agent, 0, self.context, turn, boundary="opened", at=opened_at),
+                ),
             ),
         )
         assert head == 1
@@ -191,7 +194,9 @@ class MatrixTurn:
         writer = NativeDrafts(
             scope,
             lease,
-            HostedTurnResources(native_turn=NativeTurn(self.agent, lease.id, 1, no_stop)),
+            HostedTurnResources(
+                native_turn=NativeTurn(self.agent, lease.id, 1, no_stop, started_at=opened_at)
+            ),
         )
         payloads: list[str] = []
         writer(ChatStart(agent_id=self.agent, item_id="0.0").model_dump_json(), payloads.append)

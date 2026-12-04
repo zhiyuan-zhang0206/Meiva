@@ -125,8 +125,7 @@ export function readTimelineSignal(
     return {
       role: value.role, agent_id, epoch: value.epoch, context_id: value.context_id,
       turn_id: value.turn_id, block_id: value.block_id, kind, delta_seq: value.delta_seq,
-      op: value.op, text: value.text,
-      started_at: value.started_at, ended_at: endedAt,
+      op: value.op, text: value.text, started_at: value.started_at, ended_at: endedAt,
       ...(done !== undefined ? { done } : {}),
       ...(source !== undefined ? { source } : {}),
       ...(inboundId !== undefined ? { inbound_id: inboundId } : {}),

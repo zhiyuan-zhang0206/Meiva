@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 
@@ -34,6 +35,33 @@ ConfirmedSeq = Annotated[
 ]
 
 
+def truncate_utc_ms(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        raise ValueError("Runtime event timestamp must be timezone-aware")
+    utc = value.astimezone(UTC)
+    return utc.replace(microsecond=(utc.microsecond // 1000) * 1000)
+
+
+def format_utc_ms(value: datetime) -> str:
+    return truncate_utc_ms(value).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def parse_utc_ms(value: str) -> datetime:
+    return truncate_utc_ms(datetime.fromisoformat(value))
+
+
+def _check_timestamp(value: str) -> str:
+    _ = datetime.fromisoformat(value)
+    return value
+
+
+Timestamp = Annotated[
+    str,
+    Field(strict=True, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$"),
+    AfterValidator(_check_timestamp),
+]
+
+
 def require_integer_version(value: object) -> int:
     if type(value) is not int:
         raise ValueError("A wire version must be an integer")
@@ -56,7 +84,6 @@ class RuntimeEventKind(StrEnum):
     INPUT_ACK = "input_ack"
     TURN_OPENED = "turn_opened"
     TURN_ENDED = "turn_ended"
-    PHASE_CHANGED = "phase_changed"
     CONTEXT_MEMBERSHIP = "context_membership"
     FAULT = "fault"
     HISTORY_GAP = "history_gap"
@@ -234,13 +261,6 @@ class RuntimeInputAckBody(BaseModel):
     inbound_id: AgentId
 
 
-class RuntimePhaseBody(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    type: Literal["phase_changed"] = "phase_changed"
-    phase: Literal["active_foreground", "waiting_background", "idle"]
-
-
 class RuntimeMembershipBody(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -287,7 +307,6 @@ RuntimeEventBody = Annotated[
     | RuntimeAttachmentBody
     | RuntimeCompactBody
     | RuntimeInputAckBody
-    | RuntimePhaseBody
     | RuntimeMembershipBody
     | RuntimeTimingBody
     | RuntimeFaultBody
@@ -306,10 +325,20 @@ class ActiveDraftBlock(BaseModel):
     kind: TimelineDraftKind
     delta_seq: ConfirmedSeq
     text: str
+    started_at: Timestamp
+    ended_at: Timestamp | None = None
     done: bool = False
     source: str | None = Field(default=None, exclude_if=_omitted_when_none)
     inbound_id: int | None = Field(default=None, exclude_if=_omitted_when_none)
     is_error: bool | None = Field(default=None, exclude_if=_omitted_when_none)
+
+    @model_validator(mode="after")
+    def validate_times(self) -> Self:
+        if self.done and self.ended_at is None:
+            raise ValueError("A completed draft block must carry ended_at")
+        if self.ended_at is not None and self.ended_at < self.started_at:
+            raise ValueError("Draft block ended_at must not precede started_at")
+        return self
 
 
 class RuntimeEventV2(BaseModel):
@@ -325,18 +354,39 @@ class RuntimeEventV2(BaseModel):
     turn_id: OpaqueId | None
     block_id: OpaqueId | None
     provenance: RuntimeProvenance
+    started_at: Timestamp | None = Field(
+        default=None,
+        description=(
+            "UTC RFC 3339 millisecond timestamp; null only for historical rows "
+            "written before the runtime time protocol"
+        ),
+    )
+    ended_at: Timestamp | None = Field(
+        default=None,
+        description=(
+            "UTC RFC 3339 millisecond timestamp; null only for historical rows "
+            "written before the runtime time protocol"
+        ),
+    )
     body_state: RuntimeBodyState
     body: RuntimeEventBody | None = None
 
     @model_validator(mode="after")
     def validate_body(self) -> Self:
+        if (self.started_at is None) != (self.ended_at is None):
+            raise ValueError("Event started_at and ended_at must both be set or both be null")
+        if (
+            self.started_at is not None
+            and self.ended_at is not None
+            and self.ended_at < self.started_at
+        ):
+            raise ValueError("Event ended_at must not precede started_at")
         if (self.body_state is RuntimeBodyState.AVAILABLE) != (self.body is not None):
             raise ValueError("Only an available event carries a body")
         if self.body is not None and self.body.type not in {"text", self.kind.value}:
             raise ValueError("The body type must match the event kind")
         if self.kind in {
             RuntimeEventKind.INPUT_ACK,
-            RuntimeEventKind.PHASE_CHANGED,
             RuntimeEventKind.CONTEXT_MEMBERSHIP,
             RuntimeEventKind.TIMING_AMENDMENT,
             RuntimeEventKind.FAULT,

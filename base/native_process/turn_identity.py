@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Coroutine, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from typing import Literal, Never
 from uuid import UUID
@@ -195,10 +196,13 @@ class NativeTurn:
         poll_stop: Callable[
             [Literal["restart", "terminate"] | None], Awaitable[StopRequest | None]
         ],
+        *,
+        started_at: datetime | None = None,
     ) -> None:
         self.agent_id = agent_id
         self.lease_id = lease_id
         self.turn = turn
+        self.started_at: datetime | None = started_at
         self.poll_stop = poll_stop
         self.deliver_stop: Callable[[StopRequest], bool] = self.accept_stop
         self._verdicts: dict[ClaimAttempt, RowDisposition] = {}

@@ -11,6 +11,7 @@ from base.lm.harness.antigravity.acp import UnrecognisedError, classify_system_m
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.antigravity.transcript.text import (
     background_notice,
+    completed_at_stamp,
     legacy_marker_digest,
     user_text,
     without_stamps,
@@ -81,8 +82,8 @@ class EntryParser:
 
     def entries(self, rows: Sequence[FileRow]) -> tuple[AnyEntry, ...]:
         found: list[AnyEntry] = []
-        for row in rows:
-            entries = self._row(row)
+        for idx, row in enumerate(rows):
+            entries = self._row(row, rows=rows, idx=idx)
             for entry in entries:
                 if isinstance(entry, Anomaly):
                     self._unread.report(CLI, entry)
@@ -90,7 +91,7 @@ class EntryParser:
                     found.append(entry)
         return tuple(found)
 
-    def _row(self, file: FileRow) -> list[AnyEntry]:
+    def _row(self, file: FileRow, *, rows: Sequence[FileRow], idx: int) -> list[AnyEntry]:
         row = file.row
         kind, status = row.get("type"), row.get("status")
         key, order = f"agy:{file.offset}", Order(file.offset)
@@ -103,14 +104,23 @@ class EntryParser:
         if kind in ("GENERIC", "USER_INPUT", "SYSTEM_MESSAGE") and not isinstance(content, str):
             return [_unknown(key, order, f"{kind}.content")]
         if kind == "GENERIC":
-            return self._generic(file, text, at)
+            return self._generic(file, text, stamp, at, rows=rows, idx=idx)
         if kind == "PLANNER_RESPONSE" and status in _PLANNER_NON_DONE_STATUSES:
             return []
         if status != "DONE":
             return [_unknown(key, order, f"{kind}.status")]
-        return self._done(file, text, stamp, at)
+        return self._done(file, text, stamp, at, rows=rows, idx=idx)
 
-    def _done(self, file: FileRow, text: str, stamp: datetime, at: str) -> list[AnyEntry]:
+    def _done(
+        self,
+        file: FileRow,
+        text: str,
+        stamp: datetime,
+        at: str,
+        *,
+        rows: Sequence[FileRow],
+        idx: int,
+    ) -> list[AnyEntry]:
         row = file.row
         kind = row.get("type")
         key, order = f"agy:{file.offset}", Order(file.offset)
@@ -118,7 +128,7 @@ class EntryParser:
             wire = _input_wire(row) or f"agy-unmarked:{file.offset}"
             return [HumanInput(key=key, order=order, at=at, wire_id=wire, text=user_text(text))]
         if kind == "PLANNER_RESPONSE":
-            return self._planner(file.offset, row, stamp, at)
+            return self._planner(file.offset, row, stamp, at, rows=rows, idx=idx)
         if kind == "SYSTEM_MESSAGE":
             try:
                 notice = classify_system_message(text)
@@ -136,7 +146,16 @@ class EntryParser:
             return [Failure(key=key, order=order, at=at, message=error)]
         return [_unknown(key, order, str(kind))]
 
-    def _generic(self, file: FileRow, text: str, at: str) -> list[AnyEntry]:
+    def _generic(
+        self,
+        file: FileRow,
+        text: str,
+        stamp: datetime,
+        at: str,
+        *,
+        rows: Sequence[FileRow],
+        idx: int,
+    ) -> list[AnyEntry]:
         row = file.row
         status = row.get("status")
         key, order = f"agy:{file.offset}", Order(file.offset)
@@ -154,11 +173,15 @@ class EntryParser:
         shown = background_notice(text) if status == "RUNNING" else without_stamps(text)
         if status in ("ERROR", "INVALID") and isinstance(error, str) and error not in shown:
             shown = f"{shown}\n{error}".strip()
+        completed = stamp_of(completed_at_stamp(text))
+        if completed is None:
+            completed = _next_row_stamp(rows, idx, min_stamp=stamp)
+        result_at = completed.isoformat() if completed is not None and completed >= stamp else at
         return [
             ToolResult(
                 key=key,
                 order=order,
-                at=at,
+                at=result_at,
                 call_id=call.id,
                 content=shown,
                 status=ToolStatus.ERROR if status in ("ERROR", "INVALID") else ToolStatus.OK,
@@ -166,7 +189,14 @@ class EntryParser:
         ]
 
     def _planner(
-        self, offset: int, row: Mapping[str, object], stamp: datetime, at: str
+        self,
+        offset: int,
+        row: Mapping[str, object],
+        stamp: datetime,
+        at: str,
+        *,
+        rows: Sequence[FileRow],
+        idx: int,
     ) -> list[AnyEntry]:
         key = f"agy:{offset}"
         found: list[AnyEntry] = []
@@ -196,6 +226,7 @@ class EntryParser:
         raw = row.get("tool_calls", [])
         if not is_object_list(raw):
             return [*found, _unknown(key, Order(offset), "PLANNER_RESPONSE.tool_calls")]
+        following_generic = _following_generic_stamps(rows, idx, min_stamp=stamp)
         calls: list[Call] = []
         for index, call in enumerate(raw):
             if not is_object_dict(call):
@@ -205,11 +236,16 @@ class EntryParser:
                 return [*found, _unknown(key, Order(offset), "PLANNER_RESPONSE.tool_call")]
             call_id = f"{key}:call:{index}"
             calls.append(Call(call_id))
+            call_stamp = (
+                following_generic[index]
+                if index < len(following_generic)
+                else (following_generic[0] if following_generic else None)
+            )
             found.append(
                 ToolCall(
                     key=call_id,
                     order=Order(offset, index + 2),
-                    at=at,
+                    at=call_stamp.isoformat() if call_stamp is not None else at,
                     call_id=call_id,
                     name=name,
                     tool_input=args,
@@ -241,6 +277,30 @@ def input_wire_ids(rows: Sequence[FileRow]) -> dict[str, InputRow]:
         and (wire := _input_wire(r.row)) is not None
         and (stamp := stamp_of(r.row.get("created_at"))) is not None
     }
+
+
+def _following_generic_stamps(
+    rows: Sequence[FileRow], idx: int, *, min_stamp: datetime
+) -> list[datetime]:
+    stamps: list[datetime] = []
+    for follower in rows[idx + 1 :]:
+        if follower.row.get("type") != "GENERIC":
+            break
+        stamp = stamp_of(follower.row.get("created_at"))
+        if stamp is not None and stamp >= min_stamp:
+            stamps.append(stamp)
+    return stamps
+
+
+def _next_row_stamp(rows: Sequence[FileRow], idx: int, *, min_stamp: datetime) -> datetime | None:
+    for follower in rows[idx + 1 :]:
+        if follower.row.get("type") == "GENERIC":
+            continue
+        stamp = stamp_of(follower.row.get("created_at"))
+        if stamp is not None and stamp >= min_stamp:
+            return stamp
+        break
+    return None
 
 
 def _reasoning_ms(row: Mapping[str, object]) -> int | None:
