@@ -5,7 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.fixtures.clock_shift import added_entries, main, resolve_clock_at
+from tests.fixtures.clock_shift import (
+    NIGHTLY_POINTS,
+    added_entries,
+    main,
+    nightly_instants,
+    resolve_clock_at,
+)
 
 _PLUGIN = ("-p", "tests.fixtures.clock_shift", "-p", "no:cacheprovider")
 _CLOCK_READING_TEST = """
@@ -215,3 +221,37 @@ def test_a_collector_listed_in_the_baseline_is_still_red(
 
     assert result.ret != pytest.ExitCode.OK
     result.stdout.fnmatch_lines(["NEW test_broken.py"])
+
+
+def test_the_nightly_points_resolve_to_absolute_instants_once() -> None:
+    now = _utc("2026-12-04T10:00:00+00:00")
+
+    instants = nightly_instants(lambda: now)
+
+    assert set(instants) == set(NIGHTLY_POINTS)
+    assert instants["los-angeles-after-midnight"] == "2026-12-05T08:30:00+00:00"
+    assert instants["los-angeles-evening"] == "2026-12-05T07:30:00+00:00"
+    assert instants["utc-after-midnight"] == "2026-12-05T00:30:00+00:00"
+    assert instants["shanghai-evening"] == "2026-12-04T15:30:00+00:00"
+    assert all(datetime.fromisoformat(value) > now for value in instants.values())
+
+
+def test_the_nightly_workflow_matrix_is_exactly_the_points_the_plugin_resolves() -> None:
+    import yaml
+
+    workflow = yaml.safe_load(
+        (Path(__file__).resolve().parents[3] / ".github/workflows/clock-shift.yml").read_text()
+    )
+
+    assert workflow["jobs"]["shard"]["strategy"]["matrix"]["point"] == list(NIGHTLY_POINTS)
+
+
+def test_the_nightly_workflow_runs_only_on_main_and_takes_no_ref_override() -> None:
+    import yaml
+
+    workflow = yaml.safe_load(
+        (Path(__file__).resolve().parents[3] / ".github/workflows/clock-shift.yml").read_text()
+    )
+
+    assert workflow[True]["workflow_dispatch"] is None
+    assert workflow["jobs"]["plan"]["if"] == "${{ github.ref == 'refs/heads/main' }}"

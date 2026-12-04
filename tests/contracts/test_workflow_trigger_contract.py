@@ -27,6 +27,7 @@ DECLARED: dict[str, frozenset[str]] = {
     "ci-rerun.yml": frozenset({"workflow_run"}),
     "ci-runner-image.yml": frozenset({"pull_request", "push", "workflow_dispatch"}),
     "ci.yml": frozenset({"pull_request", "schedule", "workflow_dispatch"}),
+    "clock-shift.yml": frozenset({"schedule", "workflow_dispatch"}),
     "e2e-owned-port.yml": frozenset({"pull_request"}),
     "issue-router.yml": frozenset({"issues"}),
     "main-typecheck.yml": frozenset({"workflow_dispatch"}),

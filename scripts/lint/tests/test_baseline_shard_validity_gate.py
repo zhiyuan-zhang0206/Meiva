@@ -13,7 +13,6 @@ import ast
 import json
 import os
 import pathlib
-import shutil
 import subprocess
 import sys
 
@@ -162,15 +161,19 @@ def test_an_empty_committed_baseline_still_enforces_the_guard(
 def test_cli_fails_when_baseline_history_cannot_be_read(
     tmp_path: pathlib.Path, command: str
 ) -> None:
-    real_git = shutil.which("git")
-    assert real_git is not None
     binary = tmp_path / "bin/git"
     binary.parent.mkdir()
     binary.write_text(
-        f"#!{sys.executable}\nimport os, sys\n"
+        f"#!{sys.executable}\nimport os, shutil, sys\n"
         f"if {command!r} in sys.argv[1:]:\n"
         "    sys.stderr.write('injected Git read failure')\n    sys.exit(71)\n"
-        f"os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])\n",
+        "here = os.path.dirname(os.path.abspath(sys.argv[0]))\n"
+        "clean = os.pathsep.join(\n"
+        "    p for p in os.environ['PATH'].split(os.pathsep) if os.path.abspath(p or '.') != here\n"
+        ")\n"
+        "real_git = shutil.which('git', path=clean)\n"
+        "assert real_git is not None\n"
+        "os.execve(real_git, [real_git, *sys.argv[1:]], {**os.environ, 'PATH': clean})\n",
         encoding="utf-8",
     )
     binary.chmod(0o755)
