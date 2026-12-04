@@ -57,6 +57,8 @@ const EMPTY_SNAPSHOT: RuntimeTimelineSnapshot = {
   streamingCode: false,
   liveCompact: null,
   working: false,
+  activeTurnStartedAt: null,
+  serverClockOffsetMs: 0,
   ready: false,
   hasMoreOlder: false,
 };
@@ -118,6 +120,7 @@ export class RuntimeTimelinePool {
   private accessTick = 0;
   private connectionState: ConnectionState = "reconnecting";
   private sseEpoch = 0;
+  private serverClockOffsetMs: number | null = null;
   private documentVisible = true;
   private disposed = false;
 
@@ -247,7 +250,14 @@ export class RuntimeTimelinePool {
     }
     const entry = this.entries.get(event.agent_id);
     if (entry === undefined) return;
-    entry.store.draft(event, this.wallNow());
+    if (entry.store.draft(event) === "gap") {
+      if (!this.needsRehydrate(entry)) {
+        this.markRehydrate(entry);
+      } else {
+        entry.dirty = true;
+      }
+      this.scheduleSync(entry);
+    }
   }
 
   handleActivityEvent(event: SystemEvent): void {
@@ -477,7 +487,14 @@ export class RuntimeTimelinePool {
   }
 
   private buildView(snapshot: RuntimeTimelineSnapshot, error: Error | null, loadingOlder: boolean, fresh: boolean): RuntimeTimelinePoolView {
-    return { ...snapshot, connectionState: this.connectionState, error, loadingOlder, fresh };
+    return {
+      ...snapshot,
+      serverClockOffsetMs: this.serverClockOffsetMs ?? snapshot.serverClockOffsetMs,
+      connectionState: this.connectionState,
+      error,
+      loadingOlder,
+      fresh,
+    };
   }
 
   private viewForEntry(entry: PoolEntry): RuntimeTimelinePoolView {
@@ -570,14 +587,19 @@ export class RuntimeTimelinePool {
     }
   }
 
-  private async fetchV2Page(
-    agentId: number,
-    selector: Parameters<Api["getRuntimeTimeline"]>[1],
-    signal: AbortSignal,
-  ): Promise<RuntimeTimelinePage> {
+  private syncClockOffset(page: RuntimeTimelinePage): void {
+    if (this.serverClockOffsetMs !== null) return;
+    const serverMs = Date.parse(page.server_now);
+    if (!Number.isFinite(serverMs) || serverMs <= 0) return;
+    this.serverClockOffsetMs = serverMs - this.wallNow();
+    this.refreshAllViews();
+  }
+
+  private async fetchV2Page(agentId: number, selector: Parameters<Api["getRuntimeTimeline"]>[1], signal: AbortSignal): Promise<RuntimeTimelinePage> {
     const result: RuntimeTimelineResponse = await this.api.getRuntimeTimeline(agentId, selector, signal);
     signal.throwIfAborted();
     if (result.route !== "v2") throw new Error("The runtime timeline is unavailable");
+    this.syncClockOffset(result);
     return result;
   }
 
@@ -585,10 +607,7 @@ export class RuntimeTimelinePool {
     const result = await this.fetchV2Page(entry.agentId, undefined, signal);
     entry.store.acceptPage(result, "tail", this.wallNow());
     const observed = this.observedHeads.get(entry.agentId);
-    if (observed !== undefined) {
-      entry.store.observeHead(observed);
-      this.syncEntryView(entry);
-    }
+    if (observed !== undefined) { entry.store.observeHead(observed); this.syncEntryView(entry); }
   }
 
   private async fillFence(entry: PoolEntry, next: string | null, signal: AbortSignal): Promise<void> {
@@ -710,11 +729,7 @@ export class RuntimeTimelinePool {
     }
   }
 
-  private async runWindowRead(
-    entry: PoolEntry,
-    read: (signal: AbortSignal) => Promise<void>,
-    onError?: (error: unknown) => void,
-  ): Promise<void> {
+  private async runWindowRead(entry: PoolEntry, read: (signal: AbortSignal) => Promise<void>, onError?: (error: unknown) => void): Promise<void> {
     if (entry.olderController !== null) return;
     const controller = new AbortController();
     entry.olderController = controller;
@@ -724,21 +739,13 @@ export class RuntimeTimelinePool {
       await read(controller.signal);
     } catch (error) {
       if (this.isEntryLive(entry, controller.signal)) {
-        if (onError !== undefined) {
-          onError(error);
-        } else {
-          entry.error = error instanceof Error ? error : new Error(String(error));
-          this.refreshEntryView(entry);
-        }
+        if (onError !== undefined) onError(error);
+        else { entry.error = error instanceof Error ? error : new Error(String(error)); this.refreshEntryView(entry); }
       }
     } finally {
       if (entry.olderController === controller) entry.olderController = null;
       entry.loadingOlder = false;
-      if (this.isEntryLive(entry)) {
-        this.refreshEntryView(entry);
-        this.pumpBackgroundSync();
-        this.pumpPrewarm();
-      }
+      if (this.isEntryLive(entry)) { this.refreshEntryView(entry); this.pumpBackgroundSync(); this.pumpPrewarm(); }
     }
   }
 
@@ -772,9 +779,7 @@ export class RuntimeTimelinePool {
   }
 
   private abortPrewarms(): void {
-    for (const controller of this.prewarmControllers.values()) {
-      controller.abort();
-    }
+    for (const controller of this.prewarmControllers.values()) controller.abort();
     this.prewarmControllers.clear();
   }
 
@@ -821,25 +826,19 @@ export class RuntimeTimelinePool {
         return;
       }
       this.prewarmHooks?.onRouteDiscovered?.(agentId, "v2");
+      this.syncClockOffset(response);
       const existing = this.entries.get(agentId);
       if (existing !== undefined && existing.store.contextId !== null) return;
       const entry = this.ensureEntry(agentId);
-      entry.store.acceptPage(response, "tail");
+      entry.store.acceptPage(response, "tail", this.wallNow());
       const observed = this.observedHeads.get(agentId);
       if (observed !== undefined) entry.store.observeHead(observed);
-      if (entry.store.nextFence !== null) {
-        await this.fillFence(entry, entry.store.nextFence, controller.signal);
-      }
+      if (entry.store.nextFence !== null) await this.fillFence(entry, entry.store.nextFence, controller.signal);
       if (!this.isEntryLive(entry, controller.signal)) return;
-      if (wasOnline && this.connectionState === "open" && this.sseEpoch === startEpoch) {
-        entry.syncedSseEpoch = startEpoch;
-      } else if (this.connectionState === "open") {
-        entry.rehydrateRequested += 1;
-      }
+      if (wasOnline && this.connectionState === "open" && this.sseEpoch === startEpoch) entry.syncedSseEpoch = startEpoch;
+      else if (this.connectionState === "open") entry.rehydrateRequested += 1;
       this.syncEntryView(entry);
-      if (this.entryNeedsSync(entry)) {
-        this.scheduleSync(entry);
-      }
+      if (this.entryNeedsSync(entry)) this.scheduleSync(entry);
     } catch (error) {
       if (!this.isPoolLive(controller.signal)) return;
       if (error instanceof ApiError && error.status === 404) {

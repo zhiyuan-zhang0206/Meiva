@@ -4,9 +4,6 @@
 
 export {
   applySystemEvent,
-  clearCodeClocks,
-  freezeExecClocks,
-  freezeReasoningClocks,
   mergeSnapshotWithStreaming,
 } from "../fold/timeline";
 

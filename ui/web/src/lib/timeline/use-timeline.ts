@@ -84,6 +84,8 @@ export interface UseTimelineResult {
    *  still shows send; accept this delay in exchange for "the message
    *  renders as a single envelope-wrap" cleanness. */
   turnActive: boolean;
+  activeTurnStartedAt?: string | null;
+  serverClockOffsetMs?: number;
   runtimeCoordinates?: boolean;
   loadAround?: (seq: string) => void;
   awaitingPickup: boolean;

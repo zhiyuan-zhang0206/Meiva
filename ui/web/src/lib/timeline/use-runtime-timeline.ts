@@ -274,6 +274,8 @@ export function useRuntimeTimeline(
     streamingCode: view.streamingCode,
     connectionState: view.connectionState,
     turnActive: view.working,
+    activeTurnStartedAt: view.activeTurnStartedAt,
+    serverClockOffsetMs: view.serverClockOffsetMs,
     awaitingPickup: false,
     settlingIdle: false,
     runtimeCoordinates: true,

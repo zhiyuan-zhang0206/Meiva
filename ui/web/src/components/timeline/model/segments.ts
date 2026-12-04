@@ -5,10 +5,10 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import {
   classifyItem,
   isSilentTimelineItem,
-  measuredWorkDuration,
   summarizeTurn,
   type TurnSummary,
 } from "./runs";
+import { isLiveExecution } from "./reasoning-clock";
 
 export interface RankedTimelineItem {
   readonly item: BackendTimelineItem;
@@ -95,12 +95,9 @@ export function groupTimelineSegments(
       return answer !== undefined ? (owner ?? undefined) : undefined;
     }
     const details = run.map((member) => member.item);
-    let summary = summarizeTurn(details);
-    const duration = owner && answer ? measuredWorkDuration([...details, answer]) : null;
-    if (duration !== null) summary = { ...summary, settledActiveMs: duration };
+    const summary = summarizeTurn(details);
     const members = hasDetails
-      ? run.filter(({ item }) => !isWorkPlaceholder(item) ||
-        (item.kind === "code_output" && item.execStartedAt != null))
+      ? run.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item))
       : run;
     const group: RankedTimelineGroup = {
       kind: "turn", members, hasDetails, summary, prompt: owner,

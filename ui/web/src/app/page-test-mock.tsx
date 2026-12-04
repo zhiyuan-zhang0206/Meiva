@@ -42,6 +42,9 @@ export const hooksState = {
   loadOlder: vi.fn(),
   connectionState: "open" as ConnectionState,
   turnActive: false,
+  runtimeCoordinates: false,
+  activeTurnStartedAt: null as string | null,
+  serverClockOffsetMs: 0,
   spawn: vi.fn().mockResolvedValue(7),
   fork: vi.fn().mockResolvedValue(8),
   restart: vi.fn().mockResolvedValue(undefined),
@@ -237,6 +240,9 @@ export function homePageProps(): HomePageProps {
       compactBuffer: null,
       streamingCode: false,
       turnActive: state.turnActive,
+      runtimeCoordinates: state.runtimeCoordinates,
+      activeTurnStartedAt: state.activeTurnStartedAt,
+      serverClockOffsetMs: state.serverClockOffsetMs,
       awaitingPickup: false,
       hasMoreOlder: false,
       loadingOlder: false,
@@ -250,7 +256,6 @@ export function homePageProps(): HomePageProps {
       isFetching: state.timelineFetching,
       retryTimeline: state.retryTimeline,
     },
-    timelineStore: { liveAnchorAt: 0 },
     bfcacheId: state.bfcacheId,
     alerts: state.alerts,
     contextPanel: { open: state.contextPanelOpen, setOpen: state.contextPanelSetOpen },
@@ -372,6 +377,9 @@ export async function resetHomePageTestState() {
   hooksState.timelineFetching = false;
   hooksState.connectionState = "open";
   hooksState.turnActive = false;
+  hooksState.runtimeCoordinates = false;
+  hooksState.activeTurnStartedAt = null;
+  hooksState.serverClockOffsetMs = 0;
   hooksState.settings = { "display.timeline_width_px": 768 };
   hooksState.setSetting = vi.fn();
   hooksState.setMobileInspectorOpen = vi.fn();

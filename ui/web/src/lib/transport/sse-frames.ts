@@ -99,12 +99,15 @@ export function readTimelineSignal(value: unknown): TimelineSignal | null {
       && (!("kind" in value) || isDraftKind(value.kind))
       && "delta_seq" in value && isSequence(value.delta_seq) && value.delta_seq !== "0"
       && "op" in value && (value.op === "append" || value.op === "clear" || value.op === "replace")
-      && "text" in value && typeof value.text === "string") {
+      && "text" in value && typeof value.text === "string"
+      && "started_at" in value && typeof value.started_at === "string") {
+    const endedAt = "ended_at" in value ? value.ended_at : null;
     const done = "done" in value ? value.done : undefined;
     const source = "source" in value ? value.source : undefined;
     const inboundId = "inbound_id" in value ? value.inbound_id : undefined;
     const isError = "is_error" in value ? value.is_error : undefined;
     if (
+      (endedAt !== null && typeof endedAt !== "string") ||
       !isOptionalBoolean(done) ||
       !isOptionalString(source) ||
       !isOptionalInt(inboundId) ||
@@ -117,6 +120,7 @@ export function readTimelineSignal(value: unknown): TimelineSignal | null {
       role: value.role, agent_id, epoch: value.epoch, context_id: value.context_id,
       turn_id: value.turn_id, block_id: value.block_id, kind, delta_seq: value.delta_seq,
       op: value.op, text: value.text,
+      started_at: value.started_at, ended_at: endedAt,
       ...(done !== undefined ? { done } : {}),
       ...(source !== undefined ? { source } : {}),
       ...(inboundId !== undefined ? { inbound_id: inboundId } : {}),

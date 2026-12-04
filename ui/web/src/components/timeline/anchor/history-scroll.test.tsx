@@ -808,7 +808,7 @@ describe("cross-reload reading position restore", () => {
     const grownItems: BackendTimelineItem[] = [
       ...locatedItems,
       { item_id: "17.0", kind: "agent_chat", payload: "New live reply below restored tail", source: null, created_at: "2026-11-18T12:00:00Z", inbound_id: null, show_timestamp: true },
-      { item_id: "18.0", kind: "agent_reasoning", payload: "Analyzing live stream...", source: null, created_at: "2026-11-18T12:00:01Z", inbound_id: null, show_timestamp: false, reasoningStartedAt: nowMs - 1000 },
+      { item_id: "18.0", kind: "agent_reasoning", payload: "Analyzing live stream...", source: null, created_at: "2026-11-18T12:00:01Z", started_at: "2026-11-18T12:00:01.000Z", ended_at: null, inbound_id: null, show_timestamp: false },
     ];
     act(() => {
       height = 5600;

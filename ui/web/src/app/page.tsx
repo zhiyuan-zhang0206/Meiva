@@ -29,7 +29,6 @@ import {
   useRuntimeTimelinePrewarm,
 } from "@/lib/timeline/use-runtime-timeline";
 import { useTimeline } from "@/lib/timeline/use-timeline";
-import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import { HomePageView } from "./home-view";
 
 // meiva:note
@@ -93,7 +92,6 @@ function HomePageWiring({
   const focusComposer = useStore((state) => state.focusComposer);
   const composerFocusToken = useStore((state) => state.composerFocusToken);
   const setMobileSidebarOpen = useStore((state) => state.setMobileSidebarOpen);
-  const liveAnchorAt = useTimelineStore((state) => state.liveAnchorAt);
   const showError = useCallback((msg: string) => showToast(msg), [showToast]);
   const breakpoint = useBreakpoint();
   const sidebar = useSidebarCollapsed();
@@ -132,10 +130,6 @@ function HomePageWiring({
     () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen }),
     [focusComposer, composerFocusToken, setMobileSidebarOpen],
   );
-  const timelineStore = useMemo(
-    () => ({ liveAnchorAt }),
-    [liveAnchorAt],
-  );
   const contextPanel = useMemo(
     () => ({ open: contextPanelOpen, setOpen: setContextPanelOpen }),
     [contextPanelOpen, setContextPanelOpen],
@@ -150,7 +144,6 @@ function HomePageWiring({
       inspector={inspector}
       settings={settings}
       timeline={timeline}
-      timelineStore={timelineStore}
       bfcacheId={bfcacheId}
       alerts={alertsSignal(alerts.data)}
       contextPanel={contextPanel}

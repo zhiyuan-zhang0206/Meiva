@@ -85,9 +85,9 @@ interface DraftBlock {
   readonly blockId: string | null;
   readonly kind: TimelineDraftKind;
   readonly seq: string;
-  readonly text: string | null;
-  readonly startedAt: number;
-  readonly finishedAt: number | null;
+  readonly text: string;
+  readonly startedAt: string;
+  readonly endedAt: string | null;
   readonly done: boolean;
   readonly source: string | null;
   readonly inboundId: number | null;
@@ -100,6 +100,8 @@ export interface RuntimeTimelineSnapshot {
   readonly streamingCode: boolean;
   readonly liveCompact: LiveCompact | null;
   readonly working: boolean;
+  readonly activeTurnStartedAt: string | null;
+  readonly serverClockOffsetMs: number;
   readonly ready: boolean;
   readonly hasMoreOlder: boolean;
 }
@@ -113,8 +115,11 @@ function draftItem(
   draft: DraftBlock,
   deliveryMode: DeliveryMode,
 ): BackendTimelineItem | null {
-  if (draft.text === null) return null;
   const baseId = `live.runtime.${turn}.${draft.blockId ?? "turn"}`;
+  const timing = {
+    started_at: draft.startedAt,
+    ended_at: draft.endedAt,
+  };
   switch (draft.kind) {
     case "input":
       if (!draft.text) return null;
@@ -123,6 +128,7 @@ function draftItem(
         kind: "inbound_chat",
         payload: draft.text,
         created_at: null,
+        ...timing,
         source: draft.source ?? "user",
         inbound_id: draft.inboundId,
         partial: true,
@@ -143,6 +149,7 @@ function draftItem(
         user_facing: resolved.user_facing,
         payload: resolved.payload,
         created_at: null,
+        ...timing,
         source: null,
         inbound_id: null,
         partial: !draft.done,
@@ -156,13 +163,11 @@ function draftItem(
         kind: "agent_reasoning",
         payload: draft.text,
         created_at: null,
+        ...timing,
         source: null,
         inbound_id: null,
         partial: !draft.done,
         show_timestamp: false,
-        ...(draft.done
-          ? { reasoningElapsedMs: Math.max(0, (draft.finishedAt ?? draft.startedAt) - draft.startedAt) }
-          : { reasoningStartedAt: draft.startedAt }),
       };
     case "tool_call":
       if (!draft.text) return null;
@@ -171,12 +176,12 @@ function draftItem(
         kind: "agent_code",
         payload: draft.text,
         created_at: null,
+        ...timing,
         source: draft.source,
         inbound_id: null,
         partial: !draft.done,
         show_timestamp: false,
         ...(draft.source ? { sdk_calls: [{ method: draft.source, count: 1 }] } : {}),
-        ...(draft.done ? {} : { codeStartedAt: draft.startedAt }),
       };
     case "tool_result":
       return {
@@ -184,13 +189,12 @@ function draftItem(
         kind: "code_output",
         payload: draft.text,
         created_at: null,
+        ...timing,
         source: null,
         inbound_id: null,
         partial: !draft.done,
         show_timestamp: false,
-        ...(draft.done
-          ? { execElapsedMs: Math.max(0, (draft.finishedAt ?? draft.startedAt) - draft.startedAt) }
-          : { execPending: true as const, execStartedAt: draft.startedAt }),
+        ...(draft.done ? {} : { execPending: true as const }),
       };
   }
 }
@@ -229,6 +233,8 @@ export class RuntimeTimelineStore {
   private head = "0";
   private epoch = 0;
   private turn: string | null = null;
+  private activeTurnStartedAtValue: string | null = null;
+  private clockOffsetMs: number | null = null;
   private rendered: BackendTimelineItem[] = [];
   private buffer: CompactTransitionBuffer | null = null;
   private compactEpoch = 0;
@@ -241,6 +247,8 @@ export class RuntimeTimelineStore {
     streamingCode: false,
     liveCompact: null,
     working: false,
+    activeTurnStartedAt: null,
+    serverClockOffsetMs: 0,
     ready: false,
     hasMoreOlder: false,
   };
@@ -258,6 +266,8 @@ export class RuntimeTimelineStore {
   olderBefore() { return this.older; }
   get nextFence() { return this.fenceCursor; }
   get working() { return this.turn !== null; }
+  get activeTurnStartedAt() { return this.activeTurnStartedAtValue; }
+  get serverClockOffsetMs() { return this.clockOffsetMs ?? 0; }
   get streamingCode() { return this.streamingCodeActive; }
   get compactBuffer() { return this.buffer; }
   get liveCompact() { return this.activeCompact; }
@@ -318,11 +328,12 @@ export class RuntimeTimelineStore {
   acceptPage(
     page: RuntimeTimelinePage,
     kind: "tail" | "after" | "older" | "around" | "hydrate",
-    nowMs = 1,
+    nowMs?: number,
   ): boolean {
     if (page.reset_window) return false;
     const newWindow = kind === "tail";
     if (!newWindow && this.context !== page.active_context_id) return false;
+    this.observeServerNow(page.server_now, nowMs);
     if (newWindow) {
       this.captureCompactedWindow(page);
       this.confirmed.clear();
@@ -344,7 +355,7 @@ export class RuntimeTimelineStore {
     }
     if (newWindow || kind === "after") {
       this.retireConfirmedInputDrafts();
-      this.hydrateActiveDrafts(page, nowMs);
+      this.hydrateActiveDrafts(page);
     }
     if (this.buffer !== null && (kind === "older" || kind === "around")) {
       const remaining = this.buffer.rows.filter((row) => !this.confirmed.has(row.item.item_id));
@@ -389,7 +400,7 @@ export class RuntimeTimelineStore {
     this.publish();
   }
 
-  draft(event: TimelineDraftEvent, nowMs = 1): void {
+  draft(event: TimelineDraftEvent): "applied" | "gap" | "ignored" {
     if (
       !this.fenceComplete ||
       compareSeq(this.sequence, this.head) < 0 ||
@@ -399,40 +410,47 @@ export class RuntimeTimelineStore {
       event.turn_id !== this.turn ||
       this.isBlockFenced(event.block_id)
     ) {
-      return;
+      return "ignored";
     }
     if (event.kind === "input" && event.inbound_id != null && this.hasConfirmedInbound(event.inbound_id)) {
-      return;
+      return "ignored";
     }
     const key = draftKey(event.block_id, event.kind);
     const previous = this.drafts.get(key);
-    if (!previous && !this.evictDraftFor(event.kind)) return;
-    if (previous && compareSeq(event.delta_seq, previous.seq) <= 0) return;
+    if (previous && compareSeq(event.delta_seq, previous.seq) <= 0) return "ignored";
     const contiguous = BigInt(event.delta_seq) === BigInt(previous?.seq ?? "0") + BigInt(1);
-    let text: string | null = null;
+    if (!contiguous && event.op === "append") {
+      return "gap";
+    }
+    if (!previous && !this.evictDraftFor(event.kind)) return "ignored";
+    let text: string;
     if (event.op === "clear") {
       text = "";
     } else if (event.op === "replace") {
-      text = event.text.length <= MAX_DRAFT_TEXT_CHARS ? event.text : event.text.slice(0, MAX_DRAFT_TEXT_CHARS);
-    } else if (contiguous && previous?.text !== null) {
+      text = event.text.length <= MAX_DRAFT_TEXT_CHARS
+        ? event.text
+        : event.text.slice(0, MAX_DRAFT_TEXT_CHARS);
+    } else {
       const next = (previous?.text ?? "") + event.text;
-      if (next.length <= MAX_DRAFT_TEXT_CHARS) text = next;
+      text = next.length <= MAX_DRAFT_TEXT_CHARS ? next : next.slice(0, MAX_DRAFT_TEXT_CHARS);
     }
     const done = event.done === true ? true : event.done === false ? false : (previous?.done ?? false);
-    const startedAt = previous?.startedAt ?? nowMs;
+    const startedAt = previous?.startedAt ?? event.started_at;
+    const endedAt = done ? (event.ended_at ?? previous?.endedAt ?? null) : null;
     this.drafts.set(key, {
       blockId: event.block_id,
       kind: event.kind,
       seq: event.delta_seq,
       text,
       startedAt,
-      finishedAt: done ? (previous?.finishedAt ?? nowMs) : null,
+      endedAt,
       done,
       source: event.source ?? previous?.source ?? null,
       inboundId: event.inbound_id ?? previous?.inboundId ?? null,
       isError: event.is_error ?? previous?.isError ?? null,
     });
     this.publish();
+    return "applied";
   }
 
   pending(): string[] {
@@ -515,7 +533,14 @@ export class RuntimeTimelineStore {
     }
   }
 
-  private hydrateActiveDrafts(page: RuntimeTimelinePage, nowMs: number): void {
+  private observeServerNow(serverNow: string | undefined, nowMs: number | undefined): void {
+    if (this.clockOffsetMs !== null || !serverNow || nowMs === undefined) return;
+    const serverMs = Date.parse(serverNow);
+    if (!Number.isFinite(serverMs) || serverMs <= 0) return;
+    this.clockOffsetMs = serverMs - nowMs;
+  }
+
+  private hydrateActiveDrafts(page: RuntimeTimelinePage): void {
     const blocks = page.active_drafts;
     if (!blocks || blocks.length === 0 || this.turn === null || page.active_turn_id !== this.turn) {
       return;
@@ -532,14 +557,13 @@ export class RuntimeTimelineStore {
       if (existing && compareSeq(block.delta_seq, existing.seq) <= 0) continue;
       if (!existing && !this.evictDraftFor(block.kind)) continue;
       const done = block.done;
-      const startedAt = existing?.startedAt ?? nowMs;
       this.drafts.set(key, {
         blockId,
         kind: block.kind,
         seq: block.delta_seq,
         text: block.text,
-        startedAt,
-        finishedAt: done ? (existing?.finishedAt ?? nowMs) : null,
+        startedAt: block.started_at,
+        endedAt: done ? (block.ended_at ?? null) : null,
         done,
         source: block.source ?? existing?.source ?? null,
         inboundId: block.inbound_id ?? existing?.inboundId ?? null,
@@ -560,6 +584,7 @@ export class RuntimeTimelineStore {
     this.context = page.active_context_id;
     this.epoch = page.active_epoch;
     this.turn = page.active_turn_id;
+    this.activeTurnStartedAtValue = page.active_turn_id !== null ? page.active_turn_started_at : null;
     this.deliveryMode = page.delivery_mode;
     this.sequence = page.scanned_through;
     this.observeHead(page.head_seq);
@@ -575,6 +600,8 @@ export class RuntimeTimelineStore {
       source: string | null;
       inbound_id: number | null;
       created_at: string | null;
+      started_at: string;
+      ended_at: string;
       runtimeSeq: string;
       runtimeQuoteEligible: boolean;
       reading_locator: string;
@@ -582,7 +609,9 @@ export class RuntimeTimelineStore {
       item_id: event.source_key,
       source: null,
       inbound_id: null,
-      created_at: null,
+      created_at: event.ended_at,
+      started_at: event.started_at,
+      ended_at: event.ended_at,
       runtimeSeq: event.seq,
       runtimeQuoteEligible: quoteEligible,
       reading_locator: locator,
@@ -596,7 +625,7 @@ export class RuntimeTimelineStore {
             payload: event.body.text,
             source: event.body.source ?? null,
             inbound_id: event.body.inbound_id ?? null,
-            created_at: event.body.created_at ?? null,
+            created_at: event.body.created_at ?? event.ended_at,
             quote: event.body.quote ?? null,
             images: event.body.images ?? null,
             image_dimensions: event.body.image_dimensions ?? null,
@@ -608,10 +637,9 @@ export class RuntimeTimelineStore {
             ...base,
             kind: "agent_chat",
             payload: event.body.text,
-            created_at: event.body.created_at ?? null,
+            created_at: event.body.created_at ?? event.ended_at,
             user_facing: event.body.user_facing,
             publication_key: event.body.publication_key ?? null,
-            model_call_ms: event.body.model_call_ms ?? null,
             activity_pending: event.body.activity_pending ?? null,
             show_timestamp: true,
           };
@@ -620,10 +648,8 @@ export class RuntimeTimelineStore {
             ...base,
             kind: "agent_reasoning",
             payload: event.body.text,
-            created_at: event.body.created_at ?? null,
-            reasoning_ms: event.body.reasoning_ms ?? null,
+            created_at: event.body.created_at ?? event.ended_at,
             reasoning_tokens: event.body.reasoning_tokens ?? null,
-            model_call_ms: event.body.model_call_ms ?? null,
             show_timestamp: true,
           };
         case "tool_call":
@@ -632,9 +658,7 @@ export class RuntimeTimelineStore {
             kind: "agent_code",
             payload: event.body.text,
             source: event.body.source ?? null,
-            created_at: event.body.created_at ?? null,
-            code_elapsed_ms: event.body.code_elapsed_ms ?? null,
-            model_call_ms: event.body.model_call_ms ?? null,
+            created_at: event.body.created_at ?? event.ended_at,
             activity_pending: event.body.activity_pending ?? null,
             sdk_calls: event.body.sdk_calls ?? null,
             show_timestamp: true,
@@ -644,8 +668,7 @@ export class RuntimeTimelineStore {
             ...base,
             kind: "code_output",
             payload: event.body.text,
-            created_at: event.body.created_at ?? null,
-            exec_ms: event.body.exec_ms ?? null,
+            created_at: event.body.created_at ?? event.ended_at,
             show_timestamp: true,
           };
         case "attachment":
@@ -653,7 +676,7 @@ export class RuntimeTimelineStore {
             ...base,
             kind: "attach",
             payload: event.body.text,
-            created_at: event.body.created_at ?? null,
+            created_at: event.body.created_at ?? event.ended_at,
             images: event.body.images ?? null,
             image_dimensions: event.body.image_dimensions ?? null,
             image_captions: event.body.image_captions ?? null,
@@ -665,7 +688,7 @@ export class RuntimeTimelineStore {
             ...base,
             kind: event.body.compact_kind === "request" ? "inbound_compact_request" : "inbound_compact_summary",
             payload: event.body.text,
-            created_at: event.body.created_at ?? null,
+            created_at: event.body.created_at ?? event.ended_at,
             compact_id: event.body.compact_id ?? null,
             show_timestamp: true,
           };
@@ -675,7 +698,7 @@ export class RuntimeTimelineStore {
             kind: mappedKind,
             payload: event.body.text,
             source: event.body.source ?? (event.kind === "harness_switch" ? "harness_switch" : null),
-            created_at: event.body.created_at ?? null,
+            created_at: event.body.created_at ?? event.ended_at,
             show_timestamp: event.kind === "prompt" ? false : event.body.show_timestamp,
             user_facing: mappedKind === "agent_chat",
           };
@@ -691,6 +714,7 @@ export class RuntimeTimelineStore {
     }
     return {
       item_id: event.source_key, source: null, inbound_id: null, created_at: null,
+      started_at: event.started_at, ended_at: event.ended_at,
       kind: "system_marker", show_timestamp: false, payload: unavailableText(event.body_state), runtimeSeq: event.seq, reading_locator: locator,
     };
   }
@@ -735,6 +759,8 @@ export class RuntimeTimelineStore {
       streamingCode: this.streamingCodeActive,
       liveCompact: this.activeCompact,
       working: this.turn !== null,
+      activeTurnStartedAt: this.activeTurnStartedAtValue,
+      serverClockOffsetMs: this.clockOffsetMs ?? 0,
       ready: this.context !== null,
       hasMoreOlder: this.older !== null,
     };

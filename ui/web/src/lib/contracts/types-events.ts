@@ -9,6 +9,8 @@ export type BackendTimelineItem = Omit<
 > & {
   readonly source: string | null;
   readonly created_at: string | null;
+  readonly started_at?: string | null;
+  readonly ended_at?: string | null;
   readonly inbound_id: number | null;
   readonly user_facing?: boolean;
   readonly partial?: boolean;
@@ -16,18 +18,7 @@ export type BackendTimelineItem = Omit<
   readonly runtimeQuoteEligible?: boolean;
   readonly llmWaiting?: boolean;
   readonly interrupted?: boolean;
-
-  readonly reasoningStartedAt?: number;
-
-  readonly reasoningElapsedMs?: number;
-
-  readonly codeStartedAt?: number;
-
-  readonly codeElapsedMs?: number;
-
   readonly execPending?: true;
-  readonly execStartedAt?: number;
-  readonly execElapsedMs?: number;
   readonly rawChatPayload?: string;
   readonly nonHumanWake?: boolean;
   readonly explicitVisibility?: boolean;
@@ -215,7 +206,31 @@ export interface NotificationEvent extends BaseEvent {
   readonly importance: string;
 }
 
-export type RuntimeTimelinePage = Schemas["TimelinePage"];
+export type RuntimeActiveDraftBlock = Omit<
+  Schemas["ActiveDraftBlock"],
+  "started_at" | "ended_at"
+> & {
+  readonly started_at: string;
+  readonly ended_at: string | null;
+};
+
+export type RuntimeEventV2 = Omit<
+  Schemas["RuntimeEventV2"],
+  "started_at" | "ended_at"
+> & {
+  readonly started_at: string;
+  readonly ended_at: string;
+};
+
+export type RuntimeTimelinePage = Omit<
+  Schemas["TimelinePage"],
+  "phase" | "items" | "active_drafts" | "server_now" | "active_turn_started_at"
+> & {
+  readonly server_now: string;
+  readonly active_turn_started_at: string | null;
+  readonly items: RuntimeEventV2[];
+  readonly active_drafts?: RuntimeActiveDraftBlock[];
+};
 export type RuntimeTimelineResponse = RuntimeTimelinePage | Schemas["LegacyTimelineRoute"];
 
 export interface TimelineHeadEvent extends BaseEvent {
@@ -236,6 +251,8 @@ export interface TimelineDraftEvent extends BaseEvent {
   readonly delta_seq: string;
   readonly op: "append" | "clear" | "replace";
   readonly text: string;
+  readonly started_at: string;
+  readonly ended_at: string | null;
   readonly done?: boolean | null;
   readonly source?: string | null;
   readonly inbound_id?: number | null;

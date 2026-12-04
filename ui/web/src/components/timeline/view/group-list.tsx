@@ -5,7 +5,7 @@ import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { TIMELINE_TURN_ROW_GAP_PX } from "@/lib/layout/layout";
 import { useUserSettings } from "@/lib/state/use-user-settings";
 
-import { LiveClockGate } from "../model/reasoning-clock";
+import { LiveClockGate, parseServerTimestampMs } from "../model/reasoning-clock";
 import { classifyItem, inboundKind } from "../model/runs";
 import { groupTimelineSegments, type RankedTimelineGroup } from "../model/segments";
 import { useTimelineWindow, useTimelineWindowLimits } from "../model/use-timeline-window";
@@ -244,7 +244,7 @@ export function TimelineGroupList({
   streamingCode,
   turnActive,
   loading = false,
-  lastEventAt = 0,
+  activeTurnStartedAt = null,
   overrides,
   toggleExpanded,
   toggleTurn,
@@ -259,7 +259,7 @@ export function TimelineGroupList({
   streamingCode: boolean;
   turnActive: boolean;
   loading?: boolean;
-  lastEventAt?: number;
+  activeTurnStartedAt?: string | null;
   overrides: ReadonlyMap<string, boolean>;
   toggleExpanded: (id: string, currentlyExpanded: boolean) => void;
   toggleTurn: (id: string, currentlyExpanded: boolean, button: HTMLButtonElement) => void;
@@ -327,19 +327,7 @@ export function TimelineGroupList({
       (lastGroup.kind === "single" &&
         lastGroup.member.item.kind === "inbound_chat" &&
         inboundKind(lastGroup.member.item.source) === "human"));
-  // meiva:note
-  // Before the work block's first item arrives, anchor the pending live header on the triggering
-  // human prompt's timestamp so reloads and bridge restarts keep the same reading; an empty
-  // timeline falls back to the page's live event anchor.
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-  const pendingStartedAt = (() => {
-    if (!showPendingActivityWindow) return 0;
-    if (lastGroup?.kind === "single" && lastGroup.member.item.created_at) {
-      const parsed = Date.parse(lastGroup.member.item.created_at);
-      if (Number.isFinite(parsed) && parsed > 0) return parsed;
-    }
-    return lastEventAt > 0 ? lastEventAt : 0;
-  })();
+  const activeTurnStartedAtMs = parseServerTimestampMs(activeTurnStartedAt);
 
   return (
     <>
@@ -358,9 +346,6 @@ export function TimelineGroupList({
             const anchor = first ?? group.prompt;
             if (!anchor) return null;
             const turnId = first ? first.item.item_id : `_work.${anchor.item.item_id}`;
-            const promptStartedAt = group.prompt?.item.created_at ? Date.parse(group.prompt.item.created_at) : Number.NaN;
-            const turnFallbackAnchorAt =
-              Number.isFinite(promptStartedAt) && promptStartedAt > 0 ? promptStartedAt : lastEventAt;
             const rows = rowRange(virtualRange.start + offset);
             return (
               <TurnBlock
@@ -374,7 +359,7 @@ export function TimelineGroupList({
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={isLiveTurn}
-                lastEventAt={turnFallbackAnchorAt}
+                activeTurnStartedAtMs={isLiveTurn ? activeTurnStartedAtMs : null}
                 liveWindow={isLiveTurn}
                 timelineSource={anchor.source}
                 displayRank={anchor.rank}
@@ -402,7 +387,7 @@ export function TimelineGroupList({
         })}
         {showPendingActivityWindow ? (
           <div className="py-1">
-            <PendingLiveActivityWindow startedAt={pendingStartedAt} />
+            <PendingLiveActivityWindow startedAtMs={activeTurnStartedAtMs} />
           </div>
         ) : null}
       </LiveClockGate>

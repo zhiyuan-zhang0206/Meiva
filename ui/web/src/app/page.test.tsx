@@ -467,3 +467,25 @@ it("places only the active agent's pending questions above the composer, outside
   fireEvent.click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
 });
+
+describe("V2 active turn requires running agent status (spec section 4)", () => {
+  it("clears Working and stops counting as soon as agent status becomes idling, even if store still holds an unclosed turn", () => {
+    hooksState.activeId = 5;
+    hooksState.runtimeCoordinates = true;
+    hooksState.turnActive = true;
+    hooksState.activeTurnStartedAt = "2026-12-04T05:00:00.000Z";
+    hooksState.agents = [makeAgent({ agent_id: 5, status: "running" })];
+    const view = wrap(<HomePage />);
+    expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("1");
+    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("busy");
+
+    hooksState.agents = [makeAgent({ agent_id: 5, status: "idling" })];
+    view.rerender(
+      <WallClockProvider wallNow={() => Date.now()}>
+        <QueryClientProvider client={new QueryClient()}><HomePage /></QueryClientProvider>
+      </WallClockProvider>,
+    );
+    expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("0");
+    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("idle");
+  });
+});

@@ -75,12 +75,6 @@ export interface TimelineState {
   turnActive: boolean;
   turnRunning: boolean;
   arrivedInboundIds: readonly number[];
-  // meiva:note
-  // Page-clock time of the active turn's last received event (0 when idle or none yet).
-  // Maintained only while `turnActive` is true and reset to 0 on settle/turn-end/close so a
-  // later hidden wake in the same tab never inherits a stale pre-idle anchor.
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-  liveAnchorAt: number;
   connectionState: ConnectionState;
   tokenUsage: number;
 
@@ -350,7 +344,6 @@ export function applySseEvent(state: TimelineState, ev: SystemEvent, nowMs = 1):
         const epoch = state.compactEpoch + 1;
         return {
           items: snapItems,
-          liveAnchorAt: state.turnActive ? nowMs : 0,
           compactEpoch: epoch,
           compactBuffer: captureCompactTransition(state.items, state.compactBuffer, ev.agent_id, epoch, false),
           streamingIds: new Set(),
@@ -362,14 +355,6 @@ export function applySseEvent(state: TimelineState, ev: SystemEvent, nowMs = 1):
         };
       }
     }
-    const waitingBefore = state.items.find((it) => it.llmWaiting)?.reasoningStartedAt;
-    const hadLiveWorkClock = state.items.some(
-      (it) =>
-        !it.llmWaiting &&
-        ((it.kind === "agent_reasoning" && it.reasoningStartedAt != null && it.reasoning_ms == null) ||
-          (it.kind === "agent_code" && it.codeStartedAt != null && it.code_elapsed_ms == null) ||
-          (it.kind === "code_output" && it.execStartedAt != null && it.exec_ms == null)),
-    );
     const next = foldEvent(
       {
         items: state.items,
@@ -393,24 +378,8 @@ export function applySseEvent(state: TimelineState, ev: SystemEvent, nowMs = 1):
       next.turnRunning === state.turnRunning &&
       next.arrivedInboundIds === state.arrivedInboundIds &&
       next.streamingCode === state.streamingCode &&
-      next.streamingIds === state.streamingIds &&
-      state.liveAnchorAt > 0;
+      next.streamingIds === state.streamingIds;
     if (isKeepaliveNoop) return {};
-    const preserveLiveAnchor =
-      state.liveAnchorAt > 0 &&
-      (ev.role === "llm_keepalive" ||
-        ev.role === "chat_delta" ||
-        ev.role === "reasoning_delta" ||
-        ev.role === "code_delta" ||
-        ev.role === "exec_output_chunk" ||
-        (ev.role === "chat_start" && !hadLiveWorkClock));
-    const nextLiveAnchorAt = !next.turnActive
-      ? 0
-      : ev.role === "chat_start" && !hadLiveWorkClock && waitingBefore != null
-        ? waitingBefore
-        : preserveLiveAnchor
-          ? state.liveAnchorAt
-          : nowMs;
     // Unchanged fields keep their references (foldEvent carries them via
     // ...t / no-op reducers), so per-field Zustand selectors short-circuit.
     return {
@@ -420,7 +389,6 @@ export function applySseEvent(state: TimelineState, ev: SystemEvent, nowMs = 1):
       turnActive: next.turnActive,
       turnRunning: next.turnRunning,
       arrivedInboundIds: next.arrivedInboundIds,
-      liveAnchorAt: nextLiveAnchorAt,
       hasMoreOlder: next.hasMoreOlder,
       liveCompact: retireLiveCompact(state.liveCompact, next.items),
     };

@@ -19,9 +19,7 @@ import {
 } from "../layout/compact-transition";
 import { dropLiveOverlays, isLiveOverlayId, sortPreservingEphemeralMarkers } from "../fold";
 import {
-  clearCodeClocks,
-  freezeExecClocks,
-  freezeReasoningClocks,
+  clearPendingActivityFlags,
   mergeSnapshotWithStreaming,
 } from "../fold/timeline";
 import {
@@ -63,23 +61,19 @@ function announceCompactDisplayChange(
 function hasLiveClockItem(items: readonly BackendTimelineItem[]): boolean {
   return items.some(
     (it) =>
-      (it.reasoningStartedAt != null && it.reasoning_ms == null) ||
-      it.codeStartedAt != null ||
-      (it.kind === "agent_code" && it.activity_pending === true && it.code_elapsed_ms == null) ||
-      (it.execStartedAt != null && it.exec_ms == null) ||
-      (it.kind === "code_output" && it.payload === "" && it.exec_ms == null) ||
+      it.activity_pending === true ||
+      it.execPending === true ||
+      (it.kind === "code_output" && it.payload === "" && it.ended_at == null) ||
       isLiveOverlayId(it.item_id),
   );
 }
 
-function settleTimelineItems(items: BackendTimelineItem[], nowMs: number): BackendTimelineItem[] {
+function settleTimelineItems(items: BackendTimelineItem[]): BackendTimelineItem[] {
   const hasLiveClock = hasLiveClockItem(items);
   const cleaned = dropLiveOverlays(items).filter(
-    (it) => !it.llmWaiting && !(it.kind === "code_output" && it.payload === "" && it.exec_ms == null),
+    (it) => !it.llmWaiting && !(it.kind === "code_output" && it.payload === "" && it.ended_at == null),
   );
-  return hasLiveClock
-    ? freezeExecClocks(clearCodeClocks(freezeReasoningClocks(cleaned, nowMs), nowMs), nowMs)
-    : cleaned;
+  return hasLiveClock ? clearPendingActivityFlags(cleaned) : cleaned;
 }
 
 export const useTimelineStore = create<TimelineState>()((set, get) => ({
@@ -91,7 +85,6 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
   turnActive: false,
   turnRunning: false,
   arrivedInboundIds: [],
-  liveAnchorAt: 0,
   connectionState: "open",
   tokenUsage: 0,
   reasoningTokens: 0,
@@ -177,7 +170,6 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
         turnActive: false,
         turnRunning: false,
         arrivedInboundIds: [],
-        liveAnchorAt: 0,
         items: s.items.some((it) => it.partial)
           ? s.items.map((it) =>
               it.partial && !it.interrupted ? { ...it, interrupted: true } : it,
@@ -221,7 +213,7 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
       const snapshotIds = new Set(snapshot.map((it) => it.item_id));
       const disjointGap = !crossedCompact && hasDisjointSnapshotGap(s.items, snapshot, hasMoreOlder);
       const held = settling
-        ? settleTimelineItems(s.items, settleNowMs)
+        ? settleTimelineItems(s.items)
         : (s.turnActive || s.turnRunning ? s.items : dropLiveOverlays(s.items));
       const localBase = crossedCompact
         ? []
@@ -234,7 +226,7 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
         msg_count,
         settling ? new Set<string>() : s.streamingIds,
       );
-      const items = settling ? settleTimelineItems(merged, settleNowMs) : merged;
+      const items = settling ? settleTimelineItems(merged) : merged;
       const epoch = crossedCompact ? s.compactEpoch + 1 : s.compactEpoch;
       const pendingBuffer = crossedCompact && s.activeThreadId !== null
         ? captureCompactTransition(s.items, s.compactBuffer, s.activeThreadId, epoch, true)
@@ -270,7 +262,6 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
               turnRunning: false,
               arrivedInboundIds: [],
               streamingCode: false,
-              liveAnchorAt: 0,
             }
           : {}),
       };
@@ -292,7 +283,6 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
       turnActive: false,
       turnRunning: false,
       arrivedInboundIds: [],
-      liveAnchorAt: 0,
       hasMoreOlder: cached !== null && hasMoreOlder,
       currentEpoch: cached !== null ? currentEpoch : null,
       olderFetchCount: 0,
@@ -376,10 +366,10 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
     }));
   },
 
-  settleTurn: (nowMs = 1) => {
+  settleTurn: () => {
     set((s) => {
       const hasLiveClock = hasLiveClockItem(s.items);
-      if (!s.turnActive && !s.turnRunning && s.arrivedInboundIds.length === 0 && !s.streamingCode && s.streamingIds.size === 0 && !hasLiveClock && s.liveAnchorAt === 0) {
+      if (!s.turnActive && !s.turnRunning && s.arrivedInboundIds.length === 0 && !s.streamingCode && s.streamingIds.size === 0 && !hasLiveClock) {
         return {};
       }
       return {
@@ -388,8 +378,7 @@ export const useTimelineStore = create<TimelineState>()((set, get) => ({
         arrivedInboundIds: [],
         streamingCode: false,
         streamingIds: new Set(),
-        liveAnchorAt: 0,
-        items: settleTimelineItems(s.items, nowMs),
+        items: settleTimelineItems(s.items),
       };
     });
   },

@@ -30,12 +30,19 @@ function reasoning(itemId: string, createdAt: string, reasoningMs: number): Back
     kind: "agent_reasoning",
     payload: "thinking",
     created_at: createdAt,
-    reasoning_ms: reasoningMs,
+    started_at: new Date(Date.parse(createdAt) - reasoningMs).toISOString(),
+    ended_at: createdAt,
   });
 }
 
 function bash(itemId: string, createdAt: string): BackendTimelineItem {
-  return row(itemId, { kind: "agent_code", payload: "ls", created_at: createdAt, code_elapsed_ms: 20 });
+  return row(itemId, {
+    kind: "agent_code",
+    payload: "ls",
+    created_at: createdAt,
+    started_at: createdAt,
+    ended_at: createdAt,
+  });
 }
 
 function snapshot(items: BackendTimelineItem[], retires?: string[]): SystemEvent {
@@ -59,8 +66,8 @@ function liveWorkClockMs(nowMs: number): number {
   const groups = groupIntoTurns(store().items, { collapseTurns: true, liveIndex: null });
   const last = groups.findLast((g) => g.kind === "turn");
   if (last?.kind !== "turn") throw new Error("no work block");
-  const { liveSegmentStartMs, priorActiveMs } = last.summary;
-  return priorActiveMs + (liveSegmentStartMs === null ? 0 : nowMs - liveSegmentStartMs);
+  const { startedAtMs } = last.summary;
+  return startedAtMs === null ? 0 : nowMs - startedAtMs;
 }
 
 beforeEach(() => {
@@ -140,7 +147,6 @@ describe("an overlay whose retirement was lost does not outlive its turn", () =>
     act(() => store().settleTurn(FIRST_TURN_START + 62_000));
 
     expect(liveIds()).toEqual([]);
-    expect(store().items.some((it) => it.reasoningElapsedMs != null)).toBe(false);
   });
 
   it("an idle page that still shows a frozen overlay row has an unsettled clock, so the idle settle runs", () => {
@@ -223,6 +229,6 @@ describe("the Working clock of a later turn", () => {
     );
     const items = store().items;
     const run = items.filter((it) => it.kind !== "inbound_chat");
-    expect(summarizeTurn(run).liveSegmentStartMs).toBe(Date.parse("2026-11-26T04:08:10.993Z") - 2455);
+    expect(summarizeTurn(run).startedAtMs).toBe(Date.parse("2026-11-26T04:08:10.993Z") - 2455);
   });
 });

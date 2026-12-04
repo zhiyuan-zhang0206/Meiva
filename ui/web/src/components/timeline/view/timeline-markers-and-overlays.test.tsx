@@ -73,9 +73,9 @@ describe("ItemView: system_marker → ephemeral by payload", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "step 1", reasoning_ms: 100 }),
+          makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "step 1", started_at: "2026-05-15T12:00:00.000Z", ended_at: "2026-05-15T12:00:00.500Z" }),
           makeItem({ item_id: "2.0", kind: "system_marker", payload: "status:Cancellation requested." }),
-          makeItem({ item_id: "3.0", kind: "agent_reasoning", payload: "step 2", reasoning_ms: 100 }),
+          makeItem({ item_id: "3.0", kind: "agent_reasoning", payload: "step 2", started_at: "2026-05-15T12:00:00.500Z", ended_at: "2026-05-15T12:00:01.000Z" }),
         ]}
       />,
     );

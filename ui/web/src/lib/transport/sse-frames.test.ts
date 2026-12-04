@@ -83,7 +83,7 @@ describe("parse failure count", () => {
 });
 
 describe("timeline signal parsing", () => {
-  it("parses input/tool drafts with replace op and completion metadata", () => {
+  it("parses input/tool drafts with replace op, server timestamps, and completion metadata", () => {
     expect(
       readTimelineSignal({
         role: "timeline_draft",
@@ -96,6 +96,8 @@ describe("timeline signal parsing", () => {
         delta_seq: "1",
         op: "replace",
         text: "hello",
+        started_at: "2026-12-04T05:00:00.000Z",
+        ended_at: "2026-12-04T05:00:01.000Z",
         done: true,
         source: "user",
         inbound_id: 42,
@@ -112,10 +114,29 @@ describe("timeline signal parsing", () => {
       delta_seq: "1",
       op: "replace",
       text: "hello",
+      started_at: "2026-12-04T05:00:00.000Z",
+      ended_at: "2026-12-04T05:00:01.000Z",
       done: true,
       source: "user",
       inbound_id: 42,
       is_error: false,
     });
+  });
+
+  it("rejects timeline_draft frames missing required started_at", () => {
+    expect(
+      readTimelineSignal({
+        role: "timeline_draft",
+        agent_id: 7,
+        epoch: 0,
+        context_id: "ctx-1",
+        turn_id: "turn-1",
+        block_id: "blk-1",
+        kind: "reasoning",
+        delta_seq: "1",
+        op: "append",
+        text: "thinking",
+      }),
+    ).toBeNull();
   });
 });

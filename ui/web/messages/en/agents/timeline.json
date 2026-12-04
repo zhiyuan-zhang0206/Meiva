@@ -9,6 +9,7 @@
   "ranIn": "Ran in {duration}",
   "runningFor": "Running for {duration}",
   "output": "Output",
+  "working": "Working",
   "workingFor": "Working for {duration}",
   "contextActivity": "Context",
   "worked": "Worked",

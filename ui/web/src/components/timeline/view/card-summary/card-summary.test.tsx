@@ -1,11 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent } from "@testing-library/react";
 import { render } from "@/lib/transport/tests/wall-clock-render";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 import { CardHeader, messageCardConfig } from "../../card";
+import { LiveClockGate, ServerClockOffset } from "../../model/reasoning-clock";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const T0 = "2026-12-04T05:00:00.000Z";
+const T0_MS = Date.parse(T0);
+const at = (offsetMs: number) => new Date(T0_MS + offsetMs).toISOString();
 
 function item(
   kind: BackendTimelineItem["kind"],
@@ -16,7 +25,7 @@ function item(
     kind,
     source: null,
     payload: "",
-    created_at: new Date().toISOString(),
+    created_at: T0,
     inbound_id: null,
     show_timestamp: true,
     ...overrides,
@@ -37,19 +46,11 @@ function renderWithQuery(ui: React.ReactElement, overrides: Record<string, unkno
 }
 
 describe("CardHeader rich summaries", () => {
-  it("renders a pre-token model wait as live Thinking", () => {
-    const waiting = item("agent_reasoning", { llmWaiting: true, reasoningStartedAt: Date.now() - 3000 });
-    const { container } = renderWithQuery(
-      <CardHeader item={waiting} config={messageCardConfig(waiting)!} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Thinking for");
-    expect(container.textContent).not.toContain("Waiting for model");
-  });
-
-  it("renders rich summary for agent_reasoning with committed duration", () => {
+  it("renders rich summary for agent_reasoning with server started_at / ended_at", () => {
     const rItem = item("agent_reasoning", {
       payload: "thinking...",
-      reasoning_ms: 8000,
+      started_at: T0,
+      ended_at: at(8_000),
     });
     const cfg = messageCardConfig(rItem)!;
     const { container } = renderWithQuery(
@@ -61,7 +62,8 @@ describe("CardHeader rich summaries", () => {
   it("reasoning with reasoning_tokens omits the token count", () => {
     const rItem = item("agent_reasoning", {
       payload: "x",
-      reasoning_ms: 5000,
+      started_at: T0,
+      ended_at: at(5_000),
       reasoning_tokens: 1500,
     });
     const cfg = messageCardConfig(rItem)!;
@@ -72,28 +74,21 @@ describe("CardHeader rich summaries", () => {
     expect(container.textContent).not.toContain("tokens");
   });
 
-  it("reasoning with live clock (reasoningStartedAt)", () => {
+  it("reasoning with started_at and null ended_at renders live 'Thinking for' shifted by ServerClockOffset", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0_MS + 1_000);
     const rItem = item("agent_reasoning", {
       payload: "t",
-      reasoningStartedAt: Date.now() - 3000,
+      started_at: T0,
+      ended_at: null,
     });
     const cfg = messageCardConfig(rItem)!;
     const { container } = renderWithQuery(
-      <CardHeader item={rItem} config={cfg} expanded={false} onToggle={noop} />,
+      <ServerClockOffset.Provider value={2_000}>
+        <CardHeader item={rItem} config={cfg} expanded={false} onToggle={noop} />
+      </ServerClockOffset.Provider>,
     );
-    expect(container.textContent).toContain("Thinking for");
-  });
-
-  it("reasoning with reasoningElapsedMs (frozen clock)", () => {
-    const rItem = item("agent_reasoning", {
-      payload: "t",
-      reasoningElapsedMs: 12000,
-    });
-    const cfg = messageCardConfig(rItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={rItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Thought for 12s");
+    expect(container.textContent).toContain("Thinking for 3s");
   });
 
   it("reasoning without timing → bare 'Thinking'", () => {
@@ -139,22 +134,26 @@ describe("CardHeader rich summaries", () => {
     expect(methods).toEqual(["agents.spawn", "files.read", "files.write", "shell.run"]);
   });
 
-  it("agent_code streaming (codeStartedAt, no committed duration) → live 'Writing code for'", () => {
+  it("agent_code streaming (started_at set, ended_at null) → live 'Writing code for'", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0_MS + 2_000);
     const cItem = item("agent_code", {
       payload: "x = 1",
-      codeStartedAt: Date.now() - 2000,
+      started_at: T0,
+      ended_at: null,
     });
     const cfg = messageCardConfig(cItem)!;
     const { container } = renderWithQuery(
       <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
     );
-    expect(container.textContent).toContain("Writing code for");
+    expect(container.textContent).toContain("Writing code for 2s");
   });
 
-  it("agent_code with committed code_elapsed_ms → past-tense 'Wrote code for'", () => {
+  it("agent_code with started_at and ended_at → past-tense 'Wrote code for'", () => {
     const cItem = item("agent_code", {
       payload: "x = 1",
-      code_elapsed_ms: 5000,
+      started_at: T0,
+      ended_at: at(5_000),
     });
     const cfg = messageCardConfig(cItem)!;
     const { container } = renderWithQuery(
@@ -163,32 +162,14 @@ describe("CardHeader rich summaries", () => {
     expect(container.textContent).toContain("Wrote code for 5s");
   });
 
-  it("agent_code with committed code_elapsed_ms === 0 (single-chunk args) → floored 'Wrote code for 0.1s'", () => {
-    const cItem = item("agent_code", { payload: "x = 1", code_elapsed_ms: 0 });
-    const cfg = messageCardConfig(cItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Wrote code for 0.1s");
-  });
-
-  it("agent_code falls back to frozen codeElapsedMs when code_elapsed_ms absent", () => {
-    const cItem = item("agent_code", { payload: "x = 1", codeElapsedMs: 3000 });
-    const cfg = messageCardConfig(cItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
-    );
-    expect(container.textContent).toContain("Wrote code for 3s");
-  });
-
   it("committed 0ms duration → all three inner blocks show a floored timer", () => {
-    const cases: [BackendTimelineItem["kind"], Partial<BackendTimelineItem>, string][] = [
-      ["agent_reasoning", { reasoning_ms: 0 }, "Thought for 0.1s"],
-      ["agent_code", { code_elapsed_ms: 0 }, "Wrote code for 0.1s"],
-      ["code_output", { exec_ms: 0 }, "Ran in 0.1s"],
+    const cases: [BackendTimelineItem["kind"], string][] = [
+      ["agent_reasoning", "Thought for 0.1s"],
+      ["agent_code", "Wrote code for 0.1s"],
+      ["code_output", "Ran in 0.1s"],
     ];
-    for (const [kind, overrides, expected] of cases) {
-      const it = item(kind, { payload: "x", ...overrides });
+    for (const [kind, expected] of cases) {
+      const it = item(kind, { payload: "x", started_at: T0, ended_at: T0 });
       const cfg = messageCardConfig(it)!;
       const { container } = renderWithQuery(
         <CardHeader item={it} config={cfg} expanded={false} onToggle={noop} />,
@@ -240,10 +221,11 @@ describe("CardHeader rich summaries", () => {
     expect(container.textContent).not.toContain("× 1");
   });
 
-  it("code_output with exec_ms shows duration without a line count", () => {
+  it("code_output with server timestamps shows 'Ran in' duration without a line count", () => {
     const oItem = item("code_output", {
       payload: "line1\nline2",
-      exec_ms: 8000,
+      started_at: T0,
+      ended_at: at(8_000),
     });
     const cfg = messageCardConfig(oItem)!;
     const { container } = renderWithQuery(
@@ -267,29 +249,28 @@ describe("CardHeader rich summaries", () => {
     expect(container.textContent).not.toContain("line");
   });
 
-  it("code_output live execution (execStartedAt, no exec_ms)", () => {
+  it("code_output live execution (started_at set, ended_at null) shows 'Running for' and freezes when LiveClockGate closes", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0_MS + 2_000);
     const oItem = item("code_output", {
       payload: "running...",
-      execStartedAt: Date.now() - 2000,
+      started_at: T0,
+      ended_at: null,
     });
     const cfg = messageCardConfig(oItem)!;
-    const { container } = renderWithQuery(
-      <CardHeader item={oItem} config={cfg} expanded={false} onToggle={noop} />,
+    const { container, rerender } = renderWithQuery(
+      <LiveClockGate value>
+        <CardHeader item={oItem} config={cfg} expanded={false} onToggle={noop} />
+      </LiveClockGate>,
     );
-    expect(container.textContent).toContain("Running for");
-  });
+    expect(container.textContent).toContain("Running for 2s");
 
-  it("external harness unanswered tool calls render live timing headers", () => {
-    const cItem = item("agent_code", {
-      source: "Bash",
-      payload: "echo hi",
-      created_at: new Date(Date.now() - 1500).toISOString(),
-      activity_pending: true,
-    });
-    const { container: cContainer } = renderWithQuery(
-      <CardHeader item={cItem} config={messageCardConfig(cItem)!} expanded={false} onToggle={noop} />,
+    rerender(
+      <LiveClockGate value={false}>
+        <CardHeader item={oItem} config={cfg} expanded={false} onToggle={noop} />
+      </LiveClockGate>,
     );
-    expect(cContainer.textContent).toContain("Writing code for");
+    expect(container.textContent).toBe("Output");
   });
 });
 

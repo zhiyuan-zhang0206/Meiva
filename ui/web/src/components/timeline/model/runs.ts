@@ -7,13 +7,14 @@
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { isEphemeralMarkerId, isLiveOverlayId } from "@/lib/fold";
+import { isEphemeralMarkerId } from "@/lib/fold";
 import { EXTERNAL_AGENT_PREFIX } from "@/lib/format/inbound-source";
 import { orderSdkCalls, type SdkCall } from "@/lib/format/item-summary";
 import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
 import enMessages from "../../../../messages/en";
 
-import { classifyMarker, HARNESS_SWITCH_SOURCE, isSilentMarker } from "./marker-classify";
+import { classifyMarker, isSilentMarker } from "./marker-classify";
+import { parseServerTimestampMs } from "./reasoning-clock";
 
 export type TurnTranslator = (
   key: string,
@@ -140,29 +141,13 @@ export interface TurnSummary {
   readonly agentMessages: number;
   readonly systemNotes: number;
   // meiva:note
-  // Active-segment timing summary (epoch ms / durations in ms) for this work block:
-  // splits the block's event items into active segments at inter-turn idle boundaries
-  // (hidden agent_chat close, post-output inbound wakes, and queued inbound restarts)
-  // so idle gaps between turns inside one work block are excluded (user ruling 2026-11-22).
-  // - `settledActiveMs`: sum of durations of all segments containing agent output, or null
-  //   if none exist or any active segment lacks timestamps.
-  // - `priorActiveMs`: lower bound of the live Working total: sum of the measurable durations
-  //   of completed active segments before the trailing live segment (0 when none; a segment
-  //   without timestamps contributes 0 so the live clock never stops counting).
-  // - `liveSegmentStartMs`: start timestamp of the open trailing segment, or null when
-  //   the trailing segment is already closed (hidden agent_chat, lifecycle_terminate /
-  //   lifecycle_interrupt, or trailing non-wake marker) or lacks a start timestamp.
+  // Server wall-clock span of this work block (epoch ms) under definition A:
+  // `startedAtMs` is the first non-standing item's `started_at`; `endedAtMs`
+  // is the last non-standing item's `ended_at`.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-  readonly settledActiveMs: number | null;
-  readonly priorActiveMs: number;
-  readonly liveSegmentStartMs: number | null;
+  readonly startedAtMs: number | null;
+  readonly endedAtMs: number | null;
   readonly sdkCalls: readonly SdkCall[];
-}
-
-function parseTimestampMs(iso: string | null | undefined): number | null {
-  if (!iso) return null;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 
 function isStandingContextItem(it: BackendTimelineItem): boolean {
@@ -172,321 +157,25 @@ function isStandingContextItem(it: BackendTimelineItem): boolean {
   );
 }
 
-// meiva:note
-// Derive an item's wall-clock start from the fields timeline items already carry:
-// live SSE items carry explicit `*StartedAt` anchors; committed items with a duration
-// (`reasoning_ms`, `code_elapsed_ms`, `exec_ms`) stamp `created_at` at completion so
-// start is `created_at - duration`; frontend-frozen reasoning/code keep `created_at`
-// at start; instantaneous items start at `created_at`.
-// meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-function itemStartMs(it: BackendTimelineItem): number | null {
-  if (it.kind === "agent_reasoning") {
-    if (it.reasoningStartedAt != null && Number.isFinite(it.reasoningStartedAt) && it.reasoningStartedAt > 0) {
-      return it.reasoningStartedAt;
-    }
-    const created = parseTimestampMs(it.created_at);
-    if (created === null) return null;
-    if (it.reasoning_ms != null && Number.isFinite(it.reasoning_ms)) {
-      return created - Math.max(0, it.reasoning_ms);
-    }
-    return created;
-  }
-  if (it.kind === "agent_code") {
-    if (it.codeStartedAt != null && Number.isFinite(it.codeStartedAt) && it.codeStartedAt > 0) {
-      return it.codeStartedAt;
-    }
-    const created = parseTimestampMs(it.created_at);
-    if (created === null) return null;
-    if (it.code_elapsed_ms != null && Number.isFinite(it.code_elapsed_ms)) {
-      return created - Math.max(0, it.code_elapsed_ms);
-    }
-    return created;
-  }
-  if (it.kind === "code_output") {
-    if (it.execStartedAt != null && Number.isFinite(it.execStartedAt) && it.execStartedAt > 0) {
-      return it.execStartedAt;
-    }
-    const created = parseTimestampMs(it.created_at);
-    if (created === null) return null;
-    const duration = it.exec_ms ?? it.execElapsedMs;
-    if (duration != null && Number.isFinite(duration)) {
-      return created - Math.max(0, duration);
-    }
-    return created;
-  }
-  return parseTimestampMs(it.created_at);
+function isBlockTimedItem(it: BackendTimelineItem): boolean {
+  return !it.llmWaiting && !isStandingContextItem(it) && !isEphemeralMarkerId(it.item_id);
 }
 
-function itemEndMs(it: BackendTimelineItem): number | null {
-  const created = parseTimestampMs(it.created_at);
-  if (created === null) return null;
-  if (it.kind === "agent_reasoning") {
-    if (it.reasoning_ms != null && Number.isFinite(it.reasoning_ms)) {
-      return created;
-    }
-    if (it.reasoningElapsedMs != null && Number.isFinite(it.reasoningElapsedMs)) {
-      return created + Math.max(0, it.reasoningElapsedMs);
-    }
-    return created;
-  }
-  if (it.kind === "agent_code") {
-    if (it.code_elapsed_ms != null && Number.isFinite(it.code_elapsed_ms)) {
-      return created;
-    }
-    if (it.codeElapsedMs != null && Number.isFinite(it.codeElapsedMs)) {
-      return created + Math.max(0, it.codeElapsedMs);
-    }
-    return created;
-  }
-  return created;
-}
-
-interface ActiveSegment {
-  readonly items: BackendTimelineItem[];
-  hasAgentOutput: boolean;
-  closed: boolean;
-  closingChatStep: string | null;
-}
-
-interface ComputedSegment {
-  readonly hasAgentOutput: boolean;
-  readonly closed: boolean;
-  readonly startMs: number | null;
-  readonly durationMs: number | null;
-}
-
-const WAKE_MARKER_SOURCES: ReadonlySet<string> = new Set([
-  "heartbeat",
-  HARNESS_SWITCH_SOURCE,
-  "lifecycle_restart",
-  "lifecycle_resurrect",
-  "lifecycle_fork",
-]);
-
-const CLOSING_MARKER_SOURCES: ReadonlySet<string> = new Set([
-  "lifecycle_terminate",
-  "lifecycle_interrupt",
-]);
-
-function stepPrefix(itemId: string): string | null {
-  const dot = itemId.lastIndexOf(".");
-  return dot > 0 ? itemId.slice(0, dot) : null;
-}
-
-function isAgentOutputItem(it: BackendTimelineItem): boolean {
-  return (
-    it.kind === "agent_reasoning" ||
-    it.kind === "agent_code" ||
-    it.kind === "code_output" ||
-    it.kind === "attach" ||
-    it.kind === "agent_chat"
-  );
-}
-
-function isWakeMarker(it: BackendTimelineItem): boolean {
-  return it.kind === "system_marker" && it.source !== null && WAKE_MARKER_SOURCES.has(it.source);
-}
-
-function isTurnClosingMarker(it: BackendTimelineItem): boolean {
-  return it.kind === "system_marker" && it.source !== null && CLOSING_MARKER_SOURCES.has(it.source);
-}
-
-function isNonWakeMarker(it: BackendTimelineItem): boolean {
-  return it.kind === "system_marker" && !isWakeMarker(it);
-}
-
-function isInboundWakeItem(it: BackendTimelineItem): boolean {
-  return (
-    it.kind === "inbound_chat" ||
-    it.kind === "inbound_compact_request" ||
-    it.kind === "inbound_compact_summary" ||
-    isWakeMarker(it)
-  );
-}
-
-function isQueuedWakeRestart(it: BackendTimelineItem): boolean {
-  return it.kind === "inbound_chat" || isWakeMarker(it);
-}
-
-function isSameClosingChatStep(seg: ActiveSegment, it: BackendTimelineItem): boolean {
-  if (seg.closingChatStep === null || !isAgentOutputItem(it)) return false;
-  const prefix = stepPrefix(it.item_id);
-  return prefix !== null && prefix === seg.closingChatStep;
-}
-
-function shouldStartNewSegment(seg: ActiveSegment, it: BackendTimelineItem): boolean {
-  if (seg.closed) {
-    return !isSameClosingChatStep(seg, it);
-  }
-  if (isNonWakeMarker(it) && !seg.hasAgentOutput) return true;
-  if (seg.hasAgentOutput && isInboundWakeItem(it)) return true;
-  if (!seg.hasAgentOutput && isQueuedWakeRestart(it)) return true;
-  return false;
-}
-
-function splitActiveSegments(eventItems: readonly BackendTimelineItem[]): ActiveSegment[] {
-  const segments: ActiveSegment[] = [];
-  for (const it of eventItems) {
-    let seg = segments.length > 0 ? segments[segments.length - 1] : null;
-    if (seg !== null && shouldStartNewSegment(seg, it)) {
-      seg = null;
-    }
-    if (seg === null) {
-      seg = { items: [], hasAgentOutput: false, closed: false, closingChatStep: null };
-      segments.push(seg);
-    }
-    seg.items.push(it);
-    if (it.kind === "agent_chat") {
-      seg.hasAgentOutput = true;
-      seg.closed = true;
-      seg.closingChatStep = stepPrefix(it.item_id) ?? "";
-    } else if (isAgentOutputItem(it)) {
-      seg.hasAgentOutput = true;
-      seg.closed = false;
-      seg.closingChatStep = null;
-    } else if (isTurnClosingMarker(it) || (isNonWakeMarker(it) && !seg.hasAgentOutput)) {
-      seg.closed = true;
-      seg.closingChatStep = null;
-    }
-  }
-  return segments;
-}
-
-function hasMeasuredDuration(items: readonly BackendTimelineItem[]): boolean {
-  return items.some(
-    (it) =>
-      (it.reasoning_ms != null && Number.isFinite(it.reasoning_ms)) ||
-      (it.reasoningElapsedMs != null && Number.isFinite(it.reasoningElapsedMs)) ||
-      (it.code_elapsed_ms != null && Number.isFinite(it.code_elapsed_ms)) ||
-      (it.codeElapsedMs != null && Number.isFinite(it.codeElapsedMs)) ||
-      (it.exec_ms != null && Number.isFinite(it.exec_ms)) ||
-      (it.execElapsedMs != null && Number.isFinite(it.execElapsedMs)),
-  );
-}
-
-function isTimingExcludedMarker(it: BackendTimelineItem): boolean {
-  return isNonWakeMarker(it) || isEphemeralMarkerId(it.item_id);
-}
-
-// meiva:link ui/web/src/docs/frontend-state/timeline-cache.md
-function timedBasis(items: readonly BackendTimelineItem[]): readonly BackendTimelineItem[] {
-  const work = items.filter((it) => !isTimingExcludedMarker(it));
-  const recorded = work.filter((it) => !isLiveOverlayId(it.item_id));
-  return recorded.some((it) => itemStartMs(it) !== null) ? recorded : work;
-}
-
-function computeSegment(seg: ActiveSegment): ComputedSegment {
-  const items = timedBasis(seg.items);
-  let startMs: number | null = null;
-  if (items.length > 0) {
-    const firstStart = itemStartMs(items[0]);
-    if (firstStart !== null) {
-      startMs = firstStart;
-      for (let i = 1; i < items.length; i++) {
-        const s = itemStartMs(items[i]);
-        if (s !== null && s < startMs) startMs = s;
-      }
-    }
-  }
-
-  const endBasis = items.filter((it) => !it.llmWaiting);
-  const closingMarkers = seg.items.filter(
-    (it) => isTurnClosingMarker(it) && !isEphemeralMarkerId(it.item_id),
-  );
-  const settledItems = closingMarkers.length > 0 ? [...endBasis, ...closingMarkers] : endBasis;
-  let endMs: number | null = null;
-  if (settledItems.length > 0) {
-    const lastEnd = itemEndMs(settledItems[settledItems.length - 1]);
-    if (lastEnd !== null) {
-      endMs = lastEnd;
-      for (let i = 0; i < settledItems.length - 1; i++) {
-        const e = itemEndMs(settledItems[i]);
-        if (e !== null && e > endMs) endMs = e;
-      }
-    }
-  }
-
-  let durationMs: number | null = null;
-  if (startMs !== null && endMs !== null) {
-    if (endMs > startMs) {
-      durationMs = endMs - startMs;
-    } else if (hasMeasuredDuration(settledItems)) {
-      durationMs = 0;
-    }
-  }
-  return {
-    hasAgentOutput: seg.hasAgentOutput,
-    closed: seg.closed,
-    startMs,
-    durationMs,
-  };
-}
-
-function sumActiveSegments(
-  segments: readonly ComputedSegment[],
-): { readonly totalMs: number | null; readonly activeCount: number } {
-  let total = 0;
-  let activeCount = 0;
-  for (const seg of segments) {
-    if (!seg.hasAgentOutput) continue;
-    activeCount += 1;
-    if (seg.durationMs === null) return { totalMs: null, activeCount };
-    total += seg.durationMs;
-  }
-  return { totalMs: total, activeCount };
-}
-
-function sumMeasuredActiveMs(segments: readonly ComputedSegment[]): number {
-  let total = 0;
-  for (const seg of segments) {
-    if (seg.hasAgentOutput && seg.durationMs !== null) total += seg.durationMs;
-  }
-  return total;
-}
-
-function summarizeActiveTiming(items: readonly BackendTimelineItem[]): {
-  readonly settledActiveMs: number | null;
-  readonly priorActiveMs: number;
-  readonly liveSegmentStartMs: number | null;
+function summarizeBlockTiming(items: readonly BackendTimelineItem[]): {
+  readonly startedAtMs: number | null;
+  readonly endedAtMs: number | null;
 } {
-  const eventItems = items.filter((it) => !isStandingContextItem(it));
-  const segments = splitActiveSegments(eventItems).map(computeSegment);
-  const all = sumActiveSegments(segments);
-  const settledActiveMs = all.activeCount > 0 ? all.totalMs : null;
-
-  const lastSeg = segments.length > 0 ? segments[segments.length - 1] : null;
-  if (lastSeg !== null && !lastSeg.closed) {
-    return {
-      settledActiveMs,
-      priorActiveMs: sumMeasuredActiveMs(segments.slice(0, -1)),
-      liveSegmentStartMs: lastSeg.startMs,
-    };
+  const timed = items.filter(isBlockTimedItem);
+  if (timed.length === 0) return { startedAtMs: null, endedAtMs: null };
+  let startedAtMs: number | null = null;
+  for (const it of timed) {
+    startedAtMs = parseServerTimestampMs(it.started_at);
+    if (startedAtMs !== null) break;
   }
   return {
-    settledActiveMs,
-    priorActiveMs: sumMeasuredActiveMs(segments),
-    liveSegmentStartMs: null,
+    startedAtMs,
+    endedAtMs: parseServerTimestampMs(timed[timed.length - 1].ended_at),
   };
-}
-
-export function measuredWorkDuration(items: readonly BackendTimelineItem[]): number | null {
-  const recorded = items.filter((item) => !item.partial && !isLiveOverlayId(item.item_id));
-  if (!recorded.some((item) => item.model_call_ms != null)) return null;
-  const intervals = recorded.flatMap((item) => {
-    const duration = item.model_call_ms ?? (item.kind === "code_output" ? item.exec_ms : null);
-    const end = parseTimestampMs(item.created_at);
-    return duration != null && Number.isFinite(duration) && duration >= 0 && end !== null
-      ? [{ start: end - duration, end }]
-      : [];
-  }).sort((left, right) => left.start - right.start);
-  if (intervals.length === 0) return null;
-  let duration = 0;
-  let latestEnd = Number.NEGATIVE_INFINITY;
-  for (const interval of intervals) {
-    duration += Math.max(0, interval.end - Math.max(latestEnd, interval.start));
-    latestEnd = Math.max(latestEnd, interval.end);
-  }
-  return duration;
 }
 
 export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummary {
@@ -535,7 +224,7 @@ export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummar
   const sdkCalls = orderSdkCalls(
     [...sdkCounts.entries()].map(([method, count]) => ({ method, count })),
   );
-  const { settledActiveMs, priorActiveMs, liveSegmentStartMs } = summarizeActiveTiming(items);
+  const { startedAtMs, endedAtMs } = summarizeBlockTiming(items);
 
   return {
     total: items.length,
@@ -548,9 +237,8 @@ export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummar
     memories,
     agentMessages,
     systemNotes,
-    settledActiveMs,
-    priorActiveMs,
-    liveSegmentStartMs,
+    startedAtMs,
+    endedAtMs,
     sdkCalls,
   };
 }
