@@ -28,10 +28,11 @@ RECOVERABLE_EPOCH_SCOPE = sql.SQL("""
     AND (
         (b.state='active' AND e.ended_at IS NULL)
         OR (
-            b.state='recovering' AND e.ended_at IS NOT NULL AND EXISTS (
+            b.state='recovering' AND e.ended_at IS NOT NULL AND e.source_end IS NOT NULL
+            AND EXISTS (
                 SELECT 1 FROM runtime_source_watermarks parent
                 WHERE parent.binding_id=b.binding_id AND parent.source_kind='record'
-                  AND parent.range_end=e.source_end
+                  AND parent.range_end IS NOT NULL AND parent.range_end<=e.source_end
             )
         )
     )
@@ -134,8 +135,31 @@ async def sources_for(conn: AsyncConnection, binding_ids: list[UUID]) -> list[So
     )
 
 
+def _check_record_extent(
+    main: SourceRegistration,
+    *,
+    source_start: int | None,
+    source_end: int | None,
+    ended: bool,
+    prior_range_end: int | None,
+) -> None:
+    min_start = source_start
+    if min_start is not None and prior_range_end is not None and prior_range_end < min_start:
+        min_start = prior_range_end
+    if min_start is not None and main.start.position < min_start:
+        raise StaleSourceError("record range does not match its epoch extent")
+    if ended and (source_end is None or main.range_end != source_end):
+        raise StaleSourceError("record range does not match its epoch extent")
+    if not ended and main.range_end is not None:
+        raise StaleSourceError("record range does not match its epoch extent")
+
+
 async def validate_epoch(
-    conn: AsyncConnection, spec: BindingSpec, main: SourceRegistration | None
+    conn: AsyncConnection,
+    spec: BindingSpec,
+    main: SourceRegistration | None,
+    *,
+    prior_range_end: int | None = None,
 ) -> bool:
     epoch = await (
         await conn.execute(
@@ -146,13 +170,16 @@ async def validate_epoch(
     ).fetchone()
     if epoch is None or epoch[0] != spec.harness or epoch[1] not in (None, spec.session_id):
         raise StaleSourceError("binding does not match its harness epoch")
-    if main is not None and (
-        (epoch[2] is not None and main.start.position < epoch[2])
-        or (epoch[4] is not None and (epoch[3] is None or main.range_end != epoch[3]))
-        or (epoch[4] is None and main.range_end is not None)
-    ):
-        raise StaleSourceError("record range does not match its epoch extent")
-    return epoch[4] is None
+    ended = epoch[4] is not None
+    if main is not None:
+        _check_record_extent(
+            main,
+            source_start=epoch[2] if isinstance(epoch[2], int) else None,
+            source_end=epoch[3] if isinstance(epoch[3], int) else None,
+            ended=ended,
+            prior_range_end=prior_range_end,
+        )
+    return not ended
 
 
 @dataclass(frozen=True)
@@ -179,6 +206,7 @@ async def prior_range(
             SELECT s.record_revision,s.range_end,s.end_anchor_digest
             FROM runtime_source_watermarks s JOIN runtime_record_bindings b USING (binding_id)
             WHERE s.source_kind='record' AND b.agent_id=%s AND b.machine=%s
+              AND b.state<>'compatibility_read_only'
               AND (s.source_identity=%s OR s.locator=%s)
             ORDER BY s.range_end DESC NULLS FIRST LIMIT 1
             """,
@@ -191,6 +219,7 @@ async def prior_range(
         SELECT s.record_revision,s.range_end,s.end_anchor_digest
         FROM runtime_source_watermarks s JOIN runtime_record_bindings b USING (binding_id)
         WHERE s.source_kind='record' AND b.agent_id=%s AND b.machine=%s
+          AND b.state<>'compatibility_read_only'
           AND (s.source_identity=%s OR s.locator=%s) AND b.binding_id<>%s
         ORDER BY s.range_end DESC NULLS FIRST LIMIT 1
         """,
@@ -303,7 +332,7 @@ async def close_range(conn: AsyncConnection, spec: BindingSpec, end: SourceCut) 
           AND b.process_generation=%s AND b.placement_revision=%s
           AND e.agent_id=b.agent_id AND e.seq=b.epoch AND e.harness=b.harness
           AND (e.session_id IS NULL OR e.session_id=b.session_id)
-          AND (e.ended_at IS NULL OR e.source_end=%s)
+          AND (e.ended_at IS NULL OR (e.source_end IS NOT NULL AND %s<=e.source_end))
         """,
         (
             spec.binding_id,
@@ -329,3 +358,43 @@ async def close_range(conn: AsyncConnection, spec: BindingSpec, end: SourceCut) 
     )
     if cut.rowcount != 1:
         raise StaleSourceError("record closure crossed a committed source cut")
+
+
+async def close_unlocatable_range(
+    conn: AsyncConnection, spec: BindingSpec, *, observation: str
+) -> None:
+    state = await conn.execute(
+        """
+        UPDATE runtime_record_bindings b
+        SET state='compatibility_read_only', interest=FALSE, revision=b.revision+1
+        FROM agent_harness_epochs e
+        WHERE b.binding_id=%s AND b.agent_id=%s AND b.epoch=%s AND b.machine=%s
+          AND b.state='active' AND b.harness=%s
+          AND b.process_generation=%s AND b.placement_revision=%s
+          AND e.agent_id=b.agent_id AND e.seq=b.epoch AND e.ended_at IS NOT NULL
+        """,
+        (
+            spec.binding_id,
+            spec.agent_id,
+            spec.epoch,
+            spec.machine,
+            spec.harness,
+            spec.process_generation,
+            spec.placement_revision,
+        ),
+    )
+    if state.rowcount != 1:
+        raise StaleSourceError("record binding changed before unlocatable closure")
+    _ = await conn.execute(
+        """
+        UPDATE runtime_source_watermarks
+        SET range_end=GREATEST(complete_position, handoff_end),
+            end_anchor_digest=CASE
+                WHEN complete_position >= handoff_end THEN anchor_digest
+                ELSE handoff_anchor_digest
+            END,
+            observation=%s
+        WHERE binding_id=%s AND source_kind='record' AND range_end IS NULL
+        """,
+        (observation, spec.binding_id),
+    )

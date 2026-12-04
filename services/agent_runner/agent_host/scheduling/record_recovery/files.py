@@ -269,6 +269,33 @@ def pin_cut(path: Path, position: int, budget: ReadBudget) -> SourceCut:
     return pin_cuts(path, (position,), budget)[position]
 
 
+def _complete_line_end_at_or_before(handle: BufferedReader, limit: int) -> int:
+    pos = limit
+    while pos > 0:
+        low = max(0, pos - _PREFIX_STREAM_BYTES)
+        _ = handle.seek(low)
+        data = handle.read(pos - low)
+        cut = data.rfind(b"\n")
+        if cut >= 0:
+            return low + cut + 1
+        pos = low
+    return 0
+
+
+def pin_cut_at_or_before(path: Path, limit: int, budget: ReadBudget) -> SourceCut:
+    with file_snapshot(path) as (handle, stamp):
+        if not 0 <= limit <= stamp[2]:
+            raise SourceUnprovenError("the source does not cover the requested cut")
+        aligned = _complete_line_end_at_or_before(handle, limit)
+        return _verify_to(handle, ZERO_CUT, aligned, budget, None)
+
+
+def pin_complete_end(path: Path, budget: ReadBudget) -> SourceCut:
+    with file_snapshot(path) as (handle, stamp):
+        aligned = _complete_line_end_at_or_before(handle, stamp[2])
+        return _verify_to(handle, ZERO_CUT, aligned, budget, None)
+
+
 def _resume_check(
     stamp: SourceStamp, cut: SourceCut, extent: SourceExtent | None, prior: PrefixCheck | None
 ) -> SourceCut:

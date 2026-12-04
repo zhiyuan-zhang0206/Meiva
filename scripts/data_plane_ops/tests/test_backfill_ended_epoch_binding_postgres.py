@@ -35,6 +35,7 @@ from base.paths import harness_sessions_dir
 from scripts.data_plane_ops.backfill_ended_epoch_binding import (
     BackfillStatus,
     backfill_ended_epoch_binding,
+    estimate_backlog_publications,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
     HostRecordRecovery,
@@ -344,19 +345,77 @@ def _assert_ordered_recovery(db_conn: psycopg.Connection, agent: int) -> None:
         "SELECT epoch FROM agent_runtime_streams WHERE agent_id=%s", (agent,)
     ).fetchone()
     assert stream == (3,)
-
-    e0_open = db_conn.execute(
-        "SELECT count(*) FROM agent_runtime_events "
-        "WHERE agent_id=%s AND epoch=0 AND kind='turn_opened'",
-        (agent,),
-    ).fetchone()
-    e0_end = db_conn.execute(
-        "SELECT count(*) FROM agent_runtime_events "
-        "WHERE agent_id=%s AND epoch=0 AND kind='turn_ended'",
-        (agent,),
-    ).fetchone()
-    assert e0_open == e0_end
     db_conn.commit()
+
+
+async def _assert_plan_guards(
+    db_conn: psycopg.Connection,
+    db_url: str,
+    agent: int,
+    *,
+    meiva_home: Path,
+    environ: dict[str, str],
+    expected_plan_sha: str,
+) -> None:
+    missing_plan = await backfill_ended_epoch_binding(
+        db_url, agent, 2, home=meiva_home, environ=environ, apply=True
+    )
+    assert missing_plan.status is BackfillStatus.REFUSED
+    assert "--expect-plan" in missing_plan.detail
+
+    wrong_plan = await backfill_ended_epoch_binding(
+        db_url,
+        agent,
+        2,
+        home=meiva_home,
+        environ=environ,
+        apply=True,
+        expect_plan="0" * 64,
+    )
+    assert wrong_plan.status is BackfillStatus.REFUSED
+    assert "plan_sha256 mismatch" in wrong_plan.detail
+    assert "current_fields=" in wrong_plan.detail
+
+    with db_conn.transaction():
+        _ = db_conn.execute("UPDATE agent_runtime_streams SET epoch=1 WHERE agent_id=%s", (agent,))
+    drifted_stream = await backfill_ended_epoch_binding(
+        db_url,
+        agent,
+        2,
+        home=meiva_home,
+        environ=environ,
+        apply=True,
+        expect_plan=expected_plan_sha,
+    )
+    assert drifted_stream.status is BackfillStatus.REFUSED
+    assert "plan_sha256 mismatch" in drifted_stream.detail
+    with db_conn.transaction():
+        _ = db_conn.execute("UPDATE agent_runtime_streams SET epoch=0 WHERE agent_id=%s", (agent,))
+    assert db_conn.execute(
+        "SELECT count(*) FROM runtime_record_bindings WHERE agent_id=%s AND epoch=2", (agent,)
+    ).fetchone() == (0,)
+    db_conn.commit()
+
+
+async def _assert_non_target_epochs(
+    db_url: str, agent: int, *, meiva_home: Path, environ: dict[str, str]
+) -> None:
+    empty = await backfill_ended_epoch_binding(
+        db_url, agent, 1, home=meiva_home, environ=environ, apply=False
+    )
+    assert empty.status is BackfillStatus.REFUSED
+    assert "no record bytes" in empty.detail
+
+    still_open = await backfill_ended_epoch_binding(
+        db_url, agent, 3, home=meiva_home, environ=environ, apply=False
+    )
+    assert still_open.status is BackfillStatus.REFUSED
+    assert "not ended" in still_open.detail
+
+    already = await backfill_ended_epoch_binding(
+        db_url, agent, 0, home=meiva_home, environ=environ, apply=False
+    )
+    assert already.status is BackfillStatus.ALREADY_BOUND
 
 
 async def test_backfill_ended_epoch_binding_recovers_middle_epoch_in_order(
@@ -385,39 +444,59 @@ async def test_backfill_ended_epoch_binding_recovers_middle_epoch_in_order(
         workspace=workspace,
         environ=environ,
     )
+    await _assert_non_target_epochs(db_url, agent, meiva_home=meiva_home, environ=environ)
 
-    empty = await backfill_ended_epoch_binding(
-        db_url, agent, 1, home=meiva_home, environ=environ, apply=False
+    estimate_before = await estimate_backlog_publications(
+        db_url, home=meiva_home, environ=environ, machine=_MACHINE
     )
-    assert empty.status is BackfillStatus.REFUSED
-    assert "no record bytes" in empty.detail
-
-    still_open = await backfill_ended_epoch_binding(
-        db_url, agent, 3, home=meiva_home, environ=environ, apply=False
-    )
-    assert still_open.status is BackfillStatus.REFUSED
-    assert "not ended" in still_open.detail
-
-    already = await backfill_ended_epoch_binding(
-        db_url, agent, 0, home=meiva_home, environ=environ, apply=False
-    )
-    assert already.status is BackfillStatus.ALREADY_BOUND
+    assert estimate_before.total_publications == 3
+    assert {
+        (row.agent_id, row.epoch, row.category, row.original_date, row.new_publications)
+        for row in estimate_before.rows
+    } == {
+        (agent, 0, "ended_binding_tail", "2026-12-04", 1),
+        (agent, 2, "ended_unbound_epoch", "2026-12-04", 1),
+        (agent, 3, "open_unbound_epoch", "2026-12-04", 1),
+    }
 
     dry = await backfill_ended_epoch_binding(
         db_url, agent, 2, home=meiva_home, environ=environ, apply=False
     )
     assert dry.status is BackfillStatus.DRY_RUN_OK and dry.plan is not None
+    assert len(dry.plan.range_content_sha256) == 64
+    assert len(dry.plan.plan_sha256) == 64
     assert db_conn.execute(
         "SELECT count(*) FROM runtime_record_bindings WHERE agent_id=%s AND epoch=2", (agent,)
     ).fetchone() == (0,)
     db_conn.commit()
 
+    await _assert_plan_guards(
+        db_conn,
+        db_url,
+        agent,
+        meiva_home=meiva_home,
+        environ=environ,
+        expected_plan_sha=dry.plan.plan_sha256,
+    )
+
     applied = await backfill_ended_epoch_binding(
-        db_url, agent, 2, home=meiva_home, environ=environ, apply=True
+        db_url,
+        agent,
+        2,
+        home=meiva_home,
+        environ=environ,
+        apply=True,
+        expect_plan=dry.plan.plan_sha256,
     )
     assert applied.status is BackfillStatus.APPLIED
     repeat = await backfill_ended_epoch_binding(
-        db_url, agent, 2, home=meiva_home, environ=environ, apply=True
+        db_url,
+        agent,
+        2,
+        home=meiva_home,
+        environ=environ,
+        apply=True,
+        expect_plan=dry.plan.plan_sha256,
     )
     assert repeat.status is BackfillStatus.ALREADY_BOUND
 
@@ -437,3 +516,63 @@ async def test_backfill_ended_epoch_binding_recovers_middle_epoch_in_order(
         )
 
     _assert_ordered_recovery(db_conn, agent)
+
+    estimate_after = await estimate_backlog_publications(
+        db_url, home=meiva_home, environ=environ, machine=_MACHINE
+    )
+    assert estimate_after.total_publications == 0
+
+
+async def test_backfill_plan_sha256_detects_range_content_change(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    db_url: str,
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    meiva_home = tmp_path / "meiva"
+    workspace = tmp_path / "ws"
+    home.mkdir()
+    meiva_home.mkdir()
+    workspace.mkdir()
+    environ = {"HOME": str(home)}
+
+    agent, _ = await _seed_missing_middle_epoch_state(
+        db_conn,
+        aops_pool,
+        database,
+        event_bus,
+        home=home,
+        meiva_home=meiva_home,
+        workspace=workspace,
+        environ=environ,
+    )
+    dry = await backfill_ended_epoch_binding(
+        db_url, agent, 2, home=meiva_home, environ=environ, apply=False
+    )
+    assert dry.status is BackfillStatus.DRY_RUN_OK and dry.plan is not None
+    record_path = dry.plan.source.path
+    raw = bytearray(record_path.read_bytes())
+    target_idx = raw.index(b"Epoch 2 middle reply")
+    raw[target_idx] = ord("X")
+    _ = record_path.write_bytes(bytes(raw))
+
+    refused = await backfill_ended_epoch_binding(
+        db_url,
+        agent,
+        2,
+        home=meiva_home,
+        environ=environ,
+        apply=True,
+        expect_plan=dry.plan.plan_sha256,
+    )
+    assert refused.status is BackfillStatus.REFUSED
+    assert "plan_sha256 mismatch" in refused.detail
+    assert refused.plan is not None
+    assert refused.plan.range_content_sha256 != dry.plan.range_content_sha256
+    assert db_conn.execute(
+        "SELECT count(*) FROM runtime_record_bindings WHERE agent_id=%s AND epoch=2", (agent,)
+    ).fetchone() == (0,)
+    db_conn.commit()

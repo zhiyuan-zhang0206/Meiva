@@ -17,8 +17,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
     WriterGuard,
     available,
     close_range,
+    close_unlocatable_range,
     current_writer,
     insert_sources,
+    prior_range,
     publish_binding,
     require_separate_range,
     require_writer,
@@ -99,7 +101,18 @@ class RecordStore:
             ):
                 active_sources = ()
             main = next((source for source in active_sources if source.kind == RECORD), None)
-            current = await validate_epoch(conn, spec, main)
+            prior_end: int | None = None
+            if main is not None:
+                prior = await prior_range(
+                    conn,
+                    spec.agent_id,
+                    spec.machine,
+                    main.identity,
+                    str(main.path),
+                    exclude_binding_id=spec.binding_id,
+                )
+                prior_end = None if prior is None else prior.range_end
+            current = await validate_epoch(conn, spec, main, prior_range_end=prior_end)
             if main is not None:
                 await require_separate_range(conn, spec, main)
             state = _binding_state(spec, current=current, proved=main is not None)
@@ -177,6 +190,19 @@ class RecordStore:
             if await available(conn):
                 await require_writer(conn, incarnation, spec.machine, self._guard)
                 await close_range(conn, spec, ends[RECORD])
+
+    async def close_unlocatable(
+        self,
+        incarnation: RuntimeIncarnation,
+        spec: BindingSpec,
+        *,
+        observation: str,
+    ) -> None:
+        _ = incarnation.require_agent(spec.agent_id)
+        async with async_write_transaction(self.pool) as conn:
+            if await available(conn):
+                await require_writer(conn, incarnation, spec.machine, self._guard)
+                await close_unlocatable_range(conn, spec, observation=observation)
 
     async def seal(
         self,

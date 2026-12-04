@@ -20,7 +20,8 @@ from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
-from base.native_process.runtime_incarnation import RuntimeIncarnation
+from base.log import logger
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
     active_scope,
@@ -31,6 +32,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     timeline_id,
     turn_event,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.catalog import StaleSourceError
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     PreparedSource,
@@ -52,19 +54,36 @@ class RecordTimeline:
     ) -> int | None:
         lease = incarnation.write_lease
         binding = source.binding
-        if (
-            source.watermark.source_kind != RECORD
-            or binding.state not in ("active", "recovering")
-            or lease is None
-            or lease.epoch is None
-            or (binding.state == "active" and lease.epoch != binding.epoch)
-            or (binding.state == "recovering" and lease.epoch < binding.epoch)
-            or not source.batch.candidates
-        ):
+        if source.watermark.source_kind != RECORD or not source.batch.candidates:
             return None
         scope = await active_scope(conn, incarnation.agent_id, self.mode)
         if scope is None:
             return None
+        if binding.state not in ("active", "recovering"):
+            logger.warning(
+                "record timeline seal refused for agent {} epoch {} (binding {}): "
+                "unexpected binding state {!r}",
+                binding.agent_id,
+                binding.epoch,
+                binding.binding_id,
+                binding.state,
+            )
+            raise StaleSourceError("record timeline requires an active or recovering binding")
+        if (
+            lease is None
+            or lease.epoch is None
+            or (binding.state == "active" and lease.epoch != binding.epoch)
+            or (binding.state == "recovering" and lease.epoch < binding.epoch)
+        ):
+            logger.warning(
+                "record timeline seal refused for agent {} epoch {} state={}: "
+                "write lease epoch {} does not cover binding",
+                binding.agent_id,
+                binding.epoch,
+                binding.state,
+                None if lease is None else lease.epoch,
+            )
+            raise StaleIncarnationError("record timeline write lease does not cover binding epoch")
         rows, projected = await self._project(conn, source, scope)
         origin = external_timeline_origin(binding.epoch, binding.harness, binding.session_id)
         context = await _epoch_context_id(conn, binding.agent_id, binding.epoch, scope, origin)

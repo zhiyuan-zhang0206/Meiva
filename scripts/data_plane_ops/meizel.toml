@@ -2,6 +2,7 @@ exports = ["activate_runtime_timeline.py", "backfill_ended_epoch_binding.py", "r
 
 [uses]
 "activate_runtime_timeline.py" = ["runtime_timeline_activation"]
+"backfill_ended_epoch_binding.py" = ["_backlog_estimate.py"]
 "tests" = ["activate_runtime_timeline.py", "backfill_ended_epoch_binding.py", "rotate_data_plane_secrets.py", "stage_runtime_timeline.py"]
 
 [roots]

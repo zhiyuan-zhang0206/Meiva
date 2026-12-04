@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import psycopg
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_all, aquery_one
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
@@ -22,6 +25,12 @@ from base.lm.harness.session.transcript.record_file import (
     RecordReadBudgetError,
 )
 from base.paths import harness_sessions_dir, meiva_home
+from scripts.data_plane_ops._backlog_estimate import (
+    BacklogEstimateReport,
+    BacklogEstimateRow,
+    estimate_backlog_publications,
+    format_backlog_report,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     available,
     insert_sources,
@@ -48,7 +57,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 __all__ = [
     "BackfillOutcome",
     "BackfillStatus",
+    "BacklogEstimateReport",
+    "BacklogEstimateRow",
     "backfill_ended_epoch_binding",
+    "estimate_backlog_publications",
     "main",
 ]
 
@@ -96,6 +108,7 @@ class _EpochInfo:
     ended: bool
     has_binding: bool
     min_binding_epoch: int | None
+    stream_epoch: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +121,8 @@ class _ValidatedTarget:
     session_id: str
     source_start: int
     source_end: int
+    has_binding: bool
+    stream_epoch: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +139,9 @@ class _ComputedPlan:
     source: SourceRegistration
     file_stamp: SourceStamp
     range_end: int
+    range_content_sha256: str
+    plan_fields: Mapping[str, object]
+    plan_sha256: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,11 +173,16 @@ async def _load_agent_and_epoch(
                EXISTS (
                    SELECT 1 FROM runtime_record_bindings b
                    WHERE b.agent_id = e.agent_id AND b.epoch = e.seq
+                     AND b.state IN ('launch_pending', 'active', 'recovering')
                ) AS has_binding,
                (
                    SELECT MIN(b.epoch) FROM runtime_record_bindings b
                    WHERE b.agent_id = e.agent_id
-               ) AS min_binding_epoch
+               ) AS min_binding_epoch,
+               (
+                   SELECT s.epoch FROM agent_runtime_streams s
+                   WHERE s.agent_id = e.agent_id AND s.active
+               ) AS stream_epoch
         FROM agent_harness_epochs e
         WHERE e.agent_id = %s AND e.seq = %s
         """,
@@ -226,7 +249,28 @@ def _validate_target(
         session_id=ep.session_id,
         source_start=ep.source_start,
         source_end=ep.source_end,
+        has_binding=ep.has_binding,
+        stream_epoch=ep.stream_epoch,
     )
+
+
+def _hash_range_bytes(path: Path, start: int, end: int) -> str:
+    digest = sha256()
+    remaining = end - start
+    with path.open("rb") as handle:
+        _ = handle.seek(start)
+        while remaining > 0:
+            chunk = handle.read(min(BLOCK_BYTES, remaining))
+            if not chunk:
+                raise SourceUnprovenError("record file ended before declared source_end")
+            digest.update(chunk)
+            remaining -= len(chunk)
+    return digest.hexdigest()
+
+
+def _plan_digest(fields: Mapping[str, object]) -> str:
+    canonical = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return sha256(canonical).hexdigest()
 
 
 def _compute_plan(
@@ -264,12 +308,27 @@ def _compute_plan(
     try:
         stamp = probe(local.record)
         cuts = pin_cuts(local.record, {target.source_start, target.source_end}, _READ_LIMITS)
+        range_digest = _hash_range_bytes(local.record, target.source_start, target.source_end)
     except (OSError, SourceUnprovenError, RecordReadBudgetError) as exc:
         return f"cannot verify record cuts [{target.source_start}, {target.source_end}]: {exc}"
     if stamp is None:
         return f"record file disappeared while probing: {local.record}"
     start_cut: SourceCut = cuts[target.source_start]
     end_cut: SourceCut = cuts[target.source_end]
+    plan_fields: dict[str, object] = {
+        "agent_id": target.agent_id,
+        "epoch": target.epoch,
+        "harness": target.harness,
+        "session_id": target.session_id,
+        "locator": str(local.record),
+        "source_start": target.source_start,
+        "source_end": target.source_end,
+        "range_content_sha256": range_digest,
+        "has_binding": target.has_binding,
+        "stream_epoch": target.stream_epoch,
+        "stream_epoch_lt_epoch": target.stream_epoch is None or target.stream_epoch < target.epoch,
+    }
+    plan_sha = _plan_digest(plan_fields)
     binding_id = new_id()
     spec = BindingSpec(
         binding_id=binding_id,
@@ -292,7 +351,15 @@ def _compute_plan(
         handoff=end_cut,
         range_end=end_cut.position,
     )
-    return _ComputedPlan(spec=spec, source=source, file_stamp=stamp, range_end=end_cut.position)
+    return _ComputedPlan(
+        spec=spec,
+        source=source,
+        file_stamp=stamp,
+        range_end=end_cut.position,
+        range_content_sha256=range_digest,
+        plan_fields=plan_fields,
+        plan_sha256=plan_sha,
+    )
 
 
 async def _check_disjoint_neighbors(
@@ -342,32 +409,57 @@ async def _apply_plan(
     conn: psycopg.AsyncConnection,
     agent_id: int,
     epoch: int,
-    plan: _ComputedPlan,
+    *,
+    home: Path,
+    environ: Mapping[str, str],
+    expect_plan: str,
+    new_id: Callable[[], UUID],
 ) -> BackfillOutcome:
     async with conn.transaction():
         agent, ep = await _load_agent_and_epoch(conn, agent_id, epoch, for_update=True)
         validated = _validate_target(agent_id, epoch, agent, ep)
         if isinstance(validated, BackfillOutcome):
             return validated
-        overlap = await _check_disjoint_neighbors(conn, plan)
+        if validated.stream_epoch is not None and validated.stream_epoch >= validated.epoch:
+            return BackfillOutcome(
+                agent_id,
+                epoch,
+                BackfillStatus.REFUSED,
+                f"precondition failed: stream_epoch={validated.stream_epoch} >= epoch={validated.epoch}",
+            )
+        recomputed = await asyncio.to_thread(
+            _compute_plan, validated, home=home, environ=environ, new_id=new_id
+        )
+        if isinstance(recomputed, str):
+            return BackfillOutcome(agent_id, epoch, BackfillStatus.REFUSED, recomputed)
+        if recomputed.plan_sha256 != expect_plan:
+            return BackfillOutcome(
+                agent_id,
+                epoch,
+                BackfillStatus.REFUSED,
+                f"plan_sha256 mismatch: expected={expect_plan} actual={recomputed.plan_sha256} "
+                f"current_fields={json.dumps(recomputed.plan_fields, sort_keys=True)}",
+                recomputed,
+            )
+        overlap = await _check_disjoint_neighbors(conn, recomputed)
         if overlap is not None:
-            return BackfillOutcome(agent_id, epoch, BackfillStatus.REFUSED, overlap, plan)
-        published = await publish_binding(conn, plan.spec, "recovering")
+            return BackfillOutcome(agent_id, epoch, BackfillStatus.REFUSED, overlap, recomputed)
+        published = await publish_binding(conn, recomputed.spec, "recovering")
         if not published:
             return BackfillOutcome(
                 agent_id,
                 epoch,
                 BackfillStatus.REFUSED,
                 "binding publication conflicted with an existing row",
-                plan,
+                recomputed,
             )
-        await insert_sources(conn, plan.spec.binding_id, (plan.source,))
+        await insert_sources(conn, recomputed.spec.binding_id, (recomputed.source,))
     return BackfillOutcome(
         agent_id,
         epoch,
         BackfillStatus.APPLIED,
         "inserted recovering binding and record watermark",
-        plan,
+        recomputed,
     )
 
 
@@ -379,8 +471,16 @@ async def backfill_ended_epoch_binding(
     home: Path,
     environ: Mapping[str, str],
     apply: bool = False,
+    expect_plan: str | None = None,
     new_id: Callable[[], UUID] = uuid4,
 ) -> BackfillOutcome:
+    if apply and not expect_plan:
+        return BackfillOutcome(
+            agent_id,
+            epoch,
+            BackfillStatus.REFUSED,
+            "--apply requires --expect-plan <plan_sha256> from a prior dry-run",
+        )
     async with await psycopg.AsyncConnection.connect(dsn) as conn:
         if not await available(conn):
             return BackfillOutcome(
@@ -393,6 +493,13 @@ async def backfill_ended_epoch_binding(
         validated = _validate_target(agent_id, epoch, agent, ep)
         if isinstance(validated, BackfillOutcome):
             return validated
+        if validated.stream_epoch is not None and validated.stream_epoch >= validated.epoch:
+            return BackfillOutcome(
+                agent_id,
+                epoch,
+                BackfillStatus.REFUSED,
+                f"precondition failed: stream_epoch={validated.stream_epoch} >= epoch={validated.epoch}",
+            )
         computed = await asyncio.to_thread(
             _compute_plan, validated, home=home, environ=environ, new_id=new_id
         )
@@ -401,15 +508,32 @@ async def backfill_ended_epoch_binding(
         overlap = await _check_disjoint_neighbors(conn, computed)
         if overlap is not None:
             return BackfillOutcome(agent_id, epoch, BackfillStatus.REFUSED, overlap, computed)
-        if not apply:
+        if not apply or expect_plan is None:
             return BackfillOutcome(
                 agent_id,
                 epoch,
                 BackfillStatus.DRY_RUN_OK,
-                "dry-run verified; re-run with --apply to write",
+                "dry-run verified; re-run with --apply --expect-plan <plan_sha256> to write",
                 computed,
             )
-        return await _apply_plan(conn, agent_id, epoch, computed)
+        if computed.plan_sha256 != expect_plan:
+            return BackfillOutcome(
+                agent_id,
+                epoch,
+                BackfillStatus.REFUSED,
+                f"plan_sha256 mismatch: expected={expect_plan} actual={computed.plan_sha256} "
+                f"current_fields={json.dumps(computed.plan_fields, sort_keys=True)}",
+                computed,
+            )
+        return await _apply_plan(
+            conn,
+            agent_id,
+            epoch,
+            home=home,
+            environ=environ,
+            expect_plan=expect_plan,
+            new_id=new_id,
+        )
 
 
 def _format_outcome(outcome: BackfillOutcome) -> str:
@@ -423,6 +547,9 @@ def _format_outcome(outcome: BackfillOutcome) -> str:
         dev, ino, size, mtime_ns, ctime_ns = outcome.plan.file_stamp
         lines.extend(
             [
+                f"plan_sha256={outcome.plan.plan_sha256}",
+                f"  range_content_sha256={outcome.plan.range_content_sha256}",
+                f"  plan_fields={json.dumps(outcome.plan.plan_fields, sort_keys=True)}",
                 f"  file: {src.path} (size={size} dev={dev} ino={ino} mtime_ns={mtime_ns} ctime_ns={ctime_ns})",
                 f"  binding: binding_id={spec.binding_id} harness={spec.harness} "
                 f"session_id={spec.session_id} machine={spec.machine} "
@@ -440,6 +567,7 @@ class _Args(argparse.Namespace):
     agent_id: int
     epoch: int
     apply: bool
+    expect_plan: str | None
     dsn: str | None
     home: Path | None
 
@@ -456,7 +584,13 @@ def _parse_args(argv: list[str]) -> _Args:
     _ = parser.add_argument(
         "--apply",
         action="store_true",
-        help="Write the recovering binding and record watermark (default is dry-run).",
+        help="Write the recovering binding and record watermark (requires --expect-plan).",
+    )
+    _ = parser.add_argument(
+        "--expect-plan",
+        type=str,
+        default=None,
+        help="Required with --apply: expected plan_sha256 from a prior dry-run.",
     )
     _ = parser.add_argument(
         "--dsn",
@@ -475,6 +609,43 @@ def _parse_args(argv: list[str]) -> _Args:
     return args
 
 
+class _EstimateArgs(argparse.Namespace):
+    dsn: str | None
+    home: Path | None
+    machine: str | None
+
+
+def _parse_estimate_args(argv: list[str]) -> _EstimateArgs:
+    parser = argparse.ArgumentParser(
+        prog="backfill_ended_epoch_binding estimate-backlog",
+        description=(
+            "Read-only estimate of new publications that first-pass record recovery "
+            "would emit across active V2 streams, grouped by agent and original date."
+        ),
+    )
+    _ = parser.add_argument(
+        "--dsn",
+        type=str,
+        default=None,
+        help="PostgreSQL DSN (defaults to MEIVA_DB_URL).",
+    )
+    _ = parser.add_argument(
+        "--home",
+        type=Path,
+        default=None,
+        help="Meiva home directory (defaults to MEIVA_HOME / ~/.meiva).",
+    )
+    _ = parser.add_argument(
+        "--machine",
+        type=str,
+        default=None,
+        help="Optional machine filter (defaults to all machines).",
+    )
+    args = _EstimateArgs()
+    _ = parser.parse_args(argv, namespace=args)
+    return args
+
+
 def main(
     argv: list[str],
     *,
@@ -482,7 +653,24 @@ def main(
     default_home: Path,
     new_id: Callable[[], UUID] = uuid4,
 ) -> int:
-    args = _parse_args(argv)
+    if argv and argv[0] == "estimate-backlog":
+        est = _parse_estimate_args(argv[1:])
+        dsn = est.dsn or environ.get("MEIVA_DB_URL")
+        if not dsn:
+            raise ValueError("Pass --dsn or set MEIVA_DB_URL before estimating backlog")
+        report = asyncio.run(
+            estimate_backlog_publications(
+                dsn,
+                home=est.home or default_home,
+                environ=environ,
+                machine=est.machine,
+                default_mode=UserDeliveryMode.PREFIX,
+            )
+        )
+        print(format_backlog_report(report))
+        return 0
+    raw = argv[1:] if argv and argv[0] == "backfill" else argv
+    args = _parse_args(raw)
     dsn = args.dsn or environ.get("MEIVA_DB_URL")
     if not dsn:
         raise ValueError("Pass --dsn or set MEIVA_DB_URL before running backfill")
@@ -494,6 +682,7 @@ def main(
             home=args.home or default_home,
             environ=environ,
             apply=args.apply,
+            expect_plan=args.expect_plan,
             new_id=new_id,
         )
     )
