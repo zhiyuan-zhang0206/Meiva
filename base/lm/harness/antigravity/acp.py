@@ -9,6 +9,19 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.delivery import InputBlock, TextBlock
 from base.lm.harness.events import HarnessCause, ToolResult, ToolUse, Usage
 
+Evidence = tuple[int, str, int]
+
+
+def planner_block_key(offset: int, field: str, ordinal: int = 0) -> str:
+    prefix = f"agy:{offset}"
+    if field == "tool":
+        return f"{prefix}:call:{ordinal}"
+    if field == "thinking":
+        return f"{prefix}:thinking"
+    if field == "content":
+        return prefix
+    raise ValueError(f"Unexpected planner block field {field!r}")
+
 
 def prompt_blocks(blocks: Sequence[InputBlock]) -> list[dict[str, str]]:
     return [
@@ -41,7 +54,9 @@ class ToolCall:
     use: ToolUse
 
     @classmethod
-    def from_update(cls, update: dict[str, object], *, turn_id: str, tool_id: str) -> ToolCall:
+    def from_update(
+        cls, update: dict[str, object], *, turn_id: str, tool_id: str, block: str | None = None
+    ) -> ToolCall:
         name = update.get("name") or update.get("title")
         raw = update.get("rawInput", update.get("args"))
         return cls(
@@ -50,6 +65,7 @@ class ToolCall:
                 tool_id,
                 name if isinstance(name, str) else "unknown",
                 raw if is_object_dict(raw) else {},
+                block=block,
             )
         )
 
@@ -72,7 +88,11 @@ class ToolCall:
         if not text and output is not None:
             text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
         return ToolResult(
-            self.use.turn_id, self.use.tool_use_id, status == "failed" or is_error, text
+            self.use.turn_id,
+            self.use.tool_use_id,
+            status == "failed" or is_error,
+            text,
+            block=self.use.block,
         )
 
 

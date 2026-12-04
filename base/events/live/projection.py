@@ -234,6 +234,7 @@ class ExecStart(_Base):
 
     role: Literal["exec_start"] = "exec_start"
     item_id: str
+    call_item_id: str | None = None
 
 
 class ExecOutputChunk(_Base):
@@ -275,6 +276,7 @@ class ExecOutput(_Base):
     role: Literal["exec_output"] = "exec_output"
     item_id: str
     content: str
+    call_item_id: str | None = None
 
 
 class Error(_Base):
@@ -363,6 +365,10 @@ class LLMDone(_Base):
     role: Literal["llm_done"] = "llm_done"
 
 
+def _omit_unclaimed(claimed: object) -> bool:
+    return not claimed
+
+
 class TimelineSnapshot(_Base):
     """Timeline snapshot, published by the agent at each graph node
     **enter** (`agent.graph.node_log.node_lifecycle`), rendered from the
@@ -404,6 +410,7 @@ class TimelineSnapshot(_Base):
     role: Literal["timeline_snapshot"] = "timeline_snapshot"
     items: list[dict[str, object]]  # list of TimelineItem.model_dump()
     msg_count: int
+    claimed_inputs: bool = Field(default=False, exclude_if=_omit_unclaimed)
     retires: list[str] = Field(default_factory=list)
 
     @model_serializer(mode="wrap")

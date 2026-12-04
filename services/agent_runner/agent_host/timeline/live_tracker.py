@@ -1,15 +1,21 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 
 from base.agents.runtime_events.live_drafts import (
     RuntimeDraftSnapshot,
     select_eviction_key,
     write_live_drafts,
 )
-from base.agents.runtime_events.timing import TurnTiming
+from base.agents.runtime_events.timing import (
+    BlockIdentity,
+    BlockObservation,
+    ObservationLedger,
+    TurnTiming,
+)
 from base.api_contracts.runtime_event import (
     ActiveDraftBlock,
     TimelineDraftKind,
@@ -19,15 +25,15 @@ from base.api_contracts.runtime_event import (
 from base.clock import Clock
 from base.events.live.bus import EventBus
 from base.events.live.projection import TimelineDraft
+from base.log import logger
 
 _CHUNK_SIZE = 16384
 _MAX_DRAFT_BLOCKS = 512
 _SNAPSHOT_INTERVAL_S = 0.5
-_FALLBACK_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
-def now_utc(clock: Clock | None) -> datetime:
-    return truncate_utc_ms(clock.now() if clock is not None else _FALLBACK_EPOCH)
+def now_utc(clock: Clock) -> datetime:
+    return truncate_utc_ms(clock.now())
 
 
 def _chunk_text(text: str) -> list[str]:
@@ -74,17 +80,24 @@ class LiveBlockTracker:
         context_id: str,
         turn_id: str,
         turn_started_at: datetime,
+        observations: ObservationLedger | None = None,
     ) -> None:
         self.agent_id = agent_id
         self.epoch = epoch
         self.context_id = context_id
         self.turn_id = turn_id
         self.timing = TurnTiming(turn_started_at)
+        self._observations = observations
         self._blocks: dict[tuple[str | None, TimelineDraftKind], DraftState] = {}
         self._open_unkeyed: dict[TimelineDraftKind, str] = {}
         self._active_streaming: dict[TimelineDraftKind, str | None] = {}
         self._unkeyed_counter = 0
-        self._last_snapshot_at = 0.0
+        self._snapshot_due_at = float("-inf")
+        self._snapshot_dirty = False
+        self._snapshots_closed = False
+        self._snapshot_lock = asyncio.Lock()
+        self._snapshot_tasks: asyncio.TaskGroup | None = None
+        self._trailing_snapshot: asyncio.Task[None] | None = None
 
     def next_unkeyed_id(self, prefix: str) -> str:
         self._unkeyed_counter += 1
@@ -145,8 +158,11 @@ class LiveBlockTracker:
         if state is None:
             return False
         self._apply_metadata(state, source=source, inbound_id=inbound_id, is_error=is_error)
-        if done is True:
+        completed = done is True and state.ended_at is None
+        if completed:
             self._finish_block_timing(state, kind, block_id, now=now, call_key=call_key)
+        if state.seq == 0 or completed:
+            self._observe(state)
         state.text = text if replace else state.text + text
         self._emit_chunks(
             state,
@@ -163,6 +179,20 @@ class LiveBlockTracker:
         if done is True and block_id is not None:
             self._clear_streaming_refs(kind, block_id)
         return True
+
+    def _observe(self, state: DraftState) -> None:
+        if self._observations is None or state.block_id is None:
+            return
+        evicted = self._observations.observe(
+            BlockIdentity(self.turn_id, state.kind, state.block_id),
+            BlockObservation(state.started_at, state.ended_at),
+        )
+        if evicted is not None:
+            logger.warning(
+                "Evicted an unsealed runtime observation for turn {} and block {}",
+                evicted.turn_id,
+                evicted.block_id,
+            )
 
     def _mark_done_key(
         self,
@@ -255,14 +285,48 @@ class LiveBlockTracker:
     ) -> None:
         if bus is None:
             return
-        if not force and clock is not None:
-            mono = clock.monotonic()
-            if mono - self._last_snapshot_at < _SNAPSHOT_INTERVAL_S:
+        async with self._snapshot_lock:
+            if self._snapshots_closed:
                 return
-            self._last_snapshot_at = mono
-        elif clock is not None:
-            self._last_snapshot_at = clock.monotonic()
+            self._snapshot_dirty = True
+            if clock is None or force or clock.monotonic() >= self._snapshot_due_at:
+                await self._write_snapshot(bus, clock)
+            elif self._trailing_snapshot is None or self._trailing_snapshot.done():
+                if self._trailing_snapshot is not None:
+                    self._trailing_snapshot.result()
+                if self._snapshot_tasks is None:
+                    self._snapshot_tasks = await asyncio.TaskGroup().__aenter__()
+                self._trailing_snapshot = self._snapshot_tasks.create_task(
+                    self._flush_snapshot_when_due(bus, clock),
+                    name=f"timeline-snapshot-{self.agent_id}",
+                )
+
+    async def _write_snapshot(self, bus: EventBus, clock: Clock | None) -> None:
+        if clock is not None:
+            self._snapshot_due_at = clock.monotonic() + _SNAPSHOT_INTERVAL_S
         _ = await write_live_drafts(bus, self.agent_id, self.snapshot())
+        self._snapshot_dirty = False
+
+    async def _flush_snapshot_when_due(self, bus: EventBus, clock: Clock) -> None:
+        while True:
+            async with self._snapshot_lock:
+                if self._snapshots_closed or not self._snapshot_dirty:
+                    return
+                remaining = self._snapshot_due_at - clock.monotonic()
+                if remaining <= 0:
+                    await self._write_snapshot(bus, clock)
+                    return
+            await clock.asleep(remaining)
+
+    async def stop_snapshots(self) -> None:
+        self._snapshots_closed = True
+        if self._trailing_snapshot is not None:
+            _ = self._trailing_snapshot.cancel()
+        if self._snapshot_tasks is not None:
+            await self._snapshot_tasks.__aexit__(None, None, None)
+            self._snapshot_tasks = None
+        async with self._snapshot_lock:
+            self._trailing_snapshot = None
 
     def _apply_metadata(
         self,

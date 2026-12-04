@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Clock
@@ -20,6 +22,7 @@ class TurnLiveWiring:
     publisher: AgentEventPublisher
     native_drafts: NativeDrafts | None
     external_drafts: ExternalDrafts | None
+    recover: Callable[[], Awaitable[None]]
 
     def close_open_blocks(self) -> None:
         if self.native_drafts is not None:
@@ -27,11 +30,16 @@ class TurnLiveWiring:
         if self.external_drafts is not None:
             _ = self.external_drafts.close_open_blocks()
 
-    async def finish(self) -> None:
-        if self.native_drafts is not None:
-            await self.native_drafts.finish()
-        if self.external_drafts is not None:
-            await self.external_drafts.finish(force=True)
+    @asynccontextmanager
+    async def lifetime(self) -> AsyncGenerator[None]:
+        try:
+            yield
+        finally:
+            if self.native_drafts is not None:
+                await self.native_drafts.finish()
+            if self.external_drafts is not None:
+                await self.external_drafts.finish(force=True)
+            await self.recover()
 
 
 async def build_turn_live_wiring(
@@ -43,6 +51,8 @@ async def build_turn_live_wiring(
     delivery_mode: UserDeliveryMode,
     bus: EventBus,
     clock: Clock,
+    observations: ObservationLedger,
+    recover: Callable[[], Awaitable[None]],
     publish_timeline_head: Callable[[int, int], Awaitable[None]] | None,
 ) -> TurnLiveWiring:
     lease = incarnation.write_lease
@@ -58,6 +68,7 @@ async def build_turn_live_wiring(
                 agent_id=incarnation.agent_id,
                 bus=bus,
                 clock=clock,
+                observations=observations,
             )
     publisher = AgentEventPublisher(
         bus.async_redis(),
@@ -76,6 +87,8 @@ async def build_turn_live_wiring(
             publish_timeline_head,
             bus=bus,
             clock=clock,
+            observations=observations,
+            recover=recover,
         )
         if harness is not Harness.MEIVA
         else None
@@ -84,4 +97,5 @@ async def build_turn_live_wiring(
         publisher=publisher,
         native_drafts=native_drafts,
         external_drafts=external_drafts,
+        recover=recover,
     )

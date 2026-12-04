@@ -35,7 +35,6 @@ from ops.cluster.rpc import ClusterOpFailed, ClusterOpUnreachable, RpcClient
 from ops.rpc_schemas import HarnessTimelineReadRequest, RecordBodyBatchResult
 from scripts.data_plane_ops.runtime_timeline_activation.time_derivation import (
     derive_agent_desired_times,
-    diff_time_updates,
     normalize_db_ts,
     select_work,
 )
@@ -91,7 +90,7 @@ class AgentBackfillOutcome:
     agent_id: int
     total_rows: int
     updated_rows: int
-    unchanged_rows: int
+    candidate_rows: int
     skipped_timed: int
     unresolved_rows: int
     unresolved_reasons: Mapping[str, int] = field(default_factory=_empty_reasons)
@@ -105,7 +104,7 @@ class BackfillSummary:
     agents_scanned: int
     agents_updated: int
     updated_rows: int
-    unchanged_rows: int
+    candidate_rows: int
     skipped_timed: int
     unresolved_rows: int
     unresolved_agents: tuple[BackfillUnresolvedDetail, ...]
@@ -329,7 +328,6 @@ async def backfill_agent(
     agent_id: int,
     *,
     dry_run: bool = False,
-    force: bool = False,
     native_reader: NativeBodyReader = _default_native_reader,
     external_fetcher: ExternalBodyFetcher | None = None,
 ) -> AgentBackfillOutcome:
@@ -339,12 +337,12 @@ async def backfill_agent(
             agent_id=agent_id,
             total_rows=0,
             updated_rows=0,
-            unchanged_rows=0,
+            candidate_rows=0,
             skipped_timed=0,
             unresolved_rows=0,
         )
     rows, bindings, epoch_starts, mode = snapshot
-    selected_turns, selected_orphans, selected_body_rows, skipped = select_work(rows, force=force)
+    selected_turns, selected_orphans, selected_body_rows, skipped = select_work(rows)
     resolved = await _resolve_selected_bodies(
         dsn,
         selected_body_rows,
@@ -354,9 +352,10 @@ async def backfill_agent(
         external_fetcher=external_fetcher,
     )
     desired, unresolved, reasons, date_reasons = derive_agent_desired_times(
-        rows, selected_turns, selected_orphans, resolved, epoch_starts
+        selected_turns, selected_orphans, resolved, epoch_starts
     )
-    to_write, unchanged = diff_time_updates(agent_id, rows, desired)
+    to_write = [(start, end, agent_id, seq) for seq, (start, end) in sorted(desired.items())]
+    written = 0
 
     if to_write and not dry_run:
         async with (
@@ -368,16 +367,17 @@ async def backfill_agent(
                 """
                 UPDATE agent_runtime_events
                 SET started_at = %s, ended_at = %s
-                WHERE agent_id = %s AND seq = %s
+                WHERE agent_id = %s AND seq = %s AND started_at IS NULL AND ended_at IS NULL
                 """,
                 to_write,
             )
+            written = cur.rowcount
 
     return AgentBackfillOutcome(
         agent_id=agent_id,
         total_rows=len(rows),
-        updated_rows=len(to_write),
-        unchanged_rows=unchanged,
+        updated_rows=written,
+        candidate_rows=len(to_write),
         skipped_timed=skipped,
         unresolved_rows=unresolved,
         unresolved_reasons=dict(sorted(reasons.items())),
@@ -402,7 +402,6 @@ async def backfill_all(
     *,
     agent_ids: Sequence[int] = (),
     dry_run: bool = False,
-    force: bool = False,
     native_reader: NativeBodyReader = _default_native_reader,
     external_fetcher: ExternalBodyFetcher | None = None,
 ) -> BackfillSummary:
@@ -412,7 +411,6 @@ async def backfill_all(
             dsn,
             aid,
             dry_run=dry_run,
-            force=force,
             native_reader=native_reader,
             external_fetcher=external_fetcher,
         )
@@ -432,7 +430,7 @@ async def backfill_all(
         agents_scanned=len(outcomes),
         agents_updated=sum(1 for o in outcomes if o.updated_rows > 0),
         updated_rows=sum(o.updated_rows for o in outcomes),
-        unchanged_rows=sum(o.unchanged_rows for o in outcomes),
+        candidate_rows=sum(o.candidate_rows for o in outcomes),
         skipped_timed=sum(o.skipped_timed for o in outcomes),
         unresolved_rows=sum(o.unresolved_rows for o in outcomes),
         unresolved_agents=unresolved_agents,
@@ -444,7 +442,6 @@ class _Args(argparse.Namespace):
     agent_id: list[int]
     dsn: str | None
     dry_run: bool
-    force: bool
     timeout: float
     no_rpc: bool
 
@@ -470,11 +467,6 @@ def _parse_args(argv: Sequence[str]) -> _Args:
         "--dry-run",
         action="store_true",
         help="Compute derived timestamps and report counts without writing to PostgreSQL.",
-    )
-    _ = parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Recompute timestamps even for turns that already have non-null timestamps.",
     )
     _ = parser.add_argument(
         "--timeout",
@@ -523,13 +515,13 @@ def _format_summary(summary: BackfillSummary, *, dry_run: bool) -> list[str]:
     lines: list[str] = []
     mode = "dry-run" if dry_run else "commit"
     for outcome in summary.outcomes:
-        if outcome.updated_rows > 0 or outcome.unresolved_rows > 0:
+        if outcome.candidate_rows > 0 or outcome.unresolved_rows > 0:
             reason_str = ",".join(
                 f"{key}:{count}" for key, count in outcome.unresolved_reasons.items()
             )
             lines.append(
                 f"agent={outcome.agent_id} total={outcome.total_rows} "
-                f"updated={outcome.updated_rows} unchanged={outcome.unchanged_rows} "
+                f"updated={outcome.updated_rows} candidates={outcome.candidate_rows} "
                 f"skipped={outcome.skipped_timed} unresolved={outcome.unresolved_rows}"
                 + (f" reasons={reason_str}" if reason_str else "")
             )
@@ -537,7 +529,7 @@ def _format_summary(summary: BackfillSummary, *, dry_run: bool) -> list[str]:
     lines.append(
         f"summary mode={mode} agents_scanned={summary.agents_scanned} "
         f"agents_updated={summary.agents_updated} updated_rows={summary.updated_rows} "
-        f"unchanged_rows={summary.unchanged_rows} skipped={summary.skipped_timed} "
+        f"candidate_rows={summary.candidate_rows} skipped={summary.skipped_timed} "
         f"unresolved_rows={summary.unresolved_rows}"
     )
     return lines
@@ -570,7 +562,6 @@ def main(argv: Sequence[str], *, environ: Mapping[str, str]) -> int:
             dsn,
             agent_ids=args.agent_id,
             dry_run=args.dry_run,
-            force=args.force,
             external_fetcher=external_fetcher,
         )
     )

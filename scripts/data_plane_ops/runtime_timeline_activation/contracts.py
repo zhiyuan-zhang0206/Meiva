@@ -11,7 +11,7 @@ from psycopg.rows import class_row
 
 from base.agents.epochs.write import birth_epoch
 from base.agents.runtime_events import reader
-from base.agents.runtime_events.model import MAX_SEAL_EVENTS, IndexedEvent
+from base.agents.runtime_events.model import MAX_SEAL_EVENTS, SealEvent
 from base.agents.runtime_events.store import append_events
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
@@ -218,7 +218,7 @@ async def append_chunked(
     conn: psycopg.AsyncConnection,
     agent_id: int,
     head: int,
-    events: Sequence[IndexedEvent],
+    events: Sequence[SealEvent],
 ) -> int:
     for start in range(0, len(events), MAX_SEAL_EVENTS):
         head = await append_events(conn, agent_id, head, events[start : start + MAX_SEAL_EVENTS])

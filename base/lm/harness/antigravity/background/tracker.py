@@ -7,6 +7,7 @@ from base.lm.harness.antigravity.background.collectors import BackgroundState
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.events import ToolResult, ToolUse
 from base.lm.harness.session import BackgroundItem
+from base.log import logger
 
 type DescendantFetcher = Callable[
     [bool], Awaitable[tuple[Mapping[str, int], Collection[str]] | None]
@@ -224,12 +225,19 @@ class BackgroundTracker:
         if task is not None and not task.done() and task is not asyncio.current_task():
             _ = task.cancel()
 
-    def tick(self) -> int:
+    def tick(self, *, foreground_active: bool) -> int:
         now = self._now()
         self._state, expired, changed = self._state.tick(now)
         if changed:
             self._updated(now, invalidate_wait=expired > 0)
         self.maybe_refresh_descendants()
+        if expired:
+            logger.warning(
+                "Expired agy ACP timer keepalive without a verified reply",
+                event="agy_acp_timer_reply_expired",
+                timer_count=expired,
+                foreground_active=foreground_active,
+            )
         return expired
 
     def retire(self) -> tuple[BackgroundItem, ...]:

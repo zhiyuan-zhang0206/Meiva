@@ -53,9 +53,8 @@ class LegacyTimelineRoute(BaseModel):
     legacy_route: str
 
 
-class TimelinePage(BaseModel):
+class _TimelineWindow(BaseModel):
     route: Literal["v2"] = "v2"
-    server_now: Timestamp
     head_seq: Seq
     retention_floor: Seq
     scanned_through: Seq
@@ -71,6 +70,10 @@ class TimelinePage(BaseModel):
     items: list[RuntimeEventV2]
     active_drafts: list[ActiveDraftBlock] = Field(default_factory=list)
     delivery_mode: UserDeliveryMode = UserDeliveryMode.PREFIX
+
+
+class TimelinePage(_TimelineWindow):
+    server_now: Timestamp
 
 
 def _chunks(rows: list[reader.EventRow]) -> list[list[reader.EventRow]]:
@@ -240,7 +243,9 @@ class PageSelector(BaseModel):
 def _snapshot(
     request: Request, agent_id: int, selector: PageSelector
 ) -> (
-    tuple[TimelinePage, list[reader.EventRow], dict[UUID, reader.RecordBinding], UserDeliveryMode]
+    tuple[
+        _TimelineWindow, list[reader.EventRow], dict[UUID, reader.RecordBinding], UserDeliveryMode
+    ]
     | None
 ):
     with gateway_state(request).db_pool.connection() as conn:
@@ -276,7 +281,6 @@ def _snapshot(
                 rows,
                 mode=mode,
                 reset=reset,
-                server_now=format_utc_ms(gateway_clock(request).now()),
             ),
             rows,
             reader.record_bindings(conn, rows),
@@ -295,8 +299,7 @@ def _window(
     *,
     mode: UserDeliveryMode,
     reset: bool,
-    server_now: str,
-) -> TimelinePage:
+) -> _TimelineWindow:
     floor, head = stream.retention_floor, stream.last_seq
     turn, turn_started_at = reader.turn_state(conn, agent_id, stream)
     fence = (
@@ -310,8 +313,7 @@ def _window(
             limit=MAX_BODY_BATCH + 1,
         )
     )
-    return TimelinePage(
-        server_now=server_now,
+    return _TimelineWindow(
         head_seq=str(head),
         retention_floor=str(floor),
         scanned_through=str(floor if reset else last),
@@ -424,7 +426,7 @@ def _settled_event(
     return row.event(body, state=entry.body_state if entry is not None else None)
 
 
-def _allows_live_drafts(selector: PageSelector, window: TimelinePage) -> bool:
+def _allows_live_drafts(selector: PageSelector, window: _TimelineWindow) -> bool:
     return (
         window.active_turn_id is not None
         and not window.reset_window
@@ -441,7 +443,7 @@ def _draft_visible(block: ActiveDraftBlock, fenced: set[str], *, has_fenced: boo
 
 
 async def _attach_active_drafts(
-    request: Request, agent_id: int, selector: PageSelector, window: TimelinePage
+    request: Request, agent_id: int, selector: PageSelector, window: _TimelineWindow
 ) -> None:
     if not _allows_live_drafts(selector, window):
         return
@@ -494,4 +496,6 @@ async def get_runtime_timeline(
         _settled_event(row, resolved.get(row.seq), clear_pending=clear_pending) for row in rows
     )
     await _attach_active_drafts(request, agent_id, selector, window)
-    return window
+    return TimelinePage.model_validate(
+        {**dict(window), "server_now": format_utc_ms(gateway_clock(request).now())}
+    )

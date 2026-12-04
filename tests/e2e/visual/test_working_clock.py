@@ -124,8 +124,9 @@ def test_i3_clock_survives_reload_switch_reconnect_and_block_completion(
 
         state.stage = "mid_reasoning"
         scenario.set_browser_clock(page, state.stage)
-        initial, *remaining = scenario.block_frames("blk-reason-1")
-        assert emit_sse(page, "all", initial) >= 1
+        reasoning = scenario.block_frames("blk-reason-1")
+        snapshot_seq = scenario.draft_sequence(state.stage, "blk-reason-1")
+        assert emit_sse(page, "all", reasoning[:snapshot_seq]) >= 1
         title = page.locator(TURN_TITLE).first
         expect(title).to_have_text("Working for 3s", timeout=5_000)
         after_reconnect = _assert_monotonic_across_reload_switch_reconnect(page, 3, trace, scenario)
@@ -133,7 +134,18 @@ def test_i3_clock_survives_reload_switch_reconnect_and_block_completion(
 
         state.stage = "after_tool_result"
         scenario.set_browser_clock(page, state.stage)
-        assert emit_sse(page, "all", [*remaining, *scenario.block_frames("blk-tool-1")]) >= 1
+        assert (
+            emit_sse(
+                page,
+                "all",
+                [
+                    *reasoning[snapshot_seq:],
+                    *scenario.block_frames("blk-tool-1"),
+                    *scenario.block_frames("blk-tool-result-1"),
+                ],
+            )
+            >= 1
+        )
         expect(title).to_have_text("Working for 8s", timeout=5_000)
 
         state.stage = "after_visible_reply_empty_next_block"
@@ -141,6 +153,7 @@ def test_i3_clock_survives_reload_switch_reconnect_and_block_completion(
         expect(title).to_have_text("Worked for 8s", timeout=5_000)
         drain_clock_trace(page, trace)
         _assert_clock_trace(trace)
+        scenario.assert_boundary_rows_hidden(page, state.stage)
     finally:
         page.context.close()
 
@@ -167,8 +180,9 @@ def test_i3_work_after_visible_reply_counts_from_previous_end_and_settles(
 
         state.stage = "continuing_after_visible_reply"
         scenario.set_browser_clock(page, state.stage)
-        start, finish = scenario.block_frames("blk-reason-2")
-        assert emit_sse(page, "all", start) >= 1
+        reasoning = scenario.block_frames("blk-reason-2")
+        snapshot_seq = scenario.draft_sequence(state.stage, "blk-reason-2")
+        assert emit_sse(page, "all", reasoning[:snapshot_seq]) >= 1
         expect(second).to_have_text("Working for 2s", timeout=5_000)
         live_id = second.locator("xpath=ancestor::*[@data-turn-id][1]").get_attribute(
             "data-turn-id"
@@ -182,14 +196,14 @@ def test_i3_work_after_visible_reply_counts_from_previous_end_and_settles(
         scenario.set_browser_clock(page, state.stage, seconds=1)
         expect(second).to_have_text("Working for 3s", timeout=5_000)
         state.stage = "mid_turn_steered_input"
-        steered_input = scenario.block_frames("blk-input-2")
-        reply_start, reply_finish = scenario.block_frames("blk-reply-2")
-        assert emit_sse(page, "all", [finish, *steered_input, reply_start]) >= 1
+        reply = scenario.block_frames("blk-reply-2")
+        reply_snapshot_seq = scenario.draft_sequence(state.stage, "blk-reply-2")
+        assert emit_sse(page, "all", [*reasoning[snapshot_seq:], scenario.head(state.stage)]) >= 1
         expect(page.get_by_text("Also include disk usage summary")).to_be_visible()
         expect(second).to_have_text("Worked for 3s", timeout=5_000)
 
         state.stage = "turn_ended_settled"
-        assert emit_sse(page, "all", [reply_finish, scenario.head(state.stage)]) >= 1
+        assert emit_sse(page, "all", [*reply[reply_snapshot_seq:], scenario.head(state.stage)]) >= 1
         expect(page.get_by_text("Verification complete and disk usage is nominal.")).to_be_visible()
         scenario.set_browser_clock(page, state.stage)
         state.status = "idling"
@@ -201,6 +215,7 @@ def test_i3_work_after_visible_reply_counts_from_previous_end_and_settles(
             "data-turn-id"
         )
         assert settled_id is not None
+        scenario.assert_boundary_rows_hidden(page, state.stage)
         continued_header_ids.append(settled_id)
         _assert_clock_trace(
             trace, group_by=dict.fromkeys(continued_header_ids, "after-visible-reply")
@@ -256,7 +271,7 @@ def test_delta_seq_gap_refetches_generated_snapshot_without_blanking_draft(
         )
 
         state.stage = "after_tool_result"
-        _, _, final_frame = scenario.block_frames("blk-reason-1")
+        final_frame = scenario.block_frames("blk-reason-1")[-1]
         assert emit_sse(page, "all", final_frame) >= 1
         expect(page.get_by_text("Checking service health first.")).to_be_visible(timeout=5_000)
         assert page.evaluate("() => window.__stopBlankObs()") is False

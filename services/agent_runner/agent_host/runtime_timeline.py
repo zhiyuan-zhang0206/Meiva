@@ -10,23 +10,28 @@ from psycopg import AsyncConnection
 
 from base.agents.history.runtime_locators import source_key
 from base.agents.history.timeline_item import TimelineItem
+from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.runtime_events.model import (
     MAX_SEAL_EVENTS,
     EffectIntent,
     EffectKind,
     IndexedEvent,
     SealBatch,
+    SealEvent,
+    TurnAnchor,
     key_bytes,
     publication_receipt_digest,
 )
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
+from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
-from base.db.transaction import AsyncConnectionSource
+from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
 from base.events.live.bus import EventBus
 from base.events.live.projection import TimelineHead
+from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 type SealTimeline = Callable[
@@ -109,6 +114,7 @@ def turn_event(
     *,
     boundary: Literal["opened", "ended"],
     at: datetime,
+    anchor: TurnAnchor | None = None,
 ) -> IndexedEvent:
     kind = RuntimeEventKind(f"turn_{boundary}")
     key = source_key(agent, str(context), str(turn), kind.value)
@@ -123,6 +129,98 @@ def turn_event(
         provenance=RuntimeProvenance.HOST,
         started_at=at,
         ended_at=at,
+        turn_anchor=anchor,
+    )
+
+
+@dataclass(frozen=True)
+class _OpenBoundary:
+    turn_id: UUID
+    started_at: datetime | None
+
+
+@dataclass(frozen=True)
+class _LastKnownEnd:
+    ended_at: datetime | None
+
+
+async def close_dangling_turn(
+    pool: AsyncConnectionSource, incarnation: RuntimeIncarnation, mode: UserDeliveryMode
+) -> int | None:
+    lease = incarnation.write_lease
+    if lease is None or lease.epoch is None:
+        return None
+    agent = incarnation.agent_id
+    async with async_write_transaction(pool) as conn:
+        scope = await active_scope(conn, agent, mode)
+        if scope is None or scope.epoch != lease.epoch:
+            return None
+        _ = await lock_runtime_writer(conn, incarnation)
+        opened = await aquery_one(
+            conn,
+            _OpenBoundary,
+            """
+            SELECT turn_id, started_at FROM agent_runtime_events
+            WHERE agent_id=%s AND context_id=%s AND kind='turn_opened' AND turn_id IS NOT NULL
+            ORDER BY seq DESC LIMIT 1
+            """,
+            (agent, scope.context_id),
+        )
+        if opened is None or opened.started_at is None:
+            return None
+        closing = turn_event(
+            agent,
+            scope.epoch,
+            scope.context_id,
+            opened.turn_id,
+            boundary="ended",
+            at=opened.started_at,
+        )
+        row = await aquery_one(
+            conn,
+            _LastKnownEnd,
+            """
+            SELECT (SELECT max(ended_at) FROM agent_runtime_events
+                    WHERE agent_id=%s AND turn_id=%s AND block_id IS NOT NULL) AS ended_at
+            WHERE NOT EXISTS (
+                SELECT 1 FROM agent_runtime_events WHERE agent_id=%s AND source_key=%s
+            )
+            """,
+            (agent, opened.turn_id, agent, key_bytes(closing.source_key)),
+        )
+        if row is None:
+            return None
+        if row.ended_at is not None:
+            closing = turn_event(
+                agent,
+                scope.epoch,
+                scope.context_id,
+                opened.turn_id,
+                boundary="ended",
+                at=max(opened.started_at, row.ended_at),
+            )
+        return await append_batches(
+            conn, incarnation, scope.epoch, scope.context_id, (closing,), ()
+        )
+
+
+def report_timing_coverage(
+    observations: ObservationLedger, agent_id: int, harness: str, turn_id: UUID
+) -> None:
+    coverage = observations.take_coverage(str(turn_id))
+    log = logger.warning if coverage.unmatched else logger.info
+    log(
+        "Runtime timeline timing coverage for agent {} on {}",
+        agent_id,
+        harness,
+        event="runtime_timeline_timing_coverage",
+        agent_id=agent_id,
+        harness=harness,
+        turn_id=str(turn_id),
+        observed=coverage.observed,
+        matched=coverage.matched,
+        file_derived=coverage.file_derived,
+        unmatched=coverage.unmatched,
     )
 
 
@@ -156,7 +254,7 @@ async def append_batches[Row](
     incarnation: RuntimeIncarnation,
     epoch: int,
     context: UUID,
-    events: Sequence[IndexedEvent],
+    events: Sequence[SealEvent],
     effects: Sequence[EffectIntent],
 ) -> int | None:
     if not events and not effects:

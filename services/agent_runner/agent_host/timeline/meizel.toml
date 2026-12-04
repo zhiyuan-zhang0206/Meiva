@@ -4,7 +4,8 @@ exports = ["drafts.py", "live_tracker.py", "native.py", "runtime_timeline_effect
 "__init__.py" = "strict"
 
 [uses]
-"drafts.py" = ["live_tracker.py"]
+"drafts.py" = ["live_tracker.py", "native_drafts.py"]
+"native_drafts.py" = ["live_tracker.py"]
 "turn_wiring.py" = ["drafts.py"]
 "native.py" = ["usage.py"]
 "usage_effects.py" = ["usage_recovery.py"]

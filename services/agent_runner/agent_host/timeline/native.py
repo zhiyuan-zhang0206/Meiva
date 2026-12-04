@@ -1,17 +1,27 @@
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
+from functools import partial
 from hashlib import sha256
+from typing import Literal
 from uuid import UUID
 
-from langchain_core.messages import BaseMessage, SystemMessage
+from langchain_core.messages import BaseMessage, SystemMessage, ToolMessage
 from psycopg import AsyncConnection
+from psycopg import Error as DatabaseError
 from psycopg.rows import DictRow
+from psycopg_pool import PoolTimeout
 
-from base.agents.history.native_source import has_native_quote_block, native_message_identity
+from agent.runtime.native.checkpoint import TimelineCommit
+from base.agents.history.native_source import (
+    has_native_quote_block,
+    native_message_identity,
+    native_tool_call_item,
+)
 from base.agents.history.runtime_locators import anchor_digest, source_key
 from base.agents.history.timeline import build_timeline_items
 from base.agents.history.timeline_item import TimelineItem
+from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.messages.kwargs import (
     MeivaMsgType,
     NoteTag,
@@ -22,10 +32,12 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.runtime_events.model import (
     EffectIntent,
     IndexedEvent,
+    SealEvent,
     TimelineConflictError,
+    UntimedRecoveredEvent,
     key_bytes,
 )
-from base.agents.runtime_events.timing import TurnTiming
+from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger, TurnTiming
 from base.api_contracts.runtime_event import (
     RuntimeEventKind,
     RuntimeProvenance,
@@ -34,17 +46,62 @@ from base.api_contracts.runtime_event import (
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_all, aquery_one
-from base.native_process.runtime_incarnation import RuntimeIncarnation
+from base.db.transaction import AsyncConnectionSource, async_write_transaction
+from base.log import logger
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
+from base.native_process.turn_identity import NativeTurn
 from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
     active_scope,
     append_batches,
     item_kind,
     publication_intent,
+    report_timing_coverage,
     timeline_id,
     turn_event,
 )
 from services.agent_runner.agent_host.timeline.usage import seal_native_receipts
+
+
+@dataclass(frozen=True)
+class NativeBoundaryWriter:
+    pool: AsyncConnectionSource
+    incarnation: RuntimeIncarnation
+    mode: UserDeliveryMode
+    publish_head: Callable[[int, int], Awaitable[None]] | None
+    observations: ObservationLedger
+
+    async def __call__(
+        self, turn: NativeTurn, boundary: Literal["opened", "ended"], at: datetime
+    ) -> None:
+        lease = self.incarnation.write_lease
+        if lease is None or lease.epoch is None:
+            return
+        agent = self.incarnation.agent_id
+        turn_id = timeline_id(str(lease.id), str(turn.turn))
+        try:
+            async with async_write_transaction(self.pool) as conn:
+                _ = await lock_runtime_writer(conn, self.incarnation)
+                scope = await active_scope(conn, agent, self.mode)
+                if scope is None:
+                    return
+                origin = f"{agent}/{lease.epoch}/native"
+                context = (
+                    scope.context_id
+                    if scope.epoch == lease.epoch
+                    else timeline_id(origin, "context")
+                )
+                event = turn_event(agent, lease.epoch, context, turn_id, boundary=boundary, at=at)
+                head = await append_batches(
+                    conn, self.incarnation, lease.epoch, context, (event,), ()
+                )
+            if head is not None and self.publish_head is not None:
+                await self.publish_head(agent, head)
+        except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
+            logger.warning("Native timeline turn {} deferred: {}", boundary, type(exc).__name__)
+        finally:
+            if boundary == "ended":
+                report_timing_coverage(self.observations, agent, lease.harness, turn_id)
 
 
 @dataclass(frozen=True)
@@ -83,21 +140,14 @@ async def _load_native_turn_timing[Row](
         """
         SELECT kind, block_id, started_at, ended_at
         FROM agent_runtime_events
-        WHERE agent_id=%s AND turn_id=%s
+        WHERE agent_id=%s AND turn_id=%s AND block_id IS NOT NULL
         ORDER BY seq
         """,
         (agent_id, turn),
     )
     if not rows:
         return TurnTiming(default_started_at)
-    opened_at = next(
-        (
-            row.started_at
-            for row in rows
-            if row.kind == "turn_opened" and row.started_at is not None
-        ),
-        next((row.started_at for row in rows if row.started_at is not None), default_started_at),
-    )
+    opened_at = default_started_at
     cursor = opened_at
     call_ended: dict[str, datetime] = {}
     last_call_ended: datetime | None = None
@@ -132,13 +182,11 @@ def _earliest_message_ts(messages: Sequence[BaseMessage], start: int) -> datetim
     return None
 
 
-_FALLBACK_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-
-
 @dataclass(frozen=True)
 class NativeTimelineWriter:
     mode: UserDeliveryMode
-    now: Callable[[], datetime] | None = None
+    now: Callable[[], datetime]
+    observations: ObservationLedger | None = None
 
     async def __call__(
         self,
@@ -150,13 +198,13 @@ class NativeTimelineWriter:
         *,
         final: bool,
         turn_started_at: datetime | None = None,
-    ) -> int | None:
+    ) -> TimelineCommit:
         lease = incarnation.write_lease
         if lease is None or lease.epoch is None or lease.harness != "meiva":
-            return None
+            return TimelineCommit()
         scope = await active_scope(conn, incarnation.agent_id, self.mode)
         if scope is None:
-            return None
+            return TimelineCommit()
         messages = await load_messages()
         origin = f"{incarnation.agent_id}/{lease.epoch}/native"
         context = scope.context_id if scope.epoch == lease.epoch else timeline_id(origin, "context")
@@ -183,7 +231,7 @@ class NativeTimelineWriter:
             else:
                 context = timeline_id(origin, checkpoint_id)
         turn = timeline_id(str(lease.id), str(turn_number))
-        now = truncate_utc_ms(self.now() if self.now is not None else _FALLBACK_EPOCH)
+        now = truncate_utc_ms(self.now())
         default_start = (
             truncate_utc_ms(turn_started_at)
             if turn_started_at is not None
@@ -192,6 +240,7 @@ class NativeTimelineWriter:
         timing = await _load_native_turn_timing(
             conn, incarnation.agent_id, turn, default_started_at=default_start
         )
+        matched: set[BlockIdentity] = set()
         body_events, effects = project_native_messages(
             incarnation.agent_id,
             lease.epoch,
@@ -202,9 +251,11 @@ class NativeTimelineWriter:
             start,
             scope,
             timing=timing,
+            observations=self.observations,
+            matched=matched,
         )
         body_events, effects = await reuse_native_bodies(
-            conn, incarnation.agent_id, lease.epoch, context, body_events, effects
+            conn, incarnation.agent_id, lease.epoch, context, body_events, effects, at=now
         )
         events = [
             turn_event(
@@ -232,9 +283,15 @@ class NativeTimelineWriter:
         usage = await seal_native_receipts(
             conn, incarnation, checkpoint_id, turn_number, messages[start:]
         )
-        return await append_batches(
+        head = await append_batches(
             conn, incarnation, lease.epoch, context, events, [*effects, *usage]
         )
+        committed = (
+            partial(self.observations.acknowledge, matched)
+            if self.observations is not None
+            else None
+        )
+        return TimelineCommit(head, committed)
 
 
 _STANDING_HEAD_NOTE_TAGS = frozenset(
@@ -282,8 +339,8 @@ def _native_item_end_ts(
     message: BaseMessage,
     block: int,
     item_created_at: str | None,
-    fallback: datetime,
-) -> datetime:
+    fallback: datetime | None,
+) -> datetime | None:
     kwargs = read_meiva_kwargs(message)
     block_ended = kwargs.get("meiva_block_ended_at")
     if isinstance(block_ended, dict):
@@ -306,6 +363,32 @@ def _native_entity(message: BaseMessage, context: UUID, position: int) -> tuple[
     return f"position/{context}/{position}", None
 
 
+def _native_block_times(
+    message: BaseMessage,
+    item: TimelineItem,
+    kind: RuntimeEventKind,
+    identity: BlockIdentity,
+    block: int,
+    *,
+    timing: TurnTiming | None,
+    call_key: str | None,
+    observations: ObservationLedger | None,
+    matched: set[BlockIdentity] | None,
+) -> tuple[datetime, datetime] | None:
+    reading = observations.get(identity) if observations is not None else None
+    if reading is not None and reading.ended_at is not None:
+        if timing is not None:
+            _ = timing.finish(kind.value, reading.started_at, reading.ended_at, call_key=call_key)
+        if matched is not None:
+            matched.add(identity)
+        return reading.started_at, reading.ended_at
+    fallback = timing.cursor if timing is not None else None
+    stamp = _native_item_end_ts(message, block, item.created_at, fallback)
+    if stamp is None or timing is None:
+        return None
+    return timing.complete(kind.value, stamp, call_key=call_key)
+
+
 def _project_native_item(
     item: TimelineItem,
     *,
@@ -319,9 +402,11 @@ def _project_native_item(
     scope: TimelineScope,
     standing_head: frozenset[int],
     inherited_end: int,
-    timing: TurnTiming,
+    timing: TurnTiming | None,
     emit_publications: bool,
-) -> tuple[IndexedEvent, EffectIntent | None] | None:
+    observations: ObservationLedger | None,
+    matched: set[BlockIdentity] | None,
+) -> tuple[SealEvent, EffectIntent | None] | None:
     position, block = (int(piece) for piece in item.item_id.split("."))
     kind = (
         RuntimeEventKind.STANDING_NOTE
@@ -336,30 +421,45 @@ def _project_native_item(
     key = source_key(agent, f"{epoch}/native", f"{entity}/{block}", kind.value)
     inherited = position < inherited_end
     block_id = timeline_id(str(turn), item.item_id)
-    observed_end = _native_item_end_ts(message, block, item.created_at, timing.cursor)
-    started_at, ended_at = timing.complete(
-        kind.value,
-        observed_end,
-        call_key=str(block_id) if kind is RuntimeEventKind.TOOL_CALL else None,
+    call_item = (
+        native_tool_call_item(messages, position, message.tool_call_id)
+        if isinstance(message, ToolMessage) and kind is RuntimeEventKind.TOOL_RESULT
+        else item.item_id
     )
-    event = IndexedEvent(
-        epoch=epoch,
-        context_id=context,
-        turn_id=turn,
-        block_id=block_id,
-        kind=kind,
-        source_key=key,
-        semantic_digest=anchor,
-        provenance=RuntimeProvenance.INHERITED if inherited else RuntimeProvenance.NATIVE,
-        visible=True,
-        quote_eligible=has_native_quote_block(message, block),
-        checkpoint_id=checkpoint_id,
-        start_pos=position,
-        end_pos=end,
-        block_pos=block,
-        anchor_digest=anchor,
-        started_at=started_at,
-        ended_at=ended_at,
+    call_key = str(timeline_id(str(turn), call_item)) if call_item is not None else None
+    identity = BlockIdentity(str(turn), kind.value, str(block_id))
+    times = _native_block_times(
+        message,
+        item,
+        kind,
+        identity,
+        block,
+        timing=timing,
+        call_key=call_key,
+        observations=observations,
+        matched=matched,
+    )
+    fields = {
+        "epoch": epoch,
+        "context_id": context,
+        "turn_id": turn,
+        "block_id": block_id,
+        "kind": kind,
+        "source_key": key,
+        "semantic_digest": anchor,
+        "provenance": RuntimeProvenance.INHERITED if inherited else RuntimeProvenance.NATIVE,
+        "visible": True,
+        "quote_eligible": has_native_quote_block(message, block),
+        "checkpoint_id": checkpoint_id,
+        "start_pos": position,
+        "end_pos": end,
+        "block_pos": block,
+        "anchor_digest": anchor,
+    }
+    event = (
+        UntimedRecoveredEvent.model_validate(fields)
+        if times is None
+        else IndexedEvent.model_validate({**fields, "started_at": times[0], "ended_at": times[1]})
     )
     intent: EffectIntent | None = None
     if emit_publications and not inherited and kind is RuntimeEventKind.REPLY and message_id:
@@ -379,22 +479,18 @@ def project_native_messages(
     *,
     emit_publications: bool = True,
     timing: TurnTiming | None = None,
-    fallback_now: datetime | None = None,
-) -> tuple[list[IndexedEvent], list[EffectIntent]]:
+    observations: ObservationLedger | None = None,
+    matched: set[BlockIdentity] | None = None,
+) -> tuple[list[SealEvent], list[EffectIntent]]:
     projected, end = build_timeline_items(
         messages,
         inputs=TimestampPolicy.off(),
         start=start,
         sealed_positions=range(start, len(messages)),
     )
-    if timing is None:
-        base_ts = _earliest_message_ts(messages, start) or (
-            truncate_utc_ms(fallback_now) if fallback_now is not None else _FALLBACK_EPOCH
-        )
-        timing = TurnTiming(base_ts)
     standing_head = _standing_head_positions(messages)
     inherited_end = _inherited_prefix_end(messages)
-    events: list[IndexedEvent] = []
+    events: list[SealEvent] = []
     effects: list[EffectIntent] = []
     for item in projected:
         pair = _project_native_item(
@@ -411,6 +507,8 @@ def project_native_messages(
             inherited_end=inherited_end,
             timing=timing,
             emit_publications=emit_publications,
+            observations=observations,
+            matched=matched,
         )
         if pair is None:
             continue
@@ -426,9 +524,11 @@ async def reuse_native_bodies[Row](
     agent: int,
     epoch: int,
     context: UUID,
-    events: list[IndexedEvent],
+    events: list[SealEvent],
     effects: list[EffectIntent],
-) -> tuple[list[IndexedEvent], list[EffectIntent]]:
+    *,
+    at: datetime | None = None,
+) -> tuple[list[SealEvent], list[EffectIntent]]:
     if not events:
         return events, effects
     sealed = {
@@ -441,7 +541,7 @@ async def reuse_native_bodies[Row](
             (agent, [key_bytes(event.source_key) for event in events]),
         )
     }
-    fresh: list[IndexedEvent] = []
+    fresh: list[SealEvent] = []
     admitted: set[str] = set()
     for event in events:
         previous = sealed.get(key_bytes(event.source_key))
@@ -454,19 +554,20 @@ async def reuse_native_bodies[Row](
                 "A retained checkpoint message changed its sealed semantics"
             )
         key = source_key(agent, str(context), event.source_key, "context_membership")
+        fields = {
+            "epoch": epoch,
+            "context_id": context,
+            "kind": RuntimeEventKind.CONTEXT_MEMBERSHIP,
+            "source_key": key,
+            "semantic_digest": sha256(key.encode()).hexdigest(),
+            "provenance": RuntimeProvenance.HOST,
+            "visible": False,
+            "member_from": previous.seq,
+            "member_to": previous.seq,
+        }
         fresh.append(
-            IndexedEvent(
-                epoch=epoch,
-                context_id=context,
-                kind=RuntimeEventKind.CONTEXT_MEMBERSHIP,
-                source_key=key,
-                semantic_digest=sha256(key.encode()).hexdigest(),
-                provenance=RuntimeProvenance.HOST,
-                visible=False,
-                member_from=previous.seq,
-                member_to=previous.seq,
-                started_at=event.started_at,
-                ended_at=event.started_at,
-            )
+            UntimedRecoveredEvent.model_validate(fields)
+            if at is None
+            else IndexedEvent.model_validate({**fields, "started_at": at, "ended_at": at})
         )
     return fresh, [effect for effect in effects if effect.source_key in admitted]

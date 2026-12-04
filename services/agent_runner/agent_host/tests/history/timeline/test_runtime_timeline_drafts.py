@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 import psycopg
+import pytest
 from psycopg_pool import AsyncConnectionPool
+from pydantic import ValidationError
 
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
+from base.agents.history.runtime_locators import source_key
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.live_drafts import (
     LIVE_DRAFTS_TTL_S,
@@ -17,11 +21,15 @@ from base.agents.runtime_events.live_drafts import (
     MAX_SNAPSHOT_TOTAL_CHARS,
     RuntimeDraftSnapshot,
     bound_snapshot,
+    clear_live_drafts,
     read_live_drafts,
 )
-from base.api_contracts.runtime_event import ActiveDraftBlock, format_utc_ms
+from base.agents.runtime_events.model import IndexedEvent
+from base.api_contracts.runtime_event import ActiveDraftBlock, RuntimeEventV2, format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.clock.tests.fakes import clock_over, system_clock
+from base.clock.tests.manual_timers import ManualTimers
 from base.db import Database, create_agent
 from base.events.live.bus import EventBus
 from base.events.live.projection import (
@@ -64,10 +72,85 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
+from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
+
+
+@pytest.mark.parametrize("model", [ActiveDraftBlock, TimelineDraft, RuntimeEventV2, IndexedEvent])
+def test_runtime_timing_models_reject_inverted_timestamps(
+    model: type[ActiveDraftBlock | TimelineDraft | RuntimeEventV2 | IndexedEvent],
+) -> None:
+    at = datetime(2026, 12, 4, 5, 0, 0, 125000, tzinfo=UTC)
+    end = at - timedelta(milliseconds=125)
+    context_id, turn_id = uuid4(), uuid4()
+    fields: dict[str, object] = {
+        "kind": "reply",
+        "turn_id": str(turn_id),
+        "started_at": format_utc_ms(at),
+        "ended_at": format_utc_ms(end),
+    }
+    if model is TimelineDraft or model is ActiveDraftBlock:
+        fields.update(block_id="block", delta_seq="1", text="Reply", done=True)
+        if model is TimelineDraft:
+            fields.update(agent_id=1, epoch=0, context_id=str(context_id), op="replace")
+    else:
+        fields.update(
+            epoch=0,
+            context_id=str(context_id),
+            provenance="host",
+            source_key=source_key(1, "test", "event", "reply"),
+        )
+        if model is RuntimeEventV2:
+            fields.update(
+                agent_id=1, seq="1", schema_version=2, block_id=None, body_state="offline"
+            )
+        else:
+            fields.update(
+                semantic_digest="b" * 64,
+                visible=True,
+                quote_eligible=False,
+            )
+    with pytest.raises(ValidationError, match="ended_at must not precede started_at"):
+        _ = model.model_validate(fields)
+    fields["ended_at"] = format_utc_ms(at)
+    _ = model.model_validate(fields)
+    del fields["started_at"]
+    with pytest.raises(ValidationError, match="started_at"):
+        _ = model.model_validate(fields)
 
 
 async def _noop_stop(_verb: Literal["restart", "terminate"] | None) -> None:
     return None
+
+
+async def test_throttled_snapshot_flushes_the_last_delta_without_more_frames(
+    db_conn: psycopg.Connection, event_bus: EventBus
+) -> None:
+    agent = create_agent(db_conn)
+    timers = ManualTimers()
+    clock = clock_over(timers)
+    tracker = LiveBlockTracker(
+        agent_id=agent, epoch=0, context_id="context", turn_id="turn", turn_started_at=clock.now()
+    )
+    payloads: list[str] = []
+    try:
+        assert tracker.emit(
+            "block", "reasoning", "initial", replace=False, now=clock.now(), enqueue=payloads.append
+        )
+        await tracker.sync_snapshot(event_bus, force=True, clock=clock)
+        assert tracker.emit(
+            "block", "reasoning", " tail", replace=False, now=clock.now(), enqueue=payloads.append
+        )
+        await tracker.sync_snapshot(event_bus, force=False, clock=clock)
+        async with asyncio.timeout(2):
+            while True:
+                snapshot = await read_live_drafts(event_bus, agent)
+                if snapshot is not None and snapshot.blocks[0].delta_seq == "2":
+                    assert snapshot.blocks[0].text == "initial tail"
+                    break
+        assert timers.sleeps == [0.5]
+    finally:
+        await tracker.stop_snapshots()
+        _ = await clear_live_drafts(event_bus, agent)
 
 
 def _native_writer() -> tuple[NativeDrafts, int, str]:
@@ -411,7 +494,7 @@ async def test_external_drafts_codex_reasoning_text_tools_and_compaction(
     )
     await observer.observe(ToolResult("codex-1", "cmd-1", False, "1 passed"), session_id)
     await observer.observe(TextDelta("codex-1", "All green", "msg-9"), session_id)
-    await observer.observe(AssistantText("codex-1", "All green"), session_id)
+    await observer.observe(AssistantText("codex-1", "All green", block="msg-9"), session_id)
     await observer.observe(ContextCompacted(turn_id="codex-1"), session_id)
 
     parsed = [EVENT_ADAPTER.validate_json(raw) for raw in emitted]
@@ -443,10 +526,12 @@ async def test_external_drafts_claude_keyed_dedup_chunking_and_steered_input(
     )
     steered_id, steered_key = _insert_claimed_inbound(db_conn, agent, "Steered follow-up")
     emitted: list[str] = []
-    observer = ExternalDrafts(aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None)
+    observer = ExternalDrafts(
+        aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None, clock=system_clock()
+    )
     await observer.observe(TurnStarted("cl-1", TurnOrigin.INPUT, (), 1), session_id)
     await observer.observe(HarnessReasoningDelta("cl-1", "keyed think", "m1:0"), session_id)
-    await observer.observe(ReasoningText("cl-1", "keyed think"), session_id)
+    await observer.observe(ReasoningText("cl-1", "keyed think", block="m1:0"), session_id)
     await observer.observe(
         ToolUse("cl-1", "tu-big", "Bash", {"command": "cat big.log"}), session_id
     )
@@ -454,7 +539,7 @@ async def test_external_drafts_claude_keyed_dedup_chunking_and_steered_input(
     await observer.observe(ToolResult("cl-1", "tu-big", True, big_output), session_id)
     await observer.observe(InputInContext(steered_key, "cl-1", 1), session_id)
     await observer.observe(TextDelta("cl-1", "Done", "m2:0"), session_id)
-    await observer.observe(AssistantText("cl-1", "Done"), session_id)
+    await observer.observe(AssistantText("cl-1", "Done", block="m2:0"), session_id)
 
     drafts = [TimelineDraft.model_validate_json(raw) for raw in emitted]
     assert [d.text for d in _drafts_by_kind(drafts, "reasoning", nonempty=True)] == ["keyed think"]
@@ -685,11 +770,18 @@ async def test_spec_section4_turn_end_closes_all_open_blocks_before_finish(
         "SELECT COUNT(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='turn_ended'",
         (agent,),
     ).fetchone()
-    assert turn_ended_before is not None and turn_ended_before[0] == 0
+    assert turn_ended_before is not None and turn_ended_before[0] == 1
     await observer.finish(force=True)
     turn_ended_after = db_conn.execute(
         "SELECT COUNT(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='turn_ended'",
         (agent,),
     ).fetchone()
     assert turn_ended_after is not None and turn_ended_after[0] == 1
+    _, next_key = _insert_claimed_inbound(db_conn, agent, "Continue later")
+    now_box[0] = t0 + timedelta(minutes=10)
+    await observer.observe(TurnStarted("t-next", TurnOrigin.INPUT, (next_key,), 2), session_id)
+    assert db_conn.execute(
+        "SELECT ended_at FROM agent_runtime_events WHERE agent_id=%s AND kind='turn_ended'",
+        (agent,),
+    ).fetchall() == [(t0 + timedelta(seconds=5),)]
     await observer.finish(force=True)

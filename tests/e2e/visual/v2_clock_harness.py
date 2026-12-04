@@ -209,6 +209,26 @@ class I3Scenario:
     def block_frames(self, block_id: str) -> list[dict[str, object]]:
         return [frame for frame in self.sse_frames if frame.get("block_id") == block_id]
 
+    def draft_sequence(self, stage: str, block_id: str) -> int:
+        drafts = self.pages[stage]["active_drafts"]
+        assert is_object_list(drafts)
+        [block] = [
+            block for block in drafts if is_object_dict(block) and block.get("block_id") == block_id
+        ]
+        return int(str(block["delta_seq"]))
+
+    def assert_boundary_rows_hidden(self, page: Page, stage: str) -> None:
+        items = self.pages[stage]["items"]
+        assert is_object_list(items)
+        boundary_ids = [
+            str(item["source_key"])
+            for item in items
+            if is_object_dict(item) and item["kind"] in ("turn_opened", "turn_ended")
+        ]
+        assert boundary_ids
+        for boundary_id in boundary_ids:
+            assert page.locator(f'[data-item-id="{boundary_id}"]').count() == 0
+
     def head(self, stage: str) -> dict[str, object]:
         head_seq = self.pages[stage]["head_seq"]
         [frame] = [frame for frame in self.sse_frames if frame.get("head_seq") == head_seq]
@@ -230,13 +250,11 @@ class V2BackendState:
     status: str = "running"
     after_seq_requests: list[str] = field(default_factory=list)
 
-    def timeline_page_for(self, agent_id: int, after_seq: str | None) -> dict[str, object]:
-        stage = self.stage if agent_id == self.scenario.agent_id else "other_agent"
-        snapshot = self.scenario.pages[stage]
+    def timeline_page_for(self, after_seq: str | None) -> dict[str, object]:
+        snapshot = self.scenario.pages[self.stage]
         if after_seq is None:
             return snapshot
-        if agent_id == self.scenario.agent_id:
-            self.after_seq_requests.append(after_seq)
+        self.after_seq_requests.append(after_seq)
         items = snapshot["items"]
         assert is_object_list(items)
         return {
@@ -272,13 +290,12 @@ def _stub_response(
             "fork_source_checkpoint_id": None,
             "last_probe_at": None,
         }
-    if path in {f"{primary}/timeline/v2", f"{secondary}/timeline/v2"}:
-        agent_id = (
-            state.scenario.agent_id
-            if path.startswith(f"{primary}/")
-            else state.scenario.other_agent_id
-        )
-        return state.timeline_page_for(agent_id, qs.get("after_seq", [None])[0])
+    if path == f"{primary}/timeline/v2":
+        return state.timeline_page_for(qs.get("after_seq", [None])[0])
+    if path == f"{secondary}/timeline/v2":
+        return {"route": "legacy", "legacy_route": f"{secondary}/timeline"}
+    if path == f"{secondary}/timeline":
+        return {"items": [], "msg_count": 0, "has_more": False, "current_epoch": 0}
     parent, _, resource = path.rpartition("/")
     return _AGENT_API_STUBS.get(resource) if parent in {primary, secondary} else None
 

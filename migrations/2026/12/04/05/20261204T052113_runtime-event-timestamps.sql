@@ -1,8 +1,8 @@
 -- Add nullable server-side timestamps (started_at, ended_at) to agent_runtime_events
--- and retire the unused phase_changed event kind. A NOT VALID check constraint enforces
--- non-null ordered timestamps on every new INSERT/UPDATE without rewriting existing
--- historical rows; NULL denotes unknown timing until scripts/data_plane_ops/backfill_runtime_event_times.py
--- populates derivable historical rows.
+-- and retire the unused phase_changed event kind. Unknown timestamps remain NULL
+-- in pairs. The check validates existing rows without rewriting them.
+SET LOCAL lock_timeout = '500ms';
+
 DO $$
 BEGIN
     IF to_regclass('public.agent_runtime_events') IS NULL THEN
@@ -11,16 +11,22 @@ BEGIN
 
     ALTER TABLE public.agent_runtime_events
         ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ,
-        ADD COLUMN IF NOT EXISTS ended_at TIMESTAMPTZ;
-
-    DELETE FROM public.agent_runtime_events
-    WHERE kind = 'phase_changed';
+        ADD COLUMN IF NOT EXISTS ended_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS turn_anchor JSONB;
 
     ALTER TABLE public.agent_runtime_events
         DROP CONSTRAINT IF EXISTS agent_runtime_events_time_order_check,
         ADD CONSTRAINT agent_runtime_events_time_order_check
-            CHECK (started_at IS NOT NULL AND ended_at IS NOT NULL AND ended_at >= started_at)
-            NOT VALID;
+            CHECK (
+                (started_at IS NULL AND ended_at IS NULL)
+                OR (started_at IS NOT NULL AND ended_at IS NOT NULL AND ended_at >= started_at)
+            ),
+        DROP CONSTRAINT IF EXISTS agent_runtime_events_turn_anchor_check,
+        ADD CONSTRAINT agent_runtime_events_turn_anchor_check
+            CHECK (
+                turn_anchor IS NULL
+                OR (kind = 'turn_opened' AND jsonb_typeof(turn_anchor) = 'object')
+            );
 
     ALTER TABLE public.agent_runtime_events
         DROP CONSTRAINT IF EXISTS agent_runtime_events_kind_check,

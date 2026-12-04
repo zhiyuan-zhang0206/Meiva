@@ -23,6 +23,7 @@ import type {
   ResolvedConfigView,
   AnswerQuestions,
   AnswerQuestionsResult,
+  AttentionFocusIn,
   QuestionItem,
   RestartAgentResponse,
   RetryLaunchAccepted,
@@ -119,6 +120,10 @@ export function createControlApi(http: Http) {
         signal,
         "stats dashboard",
       );
+    },
+
+    recordAttentionFocus: (body: AttentionFocusIn): Promise<void> => {
+      return f("/api/attention/focus", postJson(body)).then(http.accepted);
     },
 
     getFiringAlerts: (): Promise<FiringAlerts> => {
