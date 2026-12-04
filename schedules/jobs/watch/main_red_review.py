@@ -173,6 +173,7 @@ def first_suspect(previous: Mapping[str, Entry], current: Mapping[str, Entry]) -
 def backfill_reviews(
     entries: dict[str, Entry],
     workflow: str,
+    started: datetime,
     history: Callable[[str], tuple[RunFacts, ...]],
     read_case: CaseReader,
     open_card: Callable[[Card], int],
@@ -188,6 +189,7 @@ def backfill_reviews(
         and entry.state == STATE_SUSPECTED
         and entry.opportunities > 0
         and entry.review_run_id == 0
+        and entry.first_seen_at >= started
     }
     if not pending:
         return

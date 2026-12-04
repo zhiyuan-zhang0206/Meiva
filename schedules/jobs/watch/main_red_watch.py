@@ -764,6 +764,7 @@ def watch_once(
             backfill_reviews(
                 entries,
                 workflow,
+                started,
                 review_history,
                 read_case,
                 open_card,

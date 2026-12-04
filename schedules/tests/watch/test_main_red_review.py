@@ -320,3 +320,48 @@ def test_the_suspect_window_default_is_the_configured_default() -> None:
 
     hours = DaemonSettings.model_fields["main_red_watch_suspect_window_hours"].default
     assert timedelta(hours=hours) == SUSPECT_WINDOW
+
+
+def test_a_suspect_from_before_the_ledger_started_is_not_backfilled_into_a_card(
+    tmp_path: Path,
+) -> None:
+    cards: list[Card] = []
+    events: list[Mapping[str, object]] = []
+    round_once(tmp_path, (red(),), CaseOutcome.UNREADABLE, cards, [], events)
+    state = load_state(tmp_path / STATE_FILE)
+    name = "ci.yml::" + CASE
+    started = FIRST + timedelta(hours=19)
+    save_state(
+        tmp_path / STATE_FILE,
+        replace(
+            state,
+            entries={name: replace(state.entries[name], opportunities=1)},
+            read_attempts={"ci.yml": {11: 1}},
+            started_at=started.isoformat(),
+        ),
+    )
+    before_start = RunFacts("ci.yml", "old", FIRST + timedelta(hours=8), "success", (), run_id=11)
+    reads: list[int] = []
+
+    def read_case(_entry: object, run: RunFacts) -> CaseObservation:
+        reads.append(run.run_id)
+        return CaseObservation(CaseOutcome.PASSED, "real case")
+
+    for _ in range(2):
+        _watch_once(
+            state_path=tmp_path / STATE_FILE,
+            now=FIRST + timedelta(hours=20),
+            fetch=lambda _workflow, _seen: (),
+            last_start=lambda _: FIRST,
+            open_card=lambda card: cards.append(card) or 101,
+            close_card=lambda _i, _why: None,
+            emit=events.append,
+            workflows=("ci.yml",),
+            liveness=(),
+            notify=None,
+            read_case=read_case,
+            review_history=lambda _: (before_start, red()),
+        )
+
+    assert cards == [] and reads == []
+    assert name in load_state(tmp_path / STATE_FILE).entries
