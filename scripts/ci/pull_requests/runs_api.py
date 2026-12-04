@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from dataclasses import dataclass
 
@@ -16,6 +17,25 @@ __all__ = [
 
 _GH_TIMEOUT_SECONDS = 60.0
 _MAX_GH_ATTEMPTS = 4
+_TRANSIENT_STATUS = re.compile(r"(?<!\d)(429|500|502|503|504)(?!\d)")
+_TRANSIENT_CONNECTION_FAILURES = (
+    '": eof',
+    '": unexpected eof',
+    "i/o timeout",
+    "tls handshake timeout",
+    "client.timeout",
+    "context deadline exceeded",
+    "connection reset",
+    "connection refused",
+    "network is unreachable",
+)
+
+
+def _is_transient(detail: str) -> bool:
+    lowered = detail.lower()
+    return _TRANSIENT_STATUS.search(detail) is not None or any(
+        marker in lowered for marker in _TRANSIENT_CONNECTION_FAILURES
+    )
 
 
 class CiRunsError(RuntimeError):
@@ -52,7 +72,7 @@ def run_gh(args: list[str], stats: FetchStats, *, run_process: GhProcess, timers
             if result.returncode == 0:
                 return result.stdout
             detail = (result.stderr or result.stdout or "").strip()
-            retryable = any(code in detail for code in ("429", "500", "502", "503", "504"))
+            retryable = _is_transient(detail)
         if not retryable or attempt == _MAX_GH_ATTEMPTS - 1:
             raise CiRunsError(f"gh api {' '.join(args[:2])} failed: {detail[-500:]}")
         stats.retries += 1
