@@ -68,6 +68,9 @@ class ObservationLedger:
     def end_turn(self, turn_id: str) -> None:
         _ = self._active.pop(turn_id, None)
 
+    def is_active(self, turn_id: str) -> bool:
+        return turn_id in self._active
+
     def note_unkeyed(self, turn_id: str, kind: str) -> None:
         if (kinds := self._active.get(turn_id)) is not None:
             kinds.add(kind)

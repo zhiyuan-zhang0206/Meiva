@@ -7,10 +7,13 @@ from typing import Literal
 from uuid import uuid4
 
 import psycopg
+import pytest
 from psycopg_pool import AsyncConnectionPool
+from pydantic import ValidationError
 
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
+from base.agents.history.runtime_locators import source_key
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.live_drafts import (
     LIVE_DRAFTS_TTL_S,
@@ -21,7 +24,8 @@ from base.agents.runtime_events.live_drafts import (
     clear_live_drafts,
     read_live_drafts,
 )
-from base.api_contracts.runtime_event import ActiveDraftBlock, format_utc_ms
+from base.agents.runtime_events.model import IndexedEvent
+from base.api_contracts.runtime_event import ActiveDraftBlock, RuntimeEventV2, format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import clock_over, system_clock
@@ -69,6 +73,49 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
 from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
+
+
+@pytest.mark.parametrize("model", [ActiveDraftBlock, TimelineDraft, RuntimeEventV2, IndexedEvent])
+def test_runtime_timing_models_reject_inverted_timestamps(
+    model: type[ActiveDraftBlock | TimelineDraft | RuntimeEventV2 | IndexedEvent],
+) -> None:
+    at = datetime(2026, 12, 4, 5, 0, 0, 125000, tzinfo=UTC)
+    end = at - timedelta(milliseconds=125)
+    context_id, turn_id = uuid4(), uuid4()
+    fields: dict[str, object] = {
+        "kind": "reply",
+        "turn_id": str(turn_id),
+        "started_at": format_utc_ms(at),
+        "ended_at": format_utc_ms(end),
+    }
+    if model is TimelineDraft or model is ActiveDraftBlock:
+        fields.update(block_id="block", delta_seq="1", text="Reply", done=True)
+        if model is TimelineDraft:
+            fields.update(agent_id=1, epoch=0, context_id=str(context_id), op="replace")
+    else:
+        fields.update(
+            epoch=0,
+            context_id=str(context_id),
+            provenance="host",
+            source_key=source_key(1, "test", "event", "reply"),
+        )
+        if model is RuntimeEventV2:
+            fields.update(
+                agent_id=1, seq="1", schema_version=2, block_id=None, body_state="offline"
+            )
+        else:
+            fields.update(
+                semantic_digest="b" * 64,
+                visible=True,
+                quote_eligible=False,
+            )
+    with pytest.raises(ValidationError, match="ended_at must not precede started_at"):
+        _ = model.model_validate(fields)
+    fields["ended_at"] = format_utc_ms(at)
+    _ = model.model_validate(fields)
+    del fields["started_at"]
+    with pytest.raises(ValidationError, match="started_at"):
+        _ = model.model_validate(fields)
 
 
 async def _noop_stop(_verb: Literal["restart", "terminate"] | None) -> None:
@@ -730,4 +777,11 @@ async def test_spec_section4_turn_end_closes_all_open_blocks_before_finish(
         (agent,),
     ).fetchone()
     assert turn_ended_after is not None and turn_ended_after[0] == 1
+    _, next_key = _insert_claimed_inbound(db_conn, agent, "Continue later")
+    now_box[0] = t0 + timedelta(minutes=10)
+    await observer.observe(TurnStarted("t-next", TurnOrigin.INPUT, (next_key,), 2), session_id)
+    assert db_conn.execute(
+        "SELECT ended_at FROM agent_runtime_events WHERE agent_id=%s AND kind='turn_ended'",
+        (agent,),
+    ).fetchall() == [(t0 + timedelta(seconds=5),)]
     await observer.finish(force=True)

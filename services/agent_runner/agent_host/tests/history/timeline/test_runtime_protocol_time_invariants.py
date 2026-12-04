@@ -25,11 +25,12 @@ from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.runtime_events.live_drafts import RuntimeDraftSnapshot, read_live_drafts
-from base.agents.runtime_events.timing import ObservationLedger
+from base.agents.runtime_events.timing import ObservationLedger, TurnTiming
 from base.api_contracts.runtime_event import ActiveDraftBlock, format_utc_ms, parse_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
+from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database, create_agent
 from base.events.live import projection as live_ev
 from base.events.live.bus import EventBus
@@ -41,7 +42,7 @@ from base.lm.harness.session.transcript.record_file import UnreadRows
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources, NativeTurn
 from services.agent_runner.agent_host.daemon import build_checkpointer
-from services.agent_runner.agent_host.runtime_timeline import TimelineScope
+from services.agent_runner.agent_host.runtime_timeline import TimelineScope, close_dangling_turn
 from services.agent_runner.agent_host.scheduling.record_recovery.files import ZERO_CUT, ReadBudget
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     BindingSpec,
@@ -64,6 +65,32 @@ _RFC3339_MS_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
 _CONTENT_KINDS = frozenset({"input", "reasoning", "tool_call", "tool_result", "reply", "narration"})
 type _TurnTimes = tuple[datetime, datetime, datetime, datetime, datetime, datetime]
 type _TimedBlock = tuple[str, str | None, datetime, datetime]
+
+
+def test_turn_timing_preserves_milliseconds_and_clamps_regressing_observations() -> None:
+    opened_at = datetime(2026, 12, 4, 5, 0, 0, 125000, tzinfo=UTC)
+    older = opened_at - timedelta(seconds=2)
+    later = opened_at + timedelta(milliseconds=341)
+    clock = TurnTiming(opened_at, cursor=older)
+    assert clock.complete("reasoning", later) == (opened_at, later)
+    assert clock.instant(older) == (later, later)
+    assert clock.finish("reply", opened_at, older) == later
+    future_start = later + timedelta(milliseconds=142)
+    assert clock.finish("reply", future_start, older) == future_start
+
+
+def test_tool_results_keep_their_call_end_with_parallel_tools() -> None:
+    opened_at = datetime(2026, 12, 4, 5, 0, 0, 125000, tzinfo=UTC)
+    first = opened_at + timedelta(milliseconds=103)
+    second = opened_at + timedelta(milliseconds=346)
+    reply = opened_at + timedelta(milliseconds=705)
+    clock = TurnTiming(opened_at)
+    assert clock.complete("tool_call", first, call_key="alpha") == (opened_at, first)
+    assert clock.complete("tool_call", second, call_key="beta") == (first, second)
+    assert clock.complete("reply", reply) == (second, reply)
+    assert clock.start_for("tool_result", call_key="alpha") == first
+    assert clock.start_for("tool_result", call_key="beta") == second
+    assert clock.start_for("tool_result", call_key="unknown") == second
 
 
 async def _no_wakes(
@@ -466,7 +493,10 @@ def _recover_record(store: RecordStore, batch_rows: int) -> OwnerRecordRecovery:
 
 
 @pytest.mark.parametrize("harness", _RECORDED_HARNESSES)
-@pytest.mark.parametrize(("batch_rows", "finish_first"), [(1, False), (2, True), (256, False)])
+@pytest.mark.parametrize(
+    ("batch_rows", "finish_first"),
+    [(1, False), (2, True), (256, False), (seeded_rng(9499).randint(3, 8), True)],
+)
 async def test_i1_i2_real_cli_record_matches_live_by_block_identity(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
@@ -537,7 +567,55 @@ async def test_i1_i2_real_cli_record_matches_live_by_block_identity(
     ).fetchone() == (0,)
 
 
+async def test_crash_recovery_uses_real_record_before_closing_turn(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    tmp_path: Path,
+) -> None:
+    harness = "antigravity"
+    events = _recording(harness)
+    t0, opened = events[0]
+    _, completed = events[-1]
+    assert isinstance(opened, lh.TurnStarted) and isinstance(completed, lh.TurnCompleted)
+    session = completed.session_id
+    assert session is not None
+    record_path = tmp_path / "transcript_full.jsonl"
+    agent, machine, owner, store = await _register_record(
+        db_conn,
+        aops_pool,
+        database,
+        record_path,
+        harness=harness,
+        session_id=session,
+        input_key=opened.keys[0],
+        observations=ObservationLedger(128),
+        at=t0,
+    )
+    clock = _SteppableClock(t0)
+    observer = ExternalDrafts(
+        aops_pool,
+        owner,
+        UserDeliveryMode.NAIVE,
+        lambda _raw: None,
+        None,
+        clock=clock.clock(),
+        observations=ObservationLedger(128),
+    )
+    await observer.observe(opened, session)
+    _fill_record(record_path, harness)
+    await _recover_record(store, 1).recover(owner, machine)
+    assert await close_dangling_turn(aops_pool, owner, UserDeliveryMode.NAIVE) is not None
+    rows = _load_persisted_rows(db_conn, agent)
+    by_kind = {kind: (started, ended) for kind, _, started, ended in rows}
+    start, end = by_kind["reply"]
+    assert by_kind["turn_opened"][0] <= start <= end <= by_kind["turn_ended"][1]
+    assert end == datetime(2026, 12, 4, 8, 20, 39, tzinfo=UTC)
+    assert by_kind["turn_ended"][1] == max(row[3] for row in rows[:-1])
+
+
 @pytest.mark.parametrize("harness", _RECORDED_HARNESSES)
+@pytest.mark.parametrize("observe_reply", [True, False])
 async def test_reply_is_published_before_an_unfinished_tool_closes(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
@@ -545,6 +623,7 @@ async def test_reply_is_published_before_an_unfinished_tool_closes(
     event_bus: EventBus,
     tmp_path: Path,
     harness: str,
+    observe_reply: bool,
 ) -> None:
     events = _recording(harness)
     t0, opened = events[0]
@@ -577,9 +656,14 @@ async def test_reply_is_published_before_an_unfinished_tool_closes(
         observations=observations,
     )
     for at, event in events:
-        if not isinstance(event, (lh.ToolResult, lh.TurnCompleted)):
-            clock.set(at)
-            await observer.observe(event, session)
+        if isinstance(event, (lh.ToolResult, lh.TurnCompleted)):
+            continue
+        if not observe_reply and isinstance(
+            event, (lh.AssistantText, lh.TextBlockCompleted, lh.TextDelta)
+        ):
+            continue
+        clock.set(at)
+        await observer.observe(event, session)
     _fill_record(record_path, harness)
     await recovery.recover(owner, machine)
     await _assert_early_publication(db_conn, database, event_bus, agent, machine, clock)

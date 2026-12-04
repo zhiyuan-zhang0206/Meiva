@@ -385,7 +385,9 @@ class _RecordSettlement:
             self.matched.add(identity)
             return True
         if reading is not None or (
-            identity.kind in _OBSERVED_CONTENT and observations.waits_for_observation(identity)
+            identity.kind in _OBSERVED_CONTENT
+            and identity.kind != RuntimeEventKind.REPLY.value
+            and observations.waits_for_observation(identity)
         ):
             self.defer(row, UUID(identity.turn_id))
             return False
@@ -410,6 +412,7 @@ class _RecordSettlement:
 class _RecordTimes:
     existing: Mapping[UUID, ExistingTurnTiming]
     clocks: dict[UUID, TurnTiming]
+    observations: ObservationLedger | None
 
     def _clock(self, turn: UUID, existing: ExistingTurnTiming) -> TurnTiming | None:
         if (clock := self.clocks.get(turn)) is not None:
@@ -444,12 +447,32 @@ class _RecordTimes:
         end = _entry_ts(entry, row, kind)
         if end is None:
             return None
-        if clock is None or existing is None or existing.ended_at is None:
-            return (end, end) if kind not in _CONTENT_BLOCK_KINDS else None
-        bounded_end = min(end, existing.ended_at)
-        if clock.cursor > existing.ended_at:
+        if clock is None or existing is None or turn is None:
+            return _timestamp_without_span(kind, end)
+        return self._file_span(turn, clock, existing.ended_at, kind, end, key)
+
+    def _file_span(
+        self,
+        turn: UUID,
+        clock: TurnTiming,
+        upper: datetime | None,
+        kind: RuntimeEventKind,
+        end: datetime,
+        key: str,
+    ) -> tuple[datetime, datetime] | None:
+        if upper is None:
+            if self.observations is not None and self.observations.is_active(str(turn)):
+                return _timestamp_without_span(kind, end)
+            return clock.complete(kind.value, end, call_key=key)
+        if clock.cursor > upper:
             return None
-        return clock.complete(kind.value, bounded_end, call_key=key)
+        return clock.complete(kind.value, min(end, upper), call_key=key)
+
+
+def _timestamp_without_span(
+    kind: RuntimeEventKind, at: datetime
+) -> tuple[datetime, datetime] | None:
+    return (at, at) if kind not in _CONTENT_BLOCK_KINDS else None
 
 
 def index_record_rows(
@@ -466,7 +489,7 @@ def index_record_rows(
     settlement: _RecordSettlement | None = None,
 ) -> tuple[list[SealEvent], list[EffectIntent]]:
     by_offset = {row.offset: row for row in rows}
-    times = _RecordTimes(existing_turns or {}, {})
+    times = _RecordTimes(existing_turns or {}, {}, observations)
     events: list[SealEvent] = []
     effects: list[EffectIntent] = []
     for entry in projected.items:
