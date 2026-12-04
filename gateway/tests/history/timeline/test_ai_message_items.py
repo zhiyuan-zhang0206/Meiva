@@ -235,7 +235,6 @@ class TestAiMessageItems:
             NoteTag.EXEC_TIMEOUT,
             NoteTag.TIMEZONE,
             NoteTag.SDK_EXPAND,
-            NoteTag.ATTENTION,
         }
         assert shown | hidden == set(NoteTag)
 

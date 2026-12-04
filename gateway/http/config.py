@@ -16,7 +16,6 @@ from starlette.datastructures import State
 from starlette.requests import HTTPConnection
 
 from base import paths
-from base.agents.inbox.attention.model import AttentionPolicy, QuietHours
 from base.agents.upload_delivery.paths import (
     MAX_AGENT_UPLOAD_BYTES,
     MAX_AGENT_UPLOAD_FILES,
@@ -201,7 +200,6 @@ class GatewayConfig:
     timeline_compact_history: int
     message_timestamps: bool
     clock: ClockConfig
-    attention: AttentionPolicy
     # meiva:note
     # The entropy this gateway app draws request correlation ids, attempt ids, upload batch ids
     # and the session MAC key from. The root builds it once (a CSPRNG in production), so a
@@ -381,16 +379,6 @@ def gateway_config_from_boot(
         timeline_compact_history=gateway.timeline_compact_history,
         message_timestamps=view.general.message_timestamps,
         clock=clock_config_from_boot(config),
-        attention=AttentionPolicy(
-            reminders_enabled=view.daemon.attention_reminders_enabled,
-            quiet=QuietHours(
-                start_hour=view.daemon.attention_quiet_start_hour,
-                end_hour=view.daemon.attention_quiet_end_hour,
-                timezone=clock_config_from_boot(config).timezone,
-            ),
-            max_switches_5h=view.daemon.attention_max_switches_5h,
-            max_switches_week=view.daemon.attention_max_switches_week,
-        ),
         rng=rng,
         trusted_hosts=trusted_request_hosts(
             allowed_origins=allowed_origins,
@@ -456,12 +444,6 @@ def placeholder_config() -> GatewayConfig:
         timeline_compact_history=0,
         message_timestamps=False,
         clock=_placeholders(ClockConfig),
-        attention=AttentionPolicy(
-            reminders_enabled=False,
-            quiet=QuietHours(0, 0, "UTC"),
-            max_switches_5h=1,
-            max_switches_week=1,
-        ),
         rng=random.Random(0),  # noqa: S311
     )
 

@@ -28,62 +28,9 @@ function makeStats(overrides: Partial<StatsDashboard> = {}): StatsDashboard {
     google_cost_usd: 1.15,
     alerts: ZERO_ALERTS,
     plugin_stats: [],
-    attention: { switches: 3, looks: 5, glances: 1, looks_without_message: 2, focused_seconds: 600, mean_look_seconds: 120, quiet_seconds: 0, messages: 4 },
     ...overrides,
   };
 }
-
-describe("StatusCards attention block", () => {
-  it("shows the window's switches, glances, mean look and quiet-hours time beside the usage grid", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.stats = makeStats({
-      attention: {
-        switches: 14,
-        looks: 20,
-        glances: 6,
-        looks_without_message: 11,
-        focused_seconds: 2400,
-        mean_look_seconds: 120,
-        quiet_seconds: 1500,
-        messages: 9,
-      },
-    });
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    const block = await screen.findByTestId("status-attention");
-    await waitFor(() =>
-      expect([...block.querySelectorAll("[title]")].map((card) => card.textContent)).toEqual([
-        "Switches14",
-        "Glances6",
-        "Mean look2m",
-        "Quiet-hours looking25m",
-      ]),
-    );
-    expect(screen.getByText("Switches").closest("div")?.getAttribute("title")).toContain(
-      "20 looks, 11 without a message from you",
-    );
-  });
-
-  it("shows no mean look before the first look", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.stats = makeStats({
-      attention: {
-        switches: 0,
-        looks: 0,
-        glances: 0,
-        looks_without_message: 0,
-        focused_seconds: 0,
-        mean_look_seconds: null,
-        quiet_seconds: 0,
-        messages: 0,
-      },
-    });
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    const meanLook = (await screen.findByText("Mean look")).closest("div");
-    await waitFor(() => expect(meanLook?.textContent).toBe("Mean look—"));
-  });
-});
 
 describe("StatusCards tri-state (loading / data / error)", () => {
   it("fetching without data shows a spinner in every value cell and no skeleton bar", async () => {
@@ -152,7 +99,7 @@ describe("StatusCards tri-state (loading / data / error)", () => {
     state.statsError = new Error("stats endpoint 500");
     wrap(<AgentSidebar {...handlers} />);
     openStatus();
-    expect((await screen.findAllByText("!")).length).toBe(11);
+    expect((await screen.findAllByText("!")).length).toBe(7);
     expect(document.querySelectorAll(".text-destructive").length).toBeGreaterThan(0);
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect(retry.getAttribute("title")).toBe("stats endpoint 500");
@@ -405,8 +352,8 @@ describe("StatusCards window selector", () => {
     wrap(<AgentSidebar {...handlers} />);
     openStatus();
     expect(await screen.findByText("$42.80")).toBeTruthy();
-    expect(await screen.findAllByText("…")).toHaveLength(11);
-    expect(await screen.findAllByTitle("Updating for 1h…")).toHaveLength(11);
+    expect(await screen.findAllByText("…")).toHaveLength(7);
+    expect(await screen.findAllByTitle("Updating for 1h…")).toHaveLength(7);
   });
 
   it("renders all seven window options including 30d with the persisted value selected", async () => {
