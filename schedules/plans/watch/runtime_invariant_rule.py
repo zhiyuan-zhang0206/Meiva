@@ -333,6 +333,6 @@ def format_batch_violation_message(
         remaining = len(section) - len(shown)
         if remaining > 0:
             lines.append(
-                f"... and {remaining} more {code} violation(s) omitted (inspect runtime_invariant_violation in Loki)."
+                f"... and {remaining} more {code} violation(s) omitted (inspect runtime_invariant_violation events)."
             )
     return "\n".join(lines)
