@@ -9,6 +9,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, sql
 
+from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.agents.history.transcript_timeline.record.fork_floor import fork_floor_path
 from base.api_contracts.agent_contract import Harness
 from base.clock import Timers
@@ -16,7 +17,7 @@ from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import async_write_transaction
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.log import logger
-from base.native_process.runtime_incarnation import RuntimeIncarnation
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     PriorRange,
     available,
@@ -213,6 +214,8 @@ class Launches:
             _ = await self._store.register(
                 incarnation, spec, writer_closed=True, seal_open_prior=True
             )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
         except Exception:
             self._backoff.record(agent_id, row.seq)
             raise
@@ -353,6 +356,8 @@ class Launches:
             await self._store.identify_launch(
                 incarnation, replace(pending, session_id=stored.session_id)
             )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
         except Exception:
             self._backoff.record(agent_id, row.seq)
             raise
@@ -425,6 +430,8 @@ class Launches:
             _ = await self._store.register(
                 incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
             )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
         except Exception:
             self._backoff.record(agent_id, row.seq)
             raise
@@ -499,6 +506,8 @@ class Launches:
             _ = await self._store.register(
                 incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
             )
+        except (RuntimeOwnershipLostError, StaleIncarnationError):
+            raise
         except Exception:
             self._backoff.record(spec.agent_id, spec.epoch)
             raise

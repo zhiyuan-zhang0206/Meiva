@@ -12,6 +12,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
+from agent.ownership.inbound import RuntimeOwnershipLostError
 from agent.ownership.tests.ownership_support import insert
 from base.agents.history.transcript_timeline.record.fork_floor import (
     fork_floor_path,
@@ -25,6 +26,7 @@ from base.events.live.bus import EventBus
 from base.lm.harness import TurnOrigin, TurnStarted
 from base.lm.harness.registry import SessionRecord
 from base.log import logger
+from base.native_process.runtime_incarnation import StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.files import ZERO_CUT
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
@@ -518,6 +520,67 @@ async def test_attach_register_failure_records_backoff_and_skips_until_elapsed(
     timers.advance(10.0)
     await env.recovery._launches.attach(inc, MACHINE)
     assert env.recovery._launches._backoff.is_backed_off(agent, 0) is False
+    env.recovery._launches._backoff.record(agent, 0)
+    timers.advance(5.0)
+    assert env.recovery._launches._backoff.is_backed_off(agent, 0) is False
+    assert db_conn.execute(
+        "SELECT state, session_id FROM runtime_record_bindings WHERE agent_id=%s AND epoch=0",
+        (agent,),
+    ).fetchone() == ("active", env.claude_session)
+    db_conn.commit()
+    assert await settle_hosted_runtime(aops_pool, inc, bus=event_bus)
+
+
+@pytest.mark.parametrize("exc_cls", [RuntimeOwnershipLostError, StaleIncarnationError])
+async def test_attach_ownership_loss_does_not_record_backoff(
+    exc_cls: type[Exception],
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    timers = _ManualTimers()
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path, timers=timers)
+    agent = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
+    _ = insert(db_conn, agent)
+    inc = await admit_hosted_runtime(
+        aops_pool, agent, MACHINE, uuid4(), db=database, home=env.meiva_home
+    )
+    assert inc is not None
+    await env.recovery._launches.reserve(inc, MACHINE, Harness.CLAUDE_CODE)
+    cl_file = claude_path(env.home, env.workspace, env.claude_session)
+    k = insert_claimed_chat(db_conn, agent, "Ownership race")
+    append_claude_turn(
+        cl_file,
+        input_key=k,
+        input_text="Ownership race",
+        reply_text="MEIVA_DISPLAY_TO_USER\nOwnership race reply",
+        turn_tag="own",
+    )
+    env.registry.save(
+        SessionRecord(
+            agent,
+            env.claude_session,
+            str(env.workspace),
+            "claude",
+            "2026-12-04T07:00:00+00:00",
+            "2026-12-04T07:00:00+00:00",
+            "claude_code",
+            1,
+        )
+    )
+    orig_register = env.recovery._launches._store.register
+    env.recovery._launches._store.register = AsyncMock(side_effect=exc_cls("lost ownership"))
+    try:
+        with pytest.raises(exc_cls):
+            await env.recovery._launches.attach(inc, MACHINE)
+        assert env.recovery._launches._backoff.is_backed_off(agent, 0) is False
+        assert await env.recovery._launches.wake_ids(MACHINE, limit=64, interval_s=0.0) == [agent]
+    finally:
+        env.recovery._launches._store.register = orig_register
+
+    await env.recovery._launches.attach(inc, MACHINE)
     assert db_conn.execute(
         "SELECT state, session_id FROM runtime_record_bindings WHERE agent_id=%s AND epoch=0",
         (agent,),
