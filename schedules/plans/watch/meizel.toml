@@ -9,6 +9,7 @@ exports = [
     "junit.py",
     "junit_cases.py",
     "junit_publications.py",
+    "runtime_invariant_rule.py",
 ]
 
 [purity]
@@ -22,6 +23,7 @@ exports = [
 "junit.py" = "strict"
 "junit_cases.py" = "strict"
 "junit_publications.py" = "strict"
+"runtime_invariant_rule.py" = "strict"
 
 [uses]
 "junit.py" = ["junit_cases.py", "junit_publications.py"]

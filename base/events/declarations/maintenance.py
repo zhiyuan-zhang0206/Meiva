@@ -178,6 +178,28 @@ class ClaudeAuthKeepaliveRound(TypedDict):
     exit_code: NotRequired[int]
 
 
+class RuntimeInvariantWatchRound(TypedDict):
+    rounds: int
+    baseline: bool
+    checked_streams: int
+    active_violations: int
+    confirmed_new: int
+    i4_count: int
+    i6a_count: int
+    i6b_count: int
+    i7_count: int
+    notified: int
+    notify_failures: int
+
+
+class RuntimeInvariantViolation(TypedDict):
+    agent_id: int
+    invariant: Literal["I4", "I6a", "I6b", "I7"]
+    subject: str
+    evidence: str
+    streak: int
+
+
 class PluginCollectorCycle(TypedDict):
     collector: str
     outcome: Literal["ok", "failed", "rate_limited"]
@@ -219,6 +241,19 @@ EVENTS: dict[str, EventSpec] = {
         "one main-red-watch round — open fingerprints, cards opened, infra failures, stale schedules",
         payload=TrunkRedWatchRound,
         site="schedules/main-red-watch-schedule.py:watch_round (via emit_system_event)",
+    ),
+    "runtime_invariant_watch_round": telemetry_event(
+        "runtime_invariant_watch_round",
+        "one runtime-invariant-watch round — heartbeat plus active and newly confirmed I4/I6a/I6b/I7 counts",
+        payload=RuntimeInvariantWatchRound,
+        site="schedules/jobs/watch/runtime_invariant_watch.py:run_round (via emit_system_event)",
+    ),
+    "runtime_invariant_violation": telemetry_event(
+        "runtime_invariant_violation",
+        "confirmed Runtime Protocol invariant violation (I4, I6a, I6b, or I7) for one agent",
+        payload=RuntimeInvariantViolation,
+        tier="anomaly",
+        site="schedules/jobs/watch/runtime_invariant_watch.py:run_round (via emit_system_event)",
     ),
     "debt_sweep_daily": telemetry_event(
         "debt_sweep_daily",

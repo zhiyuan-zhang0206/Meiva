@@ -60,6 +60,7 @@ SIGNALS: dict[str, Signal] = {
     "meiva-ops-llm-usage-unpriced": Signal("llm_usage_unpriced", "0m", "error"),
     "meiva-ops-exec-node-timeout": Signal("exec_node_timeout", "0m", "warning"),
     "meiva-ops-exec-subprocess-killed": Signal("exec_subprocess_killed", "0m", "warning"),
+    "meiva-ops-runtime-invariant-violated": Signal("runtime_invariant_violation", "0m", "error"),
 }
 
 
@@ -162,3 +163,11 @@ def test_collector_silence_reads_all_service_identities_and_both_cycle_outcomes(
     assert "service_name=" not in query
     assert "attributes_outcome" not in query
     assert "isPaused" not in rule
+
+
+def test_runtime_invariant_violation_rule_names_agent_and_invariant() -> None:
+    rule = _rules()["meiva-ops-runtime-invariant-violated"]
+    query = _query(rule)
+    assert "by (attributes_agent_id, attributes_invariant)" in query
+    assert "{{ $labels.attributes_agent_id }}" in rule["annotations"]["summary"]
+    assert "{{ $labels.attributes_invariant }}" in rule["annotations"]["summary"]

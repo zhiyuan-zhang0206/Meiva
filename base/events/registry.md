@@ -282,6 +282,8 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `agent_watch_round` | one agent-watch round — duties judged, silent, woken, and unreadable | observation | watched, silent, sent, blind | — | events |
 | `ci_usage_daily` | daily CI-minute reconciliation totals (C9) | observation | day, window_start, window_end, runs, attributed_runs, unattributed_runs, total_minutes, attributed_minutes, linux_minutes, macos_minutes, appended_runs, est_usd | — | events |
 | `main_red_watch_round` | one main-red-watch round — open fingerprints, cards opened, infra failures, stale schedules | observation | rounds, fingerprints, confirmed, infra, stale, unnamed, suspects, suspects_dropped, unreadable, stream_errors | — | events |
+| `runtime_invariant_watch_round` | one runtime-invariant-watch round — heartbeat plus active and newly confirmed I4/I6a/I6b/I7 counts | observation | rounds, baseline, checked_streams, active_violations, confirmed_new, i4_count, i6a_count, i6b_count, i7_count, notified, notify_failures | — | events |
+| `runtime_invariant_violation` | confirmed Runtime Protocol invariant violation (I4, I6a, I6b, or I7) for one agent | anomaly | agent_id, invariant, subject, evidence, streak | — | events |
 | `debt_sweep_daily` | daily tech-debt mechanical scan and clearing-worker dispatch | observation | day, scan_status, action, worker_agent_id | — | events |
 | `pr_flow_daily` | daily PR-flow aggregates — ready->merged percentiles (absolute gauges, one sample per complete day) | observation | day, merged_count, ready_to_merge_median_seconds, ready_to_merge_p90_seconds | — | events |
 | `label_generated` | label auto-generated | noise | — | — | events |

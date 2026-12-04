@@ -1,10 +1,12 @@
-exports = ["release_gate_reads.py", "agent_watch.py", "api_read.py", "qa_keepalive.py", "inherited_reds.py", "main-red-watch-schedule.py", "main_red_watch.py", "main_red_issues.py", "main_red_review.py", "main_red_junit.py", "main_red_blind.py", "main_red_slot.py"]
+exports = ["release_gate_reads.py", "agent_watch.py", "api_read.py", "qa_keepalive.py", "inherited_reds.py", "main-red-watch-schedule.py", "main_red_watch.py", "main_red_issues.py", "main_red_review.py", "main_red_junit.py", "main_red_blind.py", "main_red_slot.py", "runtime-invariant-watch-schedule.py", "runtime_invariant_watch.py"]
 
 [uses]
 "main-red-watch-schedule.py" = ["release_gate_reads.py", "api_read.py", "main_red_watch.py", "main_red_issues.py", "main_red_junit.py", "main_red_slot.py"]
 "main_red_watch.py" = ["main_red_blind.py", "main_red_review.py"]
 "main_red_slot.py" = ["main_red_watch.py"]
+"runtime-invariant-watch-schedule.py" = ["runtime_invariant_watch.py"]
 
 [roots]
 "inherited_reds.py" = { kinds = ["argv", "clock", "environ"], why = "CI tool entry: the `__main__` guard reads argv[1:] and the process environment once and hands main() both, and it reads the wall clock once, because a declared red expires against today and the nightly's age is measured from now" }
 "main-red-watch-schedule.py" = { kinds = ["clock", "environ", "home", "settings"], why = "The watch entry is the composition root of its own loop: it reads the home it runs under, the card-owner override, its scheduler identity and the start instant before the first round; it also reads the two blindness thresholds from the cluster configuration (task #6523), which it passes into the round rather than letting the judgement read the world itself" }
+"runtime-invariant-watch-schedule.py" = { kinds = ["argv", "clock", "environ", "home", "settings"], why = "The runtime invariant watch entry is the composition root of one five-minute check round: it reads --once from argv, the home it runs under, recipient overrides and scheduler slot from environ, the current instant from clock, and the idle-grace and confirmation-round thresholds from daemon settings before handing them down" }
