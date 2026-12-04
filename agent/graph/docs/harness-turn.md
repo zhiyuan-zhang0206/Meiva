@@ -24,37 +24,16 @@ selected before loading faces. Preparation records share the original input key,
 provider's in-context event commits the corresponding hook delta with the row settlement
 when the forward marker is present.
 
-## Record-read timeline (external harnesses)
+## External runtime timeline
 
-An external agent's timeline is not written to a database table: it is read from the CLI's record when asked for
-([the decision](../../../docs/decisions/agents/graph/2026-11-13-timeline-read-from-the-record.md); the runner's side is the
-`harness_timeline_read` operation, the projection is in [reading a record](../../../base/lm/harness/docs/transcript-projection.md)).
-`reads_timeline_from_record` (`base/api_contracts/agent_contract.py`) covers all external harnesses (`claude_code`, `codex`, `antigravity`):
+The host indexes confirmed source rows in the agent's V2 runtime stream. The
+CLI's record remains the source of event bodies. While a turn runs, parent
+adapter events supply live timeline drafts until confirmed rows replace them.
+`ReadTimelineSink` coalesces record notices and lets the foreground steer or
+interrupt the turn while the sink waits for the closing row. At turn end the
+consumer drains its queue within a bounded window before terminal events are
+sent.
 
-- The text the adapter streams (`TextDelta`, `ReasoningDelta`) is shown by `LiveOverlay` (`harness_overlay.py`), which the sink
-  feeds parent events: it emits `chat_start` / `chat_delta` / `reasoning_start` / `reasoning_delta` under temporary ids
-  `live.<turn id>.<block>` (the same coalescing and visibility fields as a built-in agent's stream) and keeps nothing
-  that is stored, projected, delivered or counted. A snapshot that commits a block lists its live id in `retires`, found by
-  the adapter's block id, else by the committed text starting with the streamed text; the end of a turn, an interruption or a
-  fault (`finish`) reads the record once more and retires what is left, in a snapshot of its own. Pending deltas are sent
-  before every retirement and a retired block's later deltas are dropped. Decision:
-  [the streaming overlay](../../../docs/decisions/agents/graph/2026-11-25-external-harness-streaming-overlay.md).
-- The live sink is `ReadTimelineSink` (`harness_read_sink.py`). A parent event marks the sink dirty, and after half a second it reads the bytes the CLI appended since its last read, projects them with the
-  cold read's function and publishes a `TimelineSnapshot` (ids are row offsets, so the page merges by id; the snapshot
-  carries the item published before it and every call still running). A single consumer applies
-  notifications in order and waits up to two seconds for a closing row. The foreground keeps
-  settling events and steering while that consumer waits. After the outcome is chosen, the
-  entire queue has two seconds to drain. A timeout or cancellation stops the consumer and
-  logs unfinished work. Queued terminal events are sent once the consumer stops. The sink's state is in memory only.
-  When a Codex sink joins a later turn, it reads up to a record block (16 MiB)
-  of the preceding parent rollout for successful spawn links. That evidence
-  gives new notices their call IDs while projection starts at the joined turn.
-  A readable start can retry the last turn from the latest exact canonical publication key
-  in the record block before startup. A start with a size but no readable contents keeps that
-  initial size as a boundary. A miss for a known Codex session counts as an empty start only
-  if the dated rollout directories can be searched. When size is unknown, the first record
-  row matching an input sent by this invocation establishes the boundary after access recovers. Publications are
-  deduplicated by stable key.
 - The foreground folds adapter events into `TurnProtocol` for abort handling, input handback,
   wake polarity and reply correction. It commits inbox settlements before notifying the live sink.
   A normal completion with activity or reply text must have a live-readable adapter record. The
@@ -62,10 +41,9 @@ An external agent's timeline is not written to a database table: it is read from
   rows. A missing or unsupported record reports a setup failure naming the session and location.
   An interrupted or faulted turn keeps its original disposition while the sink flushes the view.
 - An input is settled by the stream's acknowledgement (`InputInContext`) or by reading the record after a failure, and
-  only the inbound row is set `done` (`commit_handed`, `commit_reconciled`): no database timeline rows are written for
-  delivered inputs, a stop's passive note, an unconfirmed input, a lost turn, a restart, a harness switch, a fork or
-  the handoff seed. A message appears on the page when the read of the record shows its row, and the page's pending
-  strip clears on the item's `inbound_id` and on the `InboundCommitted` event the sink publishes with it.
+  the inbound row is set `done` (`commit_handed`, `commit_reconciled`). The timeline
+  shows the input from the confirmed record. Its `inbound_id` and the separate
+  `InboundCommitted` event reconcile the pending strip.
 - The reply to the user is delivered from the projected items, once each, under the harness record's stable key
   (`capture_keyed_items`). For a forked Claude Code agent whose cloned `.jsonl` carries the parent's history (with copied `user` rows stamped with the child's first `promptId`), `ReadTimelineSink` anchors and persists a per-session fork delivery floor (`<agent_id>.<harness>.floor`) at the start of the child's own rows so pre-fork parent replies stay readable on the timeline without ever publishing into `agent_publications`. The reply-visibility check of a finished reply, and with it the correction input, is made on the
   `AssistantText` event or the terminal reply text if no reply event arrived.

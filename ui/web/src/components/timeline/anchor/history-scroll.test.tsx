@@ -1,11 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
-import { Profiler, StrictMode, type ReactNode, type RefObject } from "react";
+import { Profiler, StrictMode, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { USER_SETTING_DEFAULTS, type BackendTimelineItem, type TimelineResponse } from "@/lib/contracts/types";
-import { useTimeline } from "@/lib/timeline/use-timeline";
-import { useTimelineStore } from "@/lib/timeline/timeline-store";
+import { USER_SETTING_DEFAULTS, type BackendTimelineItem } from "@/lib/contracts/types";
 import { resetTransport, transport } from "@/test-support/fake-api";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { fakeBrowser } from "@/lib/browser/testing";
@@ -47,7 +45,25 @@ const items: BackendTimelineItem[] = Array.from({ length: 16 }, (_, index) => ({
   item_id: `${index + 1}.0`, kind: "agent_chat", payload: `Reply ${index + 1}`,
   source: null, created_at: null, inbound_id: null, show_timestamp: false,
 }));
-const response: TimelineResponse = { items, msg_count: 17, has_more: false };
+const empty: BackendTimelineItem[] = [];
+const rowsByAgent = new Map<number, BackendTimelineItem[]>();
+const readers = new Set<() => void>();
+
+function subscribeRows(listener: () => void) {
+  readers.add(listener);
+  return () => { readers.delete(listener); };
+}
+
+function useRows(agentId: number | null) {
+  return useSyncExternalStore(subscribeRows, () =>
+    agentId === null ? empty : (rowsByAgent.get(agentId) ?? items),
+  );
+}
+
+function setRows(agentId: number, next: BackendTimelineItem[]) {
+  rowsByAgent.set(agentId, next);
+  for (const reader of readers) reader();
+}
 // meiva:note
 // Geometry: every row is 300px tall and sits at its position among the mounted rows (so a prepend
 // pushes the rows below it down), shifted by `aboveSettle`; the log is `height` tall and the
@@ -72,8 +88,8 @@ function recordFrame() {
 const shownTops = () => [...new Set(frames.filter((frame) => frame.shown).map((frame) => frame.top))];
 
 function Conversation({ agentId, entry, reveal }: { agentId: number | null; entry: string; reveal?: RevealDecision }) {
-  const timeline = useTimeline(agentId, () => undefined);
-  return <TimelineView items={timeline.items} threadKey={agentId === null ? undefined : String(agentId)} scrollMemoryKey={entry} reveal={reveal} />;
+  const displayed = useRows(agentId);
+  return <TimelineView items={displayed} threadKey={agentId === null ? undefined : String(agentId)} scrollMemoryKey={entry} reveal={reveal} />;
 }
 const wallNow = () => Date.now();
 function conversation(agentId: number | null, entry: string, reveal?: RevealDecision) {
@@ -123,11 +139,9 @@ function rowIndex(node: HTMLElement) {
 }
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(["timeline", 42], response);
-  client.setQueryData(["timeline", 43], response);
   client.setQueryData(["config", null], { fields: [] });
   client.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS });
-  useTimelineStore.getState().switchThread(null, null, false);
+  rowsByAgent.clear();
   top = 0;
   height = 5000;
   aboveSettle = 0;
@@ -168,9 +182,8 @@ afterEach(() => {
 });
 
 describe("returning to a conversation in the same page", () => {
-  it.each([false, true])("shows the saved row at its offset in the first visible frame (live store warm: %s)", (warm) => {
-    if (warm) useTimelineStore.getState().switchThread(42, items, false);
-    const entry = `history-return-${warm}`;
+  it("shows the saved row at its offset in the first visible frame", () => {
+    const entry = "history-return";
     writeMemoryPlace(entry, "42", place("3.0", -100));
     renderWithBrowser(conversation(42, entry));
     expect(rowsShown()).toBe(true);
@@ -211,7 +224,6 @@ describe("returning to a conversation in the same page", () => {
   });
 
   it("restores through a strict-mode effect re-attach", () => {
-    useTimelineStore.getState().switchThread(42, items, false);
     writeMemoryPlace("history-strict", "42", place("3.0", -100));
     renderWithBrowser(<StrictMode>{conversation(42, "history-strict")}</StrictMode>);
     expect(viewport().scrollTop).toBe(700);
@@ -244,7 +256,6 @@ describe("returning to a conversation in the same page", () => {
   });
 
   it("remembers a returned reader's later scroll across a switch", () => {
-    useTimelineStore.getState().switchThread(42, items, false);
     writeMemoryPlace("history-later", "42", place("3.0", -100));
     const { rerender } = renderWithBrowser(conversation(42, "history-later"));
     readerScroll(1200);
@@ -296,7 +307,6 @@ describe("returning to a conversation in the same page", () => {
   });
 
   it("keeps a returned reader in place when content grows", () => {
-    useTimelineStore.getState().switchThread(42, items, false);
     writeMemoryPlace("history-growth", "42", place("3.0", -100));
     renderWithBrowser(conversation(42, "history-growth"));
     act(() => { height = 6000; resizeCallbacks.forEach((deliver) => deliver()); });
@@ -347,7 +357,7 @@ describe("returning to a conversation in the same page", () => {
   it("retains scroll-loaded history and the reader's row across a return and a newer tail snapshot", () => {
     const older: BackendTimelineItem = { ...items[0], item_id: "s1.old.1.0", payload: "Previously loaded history" };
     const { rerender } = renderWithBrowser(tabs(42, "agent-old-window"));
-    act(() => { height = 5300; useTimelineStore.getState().prependOlder([older], true); });
+    act(() => { height = 5300; setRows(42, [older, ...items]); });
     readerScroll(1000);
     expect(readingOffset("3.0")).toBe(-100);
     rerender(tabs(43, "agent-old-window"));
@@ -357,7 +367,7 @@ describe("returning to a conversation in the same page", () => {
     expect(viewport().scrollTop).toBe(1000);
     act(() => {
       height = 5600;
-      useTimelineStore.getState().reloadSnapshot([...items, { ...items[0], item_id: "17.0", payload: "New reply" }], 18, false);
+      setRows(42, [older, ...items, { ...items[0], item_id: "17.0", payload: "New reply" }]);
     });
     resize();
     expect(screen.getByText("Previously loaded history")).toBeTruthy();
@@ -374,8 +384,8 @@ describe("returning to a conversation in the same page", () => {
 });
 
 function AgentTabs({ agentId, entry, turnActive }: { agentId: number; entry: string; turnActive: boolean }) {
-  const timeline = useTimeline(agentId, () => undefined);
-  return <TimelineView key={agentId} items={timeline.items} threadKey={String(agentId)}
+  const displayed = useRows(agentId);
+  return <TimelineView key={agentId} items={displayed} threadKey={String(agentId)}
     scrollMemoryKey={`${entry}:agent:${agentId}`} turnActive={turnActive} />;
 }
 function tabs(agentId: number, entry: string, turnActive = false) {
@@ -415,7 +425,6 @@ describe("growth below a returned reader", () => {
   });
 
   it("keeps a returned row at the bottom in place while the conversation grows", () => {
-    useTimelineStore.getState().switchThread(42, items, false);
     writeMemoryPlace("history-tail-send", "42", place("15.0", -200));
     renderWithBrowser(conversation(42, "history-tail-send"));
     expect(viewport().scrollTop).toBe(4400);
@@ -424,7 +433,6 @@ describe("growth below a returned reader", () => {
   });
 
   it("follows again once a returned reader reaches the end", () => {
-    useTimelineStore.getState().switchThread(42, items, false);
     writeMemoryPlace("history-hold-release", "42", place("3.0", -100));
     renderWithBrowser(conversation(42, "history-hold-release"));
     expect(viewport().scrollTop).toBe(700);
@@ -461,12 +469,12 @@ describe("layout changes keep the reader's row", () => {
   const withImage = () => {
     const rows = items.map<BackendTimelineItem>((item, index) => index === 0
       ? { ...item, kind: "inbound_chat", source: "user", images: ["/picture.png"] } : item);
-    client.setQueryData(["timeline", 42], { ...response, items: rows });
+    setRows(42, rows);
     return rows;
   };
 
   it.each(["load", "error"])("keeps a reader on their row after an image above it fires %s", (event) => {
-    useTimelineStore.getState().switchThread(42, withImage(), false);
+    withImage();
     renderWithBrowser(conversation(42, `history-media-${event}`));
     resize();
     readerScroll(900);
@@ -508,14 +516,13 @@ describe("layout changes keep the reader's row", () => {
     renderWithBrowser(tabs(42, "history-prepend"));
     readerScroll(700);
     expect(readingOffset("3.0")).toBe(-100);
-    act(() => { height = 5300; useTimelineStore.getState().prependOlder([older], true); });
+    act(() => { height = 5300; setRows(42, [older, ...items]); });
     expect(screen.getByText("Older page row")).toBeTruthy();
     expect(readingOffset("3.0")).toBe(-100);
     expect(viewport().scrollTop).toBe(1000);
   });
 
   it("keeps the reader on their row when the viewport width re-wraps the rows above", () => {
-    useTimelineStore.getState().switchThread(42, items, false);
     renderWithBrowser(conversation(42, "history-width-change"));
     resize();
     readerScroll(900);
@@ -534,7 +541,6 @@ describe("layout changes keep the reader's row", () => {
 
 describe("first visit and the reveal", () => {
   it("keeps the rows hidden until the reveal is decided, then opens on the revealed row", () => {
-    useTimelineStore.getState().switchThread(42, items, false);
     const { rerender } = renderWithBrowser(conversation(42, "reveal-entry", { decided: false, itemId: null }));
     expect(rowsShown()).toBe(false);
     expect(screen.getByTestId("cold-load-spinner")).toBeTruthy();
@@ -547,7 +553,6 @@ describe("first visit and the reveal", () => {
 
   it("opens the tail when the reveal stays undecided past the time bound", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    useTimelineStore.getState().switchThread(42, items, false);
     renderWithBrowser(conversation(42, "reveal-undecided", { decided: false, itemId: null }));
     act(() => { vi.advanceTimersByTime(RELOAD_RESTORE_SEARCH_TIMEOUT_MS - 1); });
     expect(rowsShown()).toBe(false);
@@ -558,14 +563,12 @@ describe("first visit and the reveal", () => {
   });
 
   it("opens the tail when the revealed row is not loaded", () => {
-    useTimelineStore.getState().switchThread(42, items, false);
     renderWithBrowser(conversation(42, "reveal-missing", { decided: true, itemId: "99.0" }));
     resize();
     expect(viewport().scrollTop).toBe(4400);
   });
 
   it("does not move a reader when a reveal is decided after the conversation opened", () => {
-    useTimelineStore.getState().switchThread(42, items, false);
     const { rerender } = renderWithBrowser(conversation(42, "reveal-late"));
     resize();
     expect(viewport().scrollTop).toBe(4400);
@@ -575,7 +578,6 @@ describe("first visit and the reveal", () => {
   });
 
   it.each([[4400, false], [900, true]])("preserves the reader's position when the reveal points to an old row (left at %i)", (leftAt, showArrow) => {
-    useTimelineStore.getState().switchThread(42, items, false);
     const entry = `reveal-returning-${leftAt}`;
     const { rerender } = renderWithBrowser(conversation(42, entry));
     resize();

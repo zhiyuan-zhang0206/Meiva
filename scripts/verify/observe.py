@@ -61,7 +61,7 @@ HELPER_PING = {
 HELPER_TCC_ROWS = {"kTCCServiceScreenCapture": 2, "kTCCServiceAccessibility": 2}
 AGENT_DEADLINE_S = 120
 # The timeline items kept as evidence; the system prompt alone is tens of kilobytes.
-EVIDENCE_KINDS = frozenset({"agent_reasoning", "agent_code", "code_output", "agent_chat"})
+EVIDENCE_KINDS = frozenset({"reasoning", "tool_call", "tool_result", "reply"})
 
 Detail = dict[str, object]
 
@@ -237,16 +237,21 @@ def check_cors(home: Path, _source: Path) -> Detail:
 
 def execution_completed(items: list[Detail], reply: str) -> bool:
     """Judge the executed body, never a digit in its timestamp or a model claim."""
-    code = [str_field(i, "payload").strip() for i in items if i["kind"] == "agent_code"]
-    replies = [i["payload"] for i in items if i["kind"] == "agent_chat"]
-    outputs = [i for i in items if i["kind"] == "code_output"]
+    code = [str_field(i, "payload").strip() for i in items if i["kind"] == "tool_call"]
+    replies = [i["payload"] for i in items if i["kind"] == "reply"]
+    outputs = [i for i in items if i["kind"] == "tool_result"]
     if code != ["print(1 + 2)"] or reply not in replies or len(outputs) != 1:
         return False
-    header, separator, body = str_field(outputs[0], "payload").partition("\n\n")
+    return _successful_execution_output(outputs[0])
+
+
+def _successful_execution_output(output: Detail) -> bool:
+    header, separator, body = str_field(output, "payload").partition("\n\n")
     return bool(
         separator
         and body.strip() == "3"
-        and outputs[0]["exec_ms"] is not None
+        and output["started_at"] is not None
+        and output["ended_at"] is not None
         and "cancelled" not in header
         and "timeout" not in header
     )
@@ -267,18 +272,23 @@ def check_scripted_agent(home: Path, _source: Path) -> Detail:
         agent = _answer(created)["id"]
         items: list[Detail] = []
         for _ in range(AGENT_DEADLINE_S):
-            timeline = client.get(f"/api/agents/{agent}/timeline?limit=1000")
+            timeline = client.get(f"/api/agents/{agent}/timeline/v2")
             timeline.raise_for_status()
-            items = _objects(_answer(timeline)["items"], "the timeline")
+            items = [
+                {
+                    "kind": event["kind"],
+                    "payload": body["text"],
+                    "started_at": event.get("started_at"),
+                    "ended_at": event.get("ended_at"),
+                }
+                for event in _objects(_answer(timeline)["items"], "the timeline")
+                if event["kind"] in EVIDENCE_KINDS and is_object_dict(body := event.get("body"))
+            ]
             if execution_completed(items, REPLY_TEXT):
                 return {
                     "agent": agent,
                     "model": "scripted message_flow",
-                    "timeline": [
-                        {"kind": i["kind"], "payload": i["payload"], "exec_ms": i["exec_ms"]}
-                        for i in items
-                        if i["kind"] in EVIDENCE_KINDS
-                    ],
+                    "timeline": items,
                 }
             time.sleep(1)
     raise RuntimeError(f"agent {agent} did not complete scripted execution: {items}")

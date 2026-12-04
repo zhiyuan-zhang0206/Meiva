@@ -18,21 +18,16 @@ A reader who scrolls while waiting keeps their current reading position when
 the older page is prepended: the view anchor holds the reader's row before
 paint ([sticky scroll](sticky-scroll.md)). A failed or empty page leaves the list in place. A failed
 request can be retried with a new gesture. Conversation changes discard
-gesture state. Deliberate requests continue through backend `has_more` and
-`MEIVA_TIMELINE_COMPACT_HISTORY` depth.
+gesture state. The backend returns an older sequence cursor when an earlier page is available.
 
-While following the bottom, `display.timeline_retained_items_max` (250 by default) evicts the oldest selected-thread rows and keeps older paging available. A reader parked in history keeps the loaded and visible window until returning to the bottom. The temporary compact transition buffer is kept intact through its anchor handoff, then the canonical list is trimmed.
 
 ## Which read presents the strip
 
 The loading indicator over the timeline presents the reader's own older-page request: a
 wheel or touch gesture that committed, or the keyboard paging control. The store's
 in-flight flag is not a display contract — it is the concurrency guard that every
-backward read holds, and two of those reads page history nobody pulled for: the
-cold first-viewport fill (at most two pages on a short thread) and
-compact-history retention after a compact replaces the window. Keying the strip
-on that flag lit it for both, and because every load mounted a fresh ring the
-spin restarted instead of turning (user report 2026-10-29). Each request
+backward read holds, including the cold first-viewport fill (at most two pages
+on a short thread). Each request
 therefore records its origin where it begins (`OlderLoadOrigin` in
 `lib/timeline/timeline-plan.ts`), and only a `reader` origin is presented. One
 request keeps one ring element from its start to its landing, so a parent
@@ -41,11 +36,7 @@ re-render, however frequent, never rebuilds it
 
 ## Paging into earlier harness epochs
 
-After a harness switch the older-page cursor keeps working across the boundary:
-the oldest loaded real row names the cursor, and once the current epoch is
-exhausted that row is an `e<seq>.`-prefixed id (or the synthetic `e<seq>.sw` row),
-so the same `before=` read continues into the previous
-epoch. Rows are placed by the total order in
-[Selected Timeline State](../../frontend-state/timeline-cache.md), never by
-`created_at`. An earlier epoch's system prompt is never a cursor, as in the
-current epoch.
+Runtime event sequence numbers are scoped to the agent's stream and increase
+across harness epochs. Older pages request `before_seq` with the cursor returned
+by the gateway. The timeline places rows in sequence order even when their
+timestamps overlap.

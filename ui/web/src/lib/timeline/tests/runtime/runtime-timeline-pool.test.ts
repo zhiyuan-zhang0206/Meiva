@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   ConnectionEvent,
   RuntimeTimelinePage,
-  RuntimeTimelineResponse,
   SystemEvent,
   TimelineDraftEvent,
   TimelineSignal,
@@ -17,9 +16,7 @@ import { AgentEventStreamContext, type EventStreamContextValue } from "../../../
 import { RuntimeTimelinePool } from "../../runtime-timeline-pool";
 import {
   RuntimeTimelinePoolProvider,
-  runtimeTimelineRouteKey,
   useRuntimeTimeline,
-  useRuntimeTimelineCapability,
   useRuntimeTimelinePoolStream,
   useRuntimeTimelinePrewarm,
 } from "../../use-runtime-timeline";
@@ -34,7 +31,6 @@ function makeV2Page(
   overrides: Partial<RuntimeTimelinePage> = {},
 ): RuntimeTimelinePage {
   return {
-    route: "v2",
     server_now: "2026-12-02T00:00:05.000Z",
     head_seq: seq,
     scanned_through: seq,
@@ -92,7 +88,7 @@ describe("RuntimeTimelinePool", () => {
     const requests: { agentId: number; selector: unknown }[] = [];
     const api = {
       getRuntimeTimeline: vi.fn(
-        (agentId: number, selector?: unknown): Promise<RuntimeTimelineResponse> => {
+        (agentId: number, selector?: unknown): Promise<RuntimeTimelinePage> => {
           requests.push({ agentId, selector });
           return Promise.resolve(makeV2Page(agentId, "10", `Reply from ${agentId}`));
         },
@@ -135,7 +131,7 @@ describe("RuntimeTimelinePool", () => {
     const requests: { agentId: number; selector: unknown }[] = [];
     const api = {
       getRuntimeTimeline: vi.fn(
-        (agentId: number, selector?: SelectorArg): Promise<RuntimeTimelineResponse> => {
+        (agentId: number, selector?: SelectorArg): Promise<RuntimeTimelinePage> => {
           requests.push({ agentId, selector });
           if (agentId === 2 && afterSeqOf(selector) === "10") {
             return Promise.resolve(
@@ -216,7 +212,7 @@ describe("RuntimeTimelinePool", () => {
   });
 
   it("gives foreground agent priority over background incremental sync", async () => {
-    const fgGate = deferred<RuntimeTimelineResponse>();
+    const fgGate = deferred<RuntimeTimelinePage>();
     const started: string[] = [];
     const api = {
       getRuntimeTimeline: vi.fn((agentId: number, selector?: SelectorArg) => {
@@ -333,18 +329,18 @@ describe("RuntimeTimelinePool", () => {
     pool.dispose();
   });
 
-  it("idle prewarms visible agents by last_active_at DESC with concurrency 2, caches legacy/404 without retry, and pauses when hidden", async () => {
+  it("prewarms visible agents by activity with bounded concurrency and caches empty history", async () => {
     let inFlight = 0;
     let maxInFlight = 0;
     const requestedOrder: number[] = [];
-    const gates = new Map<number, ReturnType<typeof deferred<RuntimeTimelineResponse>>>();
+    const gates = new Map<number, ReturnType<typeof deferred<RuntimeTimelinePage>>>();
 
     const api = {
       getRuntimeTimeline: vi.fn((agentId: number, _selector?: unknown, signal?: AbortSignal) => {
         requestedOrder.push(agentId);
         inFlight += 1;
         maxInFlight = Math.max(maxInFlight, inFlight);
-        const gate = deferred<RuntimeTimelineResponse>();
+        const gate = deferred<RuntimeTimelinePage>();
         gates.set(agentId, gate);
         signal?.addEventListener("abort", () => gate.reject(new DOMException("Aborted", "AbortError")));
         return gate.promise.finally(() => {
@@ -353,7 +349,6 @@ describe("RuntimeTimelinePool", () => {
       }),
     };
 
-    const discovered = new Map<number, "v2" | "legacy">();
     const pool = new RuntimeTimelinePool(api, () => 1_000, {
       maxPrewarmVisible: 4,
       prewarmConcurrency: 2,
@@ -367,36 +362,32 @@ describe("RuntimeTimelinePool", () => {
       { agent_id: 50, display_to_user: true, last_active_at: "2026-12-02T00:00:00Z" },
       { agent_id: 99, display_to_user: false, last_active_at: "2026-12-02T00:00:09Z" },
     ]);
-    pool.setPrewarmEnabled(true, {
-      onRouteDiscovered: (id, route) => discovered.set(id, route),
-      getCachedRoute: (id) => discovered.get(id),
-    });
+    pool.setPrewarmEnabled(true);
 
     expect(requestedOrder).toEqual([30, 20]);
     expect(maxInFlight).toBe(2);
 
     gates.get(30)!.resolve(makeV2Page(30, "5", "Warm 30"));
-    gates.get(20)!.resolve({ route: "legacy", legacy_route: "/api/agents/20/timeline" });
+    gates.get(20)!.resolve({
+      ...makeV2Page(20, "0", ""), items: [], active_context_id: null, active_epoch: null,
+    });
 
     await waitFor(() => expect(requestedOrder).toEqual([30, 20, 40, 10]));
     expect(maxInFlight).toBe(2);
-    expect(discovered.get(30)).toBe("v2");
-    expect(discovered.get(20)).toBe("legacy");
     expect(pool.hasWarmEntry(30)).toBe(true);
-    expect(pool.hasWarmEntry(20)).toBe(false);
+    expect(pool.getView(20).historyUnmigrated).toBe(true);
 
     gates.get(40)!.reject(new ApiError(404, "not found"));
-    await waitFor(() => expect(discovered.get(40)).toBe("legacy"));
     pool.setDocumentVisible(false);
     expect(pool.hasWarmEntry(10)).toBe(false);
 
     requestedOrder.length = 0;
     pool.setDocumentVisible(true);
-    await waitFor(() => expect(requestedOrder).toEqual([10]));
+    await waitFor(() => expect(requestedOrder).toEqual([40, 10]));
+    gates.get(40)!.resolve(makeV2Page(40, "1", "Warm 40"));
     gates.get(10)!.resolve(makeV2Page(10, "3", "Warm 10"));
     await waitFor(() => expect(pool.hasWarmEntry(10)).toBe(true));
-    expect(discovered.get(10)).toBe("v2");
-    expect(requestedOrder).toEqual([10]);
+    expect(requestedOrder).toEqual([40, 10]);
     pool.dispose();
   });
 
@@ -485,7 +476,7 @@ describe("RuntimeTimelinePool", () => {
 
   it("refetches the agent page immediately on a delta_seq gap without blanking draft text (spec section 7)", async () => {
     const requests: { agentId: number; selector: unknown }[] = [];
-    const refetchGate = deferred<RuntimeTimelineResponse>();
+    const refetchGate = deferred<RuntimeTimelinePage>();
     const api = {
       getRuntimeTimeline: vi.fn((agentId: number, selector?: SelectorArg) => {
         requests.push({ agentId, selector });
@@ -649,7 +640,7 @@ describe("RuntimeTimelinePool", () => {
 });
 
 describe("useRuntimeTimeline with RuntimeTimelinePoolProvider", () => {
-  it("prewarms sibling visible agents into both pool and route cache for 0ms instant switch", async () => {
+  it("prewarms sibling visible agents in the pool for 0ms instant switch", async () => {
     const requests: string[] = [];
     const api = {
       getRuntimeTimeline: vi.fn((agentId: number, selector?: Record<string, unknown>) => {
@@ -711,7 +702,7 @@ describe("useRuntimeTimeline with RuntimeTimelinePoolProvider", () => {
       await waitFor(() => expect(result.current.sourceReady).toBe(true));
       act(() => emitConnection({ type: "open" }));
       await waitFor(() =>
-        expect(queryClient.getQueryData(runtimeTimelineRouteKey(2))).toBe("v2"),
+        expect(requests).toContain("2:{}"),
       );
       expect(requests).toEqual(["1:{}", '1:{"after_seq":"7"}', "2:{}"]);
 
@@ -747,7 +738,7 @@ describe("useRuntimeTimeline with RuntimeTimelinePoolProvider", () => {
   });
 
   it("tracks view.fresh across TimelineHead lag, reconnect rehydration, and catch-up", async () => {
-    const catchUpGate = deferred<RuntimeTimelineResponse>();
+    const catchUpGate = deferred<RuntimeTimelinePage>();
     const api = {
       getRuntimeTimeline: vi.fn((agentId: number, selector?: SelectorArg) => {
         if (afterSeqOf(selector) === "10") return catchUpGate.promise;
@@ -775,8 +766,8 @@ describe("useRuntimeTimeline with RuntimeTimelinePoolProvider", () => {
     pool.dispose();
   });
 
-  it("resolves warm pooled capability synchronously without HTTP even after route cache eviction, and scopes readerLoadingOlder to reader origin", async () => {
-    const olderGate = deferred<RuntimeTimelineResponse>();
+  it("uses a warm pooled timeline synchronously and scopes readerLoadingOlder to reader origin", async () => {
+    const olderGate = deferred<RuntimeTimelinePage>();
     const api = {
       getRuntimeTimeline: vi.fn((agentId: number, selector?: SelectorArg) => {
         if (selector && "before_seq" in selector) return olderGate.promise;
@@ -816,15 +807,12 @@ describe("useRuntimeTimeline with RuntimeTimelinePoolProvider", () => {
 
     const { result, unmount } = renderHook(
       () => ({
-        capability: useRuntimeTimelineCapability(1),
         timeline: useRuntimeTimeline(1, { isVisible: true }),
       }),
       { wrapper: Wrapper },
     );
 
     try {
-      expect(result.current.capability.data).toBe("v2");
-      expect(result.current.capability.isPending).toBe(false);
       expect(result.current.timeline.sourceReady).toBe(true);
       expect(result.current.timeline.sourceFresh).toBe(true);
       expect((api.getRuntimeTimeline as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);

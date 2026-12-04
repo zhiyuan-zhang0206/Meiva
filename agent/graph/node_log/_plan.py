@@ -1,14 +1,11 @@
 # meiva:note
 # What a node lifecycle decides, as values: whether its body gets a stall probe and when each
-# half of it fires, and whether the enter snapshot renders the whole tail window or only what the
-# agent's cursor has not covered. The shell in `_stall.py` and `_lifecycle.py` arms timers and
-# publishes; a test asserts the plan.
+# half fires. The lifecycle shell arms the timers.
 # meiva:link agent/graph/docs/node-lifecycle.md
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
 
 
 # meiva:note
@@ -43,18 +40,3 @@ def stall_probe(node_name: str, config: StallConfig) -> StallProbe | None:
         task_dump_after_s=config.threshold_s,
         thread_dump_after_s=config.threshold_s + config.thread_dump_stagger_s,
     )
-
-
-class WindowMode(Enum):
-    FULL = "full"
-    INCREMENTAL = "incremental"
-
-
-# meiva:note
-# The first enter of a process (cursor 0), a history shrunk below the cursor (a compaction
-# removed it) and an explicit full window all render the whole tail window; otherwise only the
-# messages the cursor has not covered.
-def window_mode(*, message_count: int, cursor: int, full_window: bool) -> WindowMode:
-    if full_window or cursor == 0 or message_count < cursor:
-        return WindowMode.FULL
-    return WindowMode.INCREMENTAL

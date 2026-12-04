@@ -9,7 +9,6 @@ from playwright.sync_api import Locator, Page, Request, Response, expect
 from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import key_bytes
 from base.config import settings
-from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
 from base.sessions.tests.poll_until import poll_until
 from scripts.verify.scripted_reply import REPLY_TEXT
 from tests.e2e._credentials import gateway_get, gateway_post
@@ -38,7 +37,7 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
     _assert_native_usage_settled(agent)
 
     public = gateway_get(history, timeout=5).json()
-    assert public["route"] == "v2"
+    assert public["active_context_id"] is not None
     assert any(item["kind"] == "reply" for item in public["items"])
     reply = next(
         item
@@ -74,8 +73,6 @@ def test_native_timeline_catches_up_when_final_redis_hint_is_lost(
     around = gateway_get(history + f"?around_seq={reply['seq']}&limit=1", timeout=5).json()
     assert around["items"][0]["source_key"] == reply["source_key"]
     agent_host_proc()
-    legacy = history.removesuffix("/v2")
-    assert REPLY_TEXT in gateway_get(legacy, timeout=5).text
     message = f"{e2e_env.gateway_url}/api/agents/{agent}/messages"
     _assert_quote(message, agent, reply["source_key"], reply["seq"])
     with page.expect_request(lambda request: "/timeline/v2?after_seq=" in request.url):
@@ -183,40 +180,6 @@ def _assert_legacy_input_indexed(history: str, seq: str) -> None:
     )
 
 
-@pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
-def test_browser_uses_v1_when_timeline_index_is_absent(e2e_env: E2EEnv) -> None:
-    page = e2e_env.page
-    history = f"{e2e_env.gateway_url}/api/agents/{e2e_env.agent_id}/timeline"
-    with psycopg.connect(settings.data_plane.db_url) as conn:
-        _ = conn.execute("DELETE FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,))
-        _ = conn.execute("ALTER TABLE agent_runtime_streams RENAME TO fixture_runtime_streams")
-    try:
-        assert gateway_get(history + "/v2", timeout=5).json() == {
-            "route": "legacy",
-            "legacy_route": f"/api/agents/{e2e_env.agent_id}/timeline",
-        }
-        event_streams: list[str] = []
-
-        def collect_stream(request: Request) -> None:
-            if "/api/stream?" in request.url or "/api/system" in request.url:
-                event_streams.append(request.url)
-
-        page.on("request", collect_stream)
-        page.goto(e2e_env.agent_url)
-        page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
-        page.fill('[data-testid="composer-input"]', "What is 1+2?")
-        page.click('[data-testid="composer-send"]')
-        page.wait_for_selector(f"text={REPLY_TEXT}", timeout=45_000)
-        assert REPLY_TEXT in gateway_get(history, timeout=5).text
-        assert event_streams and all("timeline=2" not in stream for stream in event_streams)
-    finally:
-        with psycopg.connect(settings.data_plane.db_url) as conn:
-            _ = conn.execute("ALTER TABLE fixture_runtime_streams RENAME TO agent_runtime_streams")
-            _ = conn.execute(
-                "INSERT INTO schema_migrations(name) VALUES (%s)", (RUNTIME_TIMELINE_INDEX,)
-            )
-
-
 def _assert_v2_stream_active(agent_id: int) -> None:
     with psycopg.connect(settings.data_plane.db_url) as conn:
         row = conn.execute(
@@ -250,9 +213,8 @@ def _wait_background_turn_synced(gateway_url: str, agent_id: int, page: Page, pr
     def track_bg_sync(response: Response) -> None:
         if f"/api/agents/{agent_id}/timeline/v2?after_seq=" in response.url and response.ok:
             payload = cast(dict[str, object], response.json())
-            if payload.get("route") == "v2":
-                scanned = int(str(payload["scanned_through"]))
-                last_synced_seq["value"] = max(last_synced_seq["value"], scanned)
+            scanned = int(str(payload["scanned_through"]))
+            last_synced_seq["value"] = max(last_synced_seq["value"], scanned)
 
     page.on("response", track_bg_sync)
     sent = gateway_post(

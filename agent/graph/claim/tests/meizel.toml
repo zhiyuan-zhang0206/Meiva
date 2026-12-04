@@ -1,7 +1,5 @@
-exports = ["claim_support.py", "cursor_fixture.py"]
+exports = ["claim_support.py"]
 
 [uses]
-"path_scopes.toml" = ["cursor_fixture.py"]
 "test_claim_dispatch_guards.py" = ["claim_support.py"]
-"test_claim_markers_and_idle.py" = ["claim_support.py", "cursor_fixture.py"]
 "test_non_human_wake_polarity.py" = ["claim_support.py"]

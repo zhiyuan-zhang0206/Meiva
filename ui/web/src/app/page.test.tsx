@@ -482,7 +482,6 @@ describe("V2 active turn requires running agent status (spec section 4)", () => 
         agents={{ ...props.agents, activeId: 5, activeAgent, agents: [activeAgent] }}
         timeline={{
           ...props.timeline,
-          runtimeCoordinates: true,
           turnActive: true,
           activeTurnStartedAt: "2026-12-04T05:00:00.000Z",
         }}

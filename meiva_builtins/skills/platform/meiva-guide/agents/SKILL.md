@@ -51,7 +51,7 @@ Agent-to-agent and external-to-agent communication:
   `list_agents(query=...)` to find agents by label or exact ID. Each row's
   `spawner` names its recorded spawner.
 - **From a shell (human operator or external coding agent):** use the host's
-  `meiva` CLI (`meiva agents ls`, `meiva agents timeline <agent_id> [--limit N]`,
+  `meiva` CLI (`meiva agents ls`, `meiva agents timeline <agent_id> [--limit N] [--before-seq SEQ]`,
   and `meiva agents send <agent_id> "<content>" --source <provenance>`).
   `--source` is required and declares who is speaking:
   - External coding agents pass `--source external_agent:<subject>[:<instance>]`
@@ -129,7 +129,7 @@ When switching harnesses on restart:
 4. In one transaction `agents_meta.harness` is updated and a new harness epoch is recorded (`agent_harness_epochs`: one row per stretch of an agent's life on one harness). The agent starts a turn on its new harness; the first note it reads is `[Harness switched from 'a' to 'b' by <who>]`, a reminder that nothing said before the switch is visible, and then your restart message.
 
 ### What the timeline shows after a switch
-The agent's timeline (web UI, `GET /api/agents/{id}/timeline`) stays continuous across
+The agent's timeline (web UI, `GET /api/agents/{id}/timeline/v2`) stays continuous across
 switches: scrolling back past a switch reaches the earlier harness's conversation, with one
 small "Switched harness" item in the work block at the point of the switch. That is a view
 for people. The agent on the new harness still cannot read the old conversation, so do not

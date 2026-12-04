@@ -28,7 +28,6 @@ from agent.runtime.native_faults import (
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
-from base.agents.epochs.read import read_native_slice
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.agents.observation.harness_background import AgentHarnessBackground
 from base.agents.observation.turn_progress import TurnProgress
@@ -672,11 +671,6 @@ class AgentHost:
             rng=self._policy.rng,
             bus=self._bus,
             agent=slices,
-            native_epoch_slice=(
-                await read_native_slice(self._control_pool, agent_id, runtime.harness)
-                if runtime.harness is Harness.MEIVA
-                else None
-            ),
             extensions=self._extensions_for(runtime.harness),
             commands=self._commands,
             turn_progress=self.turn_progress,

@@ -1,8 +1,7 @@
-# Node lifecycle events and timeline snapshots
+# Node lifecycle events
 
 `agent/graph/node_log/` wraps every graph node with one `node_lifecycle`
-context: `node_enter` / `node_exit` records for death observability, and the
-frontend's `TimelineSnapshot` publish on enter. All outcomes log at INFO (user
+context that logs `node_enter` and `node_exit` for death observability. All outcomes log at INFO (user
 ruling 2026-08-04: node transitions are lifecycle flow, never WARNING; fatal
 turns surface via the runloop's ERROR crash line).
 
@@ -20,32 +19,6 @@ keys node durations by the record's `agent_id` and drops unattributed records.
 Normal and cancelled node exits accumulate per agent and flush as one aggregated node_exit event at the turn boundary; an exception exit emits immediately at INFO with its live traceback; every path re-raises. A full buffer flushes at the cap, so a skipped flush path cannot grow it without bound.
 
 Every node_exit record carries its owning agent's id, passed explicitly at the emit site: the process-wide log binding is the no-agent sentinel, and agent-keyed consumers (the Inspector activity projection) drop records without it.
-
-## Timeline snapshots
-
-On enter — not exit — the context renders a `TimelineSnapshot` from the node's
-in-memory `state.messages` and publishes it; the gateway forwards it and the
-frontend merges by item id, keeping one future partial. Rendering from memory is
-race-free where a persisted-checkpoint reader is not: LangGraph submits the
-checkpoint write to a background executor and proceeds, so the reader can miss
-the just-claimed inbound. The enter snapshot reflects the previous node's
-committed state; the current node's streaming message stays a future partial
-until the next enter replaces it by id.
-
-Snapshots are incremental per agent: after a published snapshot covering
-`messages[:cursor]`, the next enter renders only `messages[cursor:]`. The
-full-window path (cursor 0 at a process's first enter, a history shrunk below
-the cursor by compaction REMOVE_ALL, or an explicit `full_window=True` — the
-claim node's turn-end fallback) renders the whole tail window. The cursor
-advances only after a successful publish, so a render failure leaves the next
-enter a full-window retry, and `msg_count` always reports the full history
-length — the frontend's future-partial boundary needs it. An empty window
-publishes nothing on either path (enter-frequency SSE spam; the post-compaction
-empty full window used to blank the timeline); no system-prompt special-casing:
-the full-window path includes it, the incremental path never contains it, and
-id-replace merging keeps one copy.
-
-Snapshots are incremental per agent: cursor 0, a shrunk history and an explicit full_window all render the full tail window, while an empty window publishes nothing on either path and still logs node_enter. The cursor advances to the full message count only after a successful publish; msg_count always reports the full history length.
 
 ## Stall probe
 

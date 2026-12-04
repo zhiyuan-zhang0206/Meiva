@@ -162,21 +162,6 @@ def _samples() -> dict[str, dict[str, object]]:
             "content": "",
         },
         "llm_done": {"role": "llm_done", "agent_id": agent_id},
-        "timeline_snapshot": {
-            "role": "timeline_snapshot",
-            "agent_id": agent_id,
-            "items": [
-                {
-                    "item_id": "1.0",
-                    "kind": "inbound_chat",
-                    "payload": "test",
-                    "source": None,
-                    "created_at": "2026-01-01T00:00:00Z",
-                    "inbound_id": None,
-                }
-            ],
-            "msg_count": 2,
-        },
         "agent_spawned": {"role": "agent_spawned", "agent_id": agent_id},
         "agent_updated": {"role": "agent_updated", "agent_id": agent_id},
         "question_asked": {

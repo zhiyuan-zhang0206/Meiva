@@ -12,7 +12,6 @@ from psycopg_pool import AsyncConnectionPool
 import meiva
 from agent.graph import claim_node
 from agent.graph.claim.tests.claim_support import insert_inbound_kind, make_runtime, thread_config
-from agent.graph.claim.tests.cursor_fixture import fresh_snapshot_cursor as fresh_snapshot_cursor
 from agent.state import AgentState
 from agent.tests.claim.claim_status_support import committed_publishes, first_int, set_agent_status
 from agent.tests.claim.claim_status_support import running_agent as running_agent
@@ -401,9 +400,6 @@ async def test_claim_chat_publishes_inbound_committed_per_id(
         ),
     )
 
-    # two chats → two InboundCommitted emits, order by id ascending (claim node internal
-    # created_at FIFO). node_lifecycle also emits timeline_snapshot; filter out and only look at
-    # inbound_committed payloads.
     committed = await committed_publishes(live_events)
     assert len(committed) == 2
     assert all(p["agent_id"] == tid for p in committed)

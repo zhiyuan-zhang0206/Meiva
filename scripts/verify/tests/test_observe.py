@@ -16,13 +16,18 @@ def _timeline(
     *,
     code: str = "print(1 + 2)",
     output: str = "exit 0\n\n3\n",
-    exec_ms: int | None = 12,
+    timed: bool = True,
     reply: str = REPLY,
 ) -> list[dict[str, Any]]:
     return [
-        {"kind": "agent_code", "payload": code, "exec_ms": None},
-        {"kind": "code_output", "payload": output, "exec_ms": exec_ms},
-        {"kind": "agent_chat", "payload": reply, "exec_ms": None},
+        {"kind": "tool_call", "payload": code},
+        {
+            "kind": "tool_result",
+            "payload": output,
+            "started_at": "2026-12-04T00:00:00.000Z" if timed else None,
+            "ended_at": "2026-12-04T00:00:00.012Z" if timed else None,
+        },
+        {"kind": "reply", "payload": reply},
     ]
 
 
@@ -38,11 +43,11 @@ def test_a_completed_execution_is_recognized() -> None:
         _timeline(output="3"),
         _timeline(output="cancelled\n\n3\n"),
         _timeline(output="timeout after 30s\n\n3\n"),
-        _timeline(exec_ms=None),
+        _timeline(timed=False),
         _timeline(code="print(2 + 1)"),
         _timeline(reply="another reply"),
         _timeline()[:2],
-        [*_timeline(), {"kind": "code_output", "payload": "exit 0\n\n3\n", "exec_ms": 1}],
+        [*_timeline(), _timeline()[1]],
     ],
 )
 def test_anything_short_of_the_executed_output_three_is_not_completion(

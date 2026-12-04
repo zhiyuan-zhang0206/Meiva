@@ -19,7 +19,7 @@ from agent.graph.hooks.compact import (
 from agent.hooks.compact_anchor import closing_of
 from agent.hooks.compact_events import emit_compact_finished
 from agent.hooks.history_dump import dump_history, history_dump_note
-from agent.nodes import BEFORE_TURN, CLAIM, END, INIT_CONTEXT
+from agent.nodes import BEFORE_TURN, CLAIM, INIT_CONTEXT
 from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 from base.events.live.projection import CompactDone, CompactionStatus
@@ -30,7 +30,6 @@ from base.paths import workspace_dir
 @dataclass(frozen=True)
 class _Outcome:
     command: Command[ClaimGoto]
-    publish_end_snapshot: bool = False
 
 
 # meiva:link agent/graph/docs/context-window/replacement.md
@@ -163,7 +162,6 @@ async def _defer_compacted_chats(ctx: MeivaContext, agent_id: int, row_ids: list
 
 def _fallthrough_outcome(st: BatchState, *, agent_idle: bool) -> _Outcome:
 
-    publish_snapshot = st.next_goto == END and bool(st.new_msgs)
     halted = st.restart_preserves_idle and not st.committed_chat_ids
     goto = BEFORE_TURN if st.committed_chat_ids and st.next_goto == CLAIM else st.next_goto
     # meiva:note
@@ -181,7 +179,6 @@ def _fallthrough_outcome(st: BatchState, *, agent_idle: bool) -> _Outcome:
             },
             goto=goto,
         ),
-        publish_end_snapshot=publish_snapshot,
     )
 
 

@@ -13,7 +13,7 @@ import {
   type RuntimeDraftContext,
 } from "../fold";
 import type { BufferedTimelineRow, CompactTransitionBuffer } from "../layout/compact-transition";
-import { applyLiveCompactEvent, retireLiveCompact, type LiveCompact } from "./timeline-store-events";
+import { applyLiveCompactEvent, retireLiveCompact, type LiveCompact } from "./live-compact";
 
 function captureRuntimeCompactTransition(
   items: readonly BackendTimelineItem[],
@@ -85,6 +85,7 @@ export interface RuntimeTimelineSnapshot {
   readonly working: boolean;
   readonly activeTurnStartedAt: string | null;
   readonly ready: boolean;
+  readonly historyUnmigrated: boolean;
   readonly hasMoreOlder: boolean;
 }
 
@@ -96,6 +97,7 @@ export const EMPTY_RUNTIME_SNAPSHOT: RuntimeTimelineSnapshot = {
   working: false,
   activeTurnStartedAt: null,
   ready: false,
+  historyUnmigrated: false,
   hasMoreOlder: false,
 };
 
@@ -140,16 +142,8 @@ export class RuntimeTimelineStore {
   private compactPending = false;
   private activeCompact: LiveCompact | null = null;
   private streamingCodeActive = false;
-  private currentSnapshot: RuntimeTimelineSnapshot = {
-    items: [],
-    compactBuffer: null,
-    streamingCode: false,
-    liveCompact: null,
-    working: false,
-    activeTurnStartedAt: null,
-    ready: false,
-    hasMoreOlder: false,
-  };
+  private acceptedPage = false;
+  private currentSnapshot = EMPTY_RUNTIME_SNAPSHOT;
   private sequence = "0";
   private context: string | null = null;
   private older: string | null = null;
@@ -240,6 +234,7 @@ export class RuntimeTimelineStore {
     const newWindow = kind === "tail";
     if (!newWindow && this.context !== page.active_context_id) return false;
     if (newWindow) {
+      this.acceptedPage = true;
       this.captureCompactedWindow(page);
       this.confirmed.clear();
       this.fence.clear();
@@ -381,7 +376,7 @@ export class RuntimeTimelineStore {
       }
     }
     this.context = page.active_context_id;
-    this.epoch = page.active_epoch;
+    this.epoch = page.active_epoch ?? 0;
     this.turn = page.active_turn_id;
     this.activeTurnStartedAtValue = page.active_turn_id !== null ? page.active_turn_started_at : null;
     this.deliveryMode = page.delivery_mode;
@@ -570,7 +565,8 @@ export class RuntimeTimelineStore {
       liveCompact: this.activeCompact,
       working: this.turn !== null,
       activeTurnStartedAt: this.activeTurnStartedAtValue,
-      ready: this.context !== null,
+      ready: this.acceptedPage,
+      historyUnmigrated: this.acceptedPage && this.context === null,
       hasMoreOlder: this.older !== null,
     };
     for (const listener of this.listeners) listener();

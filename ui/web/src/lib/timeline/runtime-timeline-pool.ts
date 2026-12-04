@@ -1,7 +1,6 @@
 import type {
   ConnectionEvent,
   RuntimeTimelinePage,
-  RuntimeTimelineResponse,
   SystemEvent,
   TimelineSignal,
 } from "../contracts/types";
@@ -11,20 +10,18 @@ import {
   selectLruEvictionVictim,
   selectVisiblePrewarmCandidates,
   type PrewarmRosterAgent,
-  type PrewarmRouteHooks,
   type RuntimeTimelinePoolOptions,
-  type TimelineRouteKind,
 } from "../fold";
-import { ApiError, type Api } from "../transport/api";
+import type { Api } from "../transport/api";
 import {
   compareSeq,
   EMPTY_RUNTIME_SNAPSHOT,
   RuntimeTimelineStore,
   type RuntimeTimelineSnapshot,
 } from "./runtime-timeline-store";
-import type { UseTimelineResult } from "./use-timeline";
+import type { UseTimelineResult } from "./timeline-view";
 
-export type { PrewarmRosterAgent, PrewarmRouteHooks, TimelineRouteKind };
+export type { PrewarmRosterAgent };
 
 const MAX_OBSERVED_HEADS = 512;
 
@@ -76,12 +73,10 @@ export class RuntimeTimelinePool {
   private readonly bgSyncQueue = new Set<number>();
   private readonly inFlightPrewarms = new Map<number, Promise<void>>();
   private readonly prewarmControllers = new Map<number, AbortController>();
-  private readonly legacyAgents = new Set<number>();
   private readonly prewarmFailed = new Set<number>();
 
   private prewarmCandidates: number[] = [];
   private prewarmEnabled = false;
-  private prewarmHooks: PrewarmRouteHooks | null = null;
   private prewarmActive = 0;
   private bgSyncActive = 0;
   private activeId: number | null = null;
@@ -104,7 +99,7 @@ export class RuntimeTimelinePool {
   peekStore(agentId: number): RuntimeTimelineStore | null { return this.entries.get(agentId)?.store ?? null; }
   hasWarmEntry(agentId: number): boolean {
     const entry = this.entries.get(agentId);
-    return entry !== undefined && entry.store.contextId !== null;
+    return entry?.store.snapshot().ready ?? false;
   }
   readonly getConnectionState = (): ConnectionState => this.connectionState;
   readonly subscribeConnection = (listener: () => void): (() => void) => {
@@ -136,7 +131,6 @@ export class RuntimeTimelinePool {
     const previousActive = this.activeId;
     this.activeId = agentId;
     if (isVisible) this.visibleAgentIds.add(agentId);
-    this.legacyAgents.delete(agentId);
     this.prewarmFailed.delete(agentId);
 
     if (previousActive !== null && previousActive !== agentId) {
@@ -147,7 +141,7 @@ export class RuntimeTimelinePool {
     entry.lastAccessedAt = this.nextAccessTick();
     this.bgSyncQueue.delete(agentId);
 
-    const needsHiddenReconcile = !isVisible && entry.store.contextId !== null;
+    const needsHiddenReconcile = !isVisible && entry.store.snapshot().ready;
     if (needsHiddenReconcile) this.markRehydrate(entry);
 
     const hotAndFresh = isVisible && this.isEntryFresh(entry);
@@ -262,7 +256,7 @@ export class RuntimeTimelinePool {
       for (const entry of this.entries.values()) {
         if (
           entry.agentId !== this.activeId &&
-          entry.store.contextId !== null &&
+          entry.store.snapshot().ready &&
           this.visibleAgentIds.has(entry.agentId)
         ) {
           this.bgSyncQueue.add(entry.agentId);
@@ -303,9 +297,8 @@ export class RuntimeTimelinePool {
     this.pumpPrewarm();
   }
 
-  setPrewarmEnabled(enabled: boolean, hooks?: PrewarmRouteHooks): void {
+  setPrewarmEnabled(enabled: boolean): void {
     if (this.disposed) return;
-    if (hooks !== undefined) this.prewarmHooks = hooks;
     const changed = this.prewarmEnabled !== enabled;
     this.prewarmEnabled = enabled;
     if (!enabled) {
@@ -424,7 +417,7 @@ export class RuntimeTimelinePool {
   }
 
   private isEntryFresh(entry: PoolEntry): boolean {
-    return entry.store.contextId !== null && !this.needsRehydrate(entry) && entry.error === null &&
+    return entry.store.snapshot().ready && !this.needsRehydrate(entry) && entry.error === null &&
       compareSeq(entry.store.scan, entry.store.target) >= 0 && entry.store.nextFence === null &&
       (this.connectionState !== "open" || entry.syncedSseEpoch === this.sseEpoch);
   }
@@ -471,7 +464,7 @@ export class RuntimeTimelinePool {
   private needsRehydrate(entry: PoolEntry): boolean { return entry.rehydrateCompleted < entry.rehydrateRequested; }
 
   private entryNeedsSync(entry: PoolEntry): boolean {
-    return entry.store.contextId === null || this.needsRehydrate(entry) ||
+    return !entry.store.snapshot().ready || this.needsRehydrate(entry) ||
       compareSeq(entry.store.scan, entry.store.target) < 0 || entry.store.nextFence !== null;
   }
 
@@ -562,9 +555,8 @@ export class RuntimeTimelinePool {
     selector: Parameters<Api["getRuntimeTimeline"]>[1],
     signal: AbortSignal,
   ): Promise<RuntimeTimelinePage> {
-    const result: RuntimeTimelineResponse = await this.api.getRuntimeTimeline(agentId, selector, signal);
+    const result = await this.api.getRuntimeTimeline(agentId, selector, signal);
     signal.throwIfAborted();
-    if (result.route !== "v2") throw new Error("The runtime timeline is unavailable");
     this.syncClockOffset(result);
     return result;
   }
@@ -637,7 +629,7 @@ export class RuntimeTimelinePool {
 
     try {
       const inFlightPrewarm = this.inFlightPrewarms.get(id);
-      if (entry.store.contextId === null && inFlightPrewarm !== undefined) {
+      if (!entry.store.snapshot().ready && inFlightPrewarm !== undefined) {
         await inFlightPrewarm;
         if (!this.isEntryLive(entry, controller.signal)) return;
       }
@@ -649,7 +641,7 @@ export class RuntimeTimelinePool {
         const targetRehydrate = entry.rehydrateRequested;
         const rehydrateThisPass = entry.rehydrateCompleted < targetRehydrate;
 
-        if (entry.store.contextId === null) {
+        if (!entry.store.snapshot().ready) {
           await this.readTail(entry, controller.signal);
         }
 
@@ -792,14 +784,9 @@ export class RuntimeTimelinePool {
     for (const id of this.prewarmCandidates) {
       if (id === this.activeId) continue;
       if (this.inFlightPrewarms.has(id)) continue;
-      if (this.legacyAgents.has(id)) continue;
       if (this.prewarmFailed.has(id)) continue;
-      if (this.prewarmHooks?.getCachedRoute?.(id) === "legacy") {
-        this.legacyAgents.add(id);
-        continue;
-      }
       const existing = this.entries.get(id);
-      if (existing !== undefined && existing.store.contextId !== null) continue;
+      if (existing?.store.snapshot().ready) continue;
       return id;
     }
     return null;
@@ -814,15 +801,9 @@ export class RuntimeTimelinePool {
     try {
       const response = await this.api.getRuntimeTimeline(agentId, undefined, controller.signal);
       if (!this.isPoolLive(controller.signal)) return;
-      if (response.route !== "v2") {
-        this.legacyAgents.add(agentId);
-        this.prewarmHooks?.onRouteDiscovered?.(agentId, "legacy");
-        return;
-      }
-      this.prewarmHooks?.onRouteDiscovered?.(agentId, "v2");
       this.syncClockOffset(response);
       const existing = this.entries.get(agentId);
-      if (existing !== undefined && existing.store.contextId !== null) return;
+      if (existing?.store.snapshot().ready) return;
       const entry = this.ensureEntry(agentId);
       entry.store.acceptPage(response, "tail");
       const observed = this.observedHeads.get(agentId);
@@ -840,14 +821,8 @@ export class RuntimeTimelinePool {
       if (this.entryNeedsSync(entry)) {
         this.scheduleSync(entry);
       }
-    } catch (error) {
-      if (!this.isPoolLive(controller.signal)) return;
-      if (error instanceof ApiError && error.status === 404) {
-        this.legacyAgents.add(agentId);
-        this.prewarmHooks?.onRouteDiscovered?.(agentId, "legacy");
-      } else {
-        this.prewarmFailed.add(agentId);
-      }
+    } catch {
+      if (this.isPoolLive(controller.signal)) this.prewarmFailed.add(agentId);
     } finally {
       if (this.prewarmControllers.get(agentId) === controller) {
         this.prewarmControllers.delete(agentId);

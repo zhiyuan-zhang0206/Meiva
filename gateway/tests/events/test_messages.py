@@ -527,10 +527,6 @@ def test_quote_accepts_readable_marker_with_exact_stable_identity(
         "text": "retry pending.",
     }
     with gateway_test_client(machine=machine_identity) as client:
-        timeline = client.get(f"/api/agents/{tid}/timeline").json()["items"]
-        marker = next(item for item in timeline if item["item_id"] == "0.0")
-        assert marker["kind"] == "system_marker"
-        assert marker["source_message_id"] == quote["source_message_id"]
         response = client.post(
             f"/api/agents/{tid}/messages",
             json={"content": "Explain retry", "source": "user", "quote": quote},

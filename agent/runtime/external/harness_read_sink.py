@@ -8,18 +8,16 @@ from os import DirEntry, scandir
 from pathlib import Path
 
 from agent.llm.user_delivery import capture_keyed_items
-from agent.runtime.external.harness_overlay import LiveOverlay
 from base.agents.context import MeivaContext
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.project import (
     Projected,
     ProjectedItem,
     RecordProjector,
-    with_record_identity,
 )
 from base.agents.history.transcript_timeline.record import fork_floor
 from base.agents.history.transcript_timeline.record.harness import (
+    EntryReader,
     entry_reader,
     input_wire_ids,
     record_file,
@@ -32,7 +30,6 @@ from base.agents.history.transcript_timeline.record.read import (
     needs_native_timing_refresh,
     read_anchored_reply,
     read_window,
-    reasoning_refresh,
 )
 from base.agents.history.transcript_timeline.sent import (
     DELIVERABLE_KINDS,
@@ -42,9 +39,8 @@ from base.agents.history.transcript_timeline.sent import (
 from base.agents.messages.harness_input_key import recorded_input_key
 from base.agents.messages.inbound import InboundKind
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import query_all
-from base.events.live.projection import InboundCommitted, TimelineSnapshot
+from base.events.live.projection import InboundCommitted
 from base.events.live.publisher import AgentEventPublisher
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness import (
@@ -70,14 +66,8 @@ from base.paths import harness_sessions_dir, workspace_dir
 # The timeline of a Claude Code, Codex or Antigravity agent's turn while it runs. The CLI's events say only that something new happened; what
 # happened is read from the CLI's own record file, which is the one source of the timeline. A signal marks the sink
 # dirty, and after `DEBOUNCE_SECONDS` the bytes appended since the last read are projected with the same function a
-# cold read uses and published as a `TimelineSnapshot`: item ids are the rows' byte offsets, so a page that has read
-# the same rows over HTTP merges the snapshot by id and a repeated publication changes nothing. A read costs the new
-# bytes: the sink keeps, in memory only, the offset it has read to, the projector with the open turn and the calls
-# that wait for a result, and the ids it has announced; none of it is stored, and a sink that starts over (a new
-# process, a new invocation) begins at the start of the record's last turn, so what was shown before is shown again
-# and left to the page to merge. Each snapshot carries the item published last as its first item (the page merges
-# by id, and a snapshot that continues what the page holds is never read as a gap in it) and every call still
-# running (a page drops a running item a snapshot does not mention).
+# cold read uses. The sink keeps an in-memory read offset, an incremental projector, and the inbound
+# acknowledgements already emitted. A new sink resumes at the start of the provider's last turn.
 # What the sink delivers: the replies of the items it projects, once each. A reply's publication key is the CLI's own id
 # of the row that holds it (`harness:claude:<row uuid>`, `harness:codex:<message id>`), the same however often and from wherever it is read, so a
 # repeated read, a restart and a replay never publish it twice. A reply read from before this sink began is offered
@@ -152,15 +142,6 @@ class ReadTimelineSink:
         self._harness = ctx.harness.value
         mode = ctx.require_agent().prompt.user_delivery_mode
         self._policy = ReplyPolicy(explicit_visibility=mode == "prefix", delivery_mode=mode)
-        self._overlay = LiveOverlay(
-            publisher.emit,
-            agent_id,
-            non_human_wake=lambda: self._non_human_wake,
-            explicit_visibility=self._policy.explicit_visibility,
-            delivery_mode=UserDeliveryMode(mode),
-        )
-        self._timing_revision: int | None = None
-        self._timing_start: int | None = None
         self._timing_needed, self._warned = False, False
         self._projector = RecordProjector(
             policy=self._policy,
@@ -170,8 +151,7 @@ class ReadTimelineSink:
         self._file: RecordFile | None = None
         self._from: int | None = None
         self._unread = UnreadRows()
-        self._parser = entry_reader(self._harness, self._unread)
-        self._last: ProjectedItem | None = None
+        self._parser: EntryReader | None = None
         self._announced: set[int] = set()
         self._committed_emitted: set[int] = set()
         self._dirty, self._busy = asyncio.Event(), asyncio.Lock()
@@ -202,7 +182,6 @@ class ReadTimelineSink:
         if isinstance(event, (ToolUse, ToolResult)) and event.parent_tool_use_id is not None:
             return
         with self._log_projection_failure():
-            self._overlay.on_event(event)
             if self._ctx.observe_external_timeline is not None:
                 await self._ctx.observe_external_timeline(event, self._session_id())
         if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
@@ -275,17 +254,13 @@ class ReadTimelineSink:
         if wait:
             self._finished_turns += len(turns) if turns else 1
         target = self._finished_turns
-        try:
-            while True:
-                await self._read_logged()
-                if not wait or self._closed_turns >= target:
-                    return
-                if (remaining := deadline - clock.monotonic()) <= 0:
-                    return
-                await clock.asleep(min(END_POLL_SECONDS, remaining))
-        finally:
-            with self._log_projection_failure():
-                self._publish_retired(self._overlay.retire_all(), self._from or 0)
+        while True:
+            await self._read_logged()
+            if not wait or self._closed_turns >= target:
+                return
+            if (remaining := deadline - clock.monotonic()) <= 0:
+                return
+            await clock.asleep(min(END_POLL_SECONDS, remaining))
 
     async def _read_logged(self, *, anchor: TurnStarted | None = None) -> None:
         with self._log_projection_failure():
@@ -311,16 +286,14 @@ class ReadTimelineSink:
     async def _read(self) -> None:
         needs_timing = False
         async with self._busy:
-            projected, end = await asyncio.to_thread(self._project_new)
+            projected = await asyncio.to_thread(self._project_new)
             needs_timing, self._timing_needed = self._timing_needed, False
             if projected is None:
-                await self._refresh_timing(end)
                 self._warn_unfound()
             else:
                 self._closed_turns += self._invocation_closures(projected)
-                self._publish(projected, end)
+                self._emit_committed_inbounds(projected.items)
                 await self._deliver(projected.items)
-                await self._refresh_timing(end)
         if needs_timing and self._request_timing_refresh is not None:
             self._request_timing_refresh()
 
@@ -328,41 +301,6 @@ class ReadTimelineSink:
         if self._history_end is None or not projected.closed_turn_offsets:
             return projected.turns_closed
         return sum(offset >= self._history_end for offset in projected.closed_turn_offsets)
-
-    # meiva:note
-    # Timing facts revise only reasoning items, with their existing row IDs. This projector gets
-    # no text, inputs, tools or delivery calls, so a revision cannot republish a user's reply.
-    # meiva:link base/lm/harness/antigravity/docs/antigravity.md
-    async def _refresh_timing(self, end: int) -> None:
-        file = self._file
-        if file is None or self._timing_start is None:
-            return
-        revision = await asyncio.to_thread(file.revision)
-        previous = self._timing_revision
-        if previous is None:
-            self._timing_revision = revision
-            return
-        if previous == revision:
-            return
-        updated = await asyncio.to_thread(
-            reasoning_refresh,
-            file,
-            harness=self._harness,
-            start=self._timing_start,
-            policy=self._policy,
-            render_tool=format_tool_use,
-            unread=self._unread,
-        )
-        if updated.items:
-            self._publisher.emit(
-                TimelineSnapshot(
-                    agent_id=self._agent_id,
-                    items=[item.item.model_dump() for item in updated.items],
-                    msg_count=end,
-                ).model_dump_json()
-            )
-
-        self._timing_revision = revision
 
     def _warn_unfound(self) -> None:
         if self._file is None and not self._warned:
@@ -375,30 +313,25 @@ class ReadTimelineSink:
             )
 
     # meiva:note
-    # The new rows as a projection, and where they end; nothing when there is no file or nothing new.
-    # Sample supplemental facts before reading rows: a commit during later delivery must still
-    # differ from the revision that produced the first projection.
-    def _project_new(self) -> tuple[Projected | None, int]:
+    # Project newly appended rows for delivery and input acknowledgements.
+    def _project_new(self) -> Projected | None:
         self._timing_needed = False
         file = self._resolve()
         if file is None:
-            return None, 0
+            return None
         seen = file.watch_signature()
         if not self._ensure_fork_floor(file):
             self._seen_stat = seen
-            return None, file.complete_end()
+            return None
         start = self._from if self._from is not None else self._turn_start(file)
         start = max(start, self._fork_floor or 0)
-        if self._timing_start is None:
+        if self._parser is None:
             self._parser = entry_reader(self._harness, self._unread, file=file, start=start)
-            self._timing_start = start
-        if self._timing_revision is None:
-            self._timing_revision = file.revision()
         block = file.rows_after(start)
         self._from = block.end
         if not block.rows:
             self._seen_stat = seen
-            return None, block.end
+            return None
         self._timing_needed = needs_native_timing_refresh(self._harness, block.rows)
         self._register_sent(block.rows)
         entries = self._parser.entries(block.rows)
@@ -416,7 +349,7 @@ class ReadTimelineSink:
             entries, tail=self._parser.pending_calls, release_held=False
         )
         self._seen_stat = seen
-        return projected, block.end
+        return projected
 
     def _turn_start(self, file: RecordFile) -> int:
         window = read_window(
@@ -490,50 +423,6 @@ class ReadTimelineSink:
         self._startup_readable = True
         self._seen_stat = file.watch_signature()
 
-    def _publish(self, projected: Projected, end: int) -> None:
-        shown = {item.item.item_id for item in projected.items}
-        running = [item for item in projected.pending if item.item.item_id not in shown]
-        sent = [*projected.items, *running]
-        retires = self._overlay.superseded(projected.items)
-        if not sent:
-            self._publish_retired(retires, end)
-            return
-        carried = [] if self._last is None else [self._last]
-        self._publisher.emit(
-            TimelineSnapshot(
-                agent_id=self._agent_id,
-                items=[self._published(item).model_dump() for item in (*carried, *sent)],
-                msg_count=end,
-                retires=retires,
-            ).model_dump_json()
-        )
-        self._last = max((*carried, *sent), key=lambda item: item.offset)
-        self._emit_committed_inbounds(sent)
-
-    def _published(self, projected: ProjectedItem) -> TimelineItem:
-        session = self._session_id()
-        if session is None:
-            return projected.item
-        item = with_record_identity(
-            projected.item,
-            agent_id=self._agent_id,
-            harness=self._harness,
-            session=session,
-            offset=projected.offset,
-            entry_key=projected.key,
-        )
-        if item.kind == "agent_chat":
-            key = reply_key(self._harness, projected.key, session)
-            return item.model_copy(update={"publication_key": key})
-        return item
-
-    def _publish_retired(self, retires: list[str], end: int) -> None:
-        if retires:
-            snap = TimelineSnapshot(
-                agent_id=self._agent_id, items=[], msg_count=end, retires=retires
-            )
-            self._publisher.emit(snap.model_dump_json())
-
     def _emit_inbound_committed(self, inbound: int) -> None:
         if inbound not in self._committed_emitted:
             self._committed_emitted.add(inbound)
@@ -566,7 +455,7 @@ class ReadTimelineSink:
                 render_tool=format_tool_use,
                 unread=self._unread,
             )
-            self._publish(projected, file.complete_end())
+            self._emit_committed_inbounds(projected.items)
             await self._deliver(projected.items, anchored=True)
 
     async def _deliver(self, items: Sequence[ProjectedItem], *, anchored: bool = False) -> None:

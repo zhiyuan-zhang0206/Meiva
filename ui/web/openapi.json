@@ -1471,7 +1471,7 @@
       },
       "get": {
         "summary": "Get Agent Messages",
-        "description": "Raw state.messages for one agent — the data layer beneath the\nrendered GET .../timeline view. Consumers (ops scripts / other agents /\nevals) get each message as a LangChain BaseMessage `model_dump()`\n(type / content / tool_calls / id / additional_kwargs / ...) rather than\nthe per-block TimelineItem rendering.\n\nSame path as `POST /api/agents/{id}/messages` but different method: the\nPOST enqueues a new chat inbound for delivery; this GET reads back the\nfull conversation history.\n\nWindowing is an absolute-integer-index analog of the timeline's tail-window\nmode (the timeline cursor is an `item_id` string + `has_more`; here the\ncursor is an absolute index into `state.messages`). No `limit` returns the\nconfigured default window (``display.messages_default_limit`` — 100 by\ndefault); `before=<index>` without a limit returns that window immediately\nbefore the exclusive cursor. An explicit `limit` (1..10000)\npreserves the requested page size. `messages[i]` corresponds to\n`state.messages[start_index + i]`; `msg_count` is the total length, and\n`has_more` tells the caller whether `start_index` can be supplied as the\nnext `before` cursor for an older page.\n\n404: agent_id does not exist (same precondition as the timeline GET).\n503: the checkpoint store could not be read — a programmatic data endpoint\n    does not disguise a read failure as an empty history; the caller retries\n    or checks store health.",
+        "description": "Raw state.messages for one agent — the data layer beneath the\nrendered GET .../timeline/v2 view. Consumers (ops scripts / other agents /\nevals) get each message as a LangChain BaseMessage `model_dump()`\n(type / content / tool_calls / id / additional_kwargs / ...) rather than\nthe per-block TimelineItem rendering.\n\nSame path as `POST /api/agents/{id}/messages` but different method: the\nPOST enqueues a new chat inbound for delivery; this GET reads back the\nfull conversation history.\n\nThe cursor is an absolute index into `state.messages`. No `limit` returns the\nconfigured default window (``display.messages_default_limit`` — 100 by\ndefault); `before=<index>` without a limit returns that window immediately\nbefore the exclusive cursor. An explicit `limit` (1..10000)\npreserves the requested page size. `messages[i]` corresponds to\n`state.messages[start_index + i]`; `msg_count` is the total length, and\n`has_more` tells the caller whether `start_index` can be supplied as the\nnext `before` cursor for an older page.\n\n404: agent_id does not exist (same precondition as the timeline GET).\n503: the checkpoint store could not be read — a programmatic data endpoint\n    does not disguise a read failure as an empty history; the caller retries\n    or checks store health.",
         "operationId": "get_agent_messages_api_agents__agent_id__messages_get",
         "parameters": [
           {
@@ -2266,174 +2266,6 @@
         }
       }
     },
-    "/api/agents/{agent_id}/timeline": {
-      "get": {
-        "summary": "Get Timeline",
-        "description": "Timeline = raw view of LangGraph state.messages, one window at a time.\n\nDefault (no `before`) returns the newest `limit` items; an omitted\n`limit` resolves to the configured `display.timeline_default_limit`\n(50 by default). Pass\n`before=<oldest item_id you hold>` to fetch the previous window for\nscroll-up history loading. `has_more` reports whether older items exist\nbefore the returned window.\n\nOne checkpoint segment is built at a time; windowing trims the payload +\nthe frontend render. A checkpoint read failure returns 503. Retained\ncompact boundaries remain independently readable via /timeline/retained.\n\nAcross harness switches the timeline is one conversation read epoch by epoch.\nThe current epoch is served as above with unchanged ids. A `before` cursor at\nthe head of an epoch continues into the previous one: its items carry the\n`e<seq>.` id prefix, its start is a `harness_switch` system marker\n`e<seq>.sw`, and a page reads one epoch only. An epoch whose history cannot be\nread (its machine is offline, its record was removed or moved) is skipped\nwithout an item, with a warning in the gateway log; it never fails the page,\nand the page is its switch block, so paging goes on to the epoch before it.\nItems of an earlier epoch have no `reading_locator`, are not served by\n`/timeline/window`, and cannot be quoted.",
-        "operationId": "get_timeline_api_agents__agent_id__timeline_get",
-        "parameters": [
-          {
-            "name": "agent_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Agent Id"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "maximum": 1000,
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The oldest item id the client holds, verbatim: any id this endpoint returns, including `e<seq>.sw` of an earlier harness epoch.",
-              "title": "Before"
-            },
-            "description": "The oldest item id the client holds, verbatim: any id this endpoint returns, including `e<seq>.sw` of an earlier harness epoch."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TimelineResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/agents/{agent_id}/timeline/retained": {
-      "get": {
-        "summary": "Get Retained Timeline",
-        "description": "Read retained compact history explicitly, without reading the live head.\n\nOmit checkpoint_id for the newest retained boundary, or select an exact\nretained boundary. Page using the oldest returned historical item_id.\nNever resumes, rewrites, or repairs the agent's execution checkpoint.",
-        "operationId": "get_retained_timeline_api_agents__agent_id__timeline_retained_get",
-        "parameters": [
-          {
-            "name": "agent_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Agent Id"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "maximum": 1000,
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "checkpoint_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 512
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Checkpoint Id"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 512
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Before"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RetainedTimelineResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/agents/{agent_id}/timeline/v2": {
       "get": {
         "summary": "Get Runtime Timeline",
@@ -2552,123 +2384,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/LegacyTimelineRoute"
-                    },
-                    {
-                      "$ref": "#/components/schemas/TimelinePage"
-                    }
-                  ],
-                  "title": "Response Get Runtime Timeline Api Agents  Agent Id  Timeline V2 Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/agents/{agent_id}/timeline/window": {
-      "get": {
-        "summary": "Get Reading Window",
-        "operationId": "get_reading_window_api_agents__agent_id__timeline_window_get",
-        "parameters": [
-          {
-            "name": "agent_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Agent Id"
-            }
-          },
-          {
-            "name": "anchor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 4096
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Anchor"
-            }
-          },
-          {
-            "name": "before",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 4096
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Before"
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 4096
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "After"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "maximum": 1000,
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Limit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReadingWindow"
+                  "$ref": "#/components/schemas/TimelinePage"
                 }
               }
             }
@@ -4453,7 +4169,6 @@
     "/api/agents/{agent_id}/conversation-snapshot": {
       "get": {
         "summary": "Get Conversation Snapshot",
-        "description": "Compose the three conversation reads in one round trip.\n\nCalls the functions the standalone routes are built from — no duplicated\nlogic — over one deserialized checkpoint. A nonexistent agent 404s\nthrough the timeline read, matching `GET .../timeline` (token usage and\npending tolerate absence, but are not reached then).",
         "operationId": "get_conversation_snapshot_api_agents__agent_id__conversation_snapshot_get",
         "parameters": [
           {
@@ -4463,16 +4178,6 @@
             "schema": {
               "type": "integer",
               "title": "Agent Id"
-            }
-          },
-          {
-            "name": "include_timeline",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": true,
-              "title": "Include Timeline"
             }
           }
         ],
@@ -10346,9 +10051,6 @@
       },
       "ConversationSnapshotResponse": {
         "properties": {
-          "timeline": {
-            "$ref": "#/components/schemas/TimelineResponse"
-          },
           "token_usage": {
             "$ref": "#/components/schemas/TokenUsageResponse"
           },
@@ -10362,12 +10064,10 @@
         },
         "type": "object",
         "required": [
-          "timeline",
           "token_usage",
           "pending"
         ],
-        "title": "ConversationSnapshotResponse",
-        "description": "The selected agent's three conversation read models, one point in time.\n\n`timeline` carries the same head window `GET .../timeline` serves (no\ncursor); `token_usage` and `pending` mirror their standalone endpoints\nsection-for-section (drift is caught by the side-by-side contract test)."
+        "title": "ConversationSnapshotResponse"
       },
       "CostEstimateOut": {
         "properties": {
@@ -11967,25 +11667,6 @@
         ],
         "title": "LastMessageResponse",
         "description": "GET /api/agents/{id}/last-message response — the text of the last\nAI message, or None when no AI message with text content exists yet."
-      },
-      "LegacyTimelineRoute": {
-        "properties": {
-          "route": {
-            "type": "string",
-            "const": "legacy",
-            "title": "Route",
-            "default": "legacy"
-          },
-          "legacy_route": {
-            "type": "string",
-            "title": "Legacy Route"
-          }
-        },
-        "type": "object",
-        "required": [
-          "legacy_route"
-        ],
-        "title": "LegacyTimelineRoute"
       },
       "LivenessState": {
         "type": "string",
@@ -13854,66 +13535,6 @@
         ],
         "title": "QuoteV2"
       },
-      "ReadingWindow": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/TimelineItem"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "reading_source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reading Source"
-          },
-          "anchor_item_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Anchor Item Id"
-          },
-          "older_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Older Cursor"
-          },
-          "newer_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Newer Cursor"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "title": "ReadingWindow"
-      },
       "RebuildProgressOut": {
         "properties": {
           "id": {
@@ -14426,40 +14047,6 @@
           "enqueued"
         ],
         "title": "RestartResult"
-      },
-      "RetainedTimelineResponse": {
-        "properties": {
-          "boundary_checkpoint_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Boundary Checkpoint Id"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/TimelineItem"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "has_more": {
-            "type": "boolean",
-            "title": "Has More"
-          }
-        },
-        "type": "object",
-        "required": [
-          "boundary_checkpoint_id",
-          "items",
-          "has_more"
-        ],
-        "title": "RetainedTimelineResponse",
-        "description": "One retained compact-history window, independent of live state.messages.\n\nThe boundary identity describes the requested retained segment. Historical\nitem cursors identify every item's own segment, including a crossed page.\nThere is no live message count and these items must not merge into live state."
       },
       "RetryLaunchAccepted": {
         "properties": {
@@ -17187,323 +16774,8 @@
         ],
         "title": "TextQuestion"
       },
-      "TimelineItem": {
-        "properties": {
-          "item_id": {
-            "type": "string",
-            "title": "Item Id"
-          },
-          "reading_locator": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reading Locator"
-          },
-          "model_call_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Call Ms"
-          },
-          "browser_send_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Browser Send Id"
-          },
-          "publication_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Publication Key"
-          },
-          "quote": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Quote"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "activity_pending": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Activity Pending"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "inbound_chat",
-              "inbound_compact_summary",
-              "inbound_compact_request",
-              "attach",
-              "agent_chat",
-              "agent_code",
-              "agent_reasoning",
-              "code_output",
-              "system_prompt",
-              "system_marker"
-            ],
-            "title": "Kind"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source"
-          },
-          "payload": {
-            "type": "string",
-            "title": "Payload"
-          },
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "inbound_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Inbound Id"
-          },
-          "source_message_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Message Id"
-          },
-          "source_inbound_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Inbound Id"
-          },
-          "source_block_idx": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Block Idx"
-          },
-          "compact_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Compact Id"
-          },
-          "reasoning_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning Ms"
-          },
-          "reasoning_tokens": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning Tokens"
-          },
-          "exec_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Exec Ms"
-          },
-          "show_timestamp": {
-            "type": "boolean",
-            "title": "Show Timestamp",
-            "default": true
-          },
-          "user_facing": {
-            "type": "boolean",
-            "title": "User Facing",
-            "default": true
-          },
-          "images": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Images"
-          },
-          "image_dimensions": {
-            "anyOf": [
-              {
-                "items": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/ImageDimensions"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image Dimensions"
-          },
-          "files": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/TimelineUploadFile"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Files"
-          },
-          "image_captions": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image Captions"
-          },
-          "sdk_calls": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/SdkCall"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sdk Calls"
-          },
-          "code_elapsed_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Code Elapsed Ms"
-          }
-        },
-        "type": "object",
-        "required": [
-          "item_id",
-          "kind",
-          "payload"
-        ],
-        "title": "TimelineItem",
-        "description": "One element of a timeline view: of LangGraph state.messages for the\nbuilt-in harness, using the inbound_messages table as a timestamp anchor\nand impersonation history expanded at its checkpoint marker, or of a CLI's\nsession record for an external one (ids `h<offset>.<n>`).\n\n`item_id` is the stable key coordinating frontend timeline with\nstreaming SSE; the current segment uses `f\"{msg_idx}.{block_idx}\"`\n(msg_idx = position in state.messages; for other message types\nblock_idx=0). Cold-loaded compact history prefixes that local position\nwith `s<rank>.<boundary_checkpoint_id>.`; it never enters the live SSE\nmerge path. Items of a harness epoch before the agent's current one\n(an earlier harness the agent switched away from) carry the further\nprefix `e<seq>.`, and the synthesized switch marker is `e<seq>.sw`; the\ncurrent epoch's ids are never prefixed. For an\nAIMessage, text/thinking are content blocks (block_idx = their content\nposition) and each tool call gets `block_idx = <number of text/thinking\ncontent blocks> + <ordinal in msg.tool_calls>` — a provider-agnostic\nrule derived from langchain's normalized `tool_calls` view, so it holds\nwhether the provider carries tool calls inside `content` (anthropic\n`tool_use` blocks) or only in the separate `tool_calls` list\n(gemini / openai). During streaming, the frontend uses `*_start`\nevent's `item_id` to create items; after commit, the same rule\nrecomputes id, and matching ids on both sides means the same logical\nitem. On merge, the snapshot version wins, avoiding race bugs from\nts-heuristic matching."
-      },
       "TimelinePage": {
         "properties": {
-          "route": {
-            "type": "string",
-            "const": "v2",
-            "title": "Route",
-            "default": "v2"
-          },
           "head_seq": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]{0,18})$",
@@ -17520,12 +16792,26 @@
             "title": "Scanned Through"
           },
           "active_epoch": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Active Epoch"
           },
           "active_context_id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Active Context Id"
           },
           "active_turn_id": {
@@ -17645,49 +16931,6 @@
           "server_now"
         ],
         "title": "TimelinePage"
-      },
-      "TimelineResponse": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/TimelineItem"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "msg_count": {
-            "type": "integer",
-            "title": "Msg Count"
-          },
-          "has_more": {
-            "type": "boolean",
-            "title": "Has More"
-          },
-          "current_epoch": {
-            "type": "integer",
-            "title": "Current Epoch",
-            "default": 0
-          },
-          "reading_source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reading Source"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items",
-          "msg_count",
-          "has_more"
-        ],
-        "title": "TimelineResponse",
-        "description": "Cold-load timeline payload: one window of rendered items + the\nauthoritative `msg_count` (len(state.messages)) + `has_more`.\n\n`msg_count` is surfaced (not inferred frontend-side from max rendered\nmsg_idx) so the merge that preserves the single streaming \"future\npartial\" uses the exact boundary — a trailing message that renders to\nnothing would otherwise make an inferred count too low.\n\nThe endpoint returns only a tail window (newest `limit` items); `before`\npages further back for scroll-up history. `has_more` reports whether\nolder items exist before the returned window.\n\nA harness switch ends an epoch and opens the next. The current epoch's items\nkeep their unprefixed ids; an earlier epoch's items are prefixed `e<seq>.`\n(`e0.12.0`, `e0.s1.<checkpoint>.3.0`, `e1.h123.0`), its switch block is\n`e<seq>.sw`. A page reads one epoch; the response's `current_epoch`\nis the seq of the epoch whose ids are unprefixed (0 for an agent that never\nswitched). `msg_count` describes the current epoch and is 0 on a page of an\nearlier epoch."
       },
       "TimelineUploadFile": {
         "properties": {

@@ -160,11 +160,6 @@ class RedisStreamHandler:
         # last publish.
         self._args_bufs: dict[int, str] = {}
         self._code_published: dict[int, int] = {}
-        # Per code block (keyed by code block_idx): monotonic ts of the
-        # first and last code fragment seen for that block. Drives the
-        # per-block "wrote code for Xs" timing.
-        self._code_first_ts: dict[int, float] = {}
-        self._code_last_ts: dict[int, float] = {}
         # Delta coalescer: LLM streaming emits one delta per token fragment
         # (50-100/s); buffered per item and flushed ONE event per item per
         # SSE event window (40ms), so the producer rate matches the frontend
@@ -231,7 +226,7 @@ class RedisStreamHandler:
             if not args_frag:
                 continue
             self._args_bufs[block_idx] = self._args_bufs.get(block_idx, "") + args_frag
-            self._publish_code_increment(block_idx, now)
+            self._publish_code_increment(block_idx)
 
     def _process_additional_reasoning(
         self, additional_kwargs: Mapping[str, object], now: float
@@ -271,7 +266,7 @@ class RedisStreamHandler:
     # meiva:note
     # `now` is the monotonic time the stream shell flushes at. The code remainder finish() publishes
     # is stamped with it, as that code reaches the frontend at the flush and not at the last chunk.
-    def finish(self, now: float) -> None:
+    def finish(self) -> None:
         """Flush remaining code increment + publish LLMDone (frontend reload trigger).
 
         Rare case where partial JSON is only valid at the last fragment of the
@@ -280,7 +275,7 @@ class RedisStreamHandler:
         state.messages' committed version, overwriting any items marked partial.
         """
         for block_idx in list(self._args_bufs.keys()):
-            self._publish_code_increment(block_idx, now)
+            self._publish_code_increment(block_idx)
         self._coalescer.flush()
         if self._active_block_idx is not None and self._now_utc is not None:
             self._block_ended_at[self._active_block_idx] = self._now_utc()
@@ -309,8 +304,6 @@ class RedisStreamHandler:
         self._tool_block_idx.clear()
         self._args_bufs.clear()
         self._code_published.clear()
-        self._code_first_ts.clear()
-        self._code_last_ts.clear()
         self._active_block_idx = None
         self._block_ended_at.clear()
         self._coalescer.flush()
@@ -441,22 +434,6 @@ class RedisStreamHandler:
         }
 
     @property
-    def code_ms_by_block(self) -> dict[int, int]:
-        """Per-block code wall-clock in milliseconds, keyed by code block_idx.
-
-        Each entry = (last code fragment - first code fragment) for that
-        block. Empty when this call produced no tool calls. A turn with several
-        tool calls yields one entry per block, so the narration streamed
-        between them is never folded into a code duration. The tail gap between
-        a block's last fragment and the next block's start is negligible, so
-        each value is the user-facing "wrote code for X seconds" for that block.
-        """
-        return {
-            block_idx: int((self._code_last_ts[block_idx] - first) * 1000)
-            for block_idx, first in self._code_first_ts.items()
-        }
-
-    @property
     def total_reasoning_chars(self) -> int:
         """Total characters of thinking content streamed this LLM call.
 
@@ -480,7 +457,7 @@ class RedisStreamHandler:
             self._reasoning_started.add(block_idx)
         self._coalescer.append(f"reasoning|{item_id}", frag)
 
-    def _publish_code_increment(self, block_idx: int, now: float) -> None:
+    def _publish_code_increment(self, block_idx: int) -> None:
         """Extract the current value of the "code" field from the specified
         block's accumulated args buf, publish the delta since the last publish.
 
@@ -505,9 +482,6 @@ class RedisStreamHandler:
         if not delta:
             return
         self._touch_block(block_idx)
-        if block_idx not in self._code_first_ts:
-            self._code_first_ts[block_idx] = now
-        self._code_last_ts[block_idx] = now
         item_id = self._block_id(block_idx)
         if block_idx not in self._code_started:
             self._publisher.emit(

@@ -18,7 +18,6 @@ from agent.graph.claim.tests.claim_support import (
     make_runtime,
     thread_config,
 )
-from agent.graph.claim.tests.cursor_fixture import fresh_snapshot_cursor as fresh_snapshot_cursor
 from agent.state import AgentState
 from agent.tests.claim.claim_status_support import await_status, set_agent_status
 from agent.tests.claim.claim_status_support import running_agent as running_agent

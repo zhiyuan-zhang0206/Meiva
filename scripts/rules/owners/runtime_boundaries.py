@@ -26,7 +26,7 @@ _LEDGER = "base/db/usage_ledger.py"
 
 _TIMELINE = frozenset({_HISTORY + "timeline.py", _HISTORY + "timeline_item.py"})
 _RECORD_LOCATION = frozenset({"record_location", "session_file", "unreadable_file"})
-_PROJECTION_EVENTS = frozenset({"TimelineSnapshot", "InboundCommitted"})
+_PROJECTION_EVENTS = frozenset({"InboundCommitted"})
 
 
 _NATIVE_SETTLEMENT = "agent/db/native_settlement.py"

@@ -1,12 +1,4 @@
-"""GET /api/agents/{id}/conversation-snapshot contract tests.
-
-One composed read for the selected agent's switch refresh (task #3900 batch
-2): the head timeline window, token usage, and pending inbounds in a single
-round trip. This route composes the standalone endpoints' own functions — the
-tests here own the COMPOSITION (all three sections, right values) plus the
-route's edge contract (nonexistent agent 404s through the timeline read,
-matching GET .../timeline).
-"""
+"""The selected agent refresh composes pending and token usage reads."""
 
 from collections.abc import Sequence
 
@@ -65,7 +57,7 @@ def _usage_message(input_tokens: int, output_tokens: int, reasoning: int):
     )
 
 
-def test_snapshot_composes_all_three_sections(
+def test_snapshot_composes_pending_and_token_usage(
     db_conn: psycopg.Connection, test_client: TestClient, database: Database, event_bus: EventBus
 ) -> None:
     tid = create_agent(db_conn)
@@ -78,11 +70,7 @@ def test_snapshot_composes_all_three_sections(
     assert resp.status_code == 200
     body = resp.json()
 
-    assert set(body) == {"timeline", "token_usage", "pending"}
-
-    # Timeline section: the head-window shape GET .../timeline serves.
-    timeline = body["timeline"]
-    assert set(timeline) >= {"items", "msg_count", "has_more"}
+    assert set(body) == {"token_usage", "pending"}
 
     # Token section: same values as the standalone endpoint (its scan
     # contract is covered in test_token_usage.py; here: the composition).
@@ -106,7 +94,6 @@ def test_snapshot_sections_match_the_standalone_endpoints(
     insert_inbound_message(db_conn, tid, "queued", source="user", bus=event_bus, database=database)
 
     snap = test_client.get(f"/api/agents/{tid}/conversation-snapshot").json()
-    assert snap["timeline"] == test_client.get(f"/api/agents/{tid}/timeline").json()
     assert snap["token_usage"] == test_client.get(f"/api/agents/{tid}/token-usage").json()
     assert snap["pending"] == test_client.get(f"/api/agents/{tid}/pending").json()
 
@@ -118,22 +105,15 @@ def test_snapshot_nonexistent_agent_404(
     assert resp.status_code == 404
 
 
-def test_snapshot_checkpoint_read_failure_matches_timeline_unavailability(
+def test_snapshot_repairs_pending_when_token_checkpoint_is_unavailable(
     db_conn: psycopg.Connection, test_client: TestClient
 ) -> None:
-    """An unreadable shared checkpoint fails the composed read as unavailable."""
     tid = create_agent(db_conn)
     put_unreadable_head(settings.data_plane.db_url, tid)
-    resp = test_client.get(f"/api/agents/{tid}/conversation-snapshot")
-
-    assert resp.status_code == 503
-    problem = resp.json()
-    assert problem["detail"] == f"Checkpoint history unavailable for agent {tid}"
-    assert problem["retryable"] is True
-    standalone = test_client.get(f"/api/agents/{tid}/timeline").json()
-    assert problem.pop("trace_id")
-    assert standalone.pop("trace_id")
-    assert problem == standalone
+    response = test_client.get(f"/api/agents/{tid}/conversation-snapshot")
+    assert response.status_code == 200
+    assert response.json()["token_usage"]["input_tokens"] == 0
+    assert response.json()["pending"] == []
 
 
 def test_snapshot_pending_carries_quote_like_the_standalone_endpoint(

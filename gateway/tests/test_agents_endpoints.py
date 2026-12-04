@@ -479,7 +479,7 @@ _RESULT_READ_ENDPOINTS = [
     ("GET", "/api/agents/{agent_id}/traces/trace-1/messages"),
     ("GET", "/api/agents/{agent_id}/last-message"),
     ("GET", "/api/agents/{agent_id}/pending"),
-    ("GET", "/api/agents/{agent_id}/timeline"),
+    ("GET", "/api/agents/{agent_id}/timeline/v2"),
     ("GET", "/api/agents/{agent_id}/events/stream"),
     ("GET", "/api/events"),
     ("POST", "/api/memory/search"),

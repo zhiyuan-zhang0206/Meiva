@@ -7,6 +7,7 @@ import pytest
 from playwright.sync_api import Browser, Page, expect
 
 from tests.e2e._ports import FRONTEND_URL
+from tests.e2e._timeline import fixture_item_key
 from tests.e2e.visual.stubbed_home import new_context, open_page, wait_layout_settled
 
 
@@ -51,9 +52,8 @@ def test_selected_quote_preserves_draft_and_native_selection(
             "source_inbound_id": 2,
             "quote": {
                 "source_agent_id": 1,
-                "source_item_id": "1.0",
-                "source_message_id": "durable-quote-source",
-                "source_block_idx": 0,
+                "source_item_id": fixture_item_key("1.0"),
+                "source_seq": "1",
                 "author": "Agent #1",
                 "text": sent_text,
                 "created_at": "2026-11-17T00:00:00Z",
@@ -84,7 +84,7 @@ def test_selected_quote_preserves_draft_and_native_selection(
         composer = page.locator("textarea").last
         composer.fill("Why did this happen?")
         expect(page.get_by_role("button", name="Quote selection", exact=True)).to_have_count(0)
-        body = page.locator('[data-item-id="1.0"] [data-quote-body]')
+        body = page.locator(f'[data-item-id="{fixture_item_key("1.0")}"] [data-quote-body]')
         body.scroll_into_view_if_needed()
         # meiva:note
         # A real mouse double-click selects one native word without installing a DOM range.
@@ -140,8 +140,11 @@ def _send_quote(page: Page, selected: str) -> None:
     payload = request.value.post_data_json
     assert payload is not None
     assert payload["content"] == "Why did this happen?"
-    assert payload["quote"]["text"] == selected
-    assert payload["quote"]["source_message_id"] == "durable-quote-source"
+    assert payload["quote_v2"] == {
+        "selection": selected,
+        "seq": "1",
+        "source_key": fixture_item_key("1.0"),
+    }
     expect(page.locator("textarea").last).to_have_value("")
 
 
@@ -186,7 +189,7 @@ def test_error_marker_body_can_be_quoted(
         )
         wait_layout_settled(page)
         page.get_by_test_id("turn-toggle").click()
-        marker = page.locator('.timeline-item[data-item-id="1.0"]')
+        marker = page.locator(f'.timeline-item[data-item-id="{fixture_item_key("1.0")}"]')
         toggle = marker.get_by_test_id("card-toggle")
         if toggle.count() and toggle.get_attribute("data-expanded") == "false":
             toggle.click()
@@ -207,7 +210,7 @@ def test_error_marker_body_can_be_quoted(
 
 
 def _check_sent_quote(page: Page, text: str, width: int, tmp_path: Path) -> None:
-    card = page.locator('[data-item-id="2.0"] [data-quote-exclude]')
+    card = page.locator(f'[data-item-id="{fixture_item_key("2.0")}"] [data-quote-exclude]')
     body = card.locator("p")
     expect(body).to_have_text(text)
     expect(card.locator("details, summary")).to_have_count(0)
@@ -230,9 +233,8 @@ def _check_sent_quote(page: Page, text: str, width: int, tmp_path: Path) -> None
     expect(card.get_by_role("button", name="Quoted · Agent #1")).to_be_visible()
     _ = page.screenshot(path=str(tmp_path / f"quote-sent-full-{width}.png"))
     card.get_by_role("button", name="Quoted · Agent #1").click()
-    assert (
-        page.locator('.timeline-item[data-item-id="1.0"]').evaluate(
-            "node => node.getAnimations().length"
-        )
-        > 0
+    page.wait_for_function(
+        """itemId => document.querySelector(`[data-item-id="${itemId}"]`)
+            ?.getAnimations().length > 0""",
+        arg=fixture_item_key("1.0"),
     )

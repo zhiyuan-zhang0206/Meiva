@@ -735,38 +735,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/agents/{agent_id}/timeline": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_timeline_api_agents__agent_id__timeline_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/agents/{agent_id}/timeline/retained": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_retained_timeline_api_agents__agent_id__timeline_retained_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/agents/{agent_id}/timeline/v2": {
         parameters: {
             query?: never;
@@ -775,22 +743,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_runtime_timeline_api_agents__agent_id__timeline_v2_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/agents/{agent_id}/timeline/window": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_reading_window_api_agents__agent_id__timeline_window_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2558,7 +2510,6 @@ export interface components {
             children?: components["schemas"]["ContextSection"][];
         };
         ConversationSnapshotResponse: {
-            timeline: components["schemas"]["TimelineResponse"];
             token_usage: components["schemas"]["TokenUsageResponse"];
             pending: components["schemas"]["PendingInbound"][];
         };
@@ -2814,10 +2765,6 @@ export interface components {
         };
         LastMessageResponse: {
             text: string | null;
-        };
-        LegacyTimelineRoute: {
-            route: "legacy";
-            legacy_route: string;
         };
         LivenessState: "online" | "offline" | "unknown";
         LoginRequest: {
@@ -3090,13 +3037,6 @@ export interface components {
             seq?: string | null;
             selection: string;
         };
-        ReadingWindow: {
-            items: components["schemas"]["TimelineItem"][];
-            reading_source?: string | null;
-            anchor_item_id?: string | null;
-            older_cursor?: string | null;
-            newer_cursor?: string | null;
-        };
         RebuildProgressOut: {
             id: number;
             status: "pending" | "running" | "done" | "failed";
@@ -3182,11 +3122,6 @@ export interface components {
             status: components["schemas"]["RestartResult"];
         };
         RestartResult: "enqueued";
-        RetainedTimelineResponse: {
-            boundary_checkpoint_id: string | null;
-            items: components["schemas"]["TimelineItem"][];
-            has_more: boolean;
-        };
         RetryLaunchAccepted: {
             agent_id: number;
             prior_attempt_id: string;
@@ -3552,42 +3487,12 @@ export interface components {
             note_suggestion?: string | null;
             type: "text";
         };
-        TimelineItem: {
-            item_id: string;
-            reading_locator?: string | null;
-            model_call_ms?: number | null;
-            browser_send_id?: string | null;
-            publication_key?: string | null;
-            quote?: components["schemas"]["Quote"] | null;
-            activity_pending?: boolean | null;
-            kind: "inbound_chat" | "inbound_compact_summary" | "inbound_compact_request" | "attach" | "agent_chat" | "agent_code" | "agent_reasoning" | "code_output" | "system_prompt" | "system_marker";
-            source?: string | null;
-            payload: string;
-            created_at?: string | null;
-            inbound_id?: number | null;
-            source_message_id?: string | null;
-            source_inbound_id?: number | null;
-            source_block_idx?: number | null;
-            compact_id?: string | null;
-            reasoning_ms?: number | null;
-            reasoning_tokens?: number | null;
-            exec_ms?: number | null;
-            show_timestamp: boolean;
-            user_facing: boolean;
-            images?: string[] | null;
-            image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;
-            files?: components["schemas"]["TimelineUploadFile"][] | null;
-            image_captions?: string[] | null;
-            sdk_calls?: components["schemas"]["SdkCall"][] | null;
-            code_elapsed_ms?: number | null;
-        };
         TimelinePage: {
-            route: "v2";
             head_seq: string;
             retention_floor: string;
             scanned_through: string;
-            active_epoch: number;
-            active_context_id: string;
+            active_epoch: number | null;
+            active_context_id: string | null;
             active_turn_id: string | null;
             active_turn_started_at: string | null;
             older_before_seq: string | null;
@@ -3599,13 +3504,6 @@ export interface components {
             active_drafts?: components["schemas"]["ActiveDraftBlock"][];
             delivery_mode: components["schemas"]["UserDeliveryMode"];
             server_now: string;
-        };
-        TimelineResponse: {
-            items: components["schemas"]["TimelineItem"][];
-            msg_count: number;
-            has_more: boolean;
-            current_epoch: number;
-            reading_source?: string | null;
         };
         TimelineUploadFile: {
             name: string;
@@ -5189,71 +5087,6 @@ export interface operations {
             };
         };
     };
-    get_timeline_api_agents__agent_id__timeline_get: {
-        parameters: {
-            query?: {
-                limit?: number | null;
-                before?: string | null;
-            };
-            header?: never;
-            path: {
-                agent_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TimelineResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_retained_timeline_api_agents__agent_id__timeline_retained_get: {
-        parameters: {
-            query?: {
-                limit?: number | null;
-                checkpoint_id?: string | null;
-                before?: string | null;
-            };
-            header?: never;
-            path: {
-                agent_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RetainedTimelineResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_runtime_timeline_api_agents__agent_id__timeline_v2_get: {
         parameters: {
             query?: {
@@ -5277,41 +5110,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LegacyTimelineRoute"] | components["schemas"]["TimelinePage"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_reading_window_api_agents__agent_id__timeline_window_get: {
-        parameters: {
-            query?: {
-                anchor?: string | null;
-                before?: string | null;
-                after?: string | null;
-                limit?: number | null;
-            };
-            header?: never;
-            path: {
-                agent_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReadingWindow"];
+                    "application/json": components["schemas"]["TimelinePage"];
                 };
             };
             422: {
@@ -6344,9 +6143,7 @@ export interface operations {
     };
     get_conversation_snapshot_api_agents__agent_id__conversation_snapshot_get: {
         parameters: {
-            query?: {
-                include_timeline?: boolean;
-            };
+            query?: never;
             header?: never;
             path: {
                 agent_id: number;

@@ -14,6 +14,8 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from tests.e2e._timeline import (
     assert_timeline_surface,
+    fixture_item_key,
+    fixture_timeline_page,
     move_to_top_and_read_anchor,
     wait_for_parked_tail,
 )
@@ -45,21 +47,14 @@ def _serve_deep_history(
     older: Mapping[str, object],
     older_requests: list[str],
 ) -> None:
-    url = urlparse(route.request.url)
-    if url.path.endswith("/timeline/v2"):
-        route.fulfill(json={"route": "legacy", "legacy_route": url.path.removesuffix("/v2")})
-        return
-    if url.path.endswith("/timeline"):
-        if "before" in parse_qs(url.query):
-            older_requests.append(route.request.url)
-            route.fulfill(json=older)
-        else:
-            route.fulfill(json=tail)
-        return
-    response = route.fetch()
-    snapshot = response.json()
-    snapshot["timeline"] = tail
-    route.fulfill(response=response, json=snapshot)
+    selection = parse_qs(urlparse(route.request.url).query)
+    if "before_seq" in selection:
+        older_requests.append(route.request.url)
+        route.fulfill(json=older)
+    elif "after_seq" in selection:
+        route.fulfill(json={**tail, "items": []})
+    else:
+        route.fulfill(json=tail)
 
 
 def _assert_bounded_sample(sample: _BoundedSample, kind: str) -> None:
@@ -98,18 +93,25 @@ def test_parked_deep_history_mounts_a_bounded_window(e2e_env: E2EEnv, kind: str)
         }
         for index in range(1, ITEM_COUNT + 1)
     ]
-    tail = {"items": items[-50:], "msg_count": ITEM_COUNT, "has_more": True}
-    older = {"items": items[:-50], "msg_count": ITEM_COUNT, "has_more": False}
+    tail = fixture_timeline_page(
+        items[-50:],
+        agent_id=e2e_env.agent_id,
+        first=ITEM_COUNT - 49,
+        has_more=True,
+    )
+    older = fixture_timeline_page(items[:-50], agent_id=e2e_env.agent_id, head=ITEM_COUNT)
     older_requests: list[str] = []
 
     page.route(
-        re.compile(r"/api/agents/\d+/(timeline|conversation-snapshot)"),
+        re.compile(r"/api/agents/\d+/timeline/v2(?:\?|$)"),
         lambda route: _serve_deep_history(route, tail, older, older_requests),
     )
     page.goto(e2e_env.agent_url)
     page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
     wait_for_parked_tail(
-        page, item_id=f"{ITEM_COUNT}.0", payload=f"Deep history reply {ITEM_COUNT}"
+        page,
+        item_id=fixture_item_key(f"{ITEM_COUNT}.0"),
+        payload=f"Deep history reply {ITEM_COUNT}",
     )
     anchor = move_to_top_and_read_anchor(page)
     history_button = page.get_by_test_id("load-older-keyboard")
@@ -226,14 +228,15 @@ def test_parked_deep_history_mounts_a_bounded_window(e2e_env: E2EEnv, kind: str)
     }""")
     assert before_click["distance"] > 600, before_click
     page.get_by_role("button", name="Scroll down", exact=True).click()
-    at_bottom = """() => {
+    tail_key = fixture_item_key(f"{ITEM_COUNT}.0")
+    at_bottom = """tailId => {
       const viewport = document.querySelector('[role=log]').closest('[data-slot=scroll-area-viewport]');
-      const tail = viewport.querySelector('.timeline-item[data-item-id="1200.0"]');
+      const tail = viewport.querySelector(`.timeline-item[data-item-id="${tailId}"]`);
       return tail && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1 &&
         tail.getBoundingClientRect().bottom <= viewport.getBoundingClientRect().bottom + 1;
     }"""
     try:
-        page.wait_for_function(at_bottom, timeout=10_000)
+        page.wait_for_function(at_bottom, arg=tail_key, timeout=10_000)
     except PlaywrightTimeoutError as exc:
         result = page.evaluate("""() => {
           const viewport = document.querySelector('[role=log]').closest('[data-slot=scroll-area-viewport]');
@@ -243,7 +246,10 @@ def test_parked_deep_history_mounts_a_bounded_window(e2e_env: E2EEnv, kind: str)
         raise AssertionError(
             ("bottom button did not reach the tail", before_click, result)
         ) from exc
-    page.evaluate("""() => {
-      document.querySelector('.timeline-item[data-item-id="1200.0"]').style.paddingBottom = '200px';
-    }""")
-    page.wait_for_function(at_bottom, timeout=10_000)
+    page.evaluate(
+        """tailId => {
+      document.querySelector(`.timeline-item[data-item-id="${tailId}"]`).style.paddingBottom = '200px';
+    }""",
+        tail_key,
+    )
+    page.wait_for_function(at_bottom, arg=tail_key, timeout=10_000)

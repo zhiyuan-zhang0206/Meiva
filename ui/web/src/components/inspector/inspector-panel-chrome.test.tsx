@@ -2,7 +2,6 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import type {
   AgentInspectLive,
   AgentInspectStatistics,
@@ -22,6 +21,7 @@ import {
   rosterFixture,
   setInspectorOpen,
   setupInspectorTest,
+  setTokenUsage,
 } from "./inspector-test-mock";
 
 import { InspectorPanel } from "./inspector-panel";
@@ -266,10 +266,9 @@ describe("InspectorPanel section layout", () => {
         ],
       }),
     );
-    act(() => {
-      useTimelineStore.getState().applyTokenUsage(109_600, 0, 1_000_000, 374_000, 512_000);
-    });
-    render(<InspectorPanel agentId={1} />);
+    const qc = createInspectorQueryClient();
+    setTokenUsage(qc, 109_600, 1_000_000, 374_000, 512_000);
+    render(<InspectorPanel agentId={1} />, qc);
     await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
     await waitFor(() => expect(screen.getByText("Schedules")).toBeTruthy());
     await waitFor(() => expect(screen.getByText("Context")).toBeTruthy());
@@ -290,7 +289,6 @@ describe("InspectorPanel section layout", () => {
     expect(before(liveness, configOverlay)).toBeTruthy();
     expect(before(configOverlay, context)).toBeTruthy();
     expect(before(context, activity)).toBeTruthy();
-    act(() => { useTimelineStore.getState().applyTokenUsage(0, 0, 0, 0, 0); });
   });
 
   it("renders without its own header bar or category selector", async () => {

@@ -12,7 +12,6 @@ share lives in ``goto.py``.
 
 from __future__ import annotations
 
-import time
 from collections.abc import Coroutine
 
 from langgraph.types import Command
@@ -116,5 +115,5 @@ async def race_stream_vs_cancel(
             if fatal is not None:
                 raise fatal from e
             raise
-        handler.finish(time.monotonic())
+        handler.finish()
         return None

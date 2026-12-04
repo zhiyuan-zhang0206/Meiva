@@ -161,7 +161,6 @@ def test_global_roles_is_low_frequency_subset_of_system_roles():
         "exec_start",
         "exec_output_chunk",
         "exec_output",
-        "timeline_snapshot",
         "token_usage",
     }
     assert GLOBAL_ROLES.isdisjoint(high_frequency)
@@ -222,20 +221,3 @@ def test_derived_role_sets_match_registry_flags() -> None:
         frozenset(cls.model_fields["role"].default for cls, g in ROLE_CLASSES if g) == GLOBAL_ROLES
     )
     assert GLOBAL_ROLES <= SYSTEM_ROLES
-
-
-def test_timeline_snapshot_retires_is_on_the_wire_only_when_non_empty() -> None:
-    from base.events.live.projection import EVENT_ADAPTER, TimelineSnapshot
-
-    plain = json.loads(TimelineSnapshot(agent_id=7, items=[], msg_count=1).model_dump_json())
-    assert "retires" not in plain
-
-    retiring = TimelineSnapshot(agent_id=7, items=[], msg_count=1, retires=["live.t1.0"])
-    wire = retiring.model_dump_json()
-    assert json.loads(wire)["retires"] == ["live.t1.0"]
-    parsed = EVENT_ADAPTER.validate_json(wire)
-    assert isinstance(parsed, TimelineSnapshot)
-    assert parsed.retires == ["live.t1.0"]
-    bare = EVENT_ADAPTER.validate_json(json.dumps(plain))
-    assert isinstance(bare, TimelineSnapshot)
-    assert bare.retires == []

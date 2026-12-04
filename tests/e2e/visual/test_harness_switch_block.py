@@ -7,6 +7,7 @@ import pytest
 from playwright.sync_api import Browser, Page
 
 from tests.e2e._ports import FRONTEND_URL
+from tests.e2e._timeline import fixture_item_key
 from tests.e2e.visual.stubbed_home import OVERRIDE_BASE_URL, new_context, open_page
 
 SWITCH_SOURCE = "harness_switch"
@@ -39,10 +40,6 @@ def _switch(seq: int, payload: str, created_at: str = "2026-11-25T10:00:00Z") ->
     )
 
 
-def _page(items: Sequence[Mapping[str, object]], has_more: bool) -> dict[str, object]:
-    return {"items": list(items), "msg_count": 0, "has_more": has_more, "current_epoch": 3}
-
-
 HEAD_ITEMS = [
     _switch(3, "Switched harness: codex -> meiva (claude-sonnet-5-5)"),
     _item(
@@ -52,55 +49,42 @@ HEAD_ITEMS = [
     _item("41.1", "agent_chat", "The migration is applied; the backfill is next.", source="agent"),
 ]
 
-PAGES: dict[str, object] = {
-    "": {**_page(HEAD_ITEMS, True), "msg_count": 44},
-    "e3.sw": _page(
-        [
-            _switch(
-                2, "Switched harness: claude_code -> codex (gpt-6.2-sol)", "2026-11-25T09:40:00Z"
-            ),
-            _item(
-                "e2.h900.0",
-                "inbound_chat",
-                "Run the backfill dry run.",
-                source="user",
-                inbound_id=30,
-            ),
-            _item(
-                "e2.h1800.0",
-                "agent_chat",
-                "Dry run finished: 120 agents, 0 conflicts.",
-                source="agent",
-            ),
-        ],
-        True,
-    ),
-    "e2.sw": _page(
-        [
-            _switch(
-                1,
-                "Switched harness: meiva -> claude_code (claude-sonnet-5-5)",
-                "2026-11-25T09:20:00Z",
-            ),
-        ],
-        True,
-    ),
-    "e1.sw": _page(
-        [
-            _item(
-                "e0.6.0", "inbound_chat", "Plan the schema change.", source="user", inbound_id=10
-            ),
-            _item(
-                "e0.7.0",
-                "agent_reasoning",
-                "One facts-only table, written in the switch transaction.",
-                source="agent",
-            ),
-            _item("e0.8.0", "agent_chat", "Plan: add one facts-only table.", source="agent"),
-        ],
-        False,
-    ),
-}
+PAGES = [
+    [
+        _switch(2, "Switched harness: claude_code -> codex (gpt-6.2-sol)", "2026-11-25T09:40:00Z"),
+        _item(
+            "e2.h900.0",
+            "inbound_chat",
+            "Run the backfill dry run.",
+            source="user",
+            inbound_id=30,
+        ),
+        _item(
+            "e2.h1800.0",
+            "agent_chat",
+            "Dry run finished: 120 agents, 0 conflicts.",
+            source="agent",
+        ),
+    ],
+    [
+        _switch(
+            1,
+            "Switched harness: meiva -> claude_code (claude-sonnet-5-5)",
+            "2026-11-25T09:20:00Z",
+        ),
+    ],
+    [
+        _item("e0.6.0", "inbound_chat", "Plan the schema change.", source="user", inbound_id=10),
+        _item(
+            "e0.7.0",
+            "agent_reasoning",
+            "One facts-only table, written in the switch transaction.",
+            source="agent",
+        ),
+        _item("e0.8.0", "agent_chat", "Plan: add one facts-only table.", source="agent"),
+    ],
+]
+PAGES.reverse()
 
 ORDER = [
     "e0.6.0",
@@ -127,12 +111,16 @@ EXPAND_JS = """
 ITEM_IDS_JS = "() => [...document.querySelectorAll('.timeline-item[data-item-id]')].map((n) => n.getAttribute('data-item-id'))"
 
 
+def _item_selector(item_id: str) -> str:
+    return f".timeline-item[data-item-id='{fixture_item_key(item_id)}']"
+
+
 def _open(
     browser: Browser,
     base_url: str,
     init_script: str | None = None,
     items: Sequence[Mapping[str, object]] = HEAD_ITEMS,
-    pages: Mapping[str, object] = PAGES,
+    pages: Sequence[Sequence[Mapping[str, object]]] = PAGES,
 ) -> Page:
     page = open_page(
         new_context(browser, 1280),
@@ -143,7 +131,7 @@ def _open(
         timeline_pages=pages,
         extra_init_script=init_script,
     )
-    page.wait_for_selector(".timeline-item[data-item-id='41.1']", timeout=15_000)
+    page.wait_for_selector(_item_selector("41.1"), timeout=15_000)
     return page
 
 
@@ -156,7 +144,7 @@ def _page_all_history_in(page: Page) -> list[str]:
         page.mouse.wheel(0, -4000)
         page.wait_for_timeout(500)
         ids = page.evaluate(ITEM_IDS_JS)
-        if "e0.6.0" in ids:
+        if fixture_item_key("e0.6.0") in ids:
             break
     page.evaluate(EXPAND_JS)
     page.wait_for_timeout(300)
@@ -169,13 +157,14 @@ def test_epoch_history_pages_in_order_with_switch_blocks_as_work_rows(
     page = _open(playwright_browser, frontend_target)
     try:
         ids = _page_all_history_in(page)
-        assert [i for i in ids if i in ORDER] == ORDER
+        expected = [fixture_item_key(item_id) for item_id in ORDER]
+        assert [i for i in ids if i in expected] == expected
         assert page.locator("[data-testid='marker-unrecognized']").count() == 0
         for seq in (1, 2, 3):
-            row = page.locator(f".timeline-item[data-item-id='e{seq}.sw']")
+            row = page.locator(_item_selector(f"e{seq}.sw"))
             assert row.count() == 1
             assert row.locator("xpath=ancestor::*[@data-turn-id]").count() >= 1
-        assert "Harness switch" in page.locator(".timeline-item[data-item-id='e2.sw']").inner_text()
+        assert "Harness switch" in page.locator(_item_selector("e2.sw")).inner_text()
     finally:
         page.context.close()
 
@@ -190,7 +179,6 @@ FILLER = [
     for n in range(42, 72)
 ]
 TALL_HEAD = [*HEAD_ITEMS, *FILLER]
-TALL_PAGES: dict[str, object] = {**PAGES, "": {**_page(TALL_HEAD, True), "msg_count": 72}}
 
 BOOKMARK_JS = """
 (() => {
@@ -210,21 +198,20 @@ IN_VIEWPORT_JS = """
 """
 
 
-@pytest.mark.parametrize("saved_id", ["6.0", "e0.6.0"])
 def test_reading_place_saved_in_an_ended_epoch_is_found_after_a_reload(
-    playwright_browser: Browser, frontend_target: str, saved_id: str
+    playwright_browser: Browser, frontend_target: str
 ) -> None:
     page = _open(
         playwright_browser,
         frontend_target,
-        BOOKMARK_JS % json.dumps(saved_id),
+        BOOKMARK_JS % json.dumps(fixture_item_key("e0.6.0")),
         items=TALL_HEAD,
-        pages=TALL_PAGES,
+        pages=PAGES,
     )
     try:
-        page.wait_for_selector(".timeline-item[data-item-id='e0.6.0']", timeout=20_000)
+        page.wait_for_selector(_item_selector("e0.6.0"), timeout=20_000)
         page.wait_for_timeout(1500)
-        assert page.evaluate(IN_VIEWPORT_JS, "e0.6.0")
-        assert not page.evaluate(IN_VIEWPORT_JS, "71.0")
+        assert page.evaluate(IN_VIEWPORT_JS, fixture_item_key("e0.6.0"))
+        assert not page.evaluate(IN_VIEWPORT_JS, fixture_item_key("71.0"))
     finally:
         page.context.close()

@@ -11,6 +11,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import harness_capabilities
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from tests.e2e._timeline import fixture_timeline_page
 from tests.e2e.visual.stubbed_home import new_context
 
 BROWSER_CLOCK_SKEW = timedelta(minutes=3)
@@ -293,9 +294,7 @@ def _stub_response(
     if path == f"{primary}/timeline/v2":
         return state.timeline_page_for(qs.get("after_seq", [None])[0])
     if path == f"{secondary}/timeline/v2":
-        return {"route": "legacy", "legacy_route": f"{secondary}/timeline"}
-    if path == f"{secondary}/timeline":
-        return {"items": [], "msg_count": 0, "has_more": False, "current_epoch": 0}
+        return fixture_timeline_page([], agent_id=state.scenario.other_agent_id, unmigrated=True)
     parent, _, resource = path.rpartition("/")
     return _AGENT_API_STUBS.get(resource) if parent in {primary, secondary} else None
 

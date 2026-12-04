@@ -35,9 +35,6 @@ __all__ = [
 ]
 
 
-# meiva:note
-# The InboundCommitted payloads among the published live events. node_lifecycle emits a
-# timeline_snapshot on every enter; only the committed-inbound behavior is wanted here.
 async def committed_publishes(live: LiveEvents) -> list[dict[str, object]]:
     return [event for event in await _published(live) if event.get("role") == "inbound_committed"]
 

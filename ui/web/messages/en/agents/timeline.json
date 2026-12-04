@@ -1,4 +1,5 @@
 {
+  "historyUnmigrated": "Earlier history for this agent was not migrated to the new timeline.",
   "systemPrompt": "System prompt",
   "thinking": "Thinking",
   "thinkingFor": "Thinking for {duration}",

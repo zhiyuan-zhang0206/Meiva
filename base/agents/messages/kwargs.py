@@ -101,7 +101,6 @@ class MeivaMessageKwargs(TypedDict, total=False):
     meiva_ephemeral_message_id: bool
     meiva_msg_type: str
     meiva_browser_send_id: str
-    meiva_model_call_ms: int
     meiva_quote: dict[str, object]
     meiva_quote_body: str
     meiva_source: str
@@ -121,7 +120,6 @@ class MeivaMessageKwargs(TypedDict, total=False):
     meiva_exec_body_start: int
     sdk_calls: list[dict[str, object]] | None
     meiva_reasoning_ms_by_block: dict[str, int]
-    meiva_code_ms_by_block: dict[str, int]
     meiva_block_ended_at: dict[str, str]
     meiva_explicit_visibility: bool
     meiva_user_delivery_mode: str

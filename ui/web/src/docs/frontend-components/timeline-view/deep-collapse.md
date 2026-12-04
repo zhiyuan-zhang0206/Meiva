@@ -30,7 +30,12 @@ thinking, tool calls and notes carry none.
 
 The collapsed turn strip shows a single status line. Expanded turns show the counts of turns, messages and other items on a separate line beneath the status, followed by SDK-call chips and the detail rows where present. While `turnActive` is true, the trailing `TurnBlock` is the live window (`data-live-activity-window="true"`, using the timeline as its scrollport). Before the first work item arrives, an active qualified source shows an unboxed inline `PendingLiveActivityWindow` (`Working for Xs` header row without a disclosure chevron) when the timeline is empty or ends on a human prompt. Its suppression during source and reader loading is owned by [the loading ring](loading-ring.md).
 
-**A queued message is not work in progress.** `inbound_arrived` makes `turnActive` true at once (the composer must turn into Stop), but the message then sits in the pending strip until the agent claims it and it reaches the timeline — for an external harness, until the provider acknowledges it. The fold also tracks `turnRunning` (set only by the agent's own `*_start` / `llm_keepalive` events, cleared at turn end) and the inbound ids that arrived while no turn ran. `awaitingPickup` is true while no turn runs and none of those ids is on the timeline yet; Home then hands `TimelineView` `turnActive = false`, so neither the `PendingLiveActivityWindow` (which would sit under an older prompt and count from its `created_at`) nor the last `TurnBlock` (which would light up although it finished long ago) presents work. Any one arrived message on the timeline makes it the turn's trigger even while later ones still queue, and a turn that is really running (`turnRunning`) stays lit when more messages queue behind it. After a reload nothing is known about queued messages, so the roster's `running` status alone presents work as before. `tests/e2e/visual/test_pending_pickup.py` drives the scripted stream through arrival and claim in a real browser, for an empty timeline, a stale last prompt and an earlier work block.
+A queued message keeps the composer in its active state and appears in the
+pending strip. The selected timeline shows live activity once V2 receives the
+turn's record or draft. An external harness contributes the input after the
+provider acknowledges it. Additional queued inputs leave the current work block
+active. `tests/e2e/visual/test_pending_pickup.py` covers arrival and claim on an
+empty timeline, after a stale prompt, and after an earlier work block.
 
 The disclosure requires a visible detail row. Model keepalives, empty reasoning
 starts, code starts without a tool name or content, and empty output from an

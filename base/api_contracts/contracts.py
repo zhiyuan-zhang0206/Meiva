@@ -140,7 +140,7 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ("GET", "/api/config/audit"): RouteContract(),
     ("PUT", "/api/config"): RouteContract(note="full config replace — PUT is idempotent"),
     ("GET", "/api/agents/{agent_id}/conversation-snapshot"): RouteContract(
-        note="composed switch refresh — timeline head window + token usage + pending in one read"
+        note="composed refresh for token usage and pending messages"
     ),
     ("GET", "/api/agents/{agent_id}/events/stream"): RouteContract(note="SSE live stream"),
     ("GET", "/api/computer/traces"): RouteContract(
@@ -328,14 +328,7 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ("GET", "/api/stream"): RouteContract(
         note="merged SSE (global + active-agent + alerts) — one reconnect replaces three; subscribing mid-pause just idles and the frontend reconciles on open"
     ),
-    ("GET", "/api/agents/{agent_id}/timeline"): RouteContract(),
     ("GET", "/api/agents/{agent_id}/timeline/v2"): RouteContract(),
-    ("GET", "/api/agents/{agent_id}/timeline/window"): RouteContract(
-        note="source-owned reading window with verified anchor or directional cursor"
-    ),
-    ("GET", "/api/agents/{agent_id}/timeline/retained"): RouteContract(
-        note="read-only retained boundary window, independent of the live checkpoint head"
-    ),
     ("POST", "/api/agents/{agent_id}/reply-suggestion"): RouteContract(
         note="read-only draft: a decision gate and a chat model call, writing only llm_usage; completed results are cached per agent message",
     ),

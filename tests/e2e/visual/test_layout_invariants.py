@@ -14,11 +14,12 @@ from scripts.verify.post_deploy_visual.layout_assertions import (
     no_document_horizontal_overflow,
 )
 from tests.e2e._ports import FRONTEND_URL
+from tests.e2e._timeline import fixture_item_key
 from tests.e2e.visual.stubbed_home import (
     OVERRIDE_BASE_URL,
+    fixture_draft,
     new_context,
     open_page,
-    timeline_snapshot,
     wait_layout_settled,
 )
 
@@ -444,9 +445,11 @@ def test_expanded_work_block_header_sticks_until_block_end(
             turn_toggle.click()
             expect(turn_toggle).to_have_attribute("aria-expanded", "true")
             page.wait_for_timeout(250)
-        row = page.locator('.timeline-item[data-item-id="0.0"]')
+        row = page.locator(f'.timeline-item[data-item-id="{fixture_item_key("0.0")}"]')
         expect(row).to_be_visible()
-        header = page.locator('.timeline-item[data-item-id="0.0"] [data-testid="card-toggle"]')
+        header = page.locator(
+            f'.timeline-item[data-item-id="{fixture_item_key("0.0")}"] [data-testid="card-toggle"]'
+        )
         if header.get_attribute("aria-expanded") == "false":
             header.click()
             expect(header).to_have_attribute("aria-expanded", "true")
@@ -460,7 +463,9 @@ def test_expanded_work_block_header_sticks_until_block_end(
           && el.scrollHeight > el.clientHeight + 1
         )"""), "the expanded work block must scroll with the timeline"
         for item_id in ("1.1", "1.2"):
-            primary_row = page.locator(f'.timeline-item[data-item-id="{item_id}"]')
+            primary_row = page.locator(
+                f'.timeline-item[data-item-id="{fixture_item_key(item_id)}"]'
+            )
             assert primary_row.locator('[data-testid="card-toggle"]').count() == 0
             assert primary_row.evaluate("el => getComputedStyle(el).position") not in (
                 "sticky",
@@ -661,10 +666,16 @@ def _open_scripted_stream(
     playwright_browser: Browser, width: int, height: int, base_url: str
 ) -> tuple[BrowserContext, Page]:
     ctx = playwright_browser.new_context(viewport={"width": width, "height": height})
-    page = open_page(ctx, base_url, "/", stub_api=True, scripted_sse=True)
+    page = open_page(
+        ctx,
+        base_url,
+        "/",
+        stub_api=True,
+        scripted_sse=True,
+        timeline_active=True,
+        agent_running=True,
+    )
     page.wait_for_function("() => window.__meivaSse && window.__meivaSse.ready()", timeout=15_000)
-    delivered = page.evaluate("event => window.__meivaSse.emit(event)", timeline_snapshot())
-    assert delivered == 1, f"the snapshot reached {delivered} handlers, not 1"
     expect(page.locator('[data-testid="timeline-surface"]')).to_contain_text(
         "Follow-up message 32", timeout=15_000
     )
@@ -672,19 +683,9 @@ def _open_scripted_stream(
 
 
 def _stream_a_turn(page: Page) -> None:
-    started = page.evaluate(
-        "event => window.__meivaSse.emit(event)",
-        {"role": "chat_start", "agent_id": 1, "item_id": "1.34", "content": "turn start"},
-    )
-    chunks = [
-        {"role": "chat_delta", "agent_id": 1, "item_id": "1.34", "content": f"chunk {i} "}
-        for i in range(STREAM_CHUNKS)
-    ]
+    chunks = [fixture_draft(i + 1, f"chunk {i} ") for i in range(STREAM_CHUNKS)]
     delivered = page.evaluate("events => window.__meivaSse.emit(events)", chunks)
-    assert started == 1 and delivered == STREAM_CHUNKS, (
-        f"the stream took {started} start event(s) and {delivered} of {STREAM_CHUNKS} chunks — "
-        "the app is not reading this stream, so the geometry below proves nothing"
-    )
+    assert delivered == STREAM_CHUNKS, f"the stream took {delivered} of {STREAM_CHUNKS} chunks"
     expect(page.locator('[data-testid="timeline-surface"]')).to_contain_text(
         f"chunk {STREAM_CHUNKS - 1} ", timeout=15_000
     )

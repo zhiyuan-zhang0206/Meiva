@@ -77,7 +77,6 @@ const REQUIRED_FIELDS: Record<SystemEvent["role"], readonly string[]> = {
     "started_at",
     "ended_at",
   ],
-  timeline_snapshot: ["agent_id", "role", "items", "msg_count"],
   agent_spawned: ["agent_id", "role"],
   agent_updated: ["agent_id", "role"],
   question_asked: ["agent_id", "role", "question_id", "title"],
@@ -144,7 +143,6 @@ function assertSystemEventShape(obj: unknown): asserts obj is SystemEvent {
     case "llm_done":
     case "timeline_head":
     case "timeline_draft":
-    case "timeline_snapshot":
     case "agent_spawned":
     case "agent_updated":
     case "question_asked":

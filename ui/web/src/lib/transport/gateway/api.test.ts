@@ -121,8 +121,8 @@ describe("read endpoints reach their gateway route", () => {
   const reads: [string, string, (a: HttpRig["api"]) => Promise<unknown>][] = [
     ["listAgents lists the directory by default", "/api/agents?limit=100", (a) => a.listAgents()],
     ["listAgents requests hidden agents by visibility", "/api/agents?limit=100&display_to_user=false", (a) => a.listAgents({ displayToUser: false })],
-    ["getTimeline with no params", "/api/agents/22/timeline", (a) => a.getTimeline(22)],
-    ["getTimeline forwards limit + before", "/api/agents/22/timeline?limit=100&before=12.0", (a) => a.getTimeline(22, { limit: 100, before: "12.0" })],
+    ["getRuntimeTimeline with no params", "/api/agents/22/timeline/v2", (a) => a.getRuntimeTimeline(22)],
+    ["getRuntimeTimeline forwards before sequence and limit", "/api/agents/22/timeline/v2?limit=100&before_seq=12", (a) => a.getRuntimeTimeline(22, { limit: 100, before_seq: "12" })],
     ["getUserMessages requests bounded newest window", "/api/agents/42/user-messages?pending=false&newest=true&limit=100", (a) => a.getUserMessages(42)],
     ["getUserMessages forwards pending flag with bounded newest window", "/api/agents/42/user-messages?pending=true&newest=true&limit=100", (a) => a.getUserMessages(42, undefined, true)],
     ["getTokenUsage", "/api/agents/33/token-usage", (a) => a.getTokenUsage(33)],
@@ -166,11 +166,11 @@ describe("read endpoints reach their gateway route", () => {
     ]);
   });
 
-  it.each(["getTimeline", "getTokenUsage", "getPendingMessages"] as const)(
+  it.each(["getRuntimeTimeline", "getTokenUsage", "getPendingMessages"] as const)(
     "%s carries cancellation to fetch",
     async (method) => {
       const controller = new AbortController();
-      if (method === "getTimeline") await api().getTimeline(22, { signal: controller.signal });
+      if (method === "getRuntimeTimeline") await api().getRuntimeTimeline(22, undefined, controller.signal);
       else await api()[method](22, controller.signal);
       expect(rig.sent[0].init.signal?.aborted).toBe(false);
       controller.abort();

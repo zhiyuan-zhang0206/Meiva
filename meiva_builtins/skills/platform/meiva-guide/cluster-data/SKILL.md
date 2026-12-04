@@ -18,7 +18,7 @@ to a read-only query only when none fits.
 | Which agents exist, their status and machine | `meiva.agents` (`meiva.help(meiva.agents)`), or `meiva agents ls [--visible \| --hidden] [--query Q] [--limit N]` |
 | One agent's status, machine, harness, last activity | `meiva agents get <agent_id> [--json]` |
 | Whether a message reached an agent and whether it was picked up (pending, claimed, done; chat, system notes, heartbeats) | `meiva agents inbox <agent_id> [--status pending\|claimed\|done] [--kind K] [--source S] [--hours H] [--limit N] [--full]` (newest first; content is a 200-character preview unless `--full`) |
-| What an agent has been doing | `meiva agents timeline <agent_id> [--limit N] [--before ITEM_ID]` |
+| What an agent has been doing | `meiva agents timeline <agent_id> [--limit N] [--before-seq SEQ]` |
 | Audit, telemetry and log events: what happened, when, on which machine (debugging an agent or an alert: start at [troubleshooting](../troubleshooting/SKILL.md)) | `meiva events ls [--agent ID] [--name EVENT] [--category audit\|telemetry\|log] [--level L] [--machine M] [--hours H] [--limit N]` (newest first; default window: the last 24 hours; `--json` for scripts) |
 | How many events of each kind, machine, level or agent | `meiva events count --by event_name\|machine\|level\|agent_id\|category` with the same filters |
 | What each agent costs (calls, tokens, cost, cache hit) | `meiva metrics agents [--days N] [--json]` (costliest first) |

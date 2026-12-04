@@ -1,34 +1,12 @@
-// useTokenUsage — shows context window occupancy.
-//
-// Two data sources:
-// 1. React Query ["token-usage", agentId] — GET /api/agents/{id}/token-usage
-//    selected snapshot, read on activation; after a stream gap the shared
-//    composed reconcile refreshes it (agent-reconcile.ts). The window is
-//    retained per agent so a switch back inside it seeds from cache.
-// 2. Real-time SSE token_usage event — published when an LLM call completes,
-//    updating the selected context bar. SSE rate = one per LLM call.
-//
-// Chunk-level can not get accurate input_tokens (Anthropic / OpenAI
-// usage_metadata are both returned at stream end), so SSE rate = one
-// per LLM call.
-//
-// SSE subscription uses the AgentEventStreamProvider shared active-agent
-// connection (the same throttled stream as useTimeline). Reopening after a
-// hidden period refreshes the selected snapshot through the shared reconcile;
-// hidden pages do not poll.
-//
-// Token count lives in Zustand store.tokenUsage.
-
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
 import { useApi } from "../transport/transport-context";
 import { useAgentReconcile } from "../agents/agent-reconcile";
 import { useAgentReadRepair } from "../agents/use-agent-read-repair";
 import { CONVERSATION_RETENTION_MS } from "../layout/switch-budget";
-import { useTimelineStore } from "../timeline/timeline-store";
 import type { SystemEvent, TokenUsageResponse } from "../contracts/types";
 import type { ConnectionEvent } from "../transport/useEventStream";
 import { useAgentEventStream } from "../transport/useEventStream";
@@ -54,15 +32,6 @@ export function useTokenUsage(
   const queryClient = useQueryClient();
   const { isVisible } = useAgentReadRepair("token-usage", agentId);
   const { requestReconcile } = useAgentReconcile(agentId);
-  const tokenUsage = useTimelineStore((s) => s.tokenUsage);
-  const maxContextTokens = useTimelineStore((s) => s.maxContextTokens);
-  const softCompactTokens = useTimelineStore((s) => s.softCompactTokens);
-  const hardCompactTokens = useTimelineStore((s) => s.hardCompactTokens);
-  const processSseEvent = useTimelineStore((s) => s.processSseEvent);
-  const applyTokenUsage = useTimelineStore((s) => s.applyTokenUsage);
-  // parse-failed dedupe — same pattern as useTimeline; report each
-  // agent+error only once to prevent schema-drift toast floods on the
-  // high-frequency token_usage event.
   const seenParseErrors = useRef<Set<string>>(new Set());
 
   // -- React Query: token-usage snapshot, cached by agentId --
@@ -90,61 +59,21 @@ export function useTokenUsage(
     retryDelay: (attempt) => 2 ** attempt * 1000,
   });
 
-  // -- Seed the selected read from available data, otherwise reset to zero --
-  // All three token fields (usage / reasoning / max) move through the single
-  // applyTokenUsage gate in one set(), so contextTokens and maxContextTokens can
-  // never disagree across two renders. This is ungated (no isEventForThread) —
-  // a local switch reset does not depend on activeThreadId having caught up,
-  // removing the effect-ordering fragility of the old synthetic-event path.
-  //
-  // A layout effect (pre-paint): the reset must land in the same commit as the
-  // switch, or the first painted frame still shows the previous agent's value.
-  useLayoutEffect(() => {
-    if (agentId == null) {
-      applyTokenUsage(0, 0, 0, 0, 0);
-      return;
-    }
-    seenParseErrors.current.clear();
+  useEffect(() => { seenParseErrors.current.clear(); }, [agentId]);
 
-    const cached = queryClient.getQueryData<TokenUsageResponse>(["token-usage", agentId]);
-    if (cached) {
-      // Seed an existing snapshot while the activation read runs.
-      applyTokenUsage(
-        cached.input_tokens,
-        cached.reasoning_tokens,
-        cached.max_input_tokens,
-        cached.soft_compact_tokens,
-        cached.hard_compact_tokens,
-      );
-    } else {
-      // No snapshot: reset until the selected read completes.
-      applyTokenUsage(0, 0, 0, 0, 0);
-    }
-  }, [agentId, queryClient, applyTokenUsage]);
-
-  // -- Once React Query data arrives → set value (overrides cached value or 0) --
-  // Layout effect: applied in the same commit as the fetch resolution, so the
-  // values land before paint rather than a frame later.
-  useLayoutEffect(() => {
-    if (tokenQuery.data && agentId != null) {
-      applyTokenUsage(
-        tokenQuery.data.input_tokens,
-        tokenQuery.data.reasoning_tokens,
-        tokenQuery.data.max_input_tokens,
-        tokenQuery.data.soft_compact_tokens,
-        tokenQuery.data.hard_compact_tokens,
-      );
-    }
-  }, [tokenQuery.data, agentId, applyTokenUsage]);
-
-  // SSE real-time token_usage event → overrides current value
   const onEvent = useCallback(
-    (ev: SystemEvent) => {
-      if (ev.role === "token_usage") {
-        processSseEvent(ev);
-      }
+    (event: SystemEvent) => {
+      if (event.role !== "token_usage" || agentId === null || event.agent_id !== agentId) return;
+      queryClient.setQueryData<TokenUsageResponse>(["token-usage", agentId], (current) => ({
+        input_tokens: event.input_tokens,
+        output_tokens: event.output_tokens,
+        reasoning_tokens: event.reasoning_tokens ?? 0,
+        max_input_tokens: current?.max_input_tokens ?? 0,
+        soft_compact_tokens: current?.soft_compact_tokens ?? 0,
+        hard_compact_tokens: current?.hard_compact_tokens ?? 0,
+      }));
     },
-    [processSseEvent],
+    [agentId, queryClient],
   );
 
   // Don't report closed/reconnecting (useTimeline's banner already
@@ -180,11 +109,31 @@ export function useTokenUsage(
   // Cold-key pending: the readout's loading grace — see TokenUsageState.
   const contextPending = agentId != null && tokenQuery.isPending;
 
+  return tokenUsageState(tokenQuery.data, contextPending);
+}
+
+export function useTokenUsageSnapshot(agentId: number): TokenUsageState {
+  const queryClient = useQueryClient();
+  const subscribe = useCallback(
+    (listener: () => void) => queryClient.getQueryCache().subscribe(({ query }) => {
+      if (query.queryHash === hashKey(["token-usage", agentId])) listener();
+    }),
+    [agentId, queryClient],
+  );
+  const snapshot = useCallback(
+    () => queryClient.getQueryData<TokenUsageResponse>(["token-usage", agentId]),
+    [agentId, queryClient],
+  );
+  const data = useSyncExternalStore(subscribe, snapshot, snapshot);
+  return tokenUsageState(data, false);
+}
+
+function tokenUsageState(data: TokenUsageResponse | undefined, contextPending: boolean): TokenUsageState {
   return {
-    contextTokens: tokenUsage,
-    maxContextTokens,
-    softCompactTokens,
-    hardCompactTokens,
+    contextTokens: data?.input_tokens ?? 0,
+    maxContextTokens: data?.max_input_tokens ?? 0,
+    softCompactTokens: data?.soft_compact_tokens ?? 0,
+    hardCompactTokens: data?.hard_compact_tokens ?? 0,
     contextPending,
   };
 }
