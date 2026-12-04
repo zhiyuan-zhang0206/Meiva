@@ -205,7 +205,7 @@
   "agent/runtime/external/harness_inbox.py": 16,
   "agent/runtime/external/harness_interrupt.py": 6,
   "agent/runtime/external/harness_read_sink.py": 11,
-  "agent/runtime/external/harness_run.py": 9,
+  "agent/runtime/external/harness_run.py": 8,
   "agent/runtime/external/lost_turn.py": 1,
   "agent/runtime/external/session.py": 4,
   "agent/runtime/native/checkpoint.py": 6,

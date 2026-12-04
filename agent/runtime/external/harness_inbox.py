@@ -43,10 +43,11 @@ from base.agents.messages.inbound import (
 )
 from base.agents.messages.kwargs import NoteTag
 from base.agents.recovery.breaker import record_harness_halt
+from base.agents.runtime_events.record_publication import record_submitted_input_keys
 from base.db.protocols import AsyncConnectionLike
 from base.db.rows import IdRow, aquery_all
 from base.db.transaction import async_write_transaction
-from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+from base.deploy.schema.forward_markers import RUNTIME_STREAM_ADMISSION, RUNTIME_TIMELINE_INDEX
 from base.lm.harness import ReconciliationUnavailableError
 from base.lm.harness.engine import TurnEngine
 from base.log import logger
@@ -445,6 +446,22 @@ async def settle_halted_turn(
         if record_breaker:
             await record_harness_halt(conn, agent_id, reason)
     return requeued_ids
+
+
+async def remember_record_inputs(ctx: MeivaContext, agent_id: int, keys: Sequence[str]) -> None:
+    pool = ctx.ops_pool
+    incarnation = ctx.original_incarnation
+    lease = incarnation.write_lease if incarnation is not None else None
+    if pool is None or lease is None or lease.epoch is None or not keys:
+        return
+    async with async_write_transaction(pool) as conn:
+        marker = await conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_STREAM_ADMISSION,)
+        )
+        if await marker.fetchone() is None:
+            return
+        await lock_inbound_owner(conn, agent_id, incarnation=incarnation)
+        await record_submitted_input_keys(conn, agent_id, lease, keys)
 
 
 async def mark_input_group(

@@ -36,6 +36,7 @@ from agent.runtime.external.harness_inbox import (
     harness_reply_correction,
     mark_input_group,
     recovery_notes_first,
+    remember_record_inputs,
     requeue_handed,
     reserve_head_batch,
     settle_halted_turn,
@@ -88,8 +89,6 @@ REDELIVER_BACKOFF_SECONDS = 2.0
 POOL_RETRY_SECONDS = 1.0
 
 
-# meiva:note
-# The reader settles provider events. The delivery loop owns new submissions and foreground exit.
 class ForegroundRun:
     def __init__(
         self,
@@ -645,6 +644,7 @@ class ForegroundRun:
         bridge = self._bridge
         if self._stop_requested:
             raise HarnessNotDeliveredError("a durable interrupt has stopped new submissions")
+        await remember_record_inputs(self._ctx, self._agent_id, [item.key for item in inputs])
         if self._direct and isinstance(bridge, RuntimeSession):
             batch = SubmissionBatch(tuple(inputs), self._accepted_watermark)
             await bridge.submit(batch, compaction_note=compaction_note)

@@ -9,6 +9,7 @@ from psycopg.rows import class_row
 
 from agent.ownership.hosted import AdmittedRecordChangedError, PreparedRecordActivation
 from base.agents.history.transcript_timeline.record.fork_floor import fork_floor_path
+from base.agents.runtime_events.record_publication import require_record_input
 from base.api_contracts.agent_contract import Harness
 from base.db.protocols import AsyncConnectionLike, AsyncPool
 from base.deploy.schema.forward_markers import RUNTIME_STREAM_ADMISSION
@@ -254,7 +255,7 @@ async def _write_admitted_binding(
     local: LocalSessionSources,
     sources: tuple[SourceRegistration, ...],
     new_id: Callable[[], UUID],
-) -> None:
+) -> UUID:
     main = sources[0]
     if existing is not None and existing.state == "active":
         _ = await conn.execute(
@@ -270,7 +271,7 @@ async def _write_admitted_binding(
                 existing.binding_id,
             ),
         )
-        return
+        return existing.binding_id
     spec = BindingSpec(
         existing.binding_id if existing is not None else new_id(),
         agent_id,
@@ -287,6 +288,7 @@ async def _write_admitted_binding(
     if not await publish_binding(conn, spec, "active"):
         raise ValueError("could not publish the admitted record binding")
     await insert_sources(conn, spec.binding_id, sources)
+    return spec.binding_id
 
 
 async def _commit_prepared_record(
@@ -321,9 +323,11 @@ async def _commit_prepared_record(
             new_id,
         )
     elif local is not None:
-        await _write_admitted_binding(
+        binding_id = await _write_admitted_binding(
             conn, agent_id, lease.epoch, lease, expected, existing, record, local, sources, new_id
         )
+        cut = sources[0].settled
+        await require_record_input(conn, binding_id, cut.position, cut.anchor_digest)
 
 
 def _expected_session(candidate: _Candidate, existing: _Existing | None) -> str | None:

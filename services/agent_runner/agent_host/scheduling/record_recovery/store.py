@@ -246,6 +246,13 @@ class RecordStore:
                 harness=binding.harness,
                 count=timeline.untimed_rows,
             )
+        if timeline.historical_rows:
+            logger.info(
+                "Indexed {} historical record rows before the first admitted provider input",
+                timeline.historical_rows,
+                event="runtime_timeline_admission_history",
+                agent_id=incarnation.agent_id,
+            )
         if timeline.head is not None and self._publish_head is not None:
             await self._publish_head(incarnation.agent_id, timeline.head)
         return True

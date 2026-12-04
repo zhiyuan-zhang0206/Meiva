@@ -23,6 +23,7 @@ from base.agents.runtime_events.model import (
     UntimedRecoveredEvent,
     key_bytes,
 )
+from base.agents.runtime_events.record_publication import record_publication_start
 from base.agents.runtime_events.timing import (
     BlockIdentity,
     BlockObservation,
@@ -194,9 +195,15 @@ class RecordTimeline:
             {c.main_offset: c.content_digest for c in source.batch.candidates}
             | {pending.start: pending.digest for pending, _ in source.timeline_pending}
         )
+        publication_start = await record_publication_start(
+            conn,
+            binding.binding_id,
+            source.watermark.legacy_settled_cut,
+            _verified_inputs(projected, settlement.row_digests),
+        )
         events, effects = index_record_rows(
             binding,
-            source.watermark.legacy_settled_cut,
+            publication_start,
             scope,
             context,
             turns,
@@ -214,6 +221,7 @@ class RecordTimeline:
             tuple(sorted(settlement.pending)),
             tuple(settlement.file_derived.items()),
             sum(isinstance(event, UntimedRecoveredEvent) for event in events),
+            _historical_rows(events, source.watermark.legacy_settled_cut, publication_start),
         )
 
     async def _project(
@@ -247,6 +255,25 @@ class RecordTimeline:
                 items=tuple(item for item in projected.items if item.offset in settled_offsets),
             )
         return rows, projected
+
+
+def _verified_inputs(
+    projected: Projected, row_digests: Mapping[int | None, str]
+) -> tuple[tuple[int, str, str], ...]:
+    return tuple(
+        (offset, key, digest)
+        for offset, key in projected.input_positions
+        if (digest := row_digests.get(offset)) is not None
+    )
+
+
+def _historical_rows(events: Sequence[SealEvent], floor: int, publication_start: int | None) -> int:
+    return sum(
+        event.start_pos is not None
+        and event.start_pos >= floor
+        and (publication_start is None or event.start_pos < publication_start)
+        for event in events
+    )
 
 
 async def project_record_rows(
@@ -471,7 +498,7 @@ def _timestamp_without_span(
 
 def index_record_rows(
     binding: RecoveryBinding,
-    legacy_settled_cut: int,
+    publication_start: int | None,
     scope: TimelineScope,
     context: UUID,
     turns: RecordTurnIds,
@@ -512,7 +539,7 @@ def index_record_rows(
             times=timing,
         )
         events.append(event)
-        if kind is RuntimeEventKind.REPLY and row.offset >= legacy_settled_cut:
+        if _can_publish_reply(kind, row.offset, publication_start):
             business_key = reply_key(binding.harness, entry.key, binding.session_id)
             intent = publication_intent(
                 entry.item,
@@ -523,6 +550,10 @@ def index_record_rows(
             if intent is not None:
                 effects.append(intent)
     return events, effects
+
+
+def _can_publish_reply(kind: RuntimeEventKind, offset: int, start: int | None) -> bool:
+    return kind is RuntimeEventKind.REPLY and start is not None and offset >= start
 
 
 def _located_event(

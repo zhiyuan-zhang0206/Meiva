@@ -14,7 +14,9 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import PreparedRecordActivation, admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
+from agent.runtime.external.harness_inbox import remember_record_inputs
 from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
+from base.agents.context import MeivaContext
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.runtime_events.reader import active_stream
 from base.api_contracts.agent_contract import Harness
@@ -57,14 +59,55 @@ from services.agent_runner.agent_host.scheduling.record_recovery.timeline import
 from services.agent_runner.agent_host.timeline.native import NativeTimelineWriter
 
 
-def _assert_only_a_new_publication(db_conn: psycopg.Connection, agent: int) -> None:
-    assert db_conn.execute(
-        "SELECT count(*) FROM agent_runtime_effects WHERE agent_id=%s AND kind='publication'",
+async def _seal_record(recovery: RecordRecovery, owner: RuntimeIncarnation, machine: str) -> None:
+    prepared = await recovery.prepare(owner, machine)
+    source = next(src for src in prepared if src.watermark.source_kind == RECORD)
+    assert await recovery.store.seal(owner, source, uuid4(), reduce=noop_reduce)
+
+
+def _assert_new_publication(db_conn: psycopg.Connection, agent: int, new_offset: int) -> None:
+    publications = db_conn.execute(
+        """
+        SELECT event.start_pos FROM agent_runtime_effects effect
+        JOIN agent_runtime_events event USING (agent_id, source_key)
+        WHERE effect.agent_id=%s AND effect.kind='publication'
+        """,
         (agent,),
-    ).fetchone() == (1,)
+    ).fetchall()
+    (publication,) = publications
+    assert publication[0] > new_offset
 
 
-@pytest.mark.parametrize("late_replies", [0, 1, 3])
+def _assert_activation_deferred(db_conn: psycopg.Connection, agent: int) -> None:
+    assert active_stream(db_conn, agent) is None
+    assert db_conn.execute(
+        "SELECT count(*) FROM runtime_record_bindings WHERE agent_id=%s", (agent,)
+    ).fetchone() == (0,)
+    assert db_conn.execute("SELECT status FROM agents_meta WHERE id=%s", (agent,)).fetchone() == (
+        "running",
+    )
+
+
+def _assert_admission_watermark(
+    db_conn: psycopg.Connection, agent: int, cutoff: int, stamp: datetime
+) -> None:
+    assert active_stream(db_conn, agent) is not None
+    saved = db_conn.execute(
+        "SELECT m.last_admission_at, b.state, w.legacy_settled_cut,"
+        " w.complete_position, w.handoff_end FROM agents_meta m"
+        " JOIN runtime_record_bindings b ON b.agent_id=m.id"
+        " JOIN runtime_source_watermarks w USING (binding_id)"
+        " WHERE m.id=%s AND w.source_kind='record'",
+        (agent,),
+    ).fetchone()
+    assert saved is not None and saved[1:] == ("active", cutoff, cutoff, cutoff)
+    assert saved[0] < stamp
+
+
+@pytest.mark.parametrize(
+    ("verify_growth", "late_reply"),
+    [(0, None), (1, None), (3, None), (0, "after_verify"), (0, "before_input")],
+)
 @pytest.mark.parametrize("harness", ["antigravity", "codex", "claude_code"])
 async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
     db_conn: psycopg.Connection,
@@ -72,7 +115,8 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
     database: Database,
     tmp_path: Path,
     harness: Harness,
-    late_replies: int,
+    verify_growth: int,
+    late_reply: str | None,
 ) -> None:
     machine = "legacy-admission"
     home = tmp_path / "home"
@@ -111,6 +155,20 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
     _ = insert(db_conn, agent)
     attempts = 0
 
+    def append_old_reply() -> None:
+        write_external_turn(
+            path,
+            harness=harness,
+            session_id=session,
+            cwd=cwd,
+            turn_tag=f"late-old-{attempts}",
+            input_key=old_input,
+            prompt="Old prompt",
+            reply="Late old reply",
+            append=True,
+            stamp=stamp,
+        )
+
     def prepare(agent_id: int, target_machine: str) -> ReadAdmissionRecord:
         sample = prepare_admitted_record(
             agent_id,
@@ -131,21 +189,12 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
             def add_late_reply() -> None:
                 nonlocal attempts, cutoff
                 attempts += 1
-                if attempts <= late_replies:
-                    write_external_turn(
-                        path,
-                        harness=harness,
-                        session_id=session,
-                        cwd=cwd,
-                        turn_tag=f"late-old-{attempts}",
-                        input_key=old_input,
-                        prompt="Old prompt",
-                        reply="Late old reply",
-                        append=True,
-                        stamp=stamp,
-                    )
+                if attempts <= verify_growth:
+                    append_old_reply()
                     cutoff = path.stat().st_size
                 prepared.verify()
+                if late_reply == "after_verify":
+                    append_old_reply()
 
             return replace(prepared, verify=add_late_reply)
 
@@ -157,40 +206,12 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
         home=home,
         prepare_admitted_record=prepare,
     ).claim(agent, machine, uuid4(), db=database, resident=None)
-    assert attempts == min(late_replies + 1, 3)
+    assert attempts == min(verify_growth + 1, 3)
     assert owner is not None
-    if late_replies == 3:
-        assert active_stream(db_conn, agent) is None
-        assert db_conn.execute(
-            "SELECT count(*) FROM runtime_record_bindings WHERE agent_id=%s", (agent,)
-        ).fetchone() == (0,)
-        assert db_conn.execute(
-            "SELECT status FROM agents_meta WHERE id=%s", (agent,)
-        ).fetchone() == ("running",)
+    if verify_growth == 3:
+        _assert_activation_deferred(db_conn, agent)
         return
-    assert active_stream(db_conn, agent) is not None
-    saved = db_conn.execute(
-        "SELECT m.last_admission_at, b.state, w.legacy_settled_cut,"
-        " w.complete_position, w.handoff_end FROM agents_meta m"
-        " JOIN runtime_record_bindings b ON b.agent_id=m.id"
-        " JOIN runtime_source_watermarks w USING (binding_id)"
-        " WHERE m.id=%s AND w.source_kind='record'",
-        (agent,),
-    ).fetchone()
-    assert saved is not None and saved[1:] == ("active", cutoff, cutoff, cutoff)
-    assert saved[0] < stamp
-    write_external_turn(
-        path,
-        harness=harness,
-        session_id=session,
-        cwd=cwd,
-        turn_tag="new",
-        input_key=insert_done_inbound(db_conn, agent, "New prompt"),
-        prompt="New prompt",
-        reply="New reply",
-        append=True,
-        stamp=stamp + timedelta(seconds=1),
-    )
+    _assert_admission_watermark(db_conn, agent, cutoff, stamp)
     recovery = RecordRecovery(
         RecordStore(
             aops_pool, produce_timeline=RecordTimeline(UserDeliveryMode.NAIVE, UnreadRows())
@@ -199,13 +220,43 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
         scan_limit=10,
         check_interval_s=0.0,
     )
-    prepared = await recovery.prepare(owner, machine)
-    record_source = next(src for src in prepared if src.watermark.source_kind == RECORD)
-    assert await recovery.store.seal(owner, record_source, uuid4(), reduce=noop_reduce)
-    assert read_indexed_payloads(db_conn, agent, harness=Harness(harness), record_path=path) == [
-        "New reply",
+    if late_reply == "before_input":
+        append_old_reply()
+        await _seal_record(recovery, owner, machine)
+        assert db_conn.execute(
+            "SELECT count(*) FROM agent_runtime_effects WHERE agent_id=%s AND kind='publication'",
+            (agent,),
+        ).fetchone() == (0,)
+
+    new_input = insert_done_inbound(db_conn, agent, "New prompt")
+    await remember_record_inputs(
+        MeivaContext(ops_pool=aops_pool, original_incarnation=owner),
+        agent,
+        [new_input],
+    )
+    new_offset = path.stat().st_size
+    write_external_turn(
+        path,
+        harness=harness,
+        session_id=session,
+        cwd=cwd,
+        turn_tag="new",
+        input_key=new_input,
+        prompt="New prompt",
+        reply="New reply",
+        append=True,
+        stamp=stamp + timedelta(seconds=1),
+    )
+    await _seal_record(recovery, owner, machine)
+    replies = [
+        text
+        for text in read_indexed_payloads(
+            db_conn, agent, harness=Harness(harness), record_path=path
+        )
+        if text.endswith("reply")
     ]
-    _assert_only_a_new_publication(db_conn, agent)
+    assert replies == (["New reply"] if late_reply is None else ["Late old reply", "New reply"])
+    _assert_new_publication(db_conn, agent, new_offset)
 
 
 @pytest.mark.parametrize("expects_existing", [True, False])
