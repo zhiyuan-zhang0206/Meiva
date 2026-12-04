@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
@@ -200,6 +200,10 @@ class RunFacts:
     @property
     def position(self) -> tuple[datetime, int]:
         return self.created_at, self.run_id
+
+    @property
+    def attempt_position(self) -> tuple[datetime, int, int]:
+        return (*self.position, self.attempt)
 
     # meiva:link docs/history/2026-11-15/scheduled-audits-gitleaks-watch.md
     @staticmethod
@@ -428,14 +432,12 @@ def _unique(failures: tuple[Failure, ...]) -> tuple[Failure, ...]:
 # (`covers_full_suite` on the run and on the entry), so a reader can check the card's sentence
 # against the same numbers.
 # meiva:link docs/history/2026-11-15/scheduled-audits-gitleaks-watch.md
-def _green_ran_the_red(run: RunFacts, entry: Entry) -> bool:
-    if run.covers_full_suite and entry.covers_full_suite:
+def _green_ran_the_red(run: RunFacts, workflow: str, job: str, *, covers_full_suite: bool) -> bool:
+    if run.covers_full_suite and covers_full_suite:
         return True
-    if run.workflow != entry.fingerprint.partition(_SEPARATOR)[0]:
+    if run.workflow != workflow:
         return False
-    if run.green_jobs is not None and entry.job:
-        return entry.job in run.green_jobs
-    return True
+    return run.green_jobs is None or not job or job in run.green_jobs
 
 
 def _resolve_green(
@@ -444,12 +446,16 @@ def _resolve_green(
     closes: list[int] = []
     for name, entry in list(plan_entries.items()):
         if entry.state == STATE_INFRA or (
-            preserve_suspects and (entry.state == STATE_SUSPECTED or entry.review_run_id)
+            preserve_suspects
+            and run.head_sha != entry.last_red_sha
+            and (entry.state == STATE_SUSPECTED or entry.review_run_id)
         ):
             continue
         if run.position < entry.last_red_position:
             continue
-        if not _green_ran_the_red(run, entry):
+        if not _green_ran_the_red(
+            run, entry.workflow, entry.job, covers_full_suite=entry.covers_full_suite
+        ):
             continue
         if entry.issue_number is not None:
             closes.append(entry.issue_number)
@@ -457,7 +463,13 @@ def _resolve_green(
     return tuple(closes)
 
 
-def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bool = False) -> Plan:
+def apply_run(
+    entries: dict[str, Entry],
+    run: RunFacts,
+    *,
+    preserve_suspects: bool = False,
+    recent_greens: Iterable[RunFacts] = (),
+) -> Plan:
     plan_entries = dict(entries)
     notes: list[str] = []
     confirmed: list[Entry] = []
@@ -466,6 +478,13 @@ def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bo
         for issue_number in closes:
             notes.append(f"green run {run.head_sha} closes issue #{issue_number}")
         return Plan(tuple(plan_entries.items()), (), closes, tuple(notes))
+    superseding_greens = tuple(
+        green
+        for green in recent_greens
+        if run.head_sha
+        and green.head_sha == run.head_sha
+        and green.attempt_position > run.attempt_position
+    )
     for failure in _unique(run.failures):
         if failure.kind == FAILURE_INFRA:
             notes.append(f"infra on {run.head_sha}: {failure.test_id}")
@@ -479,6 +498,14 @@ def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bo
             notes.append(
                 f"{failure.job} failed downstream of another red job in {run.head_sha}: folded"
             )
+            continue
+        covers_full_suite = run.covers_full_suite and failure.covers_full_suite
+        if any(
+            _green_ran_the_red(
+                green, run.workflow, failure.job, covers_full_suite=covers_full_suite
+            )
+            for green in superseding_greens
+        ):
             continue
         name = fingerprint(run.workflow, failure.test_id)
         entry = plan_entries.get(name)
@@ -506,7 +533,7 @@ def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bo
                 kind=failure.kind,
                 job=failure.job,
                 run_id=run.run_id,
-                covers_full_suite=run.covers_full_suite and failure.covers_full_suite,
+                covers_full_suite=covers_full_suite,
                 artifact_candidates=failure.artifact_candidates,
                 artifact_note=failure.artifact_note,
             )

@@ -109,9 +109,11 @@ An unreadable previous attempt leaves the rerun red suspected and adds a round n
 The watch retains the highest attempt read for each of the 100 newest observed run IDs
 per workflow. This covers the 30-row listing even when reruns complete out of creation
 order. Red entries and each workflow's last green advance by creation time, with run
-ID breaking ties. An older rerun can add evidence without replacing a newer red or
-moving the green used for a card's commit range. On upgrade the current pages rebuild
-the old timestamp watermarks and SHA-only green baselines.
+ID breaking ties. An older rerun can add evidence without replacing a newer red.
+A newer green supersedes an older red of the same SHA when it covers the relevant
+tests, regardless of arrival order. The watch retains the 100 newest successful
+attempts per workflow for this check and for card commit ranges. On upgrade the
+current pages rebuild the old timestamp watermarks and SHA-only green baselines.
 Failures that happen around the suite rather than in it — a container that never
 pulled, a disk that filled — are recognised by their own markers and counted,
 never becoming a card. Each round

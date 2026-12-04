@@ -23,7 +23,6 @@ from schedules.jobs.watch.main_red_watch import (
     ATTEMPT_PENDING,
     AttemptOf,
     LivenessStream,
-    GreenRun,
     already_read,
     job_attempt_verdict,
     listing_attempt,
@@ -797,8 +796,8 @@ def test_an_unreadable_slot_leg_reports_itself_instead_of_going_quiet(tmp_path: 
 def test_a_slot_round_keeps_the_memory_of_the_last_green(tmp_path: Path) -> None:
     path = tmp_path / STATE_FILE
     now = datetime(2026, 11, 2, 12, tzinfo=UTC)
-    green = GreenRun("a" * 40, (now, 100))
-    save_state(path, WatchState({}, {}, {}, greens={"release-gate.yml": green}))
+    green = replace(_green("release-gate.yml", "a" * 40, now), run_id=100)
+    save_state(path, WatchState({}, {}, {}, greens={"release-gate.yml": (green,)}))
 
     slot_round(
         state_path=path,
@@ -809,7 +808,7 @@ def test_a_slot_round_keeps_the_memory_of_the_last_green(tmp_path: Path) -> None
         unreadable="RuntimeError: 502",
     )
 
-    assert load_state(path).greens == {"release-gate.yml": green}
+    assert load_state(path).greens == {"release-gate.yml": (green,)}
 
 
 # meiva:note
@@ -879,6 +878,48 @@ def test_late_red_rerun_does_not_let_an_intermediate_green_close_the_newer_card(
         newer.head_sha,
     )
     assert entry.red_count == 2
+
+
+@pytest.mark.parametrize("green_source", ["newer run", "same run", "other full suite"])
+def test_same_sha_newer_green_wins_in_both_arrival_orders(
+    tmp_path: Path, green_source: str
+) -> None:
+    when = datetime(2026, 12, 4, 10, tzinfo=UTC)
+    workflow = "release-gate.yml"
+    red = replace(
+        _red(workflow, "a" * 40, when, job="backend"),
+        run_id=701,
+        attempt=2,
+        previous_failed_jobs=("backend",),
+    )
+    green = (
+        replace(_green(workflow, red.head_sha, when), run_id=701, attempt=3)
+        if green_source == "same run"
+        else replace(_green(workflow, red.head_sha, when + timedelta(minutes=5)), run_id=702)
+    )
+    if green_source == "other full suite":
+        green = replace(green, workflow="ci.yml")
+    later = replace(_green(green.workflow, "b" * 40, when + timedelta(minutes=10)), run_id=703)
+    final_states: list[WatchState] = []
+    for arrivals in ((green, later, red), (red, green, later)):
+        folder = tmp_path / arrivals[0].conclusion
+        opened: list[Card] = []
+        closed: list[tuple[int, str]] = []
+        for run in arrivals:
+            _ = _watch(
+                folder,
+                [run],
+                opened=opened,
+                closed=closed,
+                heartbeats=[],
+                workflows=(run.workflow,),
+            )
+        assert len(opened) == len(closed) == int(arrivals[0] is red)
+        state = load_state(folder / STATE_FILE)
+        assert not state.entries
+        final_states.append(state)
+
+    assert final_states[0] == final_states[1]
 
 
 def test_late_green_rerun_does_not_move_the_candidate_range_base_back(

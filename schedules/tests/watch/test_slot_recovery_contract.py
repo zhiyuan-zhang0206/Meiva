@@ -8,7 +8,6 @@ import pytest
 
 from schedules.jobs.watch.main_red_slot import slot_round
 from schedules.jobs.watch.main_red_watch import (
-    GreenRun,
     SlotLedger,
     WatchState,
     load_state,
@@ -16,10 +15,11 @@ from schedules.jobs.watch.main_red_watch import (
 )
 from schedules.jobs.watch.release_gate_reads import read_scheduled_starts
 from schedules.plans.watch.release_gate_slot import SlotFacts
-from schedules.plans.watch.main_red import Entry
+from schedules.plans.watch.main_red import Entry, RunFacts
 
 NOW = datetime(2026, 11, 12, 6, 10, tzinfo=UTC)
 OLD = datetime(2026, 11, 11, 19, 39, 12, tzinfo=UTC)
+_GREEN = RunFacts("ci.yml", "retained", NOW, "success", (), run_id=101)
 
 
 def seed(path: Path, gap: str | None = OLD.isoformat()) -> None:
@@ -34,7 +34,7 @@ def seed(path: Path, gap: str | None = OLD.isoformat()) -> None:
             {"refresh-test-durations.yml": {42: 1}},
             {},
             slot=SlotLedger(gap_id=gap, issue_number=6817),
-            greens={"ci.yml": GreenRun("retained", (NOW, 101))},
+            greens={"ci.yml": (_GREEN,)},
         ),
     )
 
@@ -77,7 +77,7 @@ def test_an_existing_gap_waits_without_new_scheduled_evidence(
     state = load_state(path)
     assert opened == closed == []
     assert state.slot.issue_number == 6817 and state.slot.gap_id == OLD.isoformat()
-    assert state.greens == {"ci.yml": GreenRun("retained", (NOW, 101))}
+    assert state.greens == {"ci.yml": (_GREEN,)}
     assert state.read_attempts == {"refresh-test-durations.yml": {42: 1}}
 
 

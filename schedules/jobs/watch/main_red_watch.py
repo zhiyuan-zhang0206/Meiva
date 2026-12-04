@@ -64,7 +64,6 @@ __all__ = [
     "STATE_FILE",
     "AttemptOf",
     "Compare",
-    "GreenRun",
     "LivenessStream",
     "SlotLedger",
     "WatchState",
@@ -118,21 +117,18 @@ class SlotLedger:
 
 
 # meiva:note
-# `greens` is the newest successful full-suite run read per workflow, which is the base a card's
-# candidate range starts from. It cannot live on an `Entry`: a green run deletes the entry it
-# resolves, so the sha would be dropped at exactly the moment it becomes the one a later red needs.
-class GreenRun(NamedTuple):
-    head_sha: str
-    position: tuple[datetime, int]
-
-
+# `greens` keeps the recent successful runs per workflow, newest first. A newer green for the same
+# SHA can retire a red before its rerun arrives, and a card uses the newest preceding full-suite
+# green for its commit range.
 @dataclass(frozen=True)
 class WatchState:
     entries: Mapping[str, Entry]
     read_attempts: Mapping[str, Mapping[int, int]]
     first_seen: Mapping[str, str]
     slot: SlotLedger = SlotLedger()
-    greens: Mapping[str, GreenRun] = field(default_factory=dict[str, GreenRun])
+    greens: Mapping[str, tuple[RunFacts, ...]] = field(
+        default_factory=dict[str, tuple[RunFacts, ...]]
+    )
     # meiva:note
     # The window of blindness this watch is inside, if any. It lives here rather than in `slot`
     # because the two answer different questions: `slot` is about a schedule that stopped running,
@@ -270,10 +266,21 @@ def load_state(path: Path) -> WatchState:
         first_seen=dict(raw.get("first_seen", {})),
         slot=_load_slot(raw.get("slot")),
         greens={
-            workflow: GreenRun(
-                value["head_sha"], (datetime.fromisoformat(value["created_at"]), value["run_id"])
+            workflow: tuple(
+                RunFacts(
+                    workflow,
+                    value["head_sha"],
+                    datetime.fromisoformat(value["created_at"]),
+                    "success",
+                    (),
+                    covers_full_suite=value["covers_full_suite"],
+                    run_id=value["run_id"],
+                    attempt=value["attempt"],
+                    green_jobs=tuple(jobs) if (jobs := value["green_jobs"]) is not None else None,
+                )
+                for value in values
             )
-            for workflow, value in raw.get("green_runs", {}).items()
+            for workflow, values in raw.get("successful_runs", {}).items()
         },
         blind=load_blind(raw.get("blind")),
     )
@@ -307,13 +314,19 @@ def save_state(path: Path, state: WatchState) -> None:
         },
         "read_attempts": {workflow: dict(seen) for workflow, seen in state.read_attempts.items()},
         "first_seen": dict(state.first_seen),
-        "green_runs": {
-            workflow: {
-                "head_sha": run.head_sha,
-                "created_at": run.position[0].isoformat(),
-                "run_id": run.position[1],
-            }
-            for workflow, run in state.greens.items()
+        "successful_runs": {
+            workflow: [
+                {
+                    "head_sha": run.head_sha,
+                    "created_at": run.created_at.isoformat(),
+                    "run_id": run.run_id,
+                    "attempt": run.attempt,
+                    "covers_full_suite": run.covers_full_suite,
+                    "green_jobs": run.green_jobs,
+                }
+                for run in runs
+            ]
+            for workflow, runs in state.greens.items()
         },
         "slot": {
             "gap_id": state.slot.gap_id,
@@ -364,9 +377,16 @@ def _candidate_commits(
 # `base` is the newest green the watch has seen for the workflow; naming it on the entry is what
 # turns the card's "Last green" line from a dash into the commit the range starts at.
 def _confirmed_card(
-    entry: Entry, run: RunFacts, compare: Compare | None, green: GreenRun | None
+    entry: Entry, run: RunFacts, compare: Compare | None, greens: tuple[RunFacts, ...]
 ) -> tuple[Card, str | None]:
-    base = green if green is not None and green.position < entry.last_red_position else None
+    base = next(
+        (
+            green
+            for green in greens
+            if green.covers_full_suite and green.position < entry.last_red_position
+        ),
+        None,
+    )
     same_run = run.position == entry.last_red_position
     candidates, note = _candidate_commits(
         entry.last_red_sha,
@@ -375,7 +395,7 @@ def _confirmed_card(
         base.head_sha if base else None,
     )
     named = (
-        replace(entry, last_green_sha=base.head_sha, last_green_at=base.position[0])
+        replace(entry, last_green_sha=base.head_sha, last_green_at=base.created_at)
         if base
         else entry
     )
@@ -503,7 +523,7 @@ def _apply_one_run(
     entries: dict[str, Entry],
     run: RunFacts,
     *,
-    greens: dict[str, GreenRun],
+    greens: dict[str, tuple[RunFacts, ...]],
     compare: Compare | None,
     open_card: Callable[[Card], int],
     close_card: Callable[[int, str], None],
@@ -511,16 +531,20 @@ def _apply_one_run(
     attempt_of: AttemptOf | None = None,
     preserve_suspects: bool = False,
 ) -> tuple[dict[str, Entry], int, int, int]:
-    plan = apply_run(entries, run, preserve_suspects=preserve_suspects)
+    workflow_greens = greens.get(run.workflow, ())
+    if run.conclusion == "success" and run.head_sha:
+        greens[run.workflow] = tuple(
+            sorted((*workflow_greens, run), key=lambda green: green.attempt_position, reverse=True)[
+                :_RETAINED_RUNS
+            ]
+        )
+    plan = apply_run(
+        entries,
+        run,
+        preserve_suspects=preserve_suspects,
+        recent_greens=(green for workflow_runs in greens.values() for green in workflow_runs),
+    )
     entries = dict(plan.entries)
-    green = greens.get(run.workflow)
-    if (
-        run.conclusion == "success"
-        and run.covers_full_suite
-        and run.head_sha
-        and (green is None or run.position > green.position)
-    ):
-        greens[run.workflow] = GreenRun(run.head_sha, run.position)
     if run.attempt > 1 and run.conclusion == "failure" and run.previous_failed_jobs is None:
         notes.append(f"run {run.run_id} attempt {run.attempt - 1}: failed jobs unreadable")
     infra = sum(1 for note in plan.notes if "infra on" in note)
@@ -539,7 +563,7 @@ def _apply_one_run(
             # run whose own re-run said it passed.
             entries.pop(entry.fingerprint, None)
             continue
-        card, candidate_note = _confirmed_card(entry, run, compare, green)
+        card, candidate_note = _confirmed_card(entry, run, compare, workflow_greens)
         if candidate_note is not None:
             notes.append(candidate_note)
         issue_number = open_card(card)
