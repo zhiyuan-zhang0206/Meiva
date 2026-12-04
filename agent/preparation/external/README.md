@@ -49,12 +49,16 @@ applying a hook delta again.
 
 The first direct provider foreground requires an activation receipt for the
 current agent and epoch. New births carry a versioned birth record. A return to
-a previously activated provider session can seed from that epoch. A lifecycle
-switch to a first provider records an empty context when the epoch chain goes
-back to birth and the local registry confirms that the target session is absent.
-Native memory and skill bookkeeping remains in the Native context. A historical
-agent without a source proof remains available for lifecycle control and its
-provider foreground waits for a frozen import.
+a previously activated provider session (same harness and matching non-null
+session ID) seeds its preparation state from that epoch. Once an agent has any
+previously activated External preparation epoch, switching to another harness or
+starting a new or unrecorded provider session activates with a fresh empty
+preparation state citing that prior activated epoch. Without a prior activated
+External epoch, a lifecycle switch to a first provider records an empty context
+when the epoch chain goes back to birth and the local registry confirms that the
+target session is absent. Native memory and skill bookkeeping remains in the
+Native context. A historical agent without a source proof remains available for
+lifecycle control and its provider foreground waits for a frozen import.
 
 A normalized `LegacyPreparationSeed` names the agent, epoch, checkpoint,
 compact version and the supported memory, panel and skill channels. It also

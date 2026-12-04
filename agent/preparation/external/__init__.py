@@ -247,17 +247,16 @@ async def _activate(store: Store, *, absent_provider: str | None = None) -> Stat
     state = await store.state()
     if state.activation is not None:
         return state
-    prior = await store.previous_state()
     source_kind: ActivationSource
     if state.imported_from is not None:
         source_kind = "checkpoint"
         source_id = state.imported_from
-    elif prior is not None and (history := prior[1]) is not None and history.activation is not None:
-        epoch = prior[0]
+    elif (prior := await store.previous_state()) is not None:
+        epoch, history = prior
         state = replace(history, imported_from=None, activation=None)
         source_kind = "prior_epoch"
         source_id = str(epoch)
-    elif prior is None and await store.birth_recorded():
+    elif await store.birth_recorded():
         source_kind = "birth"
         source_id = "v1"
     elif absent_provider is not None and await store.first_provider_epoch(absent_provider):
