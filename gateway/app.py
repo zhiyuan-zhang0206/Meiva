@@ -502,7 +502,7 @@ def create_app(
     state.usage_receipts = usage_receipts
     app.state = state
     state.gateway_config = config
-    state.clock = Clock(config.clock, timers=SYSTEM_TIMERS)
+    state.clock = Clock(config.clock, timers=SYSTEM_TIMERS, now=process.now)
     state.scratch = SYSTEM_SCRATCH
     if isinstance(catalog, ModelCatalog):
         catalog = replace(

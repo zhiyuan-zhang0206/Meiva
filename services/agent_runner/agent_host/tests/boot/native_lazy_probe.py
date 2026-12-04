@@ -8,6 +8,7 @@ from types import CodeType, FrameType
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
+from base.clock.tests.fakes import system_clock
 from base.config import ConfigBoot
 from base.packages.plugins.extensions import ExtensionRegistry
 from meiva.sdk_surface.installation import Installation
@@ -67,11 +68,13 @@ async def _drive_wakes(
     from base.telemetry.otlp.trace_readiness import PROCESS_RECORDING
     from services.agent_runner.agent_host.daemon import (
         boot_handles,
-        build_native_checkpoints,
         read_parent_facts,
     )
     from services.agent_runner.agent_host.host import AgentHost
     from services.agent_runner.agent_host.lifecycle.configuration import handoff_source, host_policy
+    from services.agent_runner.agent_host.lifecycle.native_checkpoints import (
+        build_native_checkpoints,
+    )
 
     gate = ProcessDbGate(version=lambda: 1, process="lazy-boot-test", end_process=sys.exit)
     db = Database(db_config_from_boot(config), gate=gate)
@@ -100,6 +103,7 @@ async def _drive_wakes(
             machine=machine.name(),
             parent=read_parent_facts(),
             rng=rng,
+            clock=system_clock(),
         )
 
     async with workload, control:
@@ -194,7 +198,6 @@ async def _check(home: Path, warm: bool, agent_ids: list[int], audit: GraphAudit
     from meiva.sdk_surface import process_context
     from meiva.sdk_surface.installation import installed
     from services.agent_runner.agent_host.daemon import (
-        build_native_checkpoints,
         read_parent_facts,
     )
     from services.agent_runner.agent_host.lifecycle.configuration import load_host_installation
@@ -219,6 +222,10 @@ async def _check(home: Path, warm: bool, agent_ids: list[int], audit: GraphAudit
     assert audit.imports == [], audit.imports
     assert "agent.graph" not in sys.modules
     if warm and not agent_ids:
+        from services.agent_runner.agent_host.lifecycle.native_checkpoints import (
+            build_native_checkpoints,
+        )
+
         pool: AsyncConnectionPool[AsyncConnection] = AsyncConnectionPool(
             "dbname=unused", open=False
         )
@@ -230,6 +237,7 @@ async def _check(home: Path, warm: bool, agent_ids: list[int], audit: GraphAudit
             machine="local",
             parent=read_parent_facts(),
             rng=rng,
+            clock=system_clock(),
         )
         assert checkpoints.graph is not None and checkpoints.saver is not None
         assert len(tuple(registry_for(Harness.MEIVA).hooks("before_turn"))) == 3

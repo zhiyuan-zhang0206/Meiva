@@ -227,9 +227,9 @@ async def test_expired_detached_timer_leaves_steered_foreground_alive(
         await harness.session.deliver([HarnessInput.of("steer", "steer")])
         await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
         wall.advance(6)
-        await harness.wait_for(
-            lambda e: e == ToolResult(tool.turn_id, "tool-1", False, "WORK_DONE")
-        )
+        assert isinstance(tool, ToolUse)
+        expected_result = ToolResult(tool.turn_id, "tool-1", False, "WORK_DONE", block=tool.block)
+        await harness.wait_for(lambda e: e == expected_result)
         if completed_timer:
             await release_timer(harness)
 

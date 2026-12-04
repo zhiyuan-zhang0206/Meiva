@@ -14,6 +14,7 @@ from base.agents.observation.turn_progress import TurnProgress
 from base.events.live.projection import TimelineSnapshot
 from base.events.live.publisher import AgentEventPublisher
 from base.log import logger
+from base.native_process.turn_identity import NativeTurn
 
 from ._plan import StallConfig, WindowMode, window_mode
 from ._stall import stall_guard
@@ -82,7 +83,11 @@ async def node_lifecycle(
     full_window: bool = False,
     publish_timeline: bool = True,
     epoch_slice: NativeEpochSlice | None = None,
+    native_turn: NativeTurn | None = None,
+    context_version: int = 0,
 ) -> AsyncGenerator[None]:
+    if native_turn is not None:
+        native_turn.context_version = context_version
     turn_progress.mark(agent_id)
     with stall_guard(node_name, stall):
         if publish_timeline:

@@ -2065,6 +2065,8 @@ export interface components {
             kind: "input" | "reply" | "reasoning" | "tool_call" | "tool_result";
             delta_seq: string;
             text: string;
+            started_at: string;
+            ended_at: string | null;
             done: boolean;
             source?: string | null;
             inbound_id?: number | null;
@@ -3213,7 +3215,7 @@ export interface components {
             compact_id?: string | null;
             compact_kind: "summary" | "request";
         };
-        RuntimeEventKind: "input" | "prompt" | "standing_note" | "system_return" | "reply" | "reasoning" | "tool_call" | "tool_result" | "attachment" | "timing_amendment" | "compact" | "harness_switch" | "input_ack" | "turn_opened" | "turn_ended" | "phase_changed" | "context_membership" | "fault" | "history_gap";
+        RuntimeEventKind: "input" | "prompt" | "standing_note" | "system_return" | "reply" | "reasoning" | "tool_call" | "tool_result" | "attachment" | "timing_amendment" | "compact" | "harness_switch" | "input_ack" | "turn_opened" | "turn_ended" | "context_membership" | "fault" | "history_gap";
         RuntimeEventV2: {
             schema_version: 2;
             agent_id: number;
@@ -3225,8 +3227,10 @@ export interface components {
             turn_id: string | null;
             block_id: string | null;
             provenance: components["schemas"]["RuntimeProvenance"];
+            started_at: string | null;
+            ended_at: string | null;
             body_state: components["schemas"]["RuntimeBodyState"];
-            body?: (components["schemas"]["RuntimeTextBody"] | components["schemas"]["RuntimeInputBody"] | components["schemas"]["RuntimeReplyBody"] | components["schemas"]["RuntimeReasoningBody"] | components["schemas"]["RuntimeToolCallBody"] | components["schemas"]["RuntimeToolResultBody"] | components["schemas"]["RuntimeAttachmentBody"] | components["schemas"]["RuntimeCompactBody"] | components["schemas"]["RuntimeInputAckBody"] | components["schemas"]["RuntimePhaseBody"] | components["schemas"]["RuntimeMembershipBody"] | components["schemas"]["RuntimeTimingBody"] | components["schemas"]["RuntimeFaultBody"] | components["schemas"]["RuntimeGapBody"]) | null;
+            body?: (components["schemas"]["RuntimeTextBody"] | components["schemas"]["RuntimeInputBody"] | components["schemas"]["RuntimeReplyBody"] | components["schemas"]["RuntimeReasoningBody"] | components["schemas"]["RuntimeToolCallBody"] | components["schemas"]["RuntimeToolResultBody"] | components["schemas"]["RuntimeAttachmentBody"] | components["schemas"]["RuntimeCompactBody"] | components["schemas"]["RuntimeInputAckBody"] | components["schemas"]["RuntimeMembershipBody"] | components["schemas"]["RuntimeTimingBody"] | components["schemas"]["RuntimeFaultBody"] | components["schemas"]["RuntimeGapBody"]) | null;
         };
         RuntimeFaultBody: {
             type: "fault";
@@ -3255,10 +3259,6 @@ export interface components {
             type: "context_membership";
             first_seq: string;
             last_seq: string;
-        };
-        RuntimePhaseBody: {
-            type: "phase_changed";
-            phase: "active_foreground" | "waiting_background" | "idle";
         };
         RuntimeProvenance: "native" | "provider" | "inbound" | "host" | "inherited" | "unattributed";
         RuntimeReasoningBody: {
@@ -3595,7 +3595,7 @@ export interface components {
             active_epoch: number;
             active_context_id: string;
             active_turn_id: string | null;
-            phase: string;
+            active_turn_started_at: string | null;
             older_before_seq: string | null;
             fence: (string | null)[];
             fence_after_seq: string | null;
@@ -3604,6 +3604,7 @@ export interface components {
             items: components["schemas"]["RuntimeEventV2"][];
             active_drafts?: components["schemas"]["ActiveDraftBlock"][];
             delivery_mode: components["schemas"]["UserDeliveryMode"];
+            server_now: string;
         };
         TimelineResponse: {
             items: components["schemas"]["TimelineItem"][];

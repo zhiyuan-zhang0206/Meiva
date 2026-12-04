@@ -1,4 +1,7 @@
-from collections.abc import Iterable
+from __future__ import annotations
+
+import random
+from collections.abc import Callable, Iterable
 from uuid import UUID
 
 import psycopg
@@ -6,7 +9,14 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
+from agent.execution.parent_facts import ParentFacts
 from agent.runtime.native.checkpoint import PublishTimeline, StageTimeline
+from agent.runtime.native.session import TurnCheckpoints
+from base.agents.runtime_events.timing import ObservationLedger
+from base.api_contracts.agent_contract import Harness
+from base.clock import Clock
+from base.config import ConfigBoot
+from base.packages.plugins.extensions import ExtensionRegistry
 
 
 async def build_checkpointer(
@@ -44,3 +54,36 @@ async def build_checkpointer(
     # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
     wrap_saver_reads_with_delta_reconstruction(checkpointer)
     return checkpointer
+
+
+async def build_native_checkpoints(
+    pool: AsyncConnectionPool[psycopg.AsyncConnection],
+    extensions: Callable[[Harness], ExtensionRegistry],
+    *,
+    config: ConfigBoot,
+    owner: UUID,
+    machine: str,
+    parent: ParentFacts,
+    rng: random.Random,
+    clock: Clock,
+    observations: ObservationLedger | None = None,
+    timeline_hint: PublishTimeline | None = None,
+) -> TurnCheckpoints:
+    from agent.graph import build_graph  # pyright: ignore[reportUnknownVariableType]
+    from agent.turn.hosted import native_runtime_factory
+    from services.agent_runner.agent_host.timeline.native import NativeTimelineWriter
+
+    registry = extensions(Harness.MEIVA)
+    saver = await build_checkpointer(
+        pool,
+        [cls for _, cls in registry.state_classes()],
+        checkpoint_interval=config.view.agent.checkpoint_interval,
+        expected_owner=owner,
+        machine=machine,
+        blob_cache_max_bytes=config.view.daemon.host_checkpoint_blob_cache_mb * 1024 * 1024,
+        stage_timeline=NativeTimelineWriter(
+            config.view.agent.user_delivery_mode, clock.now, observations
+        ),
+        publish_timeline=timeline_hint,
+    )
+    return native_runtime_factory(saver, build_graph(saver, registry, parent=parent, rng=rng))

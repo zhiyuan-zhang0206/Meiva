@@ -47,6 +47,7 @@ class ProjectedItem:
     is_call: bool
     block: str | None = None
     text: str = ""
+    at: str | None = None
 
 
 # meiva:note
@@ -183,6 +184,7 @@ class RecordProjector:
             is_call=is_call,
             block=draft.block,
             text=draft.payload if draft.kind in _STREAMED_KINDS else "",
+            at=_normalized(draft.at) if draft.at else (item.created_at or None),
         )
 
 
@@ -194,6 +196,7 @@ def _settled(held: ProjectedItem) -> ProjectedItem:
         turn=held.turn,
         call_id=held.call_id,
         is_call=True,
+        at=held.at,
     )
 
 

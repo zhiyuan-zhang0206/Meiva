@@ -6,13 +6,14 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, sql
 from psycopg.rows import tuple_row
+from psycopg.types.json import Jsonb
 
 from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.runtime_events.model import (
     EffectIntent,
     EffectKind,
-    IndexedEvent,
     SealBatch,
+    SealEvent,
     TimelineConflictError,
     key_bytes,
 )
@@ -69,7 +70,12 @@ async def append_under_owner_lock[Row](
     lease = incarnation.write_lease
     if lease is None or lease.epoch != batch.epoch:
         raise StaleIncarnationError("Runtime timeline requires the current epoch lease")
-    agent_id = incarnation.agent_id
+    return await append_runtime_batch_locked(conn, incarnation.agent_id, batch)
+
+
+async def append_runtime_batch_locked[Row](
+    conn: AsyncConnection[Row], agent_id: int, batch: SealBatch
+) -> int | None:
     stream = await aquery_one(
         conn,
         _Head,
@@ -80,7 +86,7 @@ async def append_under_owner_lock[Row](
         return None
     head = await append_events(conn, agent_id, stream.last_seq, batch.events)
     if head != stream.last_seq:
-        await conn.execute(
+        _ = await conn.execute(
             "UPDATE agent_runtime_streams SET last_seq=%s, epoch=%s, context_id=%s WHERE agent_id=%s",
             (head, batch.epoch, batch.context_id, agent_id),
         )
@@ -92,7 +98,7 @@ async def append_under_owner_lock[Row](
 
 
 async def append_events[Row](
-    conn: AsyncConnection[Row], agent_id: int, head: int, events: Sequence[IndexedEvent]
+    conn: AsyncConnection[Row], agent_id: int, head: int, events: Sequence[SealEvent]
 ) -> int:
     if not events:
         return head
@@ -154,6 +160,9 @@ async def append_events[Row](
                 key_bytes(event.related_key) if event.related_key else None,
                 event.member_from,
                 event.member_to,
+                event.started_at,
+                event.ended_at,
+                Jsonb(event.turn_anchor.model_dump(mode="json")) if event.turn_anchor else None,
             )
         )
     if bindings:
@@ -187,7 +196,7 @@ async def _insert_event_batch[Row](
                 agent_id, seq, epoch, context_id, kind, source_key, semantic_digest,
                 turn_id, block_id, provenance, visible, quote_eligible, binding_id, checkpoint_id,
                 start_pos, end_pos, block_pos, anchor_digest, fact_ref, fact_code,
-                related_key, member_from, member_to
+                related_key, member_from, member_to, started_at, ended_at, turn_anchor
             ) VALUES {}
             """
         ).format(sql.SQL(",").join([values] * len(rows))),

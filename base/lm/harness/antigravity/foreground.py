@@ -7,7 +7,7 @@ from functools import partial
 from itertools import combinations
 
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.acp import ToolCall
+from base.lm.harness.antigravity.acp import ToolCall, content_text
 from base.lm.harness.antigravity.mapping import (
     BackgroundNotice,
     OutputProjection,
@@ -20,12 +20,14 @@ from base.lm.harness.antigravity.mapping import (
 )
 from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT
 from base.lm.harness.antigravity.transcript.input_store import received_keys
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, projected_block_key
 from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.base_session import ActiveTurn
 from base.lm.harness.delivery import DeliveryLedger, InputPhase
 from base.lm.harness.engine import ForegroundStallProof
 from base.lm.harness.events import (
     AssistantText,
+    BridgeEvent,
     ReasoningDelta,
     ReasoningText,
     TextDelta,
@@ -35,6 +37,9 @@ from base.lm.harness.events import (
     Usage,
 )
 from base.log import logger
+
+_STOP_REASONS = frozenset({"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"})
+
 
 type OpenPrompt = tuple[AgyTransport | None, PromptTurn | None]
 type OpenPromptReader = Callable[[], OpenPrompt]
@@ -421,33 +426,91 @@ class PromptTurn:
     _projection_degraded: bool = False
     _restored_text: bool = False
     _stop_text: _StopText = _StopText()
+    requires_output_attribution: bool = True
 
     @property
     def open_for_wait_probe(self) -> bool:
         return self.stop_reason is None and not self.ticket.interrupt_requested
 
-    def record_text(self, text: str) -> Iterator[ReasoningText | TextDelta]:
-        yield from self._flush_thoughts()
-        self.text.append(text)
-        yield TextDelta(self.ticket.turn_id, text)
+    def project_text(
+        self, update: dict[str, object], *, finished: bool, block: str | None
+    ) -> Iterator[BridgeEvent]:
+        kind = update.get("sessionUpdate")
+        text = content_text(update.get("content"))
+        if not text:
+            return
+        if kind == "agent_message_chunk":
+            yield from self.flush_thoughts()
+            self.text.append(text)
+            yield TextDelta(self.ticket.turn_id, text, block)
+            if finished:
+                yield from self.flush_text(block=block)
+        elif kind == "agent_thought_chunk":
+            if self.text:
+                yield from self.flush_text()
+            self.ticket.thoughts.append(text)
+            yield ReasoningDelta(self.ticket.turn_id, text, block)
+            if block is not None:
+                yield from self.flush_thoughts(block=block)
 
-    def record_thought(self, text: str) -> ReasoningDelta:
-        self.ticket.thoughts.append(text)
-        return ReasoningDelta(self.ticket.turn_id, text)
+    def projected_frames(
+        self, projection: OutputProjection, transcript: TranscriptSnapshot
+    ) -> Iterator[tuple[dict[str, object], bool, str | None]]:
+        rows = transcript.rows
+        offsets = transcript.offsets[projection.offset :]
+        self.prove_projection(projection, rows)
+        for item in projection.project(rows):
+            if item.input_key in self.keys:
+                yield item.frame, item.text_finished, projected_block_key(offsets, item.evidence)
 
-    def flush_text(self) -> Iterator[ReasoningText | AssistantText]:
-        yield from self._flush_thoughts()
+    def needs_output_proof(self, projection: OutputProjection, reason: str) -> bool:
+        return self.requires_output_attribution or (
+            reason != "cancelled"
+            and any(
+                frame.get("sessionUpdate") == "agent_message_chunk" for frame in projection.pending
+            )
+        )
+
+    def unbound_frames(
+        self, projection: OutputProjection, *, include_text: bool = False
+    ) -> Iterator[dict[str, object]]:
+        if self.requires_output_attribution:
+            return
+        frames = tuple(projection.pending)
+        projection.pending.clear()
+        for frame in frames:
+            if (include_text and not self._restored_text) or frame.get("sessionUpdate") in (
+                "tool_call",
+                "tool_call_update",
+            ):
+                yield frame
+            else:
+                projection.pending.append(frame)
+
+    def prompt_stop(self, request: int, response: dict[str, object]) -> tuple[str | None, object]:
+        result = response.get("result")
+        if not is_object_dict(result):
+            return None, response.get("error")
+        reason = result.get("stopReason")
+        if not isinstance(reason, str) or reason not in _STOP_REASONS:
+            return None, response.get("error", reason)
+        if (usage := PromptUsage.from_result(result.get("usage"))) is not None:
+            self.reports[request] = usage
+        return reason, None
+
+    def flush_text(self, *, block: str | None = None) -> Iterator[ReasoningText | AssistantText]:
+        yield from self.flush_thoughts()
         text = "".join(self.text).strip()
         self.text.clear()
         if text:
             self.ticket.parts.append(text)
-            yield AssistantText(self.ticket.turn_id, text)
+            yield AssistantText(self.ticket.turn_id, text, block=block)
 
-    def _flush_thoughts(self) -> Iterator[ReasoningText]:
+    def flush_thoughts(self, *, block: str | None = None) -> Iterator[ReasoningText]:
         text = "".join(self.ticket.thoughts).strip()
         self.ticket.thoughts.clear()
         if text:
-            yield ReasoningText(self.ticket.turn_id, text)
+            yield ReasoningText(self.ticket.turn_id, text, block)
 
     def register_request(
         self, request: int, key: str, *, accepted_input_watermark: int = 0
@@ -474,9 +537,6 @@ class PromptTurn:
             ),
             seen=frozenset(index for index, field, _ in projection.seen if field == "content"),
         )
-
-    def require_projection(self, *, required: bool) -> OutputProjection | None:
-        return OutputProjection(self.transcript_offset, fences_replay=True) if required else None
 
     def prove_projection(
         self, projection: OutputProjection, rows: Sequence[dict[str, object]]
@@ -597,11 +657,16 @@ class PromptTurn:
         projection: OutputProjection,
         rows: Sequence[dict[str, object]],
         monotonic: Callable[[], float],
+        *,
+        at_poll: bool = False,
     ) -> str | None:
         reason = self.stop_reason
         if reason is None or self.projection_ready(projection, rows):
             return reason
-        if monotonic() < self.stop_deadline or not self._latest_marker_recorded(rows):
+        if self.requires_output_attribution:
+            if monotonic() < self.stop_deadline or not self._latest_marker_recorded(rows):
+                return None
+        elif not at_poll:
             return None
         scope = tuple(step for step in projection.steps(rows) if step.input_key in self.keys)
         owned = tuple(step for step in scope if projection.owns(step))
@@ -634,13 +699,13 @@ class PromptTurn:
         )
 
     def restore_verified_text(
-        self, projection: OutputProjection, rows: Sequence[dict[str, object]]
-    ) -> Iterator[str]:
+        self, projection: OutputProjection, transcript: TranscriptSnapshot
+    ) -> Iterator[tuple[str, str | None]]:
         if self.verified_steps is None:
             return
         steps = (
             step
-            for step in projection.steps(rows)
+            for step in projection.steps(transcript.rows)
             if step.index in projection.confirmed and step.input_key in self.keys
         )
         for step, text in _planner_text(steps):
@@ -648,7 +713,7 @@ class PromptTurn:
             if evidence not in projection.seen:
                 self._restored_text = True
                 projection.seen.add(evidence)
-                yield text
+                yield text, projected_block_key(transcript.offsets[projection.offset :], evidence)
 
     def complete(
         self,
@@ -704,7 +769,7 @@ class ToolUpdates:
         self.calls.clear()
 
     def update(
-        self, frame: dict[str, object], turn_id: str | None
+        self, frame: dict[str, object], turn_id: str | None, *, block: str | None = None
     ) -> Iterator[ToolUse | ToolResult]:
         tool_id = frame.get("toolCallId")
         if not isinstance(tool_id, str) or frame.get("name") == INVOKE_SUBAGENT:
@@ -713,7 +778,7 @@ class ToolUpdates:
         if call is None:
             if turn_id is None or frame.get("sessionUpdate") != "tool_call":
                 return
-            call = ToolCall.from_update(frame, turn_id=turn_id, tool_id=tool_id)
+            call = ToolCall.from_update(frame, turn_id=turn_id, tool_id=tool_id, block=block)
             self.calls[tool_id] = call
             yield call.use
         if (result := call.result(frame)) is not None:
@@ -724,4 +789,6 @@ class ToolUpdates:
         for tool_id, call in tuple(self.calls.items()):
             if call.use.turn_id == turn_id:
                 del self.calls[tool_id]
-                yield ToolResult(turn_id, tool_id, is_error=True, content="Cancelled")
+                yield ToolResult(
+                    turn_id, tool_id, is_error=True, content="Cancelled", block=call.use.block
+                )

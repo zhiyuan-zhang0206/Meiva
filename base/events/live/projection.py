@@ -35,7 +35,7 @@ syncing producer and consumer; not forward-compat.
 """
 
 from enum import StrEnum
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal, Self, Union
 
 from pydantic import (
     BaseModel,
@@ -44,6 +44,7 @@ from pydantic import (
     SerializerFunctionWrapHandler,
     TypeAdapter,
     model_serializer,
+    model_validator,
 )
 
 from base.api_contracts.runtime_event import (
@@ -53,6 +54,7 @@ from base.api_contracts.runtime_event import (
     OpaqueId,
     Seq,
     TimelineDraftKind,
+    Timestamp,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.host.boundary.json_values import is_object_dict
@@ -224,6 +226,10 @@ class ReasoningDelta(_Base):
     content: str
 
 
+def _omit_missing(value: object) -> bool:
+    return value is None
+
+
 class ExecStart(_Base):
     """Code stream finished, subprocess began executing — the UI
     displays an empty code-output block that will fill with streaming
@@ -232,6 +238,7 @@ class ExecStart(_Base):
 
     role: Literal["exec_start"] = "exec_start"
     item_id: str
+    call_item_id: str | None = Field(default=None, exclude_if=_omit_missing)
 
 
 class ExecOutputChunk(_Base):
@@ -273,6 +280,7 @@ class ExecOutput(_Base):
     role: Literal["exec_output"] = "exec_output"
     item_id: str
     content: str
+    call_item_id: str | None = Field(default=None, exclude_if=_omit_missing)
 
 
 class Error(_Base):
@@ -361,6 +369,10 @@ class LLMDone(_Base):
     role: Literal["llm_done"] = "llm_done"
 
 
+def _omit_unclaimed(claimed: object) -> bool:
+    return not claimed
+
+
 class TimelineSnapshot(_Base):
     """Timeline snapshot, published by the agent at each graph node
     **enter** (`agent.graph.node_log.node_lifecycle`), rendered from the
@@ -402,6 +414,7 @@ class TimelineSnapshot(_Base):
     role: Literal["timeline_snapshot"] = "timeline_snapshot"
     items: list[dict[str, object]]  # list of TimelineItem.model_dump()
     msg_count: int
+    claimed_inputs: bool = Field(default=False, exclude_if=_omit_unclaimed)
     retires: list[str] = Field(default_factory=list)
 
     @model_serializer(mode="wrap")
@@ -432,10 +445,20 @@ class TimelineDraft(_Base):
     delta_seq: ConfirmedSeq
     op: Literal["append", "clear", "replace"]
     text: Annotated[str, Field(max_length=16384)]
+    started_at: Timestamp
+    ended_at: Timestamp | None = None
     done: bool | None = None
     source: str | None = None
     inbound_id: int | None = None
     is_error: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_times(self) -> Self:
+        if self.done is True and self.ended_at is None:
+            raise ValueError("A completed timeline draft must carry ended_at")
+        if self.ended_at is not None and self.ended_at < self.started_at:
+            raise ValueError("Timeline draft ended_at must not precede started_at")
+        return self
 
 
 TimelineSignal = TimelineHead | TimelineDraft

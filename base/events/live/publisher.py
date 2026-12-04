@@ -88,6 +88,7 @@ class AgentEventPublisher:
         drain_timeout: float = _DEFAULT_DRAIN_TIMEOUT_S,
         auth_retry: AuthRetry,
         live_companion: Callable[[str, Callable[[str], None]], None] | None = None,
+        flush_companion: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._redis = redis_async
         self._events_channel = events_channel
@@ -96,6 +97,7 @@ class AgentEventPublisher:
         self._drain_timeout = drain_timeout
         self._auth_retry = auth_retry
         self._live_companion = live_companion
+        self._flush_companion = flush_companion
         self._queue: asyncio.Queue[str] = asyncio.Queue(maxsize=maxsize)
         self._task: asyncio.Task[None] | None = None
         self._dropped = 0
@@ -175,6 +177,8 @@ class AgentEventPublisher:
                     batch.append(self._queue.get_nowait())
             try:
                 await self._publish_batch(batch)
+                if self._flush_companion is not None:
+                    await self._flush_companion()
             except asyncio.CancelledError:
                 raise  # aclose cancelled us — propagate to exit the worker
             except _PUBLISH_ERRORS as exc:

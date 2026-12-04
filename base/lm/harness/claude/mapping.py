@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.events import (
@@ -11,6 +12,7 @@ from base.lm.harness.events import (
     ReasoningDelta,
     ReasoningText,
     SessionStarted,
+    TextBlockCompleted,
     TextDelta,
     ToolResult,
     ToolUse,
@@ -66,11 +68,33 @@ class AssistantError:
 class StreamedMessage:
     def __init__(self) -> None:
         self.message_id: str | None = None
+        self.kinds: dict[str, Literal["reasoning", "reply"]] = {}
+        self.seen: set[Literal["reasoning", "reply"]] = set()
 
     def block(self, index: object) -> str | None:
         if self.message_id is None or not isinstance(index, int) or isinstance(index, bool):
             return None
         return f"{self.message_id}:{index}"
+
+    def begin(self, message: dict[str, object]) -> None:
+        ident = message.get("id")
+        self.message_id = ident if isinstance(ident, str) and ident else None
+        self.kinds.clear()
+        self.seen.clear()
+
+    def note_block(self, block: str, content: dict[str, object]) -> None:
+        kind = content.get("type")
+        if kind == "thinking":
+            self.kinds[block] = "reasoning"
+        elif kind == "text":
+            self.kinds[block] = "reply"
+
+    def deltas(self, delta: dict[str, object], turn: str, block: str | None) -> list[BridgeEvent]:
+        events = _delta(delta, turn, block)
+        if block is not None:
+            for event in events:
+                self.seen.add("reasoning" if isinstance(event, ReasoningDelta) else "reply")
+        return events
 
 
 def map_message(
@@ -81,6 +105,8 @@ def map_message(
         return []
     if kind == "StreamEvent":
         return _stream(message, turn_id, streamed)
+    if kind == "AssistantMessage":
+        return _assistant(message, turn_id, streamed)
     handler = _HANDLERS.get(kind)
     if handler is None:
         return []
@@ -199,13 +225,25 @@ def _stream(
     event = _as_dict(getattr(message, "event", None))
     if event.get("type") == "message_start":
         if streamed is not None:
-            ident = _as_dict(event.get("message")).get("id")
-            streamed.message_id = ident if isinstance(ident, str) and ident else None
+            streamed.begin(_as_dict(event.get("message")))
         return []
-    if turn_id is None or event.get("type") != "content_block_delta":
+    if turn_id is None:
         return []
     block = None if streamed is None else streamed.block(event.get("index"))
-    return _delta(_as_dict(event.get("delta")), turn_id, block)
+    kind = event.get("type")
+    if kind == "content_block_delta":
+        delta = _as_dict(event.get("delta"))
+        return (
+            _delta(delta, turn_id, block)
+            if streamed is None
+            else streamed.deltas(delta, turn_id, block)
+        )
+    if streamed is not None and block is not None:
+        if kind == "content_block_start":
+            streamed.note_block(block, _as_dict(event.get("content_block")))
+        elif kind == "content_block_stop" and (lane := streamed.kinds.pop(block, None)) is not None:
+            return [TextBlockCompleted(turn_id, block, lane)]
+    return []
 
 
 def _delta(delta: dict[str, object], turn_id: str, block: str | None) -> list[BridgeEvent]:
@@ -220,7 +258,9 @@ def _delta(delta: dict[str, object], turn_id: str, block: str | None) -> list[Br
     return []
 
 
-def _assistant(message: object, turn_id: str | None) -> list[BridgeEvent]:
+def _assistant(
+    message: object, turn_id: str | None, streamed: StreamedMessage | None
+) -> list[BridgeEvent]:
     if turn_id is None:
         return []
     if parse_assistant_error(message) is not None:
@@ -228,16 +268,24 @@ def _assistant(message: object, turn_id: str | None) -> list[BridgeEvent]:
     if _text(getattr(message, "model", None)) == _SYNTHETIC_MODEL:
         return []
     events: list[BridgeEvent] = []
-    for block in _as_list(getattr(message, "content", None)):
+    blocks = _as_list(getattr(message, "content", None))
+    message_id = _text(getattr(message, "message_id", None))
+    covered = streamed.seen if streamed is not None and streamed.message_id == message_id else ()
+    for index, block in enumerate(blocks):
+        block_id = f"{message_id}:{index}" if message_id and len(blocks) > 1 else None
         kind = type(block).__name__
         if kind == "ThinkingBlock":
             thinking = _text(getattr(block, "thinking", None))
             if thinking:
-                events.append(ReasoningText(turn_id=turn_id, text=thinking))
+                events.append(ReasoningText(turn_id, thinking, block_id, "reasoning" in covered))
         elif kind == "TextBlock":
             text = _text(getattr(block, "text", None))
             if text:
-                events.append(AssistantText(turn_id=turn_id, text=text))
+                events.append(
+                    AssistantText(
+                        turn_id, text, block=block_id, already_streamed="reply" in covered
+                    )
+                )
         elif kind == "ToolUseBlock":
             events.append(
                 ToolUse(
@@ -338,7 +386,6 @@ def _origin_kind(raw: object) -> str | None:
 _HANDLERS = {
     "SystemMessage": _system,
     "TaskNotificationMessage": _task_notification,
-    "AssistantMessage": _assistant,
     "UserMessage": _user,
     "RateLimitEvent": _rate_limit,
 }

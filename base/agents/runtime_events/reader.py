@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from psycopg import Connection
@@ -13,7 +14,7 @@ from base.agents.history.runtime_locators import (
     RecordBodyBatch,
     RecordBodyLocator,
 )
-from base.agents.runtime_events.model import FAULTS, GAP_REASONS, PHASES, wire_key
+from base.agents.runtime_events.model import FAULTS, GAP_REASONS, wire_key
 from base.api_contracts.runtime_event import (
     RuntimeBodyState,
     RuntimeEventBody,
@@ -23,9 +24,9 @@ from base.api_contracts.runtime_event import (
     RuntimeGapBody,
     RuntimeInputAckBody,
     RuntimeMembershipBody,
-    RuntimePhaseBody,
     RuntimeProvenance,
     RuntimeTimingBody,
+    format_utc_ms,
 )
 from base.db.transaction import AsyncConnectionSource
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
@@ -62,6 +63,8 @@ class EventRow:
     related_key: bytes | None
     member_from: int | None
     member_to: int | None
+    started_at: datetime | None
+    ended_at: datetime | None
 
     def event(
         self, body: RuntimeEventBody | None = None, *, state: RuntimeBodyState | None = None
@@ -87,6 +90,8 @@ class EventRow:
             turn_id=str(self.turn_id) if self.turn_id else None,
             block_id=str(self.block_id) if self.block_id else None,
             provenance=RuntimeProvenance(self.provenance),
+            started_at=None if self.started_at is None else format_utc_ms(self.started_at),
+            ended_at=None if self.ended_at is None else format_utc_ms(self.ended_at),
             body_state=state,
             body=body,
         )
@@ -97,10 +102,6 @@ class EventRow:
                 if not (self.fact_ref is not None):
                     raise ValueError("Incomplete runtime index state")
                 return RuntimeInputAckBody(inbound_id=self.fact_ref)
-            case "phase_changed":
-                if not (self.fact_code is not None):
-                    raise ValueError("Incomplete runtime index state")
-                return RuntimePhaseBody(phase=PHASES[self.fact_code])
             case "context_membership":
                 return RuntimeMembershipBody(
                     first_seq=str(self.member_from), last_seq=str(self.member_to)
@@ -231,45 +232,39 @@ def active_stream(conn: Connection, agent_id: int) -> Stream | None:
 @dataclass(frozen=True)
 class TurnState:
     turn_id: UUID | None
-    kind: str
-    fact_code: int | None
+    started_at: datetime | None
 
 
-def turn_state(conn: Connection, agent_id: int, stream: Stream) -> tuple[UUID | None, str]:
+def turn_state(
+    conn: Connection, agent_id: int, stream: Stream
+) -> tuple[UUID | None, datetime | None]:
     if (
         conn.execute(
             "SELECT 1 FROM agents_meta WHERE id=%s AND status='running'", (agent_id,)
         ).fetchone()
         is None
     ):
-        return None, "idle"
+        return None, None
     with conn.cursor(row_factory=class_row(TurnState)) as cur:
         cur.execute(
             """
-            (SELECT opened.turn_id, opened.kind, opened.fact_code
-             FROM (SELECT agent_id, context_id, turn_id, kind, fact_code, seq
-                   FROM agent_runtime_events
-                   WHERE agent_id=%s AND context_id=%s AND kind='turn_opened'
-                   ORDER BY seq DESC LIMIT 1) opened
-             WHERE NOT EXISTS (SELECT 1 FROM agent_runtime_events closed
-                               WHERE closed.agent_id=opened.agent_id
-                                 AND closed.context_id=opened.context_id
-                                 AND closed.turn_id=opened.turn_id AND closed.kind='turn_ended'
-                                 AND closed.seq>opened.seq))
-            UNION ALL
-            (SELECT turn_id, kind, fact_code FROM agent_runtime_events
-             WHERE agent_id=%s AND context_id=%s AND kind='phase_changed'
-             ORDER BY seq DESC LIMIT 1)
+            SELECT opened.turn_id, opened.started_at
+            FROM (SELECT agent_id, context_id, turn_id, started_at, seq
+                  FROM agent_runtime_events
+                  WHERE agent_id=%s AND context_id=%s AND kind='turn_opened'
+                  ORDER BY seq DESC LIMIT 1) opened
+            WHERE NOT EXISTS (SELECT 1 FROM agent_runtime_events closed
+                              WHERE closed.agent_id=opened.agent_id
+                                AND closed.context_id=opened.context_id
+                                AND closed.turn_id=opened.turn_id AND closed.kind='turn_ended'
+                                AND closed.seq>opened.seq)
             """,
-            (agent_id, stream.context_id, agent_id, stream.context_id),
+            (agent_id, stream.context_id),
         )
-        rows = cur.fetchall()
-    turn = next((row.turn_id for row in rows if row.kind == "turn_opened"), None)
-    phase = next(
-        (PHASES[row.fact_code] for row in rows if row.fact_code is not None),
-        "active_foreground" if turn is not None else "idle",
-    )
-    return turn, phase
+        row = cur.fetchone()
+    if row is None or row.turn_id is None:
+        return None, None
+    return row.turn_id, row.started_at
 
 
 def turn_fence(
@@ -297,7 +292,8 @@ def page(
             SELECT e.agent_id, e.seq, e.epoch, e.context_id, e.kind, e.source_key,
                    e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.binding_id, e.checkpoint_id,
                    e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
-                   e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to
+                   e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to,
+                   e.started_at, e.ended_at
             FROM agent_runtime_events e
             WHERE e.agent_id=%s AND e.seq BETWEEN %s AND %s AND e.visible
               AND (
@@ -355,7 +351,8 @@ def publication_events(
             SELECT e.agent_id, e.seq, e.epoch, e.context_id, e.kind, e.source_key,
                    e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.binding_id, e.checkpoint_id,
                    e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
-                   e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to
+                   e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to,
+                   e.started_at, e.ended_at
             FROM agent_runtime_events e JOIN agent_runtime_streams s USING (agent_id)
             WHERE e.agent_id=%s AND e.source_key=ANY(%s) AND s.active
                 AND e.visible AND e.kind='reply' AND e.provenance IN ('native','provider')

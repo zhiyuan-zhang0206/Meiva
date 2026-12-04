@@ -44,6 +44,7 @@ def publish_claimed_timeline_snapshot(
             agent_id=agent_id,
             items=[it.model_dump() for it in delta],
             msg_count=msg_count,
+            claimed_inputs=True,
         ).model_dump_json()
     )
 

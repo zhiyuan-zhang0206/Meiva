@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from base.lm.harness.antigravity.transcript.window import EntryParser
-from base.lm.harness.session.transcript.entries import AgentText
+from base.lm.harness.session.transcript.entries import AgentText, ToolResult
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
@@ -73,3 +73,25 @@ def test_planner_response_done_still_emits_agent_text() -> None:
     assert len(entries) == 1
     assert isinstance(entries[0], AgentText)
     assert entries[0].text == "hello"
+
+
+def test_tool_result_without_completion_stamp_does_not_take_next_turn_time() -> None:
+    result = FileRow(
+        offset=0,
+        end=100,
+        row={"type": "GENERIC", "status": "DONE", "created_at": _STAMP, "content": "done"},
+    )
+    next_input = FileRow(
+        offset=100,
+        end=200,
+        row={
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-11-22T09:12:00Z",
+            "content": "new request",
+        },
+    )
+    entries = EntryParser(UnreadRows()).entries([result, next_input])
+    assert isinstance(entries[0], ToolResult)
+    assert entries[0].at is None
+    assert entries[0].content == "done"

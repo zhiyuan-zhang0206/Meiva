@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import LiteralString, cast
 from uuid import uuid4
@@ -43,6 +44,7 @@ def _sealed_parent(conn: psycopg.Connection, record: Path) -> ParentProof:
         "VALUES (%s,'record','parent',%s,'revision',0,0,0,%s,%s,%s,1,%s,%s)",
         (binding, str(record), empty, empty, len(line), extend_jsonl_anchor(empty, line), seal),
     )
+    ts = datetime(2026, 12, 4, 5, 0, tzinfo=UTC)
     event = IndexedEvent(
         epoch=0,
         context_id=context,
@@ -52,6 +54,8 @@ def _sealed_parent(conn: psycopg.Connection, record: Path) -> ParentProof:
         provenance=RuntimeProvenance.PROVIDER,
         visible=True,
         quote_eligible=True,
+        started_at=ts,
+        ended_at=ts,
         binding_id=binding,
         start_pos=0,
         end_pos=len(line),

@@ -20,6 +20,7 @@ from base.native_process.runtime_incarnation import (
 )
 
 NATIVE_TIMELINE_TURN = "__meiva_native_timeline_turn"
+NATIVE_TIMELINE_TURN_STARTED_AT = "__meiva_native_timeline_turn_started_at"
 _FINAL_WRITES = "__meiva_native_final_writes"
 
 

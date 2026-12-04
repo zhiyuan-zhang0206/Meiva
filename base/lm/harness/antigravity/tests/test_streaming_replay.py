@@ -9,7 +9,7 @@ from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.fake_replay import STREAMING
 from base.lm.harness.antigravity.tests.support import input_row, start
-from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, projected_block_key
 from base.lm.harness.delivery import HarnessInput, TextBlock
 from base.lm.harness.events import AssistantText, TextDelta, TurnCompleted
 
@@ -34,7 +34,9 @@ async def test_streamed_chunks_make_up_the_recorded_reply(tmp_path: Path, scenar
         await harness.wait_for(lambda event: isinstance(event, TurnCompleted))
         deltas = [event for event in harness.events if isinstance(event, TextDelta)]
         assert deltas
-        assert all(event.block is None for event in deltas)
+        replies = [event for event in harness.events if isinstance(event, AssistantText)]
+        assert all(event.block is not None for event in deltas)
+        assert {event.block for event in deltas} == {event.block for event in replies}
         recorded = _recorded_replies(scenario)
         assert "".join(event.text for event in deltas).strip() == recorded[-1]
         assert [
@@ -157,6 +159,15 @@ def test_in_turn_background_command_and_timer_notices_do_not_starve_steered_repl
     projected = list(projection.project(rows))
     assert len(projected) == 6
     assert all(item.input_key == "k2" and item.notice is None for item in projected)
+    offsets = tuple(index * 100 for index in range(len(rows)))
+    assert [projected_block_key(offsets, item.evidence) for item in projected] == [
+        "agy:900:thinking",
+        "agy:900:call:0",
+        "agy:900:call:0",
+        "agy:1000",
+        "agy:1300:call:0",
+        "agy:1400",
+    ]
     assert not projection.pending
 
 

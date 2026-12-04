@@ -16,6 +16,7 @@ from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.live_drafts import RuntimeDraftSnapshot, read_live_drafts
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock.tests.fakes import system_clock
 from base.db import Database, create_agent
 from base.events.live.bus import EventBus
 from base.events.live.projection import TimelineDraft
@@ -254,7 +255,7 @@ def _write_harness_turn_record(
         image_count=0,
     )
     record_bound_inputs(ledger, {offset: input_key})
-    return None
+    return f"agy:{len((header + user_row).encode('utf-8'))}"
 
 
 async def _register_turn_record(
@@ -316,7 +317,7 @@ async def _stream_full_turn(
     )
     await observer.observe(ToolResult("live-1", "call-1", False, "hi\n"), session_id)
     await observer.observe(TextDelta("live-1", reply_text, reply_block), session_id)
-    await observer.observe(AssistantText("live-1", reply_text), session_id)
+    await observer.observe(AssistantText("live-1", reply_text, block=reply_block), session_id)
     await observer.observe(_completed("live-1", session_id), session_id)
 
 
@@ -329,7 +330,7 @@ async def _assert_live_stream_and_snapshot(
     emitted: list[str],
 ) -> str:
     drafts = [TimelineDraft.model_validate_json(raw) for raw in emitted]
-    assert [d.block_id for d in _drafts_by_kind(drafts, "input")] == [f"live_input_{inbound_id}"]
+    assert [d.inbound_id for d in _drafts_by_kind(drafts, "input")] == [inbound_id]
     assert len(_drafts_by_kind(drafts, "reasoning", nonempty=True)) == 1
     assert len(_drafts_by_kind(drafts, "tool_call")) == 1
     assert [d.done for d in _drafts_by_kind(drafts, "tool_result")] == [False, True]
@@ -413,7 +414,13 @@ async def test_external_drafts_null_epoch_session_id_all_harnesses_and_record_re
 
     emitted: list[str] = []
     observer = ExternalDrafts(
-        aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, on_hint, bus=event_bus
+        aops_pool,
+        owner,
+        UserDeliveryMode.NAIVE,
+        emitted.append,
+        on_hint,
+        bus=event_bus,
+        clock=system_clock(),
     )
     await observer.observe(
         TurnStarted(
@@ -428,9 +435,7 @@ async def test_external_drafts_null_epoch_session_id_all_harnesses_and_record_re
     assert len(hint_snapshots) == 1
     first_snap = hint_snapshots[0]
     assert first_snap is not None
-    assert [(b.block_id, b.kind, b.inbound_id) for b in first_snap.blocks] == [
-        (f"live_input_{inbound_id}", "input", inbound_id)
-    ]
+    assert [(b.kind, b.inbound_id) for b in first_snap.blocks] == [("input", inbound_id)]
 
     await _stream_full_turn(
         observer,
@@ -468,7 +473,9 @@ async def test_external_drafts_rejects_mismatched_non_null_epoch_session_id(
     )
     assert owner.write_lease is not None and owner.write_lease.session_id == session_id
     emitted: list[str] = []
-    observer = ExternalDrafts(aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None)
+    observer = ExternalDrafts(
+        aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None, clock=system_clock()
+    )
     await observer.observe(
         TurnStarted("t-wrong", TurnOrigin.INPUT, (), 1, provider_turn_id="prov-wrong"),
         "some-other-session",
@@ -507,7 +514,9 @@ async def test_external_drafts_matches_binding_generation_after_cli_resume(
     )
 
     emitted: list[str] = []
-    observer = ExternalDrafts(aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None)
+    observer = ExternalDrafts(
+        aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None, clock=system_clock()
+    )
     await observer.observe(
         TurnStarted("resumed-turn", TurnOrigin.INPUT, (input_key,), 2), session_id
     )
@@ -546,26 +555,36 @@ async def test_external_drafts_multiturn_closes_previous_turn_and_resets_state(
 
     emitted: list[str] = []
     observer = ExternalDrafts(
-        aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None, bus=event_bus
+        aops_pool,
+        owner,
+        UserDeliveryMode.NAIVE,
+        emitted.append,
+        None,
+        bus=event_bus,
+        clock=system_clock(),
     )
     await observer.observe(
         TurnStarted("t1", TurnOrigin.INPUT, (key_1,), 1, provider_turn_id="p-1"), session_id
     )
     await observer.observe(ReasoningText("t1", "First thought"), session_id)
     await observer.observe(TextDelta("t1", "Reply 1", "m-1"), session_id)
-    await observer.observe(AssistantText("t1", "Reply 1"), session_id)
+    await observer.observe(AssistantText("t1", "Reply 1", block="m-1"), session_id)
     await observer.observe(_completed("t1", session_id), session_id)
 
     await observer.observe(
         TurnStarted("t2", TurnOrigin.INPUT, (key_2,), 1, provider_turn_id="p-2"), session_id
     )
     await observer.observe(TextDelta("t2", "Reply 2", "m-2"), session_id)
-    await observer.observe(AssistantText("t2", "Reply 2"), session_id)
+    await observer.observe(AssistantText("t2", "Reply 2", block="m-2"), session_id)
 
     snapshot = await read_live_drafts(event_bus, agent)
     assert snapshot is not None
     assert [(b.block_id, b.kind, b.text) for b in snapshot.blocks] == [
-        (f"live_input_{id_2}", "input", "Turn two"),
+        (
+            str(timeline_id(external_timeline_origin(0, "codex", session_id), f"input/{id_2}")),
+            "input",
+            "Turn two",
+        ),
         (
             str(timeline_id(external_timeline_origin(0, "codex", session_id), "m-2")),
             "reply",
@@ -602,17 +621,24 @@ async def test_external_drafts_codex_multiphase_and_claude_multiblock_dedup(
     )
     codex_emitted: list[str] = []
     codex = ExternalDrafts(
-        aops_pool, codex_owner, UserDeliveryMode.NAIVE, codex_emitted.append, None
+        aops_pool,
+        codex_owner,
+        UserDeliveryMode.NAIVE,
+        codex_emitted.append,
+        None,
+        clock=system_clock(),
     )
     await codex.observe(
         TurnStarted("c1", TurnOrigin.INPUT, (), 1, provider_turn_id="p-mp"), codex_session
     )
     await codex.observe(TextDelta("c1", "Checking output.", "msg-commentary"), codex_session)
-    await codex.observe(AssistantText("c1", "Checking output."), codex_session)
+    await codex.observe(
+        AssistantText("c1", "Checking output.", block="msg-commentary"), codex_session
+    )
     await codex.observe(ToolUse("c1", "exec-1", "command", {"command": "echo ok"}), codex_session)
     await codex.observe(ToolResult("c1", "exec-1", False, "ok\n"), codex_session)
     await codex.observe(TextDelta("c1", "It printed ok.", "msg-final"), codex_session)
-    await codex.observe(AssistantText("c1", "It printed ok."), codex_session)
+    await codex.observe(AssistantText("c1", "It printed ok.", block="msg-final"), codex_session)
 
     codex_drafts = [TimelineDraft.model_validate_json(raw) for raw in codex_emitted]
     codex_replies = _drafts_by_kind(codex_drafts, "reply", nonempty=True)
@@ -626,13 +652,18 @@ async def test_external_drafts_codex_multiphase_and_claude_multiblock_dedup(
     )
     claude_emitted: list[str] = []
     claude = ExternalDrafts(
-        aops_pool, claude_owner, UserDeliveryMode.NAIVE, claude_emitted.append, None
+        aops_pool,
+        claude_owner,
+        UserDeliveryMode.NAIVE,
+        claude_emitted.append,
+        None,
+        clock=system_clock(),
     )
     await claude.observe(TurnStarted("cl-mb", TurnOrigin.INPUT, (), 1), claude_session)
     await claude.observe(TextDelta("cl-mb", "First block", "m1:0"), claude_session)
     await claude.observe(TextDelta("cl-mb", "Second block", "m1:1"), claude_session)
-    await claude.observe(AssistantText("cl-mb", "First block"), claude_session)
-    await claude.observe(AssistantText("cl-mb", "Second block"), claude_session)
+    await claude.observe(AssistantText("cl-mb", "First block", block="m1:0"), claude_session)
+    await claude.observe(AssistantText("cl-mb", "Second block", block="m1:1"), claude_session)
 
     claude_drafts = [TimelineDraft.model_validate_json(raw) for raw in claude_emitted]
     claude_replies = _drafts_by_kind(claude_drafts, "reply", nonempty=True)

@@ -32,6 +32,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     prefix_observation,
     probe,
     read_jsonl,
+    read_sealed_rows,
     timing_checkpoint,
     timing_observation,
 )
@@ -48,6 +49,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RecoveryBinding,
     SourceRegistration,
     SourceWatermark,
+    TimelinePending,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import (
     read_input_ledger,
@@ -294,19 +296,70 @@ class RecordRecovery:
             if routed is None:
                 return None
             batch = routed
-        timeline_input_keys = (
-            _agy_timeline_inputs(source, batch)
+        timeline_input_keys, timeline_reasoning_ms = (
+            _agy_timeline_enrichments(source, batch)
             if source.source_kind == RECORD
             and binding.state == "active"
             and binding.harness == "antigravity"
+            else ((), ())
+        )
+        pending = self._timeline_pending(source) if batch.candidates or batch.stamp else ()
+        timeline_prefix = (
+            self._agy_timeline_prefix(source, (*[row for _, row in pending], *batch.candidates))
+            if source.source_kind == RECORD and binding.harness == "antigravity"
             else ()
         )
         if signature != _signature(main, source):
             raise SourceUnprovenError("the source changed before its observation was sealed")
         observation = _format_observation(batch, continuation=continuation, signature=signature)
         return PreparedSource(
-            binding, source, batch, observation, ledger_entries, timeline_input_keys
+            binding,
+            source,
+            batch,
+            observation,
+            ledger_entries,
+            timeline_input_keys,
+            timeline_reasoning_ms,
+            timeline_prefix,
+            pending,
         )
+
+    def _timeline_pending(
+        self, source: SourceWatermark
+    ) -> tuple[tuple[TimelinePending, SourceCandidate], ...]:
+        if source.source_kind != RECORD:
+            return ()
+        path = Path(source.locator)
+        result: list[tuple[TimelinePending, SourceCandidate]] = []
+        for ref in source.pending_refs:
+            if not TimelinePending.is_ref(ref):
+                continue
+            pending = TimelinePending.parse(ref)
+            if not source.epoch_start <= pending.start < pending.end <= source.complete_position:
+                raise SourceUnprovenError("pending timeline row lies outside the sealed range")
+            rows, more = read_sealed_rows(path, pending.start, pending.end, self._budget)
+            if more or len(rows) != 1 or rows[0].content_digest != pending.digest:
+                raise SourceUnprovenError("pending timeline row differs from the sealed source")
+            result.append((pending, rows[0]))
+        return tuple(result)
+
+    def _agy_timeline_prefix(
+        self, source: SourceWatermark, candidates: tuple[SourceCandidate, ...]
+    ) -> tuple[FileRow, ...]:
+        if not candidates or candidates[0].data.get("type") != "GENERIC":
+            return ()
+        offset = candidates[0].main_offset
+        if offset is None or offset <= source.epoch_start:
+            return ()
+        record = AntigravityRecordFile(Path(source.locator))
+        rows = record.rows_before(offset, self._budget.max_bytes).rows
+        for index in range(len(rows) - 1, -1, -1):
+            row = rows[index]
+            if row.offset < source.epoch_start:
+                break
+            if row.row.get("type") == "PLANNER_RESPONSE":
+                return rows[index:]
+        return ()
 
     def _read_source(
         self, main: SourceWatermark, source: SourceWatermark
@@ -358,9 +411,13 @@ def route_sidecar(main: SourceWatermark, batch: FileBatch, budget: ReadBudget) -
     return replace(batch, candidates=tuple(attributed))
 
 
-def _agy_timeline_inputs(source: SourceWatermark, batch: FileBatch) -> tuple[tuple[int, str], ...]:
-    if not any(item.data.get("type") == "USER_INPUT" for item in batch.candidates):
-        return ()
+def _agy_timeline_enrichments(
+    source: SourceWatermark, batch: FileBatch
+) -> tuple[tuple[tuple[int, str], ...], tuple[tuple[int, int], ...]]:
+    if not any(
+        item.data.get("type") in ("USER_INPUT", "PLANNER_RESPONSE") for item in batch.candidates
+    ):
+        return (), ()
     record = AntigravityRecordFile(Path(source.locator))
     signature = record.watch_signature()
     rows = tuple(
@@ -371,15 +428,21 @@ def _agy_timeline_inputs(source: SourceWatermark, batch: FileBatch) -> tuple[tup
     try:
         block = record.enrich_sealed_rows(Block(source.complete_position, batch.cut.position, rows))
     except (OSError, RecordReadBudgetError):
-        return ()
+        return (), ()
     if record.watch_signature() != signature:
-        return ()
-    return tuple(
+        return (), ()
+    input_keys = tuple(
         (row.offset, key)
         for row in block.rows
         if row.offset not in block.unavailable_offsets
         and isinstance(key := row.row.get(ROW_KEY), str)
     )
+    reasoning_ms = tuple(
+        (row.offset, ms)
+        for row in block.rows
+        if isinstance(ms := row.row.get("meiva_reasoning_ms"), int) and not isinstance(ms, bool)
+    )
+    return input_keys, reasoning_ms
 
 
 def _registry_proof_matches(
@@ -437,7 +500,10 @@ def _should_prepare(
     usage: bool,
     verify_prefix: bool,
 ) -> bool:
-    return _has_change(source, signature) or ((usage or verify_prefix) and signature is not None)
+    pending = any(TimelinePending.is_ref(ref) for ref in source.pending_refs)
+    return _has_change(source, signature) or (
+        (usage or verify_prefix or pending) and signature is not None
+    )
 
 
 def _format_observation(
@@ -525,10 +591,11 @@ def _changed_agents(
         for source in sources.values():
             try:
                 signature = _signature(main, source)
-                if _has_change(source, signature) or (
-                    source.source_kind == RECORD
-                    and binding.binding_id in usage
-                    and signature is not None
+                if _should_prepare(
+                    source,
+                    signature,
+                    usage=source.source_kind == RECORD and binding.binding_id in usage,
+                    verify_prefix=False,
                 ):
                     changed[binding.agent_id] = None
                     break

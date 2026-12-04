@@ -14,6 +14,7 @@ from base.lm.harness.events import (
     RateLimitObserved,
     ReasoningDelta,
     SessionStarted,
+    TextBlockCompleted,
     TextDelta,
     ToolResult,
     ToolUse,
@@ -36,6 +37,21 @@ def test_thinking_delta_maps_and_unrelated_stream_events_are_ignored() -> None:
     start = fake.StreamEvent(event={"type": "message_start"})
     assert map_message(thinking, turn_id="t1") == [ReasoningDelta(turn_id="t1", text="x")]
     assert map_message(start, turn_id="t1") == []
+
+
+def test_stream_completes_the_identified_block_at_the_provider_stop() -> None:
+    streamed = StreamedMessage()
+    frames = [
+        {"type": "message_start", "message": {"id": "msg-1"}},
+        {"type": "content_block_start", "index": 2, "content_block": {"type": "thinking"}},
+        {"type": "content_block_stop", "index": 2},
+    ]
+    events = [
+        event
+        for frame in frames
+        for event in map_message(fake.StreamEvent(event=frame), turn_id="t1", streamed=streamed)
+    ]
+    assert events == [TextBlockCompleted(turn_id="t1", block="msg-1:2", kind="reasoning")]
 
 
 def test_assistant_blocks_map_to_text_and_tool_use() -> None:

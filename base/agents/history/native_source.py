@@ -56,6 +56,21 @@ def ai_source_blocks(message: AIMessage) -> list[AiSourceBlock]:
     return blocks
 
 
+def native_tool_call_item(
+    messages: Sequence[BaseMessage], before: int, tool_call_id: str
+) -> str | None:
+    for position in range(before - 1, -1, -1):
+        message = messages[position]
+        if not isinstance(message, AIMessage):
+            continue
+        first = len({block.index for block in ai_source_blocks(message)})
+        for ordinal, call in enumerate(message.tool_calls):
+            if call["id"] == tool_call_id:
+                return f"{position}.{first + ordinal}"
+        return None
+    return None
+
+
 _SINGLE_QUOTE_BLOCK = frozenset(
     {MeivaMsgType.INBOUND, MeivaMsgType.EXEC_OUTPUT, MeivaMsgType.SYSTEM_NOTE}
 )

@@ -45,6 +45,7 @@ class GatewayProcess:
         self.config = config
         self.machine = machine
         self.host = host
+        self.now = now
         # meiva:note
         # How this process sees the running root: `observe_root` itself unless the caller names
         # another. Every reader of the serving gate on a request path takes it from here, so one
@@ -63,7 +64,7 @@ class GatewayProcess:
                 otlp_endpoint=lambda: self.config.view.observability.telemetry_otlp_endpoint,
                 machine=self.machine,
                 home=self.home.resolve(),
-                now=now,
+                now=self.now,
                 rng=rng,
             ),
         )

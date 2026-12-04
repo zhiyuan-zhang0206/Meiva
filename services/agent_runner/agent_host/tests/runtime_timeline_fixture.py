@@ -19,8 +19,11 @@ from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.agents.messages.harness_input_key import row_input_key
+from base.agents.runtime_events.boundaries import turn_event
+from base.agents.runtime_events.live_drafts import read_live_drafts
 from base.agents.runtime_events.model import SealBatch
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock.tests.fakes import clock_at, system_clock
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.events.live.projection import ChatDelta, ChatStart, TimelineDraft
@@ -52,7 +55,6 @@ from services.agent_runner.agent_host.runtime_timeline import (
     NativeTimelineSeal,
     active_scope,
     timeline_id,
-    turn_event,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
@@ -172,12 +174,15 @@ class MatrixTurn:
         lease = owner.write_lease
         assert lease is not None
         turn = timeline_id(str(lease.id), "1")
+        opened_at = datetime(2026, 12, 4, 5, 0, tzinfo=UTC)
         head = await NativeTimelineSeal(pool)(
             owner,
             SealBatch(
                 epoch=0,
                 context_id=self.context,
-                events=(turn_event(self.agent, 0, self.context, turn, boundary="opened"),),
+                events=(
+                    turn_event(self.agent, 0, self.context, turn, boundary="opened", at=opened_at),
+                ),
             ),
         )
         assert head == 1
@@ -191,7 +196,10 @@ class MatrixTurn:
         writer = NativeDrafts(
             scope,
             lease,
-            HostedTurnResources(native_turn=NativeTurn(self.agent, lease.id, 1, no_stop)),
+            HostedTurnResources(
+                native_turn=NativeTurn(self.agent, lease.id, 1, no_stop, started_at=opened_at)
+            ),
+            clock=clock_at(opened_at),
         )
         payloads: list[str] = []
         writer(ChatStart(agent_id=self.agent, item_id="0.0").model_dump_json(), payloads.append)
@@ -248,7 +256,7 @@ class MatrixTurn:
         else:
             _append_rows(record, opening)
         payloads: list[str] = []
-        observer = ExternalDrafts(pool, owner, _MODE, payloads.append, None)
+        observer = ExternalDrafts(pool, owner, _MODE, payloads.append, None, clock=system_clock())
         await observer.observe(
             TurnStarted(
                 _LIVE_TURN,
@@ -343,7 +351,9 @@ class StartedTurn:
         async with AsyncConnectionPool[AsyncConnection](
             self.source.dsn, min_size=0, max_size=2, open=False
         ) as pool:
-            observer = ExternalDrafts(pool, self.owner, _MODE, published.append, None, bus=bus)
+            observer = ExternalDrafts(
+                pool, self.owner, _MODE, published.append, None, bus=bus, clock=system_clock()
+            )
             await observer.observe(
                 TurnStarted(bridge_turn, TurnOrigin.INPUT, (input_key,), _GENERATION), session
             )
@@ -354,7 +364,14 @@ class StartedTurn:
             )
             await observer.observe(ToolResult(bridge_turn, "e2e-tool-1", False, output), session)
             await observer.observe(TextDelta(bridge_turn, reply, None), session)
-        return published
+            async with asyncio.timeout(3):
+                while True:
+                    snapshot = await read_live_drafts(bus, self.source.agent)
+                    if snapshot is not None and any(
+                        block.text == reply for block in snapshot.blocks
+                    ):
+                        return published
+                    await asyncio.sleep(0.01)
 
     async def seal_and_close_live(
         self, bus: EventBus, *, bridge_turn: str, input_key: str, input_text: str
@@ -391,7 +408,9 @@ class StartedTurn:
         async with AsyncConnectionPool[AsyncConnection](
             self.source.dsn, min_size=0, max_size=2, open=False
         ) as pool:
-            observer = ExternalDrafts(pool, self.owner, _MODE, lambda _payload: None, None, bus=bus)
+            observer = ExternalDrafts(
+                pool, self.owner, _MODE, lambda _payload: None, None, bus=bus, clock=system_clock()
+            )
             await observer.observe(
                 TurnStarted(bridge_turn, TurnOrigin.INPUT, (input_key,), _GENERATION), session
             )
@@ -425,7 +444,7 @@ class StartedTurn:
             pool,
             checkpoint_interval=1,
             expected_owner=self.owner.owner,
-            stage_timeline=NativeTimelineWriter(_MODE),
+            stage_timeline=NativeTimelineWriter(_MODE, system_clock().now),
         )
         checkpoint = empty_checkpoint()
         checkpoint["channel_values"]["messages"] = [

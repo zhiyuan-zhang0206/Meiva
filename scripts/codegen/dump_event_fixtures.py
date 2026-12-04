@@ -56,6 +56,8 @@ def _samples() -> dict[str, dict[str, object]]:
             "delta_seq": "1",
             "op": "append",
             "text": "draft",
+            "started_at": "2026-12-04T05:10:00.000Z",
+            "ended_at": None,
         },
         "chat_start": {"role": "chat_start", "agent_id": agent_id, "item_id": "5.0"},
         "chat_delta": {

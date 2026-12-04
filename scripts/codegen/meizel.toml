@@ -1,4 +1,4 @@
-exports = ["build_android_release.py", "build_app_update_manifest.py", "dump_openapi.py", "gen_config_lite_table.py", "gen_event_registry.py", "gen_pyright_test_environments.py"]
+exports = ["build_android_release.py", "build_app_update_manifest.py", "dump_openapi.py", "dump_runtime_timeline_fixtures.py", "gen_config_lite_table.py", "gen_event_registry.py", "gen_pyright_test_environments.py"]
 
 [uses]
 "tests" = ["build_android_release.py", "build_app_update_manifest.py"]
@@ -9,6 +9,7 @@ exports = ["build_android_release.py", "build_app_update_manifest.py", "dump_ope
 "dump_event_fixtures.py" = { kinds = ["argv"], why = "Codegen script entry: main() takes the output directory from sys.argv[1]" }
 "dump_frontend_constants.py" = { kinds = ["argv"], why = "Codegen script entry: its __main__ block passes the optional output path sys.argv[1] to main()" }
 "dump_openapi.py" = { kinds = ["argv"], why = "Codegen script entry: main() takes the output path from sys.argv[1]" }
+"dump_runtime_timeline_fixtures.py" = { kinds = ["argv"], why = "Codegen script entry: main() takes the optional output path and --check flag from sys.argv[1:]" }
 "gen_config_lite_table.py" = { kinds = ["argv"], why = "Codegen script entry: its __main__ block takes the output path from sys.argv[1:] and the `--check` flag from sys.argv" }
 "gen_event_registry.py" = { kinds = ["argv"], why = "Codegen script entry: its __main__ block takes the output path from sys.argv[1:] and the `--check` flag from sys.argv" }
 "gen_pyright_test_environments.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }

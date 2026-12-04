@@ -9,7 +9,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.mapping import StreamedMessage, map_message
 from base.lm.harness.claude.tests import fake_sdk as fake
-from base.lm.harness.events import ReasoningDelta, TextDelta
+from base.lm.harness.events import ReasoningDelta, TextBlockCompleted, TextDelta
 
 FIXTURES = Path(__file__).parent / "fixtures" / "streaming"
 
@@ -22,6 +22,9 @@ def _streamed(scenario: str) -> dict[str, str]:
         if not is_object_dict(event):
             continue
         for mapped in map_message(fake.StreamEvent(event=event), turn_id="t1", streamed=streamed):
+            if isinstance(mapped, TextBlockCompleted):
+                assert mapped.block in blocks
+                continue
             assert isinstance(mapped, TextDelta | ReasoningDelta) and mapped.block is not None
             blocks[mapped.block] = blocks.get(mapped.block, "") + mapped.text
     return blocks

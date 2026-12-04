@@ -27,6 +27,7 @@ from base.agents.messages.kwargs import MeivaMsgType, NoteTag
 from base.agents.runtime_events.reader import active_stream, page, record_bindings
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock.tests.fakes import system_clock
 from base.db import Database, create_agent
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,
@@ -354,7 +355,9 @@ async def test_activate_native_cross_compaction_idempotent_and_continues_writing
             aops_pool,
             checkpoint_interval=1,
             expected_owner=host,
-            stage_timeline=NativeTimelineWriter(UserDeliveryMode.NAIVE) if stage else None,
+            stage_timeline=NativeTimelineWriter(UserDeliveryMode.NAIVE, system_clock().now)
+            if stage
+            else None,
             publish_timeline=noop_publish,
         )
         checkpoint = empty_checkpoint()

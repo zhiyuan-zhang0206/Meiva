@@ -21,6 +21,7 @@ from base.agents.history.transcript_timeline.record.fork_floor import (
 from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock.tests.fakes import system_clock
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.lm.harness import TurnOrigin, TurnStarted
@@ -300,7 +301,13 @@ async def test_o2_external_drafts_open_does_not_rewind_ahead_stream_epoch(
             (agent,),
         )
     drafts = ExternalDrafts(
-        aops_pool, inc, UserDeliveryMode.PREFIX, lambda _payload: None, None, bus=event_bus
+        aops_pool,
+        inc,
+        UserDeliveryMode.PREFIX,
+        lambda _payload: None,
+        None,
+        bus=event_bus,
+        clock=system_clock(),
     )
     warns: list[str] = []
     sink = logger.add(warns.append, level="WARNING", format="{level.name}:{message}")

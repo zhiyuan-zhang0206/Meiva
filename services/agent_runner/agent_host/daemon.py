@@ -39,9 +39,9 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import UUID
 
 from base.agents.context.browser_identity import BrowserAuthority, serve_browser_authority
+from base.agents.runtime_events.timing import MAX_TIMELINE_OBSERVATIONS, ObservationLedger
 from base.clock import SYSTEM_TIMERS, Timers
 from base.cluster.dataplane.direct_url import ClusterDirectUrl
 from base.log import logger, prepare_process_logging
@@ -64,7 +64,6 @@ from agent.execution.parent_facts import ParentFacts
 from agent.llm import execute_code
 from agent.ownership.hosted import settle_running_rows_at_start
 from base.agents.context.clients import ClientSet
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.usage import ScheduledUsageReceipt
 from base.clock import Clock
 from base.clock.ids import new_uuid
@@ -140,6 +139,7 @@ from .lifecycle.graceful_exit import (
 )
 from .lifecycle.instance import take_instance_lock
 from .lifecycle.native_checkpoints import build_checkpointer as build_checkpointer
+from .lifecycle.native_checkpoints import build_native_checkpoints
 from .pools import build_control_pool, build_shared_pool
 from .pools import close_host_pools as close_host_pools
 from .process_shutdown import close_host_runtime
@@ -147,13 +147,11 @@ from .process_shutdown import close_joined_host_pools as close_joined_host_pools
 from .process_shutdown import close_process_owners as close_process_owners
 from .runtime_timeline import PostCommitHeads
 from .stdout_log import rotate_stdout_log_forever, stdout_log_path
-from .timeline.native import NativeTimelineWriter
 from .timeline.runtime_timeline_effects import run_publication_worker
 from .timeline.usage_effects import run_usage_worker
 
 if TYPE_CHECKING:
-    from agent.runtime.native.checkpoint import PublishTimeline
-    from agent.runtime.native.session import TurnCheckpoints
+    pass
 
 
 host_log = logging.getLogger("services.agent_runner.agent_host.daemon")
@@ -346,34 +344,6 @@ def _validate_native_state(extensions: ExtensionRegistry) -> object:
     return plugin_state_schema(extensions)
 
 
-async def build_native_checkpoints(
-    pool: AsyncConnectionPool[psycopg.AsyncConnection],
-    extensions: Callable[[Harness], ExtensionRegistry],
-    *,
-    config: ConfigBoot,
-    owner: UUID,
-    machine: str,
-    parent: ParentFacts,
-    rng: random.Random,
-    timeline_hint: PublishTimeline | None = None,
-) -> TurnCheckpoints:
-    from agent.graph import build_graph  # pyright: ignore[reportUnknownVariableType]
-    from agent.turn.hosted import native_runtime_factory
-
-    registry = extensions(Harness.MEIVA)
-    saver = await build_checkpointer(
-        pool,
-        [cls for _, cls in registry.state_classes()],
-        checkpoint_interval=config.view.agent.checkpoint_interval,
-        expected_owner=owner,
-        machine=machine,
-        blob_cache_max_bytes=config.view.daemon.host_checkpoint_blob_cache_mb * 1024 * 1024,
-        stage_timeline=NativeTimelineWriter(config.view.agent.user_delivery_mode),
-        publish_timeline=timeline_hint,
-    )
-    return native_runtime_factory(saver, build_graph(saver, registry, parent=parent, rng=rng))
-
-
 # meiva:note
 # Enter the service-owned heartbeat group, settle boot, open health and serve until exit.
 async def serve_host_lifecycle(
@@ -553,8 +523,10 @@ async def run(
         )
         usage_receipts = _start_usage_receipts(home, installation.require_catalog())
         timeline_heads = PostCommitHeads(bus, capacity=max(64, policy.max_concurrent_turns))
+        observations = ObservationLedger(MAX_TIMELINE_OBSERVATIONS)
         host = AgentHost(
             pool=workload_pool,
+            observations=observations,
             control_pool=control_pool,
             native_factory=partial(
                 build_native_checkpoints,
@@ -565,6 +537,8 @@ async def run(
                 machine=local_machine,
                 parent=replace(read_parent_facts(), browser_authority=browser_authority),
                 rng=secure_rng,
+                clock=stamping.clock,
+                observations=observations,
                 timeline_hint=timeline_heads.offer,
             ),
             machine=machine,

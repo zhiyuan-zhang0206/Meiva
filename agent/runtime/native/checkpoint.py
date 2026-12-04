@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequen
 from contextlib import asynccontextmanager
 from copy import copy
 from dataclasses import dataclass
+from datetime import datetime
 from typing import LiteralString, Protocol, TypeGuard
 from uuid import UUID
 
@@ -29,10 +30,12 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.runtime.native.seal import (
     NATIVE_TIMELINE_TURN,
+    NATIVE_TIMELINE_TURN_STARTED_AT,
     final_checkpoint_writes,
     native_checkpoint_seal,
     save_with_native_seal,
 )
+from base.agents.context.external_attachment.state_channels import CompactState
 from base.agents.history.delta_read_compat import (
     areconstruct_delta_messages,
     as_messages,
@@ -354,6 +357,12 @@ def _check_row_ownership(
         )
 
 
+@dataclass(frozen=True, slots=True)
+class TimelineCommit:
+    head: int | None = None
+    committed: Callable[[], None] | None = None
+
+
 class StageTimeline(Protocol):
     async def __call__(
         self,
@@ -364,7 +373,9 @@ class StageTimeline(Protocol):
         load_messages: Callable[[], Awaitable[list[BaseMessage]]],
         *,
         final: bool,
-    ) -> int | None: ...
+        turn_started_at: datetime | None = None,
+        context_version: int = 0,
+    ) -> TimelineCommit: ...
 
 
 type PublishTimeline = Callable[[int, int], Awaitable[None]]
@@ -637,16 +648,29 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
                     conn, lease, config, checkpoint, metadata, new_versions, seal
                 )
             )
-            head = await self._save_timeline(
+            raw_turn_started_at = configurable.get(NATIVE_TIMELINE_TURN_STARTED_AT)
+            turn_started_at = (
+                raw_turn_started_at if isinstance(raw_turn_started_at, datetime) else None
+            )
+            compact = checkpoint["channel_values"].get("compact")
+            timeline = await self._save_timeline(
                 conn,
                 saved_config,
                 checkpoint["id"],
                 incarnation,
                 configurable.get(NATIVE_TIMELINE_TURN),
                 final=seal is not None and seal.final,
+                turn_started_at=turn_started_at,
+                context_version=compact.version if isinstance(compact, CompactState) else 0,
             )
-        if head is not None and self._publish_timeline is not None and incarnation is not None:
-            await self._publish_timeline(incarnation.agent_id, head)
+        if timeline.committed is not None:
+            timeline.committed()
+        if (
+            timeline.head is not None
+            and self._publish_timeline is not None
+            and incarnation is not None
+        ):
+            await self._publish_timeline(incarnation.agent_id, timeline.head)
         return bind_checkpoint_incarnation(saved_config, incarnation)
 
     async def _save_timeline(
@@ -658,9 +682,11 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
         turn: object,
         *,
         final: bool,
-    ) -> int | None:
+        turn_started_at: datetime | None = None,
+        context_version: int = 0,
+    ) -> TimelineCommit:
         if self._stage_timeline is None or incarnation is None or not isinstance(turn, int):
-            return None
+            return TimelineCommit()
 
         async def load() -> list[BaseMessage]:
             reader = HistoryAsyncPostgresSaver(conn=conn, serde=self.serde)
@@ -672,7 +698,16 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
                 object_mapping(checkpoint.checkpoint["channel_values"]).get("messages", [])
             )
 
-        return await self._stage_timeline(conn, incarnation, checkpoint_id, turn, load, final=final)
+        return await self._stage_timeline(
+            conn,
+            incarnation,
+            checkpoint_id,
+            turn,
+            load,
+            final=final,
+            turn_started_at=turn_started_at,
+            context_version=context_version,
+        )
 
     async def aput_writes(
         self,

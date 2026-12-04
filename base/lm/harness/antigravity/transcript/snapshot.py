@@ -1,16 +1,24 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 
 from base.host.env.harness_binaries import resolve_user_home
+from base.lm.harness.antigravity.acp import Evidence, planner_block_key
 from base.lm.harness.antigravity.transcript.input_store import bind_inputs
 from base.lm.harness.session.transcript.record_file import RecordFile, RecordPrefix
 
 PrefixReader = Callable[[str, Path | None, Event], RecordPrefix | None]
+
+
+def projected_block_key(offsets: Sequence[int], evidence: Evidence | None) -> str | None:
+    if evidence is None:
+        return None
+    row, field, ordinal = evidence
+    return planner_block_key(offsets[row], field, ordinal)
 
 
 async def read_startup_prefix(
