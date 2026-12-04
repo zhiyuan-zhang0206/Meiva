@@ -161,6 +161,7 @@ def test_the_timed_alarm_workflows_are_watched_and_confirm_on_first_sight() -> N
     assert constants["_MODEL_PRICING"] == "update-model-pricing.yml"
     assert constants["_BRANCH_PROTECTION"] == "audit-branch-protection.yml"
     assert constants["_RANDOM_ORDER"] == "random-order.yml"
+    assert constants["_CLOCK_SHIFT"] == "clock-shift.yml"
 
     def assigned(name: str) -> str:
         return ast.unparse(
@@ -174,7 +175,13 @@ def test_the_timed_alarm_workflows_are_watched_and_confirm_on_first_sight() -> N
 
     alarms = assigned("_ALARM_WORKFLOWS")
     full_suite = assigned("_FULL_SUITE_WORKFLOWS")
-    for name in ("_SCHEDULED_AUDITS", "_MODEL_PRICING", "_BRANCH_PROTECTION", "_RANDOM_ORDER"):
+    for name in (
+        "_SCHEDULED_AUDITS",
+        "_MODEL_PRICING",
+        "_BRANCH_PROTECTION",
+        "_RANDOM_ORDER",
+        "_CLOCK_SHIFT",
+    ):
         assert name in alarms
         assert name not in full_suite
 
@@ -189,10 +196,11 @@ def test_the_timed_alarm_workflows_are_watched_and_confirm_on_first_sight() -> N
         next(kw.value for kw in watch_call.keywords if kw.arg == "workflows")
     )
     liveness_kw = ast.unparse(next(kw.value for kw in watch_call.keywords if kw.arg == "liveness"))
-    for name in ("_MODEL_PRICING", "_BRANCH_PROTECTION", "_RANDOM_ORDER"):
+    for name in ("_MODEL_PRICING", "_BRANCH_PROTECTION", "_RANDOM_ORDER", "_CLOCK_SHIFT"):
         assert name in workflows_kw
     assert "LivenessStream('model-pricing', _MODEL_PRICING, NIGHTLY_STALE_AFTER)" in liveness_kw
     assert "LivenessStream('random-order', _RANDOM_ORDER, NIGHTLY_STALE_AFTER)" in liveness_kw
+    assert "LivenessStream('clock-shift', _CLOCK_SHIFT, NIGHTLY_STALE_AFTER)" in liveness_kw
     assert (
         "LivenessStream('branch-protection-audit', _BRANCH_PROTECTION, WEEKLY_STALE_AFTER)"
         in liveness_kw
@@ -271,3 +279,8 @@ def test_a_card_reaches_the_lead_and_the_cluster_operator_once_each() -> None:
 
 def test_the_push_gate_stream_is_gone() -> None:
     assert "main-push.yml" not in _ENTRY.read_text()
+
+
+def test_the_clock_shift_stream_reads_main_only() -> None:
+    narrowed = ast.unparse(_assigned(_ENTRY, "_PR_RUNNING_WORKFLOWS"))
+    assert "_CLOCK_SHIFT" in narrowed

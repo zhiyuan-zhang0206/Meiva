@@ -37,12 +37,14 @@ from schedules.plans.watch.main_red import (
     FAILURE_TEST,
     FAILURE_UNNAMED,
     STATE_SUSPECTED,
+    TIME_DEPENDENT_WORKFLOWS,
     Card,
     Entry,
     RunFacts,
     apply_run,
     card_body,
     card_title,
+    fingerprint,
     liveness_alert,
 )
 from schedules.jobs.watch.main_red_blind import (
@@ -379,6 +381,7 @@ def _candidate_commits(
 def _confirmed_card(
     entry: Entry, run: RunFacts, compare: Compare | None, greens: tuple[RunFacts, ...]
 ) -> tuple[Card, str | None]:
+    time_dependent = run.workflow in TIME_DEPENDENT_WORKFLOWS
     base = next(
         (
             green
@@ -391,15 +394,25 @@ def _confirmed_card(
     candidates, note = _candidate_commits(
         entry.last_red_sha,
         run.head_title if same_run else "",
-        compare,
+        None if time_dependent else compare,
         base.head_sha if base else None,
     )
     named = (
         replace(entry, last_green_sha=base.head_sha, last_green_at=base.created_at)
-        if base
+        if base and not time_dependent
         else entry
     )
     job_names = (entry.job,) if entry.job else ()
+    if time_dependent and same_run:
+        job_names = tuple(
+            sorted(
+                {
+                    failure.job
+                    for failure in run.failures
+                    if fingerprint(run.workflow, failure.test_id) == entry.fingerprint
+                }
+            )
+        )
     return (
         Card(
             named.fingerprint,
@@ -407,7 +420,9 @@ def _confirmed_card(
             card_body(
                 named,
                 latest_url=run.html_url if same_run else None,
-                job_names=run.job_names if same_run else job_names,
+                job_names=job_names
+                if time_dependent
+                else (run.job_names if same_run else job_names),
                 candidate_commits=candidates,
             ),
             # meiva:note

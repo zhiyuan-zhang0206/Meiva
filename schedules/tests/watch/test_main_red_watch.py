@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -103,6 +103,7 @@ def _watch(
     workflows: tuple[str, ...] = ("release-gate.yml",),
     starts: Mapping[str, datetime | None] | None = None,
     attempt_of: AttemptOf | None = None,
+    compare: Callable[[str, str], tuple[str, ...]] | None = None,
 ) -> str:
     def fetch(_workflow: str, _seen: Mapping[int, int]) -> tuple[RunFacts, ...]:
         return tuple(runs)
@@ -135,6 +136,7 @@ def _watch(
         workflows=workflows,
         liveness=_LIVENESS,
         attempt_of=attempt_of,
+        compare=compare,
         notify=None,
     )
 
@@ -1641,3 +1643,54 @@ def test_scheduled_audits_opens_on_first_red_ignores_skipped_cron_and_closes_on_
     assert opened == [800]
     assert len(closed) == 1 and closed[0][0] == 800
     assert "fingerprints=0" in line_3
+
+
+def test_a_clock_shift_card_names_its_points_and_no_culprit_range(tmp_path: Path) -> None:
+    opened: list[Card] = []
+    when = datetime(2026, 12, 5, 6, tzinfo=UTC)
+    workflow = "clock-shift.yml"
+    run = RunFacts(
+        workflow,
+        "sha-run",
+        when,
+        "failure",
+        (
+            Failure(
+                "pkg/tests/test_a.py::test_x", FAILURE_CHECK, job="los-angeles-after-midnight (3/8)"
+            ),
+            Failure("pkg/tests/test_a.py::test_x", FAILURE_CHECK, job="utc-after-midnight (3/8)"),
+            Failure("pkg/tests/test_b.py::test_y", FAILURE_CHECK, job="utc-evening (1/8)"),
+        ),
+        job_names=(
+            "los-angeles-after-midnight (3/8)",
+            "utc-after-midnight (3/8)",
+            "utc-evening (1/8)",
+        ),
+        head_title="a commit",
+    )
+    compared: list[tuple[str, str]] = []
+
+    def compare(base: str, head: str) -> tuple[str, ...]:
+        compared.append((base, head))
+        return ("range-commit",)
+
+    _watch(
+        tmp_path,
+        [run],
+        opened=opened,
+        closed=[],
+        heartbeats=[],
+        workflows=(workflow,),
+        starts={workflow: when},
+        compare=compare,
+    )
+
+    by_test = {card.fingerprint.partition("::")[2]: card.body for card in opened}
+    assert set(by_test) == {"pkg/tests/test_a.py::test_x", "pkg/tests/test_b.py::test_y"}
+    first = by_test["pkg/tests/test_a.py::test_x"]
+    assert "los-angeles-after-midnight (3/8), utc-after-midnight (3/8)" in first
+    assert "utc-evening" not in first
+    assert "Candidate commits" not in first
+    assert "not a culprit range" in first
+    assert "range-commit" not in first
+    assert compared == []
