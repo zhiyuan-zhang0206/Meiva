@@ -11,6 +11,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
+from base.agents.epochs.session_facts import record_session_creation
 from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.usage import (
@@ -25,6 +26,7 @@ from base.db import Database
 from base.events.live.bus import EventBus
 from base.lm.harness import TextBlockCompleted, TextDelta, TurnStarted
 from base.lm.harness.registry import SessionRecord
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import close_dangling_turn
 from services.agent_runner.agent_host.scheduling.record_recovery.store import StaleSourceError
 from services.agent_runner.agent_host.scheduling.record_recovery.usage_records import (
@@ -68,7 +70,7 @@ async def test_reserve_failure_and_usage_failure_do_not_prevent_live_delivery(
         "SELECT count(*) FROM runtime_record_bindings WHERE agent_id=%s", (agent,)
     ).fetchone() == (0,)
     db_conn.commit()
-    session, turn, frames = _write_record_after_reserve_failure(env, agent)
+    session, turn, frames = await _write_record_after_reserve_failure(env, owner)
     usage = ExternalUsageTurn(
         session,
         turn.generation,
@@ -219,7 +221,8 @@ async def test_background_recovery_cannot_write_a_running_turn(
         ).fetchone() == (0,)
 
 
-def _write_record_after_reserve_failure(env: SwitchEnv, agent: int):
+async def _write_record_after_reserve_failure(env: SwitchEnv, owner: RuntimeIncarnation):
+    agent = owner.agent_id
     source = RECORDINGS / _CLAUDE.value
     frames = [loads(line) for line in (source / "bridge.jsonl").read_text().splitlines()]
     turn = TurnStarted(**frames[0]["event"])
@@ -227,6 +230,7 @@ def _write_record_after_reserve_failure(env: SwitchEnv, agent: int):
     record = claude_path(env.home, env.workspace, session)
     record.parent.mkdir(parents=True)
     stamp = datetime.now(UTC).isoformat()
+    await record_session_creation(env.aops_pool, owner, session)
     env.registry.save(
         SessionRecord(
             agent,
@@ -237,7 +241,6 @@ def _write_record_after_reserve_failure(env: SwitchEnv, agent: int):
             stamp,
             _CLAUDE.value,
             1,
-            created_epoch=0,
         )
     )
     _ = record.write_bytes((source / "record.jsonl").read_bytes())

@@ -37,6 +37,7 @@ def test_record_bindings_are_an_optional_forward_expansion(db_conn: psycopg.Conn
                 RUNTIME_PUBLICATION_REFERENCE,
                 RUNTIME_PUBLICATION_FEED_INDEX,
                 RUNTIME_USAGE_RECEIPTS,
+                "20261204T125900_runtime-record-usage-pending",
             ],
         ),
     )
