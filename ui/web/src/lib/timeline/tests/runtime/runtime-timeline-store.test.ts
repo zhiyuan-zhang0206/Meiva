@@ -10,12 +10,15 @@ import { AgentEventStreamContext, type EventStreamContextValue } from "../../../
 import { RuntimeTimelineStore } from "../../runtime-timeline-store";
 import { useRuntimeTimeline } from "../../use-runtime-timeline";
 
-const _TS = "2026-12-01T00:00:00.000Z";
+const SERVER_T0 = "2026-12-04T05:00:00.000Z";
+const SERVER_T0_MS = Date.parse(SERVER_T0);
+const serverAt = (offsetMs: number) => new Date(SERVER_T0_MS + offsetMs).toISOString();
 
 it.each([true, false])("rehydrates all windows when the older source is available=%s", async (olderOnline) => {
   const base: RuntimeTimelinePage = {
-    route: "v2", server_now: _TS, head_seq: "260", scanned_through: "260", retention_floor: "0",
-    active_context_id: "context", active_epoch: 0, active_turn_id: null, active_turn_started_at: null,
+    route: "v2", head_seq: "260", scanned_through: "260", retention_floor: "0",
+    active_context_id: "context", active_epoch: 0, active_turn_id: null,
+    active_turn_started_at: null, server_now: serverAt(10_000),
     fence: [], fence_after_seq: null, older_before_seq: "133",
     reset_window: false, quote_eligible: [], delivery_mode: "prefix", items: [],
   };
@@ -23,7 +26,7 @@ it.each([true, false])("rehydrates all windows when the older source is availabl
     return {
       schema_version: 2, agent_id: 42, seq, epoch: 0, context_id: "context",
       kind: "reply", source_key: `key-${seq}`, turn_id: null, block_id: null,
-      provenance: "provider", started_at: _TS, ended_at: _TS, body_state: "offline",
+      provenance: "provider", started_at: SERVER_T0, ended_at: serverAt(1_000), body_state: "offline",
     };
   }
   const gateway = await startGateway(realNetwork.createServer, ({ path }) => {
@@ -91,9 +94,10 @@ it.each([true, false])("rehydrates all windows when the older source is availabl
 
 function page(overrides: Partial<RuntimeTimelinePage> = {}): RuntimeTimelinePage {
   return {
-    route: "v2", server_now: _TS, head_seq: "9007199254740993", scanned_through: "9007199254740993",
+    route: "v2", head_seq: "9007199254740993", scanned_through: "9007199254740993",
     retention_floor: "0", active_context_id: "context", active_epoch: 0, active_turn_id: "turn",
-    active_turn_started_at: _TS, fence: [], fence_after_seq: null, older_before_seq: "9",
+    active_turn_started_at: SERVER_T0, server_now: serverAt(5_000),
+    fence: [], fence_after_seq: null, older_before_seq: "9",
     reset_window: false, quote_eligible: [], delivery_mode: "prefix", items: [], ...overrides,
   };
 }
@@ -112,8 +116,7 @@ function draft(
     role: "timeline_draft", agent_id: 42, epoch: 0, context_id: "context",
     turn_id: "turn", block_id: "block", kind: "reply" satisfies TimelineDraftKind,
     delta_seq: seq, op: "append", text,
-    started_at: _TS,
-    ended_at: overrides.done === true ? _TS : null,
+    started_at: SERVER_T0, ended_at: null,
     ...overrides,
   };
 }
@@ -132,19 +135,130 @@ describe("RuntimeTimelineStore", () => {
     expect(store.working).toBe(false);
   });
 
-  it("clears a skipped delta, and fences late deltas even before the body is hydrated", () => {
+  it("buffers out-of-order/gapped deltas, overwrites from newer snapshot + replays buffered frames, and fences late deltas (spec section 7)", () => {
     const store = new RuntimeTimelineStore(42);
     store.acceptPage(page(), "tail");
-    store.draft(draft("1", "first"));
-    store.draft(draft("1", "duplicate"));
+    expect(store.draft(draft("1", "first"))).toBe("applied");
+    expect(store.draft(draft("1", "duplicate"))).toBe("ignored");
     expect(store.items().map((item) => item.payload)).toEqual(["first"]);
-    store.draft(draft("3", "missing middle"));
-    store.draft(draft("4", "not a rebuild"));
-    expect(store.items()).toEqual([]);
-    store.clearDrafts();
+    expect(store.draft(draft("3", "-third"))).toBe("buffered");
+    expect(store.hasUnresolvedDraftGap()).toBe(true);
+    expect(store.items().map((item) => item.payload)).toEqual(["first"]);
+    expect(store.draft(draft("4", "-fourth"))).toBe("buffered");
+    expect(store.items().map((item) => item.payload)).toEqual(["first"]);
+
+    store.acceptPage(
+      page({
+        active_drafts: [
+          {
+            turn_id: "turn", block_id: "block", kind: "reply", delta_seq: "1",
+            text: "first", started_at: SERVER_T0, ended_at: null, done: false,
+          },
+        ],
+      }),
+      "after",
+    );
+    expect(store.hasUnresolvedDraftGap()).toBe(true);
+    expect(store.items().map((item) => item.payload)).toEqual(["first"]);
+
+    store.acceptPage(
+      page({
+        active_drafts: [
+          {
+            turn_id: "turn", block_id: "block", kind: "reply", delta_seq: "2",
+            text: "first-second", started_at: SERVER_T0, ended_at: null, done: false,
+          },
+        ],
+      }),
+      "after",
+    );
+    expect(store.hasUnresolvedDraftGap()).toBe(false);
+    expect(store.items().map((item) => item.payload)).toEqual(["first-second-third-fourth"]);
+
     store.acceptPage(page({ fence: ["block"] }), "after");
-    store.draft(draft("1", "late"));
+    expect(store.draft(draft("1", "late"))).toBe("ignored");
     expect(store.items()).toEqual([]);
+  });
+
+  it("projects historical untimed events with null timestamps, keeps created_at null when absent, and warns on done draft without ended_at", () => {
+    const warnings: string[] = [];
+    const store = new RuntimeTimelineStore(42, (message) => warnings.push(message));
+    store.acceptPage(
+      page({
+        head_seq: "2",
+        scanned_through: "2",
+        items: [
+          {
+            schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "context",
+            kind: "reasoning", source_key: "hist-1", turn_id: null, block_id: null,
+            provenance: "native", started_at: null, ended_at: null, body_state: "available",
+            body: { type: "reasoning", text: "Old thought" },
+          },
+          {
+            schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "context",
+            kind: "reasoning", source_key: "new-1", turn_id: "turn", block_id: "b1",
+            provenance: "native", started_at: SERVER_T0, ended_at: serverAt(500), body_state: "available",
+            body: { type: "reasoning", text: "Timed thought" },
+          },
+        ],
+      }),
+      "tail",
+    );
+    expect(store.items()[0]).toMatchObject({
+      item_id: "hist-1",
+      started_at: null,
+      ended_at: null,
+      created_at: null,
+    });
+    expect(store.items()[1]).toMatchObject({
+      item_id: "new-1",
+      started_at: SERVER_T0,
+      ended_at: serverAt(500),
+      created_at: null,
+    });
+
+    store.draft(draft("1", "done without end", { block_id: "b-bad", kind: "reasoning", done: true, ended_at: null }));
+    expect(warnings).toHaveLength(1);
+    expect(store.items().at(-1)).toMatchObject({ partial: false, ended_at: null });
+  });
+
+  it("projects bodyless turn boundaries as ordered timing markers", () => {
+    const store = new RuntimeTimelineStore(42);
+    store.acceptPage(page({
+      active_turn_id: null, active_turn_started_at: null,
+      items: [
+        {
+          schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "context",
+          kind: "turn_opened", source_key: "opened", turn_id: "turn", block_id: null,
+          provenance: "host", started_at: SERVER_T0, ended_at: SERVER_T0, body_state: "no_body",
+        },
+        {
+          schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "context",
+          kind: "turn_ended", source_key: "ended", turn_id: "turn", block_id: null,
+          provenance: "host", started_at: serverAt(9000), ended_at: serverAt(9000), body_state: "no_body",
+        },
+      ],
+    }), "tail");
+    expect(store.items()).toMatchObject([
+      { item_id: "opened", runtimeTurnBoundary: "turn_opened", started_at: SERVER_T0 },
+      { item_id: "ended", runtimeTurnBoundary: "turn_ended", ended_at: serverAt(9000) },
+    ]);
+  });
+
+  it("reports a settled event with missing ended_at when ingesting the page", () => {
+    const warnings: string[] = [];
+    const store = new RuntimeTimelineStore(42, (message) => warnings.push(message));
+    const pageWithMissingEnd = page({
+      items: [{
+        schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "context",
+        kind: "reasoning", source_key: "missing-end", turn_id: "turn", block_id: "broken",
+        provenance: "native", started_at: SERVER_T0, ended_at: null, body_state: "available",
+        body: { type: "reasoning", text: "Completed thought" },
+      }],
+    });
+    store.acceptPage(pageWithMissingEnd, "tail");
+    store.acceptPage(pageWithMissingEnd, "after");
+    expect(warnings).toEqual(["[runtime-timeline] completed work item missing ended_at"]);
   });
 
   it("replaces an offline row in place without moving the live scan", () => {
@@ -152,7 +266,7 @@ describe("RuntimeTimelineStore", () => {
     const event = {
       schema_version: 2, agent_id: 42, seq: "9007199254740992", epoch: 0, context_id: "context",
       kind: "reply", source_key: "stable", turn_id: "turn", block_id: "block",
-      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "offline",
+      provenance: "native", started_at: SERVER_T0, ended_at: serverAt(1_000), body_state: "offline",
     } as const;
     store.acceptPage(page({ items: [event] }), "tail");
     expect(store.items()[0]?.item_id).toBe("stable");
@@ -170,43 +284,51 @@ describe("RuntimeTimelineStore", () => {
     expect(store.scan).toBe("9007199254740993");
   });
 
-  it("renders reasoning, code (with streamingCode), and exec output drafts and fences them cleanly", () => {
+  it("projects server started_at / ended_at on reasoning, code, and exec drafts without browser clocks", () => {
     const store = new RuntimeTimelineStore(42);
     store.acceptPage(page(), "tail");
 
-    store.draft(draft("1", "", { block_id: "b-reason", kind: "reasoning" }), 1_000);
+    store.draft(draft("1", "", { block_id: "b-reason", kind: "reasoning", started_at: serverAt(1_000), ended_at: null }));
     expect(store.items()).toEqual([]);
-    store.draft(draft("2", "Thinking step", { block_id: "b-reason", kind: "reasoning" }), 1_500);
+    store.draft(draft("2", "Thinking step", { block_id: "b-reason", kind: "reasoning", started_at: serverAt(1_000), ended_at: null }));
     expect(store.items()).toHaveLength(1);
     expect(store.items()[0]).toMatchObject({
       kind: "agent_reasoning",
       payload: "Thinking step",
       partial: true,
-      reasoningStartedAt: 1_000,
+      started_at: serverAt(1_000),
+      ended_at: null,
     });
     expect(store.streamingCode).toBe(false);
 
-    store.draft(draft("1", "", { block_id: "b-code", kind: "tool_call" }), 2_000);
-    store.draft(draft("2", "print(1)", { block_id: "b-code", kind: "tool_call" }), 2_200);
+    store.draft(draft("1", "", { block_id: "b-code", kind: "tool_call", started_at: serverAt(2_000), ended_at: null }));
+    store.draft(draft("2", "print(1)", { block_id: "b-code", kind: "tool_call", started_at: serverAt(2_000), ended_at: null }));
     expect(store.streamingCode).toBe(true);
     expect(store.items().at(-1)).toMatchObject({
       kind: "agent_code",
       payload: "print(1)",
       partial: true,
-      codeStartedAt: 2_000,
+      started_at: serverAt(2_000),
+      ended_at: null,
     });
 
-    store.draft(draft("1", "", { block_id: "b-exec", kind: "tool_result" }), 3_000);
+    store.draft(draft("1", "", { block_id: "b-exec", kind: "tool_result", started_at: serverAt(3_000), ended_at: null }));
     expect(store.streamingCode).toBe(false);
     expect(store.items().at(-1)).toMatchObject({
       kind: "code_output",
       payload: "",
       partial: true,
       execPending: true,
-      execStartedAt: 3_000,
+      started_at: serverAt(3_000),
+      ended_at: null,
     });
-    store.draft(draft("2", "1\n", { block_id: "b-exec", kind: "tool_result" }), 3_500);
-    expect(store.items().at(-1)?.payload).toBe("1\n");
+    store.draft(draft("2", "1\n", { block_id: "b-exec", kind: "tool_result", started_at: serverAt(3_000), ended_at: serverAt(3_500), done: true }));
+    expect(store.items().at(-1)).toMatchObject({
+      payload: "1\n",
+      partial: false,
+      started_at: serverAt(3_000),
+      ended_at: serverAt(3_500),
+    });
 
     store.applyFence(page({ fence: ["b-reason", "b-code", "b-exec"] }));
     expect(store.items()).toEqual([]);
@@ -216,8 +338,8 @@ describe("RuntimeTimelineStore", () => {
   it("keeps null-block reasoning and reply drafts independent and clears both on fence", () => {
     const store = new RuntimeTimelineStore(42);
     store.acceptPage(page(), "tail");
-    store.draft(draft("1", "Thought", { block_id: null, kind: "reasoning" }), 100);
-    store.draft(draft("1", "Answer", { block_id: null, kind: "reply" }), 200);
+    store.draft(draft("1", "Thought", { block_id: null, kind: "reasoning", started_at: serverAt(100), ended_at: null }));
+    store.draft(draft("1", "Answer", { block_id: null, kind: "reply", started_at: serverAt(200), ended_at: null }));
     expect(store.items().map((it) => [it.kind, it.payload])).toEqual([
       ["agent_reasoning", "Thought"],
       ["agent_chat", "Answer"],
@@ -231,13 +353,13 @@ describe("RuntimeTimelineStore", () => {
     const promptEvent = {
       schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "ctx-1",
       kind: "prompt", source_key: "key-prompt", turn_id: null, block_id: null,
-      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
+      provenance: "native", started_at: SERVER_T0, ended_at: SERVER_T0, body_state: "available",
       body: { type: "text", text: "System prompt", show_timestamp: false },
     } as const;
     const replyEvent = {
       schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "ctx-1",
       kind: "reply", source_key: "key-reply-1", turn_id: "turn", block_id: "block",
-      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
+      provenance: "native", started_at: serverAt(1_000), ended_at: serverAt(2_000), body_state: "available",
       body: { type: "reply", text: "Before compact", user_facing: true },
     } as const;
     store.acceptPage(page({
@@ -266,7 +388,7 @@ describe("RuntimeTimelineStore", () => {
     const summaryEvent = {
       schema_version: 2, agent_id: 42, seq: "3", epoch: 0, context_id: "ctx-2",
       kind: "compact", source_key: "key-compact", turn_id: null, block_id: null,
-      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
+      provenance: "native", started_at: serverAt(3_000), ended_at: serverAt(3_000), body_state: "available",
       body: { type: "compact", text: "Summary text", compact_id: "cmp-1", compact_kind: "summary" },
     } as const;
     store.acceptPage(page({
@@ -288,7 +410,7 @@ describe("RuntimeTimelineStore", () => {
     expect(store.items().map((it) => it.item_id)).toEqual(["key-prompt", "key-reply-1", "key-compact"]);
   });
 
-  it("projects all five typed V2 body metadata groups losslessly without rendered overlays", () => {
+  it("projects all typed V2 body metadata groups and envelope timestamps losslessly", () => {
     const store = new RuntimeTimelineStore(42);
     const quote = {
       source_agent_id: 42, source_item_id: "key-reply", author: "Agent",
@@ -303,7 +425,7 @@ describe("RuntimeTimelineStore", () => {
         {
           schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "context",
           kind: "input", source_key: "key-input", turn_id: "turn", block_id: null,
-          provenance: "inbound", started_at: _TS, ended_at: _TS, body_state: "available",
+          provenance: "inbound", started_at: serverAt(0), ended_at: serverAt(0), body_state: "available",
           body: {
             type: "input", text: "Look at these", created_at: "2026-12-01T00:00:00Z",
             source: "user", inbound_id: 77, quote,
@@ -313,39 +435,39 @@ describe("RuntimeTimelineStore", () => {
         {
           schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "context",
           kind: "reply", source_key: "key-reply", turn_id: "turn", block_id: "b1",
-          provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
+          provenance: "native", started_at: serverAt(0), ended_at: serverAt(410), body_state: "available",
           body: {
             type: "reply", text: "Internal narration", created_at: "2026-12-01T00:00:01Z",
-            user_facing: false, publication_key: "assistant:m1:0.0", model_call_ms: 410, activity_pending: true,
+            user_facing: false, publication_key: "assistant:m1:0.0", activity_pending: true,
           },
         },
         {
           schema_version: 2, agent_id: 42, seq: "3", epoch: 0, context_id: "context",
           kind: "reasoning", source_key: "key-reason", turn_id: "turn", block_id: "b2",
-          provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
+          provenance: "native", started_at: serverAt(410), ended_at: serverAt(1_230), body_state: "available",
           body: {
-            type: "reasoning", text: "Deep thought", reasoning_ms: 820, reasoning_tokens: 256, model_call_ms: 410,
+            type: "reasoning", text: "Deep thought", reasoning_tokens: 256,
           },
         },
         {
           schema_version: 2, agent_id: 42, seq: "4", epoch: 0, context_id: "context",
           kind: "tool_call", source_key: "key-tool", turn_id: "turn", block_id: "b3",
-          provenance: "provider", started_at: _TS, ended_at: _TS, body_state: "available",
+          provenance: "provider", started_at: serverAt(1_230), ended_at: serverAt(1_320), body_state: "available",
           body: {
-            type: "tool_call", text: "ls -la", source: "Bash", code_elapsed_ms: 90,
-            model_call_ms: 410, activity_pending: true, sdk_calls: [{ method: "Bash", count: 1 }],
+            type: "tool_call", text: "ls -la", source: "Bash",
+            activity_pending: true, sdk_calls: [{ method: "Bash", count: 1 }],
           },
         },
         {
           schema_version: 2, agent_id: 42, seq: "5", epoch: 0, context_id: "context",
           kind: "tool_result", source_key: "key-res", turn_id: "turn", block_id: "b4",
-          provenance: "provider", started_at: _TS, ended_at: _TS, body_state: "available",
-          body: { type: "tool_result", text: "README.md\n", exec_ms: 55 },
+          provenance: "provider", started_at: serverAt(1_320), ended_at: serverAt(1_375), body_state: "available",
+          body: { type: "tool_result", text: "README.md\n" },
         },
         {
           schema_version: 2, agent_id: 42, seq: "6", epoch: 0, context_id: "context",
           kind: "attachment", source_key: "key-att", turn_id: "turn", block_id: "b5",
-          provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
+          provenance: "native", started_at: serverAt(1_375), ended_at: serverAt(1_375), body_state: "available",
           body: {
             type: "attachment", text: "Two screenshots",
             images: ["data:image/png;base64,a", "data:image/png;base64,b"],
@@ -356,19 +478,19 @@ describe("RuntimeTimelineStore", () => {
         {
           schema_version: 2, agent_id: 42, seq: "7", epoch: 0, context_id: "context",
           kind: "compact", source_key: "key-cmp", turn_id: null, block_id: null,
-          provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
+          provenance: "native", started_at: serverAt(1_400), ended_at: serverAt(1_400), body_state: "available",
           body: { type: "compact", text: "Compact req", compact_id: "cmp-9", compact_kind: "request" },
         },
         {
           schema_version: 2, agent_id: 42, seq: "8", epoch: 0, context_id: "context",
           kind: "standing_note", source_key: "key-note", turn_id: null, block_id: null,
-          provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
+          provenance: "native", started_at: serverAt(0), ended_at: serverAt(0), body_state: "available",
           body: { type: "text", text: "Agent #42", source: "agent_id", show_timestamp: false },
         },
         {
           schema_version: 2, agent_id: 42, seq: "9", epoch: 0, context_id: "context",
           kind: "history_gap", source_key: "key-gap", turn_id: null, block_id: null,
-          provenance: "host", started_at: _TS, ended_at: _TS, body_state: "available",
+          provenance: "host", started_at: serverAt(1_500), ended_at: serverAt(1_500), body_state: "available",
           body: { type: "history_gap", reason: "expired" },
         },
       ],
@@ -377,22 +499,26 @@ describe("RuntimeTimelineStore", () => {
     expect(store.items()).toMatchObject([
       {
         item_id: "key-input", kind: "inbound_chat", payload: "Look at these",
+        started_at: serverAt(0), ended_at: serverAt(0),
         source: "user", inbound_id: 77, quote, images: ["/img/a.png"],
         image_dimensions: [{ width: 320, height: 240 }], files: [upload], runtimeQuoteEligible: true,
       },
       {
         item_id: "key-reply", kind: "agent_chat", payload: "Internal narration",
-        user_facing: false, publication_key: "assistant:m1:0.0", model_call_ms: 410, activity_pending: true,
+        started_at: serverAt(0), ended_at: serverAt(410),
+        user_facing: false, publication_key: "assistant:m1:0.0", activity_pending: true,
       },
       {
         item_id: "key-reason", kind: "agent_reasoning", payload: "Deep thought",
-        reasoning_ms: 820, reasoning_tokens: 256, model_call_ms: 410,
+        started_at: serverAt(410), ended_at: serverAt(1_230),
+        reasoning_tokens: 256,
       },
       {
         item_id: "key-tool", kind: "agent_code", payload: "ls -la", source: "Bash",
-        code_elapsed_ms: 90, model_call_ms: 410, activity_pending: true, sdk_calls: [{ method: "Bash", count: 1 }],
+        started_at: serverAt(1_230), ended_at: serverAt(1_320),
+        activity_pending: true, sdk_calls: [{ method: "Bash", count: 1 }],
       },
-      { item_id: "key-res", kind: "code_output", payload: "README.md\n", exec_ms: 55 },
+      { item_id: "key-res", kind: "code_output", payload: "README.md\n", started_at: serverAt(1_320), ended_at: serverAt(1_375) },
       {
         item_id: "key-att", kind: "attach", payload: "Two screenshots",
         images: ["data:image/png;base64,a", "data:image/png;base64,b"],
@@ -407,7 +533,7 @@ describe("RuntimeTimelineStore", () => {
 
   it("renders input drafts with inbound_id dedup, 40-step interleaved tool execution, and clean post-turn retirement", () => {
     const store = new RuntimeTimelineStore(42);
-    store.acceptPage(page(), "tail", 1_000);
+    store.acceptPage(page(), "tail");
 
     store.draft(
       draft("1", "Run the full audit", {
@@ -417,8 +543,9 @@ describe("RuntimeTimelineStore", () => {
         done: true,
         source: "user",
         inbound_id: 501,
+        started_at: serverAt(50),
+        ended_at: serverAt(50),
       }),
-      1_050,
     );
     const pending: PendingInbound[] = [
       { id: 501, source: "user", sender: "user", content: "Run the full audit", images: null, created_at: "2026-12-03T00:00:00Z" },
@@ -427,9 +554,9 @@ describe("RuntimeTimelineStore", () => {
     expect(withoutTimelineDuplicates(pending, store.items()).map((p) => p.id)).toEqual([502]);
 
     for (let step = 1; step <= 40; step += 1) {
-      const t0 = 2_000 + step * 100;
-      store.draft(draft("1", `Thought ${step}`, { block_id: `live_${step}`, kind: "reasoning" }), t0);
-      store.draft(draft("2", "", { block_id: `live_${step}`, kind: "reasoning", done: true }), t0 + 10);
+      const t0 = step * 100;
+      store.draft(draft("1", `Thought ${step}`, { block_id: `live_${step}`, kind: "reasoning", started_at: serverAt(t0), ended_at: null }));
+      store.draft(draft("2", "", { block_id: `live_${step}`, kind: "reasoning", done: true, started_at: serverAt(t0), ended_at: serverAt(t0 + 10) }));
       store.draft(
         draft("1", `cmd-${step}`, {
           block_id: `tool-${step}`,
@@ -437,14 +564,14 @@ describe("RuntimeTimelineStore", () => {
           op: "replace",
           done: true,
           source: "run_command",
+          started_at: serverAt(t0 + 10),
+          ended_at: serverAt(t0 + 20),
         }),
-        t0 + 20,
       );
       store.draft(
-        draft("1", "", { block_id: `tool-${step}`, kind: "tool_result", op: "append", done: false }),
-        t0 + 25,
+        draft("1", "", { block_id: `tool-${step}`, kind: "tool_result", op: "append", done: false, started_at: serverAt(t0 + 25), ended_at: null }),
       );
-      expect(store.items().at(-1)).toMatchObject({ kind: "code_output", execPending: true });
+      expect(store.items().at(-1)).toMatchObject({ kind: "code_output", execPending: true, started_at: serverAt(t0 + 25), ended_at: null });
       store.draft(
         draft("2", `out-${step}`, {
           block_id: `tool-${step}`,
@@ -452,16 +579,18 @@ describe("RuntimeTimelineStore", () => {
           op: "replace",
           done: true,
           is_error: false,
+          started_at: serverAt(t0 + 25),
+          ended_at: serverAt(t0 + 60),
         }),
-        t0 + 60,
       );
       const completedOut = store.items().at(-1);
       expect(completedOut?.kind).toBe("code_output");
       expect(completedOut?.execPending).toBeUndefined();
-      expect(completedOut?.execElapsedMs).toBe(35);
+      expect(completedOut?.started_at).toBe(serverAt(t0 + 25));
+      expect(completedOut?.ended_at).toBe(serverAt(t0 + 60));
     }
 
-    store.draft(draft("1", "All 40 steps done", { block_id: "live_reply", kind: "reply", done: true }), 9_000);
+    store.draft(draft("1", "All 40 steps done", { block_id: "live_reply", kind: "reply", done: true, started_at: serverAt(9_000), ended_at: serverAt(9_100) }));
     expect(store.items()).toHaveLength(122);
     expect(store.items()[0]).toMatchObject({ kind: "inbound_chat", inbound_id: 501, source: "user" });
     expect(store.items()[2]).toMatchObject({
@@ -491,73 +620,78 @@ describe("RuntimeTimelineStore", () => {
           {
             schema_version: 2, agent_id: 42, seq: "9007199254740994", epoch: 0, context_id: "context",
             kind: "reply", source_key: "confirmed-final", turn_id: "turn", block_id: "b-final",
-            provenance: "provider", started_at: _TS, ended_at: _TS, body_state: "available",
+            provenance: "provider", started_at: serverAt(9_000), ended_at: serverAt(9_100), body_state: "available",
             body: { type: "reply", text: "All 40 steps done", user_facing: true },
           },
         ],
       }),
       "after",
-      10_000,
     );
     expect(store.working).toBe(false);
+    expect(store.activeTurnStartedAt).toBeNull();
     expect(store.liveCompact).toBeNull();
     expect(store.items().map((it) => [it.item_id, it.payload])).toEqual([
       ["confirmed-final", "All 40 steps done"],
     ]);
   });
 
-  it("hydrates active_drafts on mid-turn reload and continues delta_seq streaming seamlessly", () => {
-    const store = new RuntimeTimelineStore(42);
-    store.acceptPage(
-      page({
-        active_drafts: [
-          {
-            turn_id: "turn",
-            block_id: "live_input_77",
-            kind: "input",
-            delta_seq: "1",
-            text: "Reload test prompt",
-            started_at: _TS,
-            ended_at: _TS,
-            done: true,
-            source: "user",
-            inbound_id: 77,
-          },
-          {
-            turn_id: "turn",
-            block_id: "live_1",
-            kind: "reasoning",
-            delta_seq: "2",
-            text: "Halfway ",
-            started_at: _TS,
-            ended_at: null,
-            done: false,
-          },
-        ],
-      }),
-      "tail",
-      5_000,
-    );
-    expect(store.items().map((it) => [it.kind, it.payload, it.inbound_id])).toEqual([
-      ["inbound_chat", "Reload test prompt", 77],
-      ["agent_reasoning", "Halfway ", null],
-    ]);
+  it("hydrates active_drafts on mid-turn reload and preserves identical server timestamps regardless of local clock", () => {
+    const reloadPage = page({
+      server_now: serverAt(12_000),
+      active_turn_started_at: SERVER_T0,
+      active_drafts: [
+        {
+          turn_id: "turn",
+          block_id: "live_input_77",
+          kind: "input",
+          delta_seq: "1",
+          text: "Reload test prompt",
+          started_at: SERVER_T0,
+          ended_at: SERVER_T0,
+          done: true,
+          source: "user",
+          inbound_id: 77,
+        },
+        {
+          turn_id: "turn",
+          block_id: "live_1",
+          kind: "reasoning",
+          delta_seq: "2",
+          text: "Halfway ",
+          started_at: serverAt(1_000),
+          ended_at: null,
+          done: false,
+        },
+      ],
+    });
+    const store1 = new RuntimeTimelineStore(42);
+    store1.acceptPage(reloadPage, "tail");
+    const store2 = new RuntimeTimelineStore(42);
+    store2.acceptPage(reloadPage, "tail");
 
-    store.draft(draft("3", "through", { block_id: "live_1", kind: "reasoning" }), 5_500);
-    expect(store.items()[1]?.payload).toBe("Halfway through");
+    expect(store1.items().map((it) => [it.kind, it.payload, it.started_at, it.ended_at])).toEqual([
+      ["inbound_chat", "Reload test prompt", SERVER_T0, SERVER_T0],
+      ["agent_reasoning", "Halfway ", serverAt(1_000), null],
+    ]);
+    expect(store2.items()).toEqual(store1.items());
+    expect(store2.activeTurnStartedAt).toBe(SERVER_T0);
+
+    store1.draft(draft("3", "through", { block_id: "live_1", kind: "reasoning", started_at: serverAt(1_000), ended_at: null }));
+    expect(store1.items()[1]?.payload).toBe("Halfway through");
+    expect(store1.items()[1]?.started_at).toBe(serverAt(1_000));
   });
 
   it("buffers partial visibility prefix chunks and promotes MEIVA_DISPLAY_TO_USER reply drafts to user_facing", () => {
     const store = new RuntimeTimelineStore(42);
-    store.acceptPage(page({ delivery_mode: "prefix" }), "tail", 1_000);
+    store.acceptPage(page({ delivery_mode: "prefix" }), "tail");
 
-    store.draft(draft("1", "MEIVA_DIS", { block_id: "live_reply", kind: "reply" }), 1_100);
+    store.draft(draft("1", "MEIVA_DIS", { block_id: "live_reply", kind: "reply" }));
     expect(store.items()).toEqual([]);
 
-    store.draft(draft("2", "PLAY_TO_USER\n", { block_id: "live_reply", kind: "reply" }), 1_200);
+    store.draft(draft("2", "PLAY_TO_USER\n", { block_id: "live_reply", kind: "reply" }));
     expect(store.items()).toEqual([]);
 
-    store.draft(draft("3", "Hello", { block_id: "live_reply", kind: "reply" }), 1_300);
+    store.draft(draft("3", "Hello", { block_id: "live_reply", kind: "reply" }));
     expect(store.items()).toEqual([
       expect.objectContaining({
         kind: "agent_chat",
@@ -567,13 +701,14 @@ describe("RuntimeTimelineStore", () => {
       }),
     ]);
 
-    store.draft(draft("4", " world!", { block_id: "live_reply", kind: "reply", done: true }), 1_400);
+    store.draft(draft("4", " world!", { block_id: "live_reply", kind: "reply", done: true, ended_at: serverAt(1_400) }));
     expect(store.items()).toEqual([
       expect.objectContaining({
         kind: "agent_chat",
         payload: "Hello world!",
         user_facing: true,
         partial: false,
+        ended_at: serverAt(1_400),
       }),
     ]);
 
@@ -588,13 +723,12 @@ describe("RuntimeTimelineStore", () => {
           {
             schema_version: 2, agent_id: 42, seq: "9007199254740994", epoch: 0, context_id: "context",
             kind: "reply", source_key: "confirmed-reply", turn_id: "turn", block_id: "b-final",
-            provenance: "provider", started_at: _TS, ended_at: _TS, body_state: "available",
+            provenance: "provider", started_at: SERVER_T0, ended_at: serverAt(1_400), body_state: "available",
             body: { type: "reply", text: "Hello world!", user_facing: true },
           },
         ],
       }),
       "after",
-      2_000,
     );
     expect(store.items()).toEqual([
       expect.objectContaining({
@@ -608,12 +742,12 @@ describe("RuntimeTimelineStore", () => {
 
   it("strips MEIVA_HIDE_FROM_USER prefix on reply drafts while keeping user_facing=false", () => {
     const store = new RuntimeTimelineStore(42);
-    store.acceptPage(page({ delivery_mode: "prefix" }), "tail", 1_000);
+    store.acceptPage(page({ delivery_mode: "prefix" }), "tail");
 
-    store.draft(draft("1", "MEIVA_HIDE", { block_id: "live_hidden", kind: "reply" }), 1_100);
+    store.draft(draft("1", "MEIVA_HIDE", { block_id: "live_hidden", kind: "reply" }));
     expect(store.items()).toEqual([]);
 
-    store.draft(draft("2", "_FROM_USER\nInternal note", { block_id: "live_hidden", kind: "reply" }), 1_200);
+    store.draft(draft("2", "_FROM_USER\nInternal note", { block_id: "live_hidden", kind: "reply" }));
     expect(store.items()).toEqual([
       expect.objectContaining({
         kind: "agent_chat",
@@ -636,14 +770,13 @@ describe("RuntimeTimelineStore", () => {
             kind: "reply",
             delta_seq: "2",
             text: "MEIVA_DISPLAY_TO_USER\nReloaded reply",
-            started_at: _TS,
+            started_at: SERVER_T0,
             ended_at: null,
             done: false,
           },
         ],
       }),
       "tail",
-      5_000,
     );
     expect(store.items()).toEqual([
       expect.objectContaining({
@@ -660,11 +793,10 @@ describe("RuntimeTimelineStore", () => {
     ["sdk", false],
   ] as const)("respects %s delivery_mode for live reply drafts without stripping markers", (deliveryMode, expectedUserFacing) => {
     const store = new RuntimeTimelineStore(42);
-    store.acceptPage(page({ delivery_mode: deliveryMode }), "tail", 1_000);
+    store.acceptPage(page({ delivery_mode: deliveryMode }), "tail");
 
     store.draft(
       draft("1", "MEIVA_DISPLAY_TO_USER\nLiteral body", { block_id: "live_reply", kind: "reply" }),
-      1_100,
     );
     expect(store.items()).toEqual([
       expect.objectContaining({
@@ -677,7 +809,7 @@ describe("RuntimeTimelineStore", () => {
 
   it("evicts oldest completed tool/reasoning drafts past 512 blocks so steered inputs, replies, and PendingStrip dedup survive long turns", () => {
     const store = new RuntimeTimelineStore(42);
-    store.acceptPage(page({ delivery_mode: "prefix" }), "tail", 1_000);
+    store.acceptPage(page({ delivery_mode: "prefix" }), "tail");
 
     store.draft(
       draft("1", "Start long eval", {
@@ -687,13 +819,14 @@ describe("RuntimeTimelineStore", () => {
         done: true,
         source: "user",
         inbound_id: 501,
+        started_at: serverAt(50),
+        ended_at: serverAt(50),
       }),
-      1_050,
     );
 
     for (let step = 1; step <= 200; step += 1) {
-      const t0 = 2_000 + step * 100;
-      store.draft(draft("1", `Thought ${step}`, { block_id: `live_${step}`, kind: "reasoning", done: true }), t0);
+      const t0 = step * 100;
+      store.draft(draft("1", `Thought ${step}`, { block_id: `live_${step}`, kind: "reasoning", done: true, started_at: serverAt(t0), ended_at: serverAt(t0 + 10) }));
       store.draft(
         draft("1", `cmd-${step}`, {
           block_id: `tool-${step}`,
@@ -701,8 +834,9 @@ describe("RuntimeTimelineStore", () => {
           op: "replace",
           done: true,
           source: "run_command",
+          started_at: serverAt(t0 + 10),
+          ended_at: serverAt(t0 + 20),
         }),
-        t0 + 10,
       );
       store.draft(
         draft("1", `out-${step}`, {
@@ -710,8 +844,9 @@ describe("RuntimeTimelineStore", () => {
           kind: "tool_result",
           op: "replace",
           done: true,
+          started_at: serverAt(t0 + 20),
+          ended_at: serverAt(t0 + 30),
         }),
-        t0 + 20,
       );
     }
 
@@ -723,16 +858,18 @@ describe("RuntimeTimelineStore", () => {
         done: true,
         source: "user",
         inbound_id: 531325,
+        started_at: serverAt(30_000),
+        ended_at: serverAt(30_000),
       }),
-      30_000,
     );
     store.draft(
       draft("1", "MEIVA_DISPLAY_TO_USER\nProgress looks good.", {
         block_id: "live_reply_531325",
         kind: "reply",
         done: true,
+        started_at: serverAt(30_500),
+        ended_at: serverAt(30_600),
       }),
-      30_500,
     );
 
     const items = store.items();
@@ -755,8 +892,8 @@ describe("RuntimeTimelineStore", () => {
     ];
     expect(withoutTimelineDuplicates(pending, items).map((p) => p.id)).toEqual([531326]);
 
-    store.clearDrafts();
-    store.acceptPage(
+    const reloaded = new RuntimeTimelineStore(42);
+    reloaded.acceptPage(
       page({
         delivery_mode: "prefix",
         active_drafts: [
@@ -766,8 +903,8 @@ describe("RuntimeTimelineStore", () => {
             kind: "input",
             delta_seq: "1",
             text: "Start long eval",
-            started_at: _TS,
-            ended_at: _TS,
+            started_at: serverAt(50),
+            ended_at: serverAt(50),
             done: true,
             source: "user",
             inbound_id: 501,
@@ -778,8 +915,8 @@ describe("RuntimeTimelineStore", () => {
             kind: "input",
             delta_seq: "1",
             text: "Status check?",
-            started_at: _TS,
-            ended_at: _TS,
+            started_at: serverAt(30_000),
+            ended_at: serverAt(30_000),
             done: true,
             source: "user",
             inbound_id: 531325,
@@ -790,17 +927,16 @@ describe("RuntimeTimelineStore", () => {
             kind: "reply",
             delta_seq: "1",
             text: "MEIVA_DISPLAY_TO_USER\nProgress looks good.",
-            started_at: _TS,
-            ended_at: _TS,
+            started_at: serverAt(30_500),
+            ended_at: serverAt(30_600),
             done: true,
           },
         ],
       }),
-      "after",
-      31_000,
+      "tail",
     );
-    expect(withoutTimelineDuplicates(pending, store.items()).map((p) => p.id)).toEqual([531326]);
-    expect(store.items().at(-1)).toMatchObject({
+    expect(withoutTimelineDuplicates(pending, reloaded.items()).map((p) => p.id)).toEqual([531326]);
+    expect(reloaded.items().at(-1)).toMatchObject({
       kind: "agent_chat",
       payload: "Progress looks good.",
       user_facing: true,
@@ -808,16 +944,17 @@ describe("RuntimeTimelineStore", () => {
   });
 });
 
-it("exposes streamingCode, liveCompact, and compactBuffer reactively from useRuntimeTimeline", async () => {
+it("exposes streamingCode, liveCompact, compactBuffer, activeTurnStartedAt, and serverClockOffsetMs reactively from useRuntimeTimeline", async () => {
   const ctx1: RuntimeTimelinePage = {
-    route: "v2", server_now: _TS, head_seq: "1", scanned_through: "1", retention_floor: "0",
+    route: "v2", head_seq: "1", scanned_through: "1", retention_floor: "0",
     active_context_id: "ctx-1", active_epoch: 0, active_turn_id: "turn-1",
-    active_turn_started_at: _TS, fence: [], fence_after_seq: null, older_before_seq: null,
+    active_turn_started_at: SERVER_T0, server_now: serverAt(10_000),
+    fence: [], fence_after_seq: null, older_before_seq: null,
     reset_window: false, quote_eligible: [], delivery_mode: "prefix",
     items: [{
       schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "ctx-1",
       kind: "reply", source_key: "key-1", turn_id: "turn-0", block_id: null,
-      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
+      provenance: "native", started_at: SERVER_T0, ended_at: serverAt(500), body_state: "available",
       body: { type: "reply", text: "Prior reply", user_facing: true },
     }],
   };
@@ -827,7 +964,7 @@ it("exposes streamingCode, liveCompact, and compactBuffer reactively from useRun
     items: [{
       schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "ctx-2",
       kind: "compact", source_key: "key-2", turn_id: null, block_id: null,
-      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
+      provenance: "native", started_at: serverAt(11_000), ended_at: serverAt(11_000), body_state: "available",
       body: { type: "compact", text: "Compacted", compact_id: "cmp-hook", compact_kind: "summary" },
     }],
   };
@@ -846,23 +983,30 @@ it("exposes streamingCode, liveCompact, and compactBuffer reactively from useRun
     const Api = apiWrapper(gatewayRig(gateway).api);
     function wrapper({ children }: { children: ReactNode }) {
       return createElement(WallClockProvider, {
-        wallNow: () => 5_000,
+        wallNow: () => SERVER_T0_MS + 6_000,
         children: createElement(Api, null, createElement(AgentEventStreamContext.Provider, { value: stream }, children)),
       });
     }
     const { result, unmount } = renderHook(() => useRuntimeTimeline(42), { wrapper });
     try {
       await waitFor(() => expect(result.current.sourceReady).toBe(true));
+      expect(result.current.activeTurnStartedAt).toBe(SERVER_T0);
+      expect(result.current.serverClockOffsetMs).toBe(4_000);
       act(() => {
         emitTimeline({
           role: "timeline_draft", agent_id: 42, epoch: 0, context_id: "ctx-1",
           turn_id: "turn-1", block_id: "b-code", kind: "tool_call",
           delta_seq: "1", op: "append", text: "print(42)",
-          started_at: _TS, ended_at: null,
+          started_at: serverAt(2_000), ended_at: null,
         });
       });
       expect(result.current.streamingCode).toBe(true);
-      expect(result.current.items.at(-1)).toMatchObject({ kind: "agent_code", payload: "print(42)", codeStartedAt: 5_000 });
+      expect(result.current.items.at(-1)).toMatchObject({
+        kind: "agent_code",
+        payload: "print(42)",
+        started_at: serverAt(2_000),
+        ended_at: null,
+      });
 
       act(() => {
         emitBusiness({

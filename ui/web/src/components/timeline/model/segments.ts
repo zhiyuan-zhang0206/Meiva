@@ -5,10 +5,10 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import {
   classifyItem,
   isSilentTimelineItem,
-  measuredWorkDuration,
   summarizeTurn,
   type TurnSummary,
 } from "./runs";
+import { isLiveExecution } from "./reasoning-clock";
 
 export interface RankedTimelineItem {
   readonly item: BackendTimelineItem;
@@ -89,19 +89,19 @@ export function groupTimelineSegments(
   const flush = (answer?: BackendTimelineItem, pending = false): RankedTimelineItem | undefined => {
     const owner = prompt;
     prompt = null;
-    const hasDetails = run.some(({ item }) => !isWorkPlaceholder(item));
-    if (!hasDetails && (!pending || (run.length === 0 && owner === null))) {
+    const visibleRun = run.filter(({ item }) => !item.runtimeTurnBoundary);
+    const hasDetails = visibleRun.some(({ item }) => !isWorkPlaceholder(item));
+    const markersOnly = visibleRun.length === 0 && run.length > 0;
+    const showPending = pending && (visibleRun.length > 0 || owner !== null);
+    if (markersOnly || (!hasDetails && !showPending)) {
       run = [];
       return answer !== undefined ? (owner ?? undefined) : undefined;
     }
     const details = run.map((member) => member.item);
-    let summary = summarizeTurn(details);
-    const duration = owner && answer ? measuredWorkDuration([...details, answer]) : null;
-    if (duration !== null) summary = { ...summary, settledActiveMs: duration };
+    const summary = summarizeTurn(details);
     const members = hasDetails
-      ? run.filter(({ item }) => !isWorkPlaceholder(item) ||
-        (item.kind === "code_output" && item.execStartedAt != null))
-      : run;
+      ? visibleRun.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item))
+      : visibleRun;
     const group: RankedTimelineGroup = {
       kind: "turn", members, hasDetails, summary, prompt: owner,
     };
@@ -112,8 +112,8 @@ export function groupTimelineSegments(
 
   for (const member of ranked) {
     const { item } = member;
-    if (isSilentTimelineItem(item)) continue;
-    if (classifyItem(item) === "secondary") {
+    if (!item.runtimeTurnBoundary && isSilentTimelineItem(item)) continue;
+    if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {
       if (run.length === 0) runStartIndex = groups.length;
       run.push(member);
       continue;
@@ -125,8 +125,15 @@ export function groupTimelineSegments(
       afterReply = true;
       continue;
     }
+    const openingBoundary = item.kind === "inbound_chat" && run.at(-1)?.item.runtimeTurnBoundary === "turn_opened"
+      ? run.pop()
+      : undefined;
     if (run.length > 0) flush();
     groups.push({ kind: "single", member });
+    if (openingBoundary !== undefined) {
+      runStartIndex = groups.length;
+      run.push(openingBoundary);
+    }
     afterReply = false;
     if (item.kind === "inbound_chat" && item.source === "user" && Boolean(item.browser_send_id)) {
       prompt = member;

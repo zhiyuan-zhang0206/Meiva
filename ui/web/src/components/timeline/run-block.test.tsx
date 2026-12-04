@@ -2,10 +2,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, screen } from "@testing-library/react";
 import { render } from "@/lib/transport/tests/wall-clock-render";
 
-import { TurnBlock } from "./run-block";
+import { PendingLiveActivityWindow, TurnBlock } from "./run-block";
+import { ServerClockOffset } from "./model/reasoning-clock";
 import type { TurnSummary } from "./model/runs";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const START_MS = Date.parse("2026-12-04T05:00:00.000Z");
+const END_MS = Date.parse("2026-12-04T05:00:06.000Z");
 
 const baseSummary: TurnSummary = {
   total: 120,
@@ -18,18 +25,11 @@ const baseSummary: TurnSummary = {
   memories: 0,
   agentMessages: 0,
   systemNotes: 0,
-  settledActiveMs: 6_000,
-  priorActiveMs: 0,
-  liveSegmentStartMs: 1_700_000_000_000,
+  startedAtMs: START_MS,
+  endedAtMs: END_MS,
   sdkCalls: [],
 };
 
-// meiva:note
-// An expanded block has one height: its own. Whatever the turn did, the body is
-// rendered in the timeline's own flow - no inner scrollport, no cap, no spacer
-// window - so a finished block is exactly as tall as it was and a running one
-// extends downward from its header (user ruling 2026-11-09).
-// meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 describe("TurnBlock expanded body", () => {
   it("renders every row in the timeline's flow, with no inner scrollport and no cap", () => {
     const memberIds = Array.from({ length: 120 }, (_, i) => `${i + 1}.0`);
@@ -72,43 +72,87 @@ describe("TurnBlock expanded body", () => {
   });
 });
 
-describe("TurnBlock missing timing and active-segment display", () => {
-  it("shows plain Worked without a warning icon when settledActiveMs is null", () => {
-    render(<TurnBlock id="partial" memberIds={["1"]} expanded={false} onToggle={vi.fn()}
-      summary={{ ...baseSummary, settledActiveMs: null, priorActiveMs: 0, liveSegmentStartMs: null }} />);
+describe("TurnBlock server-timestamp duration (definition A)", () => {
+  it("shows plain Worked when server timestamps are absent", () => {
+    render(
+      <TurnBlock
+        id="partial"
+        memberIds={["1"]}
+        expanded={false}
+        onToggle={vi.fn()}
+        summary={{ ...baseSummary, startedAtMs: null, endedAtMs: null }}
+      />,
+    );
     expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked");
     expect(screen.queryByRole("img")).toBeNull();
-    expect(screen.getByTestId("turn-toggle").querySelector("[title], [aria-label]")).toBeNull();
   });
 
-  it("counts a live block from the first render when the live segment has no start and no event anchor exists", () => {
+  it("shows plain Working without fabricating a mount-time clock when both block start and active_turn_started_at are null", () => {
     vi.useFakeTimers();
-    vi.setSystemTime(1_700_000_000_000);
-    render(<TurnBlock id="live" memberIds={["1"]} expanded={false} onToggle={vi.fn()}
-      turnActive summary={{ ...baseSummary, settledActiveMs: null, priorActiveMs: 0, liveSegmentStartMs: null }} />);
-    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 1s");
-    act(() => { vi.advanceTimersByTime(3_000); });
-    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 3s");
-    expect(screen.queryByRole("img")).toBeNull();
-    vi.useRealTimers();
-  });
-
-  it("holds priorActiveMs and keeps counting when a live block has closed its prior segment and has no live anchor yet", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_700_000_000_000);
-    render(<TurnBlock id="live-hold" memberIds={["1"]} expanded={false} onToggle={vi.fn()}
-      turnActive lastEventAt={0}
-      summary={{ ...baseSummary, settledActiveMs: 600_000, priorActiveMs: 600_000, liveSegmentStartMs: null }} />);
-    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 10m");
+    vi.setSystemTime(START_MS + 10_000);
+    render(
+      <TurnBlock
+        id="live"
+        memberIds={["1"]}
+        expanded={false}
+        onToggle={vi.fn()}
+        turnActive
+        activeTurnStartedAtMs={null}
+        summary={{ ...baseSummary, startedAtMs: null, endedAtMs: null }}
+      />,
+    );
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working");
     act(() => { vi.advanceTimersByTime(5_000); });
-    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 10m 5s");
-    vi.useRealTimers();
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working");
   });
 
-  it.each([0, 400, 6000])("formats complete active duration %ims", (activeMs) => {
-    render(<TurnBlock id="complete" memberIds={["1"]} expanded={false} onToggle={vi.fn()}
-      summary={{ ...baseSummary, settledActiveMs: activeMs }} />);
-    expect(screen.getByTestId("turn-toggle").textContent).toBe(activeMs < 1000 ? "Worked for 1s" : "Worked for 6s");
+  it("counts from activeTurnStartedAtMs when the block has no item started_at yet, adjusted by ServerClockOffset", () => {
+    vi.useFakeTimers();
+    // Local browser clock is 10s behind server time; server is at START_MS + 4s.
+    vi.setSystemTime(START_MS - 6_000);
+    render(
+      <ServerClockOffset.Provider value={10_000}>
+        <TurnBlock
+          id="live-turn"
+          memberIds={["1"]}
+          expanded={false}
+          onToggle={vi.fn()}
+          turnActive
+          activeTurnStartedAtMs={START_MS}
+          summary={{ ...baseSummary, startedAtMs: null, endedAtMs: null }}
+        />
+      </ServerClockOffset.Provider>,
+    );
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 4s");
+    act(() => { vi.advanceTimersByTime(3_000); });
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 7s");
+  });
+
+  it("counts PendingLiveActivityWindow purely from server active_turn_started_at without local mount fallback", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(START_MS + 5_000);
+    const { rerender } = render(<PendingLiveActivityWindow startedAtMs={START_MS} />);
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 5s");
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 7s");
+
+    rerender(<PendingLiveActivityWindow startedAtMs={null} />);
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working");
+  });
+
+  it.each([0, 400, 6_000])("formats settled block duration %ims", (durationMs) => {
+    render(
+      <TurnBlock
+        id="complete"
+        memberIds={["1"]}
+        expanded={false}
+        onToggle={vi.fn()}
+        summary={{ ...baseSummary, startedAtMs: START_MS, endedAtMs: START_MS + durationMs }}
+      />,
+    );
+    expect(screen.getByTestId("turn-toggle").textContent).toBe(
+      durationMs < 1000 ? "Worked for 1s" : "Worked for 6s",
+    );
     expect(screen.queryByRole("img")).toBeNull();
   });
 });

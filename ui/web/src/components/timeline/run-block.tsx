@@ -16,7 +16,7 @@
 
 import { Layers } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { memo, useState, type ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 import { formatWholeSecondsDuration, type SdkCall } from "@/lib/format/item-summary";
 import { cn } from "@/lib/format/utils";
@@ -31,7 +31,6 @@ import {
   OVERFLOW_HIDDEN,
 } from "@/lib/layout/layout";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
-import { useWallNow } from "@/lib/transport/transport-context";
 
 import { CallBadge, DisclosureChevron, DISCLOSURE_TITLE_CLS } from "./view/card-summary/card-summary";
 import { useNow } from "./model/reasoning-clock";
@@ -52,19 +51,9 @@ interface TurnBlockProps {
   children?: ReactNode;
   timelineSource?: "buffer" | "canonical";
   displayRank?: number;
-  // meiva:note
-  // Page-clock fallback when a running work block's live segment has no timestamped items yet (0 = unknown).
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-  lastEventAt?: number;
-}
-
-function useLiveAnchor(active: boolean, knownAnchor: number | null): number | null {
-  const wallNow = useWallNow();
-  const [activeSince, setActiveSince] = useState<number | null>(() => (active ? wallNow() : null));
-  if (active && activeSince === null) setActiveSince(wallNow());
-  if (!active && activeSince !== null) setActiveSince(null);
-  if (!active) return null;
-  return knownAnchor ?? activeSince ?? wallNow();
+  // Server-provided `active_turn_started_at` (epoch ms), used only when the
+  // active work block has no timestamped items yet.
+  activeTurnStartedAtMs?: number | null;
 }
 
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
@@ -85,7 +74,7 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
     prev.hasDetails === next.hasDetails &&
     prev.onToggle === next.onToggle &&
     prev.turnActive === next.turnActive &&
-    prev.lastEventAt === next.lastEventAt &&
+    prev.activeTurnStartedAtMs === next.activeTurnStartedAtMs &&
     prev.liveWindow === next.liveWindow &&
     prev.children === next.children &&
     prev.timelineSource === next.timelineSource &&
@@ -112,34 +101,40 @@ export const TurnBlock = memo(function TurnBlock({
   children,
   timelineSource = "canonical",
   displayRank,
-  lastEventAt = 0,
+  activeTurnStartedAtMs = null,
 }: TurnBlockProps) {
   const t = useTranslations("timeline");
   const titleRef = useSyncedShimmer(Boolean(turnActive));
   // meiva:note
-  // Active-segment work duration (user ruling 2026-11-22): Working = prior completed active
-  // segments + (now - live segment start), excluding inter-turn idle gaps; Worked = sum of
-  // active segments containing agent output. The live clock never goes quiet (user report
-  // 2026-11-25): `priorActiveMs` is a lower bound, and a missing live segment start falls back to
-  // `lastEventAt`, then to the instant this header first saw the turn active.
+  // Pure server-timestamp work duration (spec section 6, definition A):
+  // - Working = serverNow - block's first item `started_at` (or `active_turn_started_at`
+  //   when the block has no items yet).
+  // - Worked = block's last item `ended_at` - first item `started_at`.
+  // Missing timestamps never fall back to local mount/user-message clocks.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-  const liveAnchor = useLiveAnchor(
-    Boolean(turnActive),
-    summary.liveSegmentStartMs ?? (lastEventAt > 0 ? lastEventAt : null),
-  );
-  const liveNow = useNow(Boolean(turnActive));
+  const liveStartMs = turnActive ? (summary.startedAtMs ?? activeTurnStartedAtMs) : null;
+  const liveNow = useNow(Boolean(turnActive) && liveStartMs !== null);
 
   const hasWork = summary.thinking > 0 || summary.code > 0 || summary.output > 0;
   const liveDuration =
-    liveAnchor !== null
-      ? formatWholeSecondsDuration(summary.priorActiveMs + Math.max(liveNow - liveAnchor, 0))
+    liveStartMs !== null
+      ? formatWholeSecondsDuration(Math.max(liveNow - liveStartMs, 0))
+      : null;
+  const settledDurationMs =
+    !turnActive &&
+    hasWork &&
+    summary.startedAtMs !== null &&
+    summary.endedAtMs !== null
+      ? Math.max(0, summary.endedAtMs - summary.startedAtMs)
       : null;
   const settledDuration =
-    !turnActive && hasWork && summary.settledActiveMs !== null
-      ? formatWholeSecondsDuration(summary.settledActiveMs)
+    settledDurationMs !== null
+      ? formatWholeSecondsDuration(settledDurationMs)
       : null;
-  const workedLabel = liveDuration !== null
-    ? t("workingFor", { duration: liveDuration })
+  const workedLabel = turnActive
+    ? liveDuration !== null
+      ? t("workingFor", { duration: liveDuration })
+      : t("working")
     : hasWork
       ? settledDuration !== null
         ? t("workedFor", { duration: settledDuration })
@@ -260,17 +255,19 @@ export const TurnBlock = memo(function TurnBlock({
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/loading-ring.md
 export const PendingLiveActivityWindow = memo(function PendingLiveActivityWindow({
-  startedAt = 0,
+  startedAtMs = null,
 }: {
-  startedAt?: number;
+  startedAtMs?: number | null;
 }) {
   const t = useTranslations("timeline");
   const titleRef = useSyncedShimmer(true);
-  const liveAnchor = useLiveAnchor(true, startedAt > 0 ? startedAt : null);
-  const liveNow = useNow(true);
-  const label = t("workingFor", {
-    duration: formatWholeSecondsDuration(Math.max(liveNow - (liveAnchor ?? liveNow), 0)),
-  });
+  const liveNow = useNow(startedAtMs !== null);
+  const label =
+    startedAtMs !== null
+      ? t("workingFor", {
+          duration: formatWholeSecondsDuration(Math.max(liveNow - startedAtMs, 0)),
+        })
+      : t("working");
   return (
     <div
       data-live-activity-window="true"

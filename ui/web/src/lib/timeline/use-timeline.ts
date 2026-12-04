@@ -84,6 +84,8 @@ export interface UseTimelineResult {
    *  still shows send; accept this delay in exchange for "the message
    *  renders as a single envelope-wrap" cleanness. */
   turnActive: boolean;
+  activeTurnStartedAt?: string | null;
+  serverClockOffsetMs?: number;
   runtimeCoordinates?: boolean;
   loadAround?: (seq: string) => void;
   awaitingPickup: boolean;
@@ -197,9 +199,8 @@ export function useTimeline(
         const data = await api.getTimeline(agentId, { signal });
         if (signal.aborted) {
           if (fetchSeqRef.current === seq && owner.current === selection && pendingIdleSettle.current?.selection === selection) {
-            const at = pendingIdleSettle.current.at;
             pendingIdleSettle.current = null;
-            useTimelineStore.getState().settleTurn(at);
+            useTimelineStore.getState().settleTurn();
             setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
           }
           return data;
@@ -209,9 +210,8 @@ export function useTimeline(
       } catch (error) {
         const noReplacementFetch = !signal.aborted || fetchSeqRef.current === seq;
         if (noReplacementFetch && owner.current === selection && pendingIdleSettle.current?.selection === selection) {
-          const at = pendingIdleSettle.current.at;
           pendingIdleSettle.current = null;
-          useTimelineStore.getState().settleTurn(at);
+          useTimelineStore.getState().settleTurn();
           setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
         }
         throw error;
@@ -332,7 +332,7 @@ export function useTimeline(
     }
     if (matchedPending !== null && !settled) {
       pendingIdleSettle.current = null;
-      useTimelineStore.getState().settleTurn(matchedPending.at);
+      useTimelineStore.getState().settleTurn();
       setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
     }
   }, [timelineQuery.data, agentId, reloadSnapshot, headReceipt, readRevision, selection, qualified]);
@@ -361,9 +361,8 @@ export function useTimeline(
         olderRequest.current?.controller.abort();
         olderRequest.current = null;
         if (pendingIdleSettle.current !== null) {
-          const at = pendingIdleSettle.current.at;
           pendingIdleSettle.current = null;
-          useTimelineStore.getState().settleTurn(at);
+          useTimelineStore.getState().settleTurn();
           setIdleSettle((cur) => (cur.waiting ? { ...cur, waiting: false } : cur));
         }
         void queryClient.cancelQueries({ queryKey: ["timeline", agentId], exact: true });
@@ -599,7 +598,7 @@ export function useTimeline(
     if (immediateToken !== handledImmediateToken.current) {
       handledImmediateToken.current = immediateToken;
       pendingIdleSettle.current = null;
-      st.settleTurn(wallNow());
+      st.settleTurn();
       void queryClient.invalidateQueries({ queryKey: ["timeline", agentId] });
       return;
     }
@@ -610,13 +609,12 @@ export function useTimeline(
       return;
     }
     if (pendingIdleSettle.current !== null) {
-      const at = pendingIdleSettle.current.at;
       pendingIdleSettle.current = null;
-      st.settleTurn(at);
+      st.settleTurn();
       return;
     }
     if (!st.turnActive && hasUnsettledClock(st.items)) {
-      st.settleTurn(wallNow());
+      st.settleTurn();
     }
   }, [agentId, agentStatus, immediateToken, queryClient, refetch, selection, settlingIdle, wallNow]);
 

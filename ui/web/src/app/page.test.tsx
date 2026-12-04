@@ -467,3 +467,28 @@ it("places only the active agent's pending questions above the composer, outside
   fireEvent.click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
 });
+
+describe("V2 active turn requires running agent status (spec section 4)", () => {
+  it.each([
+    { state: "running", agent: { status: "running" }, working: "1", composer: "busy" },
+    { state: "idling", agent: { status: "idling" }, working: "0", composer: "idle" },
+    { state: "offline", agent: { status: "running", liveness_state: "offline" }, working: "0", composer: "busy" },
+  ] as const)("projects an open V2 turn for a $state agent", ({ agent: input, working, composer }) => {
+    const activeAgent = makeAgent({ agent_id: 5, ...input });
+    const props = homePageProps();
+    wrap(
+      <HomePageView
+        {...props}
+        agents={{ ...props.agents, activeId: 5, activeAgent, agents: [activeAgent] }}
+        timeline={{
+          ...props.timeline,
+          runtimeCoordinates: true,
+          turnActive: true,
+          activeTurnStartedAt: "2026-12-04T05:00:00.000Z",
+        }}
+      />,
+    );
+    expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe(working);
+    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe(composer);
+  });
+});

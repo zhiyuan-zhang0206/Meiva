@@ -18,14 +18,16 @@ describe("work block expansion", () => {
   const runToggle = () => screen.getByTestId("turn-toggle");
 
   it("keeps parent work and reply visible through a background wait and opens a new live block after the return", () => {
+    const now = Date.now();
+    const startIso = new Date(now - 2_000).toISOString();
     const prompt = makeItem({ item_id: "h1.0", kind: "inbound_chat", source: "user", payload: "Check the build" });
     const tools = [
-      makeItem({ item_id: "h2.0", kind: "agent_code", source: "invoke_subagent", payload: '{"task":"Verify build"}' }),
-      makeItem({ item_id: "h2.1", kind: "agent_code", source: "run_command", payload: '{"command":"pnpm build"}' }),
+      makeItem({ item_id: "h2.0", kind: "agent_code", source: "invoke_subagent", payload: '{"task":"Verify build"}', started_at: startIso, ended_at: startIso }),
+      makeItem({ item_id: "h2.1", kind: "agent_code", source: "run_command", payload: '{"command":"pnpm build"}', started_at: startIso, ended_at: null }),
     ];
     const answer = makeItem({ item_id: "h3.0", kind: "agent_chat", payload: "I'll report when the build finishes." });
-    const receipt = makeItem({ item_id: "h5.0", kind: "system_marker", source: "background_task", payload: "The build passed." });
-    const reasoning = makeItem({ item_id: "h6.0", kind: "agent_reasoning", payload: "Check the returned build summary" });
+    const receipt = makeItem({ item_id: "h5.0", kind: "system_marker", source: "background_task", payload: "The build passed.", started_at: startIso, ended_at: startIso });
+    const reasoning = makeItem({ item_id: "h6.0", kind: "agent_reasoning", payload: "Check the returned build summary", started_at: startIso, ended_at: null });
     const { rerender, unmount } = render(<TimelineView turnActive items={[prompt, ...tools]} threadKey="parent" />);
     expect(runToggle().textContent).toContain("Working for");
     fireEvent.click(runToggle());
@@ -64,34 +66,49 @@ describe("work block expansion", () => {
     expect(screen.getAllByTestId("turn-toggle").map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
   });
 
-  it.each(["exec_start", "exec_output_chunk"] as const)(
-    "keeps an empty %s inline until its zero-duration result arrives",
-    (role) => {
-      const startedAt = Date.now() - 3_000;
-      const prompt = makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "Run a command" });
-      const id = "2.0";
-      const items = applySystemEvent([prompt], role === "exec_start"
-        ? { role, agent_id: 405, item_id: id }
-        : { role, agent_id: 405, item_id: id, content: "", keepalive: true }, startedAt);
-      const { container, rerender } = render(<TimelineView turnActive items={items} />);
+  it("keeps an empty pending code_output inline until its completed server-stamped result arrives", () => {
+    const startedAt = Date.now() - 3_000;
+    const startedIso = new Date(startedAt).toISOString();
+    const prompt = makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "Run a command" });
+    const pendingOut = makeItem({
+      item_id: "2.0",
+      kind: "code_output",
+      payload: "",
+      started_at: startedIso,
+      ended_at: null,
+      execPending: true,
+      partial: true,
+    });
+    const { container, rerender } = render(
+      <TimelineView turnActive activeTurnStartedAt={startedIso} items={[prompt, pendingOut]} />,
+    );
 
-      expect(screen.getByTestId("pending-live-activity-window").textContent).toMatch(/Working for [34]s/);
-      expect(screen.queryByTestId("turn-toggle")).toBeNull();
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toMatch(/Working for [34]s/);
+    expect(screen.queryByTestId("turn-toggle")).toBeNull();
 
-      const command = makeItem({ item_id: "1.1", kind: "agent_code", source: "run_command", payload: '{"command":"true"}' });
-      rerender(<TimelineView turnActive items={[prompt, command, items[1]]} />);
-      fireEvent.click(runToggle());
-      expect(screen.getByText(/Running for/)).toBeTruthy();
+    const command = makeItem({
+      item_id: "1.1",
+      kind: "agent_code",
+      source: "run_command",
+      payload: '{"command":"true"}',
+      started_at: startedIso,
+      ended_at: startedIso,
+    });
+    rerender(<TimelineView turnActive activeTurnStartedAt={startedIso} items={[prompt, command, pendingOut]} />);
+    fireEvent.click(runToggle());
+    expect(screen.getByText(/Running for/)).toBeTruthy();
 
-      const completed = applySystemEvent(items, {
-        role: "exec_output", agent_id: 405, item_id: id, content: "",
-      }, startedAt);
-      expect(completed[1].execElapsedMs).toBe(0);
-      rerender(<TimelineView items={completed} />);
-      revealCollapsedCards();
-      expect(container.querySelector('.timeline-item[data-item-id="2.0"]')).toBeTruthy();
-    },
-  );
+    const completedOut = makeItem({
+      item_id: "2.0",
+      kind: "code_output",
+      payload: "",
+      started_at: startedIso,
+      ended_at: startedIso,
+    });
+    rerender(<TimelineView items={[prompt, completedOut]} />);
+    revealCollapsedCards();
+    expect(container.querySelector('.timeline-item[data-item-id="2.0"]')).toBeTruthy();
+  });
 
   it("retains a committed empty output with no duration after loading history", () => {
     const command = makeItem({ item_id: "s1.9.1.0", kind: "agent_code", source: "run_command", payload: '{"command":"true"}' });
@@ -165,8 +182,8 @@ describe("work block expansion", () => {
       <TimelineView
         turnActive
         items={[
-          makeItem({ item_id: "1.0", kind: "inbound_chat", source: "agent:7", payload: "incoming update", created_at: new Date(now - 5_000).toISOString() }),
-          makeItem({ item_id: "1.1", kind: "agent_reasoning", payload: "live thought", created_at: new Date(now).toISOString(), reasoning_ms: 5_000 }),
+          makeItem({ item_id: "1.0", kind: "inbound_chat", source: "agent:7", payload: "incoming update", started_at: new Date(now - 5_000).toISOString(), ended_at: new Date(now - 5_000).toISOString() }),
+          makeItem({ item_id: "1.1", kind: "agent_reasoning", payload: "live thought", started_at: new Date(now - 5_000).toISOString(), ended_at: null }),
         ]}
       />,
     );

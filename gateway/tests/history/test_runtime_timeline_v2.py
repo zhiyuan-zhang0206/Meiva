@@ -173,7 +173,6 @@ def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay()
         created_at="2026-12-01T01:00:01Z",
         user_facing=False,
         publication_key="assistant:msg-42:0.1",
-        model_call_ms=320,
         activity_pending=True,
     )
 
@@ -188,9 +187,7 @@ def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay()
             model_call_ms=900,
         ),
     )
-    assert reasoning == RuntimeReasoningBody(
-        text="Think", reasoning_ms=420, reasoning_tokens=128, model_call_ms=900
-    )
+    assert reasoning == RuntimeReasoningBody(text="Think", reasoning_tokens=128)
 
     tool_call = event_body(
         RuntimeEventKind.TOOL_CALL,
@@ -208,8 +205,6 @@ def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay()
     assert tool_call == RuntimeToolCallBody(
         text="echo hi",
         source="Bash",
-        code_elapsed_ms=150,
-        model_call_ms=900,
         activity_pending=True,
         sdk_calls=[SdkCall(method="Bash", count=1)],
     )
@@ -218,7 +213,7 @@ def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay()
         RuntimeEventKind.TOOL_RESULT,
         TimelineItem(item_id="3.0", kind="code_output", payload="hi\n", exec_ms=85),
     )
-    assert tool_result == RuntimeToolResultBody(text="hi\n", exec_ms=85)
+    assert tool_result == RuntimeToolResultBody(text="hi\n")
 
     attach = event_body(
         RuntimeEventKind.ATTACHMENT,

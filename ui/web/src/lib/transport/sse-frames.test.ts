@@ -83,7 +83,7 @@ describe("parse failure count", () => {
 });
 
 describe("timeline signal parsing", () => {
-  it("parses input/tool drafts with replace op and completion metadata", () => {
+  it("parses input/tool drafts with replace op, server timestamps, and completion metadata", () => {
     expect(
       readTimelineSignal({
         role: "timeline_draft",
@@ -121,5 +121,24 @@ describe("timeline signal parsing", () => {
       inbound_id: 42,
       is_error: false,
     });
+  });
+
+  it("rejects timeline_draft frames missing required started_at and notifies the caller with agent_id", () => {
+    const dropped: number[] = [];
+    const frame = {
+      role: "timeline_draft",
+      agent_id: 7,
+      epoch: 0,
+      context_id: "ctx-1",
+      turn_id: "turn-1",
+      block_id: "blk-1",
+      kind: "reasoning",
+      delta_seq: "1",
+      op: "append",
+      text: "thinking",
+    };
+    expect(readTimelineSignal(frame, (id) => dropped.push(id))).toBeNull();
+    expect(readTimelineSignal({ ...frame, agent_id: 8 }, (id) => dropped.push(id))).toBeNull();
+    expect(dropped).toEqual([7, 8]);
   });
 });

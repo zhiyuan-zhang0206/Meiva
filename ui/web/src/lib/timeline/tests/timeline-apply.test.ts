@@ -10,38 +10,6 @@ describe("applySystemEvent (clocks, compaction, and terminal states)", () => {
     expect(applySystemEvent(items, archived)).toBe(items);
   });
 
-  it("code_start starts a live code clock that survives its own event and deltas", () => {
-    let items: BackendTimelineItem[] = [];
-    items = applySystemEvent(items, { role: "code_start", item_id: "5.1", agent_id: 1 });
-    expect(items[0].codeStartedAt).toBeTypeOf("number");
-    expect(items[0].codeElapsedMs).toBeUndefined();
-    items = applySystemEvent(items, {
-      role: "code_delta",
-      item_id: "5.1",
-      agent_id: 1,
-      content: "x = 1",
-    });
-
-    expect(items[0].codeStartedAt).toBeTypeOf("number");
-    expect(items[0].codeElapsedMs).toBeUndefined();
-
-    items = applySystemEvent(items, { role: "exec_start", item_id: "6.0", agent_id: 1 });
-    expect(items[0].codeStartedAt).toBeUndefined();
-    expect(items[0].codeElapsedMs).toBeTypeOf("number");
-  });
-
-  it("a second code_start freezes the previous block's clock but keeps its own live", () => {
-    let items: BackendTimelineItem[] = [];
-    items = applySystemEvent(items, { role: "code_start", item_id: "5.1", agent_id: 1 });
-    items = applySystemEvent(items, { role: "code_start", item_id: "5.2", agent_id: 1 });
-    const first = items.find((it) => it.item_id === "5.1");
-    const second = items.find((it) => it.item_id === "5.2");
-    expect(first?.codeStartedAt).toBeUndefined();
-    expect(first?.codeElapsedMs).toBeTypeOf("number");
-    expect(second?.codeStartedAt).toBeTypeOf("number");
-    expect(second?.codeElapsedMs).toBeUndefined();
-  });
-
   it("consecutive exec_starts with same item_id upsert — at most 1 per id", () => {
     let items: BackendTimelineItem[] = [];
     items = applySystemEvent(items, { role: "exec_start", item_id: "6.0", agent_id: 1 });
@@ -472,6 +440,5 @@ describe("applySystemEvent (clocks, compaction, and terminal states)", () => {
 
       expect(items.map((i) => i.item_id)).toEqual(["5.1", "6.0"]);
       expect(items[1]).toMatchObject({ kind: "code_output", payload: "" });
-      expect(items[1].execStartedAt).toBeGreaterThan(0);
     });
   });

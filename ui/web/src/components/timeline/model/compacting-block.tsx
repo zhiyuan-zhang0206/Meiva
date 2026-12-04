@@ -12,7 +12,7 @@
 
 import { AlertCircle } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 
 import { Spinner } from "@/components/ui/spinner";
 import { formatDuration } from "@/lib/format/item-summary";
@@ -21,7 +21,7 @@ import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import { useWallNow } from "@/lib/transport/transport-context";
 import type { LiveCompact } from "@/lib/timeline/timeline-store";
 import { cn } from "@/lib/format/utils";
-import { useNow } from "./reasoning-clock";
+import { ServerClockOffset, useNow } from "./reasoning-clock";
 
 /** Terminal states linger this long when no summary item follows — the
  *  normal handover retires the block well before that. */
@@ -35,12 +35,14 @@ const MAX_RUNNING_MS = 30 * 60_000;
  *  it does. A null deadline never expires. */
 function useDeadlinePassed(deadline: number | null): boolean {
   const wallNow = useWallNow();
-  const [now, setNow] = useState(() => wallNow());
+  const offsetMs = useContext(ServerClockOffset);
+  const [now, setNow] = useState(() => wallNow() + offsetMs);
   useEffect(() => {
     if (deadline === null) return;
-    const id = setTimeout(() => setNow(wallNow()), Math.max(0, deadline - wallNow()) + 1);
+    const current = wallNow() + offsetMs;
+    const id = setTimeout(() => setNow(wallNow() + offsetMs), Math.max(0, deadline - current) + 1);
     return () => clearTimeout(id);
-  }, [deadline, wallNow]);
+  }, [deadline, offsetMs, wallNow]);
   return deadline !== null && now > deadline;
 }
 

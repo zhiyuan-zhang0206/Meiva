@@ -3265,9 +3265,7 @@ export interface components {
             type: "reasoning";
             text: string;
             created_at?: string | null;
-            reasoning_ms?: number | null;
             reasoning_tokens?: number | null;
-            model_call_ms?: number | null;
         };
         RuntimeReplyBody: {
             type: "reply";
@@ -3275,7 +3273,6 @@ export interface components {
             created_at?: string | null;
             user_facing: boolean;
             publication_key?: string | null;
-            model_call_ms?: number | null;
             activity_pending?: boolean | null;
         };
         RuntimeTextBody: {
@@ -3295,8 +3292,6 @@ export interface components {
             text: string;
             created_at?: string | null;
             source?: string | null;
-            code_elapsed_ms?: number | null;
-            model_call_ms?: number | null;
             activity_pending?: boolean | null;
             sdk_calls?: components["schemas"]["SdkCall"][] | null;
         };
@@ -3304,7 +3299,6 @@ export interface components {
             type: "tool_result";
             text: string;
             created_at?: string | null;
-            exec_ms?: number | null;
         };
         ScheduleCreate: {
             name: string;

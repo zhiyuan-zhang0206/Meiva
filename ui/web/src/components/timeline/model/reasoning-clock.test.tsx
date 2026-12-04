@@ -1,6 +1,6 @@
 // The shared live clock: every live timeline clock rides one interval, the
-// interval exists only while a clock is live, and the busy gate stops clocks
-// whose live stamp outlived the turn.
+// interval exists only while a clock is live, the busy gate stops clocks when
+// idle, and ServerClockOffset shifts the browser wall clock into server time.
 
 import { act, screen } from "@testing-library/react";
 import { render } from "@/lib/transport/tests/wall-clock-render";
@@ -11,9 +11,11 @@ import {
   isLiveCode,
   isLiveExecution,
   isLiveReasoning,
-  itemLiveStartedAt,
+  itemDurationMs,
+  itemStartedAtMs,
   LiveClockGate,
   liveClockSubscriberCount,
+  ServerClockOffset,
   useNow,
 } from "./reasoning-clock";
 
@@ -29,9 +31,10 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
-describe("useNow shared ticker", () => {
+describe("useNow shared ticker and server clock offset", () => {
   it("drives every live clock from one interval and the same timestamp", () => {
     render(
       <>
@@ -46,8 +49,25 @@ describe("useNow shared ticker", () => {
     act(() => { vi.advanceTimersByTime(300); });
     expect(screen.getByTestId("a").textContent).toBe("1000300");
     expect(screen.getByTestId("b").textContent).toBe("1000300");
-    // An inactive clock never subscribes and keeps its mount value.
     expect(screen.getByTestId("c").textContent).toBe("1000000");
+  });
+
+  it("shifts local wall time by ServerClockOffset, including negative offsets", () => {
+    const { rerender } = render(
+      <ServerClockOffset.Provider value={-50_000}>
+        <Clock id="a" active />
+      </ServerClockOffset.Provider>,
+    );
+    expect(screen.getByTestId("a").textContent).toBe("950000");
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(screen.getByTestId("a").textContent).toBe("950200");
+
+    rerender(
+      <ServerClockOffset.Provider value={12_000}>
+        <Clock id="a" active />
+      </ServerClockOffset.Provider>,
+    );
+    expect(screen.getByTestId("a").textContent).toBe("1012200");
   });
 
   it("removes the interval once the last live clock stops", () => {
@@ -82,118 +102,78 @@ describe("useNow shared ticker", () => {
   });
 });
 
-describe("isLiveCode", () => {
-  const streaming: BackendTimelineItem = {
+describe("server timestamp item predicates", () => {
+  const start = "2026-12-04T05:00:00.000Z";
+  const end = "2026-12-04T05:00:04.250Z";
+
+  const base: BackendTimelineItem = {
     item_id: "4.1",
     kind: "agent_code",
     source: null,
     payload: "x = 1",
     created_at: null,
+    started_at: start,
+    ended_at: null,
+    partial: true,
     inbound_id: null,
     show_timestamp: true,
-    codeStartedAt: 999_000,
   };
 
-  it("is live while the code block streams", () => {
-    expect(isLiveCode(streaming)).toBe(true);
+  it("marks items live iff partial=true, not interrupted, and started_at is set (done governs live state)", () => {
+    expect(isLiveCode(base)).toBe(true);
+    expect(isLiveCode({ ...base, partial: false, ended_at: end })).toBe(false);
+    expect(isLiveCode({ ...base, partial: false, ended_at: null })).toBe(false);
+    expect(isLiveCode({ ...base, interrupted: true })).toBe(false);
+    expect(isLiveCode({ ...base, started_at: null })).toBe(false);
+
+    expect(isLiveReasoning({ ...base, kind: "agent_reasoning" })).toBe(true);
+    expect(isLiveReasoning({ ...base, kind: "agent_reasoning", partial: false })).toBe(false);
+
+    expect(isLiveExecution({ ...base, kind: "code_output" })).toBe(true);
+    expect(isLiveExecution({ ...base, kind: "code_output", partial: false })).toBe(false);
   });
 
-  it("stops once the committed duration lands, even if the stamp was never cleared", () => {
-    // A missed exec_start / turn-end leaves codeStartedAt on the item.
-    expect(isLiveCode({ ...streaming, code_elapsed_ms: 1_200 })).toBe(false);
+  it("derives nonnegative durations from server start and end timestamps", () => {
+    expect(itemStartedAtMs(base)).toBe(Date.parse(start));
+    expect(itemDurationMs(base)).toBeNull();
+
+    const historicalUntimed: BackendTimelineItem = {
+      ...base,
+      item_id: "hist-1",
+      partial: false,
+      started_at: null,
+      ended_at: null,
+    };
+    expect(itemDurationMs(historicalUntimed)).toBeNull();
+
+    const doneMissingEnd: BackendTimelineItem = {
+      ...base,
+      item_id: "broken-done",
+      partial: false,
+      ended_at: null,
+    };
+    expect(itemDurationMs(doneMissingEnd)).toBeNull();
+
+    const completed: BackendTimelineItem = { ...base, partial: false, ended_at: end };
+    expect(itemDurationMs(completed)).toBe(4_250);
+
+    const inverted: BackendTimelineItem = { ...base, partial: false, started_at: end, ended_at: start };
+    expect(itemDurationMs(inverted)).toBe(0);
   });
-});
 
-describe("itemLiveStartedAt & harness items", () => {
-  const harnessTime = "2026-10-25T01:02:03.000Z";
-  const harnessEpoch = Date.parse(harnessTime);
-
-  it("prioritizes frontend *StartedAt stamps", () => {
-    const item: BackendTimelineItem = {
-      item_id: "1.0",
-      kind: "agent_code",
-      source: "Bash",
-      payload: "echo hi",
-      created_at: harnessTime,
-      inbound_id: null,
-      show_timestamp: true,
-      codeStartedAt: 500_000,
-      activity_pending: true,
-    };
-    expect(itemLiveStartedAt(item)).toBe(500_000);
-  });
-
-  it("falls back to parsed created_at only for unanswered external harness tool calls", () => {
-    const reasoning: BackendTimelineItem = {
-      item_id: "1.0",
-      kind: "agent_reasoning",
-      source: null,
-      payload: "thinking",
-      created_at: harnessTime,
-      inbound_id: null,
-      show_timestamp: true,
-    };
-    expect(itemLiveStartedAt(reasoning)).toBeUndefined();
-    expect(isLiveReasoning(reasoning)).toBe(false);
-
-    const exec: BackendTimelineItem = {
-      item_id: "2.0",
-      kind: "code_output",
-      source: null,
-      payload: "done",
-      created_at: harnessTime,
-      inbound_id: null,
-      show_timestamp: true,
-    };
-    expect(itemLiveStartedAt(exec)).toBeUndefined();
-    expect(isLiveExecution(exec)).toBe(false);
-
-    const code: BackendTimelineItem = {
+  it("never falls back to created_at when started_at is absent", () => {
+    const noServerStart: BackendTimelineItem = {
       item_id: "3.0",
       kind: "agent_code",
       source: "Bash",
       payload: "print(1)",
-      created_at: harnessTime,
+      created_at: start,
+      partial: true,
       inbound_id: null,
       show_timestamp: true,
       activity_pending: true,
     };
-    expect(itemLiveStartedAt(code)).toBe(harnessEpoch);
-    expect(isLiveCode(code)).toBe(true);
-  });
-
-  it("stops when unanswered tool call settles, commits duration, or is interrupted", () => {
-    const pendingCode: BackendTimelineItem = {
-      item_id: "3.0",
-      kind: "agent_code",
-      source: "Bash",
-      payload: "echo 1",
-      created_at: harnessTime,
-      inbound_id: null,
-      show_timestamp: true,
-      activity_pending: true,
-    };
-    expect(isLiveCode({ ...pendingCode, code_elapsed_ms: 1_500 })).toBe(false);
-    expect(isLiveCode({ ...pendingCode, interrupted: true })).toBe(false);
-
-    const settled: BackendTimelineItem = {
-      ...pendingCode,
-      activity_pending: null,
-    };
-    expect(itemLiveStartedAt(settled)).toBeUndefined();
-    expect(isLiveCode(settled)).toBe(false);
-  });
-
-  it("returns undefined for non-work items", () => {
-    const chat: BackendTimelineItem = {
-      item_id: "1.0",
-      kind: "agent_chat",
-      source: null,
-      payload: "hello",
-      created_at: harnessTime,
-      inbound_id: null,
-      show_timestamp: true,
-    };
-    expect(itemLiveStartedAt(chat)).toBeUndefined();
+    expect(itemStartedAtMs(noServerStart)).toBeNull();
+    expect(isLiveCode(noServerStart)).toBe(false);
   });
 });

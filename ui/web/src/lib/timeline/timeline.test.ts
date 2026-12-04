@@ -328,11 +328,10 @@ describe("applySystemEvent", () => {
     expect(items[0]).toMatchObject({ kind: "agent_reasoning", payload: "Let me think" });
   });
 
-  it("exec_start creates a code_output placeholder with execStartedAt", () => {
+  it("exec_start creates a code_output placeholder", () => {
     const ev: SystemEvent = { role: "exec_start", item_id: "6.0", agent_id: 1 };
     const result = applySystemEvent([], ev);
     expect(result[0]).toMatchObject({ kind: "code_output", item_id: "6.0", payload: "" });
-    expect(result[0].execStartedAt).toBeGreaterThan(0);
   });
 
   it("exec_output carries a stable item_id, upsert (new id append, same id replace)", () => {
@@ -431,9 +430,6 @@ describe("applySystemEvent", () => {
     expect(kinds(items)).toEqual(["agent_code", "code_output"]);
     expect(items[0]).toMatchObject({ payload: "ab" });
     expect(items[1]).toMatchObject({ kind: "code_output", payload: "2" });
-    // code_start cleared reasoning clocks (none present, no-op)
-    // exec_start cleared code clocks → code item's codeStartedAt gone
-    expect(items[0].codeStartedAt).toBeUndefined();
   });
 
   it("a keepalive bootstraps an empty live output item after a mid-stream join", () => {
@@ -452,7 +448,6 @@ describe("applySystemEvent", () => {
       payload: "",
       partial: true,
     });
-    expect(items[0].execStartedAt).toBeTypeOf("number");
   });
 
   it("a keepalive for an existing output item preserves the array reference", () => {

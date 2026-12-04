@@ -99,52 +99,18 @@ describe("processSseEvent: cancelled", () => {
   });
 });
 
-describe("processSseEvent: live thinking clock freezes per block", () => {
-
-  it("llm_done freezes an uncommitted reasoning item (anchor dropped, elapsed stamped)", () => {
-    act(() => {
-      useTimelineStore.setState({ items: [], streamingIds: new Set() });
-      const ps = useTimelineStore.getState().processSseEvent;
-      ps({ role: "reasoning_start", agent_id: 42, item_id: "3.0" });
-      ps({ role: "reasoning_delta", agent_id: 42, item_id: "3.0", content: "hmm" });
-      ps({ role: "llm_done", agent_id: 42 });
-    });
-    const it30 = useTimelineStore.getState().items.find((i) => i.item_id === "3.0");
-    expect(it30).toBeDefined();
-    expect(it30?.reasoningStartedAt).toBeUndefined();
-    expect(typeof it30?.reasoningElapsedMs).toBe("number");
-  });
-
-  it("chat_start freezes the live reasoning clock of the prior block", () => {
+describe("processSseEvent: reasoning items across turn end", () => {
+  it("retains streamed reasoning blocks through chat_start and llm_done", () => {
     act(() => {
       useTimelineStore.setState({ items: [], streamingIds: new Set() });
       const ps = useTimelineStore.getState().processSseEvent;
       ps({ role: "reasoning_start", agent_id: 42, item_id: "3.0" });
       ps({ role: "reasoning_delta", agent_id: 42, item_id: "3.0", content: "plan" });
       ps({ role: "chat_start", agent_id: 42, item_id: "3.1" });
+      ps({ role: "llm_done", agent_id: 42 });
     });
     const reasoning = useTimelineStore.getState().items.find((i) => i.item_id === "3.0");
-    expect(reasoning?.reasoningStartedAt).toBeUndefined();
-    expect(typeof reasoning?.reasoningElapsedMs).toBe("number");
-  });
-
-  it("a second reasoning_start freezes the prior reasoning block only", () => {
-    act(() => {
-      useTimelineStore.setState({ items: [], streamingIds: new Set() });
-      const ps = useTimelineStore.getState().processSseEvent;
-      ps({ role: "reasoning_start", agent_id: 42, item_id: "3.0" });
-      ps({ role: "reasoning_delta", agent_id: 42, item_id: "3.0", content: "first" });
-      ps({ role: "reasoning_start", agent_id: 42, item_id: "3.2" });
-      ps({ role: "reasoning_delta", agent_id: 42, item_id: "3.2", content: "second" });
-    });
-    const items = useTimelineStore.getState().items;
-    const first = items.find((i) => i.item_id === "3.0");
-    const second = items.find((i) => i.item_id === "3.2");
-
-    expect(first?.reasoningStartedAt).toBeUndefined();
-    expect(typeof first?.reasoningElapsedMs).toBe("number");
-    expect(typeof second?.reasoningStartedAt).toBe("number");
-    expect(second?.reasoningElapsedMs).toBeUndefined();
+    expect(reasoning?.payload).toBe("plan");
   });
 
   it("a committed item (reasoning_ms set) keeps its fields through turn end", () => {

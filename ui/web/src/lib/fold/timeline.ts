@@ -177,15 +177,7 @@ function appendDeltaById(
           source_message_id: chatEvent?.source_message_id,
         }
       : {}),
-    // Start the live "Thinking for Xs" clock the moment the first reasoning
-    // fragment lands (used when this delta arrives before its start event).
-    ...(kind === "agent_reasoning" ? { reasoningStartedAt: nowMs } : {}),
-    // Start the live "writing code for Xs" clock the moment the first code
-    // fragment lands (used when this delta arrives before its start event).
-    ...(kind === "agent_code" ? { codeStartedAt: nowMs } : {}),
-    // Start the live "Running for Xs" clock the moment the first exec output
-    // chunk lands.
-    ...(kind === "code_output" ? { execPending: true, execStartedAt: nowMs } : {}),
+    ...(kind === "code_output" ? { execPending: true } : {}),
   };
   // Stable insert by item_id: a brand-new id is NOT guaranteed to be the
   // largest — deltas can arrive out of order (mid-stream join that missed
@@ -226,10 +218,6 @@ function createStartItem(
           explicitVisibility,
         }
       : {}),
-    // reasoning_start: anchor the live "Thinking for Xs" clock now.
-    ...(kind === "agent_reasoning" ? { reasoningStartedAt: nowMs } : {}),
-    // code_start: anchor the live "writing code for Xs" clock now.
-    ...(kind === "agent_code" ? { codeStartedAt: nowMs } : {}),
   });
 }
 
@@ -247,61 +235,11 @@ function upsertItemById(
   return insertItemById(items, next);
 }
 
-/** Freeze live "Thinking for Xs" clocks on all reasoning items — called when
- *  any later block starts (text / code / a new reasoning block) or the turn
- *  ends. The block's elapsed (now − reasoningStartedAt) is stamped into
- *  `reasoningElapsedMs` and the live anchor dropped, so the chip immediately
- *  shows a frozen "Thought for Xs" instead of falling back to a bare
- *  "Thinking" until the snapshot commits the authoritative backend value.
- *  Only touches genuine live clocks (`reasoningStartedAt` set, no committed
- *  `reasoning_ms` yet); committed items keep their backend duration. Each
- *  reasoning block is timed independently — model-agnostic, no assumption
- *  that thinking precedes all text. */
-export function freezeReasoningClocks(items: BackendTimelineItem[], nowMs = 1): BackendTimelineItem[] {
+export function clearPendingActivityFlags(items: BackendTimelineItem[]): BackendTimelineItem[] {
   return items.map((it) => {
-    if (it.kind === "agent_reasoning" && it.reasoning_ms == null) {
-      const startedAt = it.reasoningStartedAt;
-      if (startedAt != null && !Number.isNaN(startedAt)) {
-        const { reasoningStartedAt: _, ...rest } = it;
-        return { ...rest, reasoningElapsedMs: Math.max(nowMs - startedAt, 0) };
-      }
-    }
-    return it;
-  });
-}
-
-// meiva:note
-// Stripping `activity_pending` alongside `codeStartedAt` keeps `hasUnsettledClock`
-// false after `settleTurn` runs, so `useTimeline`'s idle-settle effect does not loop
-// when an external harness turn ends with an unanswered tool call.
-export function clearCodeClocks(items: BackendTimelineItem[], nowMs = 1): BackendTimelineItem[] {
-  return items.map((it) => {
-    if (it.kind === "agent_code" && it.code_elapsed_ms == null) {
-      const startedAt =
-        it.codeStartedAt ??
-        (it.activity_pending === true && it.created_at ? Date.parse(it.created_at) : undefined);
-      if (startedAt != null && !Number.isNaN(startedAt)) {
-        const { codeStartedAt: _, activity_pending: __, ...rest } = it;
-        return { ...rest, codeElapsedMs: Math.max(nowMs - startedAt, 0) };
-      }
-      if (it.activity_pending === true) {
-        const { activity_pending: _, ...rest } = it;
-        return rest;
-      }
-    }
-    return it;
-  });
-}
-
-export function freezeExecClocks(items: BackendTimelineItem[], nowMs = 1): BackendTimelineItem[] {
-  const now = new Date(nowMs).toISOString();
-  return items.map((it) => {
-    if (it.kind === "code_output" && it.exec_ms == null) {
-      const startedAt = it.execStartedAt;
-      if (startedAt != null && !Number.isNaN(startedAt)) {
-        const { execStartedAt: _, ...rest } = it;
-        return { ...rest, created_at: now, execElapsedMs: Math.max(nowMs - startedAt, 0) };
-      }
+    if (it.activity_pending === true || it.execPending === true) {
+      const { activity_pending: _, execPending: __, ...rest } = it;
+      return rest;
     }
     return it;
   });
@@ -320,7 +258,6 @@ export function applySystemEvent(
       (it) => it.item_id === `${ev.msg_idx}.0` ? { ...it, llmWaiting: true, partial: true } : it,
     );
   }
-  let waitingStartedAt: number | undefined;
   if (
     ev.role === "chat_start" || ev.role === "chat_delta" ||
     ev.role === "code_start" || ev.role === "code_delta" ||
@@ -329,82 +266,36 @@ export function applySystemEvent(
     ev.role === "exec_output" || ev.role === "llm_done" ||
     ev.role === "cancelled" || ev.role === "error"
   ) {
-    const waitingItem = items.find((it) => it.llmWaiting);
-    if (waitingItem) {
-      waitingStartedAt = waitingItem.reasoningStartedAt;
+    if (items.some((it) => it.llmWaiting)) {
       items = items.filter((it) => !it.llmWaiting);
     }
   }
   switch (ev.role) {
     case "chat_start":
-      // Chat content begins → reasoning + code phases are over. Freeze the
-      // live "Thinking for Xs" clock (stamp its elapsed) and clear the
-      // "writing code for Xs" clock from earlier blocks, so their chips show
-      // the frozen duration rather than clocks that keep ticking through
-      // later phases.
-      return freezeReasoningClocks(
-        clearCodeClocks(
-          createStartItem(
-            items, ev.item_id, "agent_chat", nowMs, ev,
-          ),
-          nowMs,
-        ),
-        nowMs,
-      );
+      return createStartItem(items, ev.item_id, "agent_chat", nowMs, ev);
     case "chat_delta":
       return appendDeltaById(
         items, ev.item_id, "agent_chat", ev.content, nowMs, ev,
       );
     case "code_start":
-      // Code content begins → reasoning phase is over (same as chat_start),
-      // and any previous code block's clock (multi-code turn) is stale.
-      // Freeze/clear FIRST, then create the new block, so the new block's own
-      // live clock anchor survives — creating first would hand the fresh item
-      // to clearCodeClocks, which would immediately strip its codeStartedAt
-      // and stamp codeElapsedMs=0 (the bug that kept "Writing code for Xs"
-      // from ever appearing during streaming).
-      return createStartItem(
-        freezeReasoningClocks(clearCodeClocks(items, nowMs), nowMs),
-        ev.item_id,
-        "agent_code",
-        waitingStartedAt ?? nowMs,
-      );
+      return createStartItem(items, ev.item_id, "agent_code", nowMs);
     case "code_delta":
-      return appendDeltaById(items, ev.item_id, "agent_code", ev.content, waitingStartedAt ?? nowMs);
+      return appendDeltaById(items, ev.item_id, "agent_code", ev.content, nowMs);
     case "reasoning_start":
-      // A new reasoning block starts → the previous reasoning block (if its
-      // clock is still live, e.g. two thinking blocks with no text between)
-      // is frozen, and any code-writing clock is cleared. The new block's own
-      // live clock is started by createStartItem (added after the freeze, so
-      // it keeps its fresh anchor).
-      return createStartItem(
-        freezeReasoningClocks(clearCodeClocks(items, nowMs), nowMs),
-        ev.item_id,
-        "agent_reasoning",
-        waitingStartedAt ?? nowMs,
-      );
+      return createStartItem(items, ev.item_id, "agent_reasoning", nowMs);
     case "reasoning_delta":
-      return appendDeltaById(items, ev.item_id, "agent_reasoning", ev.content, waitingStartedAt ?? nowMs);
+      return appendDeltaById(items, ev.item_id, "agent_reasoning", ev.content, nowMs);
     case "exec_start":
-      // Code stream finished, subprocess began executing — create a
-      // code_output placeholder immediately so the output block appears
-      // before any chunk arrives. The item_id matches subsequent
-      // ExecOutputChunk / ExecOutput events. Clear any codeStartedAt
-      // clocks (code writing → execution).
-      return upsertItemById(
-        freezeReasoningClocks(clearCodeClocks(items, nowMs), nowMs),
-        {
-          item_id: ev.item_id,
-          kind: "code_output",
-          source: null,
-          payload: "",
-          created_at: now,
-          inbound_id: null,
-          show_timestamp: true,
-          execPending: true,
-          execStartedAt: nowMs,
-        },
-      );
+      return upsertItemById(items, {
+        item_id: ev.item_id,
+        kind: "code_output",
+        source: null,
+        payload: "",
+        created_at: now,
+        inbound_id: null,
+        show_timestamp: true,
+        execPending: true,
+      });
     case "exec_output_chunk":
       // A keepalive lets a mid-stream join that missed exec_start create the
       // live output block. Once the block exists, retain the same reference so
@@ -419,23 +310,15 @@ export function applySystemEvent(
       // commit version that carries an envelope header.
       return appendDeltaById(items, ev.item_id, "code_output", ev.content, nowMs);
     case "exec_output":
-      return (() => {
-        const existing = items.find((it) => it.item_id === ev.item_id);
-        return upsertItemById(items, {
-          item_id: ev.item_id,
-          kind: "code_output",
-          source: null,
-          payload: ev.content,
-          created_at: now,
-          inbound_id: null,
-          show_timestamp: true,
-          ...(existing?.execStartedAt != null
-            ? { execElapsedMs: Math.max(nowMs - existing.execStartedAt, 0) }
-            : existing?.execElapsedMs != null
-              ? { execElapsedMs: existing.execElapsedMs }
-              : {}),
-        });
-      })();
+      return upsertItemById(items, {
+        item_id: ev.item_id,
+        kind: "code_output",
+        source: null,
+        payload: ev.content,
+        created_at: now,
+        inbound_id: null,
+        show_timestamp: true,
+      });
     case "compact_request":
       // Internal event — compact request notification is not user-visible.
       return items;
@@ -546,7 +429,7 @@ export function applySystemEvent(
  * Rules:
  * 1. item_id in the snapshot → the snapshot's commit version wins
  *    (replaces a streaming partial with the full content, and carries
- *    the committed metadata: reasoning_ms / exec_ms / inbound_id);
+ *    the committed metadata);
  * 2. every prev item NOT in the snapshot is kept verbatim — committed
  *    items, scroll-loaded history, ephemeral markers (they carry "this
  *    happened" info), and 0.0 when an incremental snapshot doesn't carry
@@ -587,41 +470,11 @@ export function mergeSnapshotWithStreaming(
   const retired = new Set(retires);
   const clientExtras = prev.filter((it) => {
     if (retired.has(it.item_id)) return false;
-    const committed = committedById.get(it.item_id);
-    if (committed !== undefined) {
-      let updated = committed;
-      if (
-        it.reasoningStartedAt != null &&
-        committed.reasoningStartedAt == null &&
-        committed.reasoning_ms == null
-      ) {
-        updated = { ...updated, reasoningStartedAt: it.reasoningStartedAt };
-      }
-      if (
-        it.codeStartedAt != null &&
-        committed.codeStartedAt == null &&
-        committed.code_elapsed_ms == null
-      ) {
-        updated = { ...updated, codeStartedAt: it.codeStartedAt };
-      }
-      if (
-        it.execStartedAt != null &&
-        committed.execStartedAt == null &&
-        committed.exec_ms == null
-      ) {
-        updated = { ...updated, execStartedAt: it.execStartedAt };
-      }
-      if (updated !== committed) {
-        committedById.set(it.item_id, updated);
-      }
-      return false;
-    }
+    if (committedById.has(it.item_id)) return false;
     const isUncommittedStreamItem =
       Boolean(it.partial) ||
       it.activity_pending === true ||
-      (it.reasoningStartedAt != null && it.reasoning_ms == null) ||
-      (it.codeStartedAt != null && it.code_elapsed_ms == null) ||
-      (it.kind === "code_output" && it.execStartedAt != null && it.exec_ms == null);
+      it.execPending === true;
     if (!isUncommittedStreamItem) return true;
     // Rule 3: stale partial cleanup — keep only the in-flight ones.
     if (streamingIds.has(it.item_id)) return true;
@@ -770,19 +623,13 @@ export function foldEvent(t: ThreadTimelineState, ev: SystemEvent, nowMs = 1): T
   // instead of ticking on dead items. The guard keeps array identity stable when
   // there is no live clock to act on.
   const applied = applySystemEvent(t.items, ev, nowMs);
-  const anyLiveClock = applied.some(
-    (it) =>
-      (it.reasoningStartedAt != null && it.reasoning_ms == null && it.kind === "agent_reasoning") ||
-      ((it.codeStartedAt != null || it.activity_pending === true) && it.code_elapsed_ms == null && it.kind === "agent_code") ||
-      (it.execStartedAt != null && it.exec_ms == null && it.kind === "code_output"),
+  const anyPending = applied.some(
+    (it) => it.activity_pending === true || it.execPending === true,
   );
   // cancelled is handled above (it flips both flags off); intentionally absent here.
   const hardTurnEnd = ev.role === "llm_done" || ev.role === "error";
-  const turnEnd = hardTurnEnd || (ev.role === "exec_output" && !anyLiveClock);
-  const items =
-    hardTurnEnd && anyLiveClock
-      ? freezeExecClocks(clearCodeClocks(freezeReasoningClocks(applied, nowMs), nowMs), nowMs)
-      : applied;
+  const turnEnd = hardTurnEnd || (ev.role === "exec_output" && !anyPending);
+  const items = hardTurnEnd && anyPending ? clearPendingActivityFlags(applied) : applied;
 
   const turnRunning = agentStart ? true : turnEnd ? false : t.turnRunning;
   const arrivedInboundIds =

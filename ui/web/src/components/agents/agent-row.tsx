@@ -27,7 +27,7 @@ import type { AgentAttention } from "@/lib/agents/agent-attention";
 import { useAgentAttention } from "@/lib/agents/use-agent-attention";
 import type { AgentRow } from "@/lib/contracts/types";
 import type { InspectorActivitySection } from "@/lib/state/store";
-import type { PendingAction } from "@/lib/agents/use-agents";
+import { isAgentRunning, type PendingAction } from "@/lib/agents/use-agents";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
@@ -144,7 +144,7 @@ export function AgentRow({
   const [forkOpen, setForkOpen] = useState(false);
 
   const offline = agent.liveness_state === "offline";
-  const working = agent.status === "running" && !offline;
+  const working = isAgentRunning(agent);
   // meiva:note
   // Unified sidebar pending state: either a pending question or unread delivery
   // lights the flush right-edge orange bar without shifting layout or changing title styling.
