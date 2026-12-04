@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 from loguru import logger
 from psycopg import DatabaseError
@@ -10,7 +11,15 @@ from base.db.protocols import AsyncConnectionLike
 from base.deploy.schema.forward_markers import RUNTIME_STREAM_ADMISSION
 from base.native_process.runtime_incarnation import RuntimeWriteLease
 
-type BindAdmittedRecord = Callable[[AsyncConnectionLike, int, RuntimeWriteLease], Awaitable[None]]
+
+class AdmittedRecordChangedError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class PreparedRecordActivation:
+    bind: Callable[[AsyncConnectionLike, int, RuntimeWriteLease], Awaitable[None]]
+    verify: Callable[[], None]
 
 
 async def activate_admitted_stream(
@@ -18,10 +27,12 @@ async def activate_admitted_stream(
     agent_id: int,
     row: LockedOwner,
     lease: RuntimeWriteLease,
-    bind_record: BindAdmittedRecord | None,
+    prepared_record: PreparedRecordActivation | None,
 ) -> RuntimeWriteLease:
     try:
-        return await _activate_admitted_stream(conn, agent_id, row, lease, bind_record)
+        return await _activate_admitted_stream(conn, agent_id, row, lease, prepared_record)
+    except AdmittedRecordChangedError:
+        raise
     except (DatabaseError, OSError, TypeError, ValueError) as exc:
         logger.warning("Agent {} runtime stream admission failed: {}", agent_id, exc)
         raise
@@ -32,7 +43,7 @@ async def _activate_admitted_stream(
     agent_id: int,
     row: LockedOwner,
     lease: RuntimeWriteLease,
-    bind_record: BindAdmittedRecord | None,
+    prepared_record: PreparedRecordActivation | None,
 ) -> RuntimeWriteLease:
     marker = await conn.execute(
         "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_STREAM_ADMISSION,)
@@ -46,7 +57,7 @@ async def _activate_admitted_stream(
         return lease
 
     native = lease.harness == Harness.MEIVA.value
-    if not native and bind_record is None:
+    if not native and prepared_record is None:
         return lease
     if lease.epoch is None:
         epochs = await conn.execute(
@@ -69,8 +80,8 @@ async def _activate_admitted_stream(
         )
         saved = await checkpoint.fetchone()
         checkpoint_id = saved[0] if saved is not None else None
-    elif bind_record is not None:
-        await bind_record(conn, agent_id, lease)
+    elif prepared_record is not None:
+        await prepared_record.bind(conn, agent_id, lease)
 
     _ = await conn.execute(
         """

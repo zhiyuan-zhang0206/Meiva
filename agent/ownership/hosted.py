@@ -1,6 +1,3 @@
-# meiva:note
-# Hosted incarnation admission and settlement, replacing status-only writes.
-
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -47,7 +44,8 @@ from agent.ownership.lifecycle_plan import (
 from agent.ownership.lifecycle_plan import (
     TurnSettlement as TurnSettlement,
 )
-from agent.ownership.runtime_stream import BindAdmittedRecord as BindAdmittedRecord
+from agent.ownership.runtime_stream import AdmittedRecordChangedError as AdmittedRecordChangedError
+from agent.ownership.runtime_stream import PreparedRecordActivation as PreparedRecordActivation
 from agent.ownership.runtime_stream import activate_admitted_stream
 from agent.ownership.transfer_admission import lock_launchable_placement, lock_local_placement
 from base.agents.epochs.model import RecordExtentReader, SwitchExtents
@@ -65,6 +63,7 @@ from base.agents.incarnation.write_lease import (
     read_write_lease,
 )
 from base.agents.messages.lifecycle_text import fast_acknowledgement_note
+from base.agents.recovery.breaker import admit_pending_wake_locked
 from base.api_contracts.agent_contract import AgentStatus
 from base.db.protocols import AsyncConnectionLike, AsyncPool, DatabaseLike
 from base.db.rows import IdRow
@@ -356,7 +355,7 @@ async def admit_hosted_runtime(
     resident: RuntimeIncarnation | None = None,
     admission_attempt_id: UUID | None = None,
     check_receipt: bool = True,
-    bind_admitted_record: BindAdmittedRecord | None = None,
+    prepared_record: PreparedRecordActivation | None = None,
 ) -> RuntimeIncarnation | None:
     _ = db
     prepared: tuple[UUID, RuntimeIncarnation, Event] | None = None
@@ -381,7 +380,7 @@ async def admit_hosted_runtime(
                 if row is None:
                     return None
                 prepared = await _admit_locked(
-                    conn, agent_id, owner, row, resident, admission_attempt_id, bind_admitted_record
+                    conn, agent_id, owner, row, resident, admission_attempt_id, prepared_record
                 )
         except OperationalError:
             if prepared is None:
@@ -467,10 +466,8 @@ async def _admit_locked(
     row: LockedOwner,
     resident: RuntimeIncarnation | None,
     admission_attempt_id: UUID | None,
-    bind_admitted_record: BindAdmittedRecord | None,
+    prepared_record: PreparedRecordActivation | None,
 ) -> tuple[UUID, RuntimeIncarnation, Event] | None:
-    from base.agents.recovery.breaker import admit_pending_wake_locked
-
     if not await _has_admissible_work(conn, agent_id) or not await admit_pending_wake_locked(
         conn, agent_id
     ):
@@ -493,7 +490,7 @@ async def _admit_locked(
     generation, attempt_id = claimed[0], claimed[1]
     lease = await _grant_write_lease(conn, agent_id, owner, row, resident)
     if lease is not None:
-        lease = await activate_admitted_stream(conn, agent_id, row, lease, bind_admitted_record)
+        lease = await activate_admitted_stream(conn, agent_id, row, lease, prepared_record)
     incarnation = RuntimeIncarnation(agent_id, generation, owner, lease)
     event = prepare_event_log(
         event_type="status_change",
@@ -502,7 +499,10 @@ async def _admit_locked(
         payload=admitted_payload(AgentStatus(row.status))
         | admission_receipt_payload(attempt_id, incarnation),
     )
-    return attempt_id, incarnation, await record_audit_async(conn, event)
+    recorded = await record_audit_async(conn, event)
+    if prepared_record is not None:
+        prepared_record.verify()
+    return attempt_id, incarnation, recorded
 
 
 async def _grant_write_lease(

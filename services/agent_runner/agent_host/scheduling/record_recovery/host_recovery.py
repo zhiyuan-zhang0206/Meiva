@@ -32,7 +32,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     seal_record_timeline,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.admitted_record import (
-    bind_admitted_record,
+    prepare_admitted_record,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
     announce_refreshes,
@@ -104,8 +104,9 @@ class HostRecordRecovery:
         def new_id() -> UUID:
             return UUID(bytes=rng.randbytes(16), version=4)
 
-        self.bind_admitted_record = partial(
-            bind_admitted_record,
+        self.prepare_admitted_record = partial(
+            prepare_admitted_record,
+            pool=pool,
             registry=registry,
             home=home,
             environ=environ,

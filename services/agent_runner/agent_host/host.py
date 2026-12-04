@@ -199,7 +199,7 @@ class AgentHost:
             policy.rng,
             self._control_pool,
             home=home,
-            bind_admitted_record=self._record_recovery.bind_admitted_record,
+            prepare_admitted_record=self._record_recovery.prepare_admitted_record,
         )
         self.stats = HostStats()
         self._resource_service = HostedServiceResources()
