@@ -52,9 +52,10 @@ class _Judge:
     report: Path | None
     failed: set[str] = field(default_factory=set[str])
     passed: set[str] = field(default_factory=set[str])
+    collection_failed: set[str] = field(default_factory=set[str])
 
     def unexpected(self) -> list[str]:
-        return sorted(self.failed - (self.baseline or frozenset()))
+        return sorted((self.failed - (self.baseline or frozenset())) | self.collection_failed)
 
     def fixed(self) -> list[str]:
         return sorted(((self.baseline or frozenset()) - self.failed) & self.passed)
@@ -65,6 +66,7 @@ class _Judge:
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
         if report.failed:
             self.failed.add(report.nodeid)
+            self.collection_failed.add(report.nodeid)
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         if report.failed:

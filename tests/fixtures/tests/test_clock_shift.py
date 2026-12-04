@@ -200,3 +200,18 @@ def test_the_ratchet_command_exits_non_zero_on_an_addition(
     head.write_text("", encoding="utf-8")
     assert main(["ratchet", str(base), str(head)]) == 0
     assert main(["ratchet", str(base)]) == 2
+
+
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]])
+def test_a_collector_listed_in_the_baseline_is_still_red(
+    pytester: pytest.Pytester, workers: list[str]
+) -> None:
+    pytester.makepyfile(test_broken="import module_that_does_not_exist\n")
+    baseline = pytester.makefile(".txt", baseline="test_broken.py\n")
+
+    result = pytester.runpytest_subprocess(
+        *_PLUGIN, *workers, "--clock-at=2031-06-07T08:09:10+00:00", f"--clock-baseline={baseline}"
+    )
+
+    assert result.ret != pytest.ExitCode.OK
+    result.stdout.fnmatch_lines(["NEW test_broken.py"])

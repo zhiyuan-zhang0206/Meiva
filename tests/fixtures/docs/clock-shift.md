@@ -47,4 +47,4 @@ and merge the uploaded reports (`sort -u`).
 Only the Python clock moves, in the process that runs pytest and in its xdist workers. A `fork`ed child inherits the
 shifted clock; a child started with `exec` (subprocess, a spawned interpreter) and every SQL `now()` or
 `CURRENT_TIMESTAMP` use real time. Behaviour that depends on the time of day only through those two paths is not
-caught here. Collection errors and internal errors keep a non-zero exit: the baseline only forgives test failures.
+caught here. Collection errors and internal errors keep a non-zero exit even when the collector is listed in the baseline: the baseline only forgives test failures.
