@@ -469,34 +469,26 @@ it("places only the active agent's pending questions above the composer, outside
 });
 
 describe("V2 active turn requires running agent status (spec section 4)", () => {
-  it("clears Working and stops counting as soon as agent status becomes idling, even if store still holds an unclosed turn", () => {
-    hooksState.activeId = 5;
-    hooksState.runtimeCoordinates = true;
-    hooksState.turnActive = true;
-    hooksState.activeTurnStartedAt = "2026-12-04T05:00:00.000Z";
-    hooksState.agents = [makeAgent({ agent_id: 5, status: "running" })];
-    const view = wrap(<HomePage />);
-    expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("1");
-    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("busy");
-
-    hooksState.agents = [makeAgent({ agent_id: 5, status: "idling" })];
-    view.rerender(
-      <WallClockProvider wallNow={() => Date.now()}>
-        <QueryClientProvider client={new QueryClient()}><HomePage /></QueryClientProvider>
-      </WallClockProvider>,
+  it.each([
+    { state: "running", agent: { status: "running" }, working: "1", composer: "busy" },
+    { state: "idling", agent: { status: "idling" }, working: "0", composer: "idle" },
+    { state: "offline", agent: { status: "running", liveness_state: "offline" }, working: "0", composer: "busy" },
+  ] as const)("projects an open V2 turn for a $state agent", ({ agent: input, working, composer }) => {
+    const activeAgent = makeAgent({ agent_id: 5, ...input });
+    const props = homePageProps();
+    wrap(
+      <HomePageView
+        {...props}
+        agents={{ ...props.agents, activeId: 5, activeAgent, agents: [activeAgent] }}
+        timeline={{
+          ...props.timeline,
+          runtimeCoordinates: true,
+          turnActive: true,
+          activeTurnStartedAt: "2026-12-04T05:00:00.000Z",
+        }}
+      />,
     );
-    expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("0");
-    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("idle");
-  });
-
-  it("stops timeline clocks for offline agents and keeps the running composer mode", () => {
-    hooksState.activeId = 5;
-    hooksState.runtimeCoordinates = true;
-    hooksState.turnActive = true;
-    hooksState.activeTurnStartedAt = "2026-12-04T05:00:00.000Z";
-    hooksState.agents = [makeAgent({ agent_id: 5, status: "running", liveness_state: "offline" })];
-    wrap(<HomePage />);
-    expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("0");
-    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("busy");
+    expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe(working);
+    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe(composer);
   });
 });
