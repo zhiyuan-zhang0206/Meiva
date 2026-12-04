@@ -73,6 +73,7 @@ from agent.messages import exec_output_message
 from agent.nodes import CLAIM, EXEC
 from agent.state import AttachState, validate_plugin_state_keys
 from base.agents.context import MeivaContext, agent_id_from_config
+from base.agents.history.native_source import native_tool_call_item
 from base.agents.messages.kwargs import ExecStatus, read_meiva_kwargs
 from base.agents.observation import ended_with
 from base.agents.sdk.operation_ids import ExecutionIdentity
@@ -456,6 +457,7 @@ async def _exec_single_call(
     exec_msg_idx: int,
     execution_identity: ExecutionIdentity,
     *,
+    call_item_id: str | None,
     process: ExecProcess,
 ) -> tuple[ExecStepDelta, bool]:
     """Execute one invocation; return its state delta and whether it compacted."""
@@ -465,7 +467,9 @@ async def _exec_single_call(
     # Deferring notes/media keeps result positions consecutive. Streaming and
     # checkpoint reconstruction must use those same positions.
     ctx.event_publisher.emit(
-        ExecStart(agent_id=agent_id, item_id=f"{exec_msg_idx}.0").model_dump_json()
+        ExecStart(
+            agent_id=agent_id, item_id=f"{exec_msg_idx}.0", call_item_id=call_item_id
+        ).model_dump_json()
     )
 
     state_messages_update: list[AnyMessage] = []
@@ -480,7 +484,10 @@ async def _exec_single_call(
         )
         ctx.event_publisher.emit(
             ExecOutput(
-                agent_id=agent_id, item_id=f"{exec_msg_idx}.0", content=str(error.content)
+                agent_id=agent_id,
+                item_id=f"{exec_msg_idx}.0",
+                content=str(error.content),
+                call_item_id=call_item_id,
             ).model_dump_json()
         )
         return (
@@ -545,6 +552,7 @@ async def _exec_single_call(
                 agent_id=agent_id,
                 item_id=f"{exec_msg_idx}.0",
                 content=envelope.text,
+                call_item_id=call_item_id,
             ).model_dump_json()
         )
 
@@ -616,7 +624,11 @@ def _remaining_exec_calls(
 
 
 def _skipped_call_results(
-    calls: Sequence[ToolCall], ctx: MeivaContext, agent_id: int, start_index: int
+    calls: Sequence[ToolCall],
+    ctx: MeivaContext,
+    agent_id: int,
+    start_index: int,
+    messages: Sequence[BaseMessage],
 ) -> list[ToolMessage]:
     """Pair calls left unexecuted by a lifecycle halt or cancellation."""
     assert ctx.event_publisher is not None  # noqa: S101
@@ -636,6 +648,7 @@ def _skipped_call_results(
                 agent_id=agent_id,
                 item_id=f"{start_index + ordinal}.0",
                 content=str(message.content),
+                call_item_id=native_tool_call_item(messages, len(messages), call["id"] or ""),
             ).model_dump_json()
         )
     return results
@@ -668,7 +681,14 @@ async def exec_node_impl(
         datetime.fromisoformat(issued_at) if isinstance(issued_at, str) else None,
     )
     step, compacted = await _exec_single_call(
-        state, runtime.context, agent_id, call, len(state.messages), identity, process=process
+        state,
+        runtime.context,
+        agent_id,
+        call,
+        len(state.messages),
+        identity,
+        call_item_id=native_tool_call_item(state.messages, len(state.messages), call["id"] or ""),
+        process=process,
     )
     update = step.update()
     if compacted:
@@ -683,7 +703,11 @@ async def exec_node_impl(
     if step.halted:
         results.extend(
             _skipped_call_results(
-                calls[1:], runtime.context, agent_id, len(state.messages) + len(results)
+                calls[1:],
+                runtime.context,
+                agent_id,
+                len(state.messages) + len(results),
+                state.messages,
             )
         )
     elif len(calls) > 1:
