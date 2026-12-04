@@ -354,13 +354,25 @@ async def seal_open_prior_bindings(
         FROM agent_harness_epochs e
         WHERE e.agent_id=%s AND e.seq<%s AND e.ended_at IS NOT NULL AND e.harness<>'meiva'
           AND (e.session_id IS NOT NULL OR e.source_end IS NOT NULL)
+          AND e.seq > COALESCE(
+              (
+                  SELECT MAX(b_prev.epoch)
+                  FROM runtime_record_bindings b_prev
+                  WHERE b_prev.agent_id=e.agent_id AND b_prev.epoch<%s
+              ),
+              -1
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM runtime_record_bindings b_cur
+              WHERE b_cur.agent_id=e.agent_id AND b_cur.epoch=%s
+          )
           AND NOT EXISTS (
               SELECT 1 FROM runtime_record_bindings b
               WHERE b.agent_id=e.agent_id AND b.epoch=e.seq
           )
         ORDER BY e.seq
         """,
-        (agent_id, current_epoch),
+        (agent_id, current_epoch, current_epoch, current_epoch),
     )
     cleared_ids: list[int] = []
     if sealed:
