@@ -162,9 +162,10 @@ carry that fact (`covers_full_suite`), and non-full-suite green runs also check
 audit job succeeded while the other was `skipped` never closes the skipped job's card.
 
 Every workflow with a `schedule:` trigger is read here, and a test fails when a new one is not: a
-red timed run is otherwise silent, because no pull request waits on it. Four of them exist only to
+red timed run is otherwise silent, because no pull request waits on it. Five of them exist only to
 raise an alarm — `scheduled-audits.yml`, `update-model-pricing.yml`,
-`audit-branch-protection.yml` and the daily `random-order.yml` run (`_ALARM_WORKFLOWS`). Each red
+`audit-branch-protection.yml`, the daily `random-order.yml` run and the nightly
+`clock-shift.yml` run (`_ALARM_WORKFLOWS`). Each red
 they can name opens a card on its **first** sighting: the two-run wait tells a flaky test from a
 broken one, and an order-dependent test found under one seed does not fail again under the next.
 They are outside the full-suite set, so a green `release-gate` or nightly never closes their cards;
