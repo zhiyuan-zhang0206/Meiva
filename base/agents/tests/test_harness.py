@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -493,56 +492,6 @@ def test_harness_not_launchable_is_a_wire_error() -> None:
     assert issubclass(HarnessNotLaunchable, MeivaAgentError)
     assert HarnessNotLaunchable.reason is ErrorReason.HARNESS_NOT_LAUNCHABLE
     assert HarnessNotLaunchable.http_status == 400
-
-
-def test_codex_model_probe_keeps_stdin_open_for_model_list(tmp_path: Path) -> None:
-    binary = _external_cli(tmp_path, "bin", "codex")
-    _ = binary.write_text(
-        f"#!{sys.executable}\n"
-        + """\
-import json
-import os
-import select
-import sys
-
-assert len(sys.argv) == 4 and sys.argv[1:] == ["app-server", "--listen", "stdio://"]
-assert "OPENAI_API_KEY" not in os.environ
-init = json.loads(sys.stdin.buffer.readline())
-assert init["method"] == "initialize"
-print(json.dumps({"id": init["id"], "result": {}}), flush=True)
-assert json.loads(sys.stdin.buffer.readline())["method"] == "initialized"
-request = json.loads(sys.stdin.buffer.readline())
-assert request["method"] == "model/list"
-assert not select.select([sys.stdin], [], [], 0)[0], "stdin closed before model/list reply"
-print(json.dumps({"id": request["id"], "result": {"data": [{
-    "id": "gpt-6.1-terra",
-    "isDefault": True,
-    "defaultReasoningEffort": "low",
-    "supportedReasoningEfforts": [
-        {"reasoningEffort": "low"},
-        {"reasoningEffort": "ultra"},
-    ],
-}]}}), flush=True)
-sys.stdin.buffer.read()
-""",
-        encoding="utf-8",
-    )
-
-    result = probe_cli_models(
-        Harness.CODEX,
-        str(binary),
-        home=tmp_path,
-        environment={"OPENAI_API_KEY": "sk-native", "PATH": "/usr/local/bin"},
-    )
-
-    assert result.error is None
-    assert result.models == (
-        ProbedHarnessModel(
-            id="gpt-6.1-terra",
-            reasoning_effort_options=("low", "ultra"),
-            reasoning_effort_default="low",
-        ),
-    )
 
 
 def test_probe_cli_models_claude_blanks_secret_env_and_reads_initialize(tmp_path: Path) -> None:

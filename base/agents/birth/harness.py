@@ -592,8 +592,6 @@ def _probe_catalog_and_account(
             runner=cli_runner,
             timeout=MODEL_PROBE_RETRY_TIMEOUT_S[Harness.ANTIGRAVITY],
         )
-    if harness is Harness.CODEX and model_prober is probe_cli_models:
-        return probe_codex_status(path, home=home, environment=env)
     return model_prober(
         harness,
         path,

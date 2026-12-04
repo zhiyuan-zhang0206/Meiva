@@ -22,9 +22,6 @@ from base.lm.harness.codex.session import (
     CodexAppServerProbe,
 )
 from base.lm.harness.codex.session import (
-    list_models as list_codex_models,
-)
-from base.lm.harness.codex.session import (
     probe_account_and_models as probe_codex_account_and_models,
 )
 
@@ -109,23 +106,6 @@ def _run_cli(
         summary = stderr[-1] if stderr else f"exit code {done.returncode}"
         return None, f"`{' '.join(argv[:2])}` failed: {summary}"
     return done.stdout, None
-
-
-def _probe_codex_models(
-    binary: str, *, home: Path, environment: Mapping[str, str]
-) -> CatalogProbeResult:
-    try:
-        page = retry_once_on_timeout(
-            Harness.CODEX,
-            lambda timeout: asyncio.run(
-                list_codex_models(binary, cwd=home, environ=environment, timeout=timeout)
-            ),
-        )
-    except TimeoutError:
-        return CatalogProbeResult(error=_codex_timeout_error())
-    except (OSError, JsonRpcError, TransportClosedError) as exc:
-        return CatalogProbeResult(error=f"codex app-server model probe failed: {exc}")
-    return parse_codex_model_list([page])
 
 
 def _codex_timeout_error() -> str:
@@ -247,7 +227,7 @@ def probe_cli_models(
             return CatalogProbeResult(error=err or "agy models produced no output")
         return parse_antigravity_models(stdout)
     if harness is Harness.CODEX:
-        return _probe_codex_models(binary, home=home, environment=environment)
+        return probe_codex_status(binary, home=home, environment=environment)
     if harness is Harness.CLAUDE_CODE:
         return _probe_claude_models(binary, environment=environment, runner=runner)
     raise AssertionError(f"built-in harness {harness.value!r} has no external CLI model probe")
