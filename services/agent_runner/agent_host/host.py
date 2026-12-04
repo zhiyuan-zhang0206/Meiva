@@ -304,7 +304,6 @@ class AgentHost:
             except Exception as exc:
                 # The scheduler logs and drops the task; dropping the runtime
                 # ensures the next admission re-runs startup reconciliation.
-                # Record the first unresolved failure and settle the turn to idling.
                 self.drop_agent(agent_id)
                 outcome = TurnOutcome(
                     exited=False,
@@ -722,6 +721,7 @@ class AgentHost:
             self._policy.harness_switch_stage_timeout_seconds,
             self._policy.clock_factory().now,
             abandon=self._sessions.abandon_retired,
+            force_exit=self._sessions.retiring_processes.force_exit,
         )
 
     async def _get_native_factory(self) -> NativeSessionFactory:

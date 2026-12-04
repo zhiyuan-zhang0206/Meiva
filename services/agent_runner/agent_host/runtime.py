@@ -41,7 +41,7 @@ from base.lm.harness import (
 )
 from base.lm.harness.engine import CloseEvidence, CredentialAuthority, TurnEngine
 from base.lm.harness.handoff import HarnessContribution
-from base.lm.harness.process import CloseResidueError
+from base.lm.harness.process import CloseResidueError, RetiringProcesses
 from base.lm.harness.registration import RegistrationStore, SecureRandom
 from base.lm.harness.registry import SessionRegistry
 from base.lm.harness.session.evidence.fork import PinnedFork
@@ -601,6 +601,7 @@ class HarnessSessions:
         self._started = False
         self._pending: set[asyncio.Task[BaseException | None]] = set()
         self._retiring: dict[int, asyncio.Task[BaseException | None]] = {}
+        self.retiring_processes = RetiringProcesses(clock)
         self.failures: list[BaseException] = []
 
     async def start(self) -> None:
@@ -622,6 +623,8 @@ class HarnessSessions:
             )
         if agent_id in self._retiring:
             raise RuntimeError(f"agent {agent_id} already has a retiring harness session")
+        if isinstance(bridge, HarnessBridge):
+            self.retiring_processes.watch(agent_id, bridge.track_process_exit())
         task = self._tasks.create_task(
             self._close(agent_id, bridge, reason, runtime.incarnation),
             name=f"harness-close-{runtime.harness.value}-{agent_id}",
@@ -631,6 +634,7 @@ class HarnessSessions:
         task.add_done_callback(self._collect)
 
     def abandon_retired(self, agent_id: int) -> None:
+        self.retiring_processes.release(agent_id)
         if (task := self._retiring.pop(agent_id, None)) is not None:
             _ = task.cancel()
             logger.warning(
@@ -660,8 +664,10 @@ class HarnessSessions:
                     f"exited; admitting a new session"
                 ),
             )
+        await self.retiring_processes.verify(agent_id)
         if self._retiring.get(agent_id) is task:
             del self._retiring[agent_id]
+            self.retiring_processes.release(agent_id)
 
     def notify(
         self,

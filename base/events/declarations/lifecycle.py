@@ -320,6 +320,11 @@ EVENTS: dict[str, EventSpec] = {
         "sealed record rows for which neither host observations nor bounded file times are available",
         tier="anomaly",
     ),
+    "runtime_harness_switch_gap": telemetry_event(
+        "runtime_harness_switch_gap",
+        "a harness switch preserved the verified history cut and reported an unprocessed range",
+        tier="anomaly",
+    ),
     "harness_live_timeline_failed": telemetry_event(
         "harness_live_timeline_failed",
         "the live read of a harness's CLI record for the running turn failed; the next read tries again",

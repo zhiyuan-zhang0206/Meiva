@@ -31,7 +31,7 @@ from base.lm.harness.events import (
     is_droppable,
 )
 from base.lm.harness.process import ChildProbe, ExitStatus, PsutilChildProbe
-from base.lm.harness.registry import SessionRecord, SessionRegistry
+from base.lm.harness.registry import SessionRecord, SessionRegistry, resume_blocked
 from base.lm.harness.session import (
     EVENT_STREAM_END,
     BackgroundItem,
@@ -417,10 +417,19 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         return self._clock.monotonic()
 
     def _resolve_resume(self, resume: str | None) -> str | None:
+        if resume is not None and self._resume_blocked(resume):
+            return None
         resolved = resume or self._resume_from_registry()
         if resolved:
             self._resumed_existing = True
         return resolved
+
+    def _resume_blocked(self, session_id: str | None) -> bool:
+        return (
+            self._registry is not None
+            and self.agent_id is not None
+            and resume_blocked(self._registry, self.agent_id, self.harness, session_id)
+        )
 
     # meiva:note
     # A fork's first start. When this agent was born as a fork, has no session of its own on this
@@ -433,7 +442,12 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     # inherited conversation already holds it.
     # meiva:link base/lm/harness/docs/fork.md
     def _fork_origin(self, resolved: str | None) -> SessionRecord | None:
-        if resolved or self._fork_source_agent_id is None or self._registry is None:
+        if (
+            resolved
+            or self._fork_source_agent_id is None
+            or self._registry is None
+            or self._resume_blocked(None)
+        ):
             return None
         if self._pinned_fork is not None and self._machine != self._pinned_fork.source_machine:
             raise ForkSourceUnavailableError("an unbound fork must start on its source machine")
@@ -468,7 +482,11 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         )
 
     def _known_clone(self, resume: str | None) -> CloneEvidence | None:
-        if self._fork_source_agent_id is None or self._registry is None:
+        if (
+            self._fork_source_agent_id is None
+            or self._registry is None
+            or self._resume_blocked(None)
+        ):
             return None
         evidence = read_clone_evidence(self._clone_path())
         if (
@@ -495,7 +513,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         if self._registry is None or self.agent_id is None:
             return None
         record = self._registry.load(self.agent_id, harness=self.harness)
-        if record is None:
+        if record is None or self._resume_blocked(record.session_id):
             return None
         self._resumed_existing = True
         self._record = record
@@ -507,13 +525,17 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         if self._registry is None or self.agent_id is None or not self._session_id:
             return
         previous = self._registry.load(self.agent_id, harness=self.harness)
+        if previous is not None and previous.session_id != self._session_id:
+            previous = None
         now = self._now_iso()
         self._record = SessionRecord(
             agent_id=self.agent_id,
             session_id=self._session_id,
             cwd=str(self.config.cwd),
             model=self._model or self.config.model or "",
-            created_at=previous.created_at if previous is not None else now,
+            created_at=previous.created_at
+            if previous is not None
+            else self._clock.now().isoformat(),
             updated_at=now,
             resumes=(previous.resumes if previous is not None else 0)
             + (1 if self._resumed_existing else 0),

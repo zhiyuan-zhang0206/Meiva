@@ -3,7 +3,7 @@ exports = ["activate_runtime_timeline.py", "backfill_runtime_event_times.py", "c
 [uses]
 "activate_runtime_timeline.py" = ["runtime_timeline_activation"]
 "backfill_runtime_event_times.py" = ["runtime_timeline_activation"]
-"tests" = ["activate_runtime_timeline.py", "backfill_runtime_event_times.py", "close_idle_runtime_turns.py", "rotate_data_plane_secrets.py", "stage_runtime_timeline.py"]
+"tests" = ["activate_runtime_timeline.py", "backfill_runtime_event_times.py", "close_idle_runtime_turns.py", "close_prior_runtime_binding.py", "rotate_data_plane_secrets.py", "stage_runtime_timeline.py"]
 
 [roots]
 "close_prior_runtime_binding.py" = { kinds = ["argv", "environ"], why = "the one-time prior binding cleanup reads its reviewed plan and connection settings at the operator entry point" }

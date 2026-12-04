@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -24,6 +24,7 @@ from agent.ownership.hosted import (
 from agent.ownership.tests.ownership_support import insert
 from base.agents.incarnation.restart_transition import RestartTransition
 from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
+from base.agents.runtime_events.boundaries import dangling_turns
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import system_clock
@@ -33,7 +34,9 @@ from base.db.tests.lost_ack import AsyncLostAckPool
 from base.events.live.bus import EventBus
 from base.lm.harness import TurnStarted
 from base.lm.harness.antigravity.transcript.input_store import inputs_path
-from base.lm.harness.registry import SessionRecord
+from base.lm.harness.process import HarnessProcessExit, PsutilChildProbe
+from base.lm.harness.registry import FileSessionRegistry, SessionRecord, resume_blocked
+from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
 from services.agent_runner.agent_host.tests.history.harness_switch.switch_recovery_support import (
@@ -138,6 +141,9 @@ async def _switch(
     enqueue: bool = True,
     abandon: Callable[[int], None] | None = None,
     lost_commit_ack: bool = False,
+    force_exit: Callable[[int], Awaitable[bool]] | None = None,
+    stage_timeout: float = 10.0,
+    after_sample: Callable[[], None] | None = None,
 ) -> int:
     if enqueue:
         with env.db_conn.transaction():
@@ -167,19 +173,27 @@ async def _switch(
         env.recovery.switch_writer.prepare,
         owner,
         join,
-        0.05 if exit_timeout else 10.0,
+        0.05 if exit_timeout else stage_timeout,
         system_clock().now,
         abandon=abandon,
+        force_exit=force_exit,
     )
 
     async def prepare(command_id: int, old: str, target: str | None) -> PreparedHarnessSwitch:
         prepared = await prepare_switch(command_id, old, target)
+        if after_sample is not None:
+            after_sample()
         if not crash_in_transaction:
             return prepared
 
         async def crash(conn: AsyncConnectionLike) -> None:
             assert prepared.commit is not None
             await prepared.commit(conn)
+            assert await (
+                await conn.execute(
+                    "SELECT epoch FROM agent_runtime_streams WHERE agent_id=%s", (owner.agent_id,)
+                )
+            ).fetchone() == (1,)
             raise SimulatedHostCrashError
 
         return PreparedHarnessSwitch(prepared.extents, crash)
@@ -256,6 +270,7 @@ async def test_exit_timeout_commits_switch_and_records_gap(
     event_bus: EventBus,
     tmp_path: Path,
     lost_commit_ack: bool,
+    loguru_records: LogRecords,
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
@@ -263,13 +278,20 @@ async def test_exit_timeout_commits_switch_and_records_gap(
     path, data = await _stage_recording(env, owner, _CLAUDE)
     _ = path.write_bytes(data)
     abandoned: list[int] = []
-    _ = await _switch(
+    command = await _switch(
         env,
         owner,
         _AGY,
         exit_timeout=True,
         abandon=abandoned.append,
         lost_commit_ack=lost_commit_ack,
+    )
+    [gap] = loguru_records.extras(level="WARNING", event="runtime_harness_switch_gap")
+    assert (gap["agent_id"], gap["epoch"], gap["command_id"], gap["committed_cut"]) == (
+        agent,
+        0,
+        command,
+        0,
     )
     assert abandoned == [agent]
     replacement = await _admit(env, agent)
@@ -285,6 +307,50 @@ async def test_exit_timeout_commits_switch_and_records_gap(
             "JOIN runtime_source_watermarks w USING (binding_id) WHERE b.agent_id=%s AND b.epoch=0",
             (agent,),
         ).fetchone() == ("sealed", 0)
+    session = env.registry.load(agent, harness=_CLAUDE.value)
+    assert session is not None
+    registry_after_restart = FileSessionRegistry(env.registry.root)
+    assert resume_blocked(registry_after_restart, agent, _CLAUDE.value, session.session_id)
+    _ = await _switch(env, replacement, _CLAUDE)
+    with db_conn.transaction():
+        assert db_conn.execute(
+            "SELECT session_id,state FROM runtime_record_bindings WHERE agent_id=%s AND epoch=2",
+            (agent,),
+        ).fetchone() == (None, "launch_pending")
+
+
+async def test_switch_confirms_forced_process_exit_before_draining(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
+    owner = await _admit(env, agent)
+    record, data = await _stage_recording(env, owner, _CLAUDE)
+    _ = record.write_bytes(data)
+    process = await asyncio.create_subprocess_exec("sleep", "60")
+    exit_proof = HarnessProcessExit(process.pid, PsutilChildProbe())
+
+    async def force_exit(agent_id: int) -> bool:
+        assert agent_id == agent
+        await asyncio.to_thread(exit_proof.force)
+        _ = await process.wait()
+        return await asyncio.to_thread(exit_proof.confirmed)
+
+    try:
+        _ = await _switch(env, owner, _AGY, exit_timeout=True, force_exit=force_exit)
+        assert process.returncode is not None
+    finally:
+        if process.returncode is None:
+            process.kill()
+            _ = await process.wait()
+    await env.settle_publications(agent)
+    assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
+        (0, _recorded_reply(_CLAUDE)),
+    ]
 
 
 async def test_switch_commit_is_atomic_when_host_crashes_after_staging(
@@ -315,10 +381,90 @@ async def test_switch_commit_is_atomic_when_host_crashes_after_staging(
             (agent,),
         ).fetchone() == ("claimed",)
     _ = await _switch(env, owner, _AGY, enqueue=False)
+    with db_conn.transaction():
+        closed = db_conn.execute(
+            "DELETE FROM agent_runtime_events WHERE agent_id=%s AND epoch=0 "
+            "AND kind='turn_ended' RETURNING turn_id",
+            (agent,),
+        )
+        assert closed.fetchone() is not None
+    async with aops_pool.connection() as conn:
+        assert await dangling_turns(conn, agent_id=agent, include_running=True) == []
     await env.settle_publications(agent)
     assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
         (0, _recorded_reply(_CLAUDE)),
     ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE runtime_record_bindings SET revision=revision+1 WHERE agent_id=%s AND epoch=0",
+        "UPDATE runtime_source_watermarks w SET anchor_digest=repeat('a',64) "
+        "FROM runtime_record_bindings b WHERE b.binding_id=w.binding_id "
+        "AND b.agent_id=%s AND b.epoch=0 AND w.source_kind='record'",
+        "UPDATE runtime_source_watermarks w SET observation='revised concurrently' "
+        "FROM runtime_record_bindings b WHERE b.binding_id=w.binding_id "
+        "AND b.agent_id=%s AND b.epoch=0 AND w.source_kind='timing'",
+    ],
+    ids=["revision", "digest", "sidecar"],
+)
+async def test_switch_detects_source_changes_after_sampling(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+    change: str,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=_AGY, mode=UserDeliveryMode.NAIVE)
+    owner = await _admit(env, agent)
+    final_write = await _stage_recording(env, owner, _AGY)
+
+    def change_after_sample() -> None:
+        with db_conn.transaction():
+            assert db_conn.execute(change, (agent,)).rowcount == 1
+
+    _ = await _switch(
+        env, owner, _CLAUDE, final_write=final_write, after_sample=change_after_sample
+    )
+    with db_conn.transaction():
+        assert db_conn.execute(
+            "SELECT kind FROM agent_runtime_events WHERE agent_id=%s AND epoch=1 ORDER BY seq",
+            (agent,),
+        ).fetchall() == [("harness_switch",), ("history_gap",)]
+
+
+async def test_switch_commits_if_draining_the_old_tail_times_out(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+    loguru_records: LogRecords,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
+    owner = await _admit(env, agent)
+    final_write = await _stage_recording(env, owner, _CLAUDE)
+    writer = env.recovery.switch_writer
+    original = writer._settle_sampled_tail
+
+    async def stalled_drain(*_args: object) -> None:
+        await asyncio.Event().wait()
+
+    writer._settle_sampled_tail = AsyncMock(side_effect=stalled_drain)
+    try:
+        async with asyncio.timeout(3):
+            _ = await _switch(env, owner, _AGY, final_write=final_write, stage_timeout=0.1)
+    finally:
+        writer._settle_sampled_tail = original
+    [gap] = loguru_records.extras(level="WARNING", event="runtime_harness_switch_gap")
+    assert gap["reasons"] == (
+        "old tail did not settle: TimeoutError",
+        "departing range closed before the observed record end",
+    )
 
 
 async def test_codex_to_native_preserves_the_recorded_reply_without_allocating_a_binding(
@@ -370,9 +516,14 @@ async def test_target_registry_timeout_resumes_an_existing_generation_at_eof(
     owner = await _admit(env, agent)
     launches = env.recovery._launches
     resolve = launches.resolve_switch_session
-    launches.resolve_switch_session = AsyncMock(side_effect=TimeoutError)
+
+    async def stalled_lookup(*_args: object) -> None:
+        await asyncio.Event().wait()
+
+    launches.resolve_switch_session = AsyncMock(side_effect=stalled_lookup)
     try:
-        _ = await _switch(env, owner, _CLAUDE)
+        async with asyncio.timeout(3):
+            _ = await _switch(env, owner, _CLAUDE, stage_timeout=0.1)
     finally:
         launches.resolve_switch_session = resolve
     owner = await _admit(env, agent)
@@ -390,12 +541,14 @@ async def test_target_registry_timeout_resumes_an_existing_generation_at_eof(
         ).fetchall() == [("harness_switch",), ("history_gap",)]
 
 
-async def test_known_target_with_late_file_keeps_its_first_turn(
+@pytest.mark.parametrize("existing_session", [False, True])
+async def test_late_file_uses_epoch_creation_to_choose_its_start(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     event_bus: EventBus,
     tmp_path: Path,
+    existing_session: bool,
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
     agent = create_stream_agent(db_conn, harness=Harness.MEIVA, mode=UserDeliveryMode.NAIVE)
@@ -404,18 +557,24 @@ async def test_known_target_with_late_file_keeps_its_first_turn(
     session = frames[-1]["event"]["session_id"]
     record = claude_path(env.home, env.workspace, session)
     record.parent.mkdir(parents=True)
-    stamp = "2026-12-03T00:00:00+00:00"
-    env.registry.save(
-        SessionRecord(
-            agent, session, str(env.workspace), "test-model", stamp, stamp, _CLAUDE.value, 1
+
+    def register_session(stamp: str) -> None:
+        env.registry.save(
+            SessionRecord(
+                agent, session, str(env.workspace), "test-model", stamp, stamp, _CLAUDE.value, 1
+            )
         )
-    )
+
+    if existing_session:
+        register_session("2026-12-03T00:00:00+00:00")
     _ = await _switch(env, await _admit(env, agent), _CLAUDE)
     assert db_conn.execute(
         "SELECT session_id,source_start FROM agent_harness_epochs WHERE agent_id=%s AND seq=1",
         (agent,),
-    ).fetchone() == (session, 0)
+    ).fetchone() == (None, None)
     db_conn.commit()
+    if not existing_session:
+        register_session(system_clock().now().isoformat())
     owner = await _admit(env, agent)
     turn = TurnStarted(**frames[0]["event"])
     with db_conn.transaction():
@@ -433,12 +592,22 @@ async def test_known_target_with_late_file_keeps_its_first_turn(
         clock=system_clock(),
     )
     await observer.observe(turn, session)
-    _ = record.write_bytes((source / "record.jsonl").read_bytes())
+    size = record.write_bytes((source / "record.jsonl").read_bytes())
     await env.recovery.recover(owner)
     await env.settle_publications(agent)
-    assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
-        (1, _recorded_reply(_CLAUDE)),
-    ]
+    expected = [] if existing_session else [(1, _recorded_reply(_CLAUDE))]
+    assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == expected
+    with db_conn.transaction():
+        assert db_conn.execute(
+            "SELECT w.epoch_start FROM runtime_source_watermarks w "
+            "JOIN runtime_record_bindings b USING (binding_id) "
+            "WHERE b.agent_id=%s AND b.epoch=1 AND w.source_kind='record'",
+            (agent,),
+        ).fetchone() == (size if existing_session else 0,)
+        assert db_conn.execute(
+            "SELECT count(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='history_gap'",
+            (agent,),
+        ).fetchone() == (int(existing_session),)
 
 
 async def test_previous_turn_end_survives_two_transient_failures(

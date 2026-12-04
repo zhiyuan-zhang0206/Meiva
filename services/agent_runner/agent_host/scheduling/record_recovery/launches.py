@@ -16,7 +16,7 @@ from base.api_contracts.agent_contract import Harness
 from base.clock import Timers
 from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import async_write_transaction
-from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+from base.lm.harness.registry import FileSessionRegistry, SessionRecord, resume_blocked
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
@@ -78,10 +78,21 @@ class Launches:
     def set_timers(self, timers: Timers) -> None:
         self._backoff.set_timers(timers)
 
+    async def block_resume(self, agent: int, harness: str, session: str | None) -> None:
+        await asyncio.to_thread(self._registry.block_resume, agent, harness, session)
+
+    def _load_session(self, agent_id: int, harness: str) -> SessionRecord | None:
+        stored = self._registry.load(agent_id, harness=harness)
+        if stored is not None and resume_blocked(
+            self._registry, agent_id, harness, stored.session_id
+        ):
+            return None
+        return stored
+
     async def resolve_switch_session(
         self, spec: BindingSpec
     ) -> tuple[BindingSpec, SessionRecord | None]:
-        stored = await asyncio.to_thread(self._registry.load, spec.agent_id, harness=spec.harness)
+        stored = await asyncio.to_thread(self._load_session, spec.agent_id, spec.harness)
         if stored is None:
             return spec, None
         if (stored.agent_id, stored.harness) != (spec.agent_id, spec.harness):
@@ -93,7 +104,7 @@ class Launches:
 
     async def sample_switch_start(
         self, spec: BindingSpec, record: SessionRecord
-    ) -> tuple[BindingSpec, RecordExtent, LocalSessionSources | None]:
+    ) -> tuple[BindingSpec, RecordExtent | None, LocalSessionSources | None]:
         local = await asyncio.to_thread(
             locate_session, record, environ=self._environ, meiva_home=self._home
         )
@@ -117,8 +128,8 @@ class Launches:
                 f"{spec.harness}:{record.session_id}",
                 "",
             )
-        end = prior.effective_end if prior is not None else 0
-        return spec, RecordExtent(record.session_id, end), None
+        extent = None if prior is None else RecordExtent(record.session_id, prior.effective_end)
+        return spec, extent, None
 
     async def prove_switch_start(
         self,
@@ -198,7 +209,7 @@ class Launches:
             self._backoff.record(agent_id, row.seq)
             return
         try:
-            stored = await asyncio.to_thread(self._registry.load, agent_id, harness=row.harness)
+            stored = await asyncio.to_thread(self._load_session, agent_id, row.harness)
         except (OSError, TypeError, ValueError) as exc:
             log_registry_failure(agent_id, exc)
             self._backoff.record(agent_id, row.seq)
@@ -633,7 +644,7 @@ class Launches:
         ready: list[int] = []
         for epoch in epochs:
             try:
-                record = self._registry.load(epoch.agent_id, harness=epoch.harness)
+                record = self._load_session(epoch.agent_id, epoch.harness)
                 if record is None or (
                     epoch.session_id is not None and record.session_id != epoch.session_id
                 ):
@@ -674,7 +685,7 @@ class Launches:
         self, spec: BindingSpec, *, warn_mismatch: bool, switched: bool
     ) -> SessionRecord | None:
         try:
-            record = self._registry.load(spec.agent_id, harness=spec.harness)
+            record = self._load_session(spec.agent_id, spec.harness)
             if record is None:
                 return None
             if matches_launch(record, spec, switched=switched):

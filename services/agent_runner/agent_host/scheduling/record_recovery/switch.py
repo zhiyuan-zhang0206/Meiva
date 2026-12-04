@@ -116,6 +116,7 @@ class SwitchWriter:
         target: str | None,
         *,
         abandon: Callable[[int], None] | None = None,
+        force_exit: Callable[[int], Awaitable[bool]] | None = None,
     ) -> PreparedHarnessSwitch:
         agent = incarnation.agent_id
         if target is None:
@@ -123,15 +124,12 @@ class SwitchWriter:
             return PreparedHarnessSwitch(SwitchExtents())
         lease = incarnation.write_lease
         gaps: list[str] = []
-        stopped = False
-        try:
-            async with asyncio.timeout(timeout):
-                await join(agent)
-            stopped = True
-        except (TimeoutError, RuntimeError) as exc:
-            gaps.append(f"old writer did not confirm exit: {type(exc).__name__}")
+        graceful, stopped = await self._stop_departing(agent, join, force_exit, timeout)
+        if not stopped:
+            await self._launches.block_resume(agent, old, lease.session_id if lease else None)
+            gaps.append("old writer did not confirm exit; its session cannot resume")
+        after_commit = partial(abandon, agent) if abandon is not None and not graceful else None
 
-        after_commit = partial(abandon, agent) if abandon is not None and not stopped else None
         if lease is None or lease.epoch is None:
             return PreparedHarnessSwitch(SwitchExtents(), after_commit=after_commit)
         async with self._pool.connection() as conn:
@@ -151,37 +149,9 @@ class SwitchWriter:
             incarnation, old, timeout, gaps, stopped=stopped
         )
         epoch = lease.epoch + 1
-        arriving = None
-        spec = None
-        sources: tuple[SourceRegistration, ...] = ()
-        if target != "meiva":
-            spec = BindingSpec(
-                self._new_id(), agent, epoch, None, target, lease.machine, 0, 1, None
-            )
-            try:
-                async with asyncio.timeout(timeout):
-                    spec, record = await self._launches.resolve_switch_session(spec)
-                    if record is None:
-                        arriving = RecordExtent(None, 0)
-                    else:
-                        spec, arriving, local = await self._launches.sample_switch_start(
-                            spec, record
-                        )
-                        if local is not None:
-                            spec, sources = await self._launches.prove_switch_start(
-                                spec, record, arriving, local
-                            )
-            except (
-                TimeoutError,
-                OSError,
-                DatabaseError,
-                PoolTimeout,
-                StaleSourceError,
-                ValueError,
-            ) as exc:
-                gaps.append(
-                    f"target start will be pinned at complete EOF on attach: {type(exc).__name__}"
-                )
+        spec, arriving, sources = await self._prepare_target(
+            agent, lease.machine, epoch, target, timeout, gaps
+        )
         pending: tuple[SealEvent, ...] = ()
 
         async def commit(conn: AsyncConnectionLike) -> None:
@@ -207,6 +177,62 @@ class SwitchWriter:
                 after_commit()
 
         return PreparedHarnessSwitch(SwitchExtents(observed, arriving), commit, committed)
+
+    async def _prepare_target(
+        self, agent: int, machine: str, epoch: int, target: str, timeout: float, gaps: list[str]
+    ) -> tuple[BindingSpec | None, RecordExtent | None, tuple[SourceRegistration, ...]]:
+        arriving = None
+        spec = None
+        sources: tuple[SourceRegistration, ...] = ()
+        if target != "meiva":
+            spec = BindingSpec(self._new_id(), agent, epoch, None, target, machine, 0, 1, None)
+            try:
+                async with asyncio.timeout(timeout):
+                    spec, record = await self._launches.resolve_switch_session(spec)
+                    if record is not None:
+                        spec, arriving, local = await self._launches.sample_switch_start(
+                            spec, record
+                        )
+                        if arriving is None:
+                            gaps.append(
+                                "target session predates the epoch and its start is unproved"
+                            )
+                        elif local is not None:
+                            spec, sources = await self._launches.prove_switch_start(
+                                spec, record, arriving, local
+                            )
+            except (
+                TimeoutError,
+                OSError,
+                DatabaseError,
+                PoolTimeout,
+                StaleSourceError,
+                ValueError,
+            ) as exc:
+                gaps.append(
+                    f"target start will be pinned at complete EOF on attach: {type(exc).__name__}"
+                )
+        return spec, arriving, sources
+
+    @staticmethod
+    async def _stop_departing(
+        agent: int,
+        join: Callable[[int], Awaitable[None]],
+        force_exit: Callable[[int], Awaitable[bool]] | None,
+        timeout: float,
+    ) -> tuple[bool, bool]:
+        try:
+            async with asyncio.timeout(timeout):
+                await join(agent)
+            return True, True
+        except (TimeoutError, RuntimeError):
+            if force_exit is not None:
+                try:
+                    async with asyncio.timeout(timeout):
+                        return False, await force_exit(agent)
+                except TimeoutError:
+                    return False, False
+            return False, False
 
     async def _legacy_extent(self, agent: int, harness: str, timeout: float) -> RecordExtent | None:
         try:

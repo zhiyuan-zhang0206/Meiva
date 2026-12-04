@@ -169,16 +169,28 @@ class FileSessionRegistry:
         }
         _write_document(path, document)
 
+    def block_resume(self, agent_id: int, harness: str, session_id: str | None) -> None:
+        record = self.load(agent_id, harness=harness)
+        if session_id is None:
+            if record is None:
+                return
+            session_id = record.session_id
+        path = _resume_block_path(self, agent_id, harness)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_document(path, {"session_id": session_id})
+        self.path(agent_id, harness).with_suffix(".floor").unlink(missing_ok=True)
+
     def delete_harnesses(self, agent_id: int, harnesses: Collection[str]) -> None:
         for harness in harnesses:
             self.path(agent_id, harness).unlink(missing_ok=True)
             self._root.joinpath(f"{agent_id}.{harness}.floor").unlink(missing_ok=True)
+            _resume_block_path(self, agent_id, harness).unlink(missing_ok=True)
 
     def delete(self, agent_id: int) -> bool:
         _check_agent(agent_id)
         doomed = [self._legacy_path(agent_id)]
         if self._root.is_dir():
-            pattern = re.compile(rf"{agent_id}\.[a-z][a-z0-9_]*\.(json|floor)")
+            pattern = re.compile(rf"{agent_id}\.[a-z][a-z0-9_]*\.(json|floor|resume-blocked)")
             doomed += [entry for entry in self._root.iterdir() if pattern.fullmatch(entry.name)]
         removed = False
         for entry in doomed:
@@ -188,6 +200,22 @@ class FileSessionRegistry:
                 continue
             removed = True
         return removed
+
+
+def _resume_block_path(registry: SessionRegistry, agent_id: int, harness: str) -> Path:
+    return registry.path(agent_id, harness).with_suffix(".resume-blocked")
+
+
+def resume_blocked(
+    registry: SessionRegistry, agent_id: int, harness: str, session_id: str | None
+) -> bool:
+    try:
+        raw = object_of(json.loads, _resume_block_path(registry, agent_id, harness).read_text())
+    except FileNotFoundError:
+        return False
+    if not is_object_dict(raw):
+        raise ValueError("invalid harness resume block")
+    return session_id is None or str_field(raw, "session_id") == session_id
 
 
 # meiva:note
