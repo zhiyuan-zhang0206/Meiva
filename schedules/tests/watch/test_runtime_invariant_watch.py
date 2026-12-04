@@ -32,6 +32,7 @@ from schedules.jobs.watch.runtime_invariant_watch import (
 )
 from schedules.plans.watch.runtime_invariant_rule import (
     MonitorState,
+    StateReset,
     StreamWatermark,
     ViolationRecord,
 )
@@ -835,7 +836,7 @@ def test_i6b_rearms_after_stream_recovers_and_stalls_again(
     assert "last_seq=14" in sent[0][1]
 
 
-def test_crash_mid_send_redelivers_at_least_once_and_exhausts_at_cap(
+def test_crash_mid_send_redelivers_at_least_once_and_keeps_retrying_after_threshold(
     db_conn: psycopg.Connection, tmp_path: Path
 ) -> None:
     state_path = tmp_path / "state.json"
@@ -868,8 +869,8 @@ def test_crash_mid_send_redelivers_at_least_once_and_exhausts_at_cap(
             emit=lambda _n, _a, _l: None,
         )
 
-    after_crash, corrupt = read_state(state_path)
-    assert corrupt is False
+    after_crash, reset_reason = read_state(state_path)
+    assert reset_reason is None
     record = next(iter(after_crash.violations.values()))
     assert record.delivery_attempts == {405: 1}
     assert 405 not in record.notified_targets
@@ -901,24 +902,49 @@ def test_crash_mid_send_redelivers_at_least_once_and_exhausts_at_cap(
     )
 
     exhausted_events: list[tuple[Mapping[str, object], EventLevel]] = []
-    sent_r5: list[int] = []
     run_round(
         conn=db_conn,
         state_path=state_path,
         now=_T0 + timedelta(minutes=20),
         config=cfg,
-        send=lambda target, _text: sent_r5.append(target),
+        send=fail_1818,
         emit=lambda name, attrs, lvl: (
             exhausted_events.append((dict(attrs), lvl))
             if name == DELIVERY_EXHAUSTED_EVENT_NAME
             else None
         ),
     )
-    assert sent_r5 == []
     assert len(exhausted_events) == 1
     assert exhausted_events[0][0]["target_agent_id"] == 1818
     assert exhausted_events[0][0]["attempts"] == 2
     assert exhausted_events[0][1] == "error"
+
+    sent_r6: list[int] = []
+    run_round(
+        conn=db_conn,
+        state_path=state_path,
+        now=_T0 + timedelta(minutes=25),
+        config=cfg,
+        send=lambda target, _text: sent_r6.append(target),
+        emit=lambda name, attrs, lvl: (
+            exhausted_events.append((dict(attrs), lvl))
+            if name == DELIVERY_EXHAUSTED_EVENT_NAME
+            else None
+        ),
+    )
+    assert sent_r6 == [1818]
+    assert len(exhausted_events) == 1
+
+    sent_r7: list[int] = []
+    run_round(
+        conn=db_conn,
+        state_path=state_path,
+        now=_T0 + timedelta(minutes=30),
+        config=cfg,
+        send=lambda target, _text: sent_r7.append(target),
+        emit=lambda _n, _a, _l: None,
+    )
+    assert sent_r7 == []
 
 
 def test_per_invariant_sections_never_crowd_out_another_invariant(
@@ -1025,7 +1051,59 @@ def test_corrupt_state_emits_warning_and_marks_next_alert_as_possible_repeat(
     )
     assert [t for t, _ in sent] == [405, 1818]
     for _t, body in sent:
-        assert "WARNING: state file was corrupted and reset" in body
+        assert f"WARNING: state file was corrupted and reset at {_T0.isoformat()}" in body
+
+
+def test_missing_state_emits_info_and_stamps_reset_time_on_next_alert(
+    db_conn: psycopg.Connection, tmp_path: Path
+) -> None:
+    state_path = tmp_path / "state.json"
+    agent = _create_agent(db_conn, status="idling", status_changed_at=_T0 - timedelta(minutes=5))
+    _add_epoch(db_conn, agent, seq=0)
+    ctx = _add_stream(db_conn, agent, epoch=0)
+    _add_event(db_conn, agent, seq=1, epoch=0, context_id=ctx, kind="turn_opened", turn_id=uuid4())
+
+    emitted: list[tuple[str, Mapping[str, object], EventLevel]] = []
+    sent: list[tuple[int, str]] = []
+
+    run_round(
+        conn=db_conn,
+        state_path=state_path,
+        now=_T0,
+        config=_CFG,
+        send=lambda t, m: sent.append((t, m)),
+        emit=lambda n, a, lvl: emitted.append((n, dict(a), lvl)),
+    )
+    assert sent == []
+    resets = [(attrs, lvl) for n, attrs, lvl in emitted if n == STATE_RESET_EVENT_NAME]
+    assert resets == [
+        (
+            {
+                "reason": "missing",
+                "checked_streams": 1,
+                "live_violations": 1,
+                "terminated_violations": 0,
+            },
+            "info",
+        )
+    ]
+
+    run_round(
+        conn=db_conn,
+        state_path=state_path,
+        now=_T0 + timedelta(minutes=5),
+        config=_CFG,
+        send=lambda t, m: sent.append((t, m)),
+        emit=lambda n, a, lvl: emitted.append((n, dict(a), lvl)),
+    )
+    assert [t for t, _ in sent] == [405, 1818]
+    for _t, body in sent:
+        assert f"NOTE: state file was missing and initialized at {_T0.isoformat()}" in body
+
+    state_after, reason_after = read_state(state_path)
+    assert reason_after is None
+    assert state_after.pending_reset_notice_targets == ()
+    assert state_after.reset_notice is None
 
 
 def test_busy_cluster_rotating_transient_pending_keeps_confirmed_gauge_zero(
@@ -1253,7 +1331,9 @@ def test_watch_once_dry_run_and_run_schedule_round(
     assert "round streams=1" in live_line
     assert state_path.exists()
     assert sent == []
-    assert [name for name, _, _ in emitted] == [ROUND_EVENT_NAME]
+    assert [name for name, _, _ in emitted] == [STATE_RESET_EVENT_NAME, ROUND_EVENT_NAME]
+    assert emitted[0][1]["reason"] == "missing"
+    assert emitted[0][2] == "info"
 
 
 def test_default_emitter_forwards_level_and_schedule_metadata(
@@ -1307,10 +1387,12 @@ def test_default_emitter_forwards_level_and_schedule_metadata(
     assert calls[0]["home"] == tmp_path
 
 
-def test_state_file_round_trip_preserves_attempts_and_detects_corrupt(tmp_path: Path) -> None:
+def test_state_file_round_trip_preserves_attempts_and_detects_missing_and_corrupt(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "state.json"
-    empty, missing_corrupt = read_state(path)
-    assert empty == MonitorState() and missing_corrupt is False
+    empty, missing_reason = read_state(path)
+    assert empty == MonitorState() and missing_reason == "missing"
 
     original = MonitorState(
         violations={
@@ -1322,17 +1404,17 @@ def test_state_file_round_trip_preserves_attempts_and_detects_corrupt(tmp_path: 
                 streak=2,
                 notified_targets=(405,),
                 delivery_attempts={405: 1, 1818: 2},
-                exhausted_targets=(1818,),
                 event_emitted=True,
             )
         },
         watermarks={405: StreamWatermark(last_seq=19019, baseline_active_at=_T0, settled=False)},
         pending_reset_notice_targets=(1818,),
+        reset_notice=StateReset(reason="corrupt", at=_T0),
     )
     write_state(path, original)
-    loaded, is_corrupt = read_state(path)
-    assert loaded == original and is_corrupt is False
+    loaded, loaded_reason = read_state(path)
+    assert loaded == original and loaded_reason is None
 
     path.write_text("{corrupt json", encoding="utf-8")
-    corrupt_state, corrupt_flag = read_state(path)
-    assert corrupt_state == MonitorState() and corrupt_flag is True
+    corrupt_state, corrupt_reason = read_state(path)
+    assert corrupt_state == MonitorState() and corrupt_reason == "corrupt"

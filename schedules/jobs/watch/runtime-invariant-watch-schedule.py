@@ -11,6 +11,7 @@ from pathlib import Path
 from base.config import settings
 from base.paths.home import resolve_meiva_home
 from meiva import gateway_client
+from meiva.sdk_surface import agent_identity
 from schedules.jobs.entry import open_schedule_entry
 from schedules.jobs.watch.runtime_invariant_watch import (
     WatchConfig,
@@ -40,8 +41,9 @@ def _send_bounded(agent_id: int, content: str, *, timeout_seconds: float) -> Non
     gateway_client.send_message(
         agent_id,
         content=content,
+        source=agent_identity.require_actor(),
         timeout_seconds=timeout_seconds,
-        max_retries=1,
+        max_attempts=1,
     )
 
 

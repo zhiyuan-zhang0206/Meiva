@@ -71,7 +71,7 @@ class NoteIntent:
 @dataclass(frozen=True, slots=True)
 class DeliveryPolicy:
     timeout_seconds: float | None = None
-    max_retries: int | None = None
+    max_attempts: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,7 +127,7 @@ def message_request(
         if delivery is None or delivery.timeout_seconds is None
         else delivery.timeout_seconds
     )
-    retries = None if delivery is None else delivery.max_retries
+    retries = None if delivery is None else delivery.max_attempts
     return Request(
         "POST",
         f"/api/agents/{agent_id}/messages",

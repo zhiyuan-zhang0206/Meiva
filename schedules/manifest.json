@@ -91,7 +91,7 @@
       "name": "runtime-invariant-watch",
       "class": "product",
       "default_enabled": true,
-      "description": "Every five minutes, check the Runtime Protocol production invariants (I4 unclosed turn on non-running agent, I6a pending or terminal-without-publication effect, I6b active stream whose last_seq stopped advancing while last_active_at moved, I7 stream epoch lagging behind latest harness epoch after a turn ran/admitted). Any violation persisting for consecutive rounds (default 2) is delivered at-least-once as one per-invariant-sectioned aggregated message per recipient (#405 and #1818) with bounded attempts and emits runtime_invariant_violation plus the runtime_invariant_watch_round heartbeat and confirmed-count gauges.",
+      "description": "Every five minutes, check the Runtime Protocol production invariants (I4 unclosed turn on non-running agent, I6a pending or terminal-without-publication effect, I6b active stream whose last_seq stopped advancing while last_active_at moved, I7 stream epoch lagging behind latest harness epoch after a turn ran/admitted). Any violation persisting for consecutive rounds (default 2) is delivered at-least-once as one per-invariant-sectioned aggregated message per recipient (#405 and #1818), retrying until delivered with a one-shot delivery-exhausted error event after repeated failures, and emits runtime_invariant_violation plus the runtime_invariant_watch_round heartbeat and confirmed-count gauges.",
       "script": "jobs/watch/runtime-invariant-watch-schedule.py",
       "command": "python jobs/watch/runtime-invariant-watch-schedule.py",
       "trigger_kind": "cron",

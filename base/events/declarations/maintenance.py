@@ -206,7 +206,7 @@ class RuntimeInvariantViolation(TypedDict):
 
 
 class RuntimeInvariantStateReset(TypedDict):
-    reason: Literal["corrupt"]
+    reason: Literal["missing", "corrupt"]
     checked_streams: int
     live_violations: int
     terminated_violations: int
@@ -277,14 +277,14 @@ EVENTS: dict[str, EventSpec] = {
     ),
     "runtime_invariant_state_reset": telemetry_event(
         "runtime_invariant_state_reset",
-        "runtime-invariant-watch state file was corrupt and reset",
+        "runtime-invariant-watch state file was missing (info) or corrupt (warning) and initialized/reset",
         payload=RuntimeInvariantStateReset,
         tier="anomaly",
         site="schedules/jobs/watch/runtime_invariant_watch.py:_deliver_round (via emit_system_event)",
     ),
     "runtime_invariant_delivery_exhausted": telemetry_event(
         "runtime_invariant_delivery_exhausted",
-        "runtime-invariant-watch exhausted delivery attempts for a confirmed violation and recipient",
+        "runtime-invariant-watch hit the cumulative failed delivery threshold for a confirmed violation and recipient (one-shot error; retries continue until delivered)",
         payload=RuntimeInvariantDeliveryExhausted,
         tier="anomaly",
         site="schedules/jobs/watch/runtime_invariant_watch.py:_deliver_round (via emit_system_event)",

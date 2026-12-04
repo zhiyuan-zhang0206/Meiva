@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Literal
 
 InvariantCode = Literal["I4", "I6a", "I6b", "I7"]
+StateResetReason = Literal["missing", "corrupt"]
 
 INVARIANT_ORDER: tuple[InvariantCode, ...] = ("I4", "I6a", "I6b", "I7")
 
@@ -48,6 +49,12 @@ class StreamWatermark:
 
 
 @dataclass(frozen=True)
+class StateReset:
+    reason: StateResetReason
+    at: datetime
+
+
+@dataclass(frozen=True)
 class ViolationRecord:
     invariant: InvariantCode
     agent_id: int
@@ -56,7 +63,6 @@ class ViolationRecord:
     streak: int
     notified_targets: tuple[int, ...] = ()
     delivery_attempts: dict[int, int] = field(default_factory=dict)
-    exhausted_targets: tuple[int, ...] = ()
     event_emitted: bool = False
 
 
@@ -65,6 +71,7 @@ class MonitorState:
     violations: dict[str, ViolationRecord] = field(default_factory=dict)
     watermarks: dict[int, StreamWatermark] = field(default_factory=dict)
     pending_reset_notice_targets: tuple[int, ...] = ()
+    reset_notice: StateReset | None = None
 
     def with_attempt_started(self, keys: Sequence[str], target: int) -> MonitorState:
         key_set = set(keys)
@@ -87,15 +94,13 @@ class MonitorState:
                 continue
             updated[key] = replace(record, notified_targets=(*record.notified_targets, target))
         remaining_notice = tuple(t for t in self.pending_reset_notice_targets if t != target)
-        return replace(self, violations=updated, pending_reset_notice_targets=remaining_notice)
-
-    def with_target_exhausted(self, key: str, target: int) -> MonitorState:
-        record = self.violations.get(key)
-        if record is None or target in record.exhausted_targets:
-            return self
-        updated = dict(self.violations)
-        updated[key] = replace(record, exhausted_targets=(*record.exhausted_targets, target))
-        return replace(self, violations=updated)
+        notice = self.reset_notice if remaining_notice else None
+        return replace(
+            self,
+            violations=updated,
+            pending_reset_notice_targets=remaining_notice,
+            reset_notice=notice,
+        )
 
     def with_event_emitted(self, key: str) -> MonitorState:
         record = self.violations.get(key)
@@ -132,7 +137,7 @@ class ExhaustedDelivery:
 
 @dataclass(frozen=True)
 class RoundDecision:
-    state_corrupt: bool
+    state_reset: StateReset | None
     live_observed: tuple[Violation, ...]
     terminated_observed: tuple[Violation, ...]
     confirmed_counts: dict[InvariantCode, int]
@@ -193,7 +198,7 @@ def evaluate_round(
     confirm_rounds: int,
     notify_targets: Sequence[int],
     max_delivery_attempts: int = 5,
-    state_corrupt: bool = False,
+    state_reset: StateReset | None = None,
 ) -> RoundDecision:
     if confirm_rounds < 1:
         raise ValueError("confirm_rounds must be at least 1")
@@ -219,21 +224,19 @@ def evaluate_round(
         streak = 1 if prior is None else prior.streak + 1
         notified = () if prior is None else prior.notified_targets
         attempts = {} if prior is None else dict(prior.delivery_attempts)
-        exhausted = () if prior is None else prior.exhausted_targets
         event_emitted = False if prior is None else prior.event_emitted
 
         if streak >= confirm_rounds:
             pending_targets: list[int] = []
             for target in targets:
-                if target in notified or target in exhausted:
+                if target in notified:
                     continue
                 used = attempts.get(target, 0)
-                if used >= max_delivery_attempts:
+                if used == max_delivery_attempts:
                     exhausted_deliveries.append(
                         ExhaustedDelivery(violation=item, target=target, attempts=used)
                     )
-                else:
-                    pending_targets.append(target)
+                pending_targets.append(target)
             need_event = not event_emitted
             if pending_targets or need_event:
                 confirmed_alerts.append(
@@ -253,7 +256,6 @@ def evaluate_round(
             streak=streak,
             notified_targets=notified,
             delivery_attempts=attempts,
-            exhausted_targets=exhausted,
             event_emitted=event_emitted,
         )
 
@@ -271,9 +273,10 @@ def evaluate_round(
         if record.streak >= confirm_rounds:
             confirmed_counts[record.invariant] += 1
 
-    reset_notice = targets if state_corrupt else state.pending_reset_notice_targets
+    reset_targets = targets if state_reset is not None else state.pending_reset_notice_targets
+    reset_notice = state_reset if state_reset is not None else state.reset_notice
     return RoundDecision(
-        state_corrupt=state_corrupt,
+        state_reset=state_reset,
         live_observed=live_observed,
         terminated_observed=terminated_observed,
         confirmed_counts=confirmed_counts,
@@ -283,7 +286,8 @@ def evaluate_round(
         next_state=MonitorState(
             violations=next_violations,
             watermarks=next_watermarks,
-            pending_reset_notice_targets=reset_notice,
+            pending_reset_notice_targets=reset_targets,
+            reset_notice=reset_notice,
         ),
     )
 
@@ -292,7 +296,7 @@ def format_batch_violation_message(
     alerts: Sequence[ConfirmedAlert],
     *,
     max_per_invariant: int,
-    state_reset_notice: bool = False,
+    reset_notice: StateReset | None = None,
 ) -> str:
     if not alerts:
         raise ValueError("alerts must be non-empty")
@@ -305,10 +309,16 @@ def format_batch_violation_message(
     lines = [
         f"[runtime-invariant-watch] {len(alerts)} confirmed Runtime Protocol violation(s) ({breakdown})"
     ]
-    if state_reset_notice:
-        lines.append(
-            "WARNING: state file was corrupted and reset; items below may repeat previously reported violations."
-        )
+    if reset_notice is not None:
+        stamp = reset_notice.at.isoformat()
+        if reset_notice.reason == "corrupt":
+            lines.append(
+                f"WARNING: state file was corrupted and reset at {stamp}; items below may repeat previously reported violations."
+            )
+        else:
+            lines.append(
+                f"NOTE: state file was missing and initialized at {stamp}; items below may repeat previously reported violations."
+            )
     for code in INVARIANT_ORDER:
         section = grouped[code]
         if not section:

@@ -89,17 +89,17 @@ class RuntimeInvariantWatchFields:
     )
 
     runtime_invariant_watch_max_delivery_attempts: int = Field(
-        title="Maximum delivery attempts per violation and recipient before error escalation",
+        title="Failed delivery attempts before emitting a delivery-exhausted error event",
         default=5,
         ge=1,
         alias="MEIVA_RUNTIME_INVARIANT_WATCH_MAX_DELIVERY_ATTEMPTS",
         description=(
-            "How many rounds runtime-invariant-watch may attempt to deliver a confirmed "
-            "violation to one recipient (at-least-once delivery across transient errors or "
-            "mid-send crashes) before emitting a runtime_invariant_delivery_exhausted error "
-            "event and stopping retries for that violation/recipient pair. Default 5 (~25 "
-            "minutes across 5-minute rounds) survives transient gateway restarts without "
-            "retrying forever."
+            "How many failed rounds runtime-invariant-watch tolerates for a confirmed violation "
+            "and recipient (at-least-once delivery across transient errors or mid-send crashes) "
+            "before emitting a one-shot runtime_invariant_delivery_exhausted error event. "
+            "Delivery keeps retrying on subsequent rounds until it succeeds so a prolonged "
+            "gateway outage never permanently drops an alert. Default 5 (~25 minutes across "
+            "5-minute rounds)."
         ),
         json_schema_extra={
             "capability": "common",
@@ -118,9 +118,9 @@ class RuntimeInvariantWatchFields:
         alias="MEIVA_RUNTIME_INVARIANT_WATCH_SEND_TIMEOUT_SECONDS",
         description=(
             "HTTP timeout in seconds for each aggregated alert send_message call (paired with "
-            "max_retries=1). Default 20s caps one recipient at ~41s and both recipients at "
-            "~82s, well inside the schedule's 300s timeout so a slow gateway cannot cause "
-            "mid-send termination before state updates finish."
+            "max_attempts=1, i.e. a single HTTP attempt with no transport retries). Default 20s "
+            "caps one recipient at 20s and both recipients at 40s, well inside the schedule's "
+            "300s timeout so a slow gateway cannot cause mid-send termination."
         ),
         json_schema_extra={
             "capability": "common",

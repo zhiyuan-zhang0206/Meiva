@@ -92,7 +92,7 @@ def test_a_message_carries_the_long_timeout_its_key_and_the_notice_only_when_set
         source="schedule:1",
         completion_notice=False,
         idempotency_key="k2",
-        delivery=DeliveryPolicy(timeout_seconds=20.0, max_retries=1),
+        delivery=DeliveryPolicy(timeout_seconds=20.0, max_attempts=1),
     )
     assert bounded.timeout_seconds == 20.0
     assert bounded.max_retries == 1

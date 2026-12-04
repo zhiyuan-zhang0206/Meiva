@@ -57,10 +57,11 @@ consecutive rounds is confirmed and delivered at-least-once as one
 per-invariant-sectioned aggregated message per recipient
 (`MEIVA_RUNTIME_INVARIANT_LEAD_AGENT` and `MEIVA_RUNTIME_INVARIANT_OPS_AGENT`),
 recording each attempt before sending and marking delivered only after send
-succeeds (capped by `MEIVA_RUNTIME_INVARIANT_WATCH_MAX_DELIVERY_ATTEMPTS`,
-emitting `runtime_invariant_delivery_exhausted` at error level when exhausted).
-Corrupt state files emit `runtime_invariant_state_reset` (`warning`) and flag the
-next alert message with a reset notice. `--once` runs in read-only dry-run mode
+succeeds. Failed deliveries keep retrying on subsequent rounds until they succeed;
+hitting `MEIVA_RUNTIME_INVARIANT_WATCH_MAX_DELIVERY_ATTEMPTS` emits a one-shot
+`runtime_invariant_delivery_exhausted` error event. Missing or corrupt state files
+emit `runtime_invariant_state_reset` (`info` for missing, `warning` for corrupt)
+and stamp the reset timestamp onto the next alert message. `--once` runs in read-only dry-run mode
 (prints counts and findings only, no messages, events, or state writes). Each
 round emits `runtime_invariant_watch_round`, whose `rounds` counter drives
 `meiva-ops-runtime-invariant-silent` (`[10m]`, `for: 10m`) and whose

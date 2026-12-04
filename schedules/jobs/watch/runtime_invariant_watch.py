@@ -25,6 +25,8 @@ from schedules.plans.watch.runtime_invariant_rule import (
     MonitorState,
     RoundDecision,
     RoundObservation,
+    StateReset,
+    StateResetReason,
     StreamReading,
     StreamWatermark,
     Violation,
@@ -432,7 +434,6 @@ def _parse_violations(raw: object) -> dict[str, ViolationRecord]:
             streak=streak,
             notified_targets=_parse_int_tuple(item.get("notified_targets")),
             delivery_attempts=_parse_attempts(item.get("delivery_attempts")),
-            exhausted_targets=_parse_int_tuple(item.get("exhausted_targets")),
             event_emitted=bool(item.get("event_emitted", False)),
         )
     return violations
@@ -467,21 +468,36 @@ def _parse_watermarks(raw: object) -> dict[int, StreamWatermark]:
     return watermarks
 
 
-def read_state(path: Path) -> tuple[MonitorState, bool]:
+def _parse_reset_notice(raw: object) -> StateReset | None:
+    if not is_object_dict(raw):
+        return None
+    reason = raw.get("reason")
+    at = _parse_datetime(raw.get("at"))
+    if at is None:
+        return None
+    if reason == "missing":
+        return StateReset(reason="missing", at=at)
+    if reason == "corrupt":
+        return StateReset(reason="corrupt", at=at)
+    return None
+
+
+def read_state(path: Path) -> tuple[MonitorState, StateResetReason | None]:
     if not path.exists():
-        return MonitorState(), False
+        return MonitorState(), "missing"
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return MonitorState(), True
+        return MonitorState(), "corrupt"
     if not is_object_dict(payload) or payload.get("version") != 2:
-        return MonitorState(), True
+        return MonitorState(), "corrupt"
     state = MonitorState(
         violations=_parse_violations(payload.get("violations")),
         watermarks=_parse_watermarks(payload.get("watermarks")),
         pending_reset_notice_targets=_parse_int_tuple(payload.get("pending_reset_notice_targets")),
+        reset_notice=_parse_reset_notice(payload.get("reset_notice")),
     )
-    return state, False
+    return state, None
 
 
 def write_state(path: Path, state: MonitorState) -> None:
@@ -489,6 +505,11 @@ def write_state(path: Path, state: MonitorState) -> None:
     payload = {
         "version": 2,
         "pending_reset_notice_targets": list(state.pending_reset_notice_targets),
+        "reset_notice": (
+            None
+            if state.reset_notice is None
+            else {"reason": state.reset_notice.reason, "at": state.reset_notice.at.isoformat()}
+        ),
         "violations": {
             key: {
                 "invariant": record.invariant,
@@ -500,7 +521,6 @@ def write_state(path: Path, state: MonitorState) -> None:
                 "delivery_attempts": {
                     str(target): count for target, count in sorted(record.delivery_attempts.items())
                 },
-                "exhausted_targets": list(record.exhausted_targets),
                 "event_emitted": record.event_emitted,
             }
             for key, record in sorted(state.violations.items())
@@ -561,19 +581,20 @@ def _deliver_round(
     state = decision.next_state
     summary = _DeliverySummary(notes=[])
 
-    if decision.state_corrupt:
+    if decision.state_reset is not None:
+        reset_level: EventLevel = "warning" if decision.state_reset.reason == "corrupt" else "info"
         try:
             emit(
                 STATE_RESET_EVENT_NAME,
                 {
-                    "reason": "corrupt",
+                    "reason": decision.state_reset.reason,
                     "checked_streams": checked_streams,
                     "live_violations": len(decision.live_observed),
                     "terminated_violations": len(decision.terminated_observed),
                 },
-                "warning",
+                reset_level,
             )
-            summary.notes.append("state_reset(corrupt)")
+            summary.notes.append(f"state_reset({decision.state_reset.reason})")
         except Exception as exc:
             summary.emit_failures += 1
             summary.notes.append(f"state_reset_emit_failed={type(exc).__name__}:{exc}")
@@ -595,8 +616,6 @@ def _deliver_round(
                 },
                 "error",
             )
-            state = state.with_target_exhausted(key, exhausted.target)
-            write_state(state_path, state)
             summary.notes.append(f"delivery_exhausted={key}->#{exhausted.target}")
         except Exception as exc:
             summary.emit_failures += 1
@@ -636,7 +655,9 @@ def _deliver_round(
         text = format_batch_violation_message(
             target_alerts,
             max_per_invariant=config.max_alerts_per_message,
-            state_reset_notice=target in state.pending_reset_notice_targets,
+            reset_notice=(
+                state.reset_notice if target in state.pending_reset_notice_targets else None
+            ),
         )
         try:
             send(target, text)
@@ -694,7 +715,8 @@ def run_round(
     emit: EmitEvent,
     dry_run: bool = False,
 ) -> str:
-    state, state_corrupt = read_state(state_path)
+    state, reset_reason = read_state(state_path)
+    state_reset = StateReset(reason=reset_reason, at=now) if reset_reason is not None else None
     observation = observe_invariants(
         conn,
         now=now,
@@ -707,7 +729,7 @@ def run_round(
         confirm_rounds=config.confirm_rounds,
         notify_targets=config.notify_agents,
         max_delivery_attempts=config.max_delivery_attempts,
-        state_corrupt=state_corrupt,
+        state_reset=state_reset,
     )
     raw_counts = _counts_by_invariant(decision.live_observed)
     if dry_run:

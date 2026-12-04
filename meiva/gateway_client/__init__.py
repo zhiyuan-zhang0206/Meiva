@@ -209,25 +209,27 @@ def send_message(
     agent_id: int,
     *,
     content: str | list[dict[str, object]],
-    source: str | None = None,
+    source: str,
     completion_notice: bool = False,
     timeout_seconds: float | None = None,
-    max_retries: int | None = None,
+    max_attempts: int | None = None,
 ) -> None:
     """Deliver with bounded same-key HTTP retries; failures return to the caller.
 
     The gateway's durable inbound key prevents duplicate acceptance after response
     loss. There is no sender journal or delivery after this invocation exits.
+    `max_attempts` caps total HTTP attempts for this call (`1` = single attempt
+    with no transport retries; `None` = context default).
     """
     plan = plans.message_request(
         agent_id,
         content=content,
-        source=_actor_or(source),
+        source=source,
         completion_notice=completion_notice,
         idempotency_key=str(uuid.uuid4()),
         delivery=plans.DeliveryPolicy(
             timeout_seconds=timeout_seconds,
-            max_retries=max_retries,
+            max_attempts=max_attempts,
         ),
     )
     _run(plan, _ctx(None))
