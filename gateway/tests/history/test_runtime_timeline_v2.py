@@ -547,6 +547,50 @@ def _seed_unclosed_turn_stream(
     return agent, ctx, open_turn, fenced_block, uuid4()
 
 
+def test_server_now_is_read_after_loading_drafts(db_conn: psycopg.Connection) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from base.agents.runtime_events.live_drafts import live_drafts_key
+    from base.clock import SYSTEM_TIMERS
+    from base.clock.tests.seeded_rng import seeded_rng
+    from base.events.live.bus import event_bus_config_from_settings
+    from base.events.live.tests.fakes import async_redis_factory
+    from gateway.tests.auth.gateway_config import gateway_test_app, gateway_test_process
+
+    agent, *_ = _seed_unclosed_turn_stream(db_conn, status="running")
+    start = datetime(2026, 12, 4, 5, tzinfo=UTC)
+    now = start
+
+    class DraftClient:
+        async def get(self, key: str) -> None:
+            nonlocal now
+            assert key == live_drafts_key(agent)
+            now += timedelta(milliseconds=350)
+
+        async def aclose(self) -> None:
+            return None
+
+    bus = EventBus(
+        event_bus_config_from_settings(),
+        rng=seeded_rng(),
+        timers=SYSTEM_TIMERS,
+        open_async_redis=async_redis_factory(DraftClient),
+    )
+    with gateway_test_process(now=lambda: now) as process:
+        app = gateway_test_app(process=process)
+        with gateway_test_client(app) as client:
+            original = app.state.bus
+            app.state.bus = bus
+            try:
+                path = f"/api/agents/{agent}/timeline/v2"
+                first = client.get(path)
+                second = client.get(path)
+                assert first.json()["server_now"] == "2026-12-04T05:00:00.350Z"
+                assert second.json()["server_now"] == "2026-12-04T05:00:00.700Z"
+            finally:
+                app.state.bus = original
+
+
 def test_runtime_event_time_constraint_allows_only_pairs(db_conn: psycopg.Connection) -> None:
     agent, *_ = _seed_unclosed_turn_stream(db_conn, status="idling")
     with pytest.raises(psycopg.errors.CheckViolation), db_conn.transaction():

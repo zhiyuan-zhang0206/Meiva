@@ -4,13 +4,14 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from psycopg_pool import AsyncConnectionPool
 from pydantic import ValidationError
 
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from base.agents.history.runtime_locators import source_key
+from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.runtime_events.model import (
     EffectIntent,
     EffectKind,
@@ -20,6 +21,7 @@ from base.agents.runtime_events.model import (
 )
 from base.agents.runtime_events.reader import EventRow, active_stream, page
 from base.agents.runtime_events.store import acknowledge
+from base.agents.runtime_events.timing import TurnTiming
 from base.api_contracts.runtime_event import (
     ActiveDraftBlock,
     RuntimeBodyState,
@@ -30,6 +32,7 @@ from base.api_contracts.runtime_event import (
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.clock.tests.fakes import system_clock
 from base.db import Database, create_agent
 from base.db.transaction import async_write_transaction
 from base.events.live.projection import (
@@ -173,7 +176,7 @@ async def test_native_saver_reopens_the_same_public_stream(
             aops_pool,
             checkpoint_interval=1,
             expected_owner=host,
-            stage_timeline=NativeTimelineWriter(UserDeliveryMode.SDK),
+            stage_timeline=NativeTimelineWriter(UserDeliveryMode.SDK, system_clock().now),
             publish_timeline=committed,
         )
         messages.append(AIMessage(id=f"reply-{revision}", content=f"canary-body-{revision}"))
@@ -210,7 +213,7 @@ async def test_native_saver_reopens_the_same_public_stream(
         aops_pool,
         checkpoint_interval=1,
         expected_owner=host,
-        stage_timeline=NativeTimelineWriter(UserDeliveryMode.SDK),
+        stage_timeline=NativeTimelineWriter(UserDeliveryMode.SDK, system_clock().now),
         publish_timeline=committed,
     )
     _ = await writer.aput(
@@ -280,7 +283,7 @@ async def test_cross_compaction_native_paging_deduplicates_standing_heads_and_su
             aops_pool,
             checkpoint_interval=1,
             expected_owner=host,
-            stage_timeline=NativeTimelineWriter(UserDeliveryMode.SDK),
+            stage_timeline=NativeTimelineWriter(UserDeliveryMode.SDK, system_clock().now),
             publish_timeline=noop_publish,
         )
         checkpoint = empty_checkpoint()
@@ -409,7 +412,7 @@ async def test_native_fork_marks_inherited_prefix_and_skips_parent_publications(
             aops_pool,
             checkpoint_interval=1,
             expected_owner=host,
-            stage_timeline=NativeTimelineWriter(UserDeliveryMode.NAIVE),
+            stage_timeline=NativeTimelineWriter(UserDeliveryMode.NAIVE, system_clock().now),
             publish_timeline=noop_publish,
         )
         checkpoint = empty_checkpoint()
@@ -598,11 +601,55 @@ def test_native_persisted_reply_and_steered_input_start_rule() -> None:
         ),
     ]
     persisted, _ = project_native_messages(
-        agent, 0, scope.context_id, uuid4(), "ckpt-s3", messages, 0, scope
+        agent, 0, scope.context_id, uuid4(), "ckpt-s3", messages, 0, scope, timing=TurnTiming(t0)
     )
     assert persisted[3].started_at == persisted[2].ended_at == t0 + timedelta(seconds=4)
     assert persisted[4].started_at == persisted[4].ended_at == t0 + timedelta(seconds=7)
     assert persisted[5].started_at == persisted[4].ended_at == t0 + timedelta(seconds=7)
+
+
+def test_native_persistence_pairs_each_result_with_its_own_call() -> None:
+    t0 = datetime(2026, 12, 4, 5, tzinfo=UTC)
+    finish = [t0 + timedelta(seconds=second) for second in (1, 4, 6, 7)]
+    context = uuid4()
+    calls = AIMessage(
+        id="assistant-with-two-calls",
+        content="",
+        tool_calls=[
+            {"id": f"call-{index}", "name": "execute_code", "args": {"code": str(index)}}
+            for index in (1, 2)
+        ],
+        additional_kwargs={
+            "meiva_created_at": format_utc_ms(t0),
+            "meiva_block_ended_at": {
+                "0": format_utc_ms(finish[0]),
+                "1": format_utc_ms(finish[1]),
+            },
+        },
+    )
+    outputs = [
+        ToolMessage(
+            id=f"output-{index}",
+            tool_call_id=f"call-{index}",
+            content=str(index),
+            additional_kwargs={
+                "meiva_msg_type": MeivaMsgType.EXEC_OUTPUT.value,
+                "meiva_created_at": format_utc_ms(finish[index + 1]),
+            },
+        )
+        for index in (1, 2)
+    ]
+    scope = TimelineScope(0, context, UserDeliveryMode.NAIVE.value, reference_ready=True)
+    events, _ = project_native_messages(
+        1, 0, context, uuid4(), "fixture", [calls, *outputs], 0, scope, timing=TurnTiming(t0)
+    )
+    assert [event.kind for event in events] == [
+        RuntimeEventKind.TOOL_CALL,
+        RuntimeEventKind.TOOL_CALL,
+        RuntimeEventKind.TOOL_RESULT,
+        RuntimeEventKind.TOOL_RESULT,
+    ]
+    assert [event.started_at for event in events[2:]] == finish[:2]
 
 
 def test_runtime_event_and_draft_timestamp_validation_contracts() -> None:

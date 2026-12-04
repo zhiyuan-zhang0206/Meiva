@@ -11,6 +11,7 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from agent.ownership.hosted import admit_record_writer
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.agents.runtime_events.model import TimelineConflictError
+from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Timers
@@ -25,7 +26,10 @@ from base.lm.harness.session.transcript.record_file import (
 )
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
-from services.agent_runner.agent_host.runtime_timeline import seal_record_timeline
+from services.agent_runner.agent_host.runtime_timeline import (
+    close_dangling_turn,
+    seal_record_timeline,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
     announce_refreshes,
     stage_refresh,
@@ -76,16 +80,20 @@ class HostRecordRecovery:
         delivery_mode: UserDeliveryMode = UserDeliveryMode.SDK,
         publish_head: PublishHead | None = None,
         timers: Timers | None = None,
+        observations: ObservationLedger | None = None,
     ) -> None:
         self._pool = pool
         self._bus = bus
         self._machine = machine
         self._home = home
         self._runtime_owner = runtime_owner
+        self._delivery_mode = delivery_mode
+        self._publish_head = publish_head
         store = RecordStore(
             pool,
             timeline=seal_record_timeline,
-            produce_timeline=RecordTimeline(delivery_mode, UnreadRows()),
+            produce_timeline=RecordTimeline(delivery_mode, UnreadRows(), observations),
+            observations=observations,
             publish_head=publish_head,
         )
 
@@ -152,6 +160,7 @@ class HostRecordRecovery:
             return
         if incarnation is not None:
             await self.recover(incarnation)
+            _ = await self._close_previous_turn(incarnation)
 
     async def before_turn(
         self,
@@ -159,6 +168,8 @@ class HostRecordRecovery:
         harness: Harness,
     ) -> bool:
         await self.recover(incarnation)
+        if not await self._close_previous_turn(incarnation):
+            return False
         try:
             await self._launches.reserve(incarnation, self._machine, harness)
         except _OWNERSHIP_ERRORS as exc:
@@ -178,6 +189,14 @@ class HostRecordRecovery:
                 exc,
             )
         return True
+
+    async def _close_previous_turn(self, incarnation: RuntimeIncarnation) -> bool:
+        async def close() -> None:
+            head = await close_dangling_turn(self._pool, incarnation, self._delivery_mode)
+            if head is not None and self._publish_head is not None:
+                await self._publish_head(incarnation.agent_id, head)
+
+        return await self._run_step(incarnation.agent_id, "close_turn", close)
 
     async def recover(self, incarnation: RuntimeIncarnation) -> None:
         agent_id = incarnation.agent_id

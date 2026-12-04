@@ -1,5 +1,6 @@
 from dataclasses import replace
 from typing import LiteralString, cast
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -201,3 +202,52 @@ def test_agent_status_normalization_is_optional_and_preserves_visibility(
         "SELECT status, claimed_at, payload->>'consumed_without_execution' "
         "FROM inbound_messages WHERE agent_id=96101 AND content='pre-kill backlog'"
     ).fetchone() == ("done", None, "true")
+
+
+def test_runtime_timestamp_migration_accepts_only_empty_or_ordered_pairs(db_url: str) -> None:
+    _ = db_url
+    name = "20261204T052113_runtime-event-timestamps"
+    migration = next(MIGRATIONS_DIR.rglob(f"{name}.sql"))
+    with (
+        throwaway_database("timeline_time_pairs") as url,
+        psycopg.connect(url, autocommit=True) as conn,
+    ):
+        _ = conn.execute(cast(LiteralString, SCHEMA_SQL.read_text()))
+        _ = conn.execute(
+            "ALTER TABLE agent_runtime_events DROP COLUMN started_at, DROP COLUMN ended_at, "
+            "DROP COLUMN turn_anchor"
+        )
+        with conn.transaction():
+            _ = conn.execute(cast(LiteralString, migration.read_text()))
+        _assert_runtime_time_pairs(conn)
+
+
+def _assert_runtime_time_pairs(conn: psycopg.Connection) -> None:
+    agent, context = 96121, uuid4()
+    _ = conn.execute("INSERT INTO agents (id) VALUES (%s)", (agent,))
+    _ = conn.execute(
+        "INSERT INTO agent_harness_epochs (agent_id,seq,harness,switched_by) VALUES (%s,0,'meiva','birth')",
+        (agent,),
+    )
+    _ = conn.execute(
+        "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) VALUES (%s,0,%s,true)",
+        (agent, context),
+    )
+    t0, t1 = "2026-12-04T05:00:00.010Z", "2026-12-04T05:00:00.200Z"
+
+    def insert(seq: int, start: str | None, end: str | None) -> None:
+        _ = conn.execute(
+            """
+            INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,
+                   semantic_digest,provenance,visible,quote_eligible,fact_code,started_at,ended_at)
+            VALUES (%s,%s,0,%s,'history_gap',%s,%s,'host',true,false,0,%s,%s)
+            """,
+            (agent, seq, context, bytes([seq]) * 32, bytes(32), start, end),
+        )
+
+    insert(1, None, None)
+    insert(2, t0, t1)
+    for start, end in ((None, t1), (t0, None), (t1, t0)):
+        with pytest.raises(psycopg.errors.CheckViolation) as raised:
+            insert(3, start, end)
+        assert raised.value.diag.constraint_name == "agent_runtime_events_time_order_check"

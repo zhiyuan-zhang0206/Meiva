@@ -21,6 +21,7 @@ from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.model import SealBatch
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock.tests.fakes import clock_at, system_clock
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.events.live.projection import ChatDelta, ChatStart, TimelineDraft
@@ -197,6 +198,7 @@ class MatrixTurn:
             HostedTurnResources(
                 native_turn=NativeTurn(self.agent, lease.id, 1, no_stop, started_at=opened_at)
             ),
+            clock=clock_at(opened_at),
         )
         payloads: list[str] = []
         writer(ChatStart(agent_id=self.agent, item_id="0.0").model_dump_json(), payloads.append)
@@ -253,7 +255,7 @@ class MatrixTurn:
         else:
             _append_rows(record, opening)
         payloads: list[str] = []
-        observer = ExternalDrafts(pool, owner, _MODE, payloads.append, None)
+        observer = ExternalDrafts(pool, owner, _MODE, payloads.append, None, clock=system_clock())
         await observer.observe(
             TurnStarted(
                 _LIVE_TURN,
@@ -348,7 +350,9 @@ class StartedTurn:
         async with AsyncConnectionPool[AsyncConnection](
             self.source.dsn, min_size=0, max_size=2, open=False
         ) as pool:
-            observer = ExternalDrafts(pool, self.owner, _MODE, published.append, None, bus=bus)
+            observer = ExternalDrafts(
+                pool, self.owner, _MODE, published.append, None, bus=bus, clock=system_clock()
+            )
             await observer.observe(
                 TurnStarted(bridge_turn, TurnOrigin.INPUT, (input_key,), _GENERATION), session
             )
@@ -396,7 +400,9 @@ class StartedTurn:
         async with AsyncConnectionPool[AsyncConnection](
             self.source.dsn, min_size=0, max_size=2, open=False
         ) as pool:
-            observer = ExternalDrafts(pool, self.owner, _MODE, lambda _payload: None, None, bus=bus)
+            observer = ExternalDrafts(
+                pool, self.owner, _MODE, lambda _payload: None, None, bus=bus, clock=system_clock()
+            )
             await observer.observe(
                 TurnStarted(bridge_turn, TurnOrigin.INPUT, (input_key,), _GENERATION), session
             )
@@ -430,7 +436,7 @@ class StartedTurn:
             pool,
             checkpoint_interval=1,
             expected_owner=self.owner.owner,
-            stage_timeline=NativeTimelineWriter(_MODE),
+            stage_timeline=NativeTimelineWriter(_MODE, system_clock().now),
         )
         checkpoint = empty_checkpoint()
         checkpoint["channel_values"]["messages"] = [

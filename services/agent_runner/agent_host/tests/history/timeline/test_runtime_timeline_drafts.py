@@ -24,7 +24,7 @@ from base.agents.runtime_events.live_drafts import (
 from base.api_contracts.runtime_event import ActiveDraftBlock, format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.clock.tests.fakes import clock_over
+from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.db import Database, create_agent
 from base.events.live.bus import EventBus
@@ -447,7 +447,7 @@ async def test_external_drafts_codex_reasoning_text_tools_and_compaction(
     )
     await observer.observe(ToolResult("codex-1", "cmd-1", False, "1 passed"), session_id)
     await observer.observe(TextDelta("codex-1", "All green", "msg-9"), session_id)
-    await observer.observe(AssistantText("codex-1", "All green"), session_id)
+    await observer.observe(AssistantText("codex-1", "All green", block="msg-9"), session_id)
     await observer.observe(ContextCompacted(turn_id="codex-1"), session_id)
 
     parsed = [EVENT_ADAPTER.validate_json(raw) for raw in emitted]
@@ -479,10 +479,12 @@ async def test_external_drafts_claude_keyed_dedup_chunking_and_steered_input(
     )
     steered_id, steered_key = _insert_claimed_inbound(db_conn, agent, "Steered follow-up")
     emitted: list[str] = []
-    observer = ExternalDrafts(aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None)
+    observer = ExternalDrafts(
+        aops_pool, owner, UserDeliveryMode.NAIVE, emitted.append, None, clock=system_clock()
+    )
     await observer.observe(TurnStarted("cl-1", TurnOrigin.INPUT, (), 1), session_id)
     await observer.observe(HarnessReasoningDelta("cl-1", "keyed think", "m1:0"), session_id)
-    await observer.observe(ReasoningText("cl-1", "keyed think"), session_id)
+    await observer.observe(ReasoningText("cl-1", "keyed think", block="m1:0"), session_id)
     await observer.observe(
         ToolUse("cl-1", "tu-big", "Bash", {"command": "cat big.log"}), session_id
     )
@@ -490,7 +492,7 @@ async def test_external_drafts_claude_keyed_dedup_chunking_and_steered_input(
     await observer.observe(ToolResult("cl-1", "tu-big", True, big_output), session_id)
     await observer.observe(InputInContext(steered_key, "cl-1", 1), session_id)
     await observer.observe(TextDelta("cl-1", "Done", "m2:0"), session_id)
-    await observer.observe(AssistantText("cl-1", "Done"), session_id)
+    await observer.observe(AssistantText("cl-1", "Done", block="m2:0"), session_id)
 
     drafts = [TimelineDraft.model_validate_json(raw) for raw in emitted]
     assert [d.text for d in _drafts_by_kind(drafts, "reasoning", nonempty=True)] == ["keyed think"]
@@ -721,7 +723,7 @@ async def test_spec_section4_turn_end_closes_all_open_blocks_before_finish(
         "SELECT COUNT(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='turn_ended'",
         (agent,),
     ).fetchone()
-    assert turn_ended_before is not None and turn_ended_before[0] == 0
+    assert turn_ended_before is not None and turn_ended_before[0] == 1
     await observer.finish(force=True)
     turn_ended_after = db_conn.execute(
         "SELECT COUNT(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='turn_ended'",

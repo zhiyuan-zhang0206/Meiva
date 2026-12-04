@@ -3,8 +3,10 @@
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from pathlib import Path
+from typing import Literal
 
 from agent.db.native_stop import (
     claim_stall_request,
@@ -32,8 +34,14 @@ from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_co
 
 from .completion_decisions import lifecycle_follow_up
 
+type WriteNativeBoundary = Callable[
+    [NativeTurn, Literal["opened", "ended"], datetime], Awaitable[None]
+]
 
-def hosted_native_stops(ctx: MeivaContext, agent_id: int) -> NativeStopAuthority | None:
+
+def hosted_native_stops(
+    ctx: MeivaContext, agent_id: int, *, write_boundary: WriteNativeBoundary
+) -> NativeStopAuthority | None:
     incarnation = ctx.original_incarnation
     if incarnation is None or (lease := incarnation.write_lease) is None:
         return None
@@ -44,13 +52,16 @@ def hosted_native_stops(ctx: MeivaContext, agent_id: int) -> NativeStopAuthority
 
     async def open_turn(number: int) -> NativeTurn:
         await fence_retired_stops(pool, incarnation, number)
-        return NativeTurn(
+        started_at = ctx.require_clock().now()
+        turn = NativeTurn(
             agent_id,
             lease.id,
             number,
             partial(claim_stop_request, pool, incarnation, number),
-            started_at=ctx.require_clock().now(),
+            started_at=started_at,
         )
+        await write_boundary(turn, "opened", started_at)
+        return turn
 
     return NativeStopAuthority(
         open_turn,
@@ -67,6 +78,7 @@ class InvocationHooks:
     bus: EventBus | None = None
     read_extent: RecordExtentReader | None = None
     join_session: Callable[[int], Awaitable[None]] | None = None
+    write_native_boundary: WriteNativeBoundary | None = None
 
 
 async def drive_native_session(
@@ -103,10 +115,22 @@ async def _drive_updates(
         while True:
             turn += 1
             with turn_span(agent_id=agent_id, turn=turn):
-                await session.submit(turn)
-                observed = await anext(updates)
-                async with database_phase():
-                    completed = await session.reconcile(observed, planned_stop=planned_stop())
+                previous = ctx.native_turn
+                try:
+                    await session.submit(turn)
+                    observed = await anext(updates)
+                    async with database_phase():
+                        completed = await session.reconcile(observed, planned_stop=planned_stop())
+                finally:
+                    current = ctx.native_turn
+                    if (
+                        current is not None
+                        and current is not previous
+                        and hooks.write_native_boundary
+                    ):
+                        await hooks.write_native_boundary(
+                            current, "ended", ctx.require_clock().now()
+                        )
                 if completed.aborted:
                     return aborted_outcome(completed)
                 if completed.lifecycle_requested:

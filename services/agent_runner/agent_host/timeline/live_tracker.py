@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 
 from base.agents.runtime_events.live_drafts import (
     RuntimeDraftSnapshot,
@@ -30,11 +30,10 @@ from base.log import logger
 _CHUNK_SIZE = 16384
 _MAX_DRAFT_BLOCKS = 512
 _SNAPSHOT_INTERVAL_S = 0.5
-_FALLBACK_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
-def now_utc(clock: Clock | None) -> datetime:
-    return truncate_utc_ms(clock.now() if clock is not None else _FALLBACK_EPOCH)
+def now_utc(clock: Clock) -> datetime:
+    return truncate_utc_ms(clock.now())
 
 
 def _chunk_text(text: str) -> list[str]:

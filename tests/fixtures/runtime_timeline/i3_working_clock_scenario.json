@@ -27,14 +27,30 @@
         {
           "schema_version": 2,
           "agent_id": 101,
+          "seq": "1",
+          "epoch": 0,
+          "context_id": "ctx-i3-scenario",
+          "kind": "turn_opened",
+          "source_key": "i3-scenario-seq-1-AAAAAAAAAAAAAAAAAAAAAAAAA",
+          "turn_id": "turn-i3-scenario",
+          "block_id": null,
+          "provenance": "host",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "body_state": "no_body",
+          "body": null
+        },
+        {
+          "schema_version": 2,
+          "agent_id": 101,
           "seq": "2",
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "input",
-          "source_key": "i3-scenario-seq-02-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-2-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-input-1",
-          "provenance": "inbound",
+          "provenance": "native",
           "started_at": "2026-12-04T05:00:00.000Z",
           "ended_at": "2026-12-04T05:00:00.000Z",
           "body_state": "available",
@@ -47,7 +63,20 @@
           }
         }
       ],
-      "active_drafts": [],
+      "active_drafts": [
+        {
+          "turn_id": "turn-i3-scenario",
+          "block_id": "blk-input-1",
+          "kind": "input",
+          "delta_seq": "1",
+          "text": "Inspect cluster status and report progress",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "done": true,
+          "source": "user",
+          "inbound_id": 1001
+        }
+      ],
       "delivery_mode": "prefix",
       "server_now": "2026-12-04T05:00:01.000Z"
     },
@@ -71,14 +100,30 @@
         {
           "schema_version": 2,
           "agent_id": 101,
+          "seq": "1",
+          "epoch": 0,
+          "context_id": "ctx-i3-scenario",
+          "kind": "turn_opened",
+          "source_key": "i3-scenario-seq-1-AAAAAAAAAAAAAAAAAAAAAAAAA",
+          "turn_id": "turn-i3-scenario",
+          "block_id": null,
+          "provenance": "host",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "body_state": "no_body",
+          "body": null
+        },
+        {
+          "schema_version": 2,
+          "agent_id": 101,
           "seq": "2",
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "input",
-          "source_key": "i3-scenario-seq-02-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-2-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-input-1",
-          "provenance": "inbound",
+          "provenance": "native",
           "started_at": "2026-12-04T05:00:00.000Z",
           "ended_at": "2026-12-04T05:00:00.000Z",
           "body_state": "available",
@@ -94,9 +139,21 @@
       "active_drafts": [
         {
           "turn_id": "turn-i3-scenario",
+          "block_id": "blk-input-1",
+          "kind": "input",
+          "delta_seq": "1",
+          "text": "Inspect cluster status and report progress",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "done": true,
+          "source": "user",
+          "inbound_id": 1001
+        },
+        {
+          "turn_id": "turn-i3-scenario",
           "block_id": "blk-reason-1",
           "kind": "reasoning",
-          "delta_seq": "1",
+          "delta_seq": "2",
           "text": "Checking service ",
           "started_at": "2026-12-04T05:00:00.000Z",
           "ended_at": null,
@@ -126,14 +183,30 @@
         {
           "schema_version": 2,
           "agent_id": 101,
+          "seq": "1",
+          "epoch": 0,
+          "context_id": "ctx-i3-scenario",
+          "kind": "turn_opened",
+          "source_key": "i3-scenario-seq-1-AAAAAAAAAAAAAAAAAAAAAAAAA",
+          "turn_id": "turn-i3-scenario",
+          "block_id": null,
+          "provenance": "host",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "body_state": "no_body",
+          "body": null
+        },
+        {
+          "schema_version": 2,
+          "agent_id": 101,
           "seq": "2",
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "input",
-          "source_key": "i3-scenario-seq-02-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-2-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-input-1",
-          "provenance": "inbound",
+          "provenance": "native",
           "started_at": "2026-12-04T05:00:00.000Z",
           "ended_at": "2026-12-04T05:00:00.000Z",
           "body_state": "available",
@@ -149,9 +222,21 @@
       "active_drafts": [
         {
           "turn_id": "turn-i3-scenario",
+          "block_id": "blk-input-1",
+          "kind": "input",
+          "delta_seq": "1",
+          "text": "Inspect cluster status and report progress",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "done": true,
+          "source": "user",
+          "inbound_id": 1001
+        },
+        {
+          "turn_id": "turn-i3-scenario",
           "block_id": "blk-reason-1",
           "kind": "reasoning",
-          "delta_seq": "2",
+          "delta_seq": "4",
           "text": "Checking service health first.",
           "started_at": "2026-12-04T05:00:00.000Z",
           "ended_at": "2026-12-04T05:00:04.000Z",
@@ -161,16 +246,15 @@
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-tool-1",
           "kind": "tool_call",
-          "delta_seq": "1",
+          "delta_seq": "3",
           "text": "meiva status --json",
           "started_at": "2026-12-04T05:00:04.000Z",
           "ended_at": "2026-12-04T05:00:05.000Z",
-          "done": true,
-          "source": "bash"
+          "done": true
         },
         {
           "turn_id": "turn-i3-scenario",
-          "block_id": "blk-tool-1",
+          "block_id": "blk-tool-result-1",
           "kind": "tool_result",
           "delta_seq": "2",
           "text": "all 5 runners healthy",
@@ -195,16 +279,35 @@
       "fence": [
         "blk-reason-1",
         "blk-tool-1",
-        "blk-tool-1",
+        "blk-tool-result-1",
         "blk-reply-1"
       ],
       "fence_after_seq": null,
       "reset_window": false,
       "quote_eligible": [
         "2",
+        "3",
+        "4",
+        "5",
         "6"
       ],
       "items": [
+        {
+          "schema_version": 2,
+          "agent_id": 101,
+          "seq": "1",
+          "epoch": 0,
+          "context_id": "ctx-i3-scenario",
+          "kind": "turn_opened",
+          "source_key": "i3-scenario-seq-1-AAAAAAAAAAAAAAAAAAAAAAAAA",
+          "turn_id": "turn-i3-scenario",
+          "block_id": null,
+          "provenance": "host",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "body_state": "no_body",
+          "body": null
+        },
         {
           "schema_version": 2,
           "agent_id": 101,
@@ -212,10 +315,10 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "input",
-          "source_key": "i3-scenario-seq-02-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-2-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-input-1",
-          "provenance": "inbound",
+          "provenance": "native",
           "started_at": "2026-12-04T05:00:00.000Z",
           "ended_at": "2026-12-04T05:00:00.000Z",
           "body_state": "available",
@@ -234,7 +337,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "reasoning",
-          "source_key": "i3-scenario-seq-03-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-3-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-reason-1",
           "provenance": "native",
@@ -243,8 +346,7 @@
           "body_state": "available",
           "body": {
             "type": "reasoning",
-            "text": "Checking service health first.",
-            "created_at": "2026-12-04T05:00:04.000Z"
+            "text": "Checking service health first."
           }
         },
         {
@@ -254,7 +356,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "tool_call",
-          "source_key": "i3-scenario-seq-04-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-4-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-tool-1",
           "provenance": "native",
@@ -263,9 +365,7 @@
           "body_state": "available",
           "body": {
             "type": "tool_call",
-            "text": "meiva status --json",
-            "created_at": "2026-12-04T05:00:05.000Z",
-            "source": "bash"
+            "text": "meiva status --json"
           }
         },
         {
@@ -275,17 +375,16 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "tool_result",
-          "source_key": "i3-scenario-seq-05-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-5-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
-          "block_id": "blk-tool-1",
+          "block_id": "blk-tool-result-1",
           "provenance": "native",
           "started_at": "2026-12-04T05:00:05.000Z",
           "ended_at": "2026-12-04T05:00:08.000Z",
           "body_state": "available",
           "body": {
             "type": "tool_result",
-            "text": "all 5 runners healthy",
-            "created_at": "2026-12-04T05:00:08.000Z"
+            "text": "all 5 runners healthy"
           }
         },
         {
@@ -295,7 +394,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "reply",
-          "source_key": "i3-scenario-seq-06-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-6-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-reply-1",
           "provenance": "native",
@@ -305,13 +404,25 @@
           "body": {
             "type": "reply",
             "text": "Initial health check passed; running verification next.",
-            "created_at": "2026-12-04T05:00:10.000Z",
             "user_facing": true,
-            "publication_key": "assistant:msg-1:0.0"
+            "publication_key": "assistant:i3-reply-1:0.0"
           }
         }
       ],
-      "active_drafts": [],
+      "active_drafts": [
+        {
+          "turn_id": "turn-i3-scenario",
+          "block_id": "blk-input-1",
+          "kind": "input",
+          "delta_seq": "1",
+          "text": "Inspect cluster status and report progress",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "done": true,
+          "source": "user",
+          "inbound_id": 1001
+        }
+      ],
       "delivery_mode": "prefix",
       "server_now": "2026-12-04T05:00:11.000Z"
     },
@@ -328,16 +439,35 @@
       "fence": [
         "blk-reason-1",
         "blk-tool-1",
-        "blk-tool-1",
+        "blk-tool-result-1",
         "blk-reply-1"
       ],
       "fence_after_seq": null,
       "reset_window": false,
       "quote_eligible": [
         "2",
+        "3",
+        "4",
+        "5",
         "6"
       ],
       "items": [
+        {
+          "schema_version": 2,
+          "agent_id": 101,
+          "seq": "1",
+          "epoch": 0,
+          "context_id": "ctx-i3-scenario",
+          "kind": "turn_opened",
+          "source_key": "i3-scenario-seq-1-AAAAAAAAAAAAAAAAAAAAAAAAA",
+          "turn_id": "turn-i3-scenario",
+          "block_id": null,
+          "provenance": "host",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "body_state": "no_body",
+          "body": null
+        },
         {
           "schema_version": 2,
           "agent_id": 101,
@@ -345,10 +475,10 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "input",
-          "source_key": "i3-scenario-seq-02-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-2-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-input-1",
-          "provenance": "inbound",
+          "provenance": "native",
           "started_at": "2026-12-04T05:00:00.000Z",
           "ended_at": "2026-12-04T05:00:00.000Z",
           "body_state": "available",
@@ -367,7 +497,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "reasoning",
-          "source_key": "i3-scenario-seq-03-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-3-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-reason-1",
           "provenance": "native",
@@ -376,8 +506,7 @@
           "body_state": "available",
           "body": {
             "type": "reasoning",
-            "text": "Checking service health first.",
-            "created_at": "2026-12-04T05:00:04.000Z"
+            "text": "Checking service health first."
           }
         },
         {
@@ -387,7 +516,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "tool_call",
-          "source_key": "i3-scenario-seq-04-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-4-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-tool-1",
           "provenance": "native",
@@ -396,9 +525,7 @@
           "body_state": "available",
           "body": {
             "type": "tool_call",
-            "text": "meiva status --json",
-            "created_at": "2026-12-04T05:00:05.000Z",
-            "source": "bash"
+            "text": "meiva status --json"
           }
         },
         {
@@ -408,17 +535,16 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "tool_result",
-          "source_key": "i3-scenario-seq-05-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-5-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
-          "block_id": "blk-tool-1",
+          "block_id": "blk-tool-result-1",
           "provenance": "native",
           "started_at": "2026-12-04T05:00:05.000Z",
           "ended_at": "2026-12-04T05:00:08.000Z",
           "body_state": "available",
           "body": {
             "type": "tool_result",
-            "text": "all 5 runners healthy",
-            "created_at": "2026-12-04T05:00:08.000Z"
+            "text": "all 5 runners healthy"
           }
         },
         {
@@ -428,7 +554,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "reply",
-          "source_key": "i3-scenario-seq-06-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-6-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-reply-1",
           "provenance": "native",
@@ -438,18 +564,29 @@
           "body": {
             "type": "reply",
             "text": "Initial health check passed; running verification next.",
-            "created_at": "2026-12-04T05:00:10.000Z",
             "user_facing": true,
-            "publication_key": "assistant:msg-1:0.0"
+            "publication_key": "assistant:i3-reply-1:0.0"
           }
         }
       ],
       "active_drafts": [
         {
           "turn_id": "turn-i3-scenario",
+          "block_id": "blk-input-1",
+          "kind": "input",
+          "delta_seq": "1",
+          "text": "Inspect cluster status and report progress",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "done": true,
+          "source": "user",
+          "inbound_id": 1001
+        },
+        {
+          "turn_id": "turn-i3-scenario",
           "block_id": "blk-reason-2",
           "kind": "reasoning",
-          "delta_seq": "1",
+          "delta_seq": "2",
           "text": "Continuing verification ",
           "started_at": "2026-12-04T05:00:10.000Z",
           "ended_at": null,
@@ -461,9 +598,9 @@
     },
     "mid_turn_steered_input": {
       "route": "v2",
-      "head_seq": "6",
+      "head_seq": "8",
       "retention_floor": "0",
-      "scanned_through": "6",
+      "scanned_through": "8",
       "active_epoch": 0,
       "active_context_id": "ctx-i3-scenario",
       "active_turn_id": "turn-i3-scenario",
@@ -472,16 +609,38 @@
       "fence": [
         "blk-reason-1",
         "blk-tool-1",
-        "blk-tool-1",
-        "blk-reply-1"
+        "blk-tool-result-1",
+        "blk-reply-1",
+        "blk-reason-2"
       ],
       "fence_after_seq": null,
       "reset_window": false,
       "quote_eligible": [
         "2",
-        "6"
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8"
       ],
       "items": [
+        {
+          "schema_version": 2,
+          "agent_id": 101,
+          "seq": "1",
+          "epoch": 0,
+          "context_id": "ctx-i3-scenario",
+          "kind": "turn_opened",
+          "source_key": "i3-scenario-seq-1-AAAAAAAAAAAAAAAAAAAAAAAAA",
+          "turn_id": "turn-i3-scenario",
+          "block_id": null,
+          "provenance": "host",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "body_state": "no_body",
+          "body": null
+        },
         {
           "schema_version": 2,
           "agent_id": 101,
@@ -489,10 +648,10 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "input",
-          "source_key": "i3-scenario-seq-02-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-2-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-input-1",
-          "provenance": "inbound",
+          "provenance": "native",
           "started_at": "2026-12-04T05:00:00.000Z",
           "ended_at": "2026-12-04T05:00:00.000Z",
           "body_state": "available",
@@ -511,7 +670,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "reasoning",
-          "source_key": "i3-scenario-seq-03-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-3-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-reason-1",
           "provenance": "native",
@@ -520,8 +679,7 @@
           "body_state": "available",
           "body": {
             "type": "reasoning",
-            "text": "Checking service health first.",
-            "created_at": "2026-12-04T05:00:04.000Z"
+            "text": "Checking service health first."
           }
         },
         {
@@ -531,7 +689,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "tool_call",
-          "source_key": "i3-scenario-seq-04-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-4-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-tool-1",
           "provenance": "native",
@@ -540,9 +698,7 @@
           "body_state": "available",
           "body": {
             "type": "tool_call",
-            "text": "meiva status --json",
-            "created_at": "2026-12-04T05:00:05.000Z",
-            "source": "bash"
+            "text": "meiva status --json"
           }
         },
         {
@@ -552,17 +708,16 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "tool_result",
-          "source_key": "i3-scenario-seq-05-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-5-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
-          "block_id": "blk-tool-1",
+          "block_id": "blk-tool-result-1",
           "provenance": "native",
           "started_at": "2026-12-04T05:00:05.000Z",
           "ended_at": "2026-12-04T05:00:08.000Z",
           "body_state": "available",
           "body": {
             "type": "tool_result",
-            "text": "all 5 runners healthy",
-            "created_at": "2026-12-04T05:00:08.000Z"
+            "text": "all 5 runners healthy"
           }
         },
         {
@@ -572,7 +727,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "reply",
-          "source_key": "i3-scenario-seq-06-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-6-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-reply-1",
           "provenance": "native",
@@ -582,22 +737,64 @@
           "body": {
             "type": "reply",
             "text": "Initial health check passed; running verification next.",
-            "created_at": "2026-12-04T05:00:10.000Z",
             "user_facing": true,
-            "publication_key": "assistant:msg-1:0.0"
+            "publication_key": "assistant:i3-reply-1:0.0"
+          }
+        },
+        {
+          "schema_version": 2,
+          "agent_id": 101,
+          "seq": "7",
+          "epoch": 0,
+          "context_id": "ctx-i3-scenario",
+          "kind": "reasoning",
+          "source_key": "i3-scenario-seq-7-AAAAAAAAAAAAAAAAAAAAAAAAA",
+          "turn_id": "turn-i3-scenario",
+          "block_id": "blk-reason-2",
+          "provenance": "native",
+          "started_at": "2026-12-04T05:00:10.000Z",
+          "ended_at": "2026-12-04T05:00:13.000Z",
+          "body_state": "available",
+          "body": {
+            "type": "reasoning",
+            "text": "Continuing verification after visible reply."
+          }
+        },
+        {
+          "schema_version": 2,
+          "agent_id": 101,
+          "seq": "8",
+          "epoch": 0,
+          "context_id": "ctx-i3-scenario",
+          "kind": "input",
+          "source_key": "i3-scenario-seq-8-AAAAAAAAAAAAAAAAAAAAAAAAA",
+          "turn_id": "turn-i3-scenario",
+          "block_id": "blk-input-2",
+          "provenance": "native",
+          "started_at": "2026-12-04T05:00:14.000Z",
+          "ended_at": "2026-12-04T05:00:14.000Z",
+          "body_state": "available",
+          "body": {
+            "type": "input",
+            "text": "Also include disk usage summary",
+            "created_at": "2026-12-04T05:00:14.000Z",
+            "source": "user",
+            "inbound_id": 1002
           }
         }
       ],
       "active_drafts": [
         {
           "turn_id": "turn-i3-scenario",
-          "block_id": "blk-reason-2",
-          "kind": "reasoning",
-          "delta_seq": "2",
-          "text": "Continuing verification after visible reply.",
-          "started_at": "2026-12-04T05:00:10.000Z",
-          "ended_at": "2026-12-04T05:00:13.000Z",
-          "done": true
+          "block_id": "blk-input-1",
+          "kind": "input",
+          "delta_seq": "1",
+          "text": "Inspect cluster status and report progress",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "done": true,
+          "source": "user",
+          "inbound_id": 1001
         },
         {
           "turn_id": "turn-i3-scenario",
@@ -635,19 +832,16 @@
       "active_turn_id": null,
       "active_turn_started_at": null,
       "older_before_seq": null,
-      "fence": [
-        "blk-reason-1",
-        "blk-tool-1",
-        "blk-tool-1",
-        "blk-reply-1",
-        "blk-reason-2",
-        "blk-reply-2"
-      ],
+      "fence": [],
       "fence_after_seq": null,
       "reset_window": false,
       "quote_eligible": [
         "2",
+        "3",
+        "4",
+        "5",
         "6",
+        "7",
         "8",
         "9"
       ],
@@ -655,14 +849,30 @@
         {
           "schema_version": 2,
           "agent_id": 101,
+          "seq": "1",
+          "epoch": 0,
+          "context_id": "ctx-i3-scenario",
+          "kind": "turn_opened",
+          "source_key": "i3-scenario-seq-1-AAAAAAAAAAAAAAAAAAAAAAAAA",
+          "turn_id": "turn-i3-scenario",
+          "block_id": null,
+          "provenance": "host",
+          "started_at": "2026-12-04T05:00:00.000Z",
+          "ended_at": "2026-12-04T05:00:00.000Z",
+          "body_state": "no_body",
+          "body": null
+        },
+        {
+          "schema_version": 2,
+          "agent_id": 101,
           "seq": "2",
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "input",
-          "source_key": "i3-scenario-seq-02-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-2-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-input-1",
-          "provenance": "inbound",
+          "provenance": "native",
           "started_at": "2026-12-04T05:00:00.000Z",
           "ended_at": "2026-12-04T05:00:00.000Z",
           "body_state": "available",
@@ -681,7 +891,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "reasoning",
-          "source_key": "i3-scenario-seq-03-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-3-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-reason-1",
           "provenance": "native",
@@ -690,8 +900,7 @@
           "body_state": "available",
           "body": {
             "type": "reasoning",
-            "text": "Checking service health first.",
-            "created_at": "2026-12-04T05:00:04.000Z"
+            "text": "Checking service health first."
           }
         },
         {
@@ -701,7 +910,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "tool_call",
-          "source_key": "i3-scenario-seq-04-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-4-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-tool-1",
           "provenance": "native",
@@ -710,9 +919,7 @@
           "body_state": "available",
           "body": {
             "type": "tool_call",
-            "text": "meiva status --json",
-            "created_at": "2026-12-04T05:00:05.000Z",
-            "source": "bash"
+            "text": "meiva status --json"
           }
         },
         {
@@ -722,17 +929,16 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "tool_result",
-          "source_key": "i3-scenario-seq-05-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-5-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
-          "block_id": "blk-tool-1",
+          "block_id": "blk-tool-result-1",
           "provenance": "native",
           "started_at": "2026-12-04T05:00:05.000Z",
           "ended_at": "2026-12-04T05:00:08.000Z",
           "body_state": "available",
           "body": {
             "type": "tool_result",
-            "text": "all 5 runners healthy",
-            "created_at": "2026-12-04T05:00:08.000Z"
+            "text": "all 5 runners healthy"
           }
         },
         {
@@ -742,7 +948,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "reply",
-          "source_key": "i3-scenario-seq-06-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-6-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-reply-1",
           "provenance": "native",
@@ -752,9 +958,8 @@
           "body": {
             "type": "reply",
             "text": "Initial health check passed; running verification next.",
-            "created_at": "2026-12-04T05:00:10.000Z",
             "user_facing": true,
-            "publication_key": "assistant:msg-1:0.0"
+            "publication_key": "assistant:i3-reply-1:0.0"
           }
         },
         {
@@ -764,7 +969,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "reasoning",
-          "source_key": "i3-scenario-seq-07-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-7-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-reason-2",
           "provenance": "native",
@@ -773,8 +978,7 @@
           "body_state": "available",
           "body": {
             "type": "reasoning",
-            "text": "Continuing verification after visible reply.",
-            "created_at": "2026-12-04T05:00:13.000Z"
+            "text": "Continuing verification after visible reply."
           }
         },
         {
@@ -784,10 +988,10 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "input",
-          "source_key": "i3-scenario-seq-08-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-8-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-input-2",
-          "provenance": "inbound",
+          "provenance": "native",
           "started_at": "2026-12-04T05:00:14.000Z",
           "ended_at": "2026-12-04T05:00:14.000Z",
           "body_state": "available",
@@ -806,7 +1010,7 @@
           "epoch": 0,
           "context_id": "ctx-i3-scenario",
           "kind": "reply",
-          "source_key": "i3-scenario-seq-09-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "source_key": "i3-scenario-seq-9-AAAAAAAAAAAAAAAAAAAAAAAAA",
           "turn_id": "turn-i3-scenario",
           "block_id": "blk-reply-2",
           "provenance": "native",
@@ -816,10 +1020,25 @@
           "body": {
             "type": "reply",
             "text": "Verification complete and disk usage is nominal.",
-            "created_at": "2026-12-04T05:00:18.000Z",
             "user_facing": true,
-            "publication_key": "assistant:msg-2:0.0"
+            "publication_key": "assistant:i3-reply-2:0.0"
           }
+        },
+        {
+          "schema_version": 2,
+          "agent_id": 101,
+          "seq": "10",
+          "epoch": 0,
+          "context_id": "ctx-i3-scenario",
+          "kind": "turn_ended",
+          "source_key": "i3-scenario-seq-10-AAAAAAAAAAAAAAAAAAAAAAAA",
+          "turn_id": "turn-i3-scenario",
+          "block_id": null,
+          "provenance": "host",
+          "started_at": "2026-12-04T05:00:18.000Z",
+          "ended_at": "2026-12-04T05:00:18.000Z",
+          "body_state": "no_body",
+          "body": null
         }
       ],
       "active_drafts": [],
@@ -827,7 +1046,29 @@
       "server_now": "2026-12-04T05:00:19.000Z"
     }
   },
+  "agent_updated": {
+    "agent_id": 101,
+    "role": "agent_updated"
+  },
   "sse_frames": [
+    {
+      "agent_id": 101,
+      "role": "timeline_draft",
+      "epoch": 0,
+      "context_id": "ctx-i3-scenario",
+      "turn_id": "turn-i3-scenario",
+      "block_id": "blk-input-1",
+      "kind": "input",
+      "delta_seq": "1",
+      "op": "replace",
+      "text": "Inspect cluster status and report progress",
+      "started_at": "2026-12-04T05:00:00.000Z",
+      "ended_at": "2026-12-04T05:00:00.000Z",
+      "done": true,
+      "source": "user",
+      "inbound_id": 1001,
+      "is_error": null
+    },
     {
       "agent_id": 101,
       "role": "timeline_draft",
@@ -838,7 +1079,7 @@
       "kind": "reasoning",
       "delta_seq": "1",
       "op": "append",
-      "text": "Checking service ",
+      "text": "",
       "started_at": "2026-12-04T05:00:00.000Z",
       "ended_at": null,
       "done": null,
@@ -856,7 +1097,43 @@
       "kind": "reasoning",
       "delta_seq": "2",
       "op": "append",
+      "text": "Checking service ",
+      "started_at": "2026-12-04T05:00:00.000Z",
+      "ended_at": null,
+      "done": null,
+      "source": null,
+      "inbound_id": null,
+      "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_draft",
+      "epoch": 0,
+      "context_id": "ctx-i3-scenario",
+      "turn_id": "turn-i3-scenario",
+      "block_id": "blk-reason-1",
+      "kind": "reasoning",
+      "delta_seq": "3",
+      "op": "append",
       "text": "health first.",
+      "started_at": "2026-12-04T05:00:00.000Z",
+      "ended_at": null,
+      "done": null,
+      "source": null,
+      "inbound_id": null,
+      "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_draft",
+      "epoch": 0,
+      "context_id": "ctx-i3-scenario",
+      "turn_id": "turn-i3-scenario",
+      "block_id": "blk-reason-1",
+      "kind": "reasoning",
+      "delta_seq": "4",
+      "op": "append",
+      "text": "",
       "started_at": "2026-12-04T05:00:00.000Z",
       "ended_at": "2026-12-04T05:00:04.000Z",
       "done": true,
@@ -873,29 +1150,11 @@
       "block_id": "blk-tool-1",
       "kind": "tool_call",
       "delta_seq": "1",
-      "op": "replace",
-      "text": "meiva status --json",
-      "started_at": "2026-12-04T05:00:04.000Z",
-      "ended_at": "2026-12-04T05:00:05.000Z",
-      "done": true,
-      "source": "bash",
-      "inbound_id": null,
-      "is_error": null
-    },
-    {
-      "agent_id": 101,
-      "role": "timeline_draft",
-      "epoch": 0,
-      "context_id": "ctx-i3-scenario",
-      "turn_id": "turn-i3-scenario",
-      "block_id": "blk-tool-1",
-      "kind": "tool_result",
-      "delta_seq": "1",
       "op": "append",
       "text": "",
-      "started_at": "2026-12-04T05:00:05.000Z",
+      "started_at": "2026-12-04T05:00:04.000Z",
       "ended_at": null,
-      "done": false,
+      "done": null,
       "source": null,
       "inbound_id": null,
       "is_error": null
@@ -907,6 +1166,60 @@
       "context_id": "ctx-i3-scenario",
       "turn_id": "turn-i3-scenario",
       "block_id": "blk-tool-1",
+      "kind": "tool_call",
+      "delta_seq": "2",
+      "op": "append",
+      "text": "meiva status --json",
+      "started_at": "2026-12-04T05:00:04.000Z",
+      "ended_at": null,
+      "done": null,
+      "source": null,
+      "inbound_id": null,
+      "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_draft",
+      "epoch": 0,
+      "context_id": "ctx-i3-scenario",
+      "turn_id": "turn-i3-scenario",
+      "block_id": "blk-tool-1",
+      "kind": "tool_call",
+      "delta_seq": "3",
+      "op": "append",
+      "text": "",
+      "started_at": "2026-12-04T05:00:04.000Z",
+      "ended_at": "2026-12-04T05:00:05.000Z",
+      "done": true,
+      "source": null,
+      "inbound_id": null,
+      "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_draft",
+      "epoch": 0,
+      "context_id": "ctx-i3-scenario",
+      "turn_id": "turn-i3-scenario",
+      "block_id": "blk-tool-result-1",
+      "kind": "tool_result",
+      "delta_seq": "1",
+      "op": "append",
+      "text": "",
+      "started_at": "2026-12-04T05:00:05.000Z",
+      "ended_at": null,
+      "done": null,
+      "source": null,
+      "inbound_id": null,
+      "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_draft",
+      "epoch": 0,
+      "context_id": "ctx-i3-scenario",
+      "turn_id": "turn-i3-scenario",
+      "block_id": "blk-tool-result-1",
       "kind": "tool_result",
       "delta_seq": "2",
       "op": "replace",
@@ -948,11 +1261,35 @@
       "op": "append",
       "text": "running verification next.",
       "started_at": "2026-12-04T05:00:08.000Z",
+      "ended_at": null,
+      "done": null,
+      "source": null,
+      "inbound_id": null,
+      "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_draft",
+      "epoch": 0,
+      "context_id": "ctx-i3-scenario",
+      "turn_id": "turn-i3-scenario",
+      "block_id": "blk-reply-1",
+      "kind": "reply",
+      "delta_seq": "3",
+      "op": "append",
+      "text": "",
+      "started_at": "2026-12-04T05:00:08.000Z",
       "ended_at": "2026-12-04T05:00:10.000Z",
       "done": true,
       "source": null,
       "inbound_id": null,
       "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_head",
+      "head_seq": "6",
+      "freshness": "fresh"
     },
     {
       "agent_id": 101,
@@ -964,7 +1301,7 @@
       "kind": "reasoning",
       "delta_seq": "1",
       "op": "append",
-      "text": "Continuing verification ",
+      "text": "",
       "started_at": "2026-12-04T05:00:10.000Z",
       "ended_at": null,
       "done": null,
@@ -982,7 +1319,43 @@
       "kind": "reasoning",
       "delta_seq": "2",
       "op": "append",
+      "text": "Continuing verification ",
+      "started_at": "2026-12-04T05:00:10.000Z",
+      "ended_at": null,
+      "done": null,
+      "source": null,
+      "inbound_id": null,
+      "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_draft",
+      "epoch": 0,
+      "context_id": "ctx-i3-scenario",
+      "turn_id": "turn-i3-scenario",
+      "block_id": "blk-reason-2",
+      "kind": "reasoning",
+      "delta_seq": "3",
+      "op": "append",
       "text": "after visible reply.",
+      "started_at": "2026-12-04T05:00:10.000Z",
+      "ended_at": null,
+      "done": null,
+      "source": null,
+      "inbound_id": null,
+      "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_draft",
+      "epoch": 0,
+      "context_id": "ctx-i3-scenario",
+      "turn_id": "turn-i3-scenario",
+      "block_id": "blk-reason-2",
+      "kind": "reasoning",
+      "delta_seq": "4",
+      "op": "append",
+      "text": "",
       "started_at": "2026-12-04T05:00:10.000Z",
       "ended_at": "2026-12-04T05:00:13.000Z",
       "done": true,
@@ -1028,6 +1401,12 @@
     },
     {
       "agent_id": 101,
+      "role": "timeline_head",
+      "head_seq": "8",
+      "freshness": "fresh"
+    },
+    {
+      "agent_id": 101,
       "role": "timeline_draft",
       "epoch": 0,
       "context_id": "ctx-i3-scenario",
@@ -1037,6 +1416,24 @@
       "delta_seq": "2",
       "op": "append",
       "text": "and disk usage is nominal.",
+      "started_at": "2026-12-04T05:00:14.000Z",
+      "ended_at": null,
+      "done": null,
+      "source": null,
+      "inbound_id": null,
+      "is_error": null
+    },
+    {
+      "agent_id": 101,
+      "role": "timeline_draft",
+      "epoch": 0,
+      "context_id": "ctx-i3-scenario",
+      "turn_id": "turn-i3-scenario",
+      "block_id": "blk-reply-2",
+      "kind": "reply",
+      "delta_seq": "3",
+      "op": "append",
+      "text": "",
       "started_at": "2026-12-04T05:00:14.000Z",
       "ended_at": "2026-12-04T05:00:18.000Z",
       "done": true,

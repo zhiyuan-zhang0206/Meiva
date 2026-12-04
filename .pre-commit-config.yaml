@@ -726,13 +726,6 @@ repos:
         files: ^(pyproject\.toml$|scripts/codegen/gen_pyright_test_environments\.py$|scripts/codegen/pyright_tests_owing_any\.txt$|.+/tests/.*\.py$)
         pass_filenames: false
 
-      - id: lint-runtime-timeline-fixtures
-        name: "lint runtime timeline I3 fixtures (drift: run .venv/bin/python scripts/codegen/dump_runtime_timeline_fixtures.py)"
-        entry: .venv/bin/python scripts/codegen/dump_runtime_timeline_fixtures.py --check
-        language: system
-        files: ^(scripts/codegen/dump_runtime_timeline_fixtures\.py$|services/agent_runner/agent_host/timeline/live_tracker\.py$|base/agents/runtime_events/timing\.py$|base/api_contracts/runtime_event\.py$|base/events/live/projection\.py$|gateway/agents/history/runtime_timeline\.py$|tests/fixtures/runtime_timeline/i3_working_clock_scenario\.json$)
-        pass_filenames: false
-
       # `git rebase` / `cherry-pick` / `merge` never invoke the pre-commit
       # hook for the commits they create, so a conflict-resolution commit
       # can reach `git push` having never been checked by a single

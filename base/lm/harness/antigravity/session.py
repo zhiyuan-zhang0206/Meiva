@@ -6,14 +6,13 @@ from functools import partial
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.acp import content_text, prompt_blocks
+from base.lm.harness.antigravity.acp import prompt_blocks
 from base.lm.harness.antigravity.background import BackgroundState
 from base.lm.harness.antigravity.background.tracker import BackgroundTracker
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.foreground import (
     OpenPrompt,
     PromptTurn,
-    PromptUsage,
     ToolUpdates,
     confirm_background_wait,
     observe_foreground_stall,
@@ -69,11 +68,9 @@ from base.lm.harness.session import (
 )
 from base.lm.harness.session.acp.frames import session_update
 from base.lm.harness.session.transcript.record_file import RecordPrefix
-from base.log import logger
 
 TRANSCRIPT_POLL_SECONDS = 0.5
 TIMING_REFRESH_MIN_INTERVAL_SECONDS = 1.0
-STOP_REASONS = frozenset({"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"})
 
 
 class AgySession(BaseHarnessSession[AntigravityConfig]):
@@ -150,6 +147,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     def _emit(self, event: BridgeEvent) -> None:
         super()._emit(event)
         drop_input(self._home, self._session_id, event)
+        if (
+            isinstance(event, AssistantText)
+            and self._prompt_turn is not None
+            and event.turn_id == self._prompt_turn.ticket.turn_id
+        ):
+            self._background.on_assistant_text(event.turn_id)
 
     def adopt(self, keys: Sequence[str]) -> None:
         super().adopt(keys)
@@ -329,7 +332,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             turn = PromptTurn(ticket, len(self._transcript().rows))
             if self._projection is None:
                 required = self._resume_projection or self._subagents.has_children(self._session_id)
-                self._projection = turn.require_projection(required=required)
+                self._projection = OutputProjection(turn.transcript_offset, fences_replay=required)
+                turn.requires_output_attribution = required
             elif self._resume_projection:
                 self._projection.fences_replay = True
             self._resume_projection = False
@@ -480,66 +484,75 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             transport.reject_permission(request, params)
 
     def _handle_update(self, update: dict[str, object]) -> None:
-        turn, projection = self._prompt_turn, self._projection
-        if turn is not None:
-            self._invalidate_background_wait()
+        turn = self._prompt_turn
+        self._invalidate_background_wait()
+        match update.get("sessionUpdate"):
+            case "user_message_chunk" if turn is not None:
+                self._ack_inputs(turn, self._transcript())
+            case "usage_update":
+                self.request_timing_refresh()
+                if turn is None:
+                    self._replay_idle()
+                elif self._projection is not None:
+                    self._replay(turn, self._projection, self._transcript())
+            case "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update":
+                self._queue_output(update)
+            case _:
+                pass
+
+    def _queue_output(self, update: dict[str, object]) -> None:
         kind = update.get("sessionUpdate")
-        if kind == "user_message_chunk" and turn is not None:
-            self._ack_inputs(turn, self._transcript())
-        elif kind == "usage_update":
-            if turn is None:
-                self._replay_idle()
-            elif projection is not None:
-                self._replay(projection, self._transcript())
-            else:
-                self._flush_text(turn)
-            self.request_timing_refresh()
-        elif kind in (
-            "agent_message_chunk",
-            "agent_thought_chunk",
-            "tool_call",
-            "tool_call_update",
-        ):
-            tool_id = update.get("toolCallId")
-            if isinstance(tool_id, str) and tool_id in self._tools:
-                self._project_update(turn, update)
-            elif turn is None:
-                self._idle_replies.note_frame(update)
-            elif projection is None:
-                self._project_update(turn, update)
-            elif kind != "tool_call_update" or projection.expects_tool(tool_id):
-                projection.pending.append(update)
+        turn, projection = self._prompt_turn, self._projection
+        tool_id = update.get("toolCallId")
+        if isinstance(tool_id, str) and tool_id in self._tools:
+            self._tool_update(turn, update)
+        elif turn is None:
+            self._idle_replies.note_frame(update)
+        elif projection and (kind != "tool_call_update" or projection.expects_tool(tool_id)):
+            projection.pending.append(update)
+            if kind == "tool_call" and not turn.requires_output_attribution:
+                self._replay(turn, projection, self._transcript())
+                for frame in turn.unbound_frames(projection):
+                    self._tool_update(turn, frame)
 
     def _project_update(
-        self, turn: PromptTurn | None, update: dict[str, object], *, finished: bool = False
+        self,
+        turn: PromptTurn | None,
+        update: dict[str, object],
+        *,
+        finished: bool = False,
+        block: str | None = None,
     ) -> None:
-        kind = update.get("sessionUpdate")
-        text = content_text(update.get("content"))
-        if kind == "agent_message_chunk" and text and turn is not None:
-            for event in turn.record_text(text):
+        if update.get("sessionUpdate") in ("tool_call", "tool_call_update"):
+            self._tool_update(turn, update, block=block)
+        elif turn is not None:
+            for event in turn.project_text(update, finished=finished, block=block):
                 self._emit(event)
-            if finished:
-                self._flush_text(turn)
-        elif kind == "agent_thought_chunk" and text and turn is not None:
-            if turn.text:
-                self._flush_text(turn)
-            self._emit(turn.record_thought(text))
-        elif kind in ("tool_call", "tool_call_update"):
-            self._tool_update(turn, update)
 
-    def _replay(self, projection: OutputProjection, transcript: TranscriptSnapshot) -> None:
-        rows, turn = transcript.rows, self._prompt_turn
-        if turn is not None:
-            turn.prove_projection(projection, rows)
-        for item in projection.project(rows):
-            if turn is not None and item.input_key in turn.keys:
-                self._project_update(turn, item.frame, finished=item.text_finished)
+    def _replay(
+        self,
+        turn: PromptTurn,
+        projection: OutputProjection,
+        transcript: TranscriptSnapshot,
+        *,
+        at_poll: bool = False,
+    ) -> None:
+        for frame, finished, block in turn.projected_frames(projection, transcript):
+            self._project_update(turn, frame, finished=finished, block=block)
         for reply in projection.background_replies(transcript, self._session_id, self._subagents):
             self._finish_background_reply(reply)
-        if turn and (reason := turn.settle_projection(projection, rows, self._monotonic)):
-            for text in turn.restore_verified_text(projection, rows):
-                self._project_update(turn, text_update(text), finished=True)
-            self._finish_turn(turn, reason, rows)
+        reason = turn.settle_projection(
+            projection, transcript.rows, self._monotonic, at_poll=at_poll
+        )
+        if reason:
+            for text, block in turn.restore_verified_text(projection, transcript):
+                self._project_update(turn, text_update(text), finished=True, block=block)
+        if at_poll and not turn.requires_output_attribution:
+            for frame in turn.unbound_frames(projection, include_text=True):
+                self._project_update(turn, frame)
+            self._flush_text(turn)
+        if reason:
+            self._finish_turn(turn, reason, transcript.rows)
 
     def _finish_background_reply(self, reply: NativeReply) -> None:
         begun, text, completed = reply.events(
@@ -557,8 +570,10 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             timer_prompt=reply.timer_prompt,
         )
 
-    def _tool_update(self, turn: PromptTurn | None, update: dict[str, object]) -> None:
-        for event in self._tools.update(update, turn.ticket.turn_id if turn else None):
+    def _tool_update(
+        self, turn: PromptTurn | None, update: dict[str, object], *, block: str | None = None
+    ) -> None:
+        for event in self._tools.update(update, turn.ticket.turn_id if turn else None, block=block):
             if isinstance(event, ToolUse) and turn is not None:
                 self._flush_text(turn)
             self._emit(event)
@@ -567,8 +582,6 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     def _flush_text(self, turn: PromptTurn) -> None:
         for event in turn.flush_text():
             self._emit(event)
-            if isinstance(event, AssistantText):
-                self._background.on_assistant_text(turn.ticket.turn_id)
 
     def _replay_idle(self) -> None:
         if result := self._subagents.replay_idle(
@@ -584,34 +597,30 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         turn = self._prompt_turn
         if turn is None or request not in turn.requests:
             return
-        if request == turn.latest:
+        latest = request == turn.latest
+        if latest:
             self._invalidate_background_wait()
-        result = response.get("result")
-        reason = result.get("stopReason") if is_object_dict(result) else None
-        transcript = self._transcript()
+        transcript, key = self._transcript(), turn.requests.pop(request)
         self._ack_inputs(turn, transcript)
-        key = turn.requests.pop(request)
-        if not isinstance(reason, str) or reason not in STOP_REASONS or not is_object_dict(result):
-            error = f"agy ACP prompt failed: {response.get('error', reason)!r}"
+        reason, error = turn.prompt_stop(request, response)
+        if reason is None:
             self._apply(self._ledger.lost(key))
-            if request == turn.latest:
-                if turn.requests:
-                    turn.latest = max(turn.requests)
-                else:
-                    self._fail_prompt_turn(RuntimeError(error))
+            if latest and turn.requests:
+                turn.latest = max(turn.requests)
+            elif latest:
+                self._fail_prompt_turn(RuntimeError(f"agy ACP prompt failed: {error!r}"))
             return
-        if (usage := PromptUsage.from_result(result.get("usage"))) is not None:
-            turn.reports[request] = usage
         if reason != "cancelled":
             self._ack_input(turn, key)
-        if request != turn.latest:
+        if not latest:
             return
-        if (projection := self._projection) is None:
+        projection = self._projection
+        if projection is None or not turn.needs_output_proof(projection, reason):
             self._finish_turn(turn, reason, transcript.rows)
-        else:
-            turn.record_stop(reason, projection)
-            turn.stop_deadline = self._monotonic() + self.config.background_reply_seconds
-            self._replay(projection, transcript)
+            return
+        turn.record_stop(reason, projection)
+        turn.stop_deadline = self._monotonic() + self.config.background_reply_seconds
+        self._replay(turn, projection, transcript)
 
     def _ack_inputs(self, turn: PromptTurn, transcript: TranscriptSnapshot) -> None:
         for key in settle_inputs(transcript.rows, transcript.fresh, (*turn.keys, *self._adopted)):
@@ -701,18 +710,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         elif projection is not None and (
             projection.pending or turn.stop_reason or (deadline is not None and deadline <= now)
         ):
-            self._replay(projection, self._transcript())
+            self._replay(turn, projection, self._transcript(), at_poll=True)
             turn = self._prompt_turn
         if turn is not None and turn.stop_reason and mono >= turn.stop_deadline:
             return "agy ACP output attribution timed out"
-        if expired := self._background.tick():
+        if self._background.tick(foreground_active=turn is not None):
             self._recycle_when_idle = True
-            logger.warning(
-                "Expired agy ACP timer keepalive without a verified reply",
-                event="agy_acp_timer_reply_expired",
-                timer_count=expired,
-                foreground_active=turn is not None,
-            )
             self._recycle_idle_peer()
         return None
 

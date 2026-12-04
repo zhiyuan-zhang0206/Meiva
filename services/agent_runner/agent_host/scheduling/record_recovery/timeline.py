@@ -1,5 +1,5 @@
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from uuid import UUID
 
@@ -23,7 +23,12 @@ from base.agents.runtime_events.model import (
     UntimedRecoveredEvent,
     key_bytes,
 )
-from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger, TurnTiming
+from base.agents.runtime_events.timing import (
+    BlockIdentity,
+    BlockObservation,
+    ObservationLedger,
+    TurnTiming,
+)
 from base.api_contracts.runtime_event import (
     RuntimeEventKind,
     RuntimeProvenance,
@@ -47,6 +52,8 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     PreparedSource,
     RecoveryBinding,
+    TimelinePending,
+    TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns import (
     RecordTurnIds,
@@ -61,6 +68,9 @@ _CONTENT_BLOCK_KINDS = frozenset(
         RuntimeEventKind.TOOL_RESULT,
     }
 )
+
+
+_OBSERVED_CONTENT = frozenset(kind.value for kind in _CONTENT_BLOCK_KINDS)
 
 
 @dataclass(frozen=True)
@@ -157,7 +167,7 @@ class RecordTimeline:
 
     async def __call__(
         self, conn: AsyncConnection, incarnation: RuntimeIncarnation, source: PreparedSource
-    ) -> int | None:
+    ) -> TimelineSeal:
         lease = incarnation.write_lease
         binding = source.binding
         if (
@@ -165,25 +175,27 @@ class RecordTimeline:
             or binding.state != "active"
             or lease is None
             or lease.epoch != binding.epoch
-            or not source.batch.candidates
+            or not (source.batch.candidates or source.timeline_pending)
         ):
-            return None
+            return TimelineSeal()
         scope = await active_scope(conn, incarnation.agent_id, self.mode)
         if scope is None:
-            return None
+            return TimelineSeal()
         rows, projected = await self._project(conn, source, scope)
         origin = external_timeline_origin(binding.epoch, binding.harness, binding.session_id)
         context = (
             scope.context_id if scope.epoch == binding.epoch else timeline_id(origin, "context")
         )
+        pending_turns = {pending.start: pending.turn_id for pending, _ in source.timeline_pending}
         turns = await record_turn_ids(conn, source, origin, context, projected)
-        turn_uuids = [
-            turn
-            for entry in projected.items
-            if (turn := turns.id_for(entry.turn, entry.offset)) is not None
-        ]
+        turns = replace(turns, fixed_positions=pending_turns)
+        turn_uuids = _file_fallback_turns(projected, turns, self.observations)
         existing_turns = await load_existing_turn_timings(
             conn, binding.agent_id, turn_uuids, context=context
+        )
+        settlement = _RecordSettlement(
+            {c.main_offset: c.content_digest for c in source.batch.candidates}
+            | {pending.start: pending.digest for pending, _ in source.timeline_pending}
         )
         events, effects = index_record_rows(
             binding,
@@ -195,10 +207,17 @@ class RecordTimeline:
             projected,
             existing_turns=existing_turns,
             observations=self.observations,
+            settlement=settlement,
         )
         head = await append_batches(conn, incarnation, binding.epoch, context, events, effects)
         await clear_external_timeline_pending(conn, binding.agent_id, projected)
-        return head
+        return TimelineSeal(
+            head,
+            tuple(settlement.matched),
+            tuple(sorted(settlement.pending)),
+            tuple(settlement.file_derived.items()),
+            sum(isinstance(event, UntimedRecoveredEvent) for event in events),
+        )
 
     async def _project(
         self,
@@ -207,16 +226,18 @@ class RecordTimeline:
         scope: TimelineScope,
     ) -> tuple[tuple[FileRow, ...], Projected]:
         binding = source.binding
+        candidates = (*source.batch.candidates, *(row for _, row in source.timeline_pending))
         rows = tuple(
             FileRow(item.main_offset, item.record_end, item.data)
-            for item in source.batch.candidates
+            for item in candidates
             if item.main_offset is not None and item.record_end is not None
         )
+        projection_rows = {row.offset: row for row in (*source.timeline_prefix, *rows)}
         projected = await project_record_rows(
             conn,
             binding.agent_id,
             binding.harness,
-            (*source.timeline_prefix, *rows),
+            tuple(projection_rows[pos] for pos in sorted(projection_rows)),
             input_keys=dict(source.timeline_input_keys),
             reasoning_ms=dict(source.timeline_reasoning_ms),
             mode=scope.mode,
@@ -303,8 +324,8 @@ def _parse_ts(raw: object) -> datetime | None:
 
 
 def _row_ts(row: FileRow) -> datetime | None:
-    for field in ("timestamp", "created_at"):
-        ts = _parse_ts(row.row.get(field))
+    for name in ("timestamp", "created_at"):
+        ts = _parse_ts(row.row.get(name))
         if ts is not None:
             return ts
     return None
@@ -318,10 +339,76 @@ def _entry_ts(entry: ProjectedItem, row: FileRow, kind: RuntimeEventKind) -> dat
     return None if kind in _CONTENT_BLOCK_KINDS else _row_ts(row)
 
 
+def _block_identity(
+    entry: ProjectedItem, kind: RuntimeEventKind, origin: str, turn: UUID | None
+) -> tuple[int, UUID, BlockIdentity | None]:
+    block = int(entry.item.item_id.rsplit(".", 1)[-1])
+    key = entry.call_id or entry.block or f"{entry.key}/{block}"
+    if kind is RuntimeEventKind.INPUT and entry.item.inbound_id is not None:
+        key = f"input/{entry.item.inbound_id}"
+    block_id = timeline_id(origin, key)
+    return block, block_id, BlockIdentity(str(turn), kind.value, str(block_id)) if turn else None
+
+
+def _file_fallback_turns(
+    projected: Projected, turns: RecordTurnIds, observations: ObservationLedger | None
+) -> list[UUID]:
+    result: set[UUID] = set()
+    for entry in projected.items:
+        kind = item_kind(entry.item)
+        turn = turns.id_for(entry.turn, entry.offset)
+        if kind is None or turn is None:
+            continue
+        _, _, identity = _block_identity(entry, kind, turns.origin, turn)
+        if observations is None or identity is None or observations.get(identity) is None:
+            result.add(turn)
+    return list(result)
+
+
+@dataclass(slots=True)
+class _RecordSettlement:
+    row_digests: dict[int | None, str]
+    matched: set[BlockIdentity] = field(default_factory=set)
+    pending: set[str] = field(default_factory=set)
+    file_derived: dict[str, int] = field(default_factory=dict)
+
+    def admit(
+        self,
+        row: FileRow,
+        identity: BlockIdentity | None,
+        reading: BlockObservation | None,
+        observations: ObservationLedger | None,
+    ) -> bool:
+        if identity is None or observations is None:
+            return True
+        if reading is not None and reading.ended_at is not None:
+            self.matched.add(identity)
+            return True
+        if reading is not None or (
+            identity.kind in _OBSERVED_CONTENT and observations.waits_for_observation(identity)
+        ):
+            self.defer(row, UUID(identity.turn_id))
+            return False
+        return True
+
+    def count_fallback(
+        self,
+        identity: BlockIdentity | None,
+        observed: BlockObservation | None,
+        timing: tuple[datetime, datetime] | None,
+    ) -> None:
+        if identity is not None and observed is None and timing is not None:
+            self.file_derived[identity.turn_id] = self.file_derived.get(identity.turn_id, 0) + 1
+
+    def defer(self, row: FileRow, turn: UUID) -> None:
+        self.pending.add(
+            TimelinePending(row.offset, row.end, self.row_digests[row.offset], turn).ref()
+        )
+
+
 @dataclass
 class _RecordTimes:
     existing: Mapping[UUID, ExistingTurnTiming]
-    observations: ObservationLedger | None
     clocks: dict[UUID, TurnTiming]
 
     def _clock(self, turn: UUID, existing: ExistingTurnTiming) -> TurnTiming | None:
@@ -338,16 +425,6 @@ class _RecordTimes:
         self.clocks[turn] = clock
         return clock
 
-    def _observation(
-        self, turn: UUID | None, kind: RuntimeEventKind, key: str
-    ) -> tuple[datetime, datetime] | None:
-        if self.observations is None or turn is None:
-            return None
-        observed = self.observations.get(BlockIdentity(str(turn), kind.value, key))
-        if observed is None or observed.ended_at is None:
-            return None
-        return observed.started_at, observed.ended_at
-
     def for_entry(
         self,
         entry: ProjectedItem,
@@ -355,14 +432,15 @@ class _RecordTimes:
         turn: UUID | None,
         kind: RuntimeEventKind,
         block_id: UUID,
+        reading: BlockObservation | None,
     ) -> tuple[datetime, datetime] | None:
         key = str(block_id)
         existing = self.existing.get(turn) if turn is not None else None
         clock = self._clock(turn, existing) if turn is not None and existing is not None else None
-        if (pair := self._observation(turn, kind, key)) is not None:
+        if reading is not None and reading.ended_at is not None:
             if clock is not None:
-                _ = clock.finish(kind.value, *pair, call_key=key)
-            return pair
+                _ = clock.finish(kind.value, reading.started_at, reading.ended_at, call_key=key)
+            return reading.started_at, reading.ended_at
         end = _entry_ts(entry, row, kind)
         if end is None:
             return None
@@ -385,9 +463,10 @@ def index_record_rows(
     *,
     existing_turns: Mapping[UUID, ExistingTurnTiming] | None = None,
     observations: ObservationLedger | None = None,
+    settlement: _RecordSettlement | None = None,
 ) -> tuple[list[SealEvent], list[EffectIntent]]:
     by_offset = {row.offset: row for row in rows}
-    times = _RecordTimes(existing_turns or {}, observations, {})
+    times = _RecordTimes(existing_turns or {}, {})
     events: list[SealEvent] = []
     effects: list[EffectIntent] = []
     for entry in projected.items:
@@ -396,8 +475,13 @@ def index_record_rows(
         if row is None or kind is None:
             continue
         turn = turns.id_for(entry.turn, entry.offset)
-        block = int(entry.item.item_id.rsplit(".", 1)[-1])
-        block_id = timeline_id(turns.origin, entry.call_id or entry.block or f"{entry.key}/{block}")
+        block, block_id, identity = _block_identity(entry, kind, turns.origin, turn)
+        reading = observations.get(identity) if observations is not None and identity else None
+        if settlement is not None and not settlement.admit(row, identity, reading, observations):
+            continue
+        timing = times.for_entry(entry, row, turn, kind, block_id, reading)
+        if settlement is not None:
+            settlement.count_fallback(identity, reading, timing)
         event = _located_event(
             entry,
             binding,
@@ -408,7 +492,7 @@ def index_record_rows(
             kind,
             block=block,
             block_id=block_id,
-            times=times.for_entry(entry, row, turn, kind, block_id),
+            times=timing,
         )
         events.append(event)
         if kind is RuntimeEventKind.REPLY and row.offset >= legacy_settled_cut:

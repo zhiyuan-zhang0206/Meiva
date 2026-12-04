@@ -17,6 +17,7 @@ from agent.ownership.tests.ownership_support import insert
 from base.agents.runtime_events.model import TimelineConflictError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock.tests.fakes import system_clock
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.lm.harness import TurnOrigin, TurnStarted
@@ -446,7 +447,13 @@ async def test_external_drafts_finish_warnings_at_warning_level_with_agent_id(
     assert inc is not None
     input_key = insert_claimed_chat(db_conn, agent, "Hello")
     drafts = ExternalDrafts(
-        aops_pool, inc, UserDeliveryMode.PREFIX, lambda _payload: None, None, bus=event_bus
+        aops_pool,
+        inc,
+        UserDeliveryMode.PREFIX,
+        lambda _payload: None,
+        None,
+        bus=event_bus,
+        clock=system_clock(),
     )
     await drafts.observe(TurnStarted("live-1", TurnOrigin.INPUT, (input_key,), 1), env.agy_session)
 

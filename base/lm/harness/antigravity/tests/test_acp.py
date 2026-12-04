@@ -23,6 +23,7 @@ from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.delivery import HarnessInput, ImageBlock, Reconciliation, TextBlock
 from base.lm.harness.events import (
     AssistantText,
+    BridgeEvent,
     InputInContext,
     InputLost,
     InputReceived,
@@ -63,6 +64,11 @@ async def test_one_prompt_preserves_ordered_text_and_images_and_recovers_its_rec
         }
     finally:
         await harness.stop()
+
+
+def _assert_tool_result(events: list[BridgeEvent], turn_id: str, tool_id: str, text: str) -> None:
+    call = next(e for e in events if isinstance(e, ToolUse) and e.tool_use_id == tool_id)
+    assert ToolResult(turn_id, tool_id, False, text, block=call.block) in events
 
 
 def _is_background(event: object) -> bool:
@@ -106,7 +112,9 @@ async def test_cancel_keeps_process_and_next_turn_works(
             for event in harness.events
             if isinstance(event, ToolResult) and event.tool_use_id != "timer"
         ] == [
-            ToolResult(tool.turn_id, "tool-1", is_error=True, content="Cancelled"),
+            ToolResult(
+                tool.turn_id, "tool-1", is_error=True, content="Cancelled", block=tool.block
+            ),
             ToolResult(done.turn_id, "tool-2", is_error=False, content=""),
         ]
     finally:
@@ -218,7 +226,7 @@ async def test_foreground_tool_and_usage_precede_the_detached_reply(
             lambda e: isinstance(e, TurnCompleted) and e.text == "FOREGROUND"
         )
         assert done.text == "FOREGROUND"
-        assert ToolResult(done.turn_id, "tool-1", False, "WORK_DONE") in harness.events
+        _assert_tool_result(harness.events, done.turn_id, "tool-1", "WORK_DONE")
         background = await harness.wait_for(_is_background)
         assert background.text == "BACKGROUND"
         assert not harness.session.background_work().items
@@ -633,7 +641,7 @@ def test_partial_native_echo_survives_foreground_settlement(tmp_path: Path, pref
     assert foreground.input_key == key and foreground.frame == _chunk("Middle")
     [native] = projection.background_replies(transcript, "conv", children)
     assert native.notice.sender == "conv/task-1" and projection.has_undrained_native
-    assert not list(turn.restore_verified_text(projection, rows))
+    assert not list(turn.restore_verified_text(projection, TranscriptSnapshot(rows, ())))
 
     turn.close_projection(projection, rows)
     assert list(projection.pending) == [_chunk(prefix)]

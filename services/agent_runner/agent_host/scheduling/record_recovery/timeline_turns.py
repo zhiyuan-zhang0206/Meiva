@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -19,8 +19,11 @@ class RecordTurnIds:
     input_turns: dict[str, UUID]
     positions: tuple[tuple[int, UUID], ...] = ()
     preceding: UUID | None = None
+    fixed_positions: dict[int, UUID] = field(default_factory=dict)
 
     def id_for(self, provider_turn: str | None, offset: int) -> UUID | None:
+        if (fixed := self.fixed_positions.get(offset)) is not None:
+            return fixed
         if provider_turn is not None and (exact := self.input_turns.get(provider_turn)) is not None:
             return exact
         return next(
@@ -34,6 +37,12 @@ class _OpenedTurn:
     turn_id: UUID
 
 
+@dataclass(frozen=True)
+class _PositionAnchor:
+    turn_id: UUID
+    record_start: int
+
+
 async def record_turn_ids(
     conn: AsyncConnection, source: PreparedSource, origin: str, context: UUID, projected: Projected
 ) -> RecordTurnIds:
@@ -43,20 +52,26 @@ async def record_turn_ids(
     aliases = {provider: turn for provider, turn in candidates.items() if turn in opened}
     preceding = await _preceding_turn(conn, source)
     positions = _turn_positions(projected, aliases)
-    if preceding is not None:
-        aliases["implicit"] = preceding
+    missing = {
+        entry.turn
+        for entry in projected.items
+        if entry.turn not in aliases and (entry.turn != "implicit" or preceding is None)
+    }
+    if missing:
+        anchor_positions = await _host_positions(conn, source, context, origin)
+        positions = tuple(sorted({*positions, *anchor_positions}))
     turns = RecordTurnIds(origin, aliases, positions, preceding)
-    missing = {entry.turn for entry in projected.items if entry.turn and entry.turn not in aliases}
     if missing:
         logger.warning(
             "Using prior runtime turn for {} unresolved record turn(s) in agent {}",
             len(missing),
             binding.agent_id,
         )
-    if projected.items:
-        last = projected.items[-1]
-        if (latest := turns.id_for(projected.active_turn or last.turn, last.offset)) is not None:
-            await _remember_turn(conn, source, latest)
+    last = max(projected.items, key=lambda item: item.offset, default=None)
+    provider = projected.active_turn or (last.turn if last is not None else None)
+    latest = turns.id_for(provider, source.batch.cut.position)
+    if latest is not None:
+        await _remember_turn(conn, source, latest)
     return turns
 
 
@@ -80,6 +95,32 @@ def _turn_positions(projected: Projected, aliases: dict[str, UUID]) -> tuple[tup
         if entry.turn is not None and (turn := aliases.get(entry.turn)) is not None:
             _ = positions.setdefault(turn, entry.offset)
     return tuple(sorted((position, turn) for turn, position in positions.items()))
+
+
+async def _host_positions(
+    conn: AsyncConnection, source: PreparedSource, context: UUID, origin: str
+) -> tuple[tuple[int, UUID], ...]:
+    rows = await aquery_all(
+        conn,
+        _PositionAnchor,
+        """
+        SELECT turn_id, (turn_anchor->>'record_start')::bigint AS record_start
+        FROM agent_runtime_events
+        WHERE agent_id=%s AND context_id=%s AND kind='turn_opened'
+          AND turn_anchor->>'origin'=%s AND turn_anchor->>'record_start' IS NOT NULL
+          AND (turn_anchor->>'record_start')::bigint < %s
+        ORDER BY seq DESC
+        LIMIT %s
+        """,
+        (
+            source.binding.agent_id,
+            context,
+            origin,
+            source.batch.cut.position,
+            max(1, len(source.batch.candidates)),
+        ),
+    )
+    return tuple((row.record_start, row.turn_id) for row in rows)
 
 
 async def _opened_candidates(

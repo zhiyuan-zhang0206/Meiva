@@ -33,6 +33,7 @@ from base.lm.harness import (
     SessionFailed,
     StreamEnd,
     TextBlock,
+    TextBlockCompleted,
     TextDelta,
     ToolResult,
     ToolUse,
@@ -447,7 +448,7 @@ class TurnProtocol:
                 self.has_delivered_output = True
             case TextDelta() | ToolResult(parent_tool_use_id=None):
                 self.has_delivered_output = True
-            case ReasoningDelta() | ReasoningText():
+            case ReasoningDelta() | ReasoningText() | TextBlockCompleted():
                 pass
             case TurnStarted(origin=TurnOrigin.HARNESS, record_start=int()):
                 pass

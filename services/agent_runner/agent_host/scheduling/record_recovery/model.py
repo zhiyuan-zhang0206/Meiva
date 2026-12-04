@@ -1,9 +1,12 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
+from base.agents.runtime_events.timing import BlockIdentity
 from base.lm.harness.session.transcript.record_file import FileRow
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     FileBatch,
@@ -106,3 +109,36 @@ class PreparedSource:
     timeline_input_keys: tuple[tuple[int, str], ...] = ()
     timeline_reasoning_ms: tuple[tuple[int, int], ...] = ()
     timeline_prefix: tuple[FileRow, ...] = ()
+    timeline_pending: tuple[tuple[TimelinePending, SourceCandidate], ...] = ()
+
+
+_TIMELINE_PENDING_PREFIX = "timeline-row:"
+
+
+@dataclass(frozen=True, slots=True)
+class TimelinePending:
+    start: int
+    end: int
+    digest: str
+    turn_id: UUID
+
+    def ref(self) -> str:
+        return f"{_TIMELINE_PENDING_PREFIX}{self.start}:{self.end}:{self.digest}:{self.turn_id}"
+
+    @staticmethod
+    def is_ref(ref: str) -> bool:
+        return ref.startswith(_TIMELINE_PENDING_PREFIX)
+
+    @classmethod
+    def parse(cls, ref: str) -> TimelinePending:
+        start, end, digest, turn = ref.removeprefix(_TIMELINE_PENDING_PREFIX).split(":")
+        return cls(int(start), int(end), digest, UUID(turn))
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineSeal:
+    head: int | None = None
+    matched: tuple[BlockIdentity, ...] = ()
+    pending: tuple[str, ...] | None = None
+    file_derived: tuple[tuple[str, int], ...] = ()
+    untimed_rows: int = 0

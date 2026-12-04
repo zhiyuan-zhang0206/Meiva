@@ -356,6 +356,12 @@ def _check_row_ownership(
         )
 
 
+@dataclass(frozen=True, slots=True)
+class TimelineCommit:
+    head: int | None = None
+    committed: Callable[[], None] | None = None
+
+
 class StageTimeline(Protocol):
     async def __call__(
         self,
@@ -367,7 +373,7 @@ class StageTimeline(Protocol):
         *,
         final: bool,
         turn_started_at: datetime | None = None,
-    ) -> int | None: ...
+    ) -> TimelineCommit: ...
 
 
 type PublishTimeline = Callable[[int, int], Awaitable[None]]
@@ -644,7 +650,7 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
             turn_started_at = (
                 raw_turn_started_at if isinstance(raw_turn_started_at, datetime) else None
             )
-            head = await self._save_timeline(
+            timeline = await self._save_timeline(
                 conn,
                 saved_config,
                 checkpoint["id"],
@@ -653,8 +659,14 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
                 final=seal is not None and seal.final,
                 turn_started_at=turn_started_at,
             )
-        if head is not None and self._publish_timeline is not None and incarnation is not None:
-            await self._publish_timeline(incarnation.agent_id, head)
+        if timeline.committed is not None:
+            timeline.committed()
+        if (
+            timeline.head is not None
+            and self._publish_timeline is not None
+            and incarnation is not None
+        ):
+            await self._publish_timeline(incarnation.agent_id, timeline.head)
         return bind_checkpoint_incarnation(saved_config, incarnation)
 
     async def _save_timeline(
@@ -667,9 +679,9 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
         *,
         final: bool,
         turn_started_at: datetime | None = None,
-    ) -> int | None:
+    ) -> TimelineCommit:
         if self._stage_timeline is None or incarnation is None or not isinstance(turn, int):
-            return None
+            return TimelineCommit()
 
         async def load() -> list[BaseMessage]:
             reader = HistoryAsyncPostgresSaver(conn=conn, serde=self.serde)

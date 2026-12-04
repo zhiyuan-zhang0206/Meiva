@@ -9,6 +9,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.inbound import RuntimeOwnershipLostError
+from base.clock.tests.fakes import system_clock
 from base.db import Database, create_agent
 from base.db.protocols import AsyncConnectionLike
 from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
@@ -759,6 +760,16 @@ async def test_real_record_seal_appends_parent_timeline_locators(
         "record", _SESSION, provider_record.path, "rollout-v1", ZERO_CUT, ZERO_CUT, ZERO_CUT
     )
     assert await store.register(owner, binding, sources=(initial,), writer_closed=True)
+    payloads: list[str] = []
+    observer = ExternalDrafts(
+        aops_pool, owner, UserDeliveryMode.SDK, payloads.append, None, clock=system_clock()
+    )
+    await observer.observe(
+        TurnStarted(
+            "turn-1", TurnOrigin.INPUT, (), binding.process_generation, provider_turn_id=_SESSION
+        ),
+        binding.session_id,
+    )
     (prepared,) = await _scanner(store).prepare(owner, _MACHINE)
     assert await store.seal(owner, prepared, uuid4(), reduce=_stage_candidate_keys)
     rows = db_conn.execute(
@@ -771,14 +782,6 @@ async def test_real_record_seal_appends_parent_timeline_locators(
     ).fetchall()
     assert all(row[2] == binding.binding_id and row[4] <= row[3] for row in rows)
     ((_, _, _, _, _, turn_id, block_id),) = [row for row in rows if row[1] == "reply"]
-    payloads: list[str] = []
-    observer = ExternalDrafts(aops_pool, owner, UserDeliveryMode.SDK, payloads.append, None)
-    await observer.observe(
-        TurnStarted(
-            "turn-1", TurnOrigin.INPUT, (), binding.process_generation, provider_turn_id=_SESSION
-        ),
-        binding.session_id,
-    )
     delta = TextDelta("turn-1", "draft", "msg_02e4f0a0642a8624016af5809a58ec87d0be4696b3e6084ee4")
     await observer.observe(delta, binding.session_id)
     (raw_draft,) = payloads
