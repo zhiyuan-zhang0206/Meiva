@@ -48,5 +48,9 @@ export const NOTE_TAGS = [
   "workspace_hygiene",
   "personal_dream",
   "agent_terminated",
+  "attention",
   "harness_switch",
 ] as const;
+
+// meiva:link base/agents/inbox/attention/model.py
+export const ATTENTION_HEARTBEAT_MS = 300000;

@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+from datetime import datetime
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -150,6 +151,8 @@ def insert_inbound_message_in_transaction(
     kind: str = "chat",
     payload: dict[str, object] | None = None,
     provenance: InboundProvenance | None = None,
+    *,
+    created_at: datetime | None = None,
 ) -> tuple[int, Event | None]:
     """INSERT one inbound in the caller's transaction; no commit, no wake.
 
@@ -176,8 +179,8 @@ def insert_inbound_message_in_transaction(
         IdRow,
         "INSERT INTO inbound_messages "
         "(agent_id, content, kind, source, payload, source_verified_by, "
-        "source_transport, content_hash, source_assertion_match, trace_context) "
-        "VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s) RETURNING id",
+        "source_transport, content_hash, source_assertion_match, trace_context, created_at) "
+        "VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, COALESCE(%s, now())) RETURNING id",
         (
             agent_id,
             content,
@@ -189,6 +192,7 @@ def insert_inbound_message_in_transaction(
             content_hash,
             assertion_match,
             Jsonb(trace_context) if trace_context else None,
+            created_at,
         ),
     )
     if inserted is None:
