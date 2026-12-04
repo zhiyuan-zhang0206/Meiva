@@ -91,7 +91,7 @@ export function hasDrawableReplyText(item: BackendTimelineItem): boolean {
 }
 
 export function isSilentTimelineItem(item: BackendTimelineItem): boolean {
-  if (!isRenderedKind(item.kind)) return true;
+  if (item.runtimeTurnBoundary || !isRenderedKind(item.kind)) return true;
   if (item.kind === "system_marker" && isSilentMarker(item.source, item.payload)) {
     return true;
   }
@@ -158,7 +158,8 @@ function isStandingContextItem(it: BackendTimelineItem): boolean {
 }
 
 function isBlockTimedItem(it: BackendTimelineItem): boolean {
-  return !it.llmWaiting && !isStandingContextItem(it) && !isEphemeralMarkerId(it.item_id);
+  return Boolean(it.runtimeTurnBoundary) ||
+    (!it.llmWaiting && !isStandingContextItem(it) && !isEphemeralMarkerId(it.item_id));
 }
 
 function summarizeBlockTiming(items: readonly BackendTimelineItem[]): {
@@ -180,6 +181,7 @@ function summarizeBlockTiming(items: readonly BackendTimelineItem[]): {
 }
 
 export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummary {
+  let total = 0;
   let thinking = 0;
   let code = 0;
   let output = 0;
@@ -191,6 +193,8 @@ export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummar
   const sdkCounts = new Map<string, number>();
 
   for (const it of items) {
+    if (it.runtimeTurnBoundary) continue;
+    total += 1;
     if (it.llmWaiting) continue;
     if (it.kind === "agent_reasoning") {
       thinking += 1;
@@ -228,7 +232,7 @@ export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummar
   const { startedAtMs, endedAtMs } = summarizeBlockTiming(items);
 
   return {
-    total: items.length,
+    total,
     thinking,
     code,
     output,

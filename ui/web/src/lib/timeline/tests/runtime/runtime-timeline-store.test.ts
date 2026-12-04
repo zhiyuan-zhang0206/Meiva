@@ -222,6 +222,29 @@ describe("RuntimeTimelineStore", () => {
     expect(store.items().at(-1)).toMatchObject({ partial: false, ended_at: null });
   });
 
+  it("projects bodyless turn boundaries as ordered timing markers", () => {
+    const store = new RuntimeTimelineStore(42);
+    store.acceptPage(page({
+      active_turn_id: null, active_turn_started_at: null,
+      items: [
+        {
+          schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "context",
+          kind: "turn_opened", source_key: "opened", turn_id: "turn", block_id: null,
+          provenance: "host", started_at: SERVER_T0, ended_at: SERVER_T0, body_state: "no_body",
+        },
+        {
+          schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "context",
+          kind: "turn_ended", source_key: "ended", turn_id: "turn", block_id: null,
+          provenance: "host", started_at: serverAt(9000), ended_at: serverAt(9000), body_state: "no_body",
+        },
+      ],
+    }), "tail");
+    expect(store.items()).toMatchObject([
+      { item_id: "opened", runtimeTurnBoundary: "turn_opened", started_at: SERVER_T0 },
+      { item_id: "ended", runtimeTurnBoundary: "turn_ended", ended_at: serverAt(9000) },
+    ]);
+  });
+
   it("reports a settled event with missing ended_at when ingesting the page", () => {
     const warnings: string[] = [];
     const store = new RuntimeTimelineStore(42, (message) => warnings.push(message));

@@ -391,8 +391,7 @@ export class RuntimeTimelineStore {
   }
 
   private itemFor(event: Event, quoteEligible: boolean): BackendTimelineItem | null {
-    const mappedKind = itemKind[event.kind];
-    if (mappedKind === undefined) return null;
+    const kind = event.kind;
     const locator = `runtime:v2:${event.seq}`;
     const base: {
       item_id: string;
@@ -415,6 +414,18 @@ export class RuntimeTimelineStore {
       runtimeQuoteEligible: quoteEligible,
       reading_locator: locator,
     };
+    if (kind === "turn_opened" || kind === "turn_ended") {
+      return {
+        ...base,
+        kind: "system_marker",
+        payload: "",
+        runtimeTurnBoundary: kind,
+        runtimeQuoteEligible: false,
+        show_timestamp: false,
+      };
+    }
+    const mappedKind = itemKind[kind];
+    if (mappedKind === undefined) return null;
     if (event.body_state === "available" && event.body) {
       switch (event.body.type) {
         case "input":

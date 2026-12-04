@@ -225,6 +225,7 @@ export function makeItem(
     created_at: "created_at" in overrides ? (overrides.created_at ?? null) : "2026-05-15T12:00:00Z",
     started_at: overrides.started_at,
     ended_at: overrides.ended_at,
+    runtimeTurnBoundary: overrides.runtimeTurnBoundary,
     inbound_id: overrides.inbound_id ?? null,
     show_timestamp: overrides.show_timestamp ?? true,
     user_facing: overrides.user_facing,

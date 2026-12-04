@@ -560,6 +560,41 @@ describe("detail-block duration display", () => {
     );
     expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 3s");
   });
+  it("includes invisible turn boundaries in the worked duration across the opening input", () => {
+    const start = "2026-12-04T05:00:00.000Z";
+    const reasonStart = "2026-12-04T05:00:02.000Z";
+    const reasonEnd = "2026-12-04T05:00:05.000Z";
+    const end = "2026-12-04T05:00:09.000Z";
+    const items = [
+      makeItem({ item_id: "1.0", kind: "system_marker", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_opened", started_at: start, ended_at: start }),
+      makeItem({ item_id: "2.0", kind: "inbound_chat", source: "user", payload: "start", started_at: start, ended_at: start }),
+      makeItem({ item_id: "3.0", kind: "agent_reasoning", payload: "thinking", started_at: reasonStart, ended_at: reasonEnd }),
+      makeItem({ item_id: "4.0", kind: "system_marker", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_ended", started_at: end, ended_at: end }),
+    ];
+    const { container, rerender } = render(<TimelineView items={items} />);
+    expect(runToggle().textContent).toBe("Worked for 9s");
+    fireEvent.click(runToggle());
+    expect(container.querySelector('[data-item-id="1.0"], [data-item-id="4.0"]')).toBeNull();
+    expect(container.querySelector('[data-item-id="3.0"]')).not.toBeNull();
+
+    rerender(<TimelineView items={[items[0], items[3]]} />);
+    expect(screen.queryByTestId("turn-toggle")).toBeNull();
+    expect(container.querySelector('[data-item-id="1.0"], [data-item-id="4.0"]')).toBeNull();
+  });
+
+  it("ends the work block at its last work item when a visible reply precedes the turn end", () => {
+    const start = "2026-12-04T05:00:00.000Z";
+    const reasonEnd = "2026-12-04T05:00:04.000Z";
+    const end = "2026-12-04T05:00:09.000Z";
+    render(<TimelineView items={[
+      makeItem({ item_id: "1.0", kind: "system_marker", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_opened", started_at: start, ended_at: start }),
+      makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "thinking", started_at: start, ended_at: reasonEnd }),
+      makeItem({ item_id: "3.0", kind: "agent_chat", payload: "answer", user_facing: true, started_at: reasonEnd, ended_at: end }),
+      makeItem({ item_id: "4.0", kind: "system_marker", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_ended", started_at: end, ended_at: end }),
+    ]} />);
+    expect(screen.getAllByTestId("turn-toggle").map((heading) => heading.textContent)).toEqual(["Worked for 4s"]);
+  });
+
   it("active last turn stays expanded across streaming commits; collapses when a reply lands below", () => {
     setUserSettings({ "display.expand_working_block": true });
     const base = [

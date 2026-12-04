@@ -46,12 +46,12 @@ from the agent's running status.
 
 The work-block timer follows server-timestamp definition A (`docs/decisions/2026-12-04-runtime-protocol-time-and-turns.md`, user ruling 2026-12-04):
 
-- **Server clock**: every persisted V2 event carries `started_at` and `ended_at` (UTC RFC 3339, millisecond precision), every live draft carries `started_at` and `ended_at` (`null` until `done`), and every V2 `TimelinePage` carries `server_now` and `active_turn_started_at`. The browser computes a single clock offset (`server_now - localNow`) once per session and derives `serverNow = localNow + offset`.
-- **Working** (trailing work block while `turnActive` is true AND in V2 the agent's live status is `running`) = `serverNow - firstItem.started_at`, excluding standing context items (`system_prompt`, `system_marker` with `show_timestamp: false`) and ephemeral markers. When a turn is active before any work item arrives, `PendingLiveActivityWindow` counts from `active_turn_started_at`; once the first item arrives with `started_at === active_turn_started_at`, the reading hands off without jumping.
-- **Worked** = `lastItem.ended_at - firstItem.started_at`. Spanning multiple turns without a visible reply keeps the block contiguous (total wall-clock span from first item to last item).
-- **Per-item durations** (`Thought for` / `Wrote code for` / `Ran in` and their live equivalents) = `ended_at - started_at` when settled, or `serverNow - started_at` while live.
-- **No browser-invented clocks**: missing timestamps render plain `"Working"` / `"Worked"` with zero fallback to user message timestamps, component mount time, `Date.now()`, or legacy `*_ms` fields.
-- `tests/e2e/visual/test_working_clock.py` verifies Invariant I3 on V2 frames in a real browser: monotonic readings across first draft, page reload, agent switch & return, SSE reconnect, block completion, turn end, idle-status cutoff, and `delta_seq` gap recovery.
+- **Server clock.** Runtime events carry their observed `started_at` and `ended_at` in UTC with millisecond precision. Historical rows with unknown timing have null timestamps. Live drafts carry a start and gain an end when done. The runtime pool uses the first valid `server_now` to compute a browser offset.
+- **Working.** The trailing block of a running turn measures from its first timed item. An empty live block uses the later of the active turn start and the last timeline item's known timestamp, or whichever of the two is available.
+- **Worked.** The block measures from its first known start to the latest known end or start. A block can span multiple turns when no primary message splits it.
+- **Turn boundaries.** The bodyless `turn_opened` and `turn_ended` events contribute timing without adding detail rows or counts. An opening marker immediately before the opening prompt belongs to the work after that prompt. A closing marker extends the final block when no visible reply precedes it. Marker-only blocks occupy no space.
+- **Per-item durations.** Thinking, code and execution use the item's own start and end. A live item measures from its start to the adjusted browser clock. Durations are clamped to zero for clock skew.
+- `tests/e2e/visual/test_working_clock.py` verifies I3 in Playwright using the backend-generated timeline pages and SSE frames. It covers reload, switching agents, reconnect, completion, idle cutoff and gap recovery.
 
 The active header reads "Working for Xs" (or "Working" if no server start timestamp is present) and settles to "Worked" / "Worked for Xs". Positive spans below one second display as "1s" ("Working for 1s" / "Worked for 1s", user ruling 2026-11-21); detail chips retain sub-second precision.
 
@@ -89,11 +89,8 @@ to Context or Worked in the same commit as the first drawable reply text, rather
 than waiting for idle. When roster status leaves running before the final reply
 lands over SSE, idle settlement waits for the post-idle timeline fetch so the
 reply and turn settlement apply in one store update with no blank gap or empty
-Context flash. Once the reply settles, Worked uses the union of recorded
-provider and tool execution intervals when the native runner supplies them.
-This excludes queue time, gaps, and duplicates where one provider call produced
-several rows. Other detail blocks, including every external harness, retain the
-existing active-segment calculation. Detail that first appears after the reply
+Context flash. The Worked header measures the server-time span of that work
+block for both native and external harnesses. Detail that first appears after the reply
 is already shown inserts the Worked row above it, which moves the reply down by
 one header row; live reasoning overlays normally arrive before the reply, so
 this happens only when a harness records reasoning it did not stream.
