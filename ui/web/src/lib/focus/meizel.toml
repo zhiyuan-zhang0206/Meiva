@@ -1,9 +1,0 @@
-exports = ["focus-reporter.tsx"]
-
-[uses]
-"focus-reporter.test.tsx" = ["focus-plan.ts", "focus-reporter.tsx"]
-"focus-reporter.tsx" = ["focus-plan.ts"]
-"focus-plan.test.ts" = ["focus-plan.ts"]
-
-[purity]
-"focus-plan.ts" = "strict"
