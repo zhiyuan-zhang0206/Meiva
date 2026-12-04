@@ -67,7 +67,10 @@ the quiet-hours value is null and the panel shows “Time zone unset.”
 
 **The reminder that rides along with a message.** When the user sends an agent a
 chat message (`gateway/agents/state.py`, human provenance only), the same
-transaction calls `store.remind_if_due` before it inserts the chat. If a quota is
+transaction calls `store.remind_if_due` before it inserts the chat. For keyed
+messages it takes the transaction's key lock and checks for the winning chat
+first. A replay joins the existing delivery without writing another note.
+If a quota is
 crossed and this agent has not yet heard about that crossing, it first inserts a
 `system_note` with `note_tag = "attention"` from `system:attention`.
 

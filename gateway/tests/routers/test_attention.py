@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 
 import psycopg
 import pytest
@@ -169,6 +171,35 @@ def test_a_quiet_note_uses_only_the_explicit_zone_and_the_injected_clock(
     chats = [("chat", "user"), ("chat", "user")]
     expected = [("system_note", REMINDER_SOURCE), *chats] if expect_note else chats
     assert _attention_notes(db_conn, agent_id) == expected
+
+
+def test_concurrent_same_key_chats_commit_one_quiet_note(db_conn: psycopg.Connection) -> None:
+    fields = {"timezone": "Asia/Shanghai"}
+    with (
+        gateway_test_process(fields=fields, now=lambda: NOW) as process,
+        gateway_test_client(process=process) as client,
+    ):
+        agent_id = int(spawn_via_http(client, {}).json()["id"])
+        ready = Barrier(2)
+
+        def deliver(_attempt: int) -> int:
+            ready.wait(timeout=5)
+            response = client.post(
+                f"/api/agents/{agent_id}/messages",
+                headers={"Idempotency-Key": "quiet-retry", "Idempotency-Scope": "principal-v1"},
+                json={"content": "same message", "source": "user"},
+            )
+            assert response.status_code == 201, response.text
+            return int(response.json()["inbound_id"])
+
+        with ThreadPoolExecutor(max_workers=2) as requests:
+            first, second = requests.map(deliver, range(2))
+
+    assert first == second
+    assert _attention_notes(db_conn, agent_id) == [
+        ("system_note", REMINDER_SOURCE),
+        ("chat", "user"),
+    ]
 
 
 def test_reminders_switched_off_write_no_note(db_conn: psycopg.Connection) -> None:

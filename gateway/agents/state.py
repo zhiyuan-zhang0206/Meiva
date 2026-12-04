@@ -23,7 +23,7 @@ from base.agents.history.context_response import (
 )
 from base.agents.inbox.attention.model import AttentionPolicy
 from base.agents.inbox.attention.store import remind_if_due
-from base.agents.inbox.chat_delivery import ClientMessageConflictError
+from base.agents.inbox.chat_delivery import ClientMessageConflictError, claim_fresh_chat_key
 from base.agents.inbox.rows import list_pending_inbounds
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.inbound import BROWSER_SEND_ID_KEY, InboundKind, payload_browser_send_id
@@ -221,6 +221,7 @@ async def post_agent_message(
                 provenance=provenance,
                 policy=gateway_config(request).attention,
                 now=gateway_clock(request).now(),
+                client_message_id=idempotency_key,
             ),
             source=body.source,
             payload=payload,
@@ -241,8 +242,11 @@ def _with_attention_reminder(
     provenance: InboundProvenance | None,
     policy: AttentionPolicy,
     now: datetime,
+    client_message_id: str | None,
 ) -> Callable[[psycopg.Connection], str]:
     def prepare(conn: psycopg.Connection) -> str:
+        if client_message_id is not None and not claim_fresh_chat_key(conn, client_message_id):
+            return content
         if is_human_message(source, provenance):
             _ = remind_if_due(conn, agent_id=agent_id, now=now, policy=policy)
         return content
