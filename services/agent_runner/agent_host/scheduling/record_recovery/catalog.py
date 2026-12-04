@@ -8,8 +8,9 @@ from psycopg import AsyncConnection, sql
 
 from agent.ownership.inbound import lock_inbound_owner
 from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
-from base.db.rows import aquery_all, aquery_one
+from base.db.rows import IdRow, aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
+from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.files import SourceCut
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
@@ -66,6 +67,15 @@ async def require_writer(
 async def available(conn: AsyncConnection) -> bool:
     result = await (
         await conn.execute("SELECT 1 FROM schema_migrations WHERE name=%s", (_MARKER,))
+    ).fetchone()
+    return result is not None
+
+
+async def timeline_streams_available(conn: AsyncConnection) -> bool:
+    result = await (
+        await conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
+        )
     ).fetchone()
     return result is not None
 
@@ -268,13 +278,28 @@ class SealedPriorWatermark:
     pending_refs: list[str]
 
 
+@dataclass(frozen=True, slots=True)
+class SkippedUnboundEpoch:
+    seq: int
+    harness: str
+    source_start: int | None
+    source_end: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class PriorSealSummary:
+    sealed: tuple[SealedPriorWatermark, ...]
+    skipped_unbound: tuple[SkippedUnboundEpoch, ...]
+    cleared_inbound_ids: tuple[int, ...]
+
+
 def _pending_inbound_ids(rows: list[SealedPriorWatermark]) -> list[int]:
     ids: list[int] = []
     for row in rows:
         for ref in row.pending_refs:
             fields = ref.split(":", 3)
             if len(fields) == 4 and fields[0] == "ledger" and fields[3].startswith("sent:inbound-"):
-                raw = fields[3].removeprefix("sent:inbound-").partition(":")[0]
+                raw = fields[3].removeprefix("sent:inbound-").split("-", 1)[0].partition(":")[0]
                 if raw.isascii() and raw.isdecimal():
                     ids.append(int(raw))
     return list(dict.fromkeys(ids))
@@ -282,7 +307,7 @@ def _pending_inbound_ids(rows: list[SealedPriorWatermark]) -> list[int]:
 
 async def seal_open_prior_bindings(
     conn: AsyncConnection, agent_id: int, machine: str, current_epoch: int
-) -> list[SealedPriorWatermark]:
+) -> PriorSealSummary:
     _ = await conn.execute(
         """
         UPDATE runtime_record_bindings b
@@ -321,19 +346,40 @@ async def seal_open_prior_bindings(
         """,
         (agent_id, machine, current_epoch),
     )
+    skipped_unbound = await aquery_all(
+        conn,
+        SkippedUnboundEpoch,
+        """
+        SELECT e.seq, e.harness, e.source_start, e.source_end
+        FROM agent_harness_epochs e
+        WHERE e.agent_id=%s AND e.seq<%s AND e.ended_at IS NOT NULL AND e.harness<>'meiva'
+          AND (e.session_id IS NOT NULL OR e.source_end IS NOT NULL)
+          AND NOT EXISTS (
+              SELECT 1 FROM runtime_record_bindings b
+              WHERE b.agent_id=e.agent_id AND b.epoch=e.seq
+          )
+        ORDER BY e.seq
+        """,
+        (agent_id, current_epoch),
+    )
+    cleared_ids: list[int] = []
     if sealed:
         inbound_ids = _pending_inbound_ids(sealed)
-        _ = await conn.execute(
+        cleared_rows = await aquery_all(
+            conn,
+            IdRow,
             """
             UPDATE inbound_messages
             SET payload = payload - %s
             WHERE agent_id = %s
+              AND status = 'done'
               AND (payload ? %s)
               AND (
                   (payload->>'external_attempt_epoch' IS NOT NULL
                    AND (payload->>'external_attempt_epoch')::int < %s)
                   OR id = ANY(%s)
               )
+            RETURNING id
             """,
             (
                 EXTERNAL_TIMELINE_PENDING,
@@ -343,7 +389,8 @@ async def seal_open_prior_bindings(
                 inbound_ids,
             ),
         )
-    return sealed
+        cleared_ids = [row.id for row in cleared_rows]
+    return PriorSealSummary(tuple(sealed), tuple(skipped_unbound), tuple(cleared_ids))
 
 
 async def publish_binding(conn: AsyncConnection, spec: BindingSpec, state: str) -> bool:

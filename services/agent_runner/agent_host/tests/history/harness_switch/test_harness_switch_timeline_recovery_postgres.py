@@ -195,6 +195,7 @@ def _seed_405_isomorphic_db(
     e2_end: int,
     claude_start: int,
     pending_inbound_id: int,
+    handback_inbound_id: int,
 ) -> None:
     with db_conn.transaction():
         _ = db_conn.execute(
@@ -202,7 +203,13 @@ def _seed_405_isomorphic_db(
             "FROM runtime_record_bindings b "
             "WHERE w.binding_id=b.binding_id AND b.agent_id=%s AND b.epoch=0 "
             "AND w.source_kind='input_ledger'",
-            ([f"ledger:100:{'a' * 64}:sent:inbound-{pending_inbound_id}"], agent),
+            (
+                [
+                    f"ledger:100:{'a' * 64}:sent:inbound-{pending_inbound_id}",
+                    f"ledger:200:{'b' * 64}:sent:inbound-{handback_inbound_id}-handback-1",
+                ],
+                agent,
+            ),
         )
         _ = db_conn.execute(
             "UPDATE agent_harness_epochs SET ended_at=clock_timestamp(), source_end=%s "
@@ -254,7 +261,7 @@ def _insert_pending_done_inbound(db_conn: psycopg.Connection, agent: int, conten
 
 async def _prepare_405_isomorphic_agent(
     env: SwitchEnv, db_conn: psycopg.Connection
-) -> tuple[int, int, int, int]:
+) -> tuple[int, int, int, int, int]:
     agent = create_stream_agent(db_conn, harness=Harness.ANTIGRAVITY)
     _, _ = await env.run_visible_turn(
         agent, Harness.ANTIGRAVITY, turn_tag="e0-base", reply_body="Epoch 0 baseline"
@@ -269,6 +276,7 @@ async def _prepare_405_isomorphic_agent(
     e0_committed = e0_committed_row[0]
 
     pending_id = _insert_pending_done_inbound(db_conn, agent, "Unconfirmed switch prompt")
+    handback_id = _insert_pending_done_inbound(db_conn, agent, "Handback switch prompt")
     agy_file = agy_path(env.home, env.agy_session)
     record_sent_input(
         inputs_path(agy_file),
@@ -301,8 +309,8 @@ async def _prepare_405_isomorphic_agent(
             env.claude_session,
             str(env.workspace),
             "claude-fable-5-2",
-            "",
-            "",
+            "2026-12-01T00:00:00+00:00",
+            "2026-12-01T00:00:00+00:00",
             "claude_code",
             48,
         )
@@ -326,10 +334,12 @@ async def _prepare_405_isomorphic_agent(
         e2_end=e2_end,
         claude_start=claude_start,
         pending_inbound_id=pending_id,
+        handback_inbound_id=handback_id,
     )
-    assert pending_id in [row.id for row in list_pending_inbounds(db_conn, agent)]
+    pending_now = [row.id for row in list_pending_inbounds(db_conn, agent)]
+    assert pending_id in pending_now and handback_id in pending_now
     db_conn.commit()
-    return agent, e0_committed, e2_end, pending_id
+    return agent, e0_committed, e2_end, pending_id, handback_id
 
 
 async def test_t3_incident_405_isomorphic_seals_prior_clears_pending_and_skips_unprocessed(
@@ -340,19 +350,40 @@ async def test_t3_incident_405_isomorphic_seals_prior_clears_pending_and_skips_u
     tmp_path: Path,
 ) -> None:
     env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
-    agent, e0_committed, e2_end, pending_id = await _prepare_405_isomorphic_agent(env, db_conn)
+    agent, e0_committed, e2_end, pending_id, handback_id = await _prepare_405_isomorphic_agent(
+        env, db_conn
+    )
 
     warnings_e3: list[str] = []
-    sink = logger.add(warnings_e3.append, level="WARNING", format="{message}")
+    infos_e3: list[str] = []
+    sink = logger.add(warnings_e3.append, level="WARNING", format="{level.name}:{message}")
+    sink_info = logger.add(infos_e3.append, level="INFO", format="{level.name}:{message}")
     try:
         inc3, _ = await env.run_visible_turn(
             agent, Harness.CLAUDE_CODE, turn_tag="e3-live", reply_body="Epoch 3 online reply"
         )
     finally:
         logger.remove(sink)
+        logger.remove(sink_info)
     assert inc3.write_lease is not None and inc3.write_lease.epoch == 3
     assert any(
-        f"agent {agent}" in msg and f"[{e0_committed}, {e2_end})" in msg for msg in warnings_e3
+        msg.startswith("WARNING:")
+        and f"agent {agent}" in msg
+        and f"[{e0_committed}, {e2_end})" in msg
+        for msg in warnings_e3
+    )
+    assert any(
+        msg.startswith("INFO:")
+        and f"agent {agent}" in msg
+        and "cleared external_timeline_pending" in msg
+        for msg in infos_e3
+    )
+    assert any(
+        msg.startswith("INFO:")
+        and f"agent {agent}" in msg
+        and "skipped ended unbound epochs" in msg
+        and "epoch=2" in msg
+        for msg in infos_e3
     )
 
     env.assert_epoch_sealed(
@@ -361,12 +392,13 @@ async def test_t3_incident_405_isomorphic_seals_prior_clears_pending_and_skips_u
         expected_replies_in_epoch=1,
         expected_pubs=((0, "Epoch 0 baseline"), (3, "Epoch 3 online reply")),
     )
-    assert pending_id not in [row.id for row in list_pending_inbounds(db_conn, agent)]
+    remaining_pending = [row.id for row in list_pending_inbounds(db_conn, agent)]
+    assert pending_id not in remaining_pending and handback_id not in remaining_pending
     still_pending = db_conn.execute(
-        "SELECT payload ? %s FROM inbound_messages WHERE id=%s",
-        (EXTERNAL_TIMELINE_PENDING, pending_id),
+        "SELECT count(*) FROM inbound_messages WHERE id = ANY(%s) AND (payload ? %s)",
+        ([pending_id, handback_id], EXTERNAL_TIMELINE_PENDING),
     ).fetchone()
-    assert still_pending == (False,)
+    assert still_pending == (0,)
     bindings_e3 = db_conn.execute(
         "SELECT epoch, state, interest FROM runtime_record_bindings "
         "WHERE agent_id=%s ORDER BY epoch",
@@ -429,7 +461,7 @@ async def test_t3_incident_405_isomorphic_seals_prior_clears_pending_and_skips_u
 
 @pytest.mark.parametrize(
     "origin",
-    ["birth_epoch", "first_switch_to_new_harness"],
+    ["birth_epoch", "first_switch_to_new_harness", "after_prior_failed_activation"],
 )
 async def test_t4_fresh_session_with_failed_reserve_seals_and_publishes_first_turn(
     db_conn: psycopg.Connection,
@@ -443,10 +475,17 @@ async def test_t4_fresh_session_with_failed_reserve_seals_and_publishes_first_tu
     if origin == "birth_epoch":
         agent = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
         expected_epoch = 0
-    else:
+    elif origin == "first_switch_to_new_harness":
         agent = create_stream_agent(db_conn, harness=Harness.MEIVA)
         env.switch(agent, Harness.MEIVA, Harness.CLAUDE_CODE)
         expected_epoch = 1
+    else:
+        agent = create_stream_agent(db_conn, harness=Harness.MEIVA)
+        env.switch(agent, Harness.MEIVA, Harness.CLAUDE_CODE)
+        await env.run_failed_activation(agent, Harness.CLAUDE_CODE)
+        env.switch(agent, Harness.CLAUDE_CODE, Harness.MEIVA)
+        env.switch(agent, Harness.MEIVA, Harness.CLAUDE_CODE)
+        expected_epoch = 3
 
     original_reserve = env.recovery._launches.reserve
     env.recovery._launches.reserve = AsyncMock(
@@ -602,7 +641,14 @@ async def test_t6_existing_session_unknown_source_start_starts_at_complete_eof(
     complete_eof = cl_file.stat().st_size
     env.registry.save(
         SessionRecord(
-            agent, env.claude_session, str(env.workspace), "claude", "", "", "claude_code", 3
+            agent,
+            env.claude_session,
+            str(env.workspace),
+            "claude",
+            "2026-12-01T00:00:00+00:00",
+            "2026-12-01T00:00:00+00:00",
+            "claude_code",
+            3,
         )
     )
 

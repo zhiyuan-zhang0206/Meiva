@@ -368,6 +368,68 @@ async def test_unbound_backoff_doubles_and_resets_on_success(
     assert env.recovery._launches._backoff.is_backed_off(agent, 0) is False
 
 
+async def test_register_failure_triggers_exponential_unbound_backoff(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    timers = _ManualTimers()
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path, timers=timers)
+    agent = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
+    cl_file = claude_path(env.home, env.workspace, env.claude_session)
+    k = insert_claimed_chat(db_conn, agent, "Prompt")
+    append_claude_turn(
+        cl_file,
+        input_key=k,
+        input_text="Prompt",
+        reply_text="MEIVA_DISPLAY_TO_USER\nReply",
+        turn_tag="reg-fail",
+    )
+    env.registry.save(
+        SessionRecord(
+            agent,
+            env.claude_session,
+            str(env.workspace),
+            "claude",
+            "2026-12-01T00:00:00+00:00",
+            "2026-12-01T00:00:00+00:00",
+            "claude_code",
+            2,
+        )
+    )
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "UPDATE agent_harness_epochs SET session_id=%s, source_start=0 "
+            "WHERE agent_id=%s AND seq=0",
+            (env.claude_session, agent),
+        )
+
+    orig_register = env.recovery._launches._store.register
+    failing_register = AsyncMock(side_effect=StaleSourceError("persistent register conflict"))
+    env.recovery._launches._store.register = failing_register
+    try:
+        assert await env.recovery._launches.wake_ids(MACHINE, limit=64, interval_s=1.0) == [agent]
+        await env.recovery.recover_once()
+        assert failing_register.await_count == 1
+        assert await env.recovery._launches.wake_ids(MACHINE, limit=64, interval_s=1.0) == []
+
+        timers.advance(4.0)
+        assert await env.recovery._launches.wake_ids(MACHINE, limit=64, interval_s=1.0) == []
+        timers.advance(1.5)
+        assert await env.recovery._launches.wake_ids(MACHINE, limit=64, interval_s=1.0) == [agent]
+        await env.recovery.recover_once()
+        assert failing_register.await_count == 2
+
+        timers.advance(9.0)
+        assert await env.recovery._launches.wake_ids(MACHINE, limit=64, interval_s=1.0) == []
+        timers.advance(1.5)
+        assert await env.recovery._launches.wake_ids(MACHINE, limit=64, interval_s=1.0) == [agent]
+    finally:
+        env.recovery._launches._store.register = orig_register
+
+
 async def test_external_drafts_finish_warnings_at_warning_level_with_agent_id(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
@@ -510,3 +572,159 @@ async def test_isolated_reserve_and_ensure_current_and_idle_wake(
     ).fetchone() == ("active", env.claude_session)
     db_conn.commit()
     assert await settle_hosted_runtime(aops_pool, inc2, bus=event_bus)
+
+
+async def test_inactive_stream_skipped_by_wake_recover_and_return_reserve(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    cl_file = claude_path(env.home, env.workspace, env.claude_session)
+    legacy_birth = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
+    legacy_return = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
+    k = insert_claimed_chat(db_conn, legacy_birth, "Legacy")
+    append_claude_turn(
+        cl_file,
+        input_key=k,
+        input_text="Legacy",
+        reply_text="MEIVA_DISPLAY_TO_USER\nLegacy reply",
+        turn_tag="legacy",
+    )
+    with db_conn.transaction():
+        _ = db_conn.execute("DELETE FROM agent_runtime_streams WHERE agent_id=%s", (legacy_birth,))
+        _ = db_conn.execute(
+            "UPDATE agent_runtime_streams SET active=FALSE WHERE agent_id=%s",
+            (legacy_return,),
+        )
+        _ = db_conn.execute(
+            "UPDATE agent_harness_epochs SET ended_at=now(), source_end=%s "
+            "WHERE agent_id=%s AND seq=0",
+            (cl_file.stat().st_size, legacy_return),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs (agent_id,seq,harness,switched_by,started_at,ended_at) "
+            "VALUES (%s,1,'antigravity','user',now(),now()), (%s,2,'claude_code','user',now(),NULL)",
+            (legacy_return, legacy_return),
+        )
+    for aid in (legacy_birth, legacy_return):
+        env.registry.save(
+            SessionRecord(
+                aid,
+                env.claude_session,
+                str(env.workspace),
+                "claude",
+                "2026-12-01T00:00:00+00:00",
+                "2026-12-01T00:00:00+00:00",
+                "claude_code",
+                1,
+            )
+        )
+
+    assert await env.recovery._launches.wake_ids(MACHINE, limit=64, interval_s=1.0) == []
+    await env.recovery.recover_once()
+    reg_files = list(env.meiva_home.rglob("*.json"))
+    assert len(reg_files) >= 2
+    for path in (*reg_files, cl_file):
+        path.chmod(0o000)
+    cap = _WarnCapture.start()
+    try:
+        assert await env.recovery._launches.wake_ids(MACHINE, limit=64, interval_s=1.0) == []
+        await env.recovery.recover_once()
+    finally:
+        cap.stop()
+        for path in (*reg_files, cl_file):
+            path.chmod(0o644)
+    assert cap.messages == []
+    assert env.recovery._launches._backoff.is_backed_off(legacy_birth, 0) is False
+    assert env.recovery._launches._backoff.is_backed_off(legacy_return, 2) is False
+    assert db_conn.execute(
+        "SELECT count(*) FROM runtime_record_bindings WHERE agent_id = ANY(%s)",
+        ([legacy_birth, legacy_return],),
+    ).fetchone() == (0,)
+    db_conn.commit()
+
+    _ = insert(db_conn, legacy_return)
+    inc_ret = await admit_hosted_runtime(
+        aops_pool, legacy_return, MACHINE, uuid4(), db=database, home=env.meiva_home
+    )
+    assert inc_ret is not None
+    await env.recovery._launches.reserve(inc_ret, MACHINE, Harness.CLAUDE_CODE)
+    assert db_conn.execute(
+        "SELECT count(*) FROM runtime_record_bindings WHERE agent_id=%s", (legacy_return,)
+    ).fetchone() == (0,)
+    db_conn.commit()
+    assert await settle_hosted_runtime(aops_pool, inc_ret, bus=event_bus)
+
+
+async def test_fresh_agent_without_runtime_stream_still_reserves_launch(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    fresh_agent = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
+    with db_conn.transaction():
+        _ = db_conn.execute("DELETE FROM agent_runtime_streams WHERE agent_id=%s", (fresh_agent,))
+    _ = insert(db_conn, fresh_agent)
+    inc_fresh = await admit_hosted_runtime(
+        aops_pool, fresh_agent, MACHINE, uuid4(), db=database, home=env.meiva_home
+    )
+    assert inc_fresh is not None
+    await env.recovery._launches.reserve(inc_fresh, MACHINE, Harness.CLAUDE_CODE)
+    assert db_conn.execute(
+        "SELECT state, session_id FROM runtime_record_bindings WHERE agent_id=%s AND epoch=0",
+        (fresh_agent,),
+    ).fetchone() == ("launch_pending", None)
+    db_conn.commit()
+    assert await settle_hosted_runtime(aops_pool, inc_fresh, bus=event_bus)
+
+
+async def test_unbound_backoff_avoids_head_of_line_starvation(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    timers = _ManualTimers()
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path, timers=timers)
+    cl_file = claude_path(env.home, env.workspace, env.claude_session)
+    low_a = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
+    low_b = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
+    high_ready = create_stream_agent(db_conn, harness=Harness.CLAUDE_CODE)
+    k = insert_claimed_chat(db_conn, high_ready, "Healthy")
+    append_claude_turn(
+        cl_file,
+        input_key=k,
+        input_text="Healthy",
+        reply_text="MEIVA_DISPLAY_TO_USER\nHealthy reply",
+        turn_tag="healthy",
+    )
+    env.registry.save(
+        SessionRecord(
+            high_ready,
+            env.claude_session,
+            str(env.workspace),
+            "claude",
+            "2026-12-01T00:00:00+00:00",
+            "2026-12-01T00:00:00+00:00",
+            "claude_code",
+            1,
+        )
+    )
+    assert await env.recovery._launches.wake_ids(MACHINE, limit=1, interval_s=1.0) == []
+    assert env.recovery._launches._backoff.is_backed_off(low_a, 0) is True
+    assert await env.recovery._launches.wake_ids(MACHINE, limit=1, interval_s=1.0) == []
+    assert env.recovery._launches._backoff.is_backed_off(low_b, 0) is True
+    assert await env.recovery._launches.wake_ids(MACHINE, limit=1, interval_s=1.0) == [high_ready]
+    await env.recovery.recover_once()
+    assert db_conn.execute(
+        "SELECT state, session_id FROM runtime_record_bindings WHERE agent_id=%s AND epoch=0",
+        (high_ready,),
+    ).fetchone() == ("active", env.claude_session)
+    db_conn.commit()

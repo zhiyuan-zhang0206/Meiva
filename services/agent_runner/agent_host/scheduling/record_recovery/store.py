@@ -17,7 +17,7 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import SealTimeline
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     RECOVERABLE_EPOCH_SCOPE,
-    SealedPriorWatermark,
+    PriorSealSummary,
     WriterGuard,
     available,
     close_range,
@@ -94,7 +94,8 @@ class RecordStore:
     ) -> bool:
         _ = incarnation.require_agent(spec.agent_id)
         active_sources = _approved_sources(spec, sources, writer_closed=writer_closed)
-        sealed_prior: list[SealedPriorWatermark] = []
+        prior_summary: PriorSealSummary | None = None
+        registered = False
         async with async_write_transaction(self.pool) as conn:
             if not await available(conn):
                 return False
@@ -108,18 +109,22 @@ class RecordStore:
             main = next((source for source in active_sources if source.kind == RECORD), None)
             current = await validate_epoch(conn, spec, main)
             if seal_open_prior:
-                sealed_prior = await seal_open_prior_bindings(
+                prior_summary = await seal_open_prior_bindings(
                     conn, spec.agent_id, spec.machine, spec.epoch
                 )
             if main is not None:
                 await require_separate_range(conn, spec, main)
             state = _binding_state(spec, current=current, proved=main is not None)
-            if not await publish_binding(conn, spec, state):
-                return await _registered(conn, spec, state, active_sources)
-            await insert_sources(conn, spec.binding_id, active_sources)
-        if sealed_prior:
-            await asyncio.to_thread(_log_sealed_prior_ranges, spec.agent_id, sealed_prior)
-        return True
+            if await publish_binding(conn, spec, state):
+                await insert_sources(conn, spec.binding_id, active_sources)
+                registered = True
+            else:
+                registered = await _registered(conn, spec, state, active_sources)
+        if prior_summary is not None:
+            await asyncio.to_thread(
+                _log_prior_seal_summary, spec.agent_id, spec.epoch, prior_summary
+            )
+        return registered
 
     async def retire_ended_launch(
         self,
@@ -256,8 +261,8 @@ class RecordStore:
         return await self._produce_timeline(conn, incarnation, prepared)
 
 
-def _log_sealed_prior_ranges(agent_id: int, sealed: list[SealedPriorWatermark]) -> None:
-    for item in sealed:
+def _log_prior_seal_summary(agent_id: int, current_epoch: int, summary: PriorSealSummary) -> None:
+    for item in summary.sealed:
         if item.source_kind != RECORD:
             continue
         file_end: int | None = None
@@ -282,6 +287,24 @@ def _log_sealed_prior_ranges(agent_id: int, sealed: list[SealedPriorWatermark]) 
                 tail_end,
                 item.epoch_source_end,
             )
+    if summary.cleared_inbound_ids:
+        logger.info(
+            "cleared external_timeline_pending for agent {} before epoch {} on inbound_messages {}",
+            agent_id,
+            current_epoch,
+            list(summary.cleared_inbound_ids),
+        )
+    if summary.skipped_unbound:
+        skipped_desc = [
+            f"epoch={ep.seq}({ep.harness}, [{ep.source_start}, {ep.source_end}))"
+            for ep in summary.skipped_unbound
+        ]
+        logger.info(
+            "agent {} epoch {} binding registration skipped ended unbound epochs: {}",
+            agent_id,
+            current_epoch,
+            ", ".join(skipped_desc),
+        )
 
 
 def _timeline_digest(prepared: PreparedSource, batch: SealBatch | None) -> str:

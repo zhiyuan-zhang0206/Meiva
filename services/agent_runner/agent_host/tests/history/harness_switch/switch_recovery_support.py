@@ -387,14 +387,16 @@ class SwitchEnv:
         generation = 1 if stored is None else stored.generation + 1
         if stored is not None:
             assert stored.session_id == session_id
+        now_iso = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS).now().isoformat()
+        created_at = now_iso if stored is None or not stored.created_at else stored.created_at
         self.registry.save(
             SessionRecord(
                 agent,
                 session_id,
                 str(self.workspace),
                 "test-model",
-                "",
-                "",
+                created_at,
+                now_iso,
                 harness.value,
                 generation,
             )

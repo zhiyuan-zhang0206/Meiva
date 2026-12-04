@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -20,6 +21,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
     PriorRange,
     available,
     prior_range,
+    timeline_streams_available,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import ReadBudget
 from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
@@ -137,6 +139,8 @@ class Launches:
             return
         if row.harness == Harness.MEIVA.value or row.has_binding:
             return
+        if not reserve_fresh and not row.stream_active:
+            return
         try:
             epoch_harness = Harness(row.harness)
         except ValueError:
@@ -158,6 +162,8 @@ class Launches:
             await self._reserve_when_no_registry(
                 incarnation, machine, row, epoch_harness, reserve_fresh=reserve_fresh
             )
+            return
+        if not row.stream_active:
             return
         await self._register_existing_session(
             incarnation,
@@ -203,7 +209,13 @@ class Launches:
             1,
             None if ref is None else str(ref),
         )
-        _ = await self._store.register(incarnation, spec, writer_closed=True, seal_open_prior=True)
+        try:
+            _ = await self._store.register(
+                incarnation, spec, writer_closed=True, seal_open_prior=True
+            )
+        except Exception:
+            self._backoff.record(agent_id, row.seq)
+            raise
         self._backoff.clear(agent_id, row.seq)
 
     async def _load_open_epoch(
@@ -212,62 +224,74 @@ class Launches:
         agent_id: int,
         harness: Harness | None,
     ) -> OpenEpochRow | None:
+        has_streams = await timeline_streams_available(conn)
+        stream_expr = (
+            "EXISTS (SELECT 1 FROM agent_runtime_streams s "
+            "WHERE s.agent_id=e.agent_id AND s.active)"
+            if has_streams
+            else "FALSE"
+        )
         if harness is not None:
             return await aquery_one(
                 conn,
                 OpenEpochRow,
-                """
-                SELECT e.seq, e.harness, e.session_id, e.source_start,
+                sql.SQL("""
+                SELECT e.seq, e.harness, e.session_id, e.source_start, e.started_at,
                        m.fork_source_agent_id IS NOT NULL AS forked,
                        EXISTS (
                            SELECT 1 FROM runtime_record_bindings b
                            WHERE b.agent_id=e.agent_id AND b.epoch=e.seq
                              AND b.state IN ('launch_pending', 'active', 'recovering')
-                       ) AS has_binding
+                       ) AS has_binding,
+                       {stream_active} AS stream_active
                 FROM agent_harness_epochs e JOIN agents_meta m ON m.id=e.agent_id
                 WHERE e.agent_id=%s AND e.harness=%s AND e.ended_at IS NULL
-                """,
+                """).format(stream_active=sql.SQL(stream_expr)),
                 (agent_id, harness.value),
             )
+        if not has_streams:
+            return None
         return await aquery_one(
             conn,
             OpenEpochRow,
             """
-            SELECT e.seq, e.harness, e.session_id, e.source_start,
+            SELECT e.seq, e.harness, e.session_id, e.source_start, e.started_at,
                    m.fork_source_agent_id IS NOT NULL AS forked,
                    EXISTS (
                        SELECT 1 FROM runtime_record_bindings b
                        WHERE b.agent_id=e.agent_id AND b.epoch=e.seq
                          AND b.state IN ('launch_pending', 'active', 'recovering')
-                   ) AS has_binding
-            FROM agent_harness_epochs e JOIN agents_meta m ON m.id=e.agent_id
-            WHERE e.agent_id=%s AND e.ended_at IS NULL
+                   ) AS has_binding,
+                   TRUE AS stream_active
+            FROM agent_harness_epochs e
+            JOIN agents_meta m ON m.id=e.agent_id
+            JOIN agent_runtime_streams s ON s.agent_id=e.agent_id AND s.active
+            WHERE e.agent_id=%s AND e.ended_at IS NULL AND e.harness<>'meiva'
             """,
             (agent_id,),
         )
 
-    async def _session_new_in_epoch(
+    def _session_created_in_epoch(
         self,
-        conn: AsyncConnection,
-        agent_id: int,
-        row: OpenEpochRow,
-        stored_session_id: str,
+        created_at: str,
+        epoch_started_at: datetime | None,
         prior: PriorRange | None,
     ) -> bool:
-        if prior is not None or row.session_id is not None:
+        if prior is not None or not created_at or epoch_started_at is None:
             return False
-        earlier = await (
-            await conn.execute(
-                """
-                SELECT 1 FROM agent_harness_epochs
-                WHERE agent_id=%s AND seq<%s
-                  AND (session_id=%s OR (harness=%s AND session_id IS NULL))
-                LIMIT 1
-                """,
-                (agent_id, row.seq, stored_session_id, row.harness),
-            )
-        ).fetchone()
-        return earlier is None
+        try:
+            normalized = created_at[:-1] + "+00:00" if created_at.endswith("Z") else created_at
+            created = datetime.fromisoformat(normalized)
+        except ValueError:
+            return False
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        started = (
+            epoch_started_at.replace(tzinfo=UTC)
+            if epoch_started_at.tzinfo is None
+            else epoch_started_at
+        )
+        return created >= started
 
     def _validate_existing_session(
         self, agent_id: int, row: OpenEpochRow, stored: SessionRecord
@@ -322,12 +346,16 @@ class Launches:
             stored.generation,
             None if ref is None else str(ref),
         )
-        _ = await self._store.register(
-            incarnation, pending, writer_closed=True, seal_open_prior=True
-        )
-        await self._store.identify_launch(
-            incarnation, replace(pending, session_id=stored.session_id)
-        )
+        try:
+            _ = await self._store.register(
+                incarnation, pending, writer_closed=True, seal_open_prior=True
+            )
+            await self._store.identify_launch(
+                incarnation, replace(pending, session_id=stored.session_id)
+            )
+        except Exception:
+            self._backoff.record(agent_id, row.seq)
+            raise
         self._backoff.clear(agent_id, row.seq)
 
     async def _register_existing_session(
@@ -367,9 +395,7 @@ class Launches:
         main_identity = f"{row.harness}:{stored.session_id}"
         async with self._store.pool.connection() as conn:
             prior = await prior_range(conn, agent_id, machine, main_identity, str(local.record))
-            session_new = await self._session_new_in_epoch(
-                conn, agent_id, row, stored.session_id, prior
-            )
+        session_new = self._session_created_in_epoch(stored.created_at, row.started_at, prior)
         spec = BindingSpec(
             self._new_id(),
             agent_id,
@@ -395,9 +421,13 @@ class Launches:
             self._backoff.record(agent_id, row.seq)
             return
         attached, sources = registration
-        _ = await self._store.register(
-            incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
-        )
+        try:
+            _ = await self._store.register(
+                incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
+            )
+        except Exception:
+            self._backoff.record(agent_id, row.seq)
+            raise
         self._backoff.clear(agent_id, row.seq)
 
     async def attach(self, incarnation: RuntimeIncarnation, machine: str) -> None:
@@ -514,29 +544,34 @@ class Launches:
                 """,
                 (machine, limit, interval_s),
             )
-            unbound = await aquery_all(
-                conn,
-                UnboundEpochRow,
-                """
-                SELECT e.agent_id, e.seq, e.harness, e.session_id
-                FROM agent_harness_epochs e
-                JOIN agents_meta m ON m.id=e.agent_id
-                WHERE m.machine=%s AND m.status IN ('idling','running')
-                  AND e.ended_at IS NULL AND e.harness<>'meiva'
-                  AND NOT EXISTS (
-                      SELECT 1 FROM runtime_record_bindings b
-                      WHERE b.agent_id=e.agent_id AND b.epoch=e.seq
-                        AND b.state IN ('launch_pending', 'active', 'recovering')
-                  )
-                ORDER BY e.agent_id LIMIT %s
-                """,
-                (machine, limit),
-            )
-        unbound_eligible = [
-            ep for ep in unbound if not self._backoff.is_backed_off(ep.agent_id, ep.seq)
-        ]
+            unbound: list[UnboundEpochRow] = []
+            if await timeline_streams_available(conn):
+                skip_agents, skip_epochs = self._backoff.active_pairs()
+                unbound = await aquery_all(
+                    conn,
+                    UnboundEpochRow,
+                    """
+                    SELECT e.agent_id, e.seq, e.harness, e.session_id
+                    FROM agent_harness_epochs e
+                    JOIN agents_meta m ON m.id=e.agent_id
+                    JOIN agent_runtime_streams s ON s.agent_id=e.agent_id AND s.active
+                    WHERE m.machine=%s AND m.status IN ('idling','running')
+                      AND e.ended_at IS NULL AND e.harness<>'meiva'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM runtime_record_bindings b
+                          WHERE b.agent_id=e.agent_id AND b.epoch=e.seq
+                            AND b.state IN ('launch_pending', 'active', 'recovering')
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM unnest(%s::bigint[], %s::int[]) AS skipped(agent_id, seq)
+                          WHERE skipped.agent_id=e.agent_id AND skipped.seq=e.seq
+                      )
+                    ORDER BY e.agent_id LIMIT %s
+                    """,
+                    (machine, skip_agents, skip_epochs, limit),
+                )
         ready_launches = await asyncio.to_thread(self._ready, due)
-        ready_unbound = await asyncio.to_thread(self._ready_unbound, unbound_eligible)
+        ready_unbound = await asyncio.to_thread(self._ready_unbound, unbound)
         return list(
             dict.fromkeys(
                 (*ready_launches, *(row.agent_id for row in ended_launches), *ready_unbound)

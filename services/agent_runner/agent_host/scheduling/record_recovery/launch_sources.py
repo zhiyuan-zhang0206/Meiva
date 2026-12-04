@@ -2,6 +2,7 @@
 
 import threading
 from dataclasses import dataclass, replace
+from datetime import datetime
 from uuid import UUID
 
 from base.clock import Timers
@@ -36,8 +37,10 @@ class OpenEpochRow:
     harness: str
     session_id: str | None
     source_start: int | None
+    started_at: datetime | None
     forked: bool
     has_binding: bool
+    stream_active: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +142,19 @@ class UnboundBackoff:
     def clear(self, agent_id: int, epoch: int) -> None:
         with self._lock:
             _ = self._entries.pop((agent_id, epoch), None)
+
+    def active_pairs(self) -> tuple[list[int], list[int]]:
+        with self._lock:
+            if self._timers is None or not self._entries:
+                return [], []
+            now = self._timers.monotonic()
+            agents: list[int] = []
+            epochs: list[int] = []
+            for (agent_id, epoch), (retry_at, _delay) in self._entries.items():
+                if now < retry_at:
+                    agents.append(agent_id)
+                    epochs.append(epoch)
+            return agents, epochs
 
 
 def matches_launch(record: SessionRecord, spec: BindingSpec) -> bool:
