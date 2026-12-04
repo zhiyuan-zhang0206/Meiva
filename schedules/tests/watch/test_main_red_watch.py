@@ -30,8 +30,9 @@ from schedules.jobs.watch.main_red_watch import (
     WatchState,
     load_state,
     save_state,
-    watch_once,
 )
+from schedules.jobs.watch.main_red_watch import watch_once as _watch_once
+
 from schedules.plans.watch.main_red import (
     FAILURE_CHECK,
     FAILURE_TEST,
@@ -45,6 +46,22 @@ from schedules.plans.watch.main_red import (
     RunFacts,
 )
 from schedules.plans.watch.release_gate_slot import RELEASE_GATE_SLOT_CADENCE, SlotFacts
+
+
+def _primed[**P](run: Callable[P, str]) -> Callable[P, str]:
+    def call(*args: P.args, **kwargs: P.kwargs) -> str:
+        state_path = kwargs["state_path"]
+        assert isinstance(state_path, Path)
+        state = load_state(state_path)
+        if state.started_at is None:
+            save_state(state_path, replace(state, started_at="1970-01-01T00:00:00+00:00"))
+        return run(*args, **kwargs)
+
+    return call
+
+
+watch_once = _primed(_watch_once)
+
 
 # meiva:note
 # The three streams whose silence is reported, as the schedule entry wires them: the helper below
@@ -1694,3 +1711,102 @@ def test_a_clock_shift_card_names_its_points_and_no_culprit_range(tmp_path: Path
     assert "not a culprit range" in first
     assert "range-commit" not in first
     assert compared == []
+
+
+def _history() -> tuple[RunFacts, ...]:
+    long_ago = datetime(2026, 8, 31, 9, tzinfo=UTC)
+    return (
+        replace(
+            _green("audit-branch-protection.yml", "d" * 40, long_ago + timedelta(days=60)), run_id=4
+        ),
+        replace(
+            _red("audit-branch-protection.yml", "c" * 40, long_ago + timedelta(days=49)), run_id=3
+        ),
+        replace(
+            _green("audit-branch-protection.yml", "b" * 40, long_ago + timedelta(days=30)), run_id=2
+        ),
+        replace(_red("audit-branch-protection.yml", "a" * 40, long_ago), run_id=1),
+    )
+
+
+def _fresh_red(run_id: int, when: datetime) -> RunFacts:
+    return RunFacts(
+        "audit-branch-protection.yml",
+        "e" * 40,
+        when,
+        "failure",
+        (Failure("audit: unnamed failure", FAILURE_CHECK, job="audit"),),
+        run_id=run_id,
+    )
+
+
+def _round_on(
+    tmp_path: Path,
+    runs: Sequence[RunFacts],
+    opened: list[Card],
+    closed: list[int],
+    *,
+    now: datetime = datetime(2026, 12, 4, 17, tzinfo=UTC),
+    unreadable: bool = False,
+) -> str:
+    def fetch(_workflow: str, _seen: Mapping[int, int]) -> tuple[RunFacts, ...]:
+        if unreadable:
+            raise RuntimeError("gh api failed: HTTP 502")
+        return tuple(runs)
+
+    return _watch_once(
+        state_path=tmp_path / STATE_FILE,
+        now=now,
+        fetch=fetch,
+        last_start=lambda _workflow: now - timedelta(hours=1),
+        open_card=lambda card: opened.append(card) or 900 + len(opened),
+        close_card=lambda number, _why: closed.append(number),
+        emit=lambda _payload: None,
+        workflows=("audit-branch-protection.yml",),
+        liveness=(),
+        notify=None,
+    )
+
+
+def test_a_ledger_that_starts_now_records_the_history_older_than_itself_and_judges_none_of_it(
+    tmp_path: Path,
+) -> None:
+    opened: list[Card] = []
+    closed: list[int] = []
+
+    line = _round_on(tmp_path, _history(), opened, closed)
+
+    assert opened == [] and closed == []
+    state = load_state(tmp_path / STATE_FILE)
+    assert not state.entries
+    assert state.started_at == "2026-12-04T17:00:00+00:00"
+    assert state.read_attempts["audit-branch-protection.yml"] == {1: 1, 2: 1, 3: 1, 4: 1}
+    assert "recorded as read, none judged" in line
+
+
+def test_a_red_that_appears_after_the_ledger_started_is_judged_even_on_the_first_read_of_its_stream(
+    tmp_path: Path,
+) -> None:
+    opened: list[Card] = []
+    start = datetime(2026, 12, 4, 17, tzinfo=UTC)
+    _round_on(tmp_path, (), opened, [], now=start, unreadable=False)
+    fresh = _fresh_red(5, start + timedelta(minutes=2))
+
+    _round_on(tmp_path, (), opened, [], now=start + timedelta(minutes=5), unreadable=True)
+    _round_on(tmp_path, (fresh, *_history()), opened, [], now=start + timedelta(minutes=10))
+
+    assert len(opened) == 1
+    assert opened[0].fingerprint.startswith("audit-branch-protection.yml::")
+
+
+def test_a_ledger_written_before_the_start_time_replays_nothing(tmp_path: Path) -> None:
+    (tmp_path / STATE_FILE).write_text(
+        '{"entries": {}, "watermarks": {"audit-branch-protection.yml": "2026-11-01T00:00:00+00:00"}}',
+        encoding="utf-8",
+    )
+    opened: list[Card] = []
+
+    _round_on(tmp_path, _history(), opened, [])
+
+    assert opened == []
+    assert load_state(tmp_path / STATE_FILE).started_at is not None
