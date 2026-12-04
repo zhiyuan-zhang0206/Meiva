@@ -317,8 +317,7 @@ EVENTS: dict[str, EventSpec] = {
     ),
     "runtime_timeline_untimed_record_rows": telemetry_event(
         "runtime_timeline_untimed_record_rows",
-        "sealed record rows for which neither host observations nor bounded file times are available",
-        tier="anomaly",
+        "count of record seal candidates without host observations or bounded file times",
     ),
     "harness_live_timeline_failed": telemetry_event(
         "harness_live_timeline_failed",

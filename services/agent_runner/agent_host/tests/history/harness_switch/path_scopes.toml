@@ -1,0 +1,3 @@
+"base.log.tests.log_records" = [
+    "test_record_recovery_invariants_postgres.py",
+]
