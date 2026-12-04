@@ -734,7 +734,7 @@ BEGIN
         REVOKE ALL ON public.agent_runtime_import_proofs, public.agent_runtime_legacy_aliases,
             public.agent_runtime_effect_cursors, public.agent_runtime_effects FROM meiva_gateway;
         GRANT SELECT, INSERT ON public.agent_runtime_streams TO meiva_gateway;
-        GRANT SELECT ON public.agent_runtime_events TO meiva_gateway;
+        GRANT SELECT ON public.agent_runtime_events, public.agent_runtime_effects TO meiva_gateway;
     END IF;
     IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'meiva_runner') THEN
         REVOKE ALL ON public.agent_runtime_import_proofs, public.agent_runtime_legacy_aliases FROM meiva_runner;

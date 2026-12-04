@@ -149,7 +149,7 @@ def test_gateway_group_holds_the_full_dml_surface(authority_postgres: AuthorityC
             "agent_runtime_legacy_aliases": required["table"],
             "agent_runtime_import_proofs": required["table"],
             "agent_runtime_effect_cursors": required["table"],
-            "agent_runtime_effects": required["table"],
+            "agent_runtime_effects": {"INSERT", "UPDATE", "DELETE"},
             "agent_runtime_usage_receipts": required["table"],
         }
     )
