@@ -41,6 +41,7 @@ def review_run(
             or (current.state != STATE_SUSPECTED and not old.review_run_id)
             or old.workflow != run.workflow
             or run.created_at <= old.first_seen_at
+            or run.position < old.last_red_position
         ):
             continue
         if any(failure.test_id == name.partition("::")[2] for failure in run.failures):
@@ -177,7 +178,7 @@ def backfill_reviews(
     close_card: Callable[[int, str], None],
     notes: list[str],
     *,
-    seen_through: datetime | None = None,
+    seen_attempts: Mapping[int, int],
 ) -> None:
     pending = {
         name: entry
@@ -201,7 +202,7 @@ def backfill_reviews(
         )
         return
     for run in sorted(runs, key=lambda run: (run.created_at, run.attempt)):
-        if seen_through is not None and run.created_at > seen_through:
+        if run.attempt != seen_attempts.get(run.run_id):
             continue
         current = {name: entries[name] for name in pending if name in entries}
         review_run(current, entries, run, read_case, open_card, close_card, notes, charge=False)

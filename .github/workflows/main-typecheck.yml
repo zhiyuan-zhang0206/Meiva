@@ -7,7 +7,7 @@
 # `main` stale, and dispatching `release-gate.yml` to fill the hole would publish. This workflow
 # runs only that type check and the pyright-environment drift check beside it, with
 # `contents: read` and no step that tags, pushes or releases. The full `meizel check` is not
-# repeated here: `main-push.yml` runs it on every push to `main`.
+# repeated here: `release-gate.yml` runs it on every push to `main`.
 #
 # It runs only when dispatched, never on an event:
 #

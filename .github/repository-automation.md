@@ -26,8 +26,11 @@ residual — a deliberately cancelled run is re-run at most once, since GitHub
 exposes no cancel reason to distinguish it. A still-red run returns to normal
 maintainer triage.
 
-The trigger whitelist is per-workflow: only `CI` is retried; every other workflow is
-left to manual triage.
+The trigger whitelist is per-workflow: `CI` pull-request runs and `Release gate` push runs
+(the verification of a merge to `main`) are retried; every other workflow is left to manual
+triage. A push run has no pull request to re-read, so its guards are: first attempt only, the
+newest run of its commit, `main` of this repository, and never a `cancelled` run (a queued
+verification that a newer merge superseded ends `cancelled` and must stay cancelled).
 
 ## `workflows/cache-warm.yml`
 

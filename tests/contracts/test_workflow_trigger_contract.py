@@ -29,7 +29,6 @@ DECLARED: dict[str, frozenset[str]] = {
     "ci.yml": frozenset({"pull_request", "schedule", "workflow_dispatch"}),
     "e2e-owned-port.yml": frozenset({"pull_request"}),
     "issue-router.yml": frozenset({"issues"}),
-    "main-push.yml": frozenset({"push"}),
     "main-typecheck.yml": frozenset({"workflow_dispatch"}),
     "native-root-lifetime-proof.yml": frozenset({"pull_request", "workflow_dispatch"}),
     "promote-release.yml": frozenset({"workflow_dispatch"}),
@@ -37,7 +36,7 @@ DECLARED: dict[str, frozenset[str]] = {
     "refresh-test-durations.yml": frozenset({"schedule", "workflow_dispatch"}),
     "release-android.yml": frozenset({"push", "workflow_call", "workflow_dispatch"}),
     "release-app.yml": frozenset({"push", "workflow_call", "workflow_dispatch"}),
-    "release-gate.yml": frozenset({"schedule", "workflow_dispatch", "pull_request"}),
+    "release-gate.yml": frozenset({"schedule", "workflow_dispatch", "pull_request", "push"}),
     "scheduled-audits.yml": frozenset({"schedule", "workflow_dispatch"}),
     "update-model-pricing.yml": frozenset({"schedule", "workflow_dispatch"}),
 }

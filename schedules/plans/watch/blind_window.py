@@ -43,17 +43,17 @@ __all__ = [
 BLIND_STREAMS = 2
 
 # meiva:note
-# How many consecutive rounds one stream may stay unreadable before it is reported on its own. Six
-# rounds is three hours at the half-hourly cadence: long enough that one blip is not a card, short
+# How many consecutive rounds one stream may stay unreadable before it is reported on its own. 36
+# rounds is three hours at the five-minute cadence: long enough that one blip is not a card, short
 # enough that a stream cannot rot through a night. A card per round would train everyone to ignore
 # the title; a longer window would let the full-suite stream go blind for a working day while the
 # other three kept reporting a healthy-looking `main`.
-BLIND_STREAM_ROUNDS = 6
+BLIND_STREAM_ROUNDS = 36
 
 
 # meiva:note
 # One window of blindness, as the card states it. `started_at` is the first round the streams it
-# names were unreadable, not the round the card opened: a stream that has failed for six rounds has
+# names were unreadable, not the round the card opened: a stream that has failed for 36 rounds has
 # been unjudged for three hours by the time it is worth a card, and a window that says otherwise
 # would understate exactly the interval a reader has to go back over.
 @dataclass(frozen=True)
