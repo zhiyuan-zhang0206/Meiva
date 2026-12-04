@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from base.agents.birth.harness_model_probe import (
-    MODEL_PROBE_RETRY_TIMEOUT_S,
+    ProbeTimeouts,
     probe_codex_status,
     retry_once_on_timeout,
 )
 from base.agents.model.harness_models import CatalogProbeResult
-from base.api_contracts.agent_contract import Harness
 from base.lm.harness.codex import TransportClosedError
 from base.lm.harness.codex.session import CodexAppServerProbe
 
@@ -56,7 +57,7 @@ def test_codex_status_probe_retries_once_when_the_first_attempt_times_out(tmp_pa
 
     assert result.error is None
     assert [model.id for model in result.models] == ["gpt-6.1-terra"]
-    assert session.timeouts == [10.0, MODEL_PROBE_RETRY_TIMEOUT_S[Harness.CODEX]]
+    assert session.timeouts == [10.0, 10.0]
 
 
 def test_codex_status_probe_gives_up_after_one_retry(tmp_path: Path) -> None:
@@ -83,14 +84,14 @@ def test_codex_status_probe_does_not_retry_a_failure_that_is_not_a_timeout(
     assert len(session.timeouts) == 1
 
 
-def test_the_retry_runs_under_the_harness_own_retry_bound() -> None:
+def test_a_budget_without_a_retry_bound_fails_on_the_first_timeout() -> None:
     seen: list[float] = []
 
     def attempt(timeout: float) -> str:
         seen.append(timeout)
-        if len(seen) == 1:
-            raise TimeoutError
-        return "answered"
+        raise TimeoutError
 
-    assert retry_once_on_timeout(Harness.ANTIGRAVITY, attempt) == "answered"
-    assert seen == [18.0, MODEL_PROBE_RETRY_TIMEOUT_S[Harness.ANTIGRAVITY]]
+    with pytest.raises(TimeoutError):
+        retry_once_on_timeout(ProbeTimeouts(first=8.0), attempt)
+
+    assert seen == [8.0]

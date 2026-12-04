@@ -331,6 +331,60 @@ def test_an_antigravity_catalogue_means_a_login(tmp_path: Path) -> None:
     )
 
 
+class _TimingOutCli:
+    def __init__(self, *, timeouts_before_answer: int, stdout: str = "") -> None:
+        self.remaining = timeouts_before_answer
+        self.stdout = stdout
+        self.bounds: list[float] = []
+
+    def __call__(
+        self,
+        argv: list[str],
+        *,
+        capture_output: bool,
+        text: bool,
+        timeout: float,
+        env: dict[str, str],
+    ) -> Any:
+        self.bounds.append(timeout)
+        if self.remaining > 0:
+            self.remaining -= 1
+            raise subprocess.TimeoutExpired(cmd=argv, timeout=timeout)
+        return subprocess.CompletedProcess(argv, 0, stdout=self.stdout, stderr="")
+
+
+def test_an_antigravity_catalogue_fetch_that_times_out_is_retried_once(tmp_path: Path) -> None:
+    _external_cli(tmp_path, ".local/bin", "agy")
+    cli = _TimingOutCli(
+        timeouts_before_answer=1, stdout="gemini-4-argon-high\tGemini 4 Argon (High)\n"
+    )
+
+    row = _probe(tmp_path, cli_runner=cli, model_prober=probe_cli_models)[Harness.ANTIGRAVITY]
+
+    assert row.status == "available"
+    assert [model.id for model in row.models] == ["gemini-4-argon"]
+    assert cli.bounds == [18.0, 8.0]
+
+
+def test_an_antigravity_catalogue_fetch_that_times_out_twice_is_unknown(tmp_path: Path) -> None:
+    _external_cli(tmp_path, ".local/bin", "agy")
+    cli = _TimingOutCli(timeouts_before_answer=5)
+
+    row = _probe(tmp_path, cli_runner=cli, model_prober=probe_cli_models)[Harness.ANTIGRAVITY]
+
+    assert row.status == "unknown"
+    assert cli.bounds == [18.0, 8.0]
+
+
+def test_a_local_login_status_read_that_times_out_is_not_retried(tmp_path: Path) -> None:
+    _external_cli(tmp_path, ".local/bin", "claude")
+    cli = _TimingOutCli(timeouts_before_answer=5)
+
+    _ = _probe(tmp_path, cli_runner=cli, model_prober=probe_cli_models)[Harness.CLAUDE_CODE]
+
+    assert cli.bounds == [8.0]
+
+
 def test_a_signed_in_harness_whose_catalogue_probe_fails_is_unknown(tmp_path: Path) -> None:
     _external_cli(tmp_path, ".local/bin", "codex")
 

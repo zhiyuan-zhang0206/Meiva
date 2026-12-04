@@ -19,10 +19,12 @@ from base.agents.birth.harness_credentials import (
     read_credential_json,
 )
 from base.agents.birth.harness_model_probe import (
-    MODEL_PROBE_RETRY_TIMEOUT_S,
+    AGY_MODELS_TIMEOUTS,
     ModelProber,
+    ProbeTimeouts,
     probe_cli_models,
     probe_codex_status,
+    retry_once_on_timeout,
 )
 from base.agents.model.harness_models import CatalogProbeResult
 from base.api_contracts.agent_contract import (
@@ -61,7 +63,6 @@ class _LoginEvidence:
     signed_in: bool | None
     detail: str
     cli_stdout: str | None = None
-    timed_out: bool = False
 
 
 # meiva:note
@@ -392,10 +393,10 @@ _CLI_STATUS_ARGS: dict[Harness, tuple[str, ...]] = {
 # local reads under a second. Each bound keeps the ops call bounded when a CLI hangs on a
 # login prompt or a dead network, and a timeout reads `unknown`, never "signed in".
 # meiva:link base/agents/docs/harness/harness.md
-_CLI_TIMEOUT_S: dict[Harness, float] = {
-    Harness.CLAUDE_CODE: 8.0,
-    Harness.CODEX: 8.0,
-    Harness.ANTIGRAVITY: 18.0,
+_LOGIN_TIMEOUTS: dict[Harness, ProbeTimeouts] = {
+    Harness.CLAUDE_CODE: ProbeTimeouts(first=8.0),
+    Harness.CODEX: ProbeTimeouts(first=8.0),
+    Harness.ANTIGRAVITY: AGY_MODELS_TIMEOUTS,
 }
 
 CliRunner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -545,19 +546,18 @@ def _cli_login(
 ) -> _LoginEvidence:
     args = _CLI_STATUS_ARGS[harness]
     env = dict(environment)
+
+    def attempt(budget: float) -> subprocess.CompletedProcess[str]:
+        try:
+            return runner([binary, *args], capture_output=True, text=True, timeout=budget, env=env)
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError from exc
+
     try:
-        done = runner(
-            [binary, *args],
-            capture_output=True,
-            text=True,
-            timeout=_CLI_TIMEOUT_S[harness],
-            env=env,
-        )
-    except subprocess.TimeoutExpired:
+        done = retry_once_on_timeout(_LOGIN_TIMEOUTS[harness], attempt)
+    except TimeoutError:
         return _LoginEvidence(
-            signed_in=None,
-            detail=f"`{binary} {' '.join(args)}` did not answer in time",
-            timed_out=True,
+            signed_in=None, detail=f"`{binary} {' '.join(args)}` did not answer in time"
         )
     except OSError as exc:
         return _LoginEvidence(
@@ -573,7 +573,6 @@ def _probe_catalog_and_account(
     home: Path,
     env: Mapping[str, str],
     cli_evidence: _LoginEvidence,
-    cli_runner: CliRunner,
     model_prober: ModelProber,
 ) -> CatalogProbeResult:
     if (
@@ -581,17 +580,7 @@ def _probe_catalog_and_account(
         and cli_evidence.cli_stdout is None
         and model_prober is probe_cli_models
     ):
-        if not cli_evidence.timed_out:
-            return CatalogProbeResult(error=cli_evidence.detail)
-        return probe_cli_models(
-            harness,
-            path,
-            home=home,
-            environment=env,
-            agy_stdout=None,
-            runner=cli_runner,
-            timeout=MODEL_PROBE_RETRY_TIMEOUT_S[Harness.ANTIGRAVITY],
-        )
+        return CatalogProbeResult(error=cli_evidence.detail)
     return model_prober(
         harness,
         path,
@@ -671,7 +660,6 @@ def _probe_external(
             home=home,
             env=env,
             cli_evidence=cli_evidence,
-            cli_runner=cli_runner,
             model_prober=model_prober,
         )
         return _signed_in_probe_row(

@@ -1,8 +1,10 @@
 # meiva:note
 # A 502 must not read as an answer. A transient failure followed by an answer returns the answer and
 # records the wait; a read that never answers raises naming the endpoint and how many attempts it
-# took; a dropped connection (`EOF`, `i/o timeout`, ...) is as transient as a 502; a permanent status is not retried, because the retry policy belongs to the transport and this
-# pins that the watch inherits it rather than a "retry everything" of its own.
+# took; a dropped connection (`EOF`, `i/o timeout`, ...) is as transient as a 502; a permanent
+# status, a bad `--jq` expression and a DNS failure are not retried, because the retry policy
+# belongs to the transport and this pins that the watch inherits it rather than a "retry
+# everything" of its own.
 # meiva:link schedules/README.md
 
 from __future__ import annotations
@@ -108,3 +110,32 @@ def test_a_connection_that_stays_down_fails_after_the_bounded_attempts() -> None
 
     assert "after 4 attempt(s)" in str(caught.value)
     assert timers.sleeps == [2, 4, 6]
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "gh: invalid jq expression: unexpected EOF",
+        'Get "https://nonexistent.invalid/": dial tcp: lookup nonexistent.invalid: no such host',
+        "gh: HTTP 403: Resource not accessible by integration",
+    ],
+)
+def test_an_error_that_a_retry_cannot_cure_is_not_retried(stderr: str) -> None:
+    gh = _Gh(_answer(stderr))
+    timers = ManualTimers()
+
+    with pytest.raises(RuntimeError) as caught:
+        read_api(_PATH, run_process=gh, timers=timers)
+
+    assert "after 1 attempt(s)" in str(caught.value)
+    assert timers.sleeps == []
+
+
+def test_a_status_digit_run_inside_an_id_is_not_a_status() -> None:
+    gh = _Gh(_answer("gh: Not Found (HTTP 404) for runs/47295021502/jobs"))
+    timers = ManualTimers()
+
+    with pytest.raises(RuntimeError) as caught:
+        read_api(_PATH, run_process=gh, timers=timers)
+
+    assert "after 1 attempt(s)" in str(caught.value)

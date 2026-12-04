@@ -4,6 +4,7 @@ import asyncio
 import json
 import subprocess
 from collections.abc import Callable, Coroutine, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeGuard
 
@@ -29,23 +30,26 @@ CodexSession = Callable[..., Coroutine[object, object, CodexAppServerProbe]]
 StdinRunner = Callable[..., "subprocess.CompletedProcess[str]"]
 ModelProber = Callable[..., CatalogProbeResult]
 
-_MODEL_PROBE_TIMEOUT_S: dict[Harness, float] = {
-    Harness.CLAUDE_CODE: 12.0,
-    Harness.CODEX: 10.0,
-    Harness.ANTIGRAVITY: 18.0,
-}
-
-MODEL_PROBE_RETRY_TIMEOUT_S: dict[Harness, float] = {
-    Harness.CODEX: 10.0,
-    Harness.ANTIGRAVITY: 8.0,
-}
+_CLAUDE_INITIALIZE_TIMEOUT_S = 12.0
 
 
-def retry_once_on_timeout[T](harness: Harness, attempt: Callable[[float], T]) -> T:
+@dataclass(frozen=True)
+class ProbeTimeouts:
+    first: float
+    retry: float | None = None
+
+
+CODEX_APP_SERVER_TIMEOUTS = ProbeTimeouts(first=10.0, retry=10.0)
+AGY_MODELS_TIMEOUTS = ProbeTimeouts(first=18.0, retry=8.0)
+
+
+def retry_once_on_timeout[T](budget: ProbeTimeouts, attempt: Callable[[float], T]) -> T:
     try:
-        return attempt(_MODEL_PROBE_TIMEOUT_S[harness])
+        return attempt(budget.first)
     except TimeoutError:
-        return attempt(MODEL_PROBE_RETRY_TIMEOUT_S[harness])
+        if budget.retry is None:
+            raise
+        return attempt(budget.retry)
 
 
 def _decode_timeout_stdout(raw: str | bytes | None) -> str:
@@ -110,8 +114,8 @@ def _run_cli(
 
 def _codex_timeout_error() -> str:
     return (
-        f"codex app-server model probe timed out after {_MODEL_PROBE_TIMEOUT_S[Harness.CODEX]:.0f}s "
-        f"and again after {MODEL_PROBE_RETRY_TIMEOUT_S[Harness.CODEX]:.0f}s"
+        f"codex app-server model probe timed out after {CODEX_APP_SERVER_TIMEOUTS.first:.0f}s "
+        f"and again after {CODEX_APP_SERVER_TIMEOUTS.retry:.0f}s"
     )
 
 
@@ -129,7 +133,7 @@ def probe_codex_status(
 ) -> CatalogProbeResult:
     try:
         probe = retry_once_on_timeout(
-            Harness.CODEX,
+            CODEX_APP_SERVER_TIMEOUTS,
             lambda budget: asyncio.run(
                 session(binary, cwd=home, environ=environment, timeout=budget)
             ),
@@ -190,7 +194,7 @@ def _probe_claude_models(
             "--no-session-persistence",
         ],
         stdin_payload=stdin_payload,
-        timeout=_MODEL_PROBE_TIMEOUT_S[Harness.CLAUDE_CODE],
+        timeout=_CLAUDE_INITIALIZE_TIMEOUT_S,
         env=env,
         runner=runner,
     )
@@ -210,22 +214,11 @@ def probe_cli_models(
     environment: Mapping[str, str],
     agy_stdout: str | None = None,
     runner: StdinRunner = subprocess.run,
-    timeout: float | None = None,
 ) -> CatalogProbeResult:
     if harness is Harness.ANTIGRAVITY:
-        if agy_stdout is not None:
-            return parse_antigravity_models(agy_stdout)
-        budget = _MODEL_PROBE_TIMEOUT_S[Harness.ANTIGRAVITY] if timeout is None else timeout
-        stdout, err = _run_cli(
-            [binary, "models"],
-            stdin_payload=None,
-            timeout=budget,
-            env=dict(environment),
-            runner=runner,
-        )
-        if stdout is None:
-            return CatalogProbeResult(error=err or "agy models produced no output")
-        return parse_antigravity_models(stdout)
+        if agy_stdout is None:
+            return CatalogProbeResult(error="agy models produced no output")
+        return parse_antigravity_models(agy_stdout)
     if harness is Harness.CODEX:
         return probe_codex_status(binary, home=home, environment=environment)
     if harness is Harness.CLAUDE_CODE:
