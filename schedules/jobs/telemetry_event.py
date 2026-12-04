@@ -11,13 +11,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Literal
 
 from base import telemetry
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry import EventPipeline
 from base.telemetry.process_logging import init_gateway_process
 
-__all__ = ["emit_system_event"]
+EventLevel = Literal["debug", "info", "warning", "error", "critical"]
+
+__all__ = ["EventLevel", "emit_system_event"]
 
 
 def emit_system_event(
@@ -29,8 +32,11 @@ def emit_system_event(
     machine_reader: Callable[[], str],
     image: LoadedCommit,
     home: Path,
+    level: EventLevel = "info",
 ) -> None:
     init_gateway_process(
         name=process, producer=producer, machine_reader=machine_reader, image=image, home=home
     )
-    telemetry.emit("telemetry", event_name, source="system", attributes=dict(attributes))
+    telemetry.emit(
+        "telemetry", event_name, level=level, source="system", attributes=dict(attributes)
+    )

@@ -178,6 +178,48 @@ class ClaudeAuthKeepaliveRound(TypedDict):
     exit_code: NotRequired[int]
 
 
+class RuntimeInvariantWatchRound(TypedDict):
+    rounds: int
+    checked_streams: int
+    active_violations: int
+    terminated_count: int
+    confirmed_i4_count: int
+    confirmed_i6a_count: int
+    confirmed_i6b_count: int
+    confirmed_i7_count: int
+    i4_count: int
+    i6a_count: int
+    i6b_count: int
+    i7_count: int
+    confirmed_new: int
+    delivery_exhausted: int
+    notified: int
+    notify_failures: int
+
+
+class RuntimeInvariantViolation(TypedDict):
+    agent_id: int
+    invariant: Literal["I4", "I6a", "I6b", "I7"]
+    subject: str
+    evidence: str
+    streak: int
+
+
+class RuntimeInvariantStateReset(TypedDict):
+    reason: Literal["missing", "corrupt"]
+    checked_streams: int
+    live_violations: int
+    terminated_violations: int
+
+
+class RuntimeInvariantDeliveryExhausted(TypedDict):
+    agent_id: int
+    invariant: Literal["I4", "I6a", "I6b", "I7"]
+    subject: str
+    target_agent_id: int
+    attempts: int
+
+
 class PluginCollectorCycle(TypedDict):
     collector: str
     outcome: Literal["ok", "failed", "rate_limited"]
@@ -219,6 +261,33 @@ EVENTS: dict[str, EventSpec] = {
         "one main-red-watch round — open fingerprints, cards opened, infra failures, stale schedules",
         payload=TrunkRedWatchRound,
         site="schedules/main-red-watch-schedule.py:watch_round (via emit_system_event)",
+    ),
+    "runtime_invariant_watch_round": telemetry_event(
+        "runtime_invariant_watch_round",
+        "one runtime-invariant-watch round — heartbeat plus active and newly confirmed I4/I6a/I6b/I7 counts",
+        payload=RuntimeInvariantWatchRound,
+        site="schedules/jobs/watch/runtime_invariant_watch.py:run_round (via emit_system_event)",
+    ),
+    "runtime_invariant_violation": telemetry_event(
+        "runtime_invariant_violation",
+        "confirmed Runtime Protocol invariant violation (I4, I6a, I6b, or I7) for one agent",
+        payload=RuntimeInvariantViolation,
+        tier="anomaly",
+        site="schedules/jobs/watch/runtime_invariant_watch.py:run_round (via emit_system_event)",
+    ),
+    "runtime_invariant_state_reset": telemetry_event(
+        "runtime_invariant_state_reset",
+        "runtime-invariant-watch state file was missing (info) or corrupt (warning) and initialized/reset",
+        payload=RuntimeInvariantStateReset,
+        tier="anomaly",
+        site="schedules/jobs/watch/runtime_invariant_watch.py:_deliver_round (via emit_system_event)",
+    ),
+    "runtime_invariant_delivery_exhausted": telemetry_event(
+        "runtime_invariant_delivery_exhausted",
+        "runtime-invariant-watch hit the cumulative failed delivery threshold for a confirmed violation and recipient (one-shot error; retries continue until delivered)",
+        payload=RuntimeInvariantDeliveryExhausted,
+        tier="anomaly",
+        site="schedules/jobs/watch/runtime_invariant_watch.py:_deliver_round (via emit_system_event)",
     ),
     "debt_sweep_daily": telemetry_event(
         "debt_sweep_daily",
