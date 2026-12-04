@@ -10,6 +10,7 @@ from psycopg import OperationalError
 from agent.ownership.hosted import (
     LifecycleApplyAttempt,
     LifecycleKind,
+    PrepareLifecycle,
     apply_hosted_lifecycle,
 )
 from base.agents.epochs.model import RecordExtentReader
@@ -131,17 +132,28 @@ async def apply_lifecycle_command(
     home: Path,
     read_extent: RecordExtentReader | None = None,
     attempt: LifecycleApplyAttempt | None = None,
+    prepare: PrepareLifecycle | None = None,
 ) -> LifecycleKind | None:
     attempt = attempt if attempt is not None else LifecycleApplyAttempt()
     try:
         applied = await apply_hosted_lifecycle(
-            pool, incarnation, resume_turn=resume_turn, read_extent=read_extent, attempt=attempt
+            pool,
+            incarnation,
+            resume_turn=resume_turn,
+            read_extent=read_extent,
+            attempt=attempt,
+            prepare=prepare,
         )
     except OperationalError:
         if attempt.command_id is None:
             raise
         applied = await apply_hosted_lifecycle(
-            pool, incarnation, resume_turn=resume_turn, read_extent=read_extent, attempt=attempt
+            pool,
+            incarnation,
+            resume_turn=resume_turn,
+            read_extent=read_extent,
+            attempt=attempt,
+            prepare=prepare,
         )
     attempt.command_id = None
     if applied is None:

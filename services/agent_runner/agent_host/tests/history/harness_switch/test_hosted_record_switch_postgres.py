@@ -1,0 +1,285 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from functools import partial
+from json import loads
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+from psycopg_pool import AsyncConnectionPool
+
+from agent.db import claim_inbound_batch
+from agent.ownership.hosted import (
+    LifecycleApplyAttempt,
+    PreparedHarnessSwitch,
+    admit_hosted_runtime,
+)
+from agent.ownership.tests.ownership_support import insert
+from base.agents.incarnation.restart_transition import RestartTransition
+from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock.tests.fakes import system_clock
+from base.db import Database
+from base.db.protocols import AsyncConnectionLike
+from base.events.live.bus import EventBus
+from base.lm.harness import TurnStarted
+from base.lm.harness.antigravity.transcript.input_store import inputs_path
+from base.lm.harness.registry import SessionRecord
+from base.native_process.runtime_incarnation import RuntimeIncarnation
+from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
+from services.agent_runner.agent_host.tests.history.harness_switch.switch_recovery_support import (
+    MACHINE,
+    SwitchEnv,
+    agy_path,
+    claude_path,
+    create_stream_agent,
+)
+from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts
+
+_RECORDINGS = Path(__file__).resolve().parents[6] / "tests/fixtures/runtime_timeline/recorded"
+_CLAUDE = Harness.CLAUDE_CODE
+_AGY = Harness.ANTIGRAVITY
+
+
+def _recorded_reply(harness: Harness) -> str:
+    path = _RECORDINGS / harness.value / "bridge.jsonl"
+    return loads(path.read_text().splitlines()[-1])["event"]["text"]
+
+
+async def _admit(env: SwitchEnv, agent: int) -> RuntimeIncarnation:
+    _ = insert(env.db_conn, agent)
+    owner = await admit_hosted_runtime(
+        env.aops_pool, agent, MACHINE, uuid4(), db=env.database, home=env.meiva_home
+    )
+    assert owner is not None
+    return owner
+
+
+async def _stage_recording(
+    env: SwitchEnv, owner: RuntimeIncarnation, harness: Harness
+) -> tuple[Path, bytes]:
+    assert await env.recovery.before_turn(owner, harness)
+    source = _RECORDINGS / harness.value
+    frames = [loads(line) for line in (source / "bridge.jsonl").read_text().splitlines()]
+    turn = TurnStarted(**frames[0]["event"])
+    session_id = frames[-1]["event"]["session_id"]
+    agent = owner.agent_id
+    stamp = datetime.now(UTC).isoformat()
+    env.registry.save(
+        SessionRecord(
+            agent, session_id, str(env.workspace), "test-model", stamp, stamp, harness.value, 1
+        )
+    )
+    record = (
+        claude_path(env.home, env.workspace, session_id)
+        if harness is _CLAUDE
+        else agy_path(env.home, session_id)
+    )
+    record.parent.mkdir(parents=True, exist_ok=True)
+    _ = record.write_bytes(b"")
+    await env.recovery.recover(owner)
+    with env.db_conn.transaction():
+        _ = env.db_conn.execute(
+            """
+            INSERT INTO inbound_messages (agent_id,content,kind,source,status,claimed_at,payload)
+            VALUES (%s,'Recorded timeline request','chat','user','claimed',now(),%s)
+            """,
+            (agent, Jsonb({INPUT_KEY_FIELD: turn.keys[0]})),
+        )
+    drafts = ExternalDrafts(
+        env.aops_pool,
+        owner,
+        UserDeliveryMode.NAIVE,
+        lambda _: None,
+        None,
+        bus=env.event_bus,
+        clock=system_clock(),
+    )
+    await drafts.observe(turn, session_id)
+    if harness is _AGY:
+        _ = inputs_path(record).write_bytes((source / "meiva-inputs.jsonl").read_bytes())
+    return record, (source / "record.jsonl").read_bytes()
+
+
+class SimulatedHostCrashError(RuntimeError):
+    pass
+
+
+async def _switch(
+    env: SwitchEnv,
+    owner: RuntimeIncarnation,
+    harness: Harness,
+    *,
+    final_write: tuple[Path, bytes] | None = None,
+    exit_timeout: bool = False,
+    crash_in_transaction: bool = False,
+    enqueue: bool = True,
+) -> int:
+    if enqueue:
+        with env.db_conn.transaction():
+            _ = env.db_conn.execute(
+                """
+                INSERT INTO inbound_messages(agent_id,content,kind,source,payload)
+                VALUES (%s,'Switch test','restart','user',%s)
+                """,
+                (owner.agent_id, Jsonb(RestartTransition(harness.value, {}).payload())),
+            )
+    [command] = await claim_inbound_batch(
+        env.aops_pool,
+        owner.agent_id,
+        incarnation=owner,
+        deliverable_by_harness=True,
+    )
+
+    async def join(agent_id: int) -> None:
+        assert agent_id == owner.agent_id
+        if exit_timeout:
+            await asyncio.Event().wait()
+        if final_write is not None:
+            path, data = final_write
+            _ = path.write_bytes(data)
+
+    prepare_switch = partial(
+        env.recovery.switch_writer.prepare,
+        owner,
+        join,
+        0.05 if exit_timeout else 10.0,
+        system_clock().now,
+    )
+
+    async def prepare(command_id: int, old: str, target: str | None) -> PreparedHarnessSwitch:
+        prepared = await prepare_switch(command_id, old, target)
+        if not crash_in_transaction:
+            return prepared
+
+        async def crash(conn: AsyncConnectionLike) -> None:
+            assert prepared.commit is not None
+            await prepared.commit(conn)
+            raise SimulatedHostCrashError
+
+        return PreparedHarnessSwitch(prepared.extents, crash)
+
+    assert (
+        await apply_lifecycle_command(
+            env.aops_pool,
+            owner,
+            bus=env.event_bus,
+            resume_turn=False,
+            home=env.meiva_home,
+            attempt=LifecycleApplyAttempt(command.id),
+            prepare=prepare,
+        )
+        == "restart"
+    )
+    return command.id
+
+
+@pytest.mark.parametrize("targets", [(_AGY,), (_AGY, _CLAUDE), (_AGY, _CLAUDE, _AGY, _CLAUDE)])
+@pytest.mark.parametrize("activate_second", [True, False])
+async def test_switch_seals_recorded_tail_and_commits_the_new_scope(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+    targets: tuple[Harness, ...],
+    activate_second: bool,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
+    owner = await _admit(env, agent)
+    final_write = await _stage_recording(env, owner, _CLAUDE)
+    for epoch, target in enumerate(targets, start=1):
+        _ = await _switch(env, owner, target, final_write=final_write)
+        with db_conn.transaction():
+            assert db_conn.execute(
+                "SELECT e.seq,s.epoch,e.harness,b.harness FROM agent_harness_epochs e "
+                "JOIN agent_runtime_streams s USING (agent_id) "
+                "JOIN runtime_record_bindings b ON (b.agent_id,b.epoch)=(e.agent_id,e.seq) "
+                "WHERE e.agent_id=%s AND e.ended_at IS NULL AND b.state IN ('active','launch_pending')",
+                (agent,),
+            ).fetchall() == [(epoch, epoch, target.value, target.value)]
+            assert db_conn.execute(
+                "SELECT kind FROM agent_runtime_events WHERE agent_id=%s AND epoch=%s ORDER BY seq",
+                (agent, epoch),
+            ).fetchall() == [("harness_switch",)]
+            assert db_conn.execute(
+                "SELECT count(*) FROM runtime_record_bindings WHERE agent_id=%s AND epoch<%s "
+                "AND state IN ('active','launch_pending')",
+                (agent, epoch),
+            ).fetchone() == (0,)
+        await env.settle_publications(agent)
+        assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
+            (0, _recorded_reply(_CLAUDE)),
+            *([(1, _recorded_reply(_AGY))] if activate_second and epoch >= 2 else []),
+        ]
+        if epoch < len(targets) or (epoch == 1 and activate_second):
+            owner = await _admit(env, agent)
+        final_write = (
+            await _stage_recording(env, owner, target) if epoch == 1 and activate_second else None
+        )
+
+
+async def test_exit_timeout_commits_switch_and_records_gap(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
+    owner = await _admit(env, agent)
+    path, data = await _stage_recording(env, owner, _CLAUDE)
+    _ = path.write_bytes(data)
+    _ = await _switch(env, owner, _AGY, exit_timeout=True)
+    with db_conn.transaction():
+        assert db_conn.execute(
+            "SELECT epoch,kind,fact_code FROM agent_runtime_events WHERE agent_id=%s "
+            "AND kind IN ('harness_switch','history_gap') ORDER BY seq",
+            (agent,),
+        ).fetchall() == [(1, "harness_switch", None), (1, "history_gap", 2)]
+        assert db_conn.execute(
+            "SELECT b.state,w.range_end FROM runtime_record_bindings b "
+            "JOIN runtime_source_watermarks w USING (binding_id) WHERE b.agent_id=%s AND b.epoch=0",
+            (agent,),
+        ).fetchone() == ("sealed", 0)
+
+
+async def test_switch_commit_is_atomic_when_host_crashes_after_staging(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
+    owner = await _admit(env, agent)
+    final_write = await _stage_recording(env, owner, _CLAUDE)
+    with pytest.raises(SimulatedHostCrashError):
+        _ = await _switch(env, owner, _AGY, final_write=final_write, crash_in_transaction=True)
+    with db_conn.transaction():
+        assert db_conn.execute(
+            "SELECT s.epoch,a.harness FROM agent_runtime_streams s "
+            "JOIN agents_meta a ON a.id=s.agent_id WHERE s.agent_id=%s",
+            (agent,),
+        ).fetchone() == (0, _CLAUDE.value)
+        assert db_conn.execute(
+            "SELECT epoch,state FROM runtime_record_bindings WHERE agent_id=%s ORDER BY epoch",
+            (agent,),
+        ).fetchall() == [(0, "active")]
+        assert db_conn.execute(
+            "SELECT status FROM inbound_messages WHERE agent_id=%s AND kind='restart'",
+            (agent,),
+        ).fetchone() == ("claimed",)
+    _ = await _switch(env, owner, _AGY, enqueue=False)
+    await env.settle_publications(agent)
+    assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
+        (0, _recorded_reply(_CLAUDE)),
+    ]

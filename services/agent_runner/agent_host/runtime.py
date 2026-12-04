@@ -153,6 +153,7 @@ class HostPolicy:
     harness_otlp: HarnessOtlp | None = None
     harness_oom: HarnessOomPolicy = field(default_factory=HarnessOomPolicy)
     user_delivery_mode: UserDeliveryMode = UserDeliveryMode.SDK
+    harness_switch_stage_timeout_seconds: float = 10.0
 
     def resolve_slices(
         self,

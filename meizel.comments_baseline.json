@@ -175,7 +175,7 @@
   "agent/messages/tests/test_messages_guard_delta.py": 12,
   "agent/nodes.py": 2,
   "agent/ownership/audit_payloads.py": 1,
-  "agent/ownership/hosted.py": 11,
+  "agent/ownership/hosted.py": 10,
   "agent/ownership/inbound.py": 1,
   "agent/ownership/lifecycle_plan.py": 12,
   "agent/ownership/tests/ownership_support.py": 5,

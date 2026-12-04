@@ -82,6 +82,7 @@ class LaunchBindingRow:
     process_generation: int
     clone_floor_ref: str | None
     source_start: int | None
+    started_at: datetime | None = None
 
     def spec(self) -> BindingSpec:
         return BindingSpec(

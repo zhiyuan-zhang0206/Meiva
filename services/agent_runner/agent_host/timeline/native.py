@@ -29,7 +29,7 @@ from base.agents.messages.kwargs import (
     read_meiva_kwargs,
 )
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.runtime_events.boundaries import turn_event
+from base.agents.runtime_events.boundaries import repair_turn_boundaries, turn_event
 from base.agents.runtime_events.model import (
     EffectIntent,
     IndexedEvent,
@@ -85,6 +85,8 @@ class NativeBoundaryWriter:
                 scope = await active_scope(conn, agent, self.mode)
                 if scope is None:
                     return
+                if boundary == "opened" and scope.epoch == lease.epoch:
+                    _ = await repair_turn_boundaries(conn, agent, exclude=turn_id)
                 origin = f"{agent}/{lease.epoch}/native"
                 context = (
                     scope.context_id

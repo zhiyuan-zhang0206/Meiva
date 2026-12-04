@@ -224,7 +224,10 @@ def create_stream_agent(
 
 
 def _body_request_for_binding(
-    agent: int, binding: reader.RecordBinding, group: list[reader.EventRow]
+    agent: int,
+    binding: reader.RecordBinding,
+    group: list[reader.EventRow],
+    mode: UserDeliveryMode,
 ) -> HarnessTimelineReadRequest:
     locators = tuple(
         RecordBodyLocator(
@@ -257,8 +260,8 @@ def _body_request_for_binding(
         agent_id=agent,
         harness=harness,
         limit=len(locators),
-        explicit_visibility=True,
-        delivery_mode="prefix",
+        explicit_visibility=mode is UserDeliveryMode.PREFIX,
+        delivery_mode=mode,
         body_batch=batch,
     )
 
@@ -460,7 +463,9 @@ class SwitchEnv:
         assert await self.recovery.before_turn(incarnation, harness)
         assert await settle_hosted_runtime(self.aops_pool, incarnation, bus=self.event_bus)
 
-    def read_publications_via_prod_reader(self, agent: int) -> list[tuple[int, str]]:
+    def read_publications_via_prod_reader(
+        self, agent: int, mode: UserDeliveryMode = UserDeliveryMode.PREFIX
+    ) -> list[tuple[int, str]]:
         raw_keys = self.db_conn.execute(
             "SELECT runtime_source_key FROM agent_publications WHERE agent_id=%s ORDER BY id",
             (agent,),
@@ -480,7 +485,7 @@ class SwitchEnv:
                 by_binding[event.binding_id].append(event)
             payload_by_seq: dict[int, str] = {}
             for binding_id, group in by_binding.items():
-                req = _body_request_for_binding(agent, bindings[binding_id], group)
+                req = _body_request_for_binding(agent, bindings[binding_id], group, mode)
                 result = read_harness_body_batch(
                     req,
                     pool=sync_pool,

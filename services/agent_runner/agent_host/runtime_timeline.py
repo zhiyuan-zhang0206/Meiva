@@ -7,7 +7,7 @@ from psycopg import AsyncConnection
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.incarnation.write_lease import lock_runtime_writer
-from base.agents.runtime_events.boundaries import dangling_turns
+from base.agents.runtime_events.boundaries import repair_turn_boundaries
 from base.agents.runtime_events.model import (
     MAX_SEAL_EVENTS,
     EffectIntent,
@@ -17,7 +17,10 @@ from base.agents.runtime_events.model import (
     key_bytes,
     publication_receipt_digest,
 )
-from base.agents.runtime_events.store import append_seal, append_under_owner_lock
+from base.agents.runtime_events.store import (
+    append_seal,
+    append_under_owner_lock,
+)
 from base.api_contracts.runtime_event import RuntimeEventKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
@@ -111,19 +114,11 @@ async def close_dangling_turn(
         return None
     agent = incarnation.agent_id
     async with async_write_transaction(pool) as conn:
+        _ = await lock_runtime_writer(conn, incarnation)
         scope = await active_scope(conn, agent, mode)
         if scope is None or scope.epoch != lease.epoch:
             return None
-        _ = await lock_runtime_writer(conn, incarnation)
-        turns = await dangling_turns(conn, agent_id=agent, include_running=True)
-        if not turns:
-            return None
-        turn = turns[0]
-        if (turn.epoch, turn.context_id) != (scope.epoch, scope.context_id):
-            return None
-        return await append_batches(
-            conn, incarnation, turn.epoch, turn.context_id, (turn.end_event(),), ()
-        )
+        return await repair_turn_boundaries(conn, agent)
 
 
 def publication_intent(

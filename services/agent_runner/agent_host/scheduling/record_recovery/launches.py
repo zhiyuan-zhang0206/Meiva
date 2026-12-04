@@ -10,6 +10,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, sql
 
 from agent.ownership.inbound import RuntimeOwnershipLostError
+from base.agents.epochs.model import RecordExtent
 from base.agents.history.transcript_timeline.record.fork_floor import fork_floor_path
 from base.api_contracts.agent_contract import Harness
 from base.clock import Timers
@@ -24,7 +25,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
     prior_range,
     timeline_streams_available,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.files import ReadBudget
+from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    ReadBudget,
+    complete_end_position,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
     EndedLaunchRow,
     EndedLaunchWakeRow,
@@ -41,7 +45,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.locators import
     locate_session,
     validate_session_id,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.model import BindingSpec
+from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    BindingSpec,
+    SourceRegistration,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 
 _COLUMNS = """
@@ -72,6 +79,59 @@ class Launches:
 
     def set_timers(self, timers: Timers) -> None:
         self._backoff.set_timers(timers)
+
+    async def resolve_switch_session(
+        self, spec: BindingSpec
+    ) -> tuple[BindingSpec, SessionRecord | None]:
+        stored = await asyncio.to_thread(self._registry.load, spec.agent_id, harness=spec.harness)
+        if stored is None:
+            return spec, None
+        if (stored.agent_id, stored.harness) != (spec.agent_id, spec.harness):
+            raise ValueError("switch target registry record belongs to another agent or harness")
+        validate_session_id(stored.session_id)
+        return replace(
+            spec, session_id=stored.session_id, process_generation=stored.generation
+        ), stored
+
+    async def sample_switch_start(
+        self, spec: BindingSpec, record: SessionRecord
+    ) -> tuple[BindingSpec, RecordExtent, LocalSessionSources]:
+        local = await asyncio.to_thread(self._locate_safe, spec.agent_id, record)
+        if local is None:
+            raise FileNotFoundError("target record is unavailable")
+        spec = replace(
+            spec,
+            clone_floor_ref=None if local.fork_floor_ref is None else str(local.fork_floor_ref),
+        )
+        end = await asyncio.to_thread(complete_end_position, local.record)
+        return spec, RecordExtent(record.session_id, end), local
+
+    async def prove_switch_start(
+        self,
+        spec: BindingSpec,
+        record: SessionRecord,
+        extent: RecordExtent,
+        local: LocalSessionSources,
+    ) -> tuple[BindingSpec, tuple[SourceRegistration, ...]]:
+        async with self._store.pool.connection() as conn:
+            prior = await prior_range(
+                conn,
+                spec.agent_id,
+                spec.machine,
+                f"{spec.harness}:{record.session_id}",
+                str(local.record),
+            )
+        registration = await asyncio.to_thread(
+            build_launch_sources_safe,
+            spec,
+            record,
+            local,
+            self._budget,
+            source_start=extent.offset,
+            prior=prior,
+            session_new_in_epoch=False,
+        )
+        return registration if registration is not None else (spec, ())
 
     async def retire_ended_launches(self, incarnation: RuntimeIncarnation, machine: str) -> None:
         async with self._store.pool.connection() as conn:
@@ -445,7 +505,7 @@ class Launches:
                 conn,
                 LaunchBindingRow,
                 sql.SQL("""
-                SELECT {}, e.source_start
+                SELECT {}, e.source_start, e.started_at
                 FROM runtime_record_bindings b
                 JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
                 WHERE b.agent_id=%s AND b.machine=%s AND b.state='launch_pending'
@@ -497,7 +557,9 @@ class Launches:
             self._budget,
             source_start=row.source_start,
             prior=prior,
-            session_new_in_epoch=prior is None,
+            session_new_in_epoch=self._session_created_in_epoch(
+                record.created_at, row.started_at, prior
+            ),
         )
         if registration is None:
             return

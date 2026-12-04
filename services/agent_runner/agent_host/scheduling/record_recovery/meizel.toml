@@ -5,7 +5,7 @@ exports = ["catalog.py", "files.py", "host_recovery.py", "locators.py", "model.p
 
 [uses]
 "effects.py" = ["catalog.py", "files.py", "model.py"]
-"host_recovery.py" = ["effects.py", "files.py", "launches.py", "owner.py", "scanner.py", "store.py", "timeline.py"]
+"host_recovery.py" = ["effects.py", "files.py", "launches.py", "owner.py", "scanner.py", "store.py", "switch.py", "timeline.py"]
 "launches.py" = ["catalog.py", "files.py", "launch_sources.py", "locators.py", "model.py", "store.py"]
 "launch_sources.py" = ["catalog.py", "files.py", "locators.py", "model.py"]
 "catalog.py" = ["files.py", "model.py"]
@@ -16,6 +16,7 @@ exports = ["catalog.py", "files.py", "host_recovery.py", "locators.py", "model.p
 "scanner.py" = ["catalog.py", "files.py", "import_proof.py", "locators.py", "model.py", "sidecars.py", "store.py"]
 "sidecars.py" = ["files.py"]
 "store.py" = ["catalog.py", "files.py", "ledger.py", "model.py", "usage_records.py"]
+"switch.py" = ["catalog.py", "launches.py", "model.py", "store.py"]
 "usage_records.py" = ["model.py"]
 "tests" = ["catalog.py", "scanner.py", "store.py", "files.py", "import_proof.py", "locators.py", "model.py", "owner.py", "sidecars.py", "timeline.py"]
 "timeline.py" = ["model.py", "timeline_turns.py"]

@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -17,8 +16,7 @@ import psycopg
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
-from agent.db import claim_inbound_batch
-from agent.ownership.hosted import explain_admission_refusal
+from agent.ownership.hosted import PrepareLifecycle, explain_admission_refusal
 from agent.runtime.external.session import record_retired_stops
 from agent.runtime.native_contract import LoadNativeFactory, NativeResume, NativeSessionFactory
 from agent.runtime.native_faults import (
@@ -709,12 +707,22 @@ class AgentHost:
                     drop_agent=self.drop_agent,
                     wake_resumed=self._wake_resumed,
                     join_session=self._sessions.join,
+                    prepare_lifecycle=self._prepare_lifecycle(incarnation),
                 )
             finally:
                 live.close_open_blocks()
 
         async with live.lifetime():
             return await drive_context(agent_id, ctx, invoke)
+
+    def _prepare_lifecycle(self, owner: RuntimeIncarnation) -> PrepareLifecycle:
+        return partial(
+            self._record_recovery.switch_writer.prepare,
+            owner,
+            self._sessions.join,
+            self._policy.harness_switch_stage_timeout_seconds,
+            self._policy.clock_factory().now,
+        )
 
     async def _get_native_factory(self) -> NativeSessionFactory:
         async with self._native_lock:
@@ -731,24 +739,15 @@ class AgentHost:
     async def _run_native(
         self, agent_id: int, ctx: MeivaContext, resume: NativeResume | None
     ) -> tuple[TurnOutcome, NativeResume | None]:
-        from base.agents.epochs.extent import extent_reader_at
         from services.agent_runner.agent_host.invocation.driver import (
             InvocationHooks,
             drive_native_session,
             hosted_native_stops,
+            prepare_native_inbox,
         )
         from services.agent_runner.agent_host.timeline.native import NativeBoundaryWriter
 
-        if ctx.hosted_resources is not None and ctx.ops_pool is not None:
-            ctx = replace(
-                ctx,
-                claim_native_inbox=partial(
-                    claim_inbound_batch,
-                    ctx.ops_pool,
-                    agent_id,
-                    incarnation=ctx.original_incarnation,
-                ),
-            )
+        ctx = prepare_native_inbox(ctx, agent_id)
         write_boundary = NativeBoundaryWriter(
             self._control_pool,
             ctx.require_original_incarnation(agent_id),
@@ -772,9 +771,10 @@ class AgentHost:
                 drop_agent=self.drop_agent,
                 wake_resumed=self._wake_resumed,
                 home=self._home,
-                read_extent=extent_reader_at(self._home, self._policy.environ),
-                join_session=self._sessions.join,
                 write_native_boundary=write_boundary,
+                prepare_lifecycle=self._prepare_lifecycle(
+                    ctx.require_original_incarnation(agent_id)
+                ),
             ),
         )
 

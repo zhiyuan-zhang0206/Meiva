@@ -6,7 +6,7 @@ from dataclasses import replace
 from agent.db import ClaimedInbound, claim_inbound_batch
 from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
 from agent.llm.user_delivery import delivery_baseline
-from agent.ownership.hosted import LifecycleApplyAttempt, turn_crash_marked
+from agent.ownership.hosted import LifecycleApplyAttempt, PrepareLifecycle, turn_crash_marked
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from agent.preparation.external_context import build_grounded_handoff
 from agent.preparation.inbound import is_human_wake_item
@@ -56,6 +56,7 @@ async def _apply_control(
     drop_agent: Callable[[int], None],
     wake_resumed: Callable[[int], object],
     join_session: Callable[[int], Awaitable[None]],
+    prepare: PrepareLifecycle | None,
 ) -> TurnOutcome:
     agent_id = item.agent_id
     home = ctx.require_meiva_home()
@@ -65,7 +66,8 @@ async def _apply_control(
         or (item.source == HOST_RESTART_SOURCE and await turn_crash_marked(control_pool, agent_id))
     )
     drop_agent(agent_id)
-    await join_session(agent_id)
+    if prepare is None:
+        await join_session(agent_id)
     kind = await apply_lifecycle_command(
         control_pool,
         ctx.require_original_incarnation(agent_id),
@@ -74,6 +76,7 @@ async def _apply_control(
         home=home,
         read_extent=extent_reader_at(home, ctx.require_environ()),
         attempt=LifecycleApplyAttempt(item.id),
+        prepare=prepare,
     )
     if kind == "restart" and resume:
         _ = wake_resumed(agent_id)
@@ -129,6 +132,7 @@ async def drive_external(
     drop_agent: Callable[[int], None],
     wake_resumed: Callable[[int], object],
     join_session: Callable[[int], Awaitable[None]],
+    prepare_lifecycle: PrepareLifecycle | None = None,
 ) -> TurnOutcome:
     pool = ctx.ops_pool
     publisher = ctx.event_publisher
@@ -159,6 +163,7 @@ async def drive_external(
                 drop_agent=drop_agent,
                 wake_resumed=wake_resumed,
                 join_session=join_session,
+                prepare=prepare_lifecycle,
             )
         if not await external_foreground_allowed(ctx, agent_id):
             return TurnOutcome(exited=False, crashed=False)

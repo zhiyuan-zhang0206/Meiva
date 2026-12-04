@@ -10,6 +10,7 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from agent.ownership.hosted import admit_record_writer
 from agent.ownership.inbound import RuntimeOwnershipLostError
+from base.agents.epochs.extent import extent_reader
 from base.agents.runtime_events.model import TimelineConflictError
 from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.agent_contract import Harness
@@ -43,6 +44,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.store import (
     RecordStore,
     StaleSourceError,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.switch import SwitchWriter
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
 
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
@@ -119,6 +121,14 @@ class HostRecordRecovery:
             ),
             stage_refresh,
             new_id,
+        )
+        self.switch_writer = SwitchWriter(
+            pool,
+            self._launches,
+            recover=self.recover,
+            read_extent=extent_reader(registry, environ),
+            mode=delivery_mode,
+            new_id=new_id,
         )
 
     async def run(self, *, interval: float, timers: Timers) -> None:

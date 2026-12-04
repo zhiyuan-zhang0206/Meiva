@@ -151,6 +151,22 @@ class DaemonSettings(
             raise PydanticCustomError("float_type", "Runtime cache TTL must be a number of seconds")
         return value
 
+    host_harness_switch_stage_timeout_seconds: float = Field(
+        title="Harness switch stage timeout (seconds)",
+        default=10.0,
+        gt=0,
+        allow_inf_nan=False,
+        alias="MEIVA_HOST_HARNESS_SWITCH_STAGE_TIMEOUT_SECONDS",
+        description="Time allowed independently for the previous harness to exit, its record tail to settle, and the target record start to be verified. Upon timeout the host records a history gap and commits the switch with the verified cuts available.",
+        json_schema_extra={
+            "capability": "agent-runner",
+            "restart_required": "all",
+            "writable": True,
+            "sensitive": False,
+            "scope": "cluster-pinned",
+        },
+    )
+
     host_turn_no_progress_timeout_seconds: float = Field(
         title="Agent turn stall timeout (seconds)",
         default=2400.0,
