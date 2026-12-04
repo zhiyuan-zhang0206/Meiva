@@ -9,7 +9,6 @@ from uuid import UUID
 from psycopg import AsyncConnection, sql
 
 from base.agents.runtime_events.model import SealBatch
-from base.agents.runtime_events.pending_publication import warn_unattributed_publications
 from base.agents.runtime_events.store import append_usage_effects
 from base.agents.runtime_events.timing import ObservationLedger
 from base.agents.runtime_events.usage import seal_external_receipts, usage_schema
@@ -239,17 +238,14 @@ class RecordStore:
             self._observations.note_file_timings(dict(timeline.file_derived))
             self._observations.acknowledge(timeline.matched)
         if timeline.untimed_rows:
-            logger.warning(
-                "Sealed {} runtime rows with unknown times",
+            logger.info(
+                "Record seal had {} runtime rows with unknown times",
                 timeline.untimed_rows,
                 event="runtime_timeline_untimed_record_rows",
                 agent_id=incarnation.agent_id,
                 harness=binding.harness,
                 count=timeline.untimed_rows,
             )
-        warn_unattributed_publications(
-            incarnation.agent_id, timeline.ambiguous_publications, reason="ambiguous_observation"
-        )
         if timeline.head is not None and self._publish_head is not None:
             await self._publish_head(incarnation.agent_id, timeline.head)
         return True

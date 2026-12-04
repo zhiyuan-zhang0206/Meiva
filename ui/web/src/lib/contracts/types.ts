@@ -147,6 +147,8 @@ export type PendingInbound = Schemas["PendingInbound"];
 
 
 export type StatsDashboard = Schemas["StatsDashboard"];
+export type StatsAttention = Schemas["StatsAttention"];
+export type AttentionFocusIn = Schemas["AttentionFocusIn"];
 export type StatsTokens = Schemas["StatsTokens"];
 export type PluginStat = Schemas["PluginStat"];
 

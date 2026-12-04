@@ -31,7 +31,7 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness import AssistantText, TurnOrigin, TurnStarted
+from base.lm.harness import AssistantText, TextBlockCompleted, TextDelta, TurnOrigin, TurnStarted
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.entries import AgentText
 from base.lm.harness.session.transcript.record_file import UnreadRows
@@ -137,8 +137,9 @@ def _assert_admission_watermark(db_conn: psycopg.Connection, agent: int, cutoff:
         )
     ]
     + [
-        ("claude_code", 0, None, "collision-direct"),
-        ("claude_code", 0, None, "collision-pending"),
+        ("claude_code", 0, None, f"collision-{order}-{route}")
+        for order in ("old-first", "old-last", "duplicate")
+        for route in ("direct", "pending")
     ],
 )
 async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
@@ -302,12 +303,17 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
 
 
 def _assert_attribution_warning(records: LogRecords, agent: int, input_mode: str) -> None:
-    if input_mode.startswith("collision-"):
-        (warning,) = records.extras(event="runtime_publication_unattributed", level="WARNING")
-        assert warning["agent_id"] == agent
-        assert warning["reason"] == "ambiguous_observation"
-        assert warning["count"] == 1
-        assert int(str(warning["end_pos"])) > int(str(warning["start_pos"]))
+    if not input_mode.startswith("collision-"):
+        return
+    warnings = records.extras(event="runtime_publication_unattributed", level="WARNING")
+    if "duplicate" in input_mode:
+        assert not warnings
+        return
+    (warning,) = warnings
+    assert warning["agent_id"] == agent
+    assert warning["reason"] == "missing_evidence"
+    assert warning["count"] == 1
+    assert int(str(warning["end_pos"])) > int(str(warning["start_pos"]))
 
 
 async def _assert_reconciled_reply(
@@ -450,12 +456,14 @@ def _assert_pending_attribution(
     if input_mode.startswith("collision-"):
         counts = db_conn.execute(
             "SELECT count(*) FILTER (WHERE f.fact_key LIKE 'timeline-reply-observation:%%'),"
-            " count(*) FILTER (WHERE f.fact_key LIKE 'timeline-publication-ambiguous:%%')"
+            " count(*) FILTER (WHERE f.fact_key LIKE 'timeline-publication-duplicate:%%'),"
+            " count(*) FILTER (WHERE f.fact_key LIKE 'timeline-publication-unattributed:%%')"
             " FROM runtime_source_facts f JOIN runtime_record_bindings b USING(binding_id)"
             " WHERE b.agent_id=%s",
             (agent,),
         ).fetchone()
-        assert counts == (1, 1)
+        identical = int("duplicate" in input_mode)
+        assert counts == (1, identical, 1 - identical)
         assert db_conn.execute(
             "SELECT count(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='reply'",
             (agent,),
@@ -479,14 +487,17 @@ async def _attribute_reply(
     session: str,
     input_mode: str,
 ) -> None:
-    if input_mode == "collision-direct":
-        await observer.observe(event, session)
+    if input_mode.endswith("-direct"):
+        assert event.block is not None
+        await observer.observe(TextDelta(event.turn_id, "New ", block=event.block), session)
+        await observer.observe(TextDelta(event.turn_id, "reply", block=event.block), session)
+        await observer.observe(TextBlockCompleted(event.turn_id, event.block, "reply"), session)
     await _seal_record(recovery, owner, machine)
     count = db_conn.execute(
         "SELECT count(*) FROM agent_runtime_effects WHERE agent_id=%s AND kind='publication'",
         (owner.agent_id,),
     ).fetchone()
-    assert count == (int(input_mode == "collision-direct"),)
+    assert count == (int(input_mode.endswith("-direct")),)
     await observer.observe(event, session)
 
 
@@ -513,18 +524,7 @@ def _write_unattributed_reply(
             stamp=instant,
         )
         if input_mode.startswith("collision-"):
-            row = rows[1]
-            message = row["message"]
-            assert is_object_dict(message)
-            first: dict[str, object] = {
-                **row,
-                "uuid": str(uuid4()),
-                "message": {
-                    **message,
-                    "content": [{"type": "text", "text": "Earlier colliding reply"}],
-                },
-            }
-            rows.insert(1, first)
+            _add_colliding_reply(rows, input_mode)
         write_jsonl(path, rows[1:], append=True)
     else:
         write_external_turn(
@@ -547,8 +547,25 @@ def _write_unattributed_reply(
         assert replies[0].key != replies[1].key and replies[0].block == replies[1].block
     else:
         assert len(replies) == 1
-    assert replies[0].block is not None
-    return replies[0]
+    reply = next(entry for entry in replies if entry.text == "New reply")
+    assert reply.block is not None
+    return reply
+
+
+def _add_colliding_reply(rows: list[dict[str, object]], input_mode: str) -> None:
+    row = rows[1]
+    message = row["message"]
+    assert is_object_dict(message)
+    text = "New reply" if "duplicate" in input_mode else "Earlier colliding reply"
+    collision: dict[str, object] = {
+        **row,
+        "uuid": str(uuid4()),
+        "message": {
+            **message,
+            "content": [{"type": "text", "text": text}],
+        },
+    }
+    rows.insert(1 if "old-first" in input_mode else 2, collision)
 
 
 @pytest.mark.parametrize("expects_existing", [True, False])

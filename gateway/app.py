@@ -122,6 +122,7 @@ from gateway.http.process import GatewayProcess
 from gateway.inspect import router as inspect_router
 from gateway.mcp_server import endpoint as mcp_server_endpoint
 from gateway.message_admission.quote_source import RuntimeQuoteAppState
+from gateway.routers import attention as attention_router
 from gateway.routers import (
     commands as commands_router,
 )
@@ -596,6 +597,7 @@ def create_app(
         status_router.router,
         memory_router.router,
         frontend_telemetry_router.router,
+        attention_router.router,
         grafana_router.router,
         ui_contributions_router.router,
         uploads_router.router,

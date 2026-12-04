@@ -1839,6 +1839,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/attention/focus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["post_attention_focus_api_attention_focus_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/grafana": {
         parameters: {
             query?: never;
@@ -2265,6 +2281,10 @@ export interface components {
         AttentionCounts: {
             unread_agents: number;
             open_questions: number;
+        };
+        AttentionFocusIn: {
+            client_id: string;
+            agent_id: number | null;
         };
         AvailabilityReason: "unknown" | "host_unavailable" | "awaiting_admission" | "admitted" | "launch_unreachable" | "launch_rejected" | "launch_unknown";
         BackgroundTask: {
@@ -3444,6 +3464,16 @@ export interface components {
             label: string;
             resets_at: string;
         };
+        StatsAttention: {
+            switches: number;
+            looks: number;
+            glances: number;
+            looks_without_message: number;
+            focused_seconds: number;
+            mean_look_seconds: number | null;
+            quiet_seconds: number | null;
+            messages: number;
+        };
         StatsDashboard: {
             working_count: number;
             window_hours: components["schemas"]["StatsWindowHours"];
@@ -3458,6 +3488,7 @@ export interface components {
             google_cost_usd?: number | null;
             alerts: components["schemas"]["FiringAlerts"];
             plugin_stats: components["schemas"]["PluginStat"][];
+            attention: components["schemas"]["StatsAttention"];
             as_of?: string | null;
         };
         StatsTokens: {
@@ -7292,6 +7323,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    post_attention_focus_api_attention_focus_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttentionFocusIn"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

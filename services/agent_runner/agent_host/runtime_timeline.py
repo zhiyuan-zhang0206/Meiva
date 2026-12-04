@@ -248,7 +248,6 @@ async def reconcile_record_publications(
         _ = await append_batches(
             conn, incarnation, scope.epoch, scope.context_id, (), resolution.effects
         )
-    warn_unattributed_publications(agent_id, resolution.ambiguous, reason="ambiguous_observation")
     warn_unattributed_publications(agent_id, resolution.unresolved, reason="missing_evidence")
 
 
