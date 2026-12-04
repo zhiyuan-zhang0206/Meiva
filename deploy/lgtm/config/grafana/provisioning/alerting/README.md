@@ -177,7 +177,7 @@ Application layer — the Loki event stream plus the LLM latency histogram:
 | `meiva-ops-events-freshness` | event stream stalled | no events in Loki for 5m (absent_over_time) | 5m | error |
 | `meiva-ops-root-health-stale` | root health round freshness | a machine+home+process expecting rounds within 24h has its last completed round >3m stale, or none since startup (Prometheus) | 0m | error |
 | `meiva-ops-gateway-metrics-silent` | gateway_latency heartbeat | no samples in Prometheus for 5m (absent_over_time) | 5m | error |
-| `meiva-ops-main-red-watch-silent` | main-red watch round heartbeat | no `meiva_main_red_watch_round_rounds_total` sample for 1h (two missed half-hour rounds) while one was seen in the last 6d (Prometheus, absent_over_time) | 5m | error |
+| `meiva-ops-main-red-watch-silent` | main-red watch round heartbeat | no `meiva_main_red_watch_round_rounds_total` sample for 10m (two missed five-minute rounds) while one was seen in the last 6d (Prometheus, absent_over_time) | 5m | error |
 | `meiva-ops-runtime-invariant-silent` | runtime-invariant-watch round heartbeat | no `meiva_runtime_invariant_watch_round_rounds_total` sample in 10m held for 10m (no prior-sample guard; avoids first-deploy false page) (Prometheus, absent_over_time) | 10m | error |
 | `meiva-ops-runtime-invariant-violated` | Runtime Protocol invariant violation | per-invariant confirmed active count gauge (`confirmed_i4_count`, `confirmed_i6a_count`, `confirmed_i6b_count`, `confirmed_i7_count`) > 0 in `[7m]` (Prometheus; per-agent detail in Loki `runtime_invariant_violation`) | 0m | error |
 | `meiva-ops-llm-billing-quota` | LLM key out of credit / quota | llm_provider_error with billing=true in 15m > 0 (Loki) | 0m | critical |

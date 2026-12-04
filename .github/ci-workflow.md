@@ -8,8 +8,9 @@ workflow again as of the user's 2026-11-01 ruling (`#8091`), so its required che
 what judge a change before it lands on `main`. A dispatch carries no pull-request
 context, so `classify` defaults to a full run and the structure guard compares against the
 merge-base with `origin/main`; jobs that exist only for a pull request stay skipped by
-their own `event_name` guards. The post-merge Release Train (`workflows/release-gate.yml`) certifies
-full-suite builds every 6 hours. Shard timings, the test-count baseline, warm
+their own `event_name` guards. Every push to `main` starts a read-only full-matrix verification of the pushed commit in
+`workflows/release-gate.yml`, and the post-merge Release Train in the same workflow certifies
+builds every 6 hours, reusing a verification of the same tree when one exists. Shard timings, the test-count baseline, warm
 dependency caches and incremental `main` static test-cache seeding
 (`workflows/cache-warm.yml`) have other owners ([Repository Automation](repository-automation.md)).
 
@@ -66,8 +67,8 @@ can otherwise keep Docker exec's output stream open. No cache deletion,
 dependency re-resolution, or package-manager upgrade is part of recovery.
 A runner/container transport stall outside the process group still hits the
 step backstop. The [failed-job rerun](workflows/ci-rerun.yml) provides an additional
-job retry only for the CI workflow; it does not cover Release gate or scheduled
-workflows.
+job retry for the CI workflow and for the Release gate's push verifications; it does not
+cover release certification runs or scheduled workflows.
 
 The two reported incidents were:
 

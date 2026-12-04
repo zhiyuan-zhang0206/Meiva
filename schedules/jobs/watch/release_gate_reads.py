@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import NamedTuple
 from urllib.parse import quote, urlencode
@@ -18,6 +18,16 @@ from schedules.plans.watch.release_gate_slot import RELEASE_GATE_SLOT_LOOKBACK
 
 _PER_PAGE = 100
 _SEARCH_LIMIT = 1000
+
+
+def is_main_run(row: Mapping[str, object], repo: str, branch: str) -> bool:
+    head = row.get("head_repository")
+    return (
+        row.get("event") in ("push", "schedule", "workflow_dispatch")
+        and row.get("head_branch") == branch
+        and is_object_dict(head)
+        and head.get("full_name") == repo
+    )
 
 
 class _Start(NamedTuple):
@@ -38,7 +48,7 @@ def _page(path: str, read: Callable[[str], str]) -> tuple[int, tuple[object, ...
     return total, tuple(rows)
 
 
-def _start(raw: object, workflow: str, branch: str) -> _Start:
+def _start(raw: object, repo: str, workflow: str, branch: str) -> _Start:
     if not is_object_dict(raw):
         raise ValueError("scheduled run row is not an object")
     identifier, workflow_id = raw.get("id"), raw.get("workflow_id")
@@ -48,7 +58,7 @@ def _start(raw: object, workflow: str, branch: str) -> _Start:
     path, stamp = raw.get("path"), raw.get("created_at")
     if (
         raw.get("event") != "schedule"
-        or raw.get("head_branch") != branch
+        or not is_main_run(raw, repo, branch)
         or not isinstance(path, str)
         or path.partition("@")[0] != f".github/workflows/{workflow}"
         or not isinstance(stamp, str)
@@ -68,7 +78,7 @@ def read_scheduled_starts(
     total, latest_rows = _page(endpoint + "?" + urlencode({**filters, "per_page": 1}), read)
     if total < 1 or len(latest_rows) != 1:
         raise ValueError("no verifiable newest scheduled run")
-    anchor = _start(latest_rows[0], workflow, branch)
+    anchor = _start(latest_rows[0], repo, workflow, branch)
     lower = anchor.at - RELEASE_GATE_SLOT_LOOKBACK
     bounds = "..".join(
         p.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -87,7 +97,7 @@ def read_scheduled_starts(
         if not rows or len(rows) > _PER_PAGE:
             raise ValueError("scheduled window page is incomplete")
         for raw in rows:
-            row = _start(raw, workflow, branch)
+            row = _start(raw, repo, workflow, branch)
             if row.workflow_id != anchor.workflow_id or not lower <= row.at <= anchor.at:
                 raise ValueError("scheduled window contains an unrelated or out-of-window run")
             if row.identifier in starts:

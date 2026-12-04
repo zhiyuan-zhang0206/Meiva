@@ -4,6 +4,7 @@ exports = ["release_gate_reads.py", "agent_watch.py", "api_read.py", "qa_keepali
 "main-red-watch-schedule.py" = ["release_gate_reads.py", "api_read.py", "main_red_watch.py", "main_red_issues.py", "main_red_junit.py", "main_red_slot.py"]
 "main_red_watch.py" = ["main_red_blind.py", "main_red_review.py"]
 "main_red_slot.py" = ["main_red_watch.py"]
+"main_red_junit.py" = ["release_gate_reads.py"]
 "runtime-invariant-watch-schedule.py" = ["runtime_invariant_watch.py"]
 
 [roots]
