@@ -66,6 +66,7 @@ class CloneIntent:
 class CloneJournal:
     directory: Path
     intent: CloneIntent
+    creation_epoch: int | None = None
 
     def reserve(self) -> bool:
         self.directory.parent.mkdir(parents=True, exist_ok=True)
@@ -83,6 +84,10 @@ class CloneJournal:
         write_text_atomic(
             self.directory / "intent.json", json.dumps(asdict(self.intent)), sync_parent=True
         )
+        if self.creation_epoch is not None:
+            write_text_atomic(
+                self.directory / "creation-epoch", str(self.creation_epoch), sync_parent=True
+            )
         return True
 
     def recover(self) -> CloneEvidence | None:
@@ -97,6 +102,17 @@ class CloneJournal:
         write_text_atomic(
             self.directory / "evidence.json", evidence.model_dump_json(), sync_parent=True
         )
+
+
+def read_clone_epoch(directory: Path) -> int | None:
+    try:
+        with (directory / "creation-epoch").open(encoding="utf-8") as stream:
+            raw = stream.read(11)
+    except FileNotFoundError:
+        return None
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 10:
+        raise CloneUnknownError("clone_unknown: invalid creation epoch receipt")
+    return int(raw)
 
 
 def read_clone_evidence(directory: Path) -> CloneEvidence | None:

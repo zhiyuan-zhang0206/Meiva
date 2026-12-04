@@ -46,7 +46,8 @@ async def test_first_start_clones_the_sources_thread_then_resumes_the_clone(
     async def is_blocked(_session: str) -> bool:
         return False
 
-    async def record_creation(session: str) -> None:
+    async def record_creation(session: str, epoch: int | None) -> None:
+        assert epoch == 2
         assert registry.load(CHILD, harness="codex") is None
         created.append(session)
 
@@ -56,7 +57,7 @@ async def test_first_start_clones_the_sources_thread_then_resumes_the_clone(
         registry=registry,
         agent_id=CHILD,
         fork_source_agent_id=SOURCE,
-        authority=SessionAuthority(is_blocked, record_creation),
+        authority=SessionAuthority(is_blocked, record_creation, epoch=2),
     )
     try:
         assert created == [CLONE]
@@ -82,6 +83,46 @@ async def test_first_start_clones_the_sources_thread_then_resumes_the_clone(
         assert source is not None and source.session_id == "thread-src"
     finally:
         await harness.stop()
+
+
+async def test_fork_retries_creation_with_receipted_epoch_after_restart(tmp_path: Path) -> None:
+    registry = FileSessionRegistry(tmp_path / "registry")
+    _register(registry, SOURCE, "thread-src", tmp_path)
+    attempts: list[tuple[str, int | None]] = []
+
+    async def is_blocked(_session: str) -> bool:
+        return False
+
+    async def record_creation(session: str, epoch: int | None) -> None:
+        attempts.append((session, epoch))
+        if len(attempts) == 1:
+            raise ConnectionError("creation write interrupted")
+
+    with pytest.raises(ConnectionError, match="creation write interrupted"):
+        await start(
+            tmp_path,
+            server=FakeAppServer(fork_thread_id=CLONE),
+            registry=registry,
+            agent_id=CHILD,
+            fork_source_agent_id=SOURCE,
+            authority=SessionAuthority(is_blocked, record_creation, epoch=2),
+        )
+    assert registry.load(CHILD, harness="codex") is None
+    retry = FakeAppServer(fork_thread_id=CLONE)
+    opened = await start(
+        tmp_path,
+        server=retry,
+        registry=registry,
+        agent_id=CHILD,
+        fork_source_agent_id=SOURCE,
+        authority=SessionAuthority(is_blocked, record_creation, epoch=3),
+    )
+    try:
+        assert attempts == [(CLONE, 2), (CLONE, 2)]
+        assert "thread/fork" not in retry.methods()
+        assert retry.params_for("thread/resume")[0]["threadId"] == CLONE
+    finally:
+        await opened.stop()
 
 
 async def test_the_clone_is_registered_before_the_thread_is_resumed(tmp_path: Path) -> None:

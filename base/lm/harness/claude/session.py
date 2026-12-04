@@ -199,9 +199,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         origin = None if evidence is not None else self._fork_origin(resume)
         if origin is not None:
             home = claude_home(self.config.auth.config_dir, self._environ)
-            evidence = await clone_claude(
-                self._clone_journal(origin), home, origin, on_created=self._record_creation
-            )
+            evidence = await clone_claude(self._clone_journal(origin), home, origin)
         if evidence is not None and resume is None:
             resume = await self._bind_clone(evidence)
         client = self._sdk.ClaudeSDKClient(options=self._build_options(resume))

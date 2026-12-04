@@ -387,7 +387,7 @@ async def test_transferred_blocked_codex_session_opens_a_fresh_thread(
     )
     created: list[str] = []
 
-    async def record_creation(session: str) -> None:
+    async def record_creation(session: str, _epoch: int | None) -> None:
         created.append(session)
 
     authority = SessionAuthority(

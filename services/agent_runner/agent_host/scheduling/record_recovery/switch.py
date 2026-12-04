@@ -126,7 +126,10 @@ class SwitchWriter:
         gaps: list[str] = []
         graceful, stopped = await self._stop_departing(agent, join, force_exit, timeout)
         if not stopped:
-            await self._launches.block_resume(incarnation, old)
+            if not await self._launches.block_resume(incarnation, old):
+                reason = "old writer still unconfirmed and the session facts table is unavailable"
+                self._warn(agent, lease.epoch if lease is not None else None, command, [reason])
+                raise StaleSourceError(reason)
             gaps.append("old writer did not confirm exit; its session cannot resume")
         after_commit = partial(abandon, agent) if abandon is not None and not graceful else None
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TypeGuard
 from uuid import UUID
@@ -275,13 +275,7 @@ def _stage_source(journal: CloneJournal, home: Path, origin: SessionRecord) -> N
     write_bytes_atomic(journal.directory / "source.jsonl", prefix, sync_parent=True)
 
 
-async def clone_claude(
-    journal: CloneJournal,
-    home: Path,
-    origin: SessionRecord,
-    *,
-    on_created: Callable[[str], Awaitable[None]] | None = None,
-) -> CloneEvidence:
+async def clone_claude(journal: CloneJournal, home: Path, origin: SessionRecord) -> CloneEvidence:
     reserved = await asyncio.to_thread(journal.reserve)
     sealed = await asyncio.to_thread(journal.recover)
     if sealed is not None:
@@ -296,8 +290,6 @@ async def clone_claude(
     if not (journal.directory / "clone.jsonl").is_file():
         raise CloneUnknownError("clone_unknown: no unique staged Claude clone")
     evidence = await asyncio.to_thread(_install, journal, home, origin)
-    if reserved and on_created is not None:
-        await on_created(evidence.context.child_session_id)
     await asyncio.to_thread(journal.seal, evidence)
     for name in ("source.jsonl", "clone.jsonl"):
         (journal.directory / name).unlink(missing_ok=True)
