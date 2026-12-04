@@ -20,6 +20,7 @@ from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.boundaries import turn_event
+from base.agents.runtime_events.live_drafts import read_live_drafts
 from base.agents.runtime_events.model import SealBatch
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import clock_at, system_clock
@@ -363,7 +364,14 @@ class StartedTurn:
             )
             await observer.observe(ToolResult(bridge_turn, "e2e-tool-1", False, output), session)
             await observer.observe(TextDelta(bridge_turn, reply, None), session)
-        return published
+            async with asyncio.timeout(3):
+                while True:
+                    snapshot = await read_live_drafts(bus, self.source.agent)
+                    if snapshot is not None and any(
+                        block.text == reply for block in snapshot.blocks
+                    ):
+                        return published
+                    await asyncio.sleep(0.01)
 
     async def seal_and_close_live(
         self, bus: EventBus, *, bridge_turn: str, input_key: str, input_text: str

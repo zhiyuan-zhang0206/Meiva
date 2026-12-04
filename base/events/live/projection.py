@@ -226,6 +226,10 @@ class ReasoningDelta(_Base):
     content: str
 
 
+def _omit_missing(value: object) -> bool:
+    return value is None
+
+
 class ExecStart(_Base):
     """Code stream finished, subprocess began executing — the UI
     displays an empty code-output block that will fill with streaming
@@ -234,7 +238,7 @@ class ExecStart(_Base):
 
     role: Literal["exec_start"] = "exec_start"
     item_id: str
-    call_item_id: str | None = None
+    call_item_id: str | None = Field(default=None, exclude_if=_omit_missing)
 
 
 class ExecOutputChunk(_Base):
@@ -276,7 +280,7 @@ class ExecOutput(_Base):
     role: Literal["exec_output"] = "exec_output"
     item_id: str
     content: str
-    call_item_id: str | None = None
+    call_item_id: str | None = Field(default=None, exclude_if=_omit_missing)
 
 
 class Error(_Base):
