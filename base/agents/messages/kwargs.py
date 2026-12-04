@@ -122,6 +122,7 @@ class MeivaMessageKwargs(TypedDict, total=False):
     sdk_calls: list[dict[str, object]] | None
     meiva_reasoning_ms_by_block: dict[str, int]
     meiva_code_ms_by_block: dict[str, int]
+    meiva_block_ended_at: dict[str, str]
     meiva_explicit_visibility: bool
     meiva_user_delivery_mode: str
     meiva_non_human_wake: bool

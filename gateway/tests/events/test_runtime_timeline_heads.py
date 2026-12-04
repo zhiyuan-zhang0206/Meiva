@@ -219,6 +219,7 @@ async def _stream_session(
             delta_seq="1",
             op="append",
             text="test draft",
+            started_at="2026-12-04T05:00:00.000Z",
         )
         _ = await state.bus.publish_best_effort(payload.model_dump_json())
         assert await anext(stream, None) is None
@@ -315,6 +316,7 @@ def _draft_json(agent_id: int, text: str) -> str:
         delta_seq="1",
         op="append",
         text=text,
+        started_at="2026-12-04T05:00:00.000Z",
     ).model_dump_json()
 
 

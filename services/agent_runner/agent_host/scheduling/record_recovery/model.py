@@ -103,3 +103,4 @@ class PreparedSource:
     observation: str | None
     ledger_entries: tuple[SourceCandidate, ...] = ()
     timeline_input_keys: tuple[tuple[int, str], ...] = ()
+    timeline_reasoning_ms: tuple[tuple[int, int], ...] = ()

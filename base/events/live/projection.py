@@ -35,7 +35,7 @@ syncing producer and consumer; not forward-compat.
 """
 
 from enum import StrEnum
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal, Self, Union
 
 from pydantic import (
     BaseModel,
@@ -44,6 +44,7 @@ from pydantic import (
     SerializerFunctionWrapHandler,
     TypeAdapter,
     model_serializer,
+    model_validator,
 )
 
 from base.api_contracts.runtime_event import (
@@ -53,6 +54,7 @@ from base.api_contracts.runtime_event import (
     OpaqueId,
     Seq,
     TimelineDraftKind,
+    Timestamp,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.host.boundary.json_values import is_object_dict
@@ -432,10 +434,20 @@ class TimelineDraft(_Base):
     delta_seq: ConfirmedSeq
     op: Literal["append", "clear", "replace"]
     text: Annotated[str, Field(max_length=16384)]
+    started_at: Timestamp
+    ended_at: Timestamp | None = None
     done: bool | None = None
     source: str | None = None
     inbound_id: int | None = None
     is_error: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_times(self) -> Self:
+        if self.done is True and self.ended_at is None:
+            raise ValueError("A completed timeline draft must carry ended_at")
+        if self.ended_at is not None and self.ended_at < self.started_at:
+            raise ValueError("Timeline draft ended_at must not precede started_at")
+        return self
 
 
 TimelineSignal = TimelineHead | TimelineDraft

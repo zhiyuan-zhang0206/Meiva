@@ -10,18 +10,20 @@ import { AgentEventStreamContext, type EventStreamContextValue } from "../../../
 import { RuntimeTimelineStore } from "../../runtime-timeline-store";
 import { useRuntimeTimeline } from "../../use-runtime-timeline";
 
+const _TS = "2026-12-01T00:00:00.000Z";
+
 it.each([true, false])("rehydrates all windows when the older source is available=%s", async (olderOnline) => {
   const base: RuntimeTimelinePage = {
-    route: "v2", head_seq: "260", scanned_through: "260", retention_floor: "0",
-    active_context_id: "context", active_epoch: 0, active_turn_id: null,
-    phase: "idle", fence: [], fence_after_seq: null, older_before_seq: "133",
+    route: "v2", server_now: _TS, head_seq: "260", scanned_through: "260", retention_floor: "0",
+    active_context_id: "context", active_epoch: 0, active_turn_id: null, active_turn_started_at: null,
+    fence: [], fence_after_seq: null, older_before_seq: "133",
     reset_window: false, quote_eligible: [], delivery_mode: "prefix", items: [],
   };
   function item(seq: string): RuntimeTimelinePage["items"][number] {
     return {
       schema_version: 2, agent_id: 42, seq, epoch: 0, context_id: "context",
       kind: "reply", source_key: `key-${seq}`, turn_id: null, block_id: null,
-      provenance: "provider", body_state: "offline",
+      provenance: "provider", started_at: _TS, ended_at: _TS, body_state: "offline",
     };
   }
   const gateway = await startGateway(realNetwork.createServer, ({ path }) => {
@@ -89,9 +91,9 @@ it.each([true, false])("rehydrates all windows when the older source is availabl
 
 function page(overrides: Partial<RuntimeTimelinePage> = {}): RuntimeTimelinePage {
   return {
-    route: "v2", head_seq: "9007199254740993", scanned_through: "9007199254740993",
+    route: "v2", server_now: _TS, head_seq: "9007199254740993", scanned_through: "9007199254740993",
     retention_floor: "0", active_context_id: "context", active_epoch: 0, active_turn_id: "turn",
-    phase: "active_foreground", fence: [], fence_after_seq: null, older_before_seq: "9",
+    active_turn_started_at: _TS, fence: [], fence_after_seq: null, older_before_seq: "9",
     reset_window: false, quote_eligible: [], delivery_mode: "prefix", items: [], ...overrides,
   };
 }
@@ -100,13 +102,19 @@ function draft(
   seq: string,
   text: string,
   overrides: Partial<
-    Pick<TimelineDraftEvent, "block_id" | "kind" | "op" | "done" | "source" | "inbound_id" | "is_error">
+    Pick<
+      TimelineDraftEvent,
+      "block_id" | "kind" | "op" | "done" | "source" | "inbound_id" | "is_error" | "started_at" | "ended_at"
+    >
   > = {},
 ): TimelineDraftEvent {
   return {
     role: "timeline_draft", agent_id: 42, epoch: 0, context_id: "context",
     turn_id: "turn", block_id: "block", kind: "reply" satisfies TimelineDraftKind,
-    delta_seq: seq, op: "append", text, ...overrides,
+    delta_seq: seq, op: "append", text,
+    started_at: _TS,
+    ended_at: overrides.done === true ? _TS : null,
+    ...overrides,
   };
 }
 
@@ -144,7 +152,7 @@ describe("RuntimeTimelineStore", () => {
     const event = {
       schema_version: 2, agent_id: 42, seq: "9007199254740992", epoch: 0, context_id: "context",
       kind: "reply", source_key: "stable", turn_id: "turn", block_id: "block",
-      provenance: "native", body_state: "offline",
+      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "offline",
     } as const;
     store.acceptPage(page({ items: [event] }), "tail");
     expect(store.items()[0]?.item_id).toBe("stable");
@@ -223,13 +231,13 @@ describe("RuntimeTimelineStore", () => {
     const promptEvent = {
       schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "ctx-1",
       kind: "prompt", source_key: "key-prompt", turn_id: null, block_id: null,
-      provenance: "native", body_state: "available",
+      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
       body: { type: "text", text: "System prompt", show_timestamp: false },
     } as const;
     const replyEvent = {
       schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "ctx-1",
       kind: "reply", source_key: "key-reply-1", turn_id: "turn", block_id: "block",
-      provenance: "native", body_state: "available",
+      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
       body: { type: "reply", text: "Before compact", user_facing: true },
     } as const;
     store.acceptPage(page({
@@ -258,7 +266,7 @@ describe("RuntimeTimelineStore", () => {
     const summaryEvent = {
       schema_version: 2, agent_id: 42, seq: "3", epoch: 0, context_id: "ctx-2",
       kind: "compact", source_key: "key-compact", turn_id: null, block_id: null,
-      provenance: "native", body_state: "available",
+      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
       body: { type: "compact", text: "Summary text", compact_id: "cmp-1", compact_kind: "summary" },
     } as const;
     store.acceptPage(page({
@@ -295,7 +303,7 @@ describe("RuntimeTimelineStore", () => {
         {
           schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "context",
           kind: "input", source_key: "key-input", turn_id: "turn", block_id: null,
-          provenance: "inbound", body_state: "available",
+          provenance: "inbound", started_at: _TS, ended_at: _TS, body_state: "available",
           body: {
             type: "input", text: "Look at these", created_at: "2026-12-01T00:00:00Z",
             source: "user", inbound_id: 77, quote,
@@ -305,7 +313,7 @@ describe("RuntimeTimelineStore", () => {
         {
           schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "context",
           kind: "reply", source_key: "key-reply", turn_id: "turn", block_id: "b1",
-          provenance: "native", body_state: "available",
+          provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
           body: {
             type: "reply", text: "Internal narration", created_at: "2026-12-01T00:00:01Z",
             user_facing: false, publication_key: "assistant:m1:0.0", model_call_ms: 410, activity_pending: true,
@@ -314,7 +322,7 @@ describe("RuntimeTimelineStore", () => {
         {
           schema_version: 2, agent_id: 42, seq: "3", epoch: 0, context_id: "context",
           kind: "reasoning", source_key: "key-reason", turn_id: "turn", block_id: "b2",
-          provenance: "native", body_state: "available",
+          provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
           body: {
             type: "reasoning", text: "Deep thought", reasoning_ms: 820, reasoning_tokens: 256, model_call_ms: 410,
           },
@@ -322,7 +330,7 @@ describe("RuntimeTimelineStore", () => {
         {
           schema_version: 2, agent_id: 42, seq: "4", epoch: 0, context_id: "context",
           kind: "tool_call", source_key: "key-tool", turn_id: "turn", block_id: "b3",
-          provenance: "provider", body_state: "available",
+          provenance: "provider", started_at: _TS, ended_at: _TS, body_state: "available",
           body: {
             type: "tool_call", text: "ls -la", source: "Bash", code_elapsed_ms: 90,
             model_call_ms: 410, activity_pending: true, sdk_calls: [{ method: "Bash", count: 1 }],
@@ -331,13 +339,13 @@ describe("RuntimeTimelineStore", () => {
         {
           schema_version: 2, agent_id: 42, seq: "5", epoch: 0, context_id: "context",
           kind: "tool_result", source_key: "key-res", turn_id: "turn", block_id: "b4",
-          provenance: "provider", body_state: "available",
+          provenance: "provider", started_at: _TS, ended_at: _TS, body_state: "available",
           body: { type: "tool_result", text: "README.md\n", exec_ms: 55 },
         },
         {
           schema_version: 2, agent_id: 42, seq: "6", epoch: 0, context_id: "context",
           kind: "attachment", source_key: "key-att", turn_id: "turn", block_id: "b5",
-          provenance: "native", body_state: "available",
+          provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
           body: {
             type: "attachment", text: "Two screenshots",
             images: ["data:image/png;base64,a", "data:image/png;base64,b"],
@@ -348,19 +356,19 @@ describe("RuntimeTimelineStore", () => {
         {
           schema_version: 2, agent_id: 42, seq: "7", epoch: 0, context_id: "context",
           kind: "compact", source_key: "key-cmp", turn_id: null, block_id: null,
-          provenance: "native", body_state: "available",
+          provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
           body: { type: "compact", text: "Compact req", compact_id: "cmp-9", compact_kind: "request" },
         },
         {
           schema_version: 2, agent_id: 42, seq: "8", epoch: 0, context_id: "context",
           kind: "standing_note", source_key: "key-note", turn_id: null, block_id: null,
-          provenance: "native", body_state: "available",
+          provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
           body: { type: "text", text: "Agent #42", source: "agent_id", show_timestamp: false },
         },
         {
           schema_version: 2, agent_id: 42, seq: "9", epoch: 0, context_id: "context",
           kind: "history_gap", source_key: "key-gap", turn_id: null, block_id: null,
-          provenance: "host", body_state: "available",
+          provenance: "host", started_at: _TS, ended_at: _TS, body_state: "available",
           body: { type: "history_gap", reason: "expired" },
         },
       ],
@@ -478,12 +486,12 @@ describe("RuntimeTimelineStore", () => {
         head_seq: "9007199254740994",
         scanned_through: "9007199254740994",
         active_turn_id: null,
-        phase: "idle",
+        active_turn_started_at: null,
         items: [
           {
             schema_version: 2, agent_id: 42, seq: "9007199254740994", epoch: 0, context_id: "context",
             kind: "reply", source_key: "confirmed-final", turn_id: "turn", block_id: "b-final",
-            provenance: "provider", body_state: "available",
+            provenance: "provider", started_at: _TS, ended_at: _TS, body_state: "available",
             body: { type: "reply", text: "All 40 steps done", user_facing: true },
           },
         ],
@@ -509,6 +517,8 @@ describe("RuntimeTimelineStore", () => {
             kind: "input",
             delta_seq: "1",
             text: "Reload test prompt",
+            started_at: _TS,
+            ended_at: _TS,
             done: true,
             source: "user",
             inbound_id: 77,
@@ -519,6 +529,8 @@ describe("RuntimeTimelineStore", () => {
             kind: "reasoning",
             delta_seq: "2",
             text: "Halfway ",
+            started_at: _TS,
+            ended_at: null,
             done: false,
           },
         ],
@@ -570,13 +582,13 @@ describe("RuntimeTimelineStore", () => {
         head_seq: "9007199254740994",
         scanned_through: "9007199254740994",
         active_turn_id: null,
-        phase: "idle",
+        active_turn_started_at: null,
         delivery_mode: "prefix",
         items: [
           {
             schema_version: 2, agent_id: 42, seq: "9007199254740994", epoch: 0, context_id: "context",
             kind: "reply", source_key: "confirmed-reply", turn_id: "turn", block_id: "b-final",
-            provenance: "provider", body_state: "available",
+            provenance: "provider", started_at: _TS, ended_at: _TS, body_state: "available",
             body: { type: "reply", text: "Hello world!", user_facing: true },
           },
         ],
@@ -624,6 +636,8 @@ describe("RuntimeTimelineStore", () => {
             kind: "reply",
             delta_seq: "2",
             text: "MEIVA_DISPLAY_TO_USER\nReloaded reply",
+            started_at: _TS,
+            ended_at: null,
             done: false,
           },
         ],
@@ -752,6 +766,8 @@ describe("RuntimeTimelineStore", () => {
             kind: "input",
             delta_seq: "1",
             text: "Start long eval",
+            started_at: _TS,
+            ended_at: _TS,
             done: true,
             source: "user",
             inbound_id: 501,
@@ -762,6 +778,8 @@ describe("RuntimeTimelineStore", () => {
             kind: "input",
             delta_seq: "1",
             text: "Status check?",
+            started_at: _TS,
+            ended_at: _TS,
             done: true,
             source: "user",
             inbound_id: 531325,
@@ -772,6 +790,8 @@ describe("RuntimeTimelineStore", () => {
             kind: "reply",
             delta_seq: "1",
             text: "MEIVA_DISPLAY_TO_USER\nProgress looks good.",
+            started_at: _TS,
+            ended_at: _TS,
             done: true,
           },
         ],
@@ -790,24 +810,24 @@ describe("RuntimeTimelineStore", () => {
 
 it("exposes streamingCode, liveCompact, and compactBuffer reactively from useRuntimeTimeline", async () => {
   const ctx1: RuntimeTimelinePage = {
-    route: "v2", head_seq: "1", scanned_through: "1", retention_floor: "0",
+    route: "v2", server_now: _TS, head_seq: "1", scanned_through: "1", retention_floor: "0",
     active_context_id: "ctx-1", active_epoch: 0, active_turn_id: "turn-1",
-    phase: "active_foreground", fence: [], fence_after_seq: null, older_before_seq: null,
+    active_turn_started_at: _TS, fence: [], fence_after_seq: null, older_before_seq: null,
     reset_window: false, quote_eligible: [], delivery_mode: "prefix",
     items: [{
       schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "ctx-1",
       kind: "reply", source_key: "key-1", turn_id: "turn-0", block_id: null,
-      provenance: "native", body_state: "available",
+      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
       body: { type: "reply", text: "Prior reply", user_facing: true },
     }],
   };
   const ctx2: RuntimeTimelinePage = {
     ...ctx1, head_seq: "2", scanned_through: "2", active_context_id: "ctx-2", active_turn_id: null,
-    phase: "idle",
+    active_turn_started_at: null,
     items: [{
       schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "ctx-2",
       kind: "compact", source_key: "key-2", turn_id: null, block_id: null,
-      provenance: "native", body_state: "available",
+      provenance: "native", started_at: _TS, ended_at: _TS, body_state: "available",
       body: { type: "compact", text: "Compacted", compact_id: "cmp-hook", compact_kind: "summary" },
     }],
   };
@@ -838,6 +858,7 @@ it("exposes streamingCode, liveCompact, and compactBuffer reactively from useRun
           role: "timeline_draft", agent_id: 42, epoch: 0, context_id: "ctx-1",
           turn_id: "turn-1", block_id: "b-code", kind: "tool_call",
           delta_seq: "1", op: "append", text: "print(42)",
+          started_at: _TS, ended_at: null,
         });
       });
       expect(result.current.streamingCode).toBe(true);

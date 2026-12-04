@@ -48,6 +48,16 @@ def without_stamps(content: str) -> str:
     return "\n".join(lines[start:]).strip()
 
 
+def completed_at_stamp(content: str) -> str | None:
+    for line in content.splitlines():
+        if line.startswith("Completed At:"):
+            value = line.removeprefix("Completed At:").strip()
+            return value or None
+        if not line.startswith("Created At:"):
+            break
+    return None
+
+
 _BACKGROUND_DIRECTIVE = "\nYOU MUST TAKE ONE OF THE FOLLOWING TWO ACTIONS"
 
 

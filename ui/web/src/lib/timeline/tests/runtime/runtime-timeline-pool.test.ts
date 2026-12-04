@@ -32,13 +32,14 @@ function makeV2Page(
 ): RuntimeTimelinePage {
   return {
     route: "v2",
+    server_now: "2026-12-02T00:00:05.000Z",
     head_seq: seq,
     scanned_through: seq,
     retention_floor: "0",
     active_context_id: `ctx-${agentId}`,
     active_epoch: 0,
     active_turn_id: null,
-    phase: "idle",
+    active_turn_started_at: null,
     fence: [],
     fence_after_seq: null,
     older_before_seq: null,
@@ -57,6 +58,8 @@ function makeV2Page(
         turn_id: null,
         block_id: null,
         provenance: "native",
+        started_at: "2026-12-02T00:00:00.000Z",
+        ended_at: "2026-12-02T00:00:01.000Z",
         body_state: "available",
         body: { type: "reply", text, user_facing: true },
       },
@@ -170,6 +173,8 @@ describe("RuntimeTimelinePool", () => {
       delta_seq: "1",
       op: "append",
       text: "Streaming in background...",
+      started_at: "2026-12-02T00:00:02.000Z",
+      ended_at: null,
     };
     pool.handleTimelineSignal(draft);
     expect(pool.getView(2).items.map((item) => item.payload)).toEqual([

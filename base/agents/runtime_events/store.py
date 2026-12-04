@@ -154,6 +154,8 @@ async def append_events[Row](
                 key_bytes(event.related_key) if event.related_key else None,
                 event.member_from,
                 event.member_to,
+                event.started_at,
+                event.ended_at,
             )
         )
     if bindings:
@@ -187,7 +189,7 @@ async def _insert_event_batch[Row](
                 agent_id, seq, epoch, context_id, kind, source_key, semantic_digest,
                 turn_id, block_id, provenance, visible, quote_eligible, binding_id, checkpoint_id,
                 start_pos, end_pos, block_pos, anchor_digest, fact_ref, fact_code,
-                related_key, member_from, member_to
+                related_key, member_from, member_to, started_at, ended_at
             ) VALUES {}
             """
         ).format(sql.SQL(",").join([values] * len(rows))),

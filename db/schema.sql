@@ -488,7 +488,7 @@ CREATE TABLE IF NOT EXISTS public.agent_runtime_events (
     kind TEXT NOT NULL CHECK (kind IN (
         'input', 'prompt', 'standing_note', 'system_return', 'reply', 'reasoning',
         'tool_call', 'tool_result', 'attachment', 'timing_amendment', 'compact', 'harness_switch',
-        'input_ack', 'turn_opened', 'turn_ended', 'phase_changed', 'context_membership',
+        'input_ack', 'turn_opened', 'turn_ended', 'context_membership',
         'fault', 'history_gap'
     )),
     source_key BYTEA NOT NULL CHECK (octet_length(source_key) = 32),
@@ -511,6 +511,8 @@ CREATE TABLE IF NOT EXISTS public.agent_runtime_events (
     related_key BYTEA CHECK (octet_length(related_key) = 32),
     member_from BIGINT,
     member_to BIGINT,
+    started_at TIMESTAMPTZ,
+    ended_at TIMESTAMPTZ,
     PRIMARY KEY (agent_id, seq),
     UNIQUE (agent_id, source_key),
     FOREIGN KEY (agent_id, epoch) REFERENCES public.agent_harness_epochs(agent_id, seq)
@@ -543,15 +545,25 @@ CREATE TABLE IF NOT EXISTS public.agent_runtime_events (
     CHECK ((kind = 'timing_amendment') = (related_key IS NOT NULL)),
     CHECK (
         CASE kind
-            WHEN 'phase_changed' THEN fact_code IS NOT NULL AND fact_code BETWEEN 0 AND 2
             WHEN 'history_gap' THEN fact_code IS NOT NULL AND fact_code BETWEEN 0 AND 2
             WHEN 'fault' THEN fact_code IS NOT NULL AND fact_code BETWEEN 0 AND 5
             ELSE fact_code IS NULL
         END
     ),
-    CHECK (kind NOT IN ('input_ack', 'timing_amendment', 'phase_changed', 'history_gap',
+    CHECK (kind NOT IN ('input_ack', 'timing_amendment', 'history_gap',
                        'fault', 'context_membership') OR (binding_id IS NULL AND checkpoint_id IS NULL))
 );
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_constraint
+                   WHERE conrelid = 'public.agent_runtime_events'::regclass
+                     AND conname = 'agent_runtime_events_time_order_check') THEN
+        ALTER TABLE public.agent_runtime_events
+            ADD CONSTRAINT agent_runtime_events_time_order_check
+            CHECK (started_at IS NOT NULL AND ended_at IS NOT NULL AND ended_at >= started_at)
+            NOT VALID;
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS agent_runtime_events_context ON public.agent_runtime_events (agent_id, context_id, seq);
 CREATE INDEX IF NOT EXISTS agent_runtime_events_turn ON public.agent_runtime_events (agent_id, turn_id, seq)
     WHERE block_id IS NOT NULL;
@@ -2498,3 +2510,4 @@ INSERT INTO schema_migrations (name) VALUES ('20261130T064808_runtime-timeline-i
 INSERT INTO schema_migrations (name) VALUES ('20261130T064809_runtime-publication-reference');
 INSERT INTO schema_migrations (name) VALUES ('20261130T064810_runtime-publication-reference-feed-index');
 INSERT INTO schema_migrations (name) VALUES ('20261130T113100_runtime-usage-receipts');
+INSERT INTO schema_migrations (name) VALUES ('20261204T052113_runtime-event-timestamps');

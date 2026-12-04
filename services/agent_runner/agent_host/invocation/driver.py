@@ -45,7 +45,11 @@ def hosted_native_stops(ctx: MeivaContext, agent_id: int) -> NativeStopAuthority
     async def open_turn(number: int) -> NativeTurn:
         await fence_retired_stops(pool, incarnation, number)
         return NativeTurn(
-            agent_id, lease.id, number, partial(claim_stop_request, pool, incarnation, number)
+            agent_id,
+            lease.id,
+            number,
+            partial(claim_stop_request, pool, incarnation, number),
+            started_at=ctx.require_clock().now(),
         )
 
     return NativeStopAuthority(
