@@ -160,6 +160,7 @@ def test_timeline_forward_can_retry_and_continue_without_ordinary_start(
         "SELECT has_table_privilege('meiva_gateway', 'public.agent_runtime_effects', 'SELECT')"
     )
     with authority.session(autocommit=True) as conn:
+        _ = conn.execute("DROP TABLE IF EXISTS runtime_record_usage_pending")
         conn.execute("DROP TABLE agent_runtime_usage_receipts")
         conn.execute("DROP FUNCTION guard_runtime_usage_receipt()")
         conn.execute("DROP INDEX IF EXISTS agent_publications_visible_by_agent")
@@ -170,7 +171,13 @@ def test_timeline_forward_can_retry_and_continue_without_ordinary_start(
         )
         conn.execute(
             "DELETE FROM schema_migrations WHERE name=ANY(%s)",
-            ([*names, RUNTIME_EFFECTS_GATEWAY_READ],),
+            (
+                [
+                    *names,
+                    RUNTIME_EFFECTS_GATEWAY_READ,
+                    "20261204T125900_runtime-record-usage-pending",
+                ],
+            ),
         )
         if grant_recorded:
             _ = conn.execute(
