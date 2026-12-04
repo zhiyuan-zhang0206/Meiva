@@ -71,11 +71,12 @@ def test_usage_collection_already_running(tmp_path: Path) -> None:
         terminal.capture_usage_panel(command, user_home=tmp_path, environ={}, parse=lambda _: None)
 
 
-def test_timed_out_process_group_releases_child_lock(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", ["hang", "orphan"])
+def test_timed_out_process_group_releases_child_lock(tmp_path: Path, mode: str) -> None:
     lock = tmp_path / "descendant.lock"
     with pytest.raises(UsageProbeError, match="timed out"):
         terminal.capture_usage_panel(
-            (sys.executable, str(_CHILD), "hang", str(lock)),
+            (sys.executable, str(_CHILD), mode, str(lock)),
             user_home=tmp_path,
             environ={},
             parse=lambda _: None,
