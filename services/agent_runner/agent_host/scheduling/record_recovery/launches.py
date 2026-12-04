@@ -449,6 +449,8 @@ class Launches:
         if row is None:
             return
         spec = row.spec()
+        if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
+            return
         record = await asyncio.to_thread(self._matching_record, spec, warn_mismatch=True)
         if record is None:
             return
@@ -493,9 +495,14 @@ class Launches:
         if registration is None:
             return
         attached, sources = registration
-        _ = await self._store.register(
-            incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
-        )
+        try:
+            _ = await self._store.register(
+                incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
+            )
+        except Exception:
+            self._backoff.record(spec.agent_id, spec.epoch)
+            raise
+        self._backoff.clear(spec.agent_id, spec.epoch)
 
     async def wake_ids(self, machine: str, *, limit: int, interval_s: float) -> list[int]:
         async with async_write_transaction(self._store.pool) as conn:
@@ -582,6 +589,8 @@ class Launches:
         ready: list[int] = []
         for row in due:
             spec = row.spec()
+            if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
+                continue
             record = self._matching_record(spec, warn_mismatch=False)
             if record is not None and (
                 spec.session_id is None or self._locate_ready(spec, record, row.source_start)
