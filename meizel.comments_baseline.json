@@ -3322,7 +3322,7 @@
   "services/agent_runner/agent_host/dispatcher.py": 39,
   "services/agent_runner/agent_host/exec_memory_guard.py": 10,
   "services/agent_runner/agent_host/health_routes.py": 4,
-  "services/agent_runner/agent_host/host.py": 19,
+  "services/agent_runner/agent_host/host.py": 17,
   "services/agent_runner/agent_host/host_beat.py": 11,
   "services/agent_runner/agent_host/invocation/completion_decisions.py": 1,
   "services/agent_runner/agent_host/invocation/driver.py": 1,

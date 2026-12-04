@@ -93,16 +93,32 @@ class Launches:
 
     async def sample_switch_start(
         self, spec: BindingSpec, record: SessionRecord
-    ) -> tuple[BindingSpec, RecordExtent, LocalSessionSources]:
-        local = await asyncio.to_thread(self._locate_safe, spec.agent_id, record)
-        if local is None:
-            raise FileNotFoundError("target record is unavailable")
-        spec = replace(
-            spec,
-            clone_floor_ref=None if local.fork_floor_ref is None else str(local.fork_floor_ref),
+    ) -> tuple[BindingSpec, RecordExtent, LocalSessionSources | None]:
+        local = await asyncio.to_thread(
+            locate_session, record, environ=self._environ, meiva_home=self._home
         )
-        end = await asyncio.to_thread(complete_end_position, local.record)
-        return spec, RecordExtent(record.session_id, end), local
+        if local is not None:
+            try:
+                end = await asyncio.to_thread(complete_end_position, local.record)
+            except FileNotFoundError:
+                logger.debug("Switch target record has not appeared for agent {}", spec.agent_id)
+            else:
+                ref = None if local.fork_floor_ref is None else str(local.fork_floor_ref)
+                return (
+                    replace(spec, clone_floor_ref=ref),
+                    RecordExtent(record.session_id, end),
+                    local,
+                )
+        async with self._store.pool.connection() as conn:
+            prior = await prior_range(
+                conn,
+                spec.agent_id,
+                spec.machine,
+                f"{spec.harness}:{record.session_id}",
+                "",
+            )
+        end = prior.effective_end if prior is not None else 0
+        return spec, RecordExtent(record.session_id, end), None
 
     async def prove_switch_start(
         self,

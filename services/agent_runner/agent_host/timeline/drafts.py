@@ -52,6 +52,7 @@ from base.native_process.runtime_incarnation import (
     StaleIncarnationError,
 )
 from services.agent_runner.agent_host.runtime_timeline import (
+    PendingTurnEnds,
     TimelineScope,
     active_scope,
     append_batches,
@@ -93,6 +94,7 @@ class ExternalDrafts:
         clock: Clock,
         observations: ObservationLedger | None = None,
         recover: Callable[[], Awaitable[None]] | None = None,
+        pending_ends: PendingTurnEnds | None = None,
     ) -> None:
         self._pool = pool
         self._incarnation = incarnation
@@ -103,6 +105,7 @@ class ExternalDrafts:
         self._clock = clock
         self._observations = observations
         self._recover = recover
+        self._pending_ends = pending_ends if pending_ends is not None else PendingTurnEnds()
         self._turn: _ExternalTurn | None = None
         self._tracker: LiveBlockTracker | None = None
         self._ended_at: datetime | None = None
@@ -207,8 +210,10 @@ class ExternalDrafts:
                 provider_turn_id=event.provider_turn_id,
                 record_start=event.record_start,
             )
+            _, pending = await self._pending_ends.flush_locked(conn, self._incarnation, scope)
             head = await self._stage(conn, turn, boundary="opened", at=opened_at, anchor=anchor)
             input_items = await _load_input_items(conn, agent, event.keys) if event.keys else []
+        self._pending_ends.committed(agent, pending)
         return turn, head, input_items
 
     async def _open(self, lease: RuntimeWriteLease, event: TurnStarted, session_id: str) -> None:
@@ -514,16 +519,29 @@ class ExternalDrafts:
                 _ = tracker.close_all(now=now, enqueue=self._enqueue)
                 await tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
             self._ended_at = max(turn.started_at, now, tracker.timing.cursor if tracker else now)
+        agent = self._incarnation.agent_id
+        event = turn_event(
+            agent,
+            turn.scope.epoch,
+            turn.scope.context_id,
+            turn.event_id,
+            boundary="ended",
+            at=self._ended_at,
+        )
+        self._pending_ends.remember(agent, event)
         try:
             async with async_write_transaction(self._pool) as conn:
                 _ = await lock_runtime_writer(conn, self._incarnation)
-                if await active_scope(conn, self._incarnation.agent_id, self._mode) != turn.scope:
+                if await active_scope(conn, agent, self._mode) != turn.scope:
                     logger.warning(
                         "External timeline turn end skipped for agent {}: scope changed",
                         self._incarnation.agent_id,
                     )
                     return
-                head = await self._stage(conn, turn, boundary="ended", at=self._ended_at)
+                head, pending = await self._pending_ends.flush_locked(
+                    conn, self._incarnation, turn.scope
+                )
+            self._pending_ends.committed(agent, pending)
             self._end_written = True
             if self._observations is not None:
                 self._observations.end_turn(str(turn.event_id))

@@ -280,6 +280,10 @@ async def apply_hosted_lifecycle(
         prepared = prepared[0], receipt
     if prepared is None:
         return None
+    if sampled is not None and prepared[1].switch is not None:
+        after_commit = sampled[2].after_commit
+        if after_commit is not None:
+            after_commit()
     return prepared[1]
 
 

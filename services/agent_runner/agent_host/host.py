@@ -349,7 +349,9 @@ class AgentHost:
         try:
             if resident is None and cached is not None and cached.harness_bridge is not None:
                 self.drop_agent(agent_id)
-            await self._sessions.join(agent_id)
+            await self._sessions.join(
+                agent_id, timeout=self._policy.harness_switch_stage_timeout_seconds
+            )
             incarnation = await self._admission_attempts.claim(
                 agent_id,
                 self._machine,
@@ -440,11 +442,6 @@ class AgentHost:
             incarnation=incarnation,
         )
 
-    # meiva:note
-    # Every hosted turn builds its runtime here, so this is where the agent's retired
-    # session is joined: without that wait the next turn starts a second CLI on the
-    # session id the first one still holds.
-    # meiva:link agent/graph/docs/harness-turn.md
     async def _build_runtime(
         self,
         agent_id: int,
@@ -457,8 +454,9 @@ class AgentHost:
         fork_source: int | PinnedFork | None = None,
         oom_score_adj: int | None = None,
     ) -> AgentRuntime:
-        """Reconcile claimed inbounds, then prepare the model."""
-        await self._sessions.join(agent_id)
+        await self._sessions.join(
+            agent_id, timeout=self._policy.harness_switch_stage_timeout_seconds
+        )
         extensions = self._extensions_for(harness)
         if harness is Harness.MEIVA:
             from agent.startup import consume_claimed_inbounds
@@ -645,6 +643,7 @@ class AgentHost:
             clock=self._policy.clock_factory(),
             publish_timeline_head=self._publish_timeline_head,
             observations=self._observations,
+            pending_ends=self._record_recovery.pending_ends,
             recover=partial(self._record_recovery.recover, incarnation),
         )
         ctx = MeivaContext(
@@ -722,6 +721,7 @@ class AgentHost:
             self._sessions.join,
             self._policy.harness_switch_stage_timeout_seconds,
             self._policy.clock_factory().now,
+            abandon=self._sessions.abandon_retired,
         )
 
     async def _get_native_factory(self) -> NativeSessionFactory:

@@ -14,6 +14,7 @@ from base.agents.incarnation.write_lease import lock_owner
 from base.db.rows import aquery_all
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     log_prior_seal_summary,
+    prior_inbound_ids,
     seal_open_prior_bindings,
 )
 
@@ -67,16 +68,23 @@ async def run(dsn: str, agent: int, reviewed: object | None) -> None:
             if owner is None or owner.status != "idling":
                 raise SystemExit("The agent must still be idling")
         rows = await selection(conn, agent)
+        epoch = rows[0]["current_epoch"] if rows else None
+        machine = rows[0]["machine"] if rows else None
+        inbound_ids = (
+            await prior_inbound_ids(conn, agent, machine, epoch)
+            if isinstance(machine, str) and isinstance(epoch, int)
+            else ()
+        )
+        plan = {"agent": agent, "bindings": rows, "inbound_ids": list(inbound_ids)}
         if reviewed is None:
-            print(json.dumps({"agent": agent, "bindings": rows}, indent=2))
+            print(json.dumps(plan, indent=2))
             return
-        if owner is None or reviewed != {"agent": agent, "bindings": rows} or not rows:
+        if owner is None or reviewed != plan or not isinstance(epoch, int):
             raise SystemExit("The reviewed selection changed")
-        current_epoch = rows[0]["current_epoch"]
-        if not isinstance(current_epoch, int):
-            raise SystemExit("The reviewed epoch is invalid")
-        summary = await seal_open_prior_bindings(conn, agent, owner.machine, current_epoch)
-    await asyncio.to_thread(log_prior_seal_summary, agent, current_epoch, summary)
+        summary = await seal_open_prior_bindings(
+            conn, agent, owner.machine, epoch, reviewed_ids=inbound_ids
+        )
+    await asyncio.to_thread(log_prior_seal_summary, agent, epoch, summary)
     print(json.dumps(asdict(summary), default=str, indent=2))
 
 

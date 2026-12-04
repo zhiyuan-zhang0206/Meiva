@@ -630,22 +630,22 @@ class HarnessSessions:
         self._retiring[agent_id] = task
         task.add_done_callback(self._collect)
 
+    def abandon_retired(self, agent_id: int) -> None:
+        if (task := self._retiring.pop(agent_id, None)) is not None:
+            _ = task.cancel()
+            logger.warning(
+                "Released the previous harness close fence for agent {} after switching", agent_id
+            )
+
     # meiva:note
-    # Wait for this agent's retired session to finish closing, if one is. The next turn
-    # calls it before it builds a runtime, which is the only ordering that keeps one
-    # resumed session id from having two CLIs at once. A cancelled waiter leaves the
-    # close running. A failed close keeps refusing admission for as long as what it
-    # guards may still hold: a close that left processes running is asked again on each
-    # join and lifts once none of them is alive, and a close that failed any other way
-    # cannot say, so it keeps refusing (task #7074). Each refusal is a new error caused
-    # by the stored one: raising the stored error again would grow its traceback on
-    # every join and, for a stored cancellation, read as the caller being cancelled.
+    # A retired writer fences reuse of the same provider session until it exits.
     # meiva:link agent/graph/docs/harness-turn.md
-    async def join(self, agent_id: int) -> None:
+    async def join(self, agent_id: int, *, timeout: float | None = None) -> None:
         task = self._retiring.get(agent_id)
         if task is None:
             return
-        error = await asyncio.shield(task)
+        async with asyncio.timeout(timeout):
+            error = await asyncio.shield(task)
         if error is not None:
             running = error.running() if isinstance(error, CloseResidueError) else None
             if running != ():

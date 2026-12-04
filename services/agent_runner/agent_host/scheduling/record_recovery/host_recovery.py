@@ -1,6 +1,7 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
 from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -28,6 +29,7 @@ from base.lm.harness.session.transcript.record_file import (
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.runtime_timeline import (
+    PendingTurnEnds,
     close_dangling_turn,
     seal_record_timeline,
 )
@@ -122,10 +124,14 @@ class HostRecordRecovery:
             stage_refresh,
             new_id,
         )
+        self.pending_ends = PendingTurnEnds()
         self.switch_writer = SwitchWriter(
             pool,
             self._launches,
-            recover=self.recover,
+            attach=partial(self._launches.attach, machine=machine),
+            recover=partial(self._recovery.recover, machine=machine),
+            budget=_SOURCE_READ,
+            pending_ends=self.pending_ends,
             read_extent=extent_reader(registry, environ),
             mode=delivery_mode,
             new_id=new_id,

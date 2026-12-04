@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from json import loads
@@ -38,6 +40,7 @@ from services.agent_runner.agent_host.tests.history.harness_switch.switch_recove
     SwitchEnv,
     agy_path,
     claude_path,
+    completed_event,
     create_stream_agent,
 )
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts
@@ -132,6 +135,7 @@ async def _switch(
     exit_timeout: bool = False,
     crash_in_transaction: bool = False,
     enqueue: bool = True,
+    abandon: Callable[[int], None] | None = None,
 ) -> int:
     if enqueue:
         with env.db_conn.transaction():
@@ -163,6 +167,7 @@ async def _switch(
         join,
         0.05 if exit_timeout else 10.0,
         system_clock().now,
+        abandon=abandon,
     )
 
     async def prepare(command_id: int, old: str, target: str | None) -> PreparedHarnessSwitch:
@@ -250,7 +255,11 @@ async def test_exit_timeout_commits_switch_and_records_gap(
     owner = await _admit(env, agent)
     path, data = await _stage_recording(env, owner, _CLAUDE)
     _ = path.write_bytes(data)
-    _ = await _switch(env, owner, _AGY, exit_timeout=True)
+    abandoned: list[int] = []
+    _ = await _switch(env, owner, _AGY, exit_timeout=True, abandon=abandoned.append)
+    assert abandoned == [agent]
+    replacement = await _admit(env, agent)
+    assert replacement.write_lease is not None and replacement.write_lease.epoch == 1
     with db_conn.transaction():
         assert db_conn.execute(
             "SELECT epoch,kind,fact_code FROM agent_runtime_events WHERE agent_id=%s "
@@ -365,3 +374,113 @@ async def test_target_registry_timeout_resumes_an_existing_generation_at_eof(
             "SELECT kind FROM agent_runtime_events WHERE agent_id=%s ORDER BY seq",
             (agent,),
         ).fetchall() == [("harness_switch",), ("history_gap",)]
+
+
+async def test_known_target_with_late_file_keeps_its_first_turn(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=Harness.MEIVA, mode=UserDeliveryMode.NAIVE)
+    source = _RECORDINGS / _CLAUDE.value
+    frames = [loads(line) for line in (source / "bridge.jsonl").read_text().splitlines()]
+    session = frames[-1]["event"]["session_id"]
+    record = claude_path(env.home, env.workspace, session)
+    record.parent.mkdir(parents=True)
+    stamp = "2026-12-03T00:00:00+00:00"
+    env.registry.save(
+        SessionRecord(
+            agent, session, str(env.workspace), "test-model", stamp, stamp, _CLAUDE.value, 1
+        )
+    )
+    _ = await _switch(env, await _admit(env, agent), _CLAUDE)
+    assert db_conn.execute(
+        "SELECT session_id,source_start FROM agent_harness_epochs WHERE agent_id=%s AND seq=1",
+        (agent,),
+    ).fetchone() == (session, 0)
+    db_conn.commit()
+    owner = await _admit(env, agent)
+    turn = TurnStarted(**frames[0]["event"])
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO inbound_messages(agent_id,content,kind,source,status,claimed_at,payload) "
+            "VALUES(%s,'Recorded timeline request','chat','user','claimed',now(),%s)",
+            (agent, Jsonb({INPUT_KEY_FIELD: turn.keys[0]})),
+        )
+    observer = ExternalDrafts(
+        aops_pool,
+        owner,
+        UserDeliveryMode.NAIVE,
+        lambda _: None,
+        None,
+        clock=system_clock(),
+    )
+    await observer.observe(turn, session)
+    _ = record.write_bytes((source / "record.jsonl").read_bytes())
+    await env.recovery.recover(owner)
+    await env.settle_publications(agent)
+    assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
+        (1, _recorded_reply(_CLAUDE)),
+    ]
+
+
+async def test_previous_turn_end_survives_two_transient_failures(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
+    owner = await _admit(env, agent)
+    frame = loads((_RECORDINGS / _CLAUDE.value / "bridge.jsonl").read_text().splitlines()[0])
+    opening = TurnStarted(**frame["event"])
+    with db_conn.transaction():
+        _ = db_conn.execute("CREATE SEQUENCE runtime_end_retries")
+        _ = db_conn.execute(
+            """
+            CREATE FUNCTION fail_first_turn_ends() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW.kind='turn_ended' AND nextval('runtime_end_retries') <= 2 THEN
+                    RAISE EXCEPTION 'transient close failure' USING ERRCODE='40001';
+                END IF;
+                RETURN NEW;
+            END
+            $$
+            """
+        )
+        _ = db_conn.execute(
+            "CREATE TRIGGER fail_first_turn_ends BEFORE INSERT ON agent_runtime_events "
+            "FOR EACH ROW EXECUTE FUNCTION fail_first_turn_ends()"
+        )
+    observer = ExternalDrafts(
+        aops_pool,
+        owner,
+        UserDeliveryMode.NAIVE,
+        lambda _: None,
+        None,
+        clock=system_clock(),
+        pending_ends=env.recovery.pending_ends,
+    )
+    await observer.observe(opening, env.claude_session)
+    await observer.observe(
+        completed_event(opening.turn_id, env.claude_session, 1), env.claude_session
+    )
+    await observer.observe(
+        replace(opening, turn_id="second-turn", keys=("second-input",)), env.claude_session
+    )
+    await observer.finish(force=True)
+    with db_conn.transaction():
+        assert db_conn.execute(
+            "SELECT count(*) FROM agent_runtime_events o WHERE o.agent_id=%s AND o.kind='turn_opened' "
+            "AND NOT EXISTS (SELECT 1 FROM agent_runtime_events e WHERE e.agent_id=o.agent_id "
+            "AND e.turn_id=o.turn_id AND e.kind='turn_ended')",
+            (agent,),
+        ).fetchone() == (0,)
+        assert db_conn.execute(
+            "SELECT kind FROM agent_runtime_events WHERE agent_id=%s ORDER BY seq", (agent,)
+        ).fetchall() == [("turn_opened",), ("turn_ended",), ("turn_opened",), ("turn_ended",)]

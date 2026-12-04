@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from hashlib import sha256
-from typing import TypeGuard
+from pathlib import Path
+from typing import Protocol, TypeGuard
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -16,7 +19,7 @@ from agent.ownership.hosted import PreparedHarnessSwitch
 from base.agents.epochs.model import RecordExtent, RecordExtentReader, SwitchExtents
 from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.boundaries import repair_turn_boundaries
-from base.agents.runtime_events.model import GAP_REASONS, IndexedEvent, SealBatch
+from base.agents.runtime_events.model import GAP_REASONS, IndexedEvent, SealBatch, SealEvent
 from base.agents.runtime_events.store import append_runtime_batch_locked
 from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.api_contracts.user_delivery import UserDeliveryMode
@@ -24,7 +27,11 @@ from base.db.protocols import AsyncConnectionLike
 from base.db.transaction import AsyncConnectionSource
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, RuntimeWriteLease
-from services.agent_runner.agent_host.runtime_timeline import active_scope, timeline_id
+from services.agent_runner.agent_host.runtime_timeline import (
+    PendingTurnEnds,
+    active_scope,
+    timeline_id,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     bindings_for,
     insert_sources,
@@ -33,12 +40,27 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
     seal_open_prior_bindings,
     sources_for,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    ZERO_CUT,
+    ReadBudget,
+    SourceCut,
+    pin_complete_end,
+    probe,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.launches import Launches
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
+    TIMING,
     BindingSpec,
+    RecoveryBinding,
     SourceRegistration,
+    SourceWatermark,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.scanner import (
+    FrozenSources,
+    require_frozen_sources,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import pin_timing_cut
 from services.agent_runner.agent_host.scheduling.record_recovery.store import StaleSourceError
 
 
@@ -47,20 +69,38 @@ def _is_host_connection(conn: AsyncConnectionLike) -> TypeGuard[AsyncConnection[
     return isinstance(conn, AsyncConnection) and row_factory is tuple_row
 
 
+@dataclass(frozen=True)
+class DepartingProof:
+    binding_revisions: tuple[tuple[UUID, int], ...]
+    watermarks: tuple[SourceWatermark, ...]
+
+
+class DrainTail(Protocol):
+    def __call__(
+        self, incarnation: RuntimeIncarnation, *, frozen: FrozenSources
+    ) -> Awaitable[None]: ...
+
+
 class SwitchWriter:
     def __init__(
         self,
         pool: AsyncConnectionSource,
         launches: Launches,
         *,
-        recover: Callable[[RuntimeIncarnation], Awaitable[None]],
+        attach: Callable[[RuntimeIncarnation], Awaitable[None]],
+        recover: DrainTail,
+        budget: ReadBudget,
+        pending_ends: PendingTurnEnds,
         read_extent: RecordExtentReader,
         mode: UserDeliveryMode,
         new_id: Callable[[], UUID],
     ) -> None:
         self._pool = pool
         self._launches = launches
+        self._attach = attach
         self._recover = recover
+        self._budget = budget
+        self._pending_ends = pending_ends
         self._read_extent = read_extent
         self._mode = mode
         self._new_id = new_id
@@ -74,6 +114,8 @@ class SwitchWriter:
         command: int,
         old: str,
         target: str | None,
+        *,
+        abandon: Callable[[int], None] | None = None,
     ) -> PreparedHarnessSwitch:
         agent = incarnation.agent_id
         if target is None:
@@ -89,8 +131,9 @@ class SwitchWriter:
         except (TimeoutError, RuntimeError) as exc:
             gaps.append(f"old writer did not confirm exit: {type(exc).__name__}")
 
+        after_commit = partial(abandon, agent) if abandon is not None and not stopped else None
         if lease is None or lease.epoch is None:
-            return PreparedHarnessSwitch(SwitchExtents())
+            return PreparedHarnessSwitch(SwitchExtents(), after_commit=after_commit)
         async with self._pool.connection() as conn:
             has_stream = await active_scope(conn, agent, self._mode) is not None
         if not has_stream:
@@ -100,10 +143,11 @@ class SwitchWriter:
                 SwitchExtents(
                     await self._legacy_extent(agent, old, timeout),
                     await self._legacy_extent(agent, target, timeout),
-                )
+                ),
+                after_commit=after_commit,
             )
 
-        observed, committed = await self._drain_old_tail(
+        observed, proof = await self._drain_old_tail(
             incarnation, old, timeout, gaps, stopped=stopped
         )
         epoch = lease.epoch + 1
@@ -117,13 +161,16 @@ class SwitchWriter:
             try:
                 async with asyncio.timeout(timeout):
                     spec, record = await self._launches.resolve_switch_session(spec)
-                    if record is not None:
+                    if record is None:
+                        arriving = RecordExtent(None, 0)
+                    else:
                         spec, arriving, local = await self._launches.sample_switch_start(
                             spec, record
                         )
-                        spec, sources = await self._launches.prove_switch_start(
-                            spec, record, arriving, local
-                        )
+                        if local is not None:
+                            spec, sources = await self._launches.prove_switch_start(
+                                spec, record, arriving, local
+                            )
             except (
                 TimeoutError,
                 OSError,
@@ -135,14 +182,13 @@ class SwitchWriter:
                 gaps.append(
                     f"target start will be pinned at complete EOF on attach: {type(exc).__name__}"
                 )
-            else:
-                if spec.session_id is not None and not sources:
-                    gaps.append("target record start will be verified on attach")
+        pending: tuple[SealEvent, ...] = ()
 
         async def commit(conn: AsyncConnectionLike) -> None:
+            nonlocal pending
             if not _is_host_connection(conn):
                 raise TypeError("a runtime timeline switch requires the host's Postgres connection")
-            await self._commit(
+            pending = await self._commit(
                 conn,
                 incarnation,
                 command,
@@ -151,10 +197,16 @@ class SwitchWriter:
                 spec,
                 sources,
                 observed,
+                proof,
                 tuple(gaps),
             )
 
-        return PreparedHarnessSwitch(SwitchExtents(committed, arriving), commit)
+        def committed() -> None:
+            self._pending_ends.committed(agent, pending)
+            if after_commit is not None:
+                after_commit()
+
+        return PreparedHarnessSwitch(SwitchExtents(observed, arriving), commit, committed)
 
     async def _legacy_extent(self, agent: int, harness: str, timeout: float) -> RecordExtent | None:
         try:
@@ -174,16 +226,15 @@ class SwitchWriter:
         gaps: list[str],
         *,
         stopped: bool,
-    ) -> tuple[RecordExtent | None, RecordExtent | None]:
+    ) -> tuple[RecordExtent | None, DepartingProof | None]:
         agent = incarnation.agent_id
         observed = None
-        committed = None
+        proof = None
         if stopped and old != "meiva":
             try:
                 async with asyncio.timeout(timeout):
                     observed = await asyncio.to_thread(self._read_extent, agent, old)
-                    await self._recover(incarnation)
-                    committed = await self._verify_tail(incarnation, observed)
+                    proof = await self._settle_sampled_tail(incarnation, observed)
             except (
                 TimeoutError,
                 OSError,
@@ -196,29 +247,79 @@ class SwitchWriter:
         elif old != "meiva":
             gaps.append("old tail beyond its committed cut was skipped")
 
-        return observed, committed
+        return observed, proof
 
-    async def _verify_tail(
-        self, incarnation: RuntimeIncarnation, observed: RecordExtent | None
-    ) -> RecordExtent | None:
-        lease = incarnation.write_lease
+    async def _departing_sources(
+        self, owner: RuntimeIncarnation
+    ) -> tuple[list[RecoveryBinding], list[SourceWatermark]]:
+        lease = owner.write_lease
         if lease is None:
-            return None
+            return [], []
         async with self._pool.connection() as conn:
-            bindings = await bindings_for(conn, incarnation.agent_id, lease.machine)
+            bindings = await bindings_for(conn, owner.agent_id, lease.machine)
             current = [binding for binding in bindings if binding.epoch == lease.epoch]
-            rows = await sources_for(conn, [binding.binding_id for binding in current])
-        if any(row.pending_refs for row in rows):
-            raise StaleSourceError("the departing record has unsettled references")
-        main = next((row for row in rows if row.source_kind == RECORD), None)
-        if main is None:
-            if observed and observed.offset:
-                raise StaleSourceError("the departing record has no attached binding")
-            return observed
-        sessions = {binding.binding_id: binding.session_id for binding in current}
-        if observed != RecordExtent(sessions[main.binding_id], main.complete_position):
-            raise StaleSourceError("the departing record does not match its verified cut")
-        return observed
+            return current, await sources_for(conn, [binding.binding_id for binding in current])
+
+    def _pin_sources(
+        self, sources: list[SourceWatermark]
+    ) -> tuple[FrozenSources, dict[tuple[UUID, str], SourceCut]]:
+        frozen = {Path(row.locator): probe(Path(row.locator)) for row in sources}
+        parents = {
+            row.binding_id: Path(row.locator) for row in sources if row.source_kind == RECORD
+        }
+        cuts = {
+            (row.binding_id, row.source_kind): self._pin_one(row, parents, frozen)
+            for row in sources
+        }
+        require_frozen_sources(frozen)
+        return frozen, cuts
+
+    def _pin_one(
+        self, row: SourceWatermark, parents: dict[UUID, Path], frozen: FrozenSources
+    ) -> SourceCut:
+        path = Path(row.locator)
+        if frozen[path] is None:
+            return ZERO_CUT
+        if row.source_kind == TIMING:
+            return pin_timing_cut(parents[row.binding_id], budget=self._budget)
+        return pin_complete_end(path, self._budget)
+
+    async def _settle_sampled_tail(
+        self, owner: RuntimeIncarnation, observed: RecordExtent | None
+    ) -> DepartingProof:
+        await self._attach(owner)
+        bindings, sources = await self._departing_sources(owner)
+        frozen, sampled = await asyncio.to_thread(self._pin_sources, sources)
+        await self._recover(owner, frozen=frozen)
+        final_bindings, final_sources = await self._departing_sources(owner)
+        if bindings != final_bindings:
+            raise StaleSourceError("departing binding changed during the drain")
+        actual = {(row.binding_id, row.source_kind): row.cut for row in final_sources}
+        if sampled != actual or any(row.pending_refs for row in final_sources):
+            raise StaleSourceError("the departing record or sidecar did not reach its sampled cut")
+        main = next((row for row in final_sources if row.source_kind == RECORD), None)
+        if (
+            observed
+            and observed.offset
+            and (main is None or main.complete_position != observed.offset)
+        ):
+            raise StaleSourceError("the departing record contains data beyond its verified cut")
+        return DepartingProof(
+            tuple((binding.binding_id, binding.revision) for binding in final_bindings),
+            tuple(final_sources),
+        )
+
+    @staticmethod
+    async def _revalidate_tail(conn: AsyncConnection, proof: DepartingProof) -> bool:
+        ids = [key for key, _ in proof.binding_revisions]
+        cur = await conn.execute(
+            "SELECT binding_id,revision FROM runtime_record_bindings WHERE binding_id=ANY(%s) "
+            "ORDER BY binding_id FOR UPDATE",
+            (ids,),
+        )
+        if set(await cur.fetchall()) != set(proof.binding_revisions):
+            return False
+        return tuple(await sources_for(conn, ids)) == proof.watermarks
 
     async def _commit(
         self,
@@ -230,8 +331,9 @@ class SwitchWriter:
         spec: BindingSpec | None,
         sources: tuple[SourceRegistration, ...],
         observed: RecordExtent | None,
+        proof: DepartingProof | None,
         gaps: tuple[str, ...],
-    ) -> None:
+    ) -> tuple[SealEvent, ...]:
         agent = incarnation.agent_id
         lease = incarnation.write_lease
         if lease is None:
@@ -247,7 +349,10 @@ class SwitchWriter:
         ).fetchone()
         if current != (epoch,):
             raise StaleSourceError("switch prepared for a different target epoch")
+        _, pending = await self._pending_ends.flush_locked(conn, incarnation, scope)
         _ = await repair_turn_boundaries(conn, agent)
+        if proof is not None and not await self._revalidate_tail(conn, proof):
+            gaps = (*gaps, "departing binding revision or source watermark changed before commit")
         cut, departure_gaps = await self._close_departing(conn, agent, lease, epoch, observed)
         target_gaps = await self._publish_target(conn, spec, sources)
         gaps = (*gaps, *departure_gaps, *target_gaps)
@@ -268,6 +373,7 @@ class SwitchWriter:
         _ = await append_runtime_batch_locked(
             conn, agent, SealBatch(epoch=epoch, context_id=context, events=tuple(events))
         )
+        return pending
 
     @staticmethod
     async def _close_departing(

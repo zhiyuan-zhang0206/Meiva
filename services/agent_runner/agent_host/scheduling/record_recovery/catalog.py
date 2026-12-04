@@ -296,21 +296,70 @@ class PriorSealSummary:
     cleared_inbound_ids: tuple[int, ...]
 
 
-def _pending_inbound_ids(rows: list[SealedPriorWatermark]) -> list[int]:
+def _pending_inbound_ids(pending_refs: list[str]) -> list[int]:
     ids: list[int] = []
-    for row in rows:
-        for ref in row.pending_refs:
-            fields = ref.split(":", 3)
-            if len(fields) == 4 and fields[0] == "ledger" and fields[3].startswith("sent:inbound-"):
-                raw = fields[3].removeprefix("sent:inbound-").split("-", 1)[0].partition(":")[0]
-                if raw.isascii() and raw.isdecimal():
-                    ids.append(int(raw))
+    for ref in pending_refs:
+        fields = ref.split(":", 3)
+        if len(fields) == 4 and fields[0] == "ledger" and fields[3].startswith("sent:inbound-"):
+            raw = fields[3].removeprefix("sent:inbound-").split("-", 1)[0].partition(":")[0]
+            if raw.isascii() and raw.isdecimal():
+                ids.append(int(raw))
     return list(dict.fromkeys(ids))
 
 
+@dataclass(frozen=True)
+class _PendingRefs:
+    pending_refs: list[str]
+
+
+_PENDING_FILTER = sql.SQL("""
+    agent_id=%s AND status='done' AND payload ? %s
+    AND ((payload->>'external_attempt_epoch')::int < %s OR id = ANY(%s))
+""")
+
+
+async def prior_inbound_ids(
+    conn: AsyncConnection,
+    agent_id: int,
+    machine: str,
+    current_epoch: int,
+) -> tuple[int, ...]:
+    rows = await aquery_all(
+        conn,
+        _PendingRefs,
+        """
+        SELECT w.pending_refs FROM runtime_record_bindings b
+        JOIN runtime_source_watermarks w USING (binding_id)
+        WHERE b.agent_id=%s AND b.machine=%s AND b.epoch<%s AND b.state='active'
+          AND w.range_end IS NULL
+        """,
+        (agent_id, machine, current_epoch),
+    )
+    if not rows:
+        return ()
+    ids = _pending_inbound_ids([ref for row in rows for ref in row.pending_refs])
+    eligible = await aquery_all(
+        conn,
+        IdRow,
+        sql.SQL("SELECT id FROM inbound_messages WHERE {} ORDER BY id").format(_PENDING_FILTER),
+        (agent_id, EXTERNAL_TIMELINE_PENDING, current_epoch, ids),
+    )
+    return tuple(row.id for row in eligible)
+
+
 async def seal_open_prior_bindings(
-    conn: AsyncConnection, agent_id: int, machine: str, current_epoch: int
+    conn: AsyncConnection,
+    agent_id: int,
+    machine: str,
+    current_epoch: int,
+    *,
+    reviewed_ids: tuple[int, ...] | None = None,
 ) -> PriorSealSummary:
+    if (
+        reviewed_ids is not None
+        and await prior_inbound_ids(conn, agent_id, machine, current_epoch) != reviewed_ids
+    ):
+        raise StaleSourceError("the reviewed set of inbound rows changed")
     _ = await conn.execute(
         """
         UPDATE runtime_record_bindings b
@@ -379,32 +428,28 @@ async def seal_open_prior_bindings(
     )
     cleared_ids: list[int] = []
     if sealed:
-        inbound_ids = _pending_inbound_ids(sealed)
+        inbound_ids = _pending_inbound_ids([ref for row in sealed for ref in row.pending_refs])
+        limit_clause = sql.SQL(" AND id=ANY(%s)") if reviewed_ids is not None else sql.SQL("")
+        params: tuple[object, ...] = (
+            EXTERNAL_TIMELINE_PENDING,
+            agent_id,
+            EXTERNAL_TIMELINE_PENDING,
+            current_epoch,
+            inbound_ids,
+        )
+        if reviewed_ids is not None:
+            params = (*params, list(reviewed_ids))
         cleared_rows = await aquery_all(
             conn,
             IdRow,
-            """
-            UPDATE inbound_messages
-            SET payload = payload - %s
-            WHERE agent_id = %s
-              AND status = 'done'
-              AND (payload ? %s)
-              AND (
-                  (payload->>'external_attempt_epoch' IS NOT NULL
-                   AND (payload->>'external_attempt_epoch')::int < %s)
-                  OR id = ANY(%s)
-              )
-            RETURNING id
-            """,
-            (
-                EXTERNAL_TIMELINE_PENDING,
-                agent_id,
-                EXTERNAL_TIMELINE_PENDING,
-                current_epoch,
-                inbound_ids,
-            ),
+            sql.SQL(
+                "UPDATE inbound_messages SET payload=payload-%s WHERE {}{} RETURNING id"
+            ).format(_PENDING_FILTER, limit_clause),
+            params,
         )
-        cleared_ids = [row.id for row in cleared_rows]
+        cleared_ids = sorted(row.id for row in cleared_rows)
+    if reviewed_ids is not None and tuple(cleared_ids) != reviewed_ids:
+        raise StaleSourceError("the reviewed inbound rows changed before they could be cleared")
     return PriorSealSummary(tuple(sealed), tuple(skipped_unbound), tuple(cleared_ids))
 
 
