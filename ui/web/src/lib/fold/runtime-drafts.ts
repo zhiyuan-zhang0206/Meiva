@@ -12,8 +12,7 @@ type ActiveDraftBlock = NonNullable<RuntimeTimelinePage["active_drafts"]>[number
 
 const MAX_DRAFT_BLOCKS = 512;
 const MAX_DRAFT_TEXT_CHARS = 256 * 1024;
-const MAX_DRAFT_BUFFER_PER_BLOCK = 512;
-const MAX_PENDING_TURN_DRAFTS = 512;
+const MAX_BUFFERED_DRAFT_FRAMES = 512;
 const MAX_PENDING_STALE_POLLS = 3;
 
 function isPriorityDraftKind(kind: TimelineDraftKind): boolean {
@@ -146,10 +145,30 @@ export function projectRuntimeDraftItem(
   }
 }
 
+type DraftTurn = Pick<TimelineDraftEvent, "epoch" | "context_id" | "turn_id">;
+type DraftScope = DraftTurn & Pick<TimelineDraftEvent, "block_id" | "kind" | "inbound_id">;
+
+interface DraftGap {
+  readonly scope: DraftScope;
+  readonly frames: Map<string, TimelineDraftEvent>;
+  throughSeq: string;
+  missedPages: number;
+}
+
+function belongsToDraftTurn(scope: DraftTurn, ctx: RuntimeDraftContext): boolean {
+  return scope.epoch === ctx.epoch && scope.context_id === ctx.context && scope.turn_id === ctx.turn;
+}
+
+function gapKey(scope: DraftScope): string {
+  return JSON.stringify([scope.epoch, scope.context_id, scope.turn_id, scope.block_id, scope.kind]);
+}
+
 export class RuntimeDraftBook {
   private readonly drafts = new Map<string, RuntimeDraftBlock>();
-  private readonly buffers = new Map<string, Map<string, TimelineDraftEvent>>();
-  private pendingTurn: { event: TimelineDraftEvent; stalePolls: number }[] = [];
+  private readonly gaps = new Map<string, DraftGap>();
+  private bufferedFrames = 0;
+  private overflowTurn: DraftTurn | null = null;
+  private snapshotProgress = 0;
 
   values(): IterableIterator<RuntimeDraftBlock> {
     return this.drafts.values();
@@ -160,58 +179,60 @@ export class RuntimeDraftBook {
   }
 
   hasUnresolvedGap(): boolean {
-    return this.buffers.size > 0 || this.pendingTurn.length > 0;
+    return this.gaps.size > 0 || this.overflowTurn !== null;
+  }
+
+  get snapshotRevision(): number {
+    return this.snapshotProgress;
   }
 
   clearAll(): void {
     this.drafts.clear();
-    this.buffers.clear();
-    this.pendingTurn = [];
+    this.gaps.clear();
+    this.bufferedFrames = 0;
+    this.overflowTurn = null;
   }
 
-  clearTurnState(): void {
+  clearTurnState(ctx: RuntimeDraftContext): void {
     this.drafts.clear();
-    this.buffers.clear();
+    for (const [key, gap] of this.gaps) {
+      if (belongsToDraftTurn(gap.scope, ctx)) this.deleteGap(key, gap);
+    }
+    if (this.overflowTurn && belongsToDraftTurn(this.overflowTurn, ctx)) this.overflowTurn = null;
   }
 
-  deleteFenced(block: string | null): void {
+  deleteFenced(block: string | null, ctx: RuntimeDraftContext): void {
     for (const [key, entry] of this.drafts) {
       if (isUnanchoredRuntimeDraftBlock(entry.blockId) || entry.blockId === block) {
         this.drafts.delete(key);
       }
     }
-    for (const [key, buf] of this.buffers) {
-      const sample = buf.values().next().value;
-      if (sample && (isUnanchoredRuntimeDraftBlock(sample.block_id) || sample.block_id === block)) {
-        this.buffers.delete(key);
+    for (const [key, gap] of this.gaps) {
+      if (belongsToDraftTurn(gap.scope, ctx) &&
+          (isUnanchoredRuntimeDraftBlock(gap.scope.block_id) || gap.scope.block_id === block)) {
+        this.deleteGap(key, gap);
       }
     }
   }
 
-  retireConfirmedInputs(hasConfirmedInbound: (inboundId: number) => boolean): void {
+  retireConfirmedInputs(ctx: RuntimeDraftContext): void {
     for (const [key, entry] of this.drafts) {
-      if (entry.kind === "input" && entry.inboundId !== null && hasConfirmedInbound(entry.inboundId)) {
+      if (entry.kind === "input" && entry.inboundId !== null && ctx.hasConfirmedInbound(entry.inboundId)) {
         this.drafts.delete(key);
-        this.buffers.delete(key);
       }
     }
-    for (const [key, buf] of this.buffers) {
-      const sample = buf.values().next().value;
-      if (sample?.kind === "input" && sample.inbound_id != null && hasConfirmedInbound(sample.inbound_id)) {
-        this.buffers.delete(key);
+    for (const [key, gap] of this.gaps) {
+      if (belongsToDraftTurn(gap.scope, ctx) && gap.scope.kind === "input" &&
+          gap.scope.inbound_id != null && ctx.hasConfirmedInbound(gap.scope.inbound_id)) {
+        this.deleteGap(key, gap);
       }
     }
   }
 
   ingest(event: TimelineDraftEvent, ctx: RuntimeDraftContext): "applied" | "buffered" | "ignored" {
-    if (event.agent_id !== ctx.agentId) return "ignored";
-    if (ctx.context === null) {
-      this.enqueuePending(event);
-      return "buffered";
-    }
-    if (event.epoch < ctx.epoch) return "ignored";
-    if (event.epoch > ctx.epoch || event.context_id !== ctx.context || event.turn_id !== ctx.turn) {
-      this.enqueuePending(event);
+    if (event.agent_id !== ctx.agentId || event.epoch < ctx.epoch) return "ignored";
+    if (!belongsToDraftTurn(event, ctx)) {
+      this.bufferFrame(event);
       return "buffered";
     }
     if (ctx.isBlockFenced(event.block_id)) return "ignored";
@@ -222,17 +243,18 @@ export class RuntimeDraftBook {
     const appliedSeq = this.drafts.get(key)?.seq ?? "0";
     if (compareRuntimeSeq(event.delta_seq, appliedSeq) <= 0) return "ignored";
     const nextExpected = (BigInt(appliedSeq) + BigInt(1)).toString();
-    if (ctx.readyForLive && event.delta_seq === nextExpected) {
-      if (!this.applyFrame(key, event, ctx)) return "ignored";
-      this.drainKey(key, ctx);
-      return this.buffers.has(key) ? "buffered" : "applied";
+    if (ctx.readyForLive && event.delta_seq === nextExpected && this.applyFrame(key, event, ctx)) {
+      const id = gapKey(event);
+      const gap = this.gaps.get(id);
+      if (gap !== undefined) this.drainGap(id, gap, ctx);
+      return "applied";
     }
-    this.bufferFrame(key, event);
+    this.bufferFrame(event);
     return "buffered";
   }
 
   hydrateSnapshot(blocks: readonly ActiveDraftBlock[] | undefined, ctx: RuntimeDraftContext): void {
-    if (!blocks || blocks.length === 0 || ctx.turn === null) return;
+    if (!blocks || ctx.turn === null || ctx.context === null) return;
     for (const block of blocks) {
       if (block.turn_id !== ctx.turn) continue;
       const blockId = block.block_id ?? null;
@@ -244,6 +266,12 @@ export class RuntimeDraftBook {
       const existing = this.drafts.get(key);
       if (existing && compareRuntimeSeq(block.delta_seq, existing.seq) < 0) continue;
       if (!existing && !this.evictFor(block.kind)) continue;
+      const id = gapKey({
+        epoch: ctx.epoch, context_id: ctx.context, turn_id: ctx.turn, block_id: blockId, kind: block.kind,
+      });
+      if (this.gaps.has(id) && compareRuntimeSeq(block.delta_seq, existing?.seq ?? "0") > 0) {
+        this.snapshotProgress += 1;
+      }
       const done = block.done;
       const endedAt = done ? (block.ended_at ?? null) : null;
       if (done && endedAt === null) {
@@ -270,50 +298,45 @@ export class RuntimeDraftBook {
   }
 
   replayBuffers(ctx: RuntimeDraftContext): void {
-    const remaining: { event: TimelineDraftEvent; stalePolls: number }[] = [];
-    for (const entry of this.pendingTurn) {
-      const ev = entry.event;
-      if (ev.epoch < ctx.epoch) continue;
-      if (ev.epoch === ctx.epoch && ev.context_id === ctx.context && ev.turn_id === ctx.turn) {
-        if (ctx.isBlockFenced(ev.block_id)) continue;
-        if (ev.kind === "input" && ev.inbound_id != null && ctx.hasConfirmedInbound(ev.inbound_id)) continue;
-        const key = draftKey(ev.block_id, ev.kind);
-        const appliedSeq = this.drafts.get(key)?.seq ?? "0";
-        if (compareRuntimeSeq(ev.delta_seq, appliedSeq) <= 0) continue;
-        this.bufferFrame(key, ev);
-      } else if (entry.stalePolls + 1 < MAX_PENDING_STALE_POLLS) {
-        remaining.push({ event: ev, stalePolls: entry.stalePolls + 1 });
+    for (const [id, gap] of this.gaps) {
+      if (belongsToDraftTurn(gap.scope, ctx)) {
+        if (ctx.isBlockFenced(gap.scope.block_id)) this.deleteGap(id, gap);
+        else this.drainGap(id, gap, ctx);
+      } else {
+        gap.missedPages += 1;
+        if (gap.scope.epoch < ctx.epoch || gap.missedPages >= MAX_PENDING_STALE_POLLS) {
+          this.deleteGap(id, gap);
+        }
       }
     }
-    this.pendingTurn = remaining;
-    if (!ctx.readyForLive) return;
-    for (const key of [...this.buffers.keys()]) {
-      this.drainKey(key, ctx);
-    }
   }
 
-  private enqueuePending(event: TimelineDraftEvent): void {
-    if (this.pendingTurn.length >= MAX_PENDING_TURN_DRAFTS) return;
-    const duplicate = this.pendingTurn.some(
-      ({ event: cur }) =>
-        cur.epoch === event.epoch &&
-        cur.context_id === event.context_id &&
-        cur.turn_id === event.turn_id &&
-        cur.block_id === event.block_id &&
-        cur.kind === event.kind &&
-        cur.delta_seq === event.delta_seq,
-    );
-    if (!duplicate) this.pendingTurn.push({ event, stalePolls: 0 });
+  private deleteGap(id: string, gap: DraftGap): void {
+    this.bufferedFrames -= gap.frames.size;
+    this.gaps.delete(id);
   }
 
-  private bufferFrame(key: string, event: TimelineDraftEvent): void {
-    let buf = this.buffers.get(key);
-    if (buf === undefined) {
-      buf = new Map();
-      this.buffers.set(key, buf);
+  private bufferFrame(event: TimelineDraftEvent): void {
+    const id = gapKey(event);
+    let gap = this.gaps.get(id);
+    if (gap === undefined) {
+      const { epoch, context_id, turn_id, block_id, kind, inbound_id } = event;
+      if (this.gaps.size >= MAX_DRAFT_BLOCKS) {
+        this.overflowTurn = { epoch, context_id, turn_id };
+        return;
+      }
+      gap = {
+        scope: { epoch, context_id, turn_id, block_id, kind, inbound_id },
+        throughSeq: event.delta_seq,
+        frames: new Map(),
+        missedPages: 0,
+      };
+      this.gaps.set(id, gap);
     }
-    if (!buf.has(event.delta_seq) && buf.size < MAX_DRAFT_BUFFER_PER_BLOCK) {
-      buf.set(event.delta_seq, event);
+    if (compareRuntimeSeq(event.delta_seq, gap.throughSeq) > 0) gap.throughSeq = event.delta_seq;
+    if (!gap.frames.has(event.delta_seq) && this.bufferedFrames < MAX_BUFFERED_DRAFT_FRAMES) {
+      gap.frames.set(event.delta_seq, event);
+      this.bufferedFrames += 1;
     }
   }
 
@@ -357,22 +380,24 @@ export class RuntimeDraftBook {
     return true;
   }
 
-  private drainKey(key: string, ctx: RuntimeDraftContext): void {
-    const buf = this.buffers.get(key);
-    if (buf === undefined) return;
+  private drainGap(id: string, gap: DraftGap, ctx: RuntimeDraftContext): void {
+    const key = draftKey(gap.scope.block_id, gap.scope.kind);
     let appliedSeq = this.drafts.get(key)?.seq ?? "0";
-    for (const seq of [...buf.keys()]) {
-      if (compareRuntimeSeq(seq, appliedSeq) <= 0) buf.delete(seq);
+    for (const seq of gap.frames.keys()) {
+      if (compareRuntimeSeq(seq, appliedSeq) <= 0) {
+        gap.frames.delete(seq);
+        this.bufferedFrames -= 1;
+      }
     }
-    for (;;) {
+    while (ctx.readyForLive) {
       const nextSeq = (BigInt(appliedSeq) + BigInt(1)).toString();
-      const nextEvent = buf.get(nextSeq);
-      if (nextEvent === undefined) break;
-      buf.delete(nextSeq);
-      if (!this.applyFrame(key, nextEvent, ctx)) break;
+      const nextEvent = gap.frames.get(nextSeq);
+      if (nextEvent === undefined || !this.applyFrame(key, nextEvent, ctx)) break;
+      gap.frames.delete(nextSeq);
+      this.bufferedFrames -= 1;
       appliedSeq = nextSeq;
     }
-    if (buf.size === 0) this.buffers.delete(key);
+    if (compareRuntimeSeq(appliedSeq, gap.throughSeq) >= 0) this.deleteGap(id, gap);
   }
 
   private evictFor(kind: TimelineDraftKind): boolean {
@@ -412,12 +437,29 @@ export function computeServerClockOffsetMs(
   return Number.isFinite(serverMs) && serverMs > 0 ? serverMs - localNowMs : null;
 }
 
-export function nextDraftRefetchDelayMs(
-  lastRefetchAtMs: number,
-  nowMs: number,
-  minIntervalMs: number,
-): number {
-  return Math.max(0, minIntervalMs - (nowMs - lastRefetchAtMs));
+export interface RuntimeTimelinePoolOptions {
+  readonly maxRetainedStores?: number;
+  readonly maxPrewarmVisible?: number;
+  readonly prewarmConcurrency?: number;
+  readonly backgroundSyncConcurrency?: number;
+  readonly catchUpRetryMs?: number;
+  readonly draftRefetchMinIntervalMs?: number;
+  readonly draftRefetchMaxIntervalMs?: number;
+}
+
+export function runtimeTimelinePoolConfig(
+  options: RuntimeTimelinePoolOptions,
+): Required<RuntimeTimelinePoolOptions> {
+  const draftRefetchMinIntervalMs = Math.max(1, options.draftRefetchMinIntervalMs ?? 500);
+  return {
+    maxRetainedStores: Math.max(1, options.maxRetainedStores ?? 64),
+    maxPrewarmVisible: Math.max(0, options.maxPrewarmVisible ?? 32),
+    prewarmConcurrency: Math.max(1, options.prewarmConcurrency ?? 2),
+    backgroundSyncConcurrency: Math.max(1, options.backgroundSyncConcurrency ?? 2),
+    catchUpRetryMs: Math.max(0, options.catchUpRetryMs ?? 2_000),
+    draftRefetchMinIntervalMs,
+    draftRefetchMaxIntervalMs: Math.max(draftRefetchMinIntervalMs, options.draftRefetchMaxIntervalMs ?? 8_000),
+  };
 }
 
 export type TimelineRouteKind = "v2" | "legacy";

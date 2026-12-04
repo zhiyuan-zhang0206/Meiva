@@ -124,9 +124,8 @@ export const TurnBlock = memo(function TurnBlock({
     !turnActive &&
     hasWork &&
     summary.startedAtMs !== null &&
-    summary.endedAtMs !== null &&
-    summary.endedAtMs >= summary.startedAtMs
-      ? summary.endedAtMs - summary.startedAtMs
+    summary.endedAtMs !== null
+      ? Math.max(0, summary.endedAtMs - summary.startedAtMs)
       : null;
   const settledDuration =
     settledDurationMs !== null

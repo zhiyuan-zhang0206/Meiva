@@ -175,7 +175,6 @@ describe("RuntimeTimelineStore", () => {
     expect(store.hasUnresolvedDraftGap()).toBe(false);
     expect(store.items().map((item) => item.payload)).toEqual(["first-second-third-fourth"]);
 
-    store.clearDrafts();
     store.acceptPage(page({ fence: ["block"] }), "after");
     expect(store.draft(draft("1", "late"))).toBe("ignored");
     expect(store.items()).toEqual([]);
@@ -221,6 +220,22 @@ describe("RuntimeTimelineStore", () => {
     store.draft(draft("1", "done without end", { block_id: "b-bad", kind: "reasoning", done: true, ended_at: null }));
     expect(warnings).toHaveLength(1);
     expect(store.items().at(-1)).toMatchObject({ partial: false, ended_at: null });
+  });
+
+  it("reports a settled event with missing ended_at when ingesting the page", () => {
+    const warnings: string[] = [];
+    const store = new RuntimeTimelineStore(42, (message) => warnings.push(message));
+    const pageWithMissingEnd = page({
+      items: [{
+        schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "context",
+        kind: "reasoning", source_key: "missing-end", turn_id: "turn", block_id: "broken",
+        provenance: "native", started_at: SERVER_T0, ended_at: null, body_state: "available",
+        body: { type: "reasoning", text: "Completed thought" },
+      }],
+    });
+    store.acceptPage(pageWithMissingEnd, "tail");
+    store.acceptPage(pageWithMissingEnd, "after");
+    expect(warnings).toEqual(["[runtime-timeline] completed work item missing ended_at"]);
   });
 
   it("replaces an offline row in place without moving the live scan", () => {
@@ -854,8 +869,8 @@ describe("RuntimeTimelineStore", () => {
     ];
     expect(withoutTimelineDuplicates(pending, items).map((p) => p.id)).toEqual([531326]);
 
-    store.clearDrafts();
-    store.acceptPage(
+    const reloaded = new RuntimeTimelineStore(42);
+    reloaded.acceptPage(
       page({
         delivery_mode: "prefix",
         active_drafts: [
@@ -895,10 +910,10 @@ describe("RuntimeTimelineStore", () => {
           },
         ],
       }),
-      "after",
+      "tail",
     );
-    expect(withoutTimelineDuplicates(pending, store.items()).map((p) => p.id)).toEqual([531326]);
-    expect(store.items().at(-1)).toMatchObject({
+    expect(withoutTimelineDuplicates(pending, reloaded.items()).map((p) => p.id)).toEqual([531326]);
+    expect(reloaded.items().at(-1)).toMatchObject({
       kind: "agent_chat",
       payload: "Progress looks good.",
       user_facing: true,

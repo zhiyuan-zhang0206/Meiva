@@ -7,11 +7,12 @@ import type {
 } from "../contracts/types";
 import {
   computeServerClockOffsetMs,
-  nextDraftRefetchDelayMs,
+  runtimeTimelinePoolConfig,
   selectLruEvictionVictim,
   selectVisiblePrewarmCandidates,
   type PrewarmRosterAgent,
   type PrewarmRouteHooks,
+  type RuntimeTimelinePoolOptions,
   type TimelineRouteKind,
 } from "../fold";
 import { ApiError, type Api } from "../transport/api";
@@ -25,22 +26,7 @@ import type { UseTimelineResult } from "./use-timeline";
 
 export type { PrewarmRosterAgent, PrewarmRouteHooks, TimelineRouteKind };
 
-export const MAX_RETAINED_TIMELINE_STORES = 64;
-export const MAX_PREWARM_VISIBLE_AGENTS = 32;
-export const PREWARM_CONCURRENCY = 2;
-export const BACKGROUND_SYNC_CONCURRENCY = 2;
-export const CATCH_UP_RETRY_MS = 2_000;
-export const DRAFT_REFETCH_MIN_INTERVAL_MS = 500;
 const MAX_OBSERVED_HEADS = 512;
-
-export interface RuntimeTimelinePoolOptions {
-  readonly maxRetainedStores?: number;
-  readonly maxPrewarmVisible?: number;
-  readonly prewarmConcurrency?: number;
-  readonly backgroundSyncConcurrency?: number;
-  readonly catchUpRetryMs?: number;
-  readonly draftRefetchMinIntervalMs?: number;
-}
 
 export interface RuntimeTimelinePoolView extends RuntimeTimelineSnapshot {
   readonly serverClockOffsetMs: number;
@@ -72,6 +58,7 @@ interface PoolEntry {
   retryTimer: ReturnType<typeof setTimeout> | null;
   draftRefetchTimer: ReturnType<typeof setTimeout> | null;
   lastDraftRefetchAt: number;
+  draftRefetchIntervalMs: number;
   olderController: AbortController | null;
   error: Error | null;
   loadingOlder: boolean;
@@ -79,12 +66,7 @@ interface PoolEntry {
 }
 
 export class RuntimeTimelinePool {
-  private readonly maxRetainedStores: number;
-  private readonly maxPrewarmVisible: number;
-  private readonly prewarmConcurrency: number;
-  private readonly backgroundSyncConcurrency: number;
-  private readonly catchUpRetryMs: number;
-  private readonly draftRefetchMinIntervalMs: number;
+  private readonly config: Required<RuntimeTimelinePoolOptions>;
 
   private readonly entries = new Map<number, PoolEntry>();
   private readonly viewListeners = new Map<number | null, Set<() => void>>();
@@ -115,12 +97,7 @@ export class RuntimeTimelinePool {
     private readonly wallNow: () => number,
     options: RuntimeTimelinePoolOptions = {},
   ) {
-    this.maxRetainedStores = Math.max(1, options.maxRetainedStores ?? MAX_RETAINED_TIMELINE_STORES);
-    this.maxPrewarmVisible = Math.max(0, options.maxPrewarmVisible ?? MAX_PREWARM_VISIBLE_AGENTS);
-    this.prewarmConcurrency = Math.max(1, options.prewarmConcurrency ?? PREWARM_CONCURRENCY);
-    this.backgroundSyncConcurrency = Math.max(1, options.backgroundSyncConcurrency ?? BACKGROUND_SYNC_CONCURRENCY);
-    this.catchUpRetryMs = Math.max(0, options.catchUpRetryMs ?? CATCH_UP_RETRY_MS);
-    this.draftRefetchMinIntervalMs = Math.max(0, options.draftRefetchMinIntervalMs ?? DRAFT_REFETCH_MIN_INTERVAL_MS);
+    this.config = runtimeTimelinePoolConfig(options);
   }
 
   get size(): number { return this.entries.size; }
@@ -228,18 +205,17 @@ export class RuntimeTimelinePool {
       this.recordObservedHead(event.agent_id, event.head_seq);
       const entry = this.entries.get(event.agent_id);
       if (entry === undefined) return;
-      const prevHead = entry.store.target;
       entry.store.observeHead(event.head_seq);
-      const headAdvanced = compareSeq(event.head_seq, prevHead) > 0;
       this.syncEntryView(entry);
-      if ((event.freshness === "fresh" && this.entryNeedsSync(entry)) || headAdvanced) {
+      if (event.freshness === "fresh" && this.entryNeedsSync(entry)) {
         this.scheduleSync(entry);
       }
       return;
     }
     const entry = this.entries.get(event.agent_id);
     if (entry === undefined) return;
-    if (entry.store.draft(event) === "buffered") this.scheduleDraftRefetch(entry);
+    const outcome = entry.store.draft(event);
+    if (outcome !== "ignored") this.scheduleDraftRefetch(entry);
   }
 
   handleActivityEvent(event: SystemEvent): void {
@@ -305,15 +281,17 @@ export class RuntimeTimelinePool {
     this.documentVisible = visible;
     if (!visible) {
       this.abortPrewarms();
+      for (const entry of this.entries.values()) this.clearDraftRefetchTimer(entry);
       return;
     }
+    for (const entry of this.entries.values()) this.scheduleDraftRefetch(entry);
     this.pumpBackgroundSync();
     this.pumpPrewarm();
   }
 
   setVisibleRoster(agents: readonly PrewarmRosterAgent[]): void {
     if (this.disposed) return;
-    const { visibleIds, candidates } = selectVisiblePrewarmCandidates(agents, this.maxPrewarmVisible);
+    const { visibleIds, candidates } = selectVisiblePrewarmCandidates(agents, this.config.maxPrewarmVisible);
     this.visibleAgentIds.clear();
     for (const id of visibleIds) this.visibleAgentIds.add(id);
     for (const queuedId of [...this.bgSyncQueue]) {
@@ -350,10 +328,7 @@ export class RuntimeTimelinePool {
       clearTimeout(entry.retryTimer);
       entry.retryTimer = null;
     }
-    if (entry.draftRefetchTimer !== null) {
-      clearTimeout(entry.draftRefetchTimer);
-      entry.draftRefetchTimer = null;
-    }
+    this.clearDraftRefetchTimer(entry);
     entry.catchUpController?.abort();
     entry.olderController?.abort();
   }
@@ -417,6 +392,7 @@ export class RuntimeTimelinePool {
       retryTimer: null,
       draftRefetchTimer: null,
       lastDraftRefetchAt: -Infinity,
+      draftRefetchIntervalMs: this.config.draftRefetchMinIntervalMs,
       olderController: null,
       error: null,
       loadingOlder: false,
@@ -432,7 +408,7 @@ export class RuntimeTimelinePool {
   }
 
   private enforceLruLimit(): void {
-    while (this.entries.size > this.maxRetainedStores) {
+    while (this.entries.size > this.config.maxRetainedStores) {
       const victim = selectLruEvictionVictim(this.entries.values(), this.activeId, this.visibleAgentIds);
       if (victim === null) break;
       this.evictEntry(victim);
@@ -537,7 +513,7 @@ export class RuntimeTimelinePool {
 
   private pumpBackgroundSync(): void {
     if (this.disposed || !this.documentVisible || this.isForegroundBusy()) return;
-    while (this.bgSyncActive < this.backgroundSyncConcurrency && this.bgSyncQueue.size > 0) {
+    while (this.bgSyncActive < this.config.backgroundSyncConcurrency && this.bgSyncQueue.size > 0) {
       const nextId = this.bgSyncQueue.values().next().value;
       if (nextId === undefined) break;
       this.bgSyncQueue.delete(nextId);
@@ -554,22 +530,31 @@ export class RuntimeTimelinePool {
     this.refreshAllViews();
   }
 
-  private scheduleDraftRefetch(entry: PoolEntry): void {
-    if (this.disposed || entry.draftRefetchTimer !== null || entry.catchingUp) return;
-    const delay = nextDraftRefetchDelayMs(entry.lastDraftRefetchAt, this.wallNow(), this.draftRefetchMinIntervalMs);
-    if (delay === 0) {
-      entry.lastDraftRefetchAt = this.wallNow();
-      this.markRehydrate(entry);
-      this.scheduleSync(entry);
-      return;
-    }
-    entry.draftRefetchTimer = setTimeout(() => {
+  private clearDraftRefetchTimer(entry: PoolEntry): void {
+    if (entry.draftRefetchTimer !== null) {
+      clearTimeout(entry.draftRefetchTimer);
       entry.draftRefetchTimer = null;
-      if (!this.isEntryLive(entry) || !entry.store.hasUnresolvedDraftGap()) return;
+    }
+  }
+
+  private canRefetchDrafts(entry: PoolEntry): boolean {
+    return this.isEntryLive(entry) && this.documentVisible &&
+      (entry.agentId === this.activeId || this.visibleAgentIds.has(entry.agentId)) &&
+      entry.store.hasUnresolvedDraftGap();
+  }
+
+  private scheduleDraftRefetch(entry: PoolEntry): void {
+    if (entry.draftRefetchTimer !== null || entry.catchingUp || !this.canRefetchDrafts(entry)) return;
+    const delay = Math.max(0, entry.draftRefetchIntervalMs - (this.wallNow() - entry.lastDraftRefetchAt));
+    const refetch = () => {
+      entry.draftRefetchTimer = null;
+      if (!this.canRefetchDrafts(entry)) return;
       entry.lastDraftRefetchAt = this.wallNow();
       this.markRehydrate(entry);
       this.scheduleSync(entry);
-    }, delay);
+    };
+    if (delay === 0) refetch();
+    else entry.draftRefetchTimer = setTimeout(refetch, delay);
   }
 
   private async fetchV2Page(
@@ -632,7 +617,7 @@ export class RuntimeTimelinePool {
       entry.retryTimer = null;
       if (this.disposed || this.entries.get(entry.agentId) !== entry) return;
       this.scheduleSync(entry);
-    }, this.catchUpRetryMs);
+    }, this.config.catchUpRetryMs);
   }
 
   private async runCatchUp(entry: PoolEntry, priority: "foreground" | "background"): Promise<void> {
@@ -641,16 +626,14 @@ export class RuntimeTimelinePool {
       clearTimeout(entry.retryTimer);
       entry.retryTimer = null;
     }
-    if (entry.draftRefetchTimer !== null) {
-      clearTimeout(entry.draftRefetchTimer);
-      entry.draftRefetchTimer = null;
-    }
+    this.clearDraftRefetchTimer(entry);
     entry.catchingUp = true;
     const isBg = priority === "background";
     if (isBg) this.bgSyncActive += 1;
     const controller = new AbortController();
     entry.catchUpController = controller;
     const id = entry.agentId;
+    const beforeDraftSnapshot = entry.store.draftSnapshotRevision;
 
     try {
       const inFlightPrewarm = this.inFlightPrewarms.get(id);
@@ -711,7 +694,12 @@ export class RuntimeTimelinePool {
       entry.catchingUp = false;
       if (entry.catchUpController === controller) entry.catchUpController = null;
       if (isBg) this.bgSyncActive -= 1;
-      if (this.isEntryLive(entry, controller.signal) && entry.error === null && entry.store.hasUnresolvedDraftGap()) {
+      const hasOpenGap = entry.store.working && entry.store.hasUnresolvedDraftGap();
+      const snapshotAdvanced = entry.store.draftSnapshotRevision > beforeDraftSnapshot;
+      entry.draftRefetchIntervalMs = !hasOpenGap || snapshotAdvanced
+        ? this.config.draftRefetchMinIntervalMs
+        : Math.min(entry.draftRefetchIntervalMs * 2, this.config.draftRefetchMaxIntervalMs);
+      if (this.isEntryLive(entry, controller.signal) && entry.error === null && hasOpenGap) {
         this.scheduleDraftRefetch(entry);
       }
       if (this.isPoolLive()) {
@@ -792,7 +780,7 @@ export class RuntimeTimelinePool {
   private pumpPrewarm(): void {
     if (this.disposed || !this.prewarmEnabled || !this.documentVisible) return;
     if (this.isForegroundBusy() || this.bgSyncActive > 0 || this.bgSyncQueue.size > 0) return;
-    while (this.prewarmActive < this.prewarmConcurrency) {
+    while (this.prewarmActive < this.config.prewarmConcurrency) {
       const nextId = this.nextPrewarmCandidate();
       if (nextId === null) break;
       const promise = this.runPrewarm(nextId);

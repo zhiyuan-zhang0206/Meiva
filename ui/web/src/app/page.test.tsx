@@ -489,7 +489,7 @@ describe("V2 active turn requires running agent status (spec section 4)", () => 
     expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("idle");
   });
 
-  it("treats an offline agent as not running even if status is still 'running' (shared isAgentRunning)", () => {
+  it("stops timeline clocks for offline agents and keeps the running composer mode", () => {
     hooksState.activeId = 5;
     hooksState.runtimeCoordinates = true;
     hooksState.turnActive = true;
@@ -497,6 +497,6 @@ describe("V2 active turn requires running agent status (spec section 4)", () => 
     hooksState.agents = [makeAgent({ agent_id: 5, status: "running", liveness_state: "offline" })];
     wrap(<HomePage />);
     expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("0");
-    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("idle");
+    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("busy");
   });
 });

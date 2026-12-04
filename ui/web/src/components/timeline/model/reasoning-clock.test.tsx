@@ -15,7 +15,6 @@ import {
   itemStartedAtMs,
   LiveClockGate,
   liveClockSubscriberCount,
-  resetClockWarningsForTest,
   ServerClockOffset,
   useNow,
 } from "./reasoning-clock";
@@ -33,7 +32,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  resetClockWarningsForTest();
 });
 
 describe("useNow shared ticker and server clock offset", () => {
@@ -135,11 +133,9 @@ describe("server timestamp item predicates", () => {
     expect(isLiveExecution({ ...base, kind: "code_output", partial: false })).toBe(false);
   });
 
-  it("derives itemDurationMs strictly from ended_at - started_at and warns once if a done work item lacks ended_at", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("derives nonnegative durations from server start and end timestamps", () => {
     expect(itemStartedAtMs(base)).toBe(Date.parse(start));
     expect(itemDurationMs(base)).toBeNull();
-    expect(warn).not.toHaveBeenCalled();
 
     const historicalUntimed: BackendTimelineItem = {
       ...base,
@@ -149,7 +145,6 @@ describe("server timestamp item predicates", () => {
       ended_at: null,
     };
     expect(itemDurationMs(historicalUntimed)).toBeNull();
-    expect(warn).not.toHaveBeenCalled();
 
     const doneMissingEnd: BackendTimelineItem = {
       ...base,
@@ -158,14 +153,12 @@ describe("server timestamp item predicates", () => {
       ended_at: null,
     };
     expect(itemDurationMs(doneMissingEnd)).toBeNull();
-    expect(itemDurationMs(doneMissingEnd)).toBeNull();
-    expect(warn).toHaveBeenCalledTimes(1);
 
     const completed: BackendTimelineItem = { ...base, partial: false, ended_at: end };
     expect(itemDurationMs(completed)).toBe(4_250);
 
     const inverted: BackendTimelineItem = { ...base, partial: false, started_at: end, ended_at: start };
-    expect(itemDurationMs(inverted)).toBeNull();
+    expect(itemDurationMs(inverted)).toBe(0);
   });
 
   it("never falls back to created_at when started_at is absent", () => {

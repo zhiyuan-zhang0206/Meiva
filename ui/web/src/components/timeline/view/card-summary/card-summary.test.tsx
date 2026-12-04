@@ -6,12 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 import { CardHeader, messageCardConfig } from "../../card";
-import { LiveClockGate, resetClockWarningsForTest, ServerClockOffset } from "../../model/reasoning-clock";
+import { LiveClockGate, ServerClockOffset } from "../../model/reasoning-clock";
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  resetClockWarningsForTest();
 });
 
 const T0 = "2026-12-04T05:00:00.000Z";
@@ -94,10 +93,9 @@ describe("CardHeader rich summaries", () => {
     expect(container.textContent).toContain("Thinking for 3s");
   });
 
-  it("completed reasoning (partial=false) missing ended_at never ticks and warns once", () => {
+  it("completed reasoning missing ended_at does not tick", () => {
     vi.useFakeTimers();
     vi.setSystemTime(T0_MS + 5_000);
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const rItem = item("agent_reasoning", {
       item_id: "done-no-end",
       payload: "t",
@@ -111,18 +109,15 @@ describe("CardHeader rich summaries", () => {
     );
     expect(container.textContent).toBe("Thinking");
     expect(container.textContent).not.toContain("Thinking for");
-    expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it("historical untimed reasoning (started_at=null, ended_at=null) renders bare 'Thinking' without warning", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("historical untimed reasoning renders 'Thinking' without a duration", () => {
     const rItem = item("agent_reasoning", { payload: "old", started_at: null, ended_at: null });
     const cfg = messageCardConfig(rItem)!;
     const { container } = renderWithQuery(
       <CardHeader item={rItem} config={cfg} expanded={false} onToggle={noop} />,
     );
     expect(container.textContent).toContain("Thinking");
-    expect(warn).not.toHaveBeenCalled();
   });
 
   it("agent_code with SDK calls shows method names", () => {

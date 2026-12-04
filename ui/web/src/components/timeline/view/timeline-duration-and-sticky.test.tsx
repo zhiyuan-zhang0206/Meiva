@@ -540,17 +540,21 @@ describe("detail-block duration display", () => {
     expect(togglesAfter[1]?.textContent).toBe("Working for 2s");
   });
 
-  it("anchors an empty work block after a mid-turn user message to the user message ended_at", () => {
+  it.each([
+    { hasTurnStart: true, hasInputEnd: true },
+    { hasTurnStart: false, hasInputEnd: true },
+    { hasTurnStart: false, hasInputEnd: false },
+  ])("uses the last input timestamp for an empty work block (%j)", ({ hasTurnStart, hasInputEnd }) => {
     const now = Date.now();
     const turnStart = new Date(now - 5 * 60_000).toISOString();
     const steerAt = new Date(now - 3_000).toISOString();
     render(
       <TimelineView
         turnActive
-        activeTurnStartedAt={turnStart}
+        activeTurnStartedAt={hasTurnStart ? turnStart : null}
         items={[
           makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "step 1", started_at: turnStart, ended_at: new Date(now - 4 * 60_000).toISOString() }),
-          makeItem({ item_id: "2.0", kind: "inbound_chat", source: "user", payload: "also check tests", started_at: steerAt, ended_at: steerAt }),
+          makeItem({ item_id: "2.0", kind: "inbound_chat", source: "user", payload: "also check tests", started_at: steerAt, ended_at: hasInputEnd ? steerAt : null }),
         ]}
       />,
     );

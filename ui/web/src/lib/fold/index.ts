@@ -43,13 +43,14 @@ export {
 export { resolveStreamingChat } from "./reply-visibility";
 export {
   computeServerClockOffsetMs,
-  nextDraftRefetchDelayMs,
+  runtimeTimelinePoolConfig,
   projectRuntimeDraftItem,
   RuntimeDraftBook,
   selectLruEvictionVictim,
   selectVisiblePrewarmCandidates,
   type PrewarmRosterAgent,
   type PrewarmRouteHooks,
+  type RuntimeTimelinePoolOptions,
   type RuntimeDraftBlock,
   type RuntimeDraftContext,
   type TimelineRouteKind,

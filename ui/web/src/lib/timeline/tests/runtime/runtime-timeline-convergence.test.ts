@@ -25,6 +25,7 @@ class SimulatedDraftHost {
   readonly live = new Map<string, ServerBlock>();
   snapshot = new Map<string, ServerBlock>();
   headSeq = 10;
+  turnOpen = true;
   requests = 0;
   private lastFlushAt = 0;
 
@@ -98,8 +99,8 @@ class SimulatedDraftHost {
       retention_floor: "0",
       active_context_id: "ctx-1",
       active_epoch: 0,
-      active_turn_id: "turn-1",
-      active_turn_started_at: T0,
+      active_turn_id: this.turnOpen ? "turn-1" : null,
+      active_turn_started_at: this.turnOpen ? T0 : null,
       server_now: new Date(t).toISOString(),
       fence: [],
       fence_after_seq: null,
@@ -125,7 +126,7 @@ class SimulatedDraftHost {
           body: { type: "input", text: "go", source: "user", inbound_id: 1 },
         },
       ],
-      active_drafts: Array.from(this.snapshot.values()).map((blk) => ({
+      active_drafts: Array.from(this.turnOpen ? this.snapshot.values() : []).map((blk) => ({
         turn_id: "turn-1",
         block_id: blk.block_id,
         kind: blk.kind,
@@ -149,6 +150,26 @@ class SimulatedDraftHost {
       }),
     };
   }
+}
+
+function watchDraftLengths(pool: RuntimeTimelinePool): () => void {
+  const lengths = new Map<string, number>();
+  const regressions: string[] = [];
+  const unsubscribe = pool.subscribeView(1, () => {
+    const live = new Map(pool.getView(1).items
+      .filter((item) => item.item_id.startsWith("live.runtime."))
+      .map((item) => [item.item_id, item.payload.length]));
+    for (const [id, previous] of lengths) {
+      const current = live.get(id) ?? 0;
+      if (current < previous) regressions.push(`${id}: ${previous} -> ${current}`);
+    }
+    for (const [id, length] of live) lengths.set(id, Math.max(length, lengths.get(id) ?? 0));
+  });
+  return () => {
+    unsubscribe();
+    expect(lengths.size).toBeGreaterThan(0);
+    expect(regressions).toEqual([]);
+  };
 }
 
 function mulberry32(seed: number): () => number {
@@ -291,6 +312,124 @@ describe("RuntimeTimelinePool + Store convergence (spec section 7 / invariant I8
     },
   );
 
+  it("publishes contiguous frames before a later gap resolves and rejects a stale refresh", async () => {
+    const host = new SimulatedDraftHost(() => Date.now());
+    const first = host.emit("block", "reasoning", "a");
+    const pool = new RuntimeTimelinePool(host.api(), () => Date.now());
+    pool.handleConnectionEvent({ type: "open" });
+    pool.select(1);
+    const assertMonotonic = watchDraftLengths(pool);
+    await vi.advanceTimersByTimeAsync(500);
+
+    const second = host.emit("block", "reasoning", "b");
+    const third = host.emit("block", "reasoning", "c");
+    const fourth = host.emit("block", "reasoning", "d");
+    const final = host.emit("block", "reasoning", "e", { done: true });
+    expect(host.snapshot.get("block")?.seq).toBe(2);
+
+    pool.handleTimelineSignal(fourth);
+    pool.handleTimelineSignal(final);
+    pool.handleTimelineSignal(second);
+    expect(pool.getView(1).items.find((item) => item.kind === "agent_reasoning")?.payload).toBe("ab");
+    expect(pool.peekStore(1)?.hasUnresolvedDraftGap()).toBe(true);
+    pool.handleTimelineSignal(third);
+    await vi.advanceTimersByTimeAsync(25);
+
+    expect(pool.getView(1).items.find((item) => item.kind === "agent_reasoning")).toMatchObject({
+      payload: "abcde", partial: false, started_at: first.started_at, ended_at: final.ended_at,
+    });
+    expect(pool.peekStore(1)?.hasUnresolvedDraftGap()).toBe(false);
+
+    expect(host.snapshot.get("block")?.seq).toBe(2);
+    pool.rehydrate(1);
+    await vi.advanceTimersByTimeAsync(25);
+    assertMonotonic();
+    pool.dispose();
+  });
+
+  it("replays buffered terminal data when a partial snapshot supplies the missing prefix", async () => {
+    const host = new SimulatedDraftHost(() => Date.now());
+    host.emit("block", "reasoning", "a");
+    const pool = new RuntimeTimelinePool(host.api(), () => Date.now());
+    pool.handleConnectionEvent({ type: "open" });
+    pool.select(1);
+    const assertMonotonic = watchDraftLengths(pool);
+    await vi.advanceTimersByTimeAsync(500);
+
+    host.emit("block", "reasoning", "b");
+    const third = host.emit("block", "reasoning", "c");
+    const last = host.emit("block", "reasoning", "d", { done: true });
+    pool.handleTimelineSignal(last);
+    pool.handleTimelineSignal(third);
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(host.snapshot.get("block")?.seq).toBe(2);
+    expect(pool.getView(1).items.find((item) => item.kind === "agent_reasoning")).toMatchObject({
+      payload: "abcd", partial: false, ended_at: last.ended_at,
+    });
+    expect(pool.peekStore(1)?.hasUnresolvedDraftGap()).toBe(false);
+    assertMonotonic();
+    pool.dispose();
+  });
+
+  it.each(["current", "pending"] as const)("keeps the %s turn gap after overflowing the frame budget", async (mode) => {
+    const host = new SimulatedDraftHost(() => Date.now(), 1_000_000);
+    host.emit("block", "reasoning", "a");
+    const pool = new RuntimeTimelinePool(host.api(), () => Date.now());
+    pool.handleConnectionEvent({ type: "open" });
+    pool.select(1);
+    const assertMonotonic = watchDraftLengths(pool);
+    if (mode === "current") await vi.advanceTimersByTimeAsync(25);
+
+    host.emit("block", "reasoning", "b");
+    for (let i = 3; i <= 700; i += 1) {
+      const frame = host.emit("block", "reasoning", "c", { done: i === 700 });
+      if (i === 300) host.flushSnapshot();
+      pool.handleTimelineSignal(frame);
+    }
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(pool.peekStore(1)?.hasUnresolvedDraftGap()).toBe(true);
+    expect(pool.getView(1).items.find((item) => item.kind === "agent_reasoning")?.payload.length).toBeLessThan(700);
+
+    host.flushSnapshot();
+    await vi.advanceTimersByTimeAsync(8_025);
+    expect(pool.getView(1).items.find((item) => item.kind === "agent_reasoning")).toMatchObject({
+      payload: `ab${"c".repeat(698)}`, partial: false, ended_at: host.live.get("block")?.ended_at,
+    });
+    expect(pool.peekStore(1)?.hasUnresolvedDraftGap()).toBe(false);
+    assertMonotonic();
+    pool.dispose();
+  });
+
+  it.each(["foreground", "background"] as const)("backs off an unchanged snapshot in the %s and stops while hidden or after turn end", async (priority) => {
+    const host = new SimulatedDraftHost(() => Date.now(), 1_000_000);
+    host.emit("block", "reasoning", "a");
+    const pool = new RuntimeTimelinePool(host.api(), () => Date.now());
+    pool.handleConnectionEvent({ type: "open" });
+    const unselect = pool.select(1);
+    await vi.advanceTimersByTimeAsync(25);
+    if (priority === "background") unselect();
+
+    host.emit("block", "reasoning", "b");
+    pool.handleTimelineSignal(host.emit("block", "reasoning", "c"));
+    const initialRequests = host.requests;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(host.requests - initialRequests).toBeGreaterThan(1);
+    expect(host.requests - initialRequests).toBeLessThanOrEqual(12);
+
+    pool.setDocumentVisible(false);
+    const visibleRequests = host.requests;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(host.requests).toBe(visibleRequests);
+
+    host.turnOpen = false;
+    pool.setDocumentVisible(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(pool.getView(1).working).toBe(false);
+    expect(host.requests).toBe(visibleRequests + 1);
+    pool.dispose();
+  });
+
   it("converges across 30 randomized seeds with drops, duplicates, reordering, reconnects, and stale snapshots", async () => {
     for (let seed = 1; seed <= 30; seed += 1) {
       const rand = mulberry32(seed * 7919 + 17);
@@ -302,7 +441,7 @@ describe("RuntimeTimelinePool + Store convergence (spec section 7 / invariant I8
       host.requests = 0;
 
       const delayed: { deliverAt: number; frame: TimelineDraftEvent }[] = [];
-      const seenBlocks = new Set<string>();
+      const assertMonotonic = watchDraftLengths(pool);
       const blocks: { id: string; kind: TimelineDraftKind; steps: number }[] = [
         { id: "r-1", kind: "reasoning", steps: 18 },
         { id: "c-1", kind: "tool_call", steps: 14 },
@@ -342,15 +481,7 @@ describe("RuntimeTimelinePool + Store convergence (spec section 7 / invariant I8
             }
           }
 
-          for (const it of pool.getView(1).items) {
-            if (it.item_id.startsWith("runtime.draft.") && it.payload.length > 0) {
-              seenBlocks.add(it.item_id);
-            }
-          }
-          for (const id of seenBlocks) {
-            const cur = pool.getView(1).items.find((it) => it.item_id === id);
-            expect(cur?.payload.length ?? 0, `seed=${seed} blanked ${id}`).toBeGreaterThan(0);
-          }
+
         }
       }
 
@@ -377,6 +508,7 @@ describe("RuntimeTimelinePool + Store convergence (spec section 7 / invariant I8
         });
       }
 
+      assertMonotonic();
       unselect();
       pool.dispose();
     }

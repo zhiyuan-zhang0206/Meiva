@@ -423,9 +423,8 @@ function HomeContent({
     [pendingMessages, items],
   );
   const activeAgentRunning = isAgentRunning(activeAgent);
-  const agentBusy = timeline.runtimeCoordinates
-    ? activeAgentRunning
-    : turnActive || activeAgentRunning;
+  const agentReportsRunning = activeAgent?.status === "running";
+  const agentBusy = agentReportsRunning || (!timeline.runtimeCoordinates && turnActive);
 
   const handleSend = useCallback(
     async (
@@ -481,7 +480,7 @@ function HomeContent({
     : "\u2026";
   const timelineWorking = timeline.runtimeCoordinates
     ? turnActive && activeAgentRunning
-    : agentBusy && !awaitingPickup;
+    : (turnActive || activeAgentRunning) && !awaitingPickup;
   const composerMode: "disabled" | "idle" | "busy" =
     activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
   const publications = useUserMessages(activeId);

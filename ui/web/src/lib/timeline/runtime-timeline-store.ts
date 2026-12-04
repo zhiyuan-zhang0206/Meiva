@@ -170,6 +170,7 @@ export class RuntimeTimelineStore {
   olderBefore() { return this.older; }
   get nextFence() { return this.fenceCursor; }
   get working() { return this.turn !== null; }
+  get draftSnapshotRevision() { return this.draftBook.snapshotRevision; }
   get activeTurnStartedAt() { return this.activeTurnStartedAtValue; }
   get streamingCode() { return this.streamingCodeActive; }
   get compactBuffer() { return this.buffer; }
@@ -255,11 +256,21 @@ export class RuntimeTimelineStore {
       if (kind === "hydrate" && !this.confirmed.has(event.source_key)) continue;
       const prior = this.confirmed.get(event.source_key);
       if (kind !== "after" && prior?.event.body_state === "available" && event.body_state !== "available") continue;
+      if (
+        event.body_state === "available" &&
+        prior?.event.body_state !== "available" &&
+        event.started_at != null && event.ended_at == null &&
+        (event.kind === "reasoning" || event.kind === "tool_call" || event.kind === "tool_result")
+      ) {
+        this.onWarn("[runtime-timeline] completed work item missing ended_at", {
+          agentId: this.agentId, itemId: item.item_id, kind: item.kind,
+        });
+      }
       this.confirmed.set(event.source_key, { event, item });
     }
     if (newWindow || kind === "after") {
-      this.draftBook.retireConfirmedInputs((id) => this.hasConfirmedInbound(id));
       const ctx = this.draftContext();
+      this.draftBook.retireConfirmedInputs(ctx);
       this.draftBook.hydrateSnapshot(page.active_drafts, ctx);
       this.draftBook.replayBuffers(ctx);
     }
@@ -282,25 +293,22 @@ export class RuntimeTimelineStore {
 
   applyFence(page: RuntimeTimelinePage): boolean {
     if (this.context !== page.active_context_id || this.turn !== page.active_turn_id) return false;
-    for (const block of page.fence) {
-      this.fenceUnanchored = true;
-      this.fence.add(null);
-      this.fence.add(block);
-      this.draftBook.deleteFenced(block);
-    }
-    this.fenceComplete = page.fence_after_seq === null;
-    this.fenceCursor = page.fence_after_seq;
+    this.updateFence(page);
     this.draftBook.replayBuffers(this.draftContext());
     this.publish();
     return true;
   }
 
-  clearDrafts(): void {
-    this.draftBook.clearAll();
-    this.fenceUnanchored = false;
-    this.fenceComplete = false;
-    this.fenceCursor = null;
-    this.publish();
+  private updateFence(page: RuntimeTimelinePage): void {
+    const ctx = this.draftContext();
+    for (const block of page.fence) {
+      this.fenceUnanchored = true;
+      this.fence.add(null);
+      this.fence.add(block);
+      this.draftBook.deleteFenced(block, ctx);
+    }
+    this.fenceComplete = page.fence_after_seq === null;
+    this.fenceCursor = page.fence_after_seq;
   }
 
   draft(event: TimelineDraftEvent): "applied" | "buffered" | "ignored" {
@@ -365,7 +373,7 @@ export class RuntimeTimelineStore {
 
   private applyHead(page: RuntimeTimelinePage): void {
     if (this.turn !== page.active_turn_id || this.context !== page.active_context_id || this.epoch !== page.active_epoch) {
-      this.draftBook.clearTurnState();
+      this.draftBook.clearTurnState(this.draftContext());
       this.fence.clear();
       this.fenceUnanchored = false;
       if (this.activeCompact?.compactId.startsWith("external:")) {
@@ -379,7 +387,7 @@ export class RuntimeTimelineStore {
     this.deliveryMode = page.delivery_mode;
     this.sequence = page.scanned_through;
     this.observeHead(page.head_seq);
-    this.applyFence(page);
+    this.updateFence(page);
   }
 
   private itemFor(event: Event, quoteEligible: boolean): BackendTimelineItem | null {

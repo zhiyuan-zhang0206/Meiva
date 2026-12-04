@@ -328,19 +328,17 @@ export function TimelineGroupList({
         lastGroup.member.item.kind === "inbound_chat" &&
         inboundKind(lastGroup.member.item.source) === "human"));
   const activeTurnStartedAtMs = parseServerTimestampMs(activeTurnStartedAt);
-  const lastItemEndedAtMs = useMemo(() => {
+  const lastItemTimeMs = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i -= 1) {
-      const ended = parseServerTimestampMs(items[i].ended_at);
-      if (ended !== null) return ended;
+      const timestamp = parseServerTimestampMs(items[i].ended_at) ?? parseServerTimestampMs(items[i].started_at);
+      if (timestamp !== null) return timestamp;
     }
     return null;
   }, [items]);
   const emptyBlockStartMs =
     activeTurnStartedAtMs === null
-      ? null
-      : lastItemEndedAtMs !== null
-        ? Math.max(activeTurnStartedAtMs, lastItemEndedAtMs)
-        : activeTurnStartedAtMs;
+      ? lastItemTimeMs
+      : Math.max(activeTurnStartedAtMs, lastItemTimeMs ?? activeTurnStartedAtMs);
 
   return (
     <>
