@@ -44,12 +44,12 @@ _VIEW_KINDS = {
 
 
 def observe_browser_timeline_reads(page: Page) -> None:
-    page.add_init_script(
+    _ = page.add_init_script(
         r"""(() => {
           const fetch = window.fetch;
           const entries = Object.create(null);
           const entryFor = (agent) => entries[agent] ??= {
-            pending: 0, tail: false, compactDone: false, scannedAfterCompact: null
+            pending: 0, compactDone: false, scannedAfterCompact: null
           };
           window.__e2eTimelineReads = entries;
           const EventStream = window.EventSource;
@@ -87,7 +87,6 @@ def observe_browser_timeline_reads(page: Page) -> None:
                 } finally {
                   setTimeout(() => {
                     if (data !== undefined) {
-                      if (url.search === "") entry.tail = true;
                       if (afterCompact &&
                           (entry.scannedAfterCompact === null ||
                            BigInt(data.scanned_through) > BigInt(entry.scannedAfterCompact))) {

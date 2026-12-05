@@ -2,8 +2,14 @@
 
 The browser keeps a bounded pool of V2 timelines by agent. A warm selection
 can paint immediately. The pool prioritizes the selected agent and prewarms
-eligible visible agents with bounded concurrency. Switching to an inactive
-stream displays the server's empty page and its history notice.
+eligible visible agents with bounded concurrency. On selection, the sidebar
+and header update immediately. If the target's prewarm is still in flight,
+the prior ready timeline stays visible with interactions disabled until the
+target is ready, for at most 300 ms. This brief window avoids a loading flash
+while limiting how long the old conversation appears under the new title.
+After the deadline the selected timeline displays its normal loading state.
+Switching to an inactive stream displays the server's empty page and its
+history notice.
 
 `TimelineHead` triggers incremental reads through `after_seq`. Live
 `TimelineDraft` events apply within the active epoch, context, and turn.

@@ -78,7 +78,7 @@ function HomePageWiring({ bfcacheId }: { bfcacheId: string }) {
     showError,
   });
   useRuntimeTimelinePrewarm({
-    enabled: agents.activeId !== null && timeline.sourceReady,
+    enabled: agents.activeId !== null && (timeline.sourceReady || timeline.prewarming),
     roster: agents.agents,
     requireLiveSse: true,
   });
