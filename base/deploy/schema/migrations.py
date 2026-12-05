@@ -105,7 +105,7 @@ from base.deploy.schema.migration_errors import MigrationFailed as MigrationFail
 from base.deploy.schema.migration_errors import MigrationHistoryGap as MigrationHistoryGap
 from base.deploy.schema.migration_errors import MigrationLayoutError as MigrationLayoutError
 from base.deploy.schema.migration_errors import SchemaVersionMismatch as SchemaVersionMismatch
-from base.deploy.schema.migration_history import RESET_ANCHOR, reset_history_names
+from base.deploy.schema.migration_history import RESET_ANCHOR, RESET_INVENTORY, reset_history_names
 from base.deploy.schema.migration_history import V010_PRE_RESET_SET as V010_PRE_RESET_SET
 from base.deploy.schema.migration_layout import BASELINE_NAME as BASELINE_NAME
 from base.deploy.schema.migration_layout import FILENAME_RE as FILENAME_RE
@@ -161,24 +161,36 @@ def _schema_migrations_shape(conn: psycopg.Connection) -> str:
     )
 
 
-def _applied_migration_set(conn: psycopg.Connection) -> set[str]:
-    """Read the applied-migration NAME set from schema_migrations.
+@dataclass(frozen=True)
+class _AppliedMigration:
+    name: str
+    rollback_safe: bool
 
-    Table absent (a DB that has never been provisioned) -> empty set; the caller
-    decides whether that is behind-code (check) or nothing-to-do (apply). A
-    table keyed by integer versions is unsupported and raises MigrationLayoutError.
-    """
+
+def _applied_migrations(conn: psycopg.Connection) -> list[_AppliedMigration]:
     if _schema_migrations_shape(conn) == "absent":
-        return set()
-    with conn.cursor() as cur:
-        cur.execute("SELECT name FROM schema_migrations")
-        return {r[0] for r in cur.fetchall()}
+        return []
+    return query_all(
+        conn,
+        _AppliedMigration,
+        "SELECT m.name, (to_jsonb(m)->'rollback_safe' = 'true'::jsonb) IS TRUE AS rollback_safe "
+        "FROM public.schema_migrations AS m",
+    )
 
 
 def applied_migration_names(conn: psycopg.Connection) -> set[str]:
-    """The DB's applied-migration name set — the snapshot a start captures
-    right before it applies a batch."""
-    return _applied_migration_set(conn)
+    """The complete ledger, including expansions unknown to this checkout."""
+    return {row.name for row in _applied_migrations(conn)}
+
+
+def _applicable_migration_names(
+    conn: psycopg.Connection, names: set[str], markers: dict[str, ForwardMigration]
+) -> set[str]:
+    dependencies = {name for marker in markers.values() for name in marker.dependencies}
+    strict = names | RESET_INVENTORY | markers.keys() | dependencies
+    return {
+        row.name for row in _applied_migrations(conn) if not row.rollback_safe or row.name in strict
+    }
 
 
 def _required_ordinary_migrations(names: set[str], applied: set[str]) -> set[str]:
@@ -193,12 +205,11 @@ def schema_migration_sets(
     migrations_dir: Path,
     manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
 ) -> tuple[set[str], set[str]]:
-    """Return required/applied names, including validated forward markers already present."""
+    """Return the required and applied sets for this checkout's admission."""
     markers = forward_by_name(manifest)
-    applied = _applied_migration_set(conn)
-    required = _required_ordinary_migrations(
-        required_migration_set(migrations_dir=migrations_dir) - markers.keys(), applied
-    )
+    names = required_migration_set(migrations_dir=migrations_dir)
+    applied = _applicable_migration_names(conn, names, markers)
+    required = _required_ordinary_migrations(names - markers.keys(), applied)
     _verify_applied_forward(conn, applied, markers)
     return required | (applied & markers.keys()), applied
 
@@ -209,7 +220,7 @@ def check_schema_version(
     migrations_dir: Path,
     manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
 ) -> None:
-    """Require the ordinary baseline and accept only verified forward markers."""
+    """Require the ordinary baseline and verify admission of extra markers."""
     required, applied = schema_migration_sets(
         conn, migrations_dir=migrations_dir, manifest=manifest
     )
@@ -383,8 +394,9 @@ def _plan_pending_migrations(
         for name, path in list_migration_files(migrations_dir=migrations_dir)
         if name not in markers
     ]
-    applied = _applied_migration_set(conn)
-    required = _required_ordinary_migrations({BASELINE_NAME} | {name for name, _ in files}, applied)
+    names = {BASELINE_NAME} | {name for name, _ in files}
+    applied = _applicable_migration_names(conn, names, markers)
+    required = _required_ordinary_migrations(names, applied)
     if gate is not None:
         gate.observe_minimum(read_minimum_code_version(conn))
     squash = _reset_candidates(conn, applied, required, markers)
@@ -502,7 +514,7 @@ def check_forward_schema(
     manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
 ) -> set[str]:
     check_schema_version(conn, migrations_dir=migrations_dir, manifest=manifest)
-    applied = _applied_migration_set(conn)
+    applied = applied_migration_names(conn)
     require_dependencies(marker, applied)
     return applied
 

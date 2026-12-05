@@ -22,6 +22,7 @@ from base.deploy.schema.migrations import (
     check_schema_version,
     list_migration_files,
     required_migration_set,
+    schema_migration_sets,
     schema_mutation_lock,
 )
 from base.deploy.schema.tests.migration_support import (
@@ -68,6 +69,47 @@ def test_check_raises_when_code_behind(db_conn: psycopg.Connection) -> None:
     with pytest.raises(CodeBehindSchema) as ei:
         check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
     assert SYN in str(ei.value)
+
+
+@pytest.mark.parametrize("proof", [False, None, True])
+def test_unknown_migration_needs_an_explicit_rollback_safety_proof(
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+    machine_identity: MachineIdentityReader,
+    proof: bool | None,
+) -> None:
+    init_repo(tmp_path)
+    _ = db_conn.execute("ALTER TABLE schema_migrations ADD COLUMN rollback_safe boolean")
+    _ = db_conn.execute(
+        "INSERT INTO schema_migrations (name, rollback_safe) VALUES (%s, %s)", (SYN, proof)
+    )
+
+    def pending() -> list[str]:
+        return apply_pending_migrations(
+            db_conn,
+            machine_name=machine_identity.name,
+            migrations_dir=tmp_path,
+            home=tmp_path,
+        )
+
+    required, applied = schema_migration_sets(db_conn, migrations_dir=tmp_path)
+    assert required == {BASELINE_NAME}
+    assert applied_migration_names(db_conn) == {BASELINE_NAME, SYN}
+    if proof is True:
+        assert applied == required
+        check_schema_version(db_conn, migrations_dir=tmp_path)
+        assert pending() == []
+        assert applied_migration_names(db_conn) == {BASELINE_NAME, SYN}
+
+        _ = db_conn.execute("DELETE FROM schema_migrations WHERE name = %s", (BASELINE_NAME,))
+        with pytest.raises(SchemaVersionMismatch, match=BASELINE_NAME):
+            check_schema_version(db_conn, migrations_dir=tmp_path)
+    else:
+        assert applied - required == {SYN}
+        with pytest.raises(CodeBehindSchema, match=SYN):
+            check_schema_version(db_conn, migrations_dir=tmp_path)
+        with pytest.raises(CodeBehindSchema, match=SYN):
+            pending()
 
 
 def test_apply_pending_nothing_when_baselined(
