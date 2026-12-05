@@ -45,17 +45,20 @@ async def _resolve_external_v2_pairs(
 ) -> list[tuple[RuntimeEventKind, str]]:
     if not rows:
         return []
-    batch = record_binding.batch(rows)
-    resolved = await asyncio.to_thread(
-        read_sealed_record_bodies,
-        file,
-        batch,
-        start_anchor=start_anchor,
-        policy=policy,
-        render_tool=format_tool_use,
-        load_sent=lambda _until, _wanted: inputs,
-        unread=unread,
-    )
+    resolved: dict[str, TimelineItem] = {}
+    for chunk in record_binding.chunks(rows):
+        resolved.update(
+            await asyncio.to_thread(
+                read_sealed_record_bodies,
+                file,
+                record_binding.batch(chunk),
+                start_anchor=start_anchor,
+                policy=policy,
+                render_tool=format_tool_use,
+                load_sent=lambda _until, _wanted: inputs,
+                unread=unread,
+            )
+        )
     if len(resolved) != len(rows):
         raise VerificationError(
             f"V2 body resolution returned {len(resolved)}/{len(rows)} tail items"
@@ -79,24 +82,34 @@ async def _read_external_v1_pairs(
     unread: UnreadRows,
     floor: int,
 ) -> list[tuple[RuntimeEventKind, str]]:
-    v1_window = await asyncio.to_thread(
-        read_window,
-        file,
-        harness=harness,
-        limit=verify_tail,
-        before=None,
-        policy=policy,
-        render_tool=format_tool_use,
-        load_sent=lambda _until, _wanted: inputs,
-        unread=unread,
-        floor=floor,
-    )
     pairs: list[tuple[RuntimeEventKind, str]] = []
-    for entry in v1_window.items:
-        kind = item_kind(entry.item)
-        if kind is None or (entry.item.kind == "agent_chat" and entry.item.activity_pending):
-            continue
-        pairs.append((kind, entry.item.payload))
+    before: int | None = None
+    for _ in range(verify_tail):
+        window = await asyncio.to_thread(
+            read_window,
+            file,
+            harness=harness,
+            limit=verify_tail - len(pairs),
+            before=before,
+            policy=policy,
+            render_tool=format_tool_use,
+            load_sent=lambda _until, _wanted: inputs,
+            unread=unread,
+            floor=floor,
+        )
+        page: list[tuple[RuntimeEventKind, str]] = []
+        for entry in window.items:
+            kind = item_kind(entry.item)
+            if kind is None or (entry.item.kind == "agent_chat" and entry.item.activity_pending):
+                continue
+            page.append((kind, entry.item.payload))
+        pairs[:0] = page
+        if len(pairs) >= verify_tail or not window.has_more or not window.items:
+            break
+        older = min(entry.offset for entry in window.items)
+        if older <= floor or (before is not None and older >= before):
+            break
+        before = older
     return pairs
 
 

@@ -3721,6 +3721,7 @@ export interface components {
             source_key: string;
             created_at: string;
             seen: boolean;
+            body_state?: "temporarily_unavailable" | null;
         };
         UserMessageFeed: {
             mode: components["schemas"]["UserDeliveryMode"];
@@ -5385,7 +5386,7 @@ export interface operations {
             query?: {
                 pending?: boolean;
                 after_id?: number;
-                limit?: number | null;
+                limit?: number;
                 newest?: boolean;
             };
             header?: never;

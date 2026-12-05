@@ -30,6 +30,7 @@ from base.db import create_agent
 from base.lm.harness.antigravity.tests.support import request_content
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import (
+    MAX_SCAN_BYTES,
     inputs_path,
     record_sent_input,
     text_sha256,
@@ -727,7 +728,7 @@ def _seal_record(
     return binding, seal_anchor
 
 
-def test_agy_body_batch_preserves_input_identity_and_healthy_reply_when_ledger_is_corrupt(
+def test_agy_body_batch_preserves_input_identity_and_healthy_reply_when_ledger_cannot_be_read(
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
 ) -> None:
     agent = create_agent(db_conn)
@@ -786,8 +787,8 @@ def test_agy_body_batch_preserves_input_identity_and_healthy_reply_when_ledger_i
 
     ledger = inputs_path(path)
     saved = ledger.read_bytes()
-    for corrupt in (b"invalid JSON\n", b"{}\n", b"\xff\n"):
-        _ = ledger.write_bytes(saved + corrupt)
+    for invalid in (b"invalid JSON\n", b"{}\n", b"\xff\n", b"\n" * MAX_SCAN_BYTES):
+        _ = ledger.write_bytes(saved + invalid)
         pending, healthy = read()
         assert pending.body_state is RuntimeBodyState.REVISION_PENDING
         assert pending.item is None

@@ -44,7 +44,7 @@ async def get_messages(
     *,
     pending: bool = False,
     after_id: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int | None, Query(ge=1, le=200)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
     newest: bool = False,
 ) -> UserMessageFeed:
     def read() -> tuple[UserDeliveryMode, int, list[StoredPublication]]:
@@ -61,8 +61,7 @@ async def get_messages(
         mode, seen, rows = await asyncio.to_thread(read)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
-    hydrated = await publication_bodies(request, rows)
-    items = [message for message in hydrated if message is not None]
+    items = await publication_bodies(request, rows)
     return UserMessageFeed(mode=mode, seen_id=seen, items=items)
 
 
