@@ -27,9 +27,9 @@ The execution directory is a locality contract:
 working directory; there is no scheduler-specific state or completion API.
 
 `owner_agent_id` also defaults placement to that agent's current machine and stamps
-run attribution. An owner lifecycle policy of `cancel` disables unfinished work when
-the agent terminates; `keep` leaves it independent. The owner changes attribution and
-locality, not authority. Details are in
+run attribution. Releasing an agent cancels its unfinished schedules. Choose
+system ownership for work that must survive an agent release. The owner controls
+attribution and locality. Details are in
 [schedule identity](../../../services/wake/schedule_manager/docs/schedule-identity.md).
 Machine moves and deletion are accepted once an open run closes, so an in-flight
 process cannot be detached from the manager and workspace that launched it.

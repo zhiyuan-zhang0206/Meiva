@@ -75,7 +75,7 @@ async def release_resources(
             _ = await cur.execute(
                 "UPDATE schedules SET enabled = FALSE, status = 'cancelled', "
                 "next_launch_at = NULL, updated_at = now() "
-                "WHERE owner_agent_id = %s AND on_owner_terminate = 'cancel' "
+                "WHERE owner_agent_id = %s "
                 "AND status NOT IN ('completed', 'cancelled') RETURNING id",
                 (agent_id,),
             )

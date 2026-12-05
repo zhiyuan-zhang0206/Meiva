@@ -33,17 +33,13 @@ cluster credential.
 
 ## Lifecycle policy
 
-`on_owner_terminate='cancel'` is the owner default. When the agent first becomes
-terminated, a database lifecycle trigger disables every unfinished matching
-schedule, records `cancelled`, and clears its next fire. The schedule manager then
-terminates any active no-PTY process and closes its open run. `keep` makes the
-schedule independent of owner termination. A preserving restart carries its
-release intent through a transaction-local setting only across the runtime
-release write. The trigger exempts that release, not an earlier restart. Its
-terminate command stays intact to fence automatic resurrection by older chats. Native hosted restarts
-remain idling transitions. A real termination (including a reaped crash) leaves
-one passive owner-only system note listing the cancelled schedule ids and names.
-It does not wake the owner and remains pending for its next resurrection.
+Agent release cancels all unfinished schedules owned by that agent. Cancellation
+disables the schedule, records `cancelled`, and clears its next fire. The schedule
+manager terminates any active process and closes its open run. System schedules
+run independently of agent release. A database trigger applies the same
+cancellation when an agent enters the internal terminated state and records a
+passive system note with the cancelled schedules. Preserving restarts retain
+schedules via the transaction-local restart intent.
 
 ## Authority boundary
 

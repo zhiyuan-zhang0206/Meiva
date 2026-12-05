@@ -111,7 +111,7 @@ publishes `agent_updated` after commit.
 
 `POST /api/agents/{id}/release` forwards to the agent's home runner. Its agent
 host drains the turn, closes the resident runtime, fences existing PTY sessions
-and cancels schedules with `on_owner_terminate: cancel`. The release transaction
+and cancels its unfinished schedules. The release transaction
 settles pending and claimed inbound rows as `done` with
 `consumed_without_execution: true` and `released: true` in their audit payloads,
 and clears any active recovery breaker halt (`permanent_reject_streak`,

@@ -3331,7 +3331,6 @@ export interface components {
             interval_seconds?: number | null;
             timezone?: string | null;
             timeout_seconds: number;
-            on_owner_terminate?: ("cancel" | "keep") | null;
             command: string;
             description?: string | null;
             enabled: boolean;
@@ -3372,7 +3371,6 @@ export interface components {
             interval_seconds?: number | null;
             timezone: string;
             timeout_seconds: number;
-            on_owner_terminate: "cancel" | "keep";
             next_launch_at?: string | null;
             placement_status: "ok" | "unregistered" | "paused" | "stopped" | "offline";
             placement_reason?: string | null;
@@ -3386,7 +3384,6 @@ export interface components {
             machine?: string | null;
             owner_agent_id?: number | null;
             timeout_seconds?: number | null;
-            on_owner_terminate?: ("cancel" | "keep") | null;
         };
         ScheduleView: {
             id: number;
@@ -3409,7 +3406,6 @@ export interface components {
             interval_seconds?: number | null;
             timezone: string;
             timeout_seconds: number;
-            on_owner_terminate: "cancel" | "keep";
             next_launch_at?: string | null;
             placement_status: "ok" | "unregistered" | "paused" | "stopped" | "offline";
             placement_reason?: string | null;
