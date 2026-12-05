@@ -46,6 +46,7 @@ from scripts.data_plane_ops.tests.runtime_timeline_activation_support import (
     insert_done_inbound,
     noop_reduce,
     provider_record_path,
+    publication_offsets,
     read_indexed_payloads,
     seed_legacy_agent,
     write_external_turn,
@@ -85,7 +86,7 @@ async def _seal_record(recovery: RecordRecovery, owner: RuntimeIncarnation, mach
 
 
 def _assert_new_publication(db_conn: psycopg.Connection, agent: int, new_offset: int) -> None:
-    (offset,) = _publication_offsets(db_conn, agent)
+    (offset,) = publication_offsets(db_conn, agent)
     assert offset > new_offset
 
 
@@ -143,7 +144,8 @@ def _assert_admission_watermark(db_conn: psycopg.Connection, agent: int, cutoff:
             "block-stop-direct",
             "late-before-input",
             "late-after-input",
-            "collision-old-first-input",
+            "late-after-input-partial",
+            "late-after-input-unobserved",
         )
     ],
 )
@@ -305,6 +307,7 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
         stamp,
         late_reply=late_reply is not None,
     )
+    await _assert_reconciled_reply(db_conn, aops_pool, database, event_bus, agent, instant)
 
 
 def _assert_attribution_warning(records: LogRecords, agent: int, input_mode: str) -> None:
@@ -464,19 +467,10 @@ async def _assert_observed_reply(
     )
     await observer.observe(event, session)
     await observer.finish(force=True)
-    assert _publication_offsets(db_conn, agent) == [reply.order.seq]
+    assert publication_offsets(db_conn, agent) == [reply.order.seq]
     _assert_pending_attribution(
         db_conn, agent, input_mode, interleaved=append_old_reply is not None
     )
-
-
-def _publication_offsets(db_conn: psycopg.Connection, agent: int) -> list[int]:
-    rows = db_conn.execute(
-        "SELECT e.start_pos FROM agent_runtime_effects f JOIN agent_runtime_events e"
-        " USING (agent_id,source_key) WHERE f.agent_id=%s AND f.kind='publication'",
-        (agent,),
-    ).fetchall()
-    return [row[0] for row in rows]
 
 
 async def _assert_delayed_terminal_reply(
@@ -504,14 +498,25 @@ async def _assert_delayed_terminal_reply(
         stamp=instant,
     )
     _add_colliding_reply(rows, "old-first")
-    after_input = input_mode == "late-after-input"
+    after_input = input_mode != "late-before-input"
     old_start = path.stat().st_size
     write_jsonl(path, rows[:2] if after_input else rows[1:2], append=True)
     (old_reply,) = _read_replies(path, "claude_code", old_start)
-    await observer.observe(AssistantText("host-new", "New reply", block=old_reply.block), session)
+    if input_mode.endswith("-partial"):
+        block = old_reply.block
+        assert block is not None
+        await observer.observe(TextDelta("host-new", "New", block=block), session)
+        await observer.observe(TextBlockCompleted("host-new", block, "reply"), session)
+    final_reply = AssistantText("host-new", "New reply", block=old_reply.block)
+    digest_late = input_mode.endswith(("-partial", "-unobserved"))
+    if not digest_late:
+        await observer.observe(final_reply, session)
     await _seal_record(recovery, owner, machine)
+    if digest_late:
+        assert publication_offsets(db_conn, owner.agent_id) == []
+        await observer.observe(final_reply, session)
     await observer.finish(force=True)
-    assert _publication_offsets(db_conn, owner.agent_id) == []
+    assert publication_offsets(db_conn, owner.agent_id) == []
 
     if after_input:
         async with pool.connection() as conn:
@@ -525,21 +530,15 @@ async def _assert_delayed_terminal_reply(
             ObservationLedger(128),
             ended_turn=None,
         )
-        assert _publication_offsets(db_conn, owner.agent_id) == []
+        assert publication_offsets(db_conn, owner.agent_id) == []
     else:
         write_jsonl(path, rows[:1], append=True)
         await _seal_record(recovery, owner, machine)
-        assert _publication_offsets(db_conn, owner.agent_id) == []
+        assert publication_offsets(db_conn, owner.agent_id) == []
     new_start = path.stat().st_size
     write_jsonl(path, rows[2:], append=True)
     await _seal_record(recovery, owner, machine)
-    assert _publication_offsets(db_conn, owner.agent_id) == [new_start]
-    assert db_conn.execute(
-        "SELECT count(*) FROM runtime_source_facts f JOIN runtime_record_bindings b"
-        " USING(binding_id) WHERE b.agent_id=%s"
-        " AND f.fact_key LIKE 'timeline-publication-unattributed:%%'",
-        (owner.agent_id,),
-    ).fetchone() == (1,)
+    assert publication_offsets(db_conn, owner.agent_id) == [new_start]
 
 
 def _assert_pending_attribution(
@@ -633,7 +632,7 @@ def _write_unattributed_reply(
         )
         if input_mode.startswith("collision-"):
             _add_colliding_reply(rows, input_mode)
-        write_jsonl(path, rows if input_mode.endswith("-input") else rows[1:], append=True)
+        write_jsonl(path, rows[1:], append=True)
     else:
         write_external_turn(
             path,

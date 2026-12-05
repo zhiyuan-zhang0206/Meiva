@@ -147,6 +147,24 @@ class ObservationLedger:
     def get(self, identity: BlockIdentity) -> BlockObservation | None:
         return self._blocks.get(identity)
 
+    def has_turn_or_reply_observation(
+        self, agent_id: int, turn_id: str | None, block_id: str
+    ) -> bool:
+        if turn_id is None:
+            return any(turn.agent_id == agent_id for turn in self._turns.values())
+        if self._observed_turn(agent_id, turn_id):
+            return True
+        return any(
+            identity.kind == "reply"
+            and identity.block_id == block_id
+            and self._observed_turn(agent_id, identity.turn_id)
+            for identity in self._blocks
+        )
+
+    def _observed_turn(self, agent_id: int, turn_id: str) -> bool:
+        coverage = self._turns.get(turn_id)
+        return coverage is not None and coverage.agent_id == agent_id
+
     def match_reply(
         self, agent_id: int, block_id: str, turn_id: str | None, digest: str | None = None
     ) -> tuple[BlockIdentity, BlockObservation] | None:
@@ -168,10 +186,8 @@ class ObservationLedger:
     def _is_reply_match(
         self, agent_id: int, identity: BlockIdentity, reading: BlockObservation, digest: str | None
     ) -> bool:
-        coverage = self._turns.get(identity.turn_id)
         return (
-            coverage is not None
-            and coverage.agent_id == agent_id
+            self._observed_turn(agent_id, identity.turn_id)
             and reading.reply_digest is not None
             and (digest is None or reading.reply_digest == digest)
         )

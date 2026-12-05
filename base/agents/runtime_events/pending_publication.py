@@ -37,7 +37,6 @@ class PendingPublication:
     duplicate: bool
     contradicted: bool
     text_digest: str
-    candidate_count: int
 
     def effect(self, mode: UserDeliveryMode) -> EffectIntent:
         business_key = self.fact_key.split(":", 2)[2]
@@ -80,44 +79,36 @@ async def pending_publications(
         conn,
         PendingPublication,
         """
-        WITH candidates AS (
-            SELECT f.binding_id,f.fact_key,e.agent_id,e.source_key,e.block_id,e.turn_id,e.start_pos,e.end_pos,e.seq,
-                f.content_digest AS text_digest,
-                count(*) OVER (PARTITION BY e.turn_id,e.block_id) AS candidate_count
-            FROM runtime_source_facts f
-            JOIN runtime_record_bindings b USING (binding_id)
-            JOIN runtime_source_watermarks w
-              ON w.binding_id=f.binding_id AND w.source_kind='record'
-            JOIN agent_runtime_events e
-              ON e.agent_id=b.agent_id AND e.binding_id=b.binding_id
-              AND e.source_key=decode(
-                CASE WHEN f.fact_key LIKE %s THEN split_part(f.fact_key, ':', 2) END, 'hex')
-            WHERE f.binding_id=%s AND f.source_kind='record' AND f.fact_key LIKE %s
-              AND e.start_pos>=w.legacy_settled_cut
-        )
-        SELECT c.fact_key,c.source_key,c.block_id,c.turn_id,c.start_pos,c.end_pos,
-            reported.fact_key IS NOT NULL AS reported,duplicate.fact_key IS NOT NULL AS duplicate,
-            contradicted.fact_key IS NOT NULL AS contradicted,c.text_digest,c.candidate_count
-        FROM candidates c
+        SELECT f.fact_key,e.source_key,e.block_id,e.turn_id,e.start_pos,e.end_pos,
+            reported.fact_key IS NOT NULL AS reported, duplicate.fact_key IS NOT NULL AS duplicate,
+            contradicted.fact_key IS NOT NULL AS contradicted, f.content_digest AS text_digest
+        FROM runtime_source_facts f
+        JOIN runtime_record_bindings b USING (binding_id)
+        JOIN runtime_source_watermarks w
+          ON w.binding_id=f.binding_id AND w.source_kind='record'
+        JOIN agent_runtime_events e
+          ON e.agent_id=b.agent_id AND e.binding_id=b.binding_id
+          AND e.source_key=decode(
+            CASE WHEN f.fact_key LIKE %s THEN split_part(f.fact_key, ':', 2) END, 'hex')
         LEFT JOIN runtime_source_facts reported
-          ON reported.binding_id=c.binding_id AND reported.source_kind='record'
-          AND reported.fact_key=%s || substring(c.fact_key from %s)
+          ON reported.binding_id=f.binding_id AND reported.source_kind='record'
+          AND reported.fact_key=%s || substring(f.fact_key from %s)
         LEFT JOIN runtime_source_facts duplicate
-          ON duplicate.binding_id=c.binding_id AND duplicate.source_kind='record'
-          AND duplicate.fact_key=%s || substring(c.fact_key from %s)
+          ON duplicate.binding_id=f.binding_id AND duplicate.source_kind='record'
+          AND duplicate.fact_key=%s || substring(f.fact_key from %s)
         LEFT JOIN runtime_source_facts contradicted
-          ON contradicted.binding_id=c.binding_id AND contradicted.source_kind='record'
-          AND contradicted.fact_key=%s || substring(c.fact_key from %s)
-        WHERE NOT EXISTS (
+          ON contradicted.binding_id=f.binding_id AND contradicted.source_kind='record'
+          AND contradicted.fact_key=%s || substring(f.fact_key from %s)
+        WHERE f.binding_id=%s AND f.source_kind='record' AND f.fact_key LIKE %s
+          AND e.start_pos>=w.legacy_settled_cut
+          AND NOT EXISTS (
             SELECT 1 FROM agent_runtime_effects p
-            WHERE p.agent_id=c.agent_id AND p.kind='publication'
-              AND p.business_key=substring(c.fact_key from '^[^:]*:[^:]*:(.*)$')
-        )
-        ORDER BY c.start_pos,c.seq
+            WHERE p.agent_id=e.agent_id AND p.kind='publication'
+              AND p.business_key=substring(f.fact_key from '^[^:]*:[^:]*:(.*)$')
+          )
+        ORDER BY e.start_pos,e.seq
         """,
         (
-            _PENDING + "%",
-            binding_id,
             _PENDING + "%",
             _REPORTED,
             len(_PENDING) + 1,
@@ -125,6 +116,8 @@ async def pending_publications(
             len(_PENDING) + 1,
             _CONTRADICTED,
             len(_PENDING) + 1,
+            binding_id,
+            _PENDING + "%",
         ),
     )
 
@@ -171,13 +164,18 @@ async def resolve_pending_publications(
         if evidence == "duplicate":
             duplicates.append(row)
         elif evidence == "confirmed" or (
-            evidence == "unknown" and _unique_input_attribution(row, boundary)
+            evidence == "unknown"
+            and _record_only_attribution(row, boundary, observations, agent_id)
         ):
             effects.append(row.effect(mode))
         else:
             if evidence == "mismatch" and not row.contradicted:
                 contradicted.append(row)
-            if ended_turn is not None or _reply_turn_closed(observations, agent_id, row):
+            if (
+                evidence == "mismatch"
+                or ended_turn is not None
+                or _reply_turn_closed(observations, agent_id, row)
+            ):
                 waiting.append(row)
     _ = await _mark_candidates(conn, binding_id, duplicates, prefix=_DUPLICATE)
     _ = await _mark_candidates(conn, binding_id, contradicted, prefix=_CONTRADICTED)
@@ -199,13 +197,22 @@ def _reply_turn_closed(
     return match is not None and observations.turn_closed(match[0].turn_id)
 
 
-def _unique_input_attribution(row: PendingPublication, boundary: RecordPublicationBoundary) -> bool:
+def _record_only_attribution(
+    row: PendingPublication,
+    boundary: RecordPublicationBoundary,
+    observations: ObservationLedger | None,
+    agent_id: int,
+) -> bool:
+    turn = str(row.turn_id) if row.turn_id is not None else None
     return (
         boundary.admission
         and boundary.offset is not None
         and row.start_pos > boundary.offset
-        and row.candidate_count == 1
         and not row.contradicted
+        and (
+            observations is None
+            or not observations.has_turn_or_reply_observation(agent_id, turn, str(row.block_id))
+        )
     )
 
 

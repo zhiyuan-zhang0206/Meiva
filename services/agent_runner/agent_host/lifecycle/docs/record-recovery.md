@@ -139,11 +139,11 @@ Unicode to NFC, line endings to LF, and surrounding whitespace. The host hashes
 the final full reply. A streaming block stop closes the draft's timing and
 leaves publication attribution to the final reply. Sealing and later evidence
 use the same resolver, which consumes an observation once. Repeated
-rows with the same identity and text digest record a duplicate receipt. A
-matched submitted input key can also authorize publication of a row after the
-input if it is the only candidate for that turn and block. The candidate count
-includes rows settled by earlier scans. A conflicting host digest persists
-across scans and requires a matching observation to resolve the candidate.
+rows with the same identity and text digest record a duplicate receipt. A live
+turn waits for the completed host text, including when only streaming fragments
+are available. Recovery without host observations may use a matched submitted
+input key to authorize publication after that input. A conflicting host digest
+persists across scans and requires a matching observation to resolve the row.
 
 Recovery indexes visible replies whose ownership is unresolved and records each
 publication candidate in the same transaction. Later evidence can register its
