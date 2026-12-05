@@ -265,25 +265,16 @@ async def commit_handed(
         return
     async with async_write_transaction(pool) as conn:
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
-        mark_timeline_pending = direct and await _runtime_timeline_active(conn, agent_id)
         rows = await aquery_all(
             conn,
             IdRow,
             "UPDATE inbound_messages SET status='done', "
-            "payload = CASE WHEN %s AND kind=%s THEN "
-            "(COALESCE(payload, '{}'::jsonb) - %s - %s) || jsonb_build_object(%s::text, true) "
-            "ELSE payload - %s - %s - %s END "
+            "payload = payload - %s - %s "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed' "
             "RETURNING id",
             (
-                mark_timeline_pending,
-                InboundKind.CHAT.value,
                 EXTERNAL_LATE_RECORD_CHECK,
                 EXTERNAL_DEFERRED,
-                EXTERNAL_TIMELINE_PENDING,
-                EXTERNAL_LATE_RECORD_CHECK,
-                EXTERNAL_DEFERRED,
-                EXTERNAL_TIMELINE_PENDING,
                 agent_id,
                 ids,
                 list(EXTERNAL_INBOUND_KINDS),
@@ -327,24 +318,15 @@ async def _commit_reconciled(
     *,
     direct: bool,
 ) -> None:
-    mark_timeline_pending = direct and await _runtime_timeline_active(conn, agent_id)
     for entry in handed:
         rows = await conn.execute(
             "UPDATE inbound_messages SET status='done', "
-            "payload = CASE WHEN %s AND kind=%s THEN "
-            "(COALESCE(payload, '{}'::jsonb) - %s - %s) || jsonb_build_object(%s::text, true) "
-            "ELSE payload - %s - %s - %s END "
+            "payload = payload - %s - %s "
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed' "
             "AND (NOT %s OR payload->>%s=%s) RETURNING id",
             (
-                mark_timeline_pending,
-                InboundKind.CHAT.value,
                 EXTERNAL_LATE_RECORD_CHECK,
                 EXTERNAL_DEFERRED,
-                EXTERNAL_TIMELINE_PENDING,
-                EXTERNAL_LATE_RECORD_CHECK,
-                EXTERNAL_DEFERRED,
-                EXTERNAL_TIMELINE_PENDING,
                 agent_id,
                 list(entry.row_ids),
                 list(EXTERNAL_INBOUND_KINDS),
@@ -479,11 +461,14 @@ async def mark_input_group(
             if row is None or not isinstance(row[0], int):
                 raise RuntimeError("could not allocate an external input watermark")
             watermark = row[0]
+        # meiva:link agent/graph/docs/harness-foreground.md
         updated = await conn.execute(
             "UPDATE inbound_messages SET payload = COALESCE(payload, '{}'::jsonb) "
             "- %s || jsonb_build_object(%s::text, %s::text) "
             "|| CASE WHEN %s THEN jsonb_build_object(%s::text, %s::bigint, %s::text, "
             "(SELECT seq FROM agent_harness_epochs WHERE agent_id=%s AND ended_at IS NULL)) "
+            "ELSE '{}'::jsonb END "
+            "|| CASE WHEN %s AND kind=%s THEN jsonb_build_object(%s::text, true) "
             "ELSE '{}'::jsonb END "
             "WHERE agent_id=%s AND id=ANY(%s) AND status='claimed'",
             (
@@ -495,6 +480,9 @@ async def mark_input_group(
                 watermark,
                 EXTERNAL_ATTEMPT_EPOCH,
                 agent_id,
+                direct and await _runtime_timeline_active(conn, agent_id),
+                InboundKind.CHAT.value,
+                EXTERNAL_TIMELINE_PENDING,
                 agent_id,
                 list(row_ids),
             ),
@@ -695,7 +683,7 @@ async def defer_reconciliation(
             ") "
             "UPDATE inbound_messages m "
             "SET payload = COALESCE(m.payload, '{}'::jsonb) "
-            "- %s - %s || jsonb_build_object(%s::text, true) "
+            "- %s || jsonb_build_object(%s::text, true) "
             "FROM prior "
             "WHERE m.id = prior.id "
             "RETURNING m.id, prior.kind, prior.was_deferred",
@@ -704,7 +692,6 @@ async def defer_reconciliation(
                 agent_id,
                 ids,
                 EXTERNAL_LATE_RECORD_CHECK,
-                EXTERNAL_TIMELINE_PENDING,
                 EXTERNAL_DEFERRED,
             ),
         )

@@ -25,12 +25,15 @@ key (a requeue clears the mark). An interrupt request still pending when
 an invocation starts was aimed at a turn that has ended; the invocation settles it before it subscribes, so it
 cannot cut short the turn that answers the interrupt's message.
 
-A row has two states in front of the user, and only two. `claimed` is the pending strip: the harness was handed
-the message and has not shown it to the model. When the harness reports it in the model's context (ACK 2,
-`InputInContext`), the row becomes done (`commit_handed`); the message appears on the timeline when the CLI's
-record is read, and `ReadTimelineSink` publishes `InboundCommitted` with it. The first acknowledgement (`InputReceived`) is a backend fact and
-changes nothing visible. A turn ending settles nothing: only ACK 2, a refusal (`InputRejected`) or a loss
-(`InputLost`) does. A refused or lost row returns to `pending` with no claim time, so it keeps its original
+The pending strip shows an external chat while it is claimed and awaiting provider acceptance.
+A direct handoff to an active V2 timeline also marks the chat before sending it. When the provider
+reports the input in its context (ACK 2, `InputInContext`), `commit_handed` moves the row to done.
+The marker keeps an accepted chat in the strip until the record writer projects the input. The
+writer clears the marker whether projection happens before or after ACK 2. When a projected
+Claude Code input lists other sends folded into it, the writer also clears the matching inbox
+rows for those sends. The first acknowledgement (`InputReceived`) records transport acceptance
+only. A turn ending settles nothing. ACK 2, a refusal (`InputRejected`) or a loss (`InputLost`)
+settles the handoff. A refused or lost row returns to `pending` with no claim time, so it keeps its original
 position and is handed over again before anything newer, with the same key and in the same order. That
 requeue is also a run boundary: the current invocation waits for its foreground turn to end and for a short
 backoff, then exits without reserving the row again. `ExternalTurnResult.pending_inputs` retains synthetic inputs that rode with
