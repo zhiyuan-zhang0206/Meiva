@@ -9,7 +9,7 @@ from agent.preparation.prompt.compaction import ONGOING_COMPACT_REMINDER
 from agent.preparation.prompt.context_notes import ongoing_context
 from agent.preparation.question_context import read_agent_open_questions
 from base.agents.context import MeivaContext
-from base.agents.messages.harness_input_key import row_input_key
+from base.agents.messages.harness_input_key import external_preparation_key, external_wire_input_key
 from base.agents.messages.inbound import InboundKind
 from base.agents.questions.render import reinjection_text
 from base.lm.harness import HarnessInput, ImageBlock, TextBlock
@@ -23,21 +23,27 @@ def render_wake(
     ctx: MeivaContext,
     rows: Sequence[ClaimedInbound],
     synthetic: Sequence[tuple[Handed, str]],
+    *,
+    direct: bool = False,
 ) -> WakePlan:
     parts: list[tuple[Handed, str, bool]] = []
     images: dict[str, tuple[ImageBlock, ...]] = {}
     inline: dict[str, str] = {}
     for row in rows:
-        key = row_input_key(row.id, row.payload)
+        entry = Handed.from_claim(row, human=is_human_wake_item(row))
+        if direct:
+            if not entry.attempts:
+                raise ValueError("hosted outbound input has no claim time")
+            entry = replace(entry, key=external_wire_input_key(row.id, row.payload))
         messages = prepare_external_inbound(ctx, row)
         text = render_messages(messages)
         blocks, skipped = native_images(messages)
         if skipped:
             text = f"{text}\n\n{skipped_images_note(skipped)}"
         elif blocks:
-            inline[key] = render_messages(messages, inline_images=True)
-        images[key] = blocks
-        parts.append((Handed(key, row.id, human=is_human_wake_item(row)), text, is_passive(row)))
+            inline[entry.key] = render_messages(messages, inline_images=True)
+        images[entry.key] = blocks
+        parts.append((entry, text, is_passive(row)))
     return plan_wake(
         synthetic, parts, images, inline_image_text=inline, hook_notes_key=HOOK_NOTES_KEY
     )
@@ -68,7 +74,7 @@ async def prepare_prompt(
     note = await prepare_external(
         ctx,
         agent_id,
-        attempt_id=first.key,
+        attempt_id=external_preparation_key(first.key),
         turn=TurnFacts(
             newest_text=newest,
             recallable=bool(newest),

@@ -244,16 +244,7 @@ class MeivaRuntimeSession:
 
     def interrupt(self, request: StopRequest) -> bool:
         turn = self._ctx.native_turn
-        incarnation = self._ctx.original_incarnation
-        if (
-            self._closed
-            or turn is None
-            or incarnation is None
-            or request.generation != incarnation.generation
-            or (request.lease_id, request.turn) != (turn.lease_id, turn.turn)
-        ):
-            return False
-        return turn.accept_stop(request)
+        return not self._closed and turn is not None and turn.accept_stop(request)
 
     def background_work(self) -> BackgroundWork:
         return BackgroundWork()

@@ -2,10 +2,12 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from psycopg import AsyncConnection
 
+from base.agents.history.runtime_locators import anchor_digest, source_key
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.runtime_events.boundaries import repair_turn_boundaries
@@ -13,16 +15,21 @@ from base.agents.runtime_events.model import (
     MAX_SEAL_EVENTS,
     EffectIntent,
     EffectKind,
+    IndexedEvent,
     SealBatch,
     SealEvent,
     key_bytes,
     publication_receipt_digest,
 )
 from base.agents.runtime_events.pending_publication import (
+    remember_observed_record_reply,
     resolve_pending_publications,
     warn_unattributed_publications,
 )
-from base.agents.runtime_events.record_publication import record_publication_start
+from base.agents.runtime_events.record_publication import (
+    REQUIRED_RECORD_INPUT,
+    record_publication_start,
+)
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
 from base.agents.runtime_events.timing import (
     MAX_TIMELINE_OBSERVATIONS,
@@ -30,7 +37,7 @@ from base.agents.runtime_events.timing import (
     BlockObservation,
     ObservationLedger,
 )
-from base.api_contracts.runtime_event import RuntimeEventKind
+from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
@@ -93,6 +100,33 @@ async def timeline_schema[Row](conn: AsyncConnection[Row]) -> bool:
             )
         ).fetchone()
         is not None
+    )
+
+
+_PICKUP_SOURCE = "external-inbox-pickup"
+
+
+def external_input_pickup_key(agent: int, inbound_id: int) -> str:
+    return source_key(agent, _PICKUP_SOURCE, str(inbound_id), RuntimeEventKind.INPUT_ACK.value)
+
+
+# meiva:link agent/graph/docs/harness-foreground.md
+def external_input_pickup_event(
+    agent: int, scope: TimelineScope, inbound_id: int, at: datetime
+) -> IndexedEvent:
+    kind = RuntimeEventKind.INPUT_ACK
+    return IndexedEvent(
+        epoch=scope.epoch,
+        context_id=scope.context_id,
+        kind=kind,
+        source_key=external_input_pickup_key(agent, inbound_id),
+        semantic_digest=anchor_digest({"inbound_id": inbound_id, "phase": "pickup"}),
+        provenance=RuntimeProvenance.INBOUND,
+        visible=True,
+        block_id=timeline_id(_PICKUP_SOURCE, f"{agent}/{inbound_id}"),
+        fact_ref=inbound_id,
+        started_at=at,
+        ended_at=at,
     )
 
 
@@ -209,6 +243,16 @@ async def append_batches[Row](
 class _ActiveRecordBinding:
     binding_id: UUID
     legacy_settled_cut: int
+    process_generation: int
+
+
+@dataclass(frozen=True)
+class ObservedRecordReply:
+    block_id: UUID
+    turn_id: UUID
+    offset: int
+    digest: str
+    process_generation: int
 
 
 async def reconcile_record_publications(
@@ -219,6 +263,7 @@ async def reconcile_record_publications(
     observations: ObservationLedger,
     *,
     ended_turn: UUID | None,
+    observed_reply: ObservedRecordReply | None = None,
 ) -> None:
     agent_id = incarnation.agent_id
     mode = UserDeliveryMode(scope.mode)
@@ -230,23 +275,50 @@ async def reconcile_record_publications(
             conn,
             _ActiveRecordBinding,
             """
-            SELECT b.binding_id, w.legacy_settled_cut FROM runtime_record_bindings b
+            SELECT b.binding_id, w.legacy_settled_cut, b.process_generation
+            FROM runtime_record_bindings b
             JOIN runtime_source_watermarks w USING (binding_id)
             WHERE b.agent_id=%s AND b.epoch=%s AND b.state='active' AND w.source_kind='record'
               AND concat(b.epoch, '/', b.harness, '/', b.session_id)=%s
               AND EXISTS (
+                  SELECT 1 FROM agent_runtime_streams s WHERE s.agent_id=b.agent_id
+                  AND s.epoch=b.epoch AND s.context_id=%s AND s.active
+              )
+              AND EXISTS (
                   SELECT 1 FROM runtime_source_facts f
                   WHERE f.binding_id=b.binding_id AND f.source_kind='record'
-                    AND f.fact_key LIKE 'timeline-publication-pending:%%'
+                    AND (f.fact_key LIKE 'timeline-publication-pending:%%'
+                         OR (%s AND f.fact_key=%s))
               )
             """,
-            (agent_id, scope.epoch, origin),
+            (
+                agent_id,
+                scope.epoch,
+                origin,
+                scope.context_id,
+                observed_reply is not None,
+                REQUIRED_RECORD_INPUT,
+            ),
         )
         if binding is None:
             return
         boundary = await record_publication_start(
             conn, binding.binding_id, binding.legacy_settled_cut, ()
         )
+        if (
+            observed_reply is not None
+            and boundary.admission
+            and observed_reply.process_generation == binding.process_generation
+            and observed_reply.offset >= binding.legacy_settled_cut
+        ):
+            _ = await remember_observed_record_reply(
+                conn,
+                binding.binding_id,
+                observed_reply.block_id,
+                str(observed_reply.turn_id),
+                observed_reply.offset,
+                observed_reply.digest,
+            )
         resolution = await resolve_pending_publications(
             conn,
             binding.binding_id,

@@ -6,7 +6,7 @@ from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.db.protocols import AsyncConnectionLike
 from base.native_process.runtime_incarnation import RuntimeWriteLease
 
-_REQUIRED = "timeline-publication-input-required"
+REQUIRED_RECORD_INPUT = "timeline-publication-input-required"
 _RECORDED = "timeline-publication-input-recorded"
 _SENT_PREFIX = "timeline-submitted-input:"
 
@@ -21,7 +21,7 @@ async def require_record_input(
         VALUES (%s, 'record', %s, %s, %s)
         ON CONFLICT (binding_id, source_kind, fact_key) DO NOTHING
         """,
-        (binding_id, _REQUIRED, digest, offset),
+        (binding_id, REQUIRED_RECORD_INPUT, digest, offset),
     )
 
 
@@ -50,7 +50,7 @@ async def record_submitted_input_keys(
         ON CONFLICT (binding_id, source_kind, fact_key) DO NOTHING
         """,
         (
-            _REQUIRED,
+            REQUIRED_RECORD_INPUT,
             [_SENT_PREFIX + wire_id(lease.harness, key) for key in input_keys],
             agent_id,
             lease.epoch,
@@ -71,7 +71,7 @@ async def _record_boundaries(
         FROM runtime_source_facts
         WHERE binding_id=%s AND source_kind='record' AND fact_key IN (%s, %s)
         """,
-        (_REQUIRED, _RECORDED, binding_id, _REQUIRED, _RECORDED),
+        (REQUIRED_RECORD_INPUT, _RECORDED, binding_id, REQUIRED_RECORD_INPUT, _RECORDED),
     )
     row = await result.fetchone()
     if row is None:

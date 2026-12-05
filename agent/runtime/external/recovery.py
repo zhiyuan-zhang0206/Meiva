@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from agent.db import ClaimedInbound
 from agent.preparation.inbound import is_human_wake_item
 from base.agents.context import MeivaContext
-from base.agents.messages.harness_input_key import recorded_input_key, row_input_key
+from base.agents.messages.harness_input_key import recorded_input_key
 from base.agents.messages.inbound import (
     EXTERNAL_DEFERRED,
     EXTERNAL_RESERVATION_FIELD,
@@ -36,15 +36,15 @@ from .harness_foreground import (
 from .harness_inbox import (
     CommitNotification,
     apply_reconciled,
-    claimed_deliverable,
-    commit_reconciled,
     defer_reconciliation,
+    delivery_recovery_rows,
     is_passive,
     mark_unconfirmed,
     reconcile_handed,
     requeue_handed,
     settle_halted_turn,
 )
+from .submission import commit_handed, repair_legacy_pickups
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,8 +179,8 @@ class DeliveryRecovery:
     async def halt(self, attempt: HaltedAttempt) -> HaltedSettlement:
         decision = await self._halt_inputs(attempt)
         for entry in decision.commit_answered:
-            await commit_reconciled(self.ctx, self.agent_id, [entry], direct=self.direct)
-            self.on_commit(human_input=entry.human)
+            if await commit_handed(self.ctx, self.agent_id, [entry], direct=self.direct):
+                self.on_commit(human_input=entry.human)
         requeued = await settle_halted_turn(
             self.ctx,
             self.agent_id,
@@ -206,10 +206,16 @@ class DeliveryRecovery:
     async def adopt_claimed(self) -> RecoveryAdoption:
         if (adopted := await self._adopt_due_continuation()) is not None:
             return adopted
-        claimed = await claimed_deliverable(
-            self.ctx, self.agent_id, direct=self.direct, include_deferred=True
+        claimed, accepted = await delivery_recovery_rows(
+            self.ctx,
+            self.agent_id,
+            direct=self.direct,
+            include_deferred=True,
+            repair_pickups=self.direct and self.ctx.seal_external_input_pickup is not None,
         )
         rows = await self._sendable_rows(claimed)
+        if self.direct:
+            await repair_legacy_pickups(self.ctx, self.agent_id, [*accepted, *rows])
         if not rows:
             return RecoveryAdoption()
         handed = group_handed_rows(
@@ -326,4 +332,4 @@ def _advance_queue(work: ContinuationWork, keep: tuple[Handed, ...]) -> Recovery
 
 
 def _handed_of(row: ClaimedInbound) -> Handed:
-    return Handed(row_input_key(row.id, row.payload), row.id, human=is_human_wake_item(row))
+    return Handed.from_claim(row, human=is_human_wake_item(row))

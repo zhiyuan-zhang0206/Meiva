@@ -7,7 +7,6 @@ from base.agents.messages.harness_input_key import (
     HANDBACK_COUNT_FIELD,
     HANDED_KEYS_FIELD,
     INPUT_KEY_FIELD,
-    handback_count,
     handed_input_keys,
     recorded_input_key,
     row_input_key,
@@ -40,10 +39,10 @@ def test_a_group_key_names_the_input_a_row_rode_in_but_never_hands_a_row_over() 
 
 
 def test_a_count_that_is_not_a_count_is_no_handback() -> None:
-    assert handback_count({HANDBACK_COUNT_FIELD: "3"}) == 3
-    assert handback_count({HANDBACK_COUNT_FIELD: True}) == 0
-    assert handback_count({HANDBACK_COUNT_FIELD: -1}) == 0
-    assert handback_count({HANDBACK_COUNT_FIELD: "x"}) == 0
+    assert row_input_key(42, {HANDBACK_COUNT_FIELD: "3"}) == "inbound-42-handback-3"
+    assert row_input_key(42, {HANDBACK_COUNT_FIELD: True}) == "inbound-42"
+    assert row_input_key(42, {HANDBACK_COUNT_FIELD: -1}) == "inbound-42"
+    assert row_input_key(42, {HANDBACK_COUNT_FIELD: "x"}) == "inbound-42"
 
 
 def test_a_handed_back_row_is_known_by_every_key_it_was_handed_over_under() -> None:

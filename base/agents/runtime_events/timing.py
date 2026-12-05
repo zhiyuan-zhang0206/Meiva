@@ -165,6 +165,18 @@ class ObservationLedger:
         coverage = self._turns.get(turn_id)
         return coverage is not None and coverage.agent_id == agent_id
 
+    def match_record_block(
+        self, agent_id: int, kind: str, block_id: str
+    ) -> tuple[BlockIdentity, BlockObservation] | None:
+        matches = [
+            (identity, reading)
+            for identity, reading in self._blocks.items()
+            if identity.kind == kind
+            and identity.block_id == block_id
+            and self._observed_turn(agent_id, identity.turn_id)
+        ]
+        return matches[0] if len(matches) == 1 else None
+
     def match_reply(
         self, agent_id: int, block_id: str, turn_id: str | None, digest: str | None = None
     ) -> tuple[BlockIdentity, BlockObservation] | None:

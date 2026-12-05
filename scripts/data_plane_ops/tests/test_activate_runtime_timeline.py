@@ -14,6 +14,9 @@ from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
+from base.agents.inbox.rows import list_pending_inbounds
+from base.agents.messages.harness_input_key import EXTERNAL_ACCEPTED_INPUTS, INPUT_KEY_FIELD
+from base.agents.messages.inbound import EXTERNAL_ATTEMPT_EPOCH, EXTERNAL_TIMELINE_PENDING
 from base.agents.messages.kwargs import MeivaMsgType, NoteTag
 from base.agents.runtime_events.reader import active_stream, page
 from base.api_contracts.agent_contract import Harness
@@ -345,6 +348,73 @@ async def test_activate_external_harnesses_idempotent_and_continues_record_recov
         "SELECT count(*) FROM agent_runtime_effects WHERE agent_id = %s AND kind = 'publication'",
         (agent,),
     ).fetchone() == (1,)
+
+
+async def test_activate_antigravity_preserves_pending_when_only_sidecar_names_input(
+    db_url: str, db_conn: psycopg.Connection, tmp_path: Path
+) -> None:
+    harness = Harness.ANTIGRAVITY
+    agent = seed_legacy_agent(db_conn, harness=harness, machine="activate-candidate")
+    home = tmp_path / "home"
+    cwd = home / "workspaces" / "agent"
+    cwd.mkdir(parents=True)
+    session_id = str(uuid4())
+    record = provider_record_path(tmp_path, harness, session_id, cwd)
+    with db_conn.transaction():
+        inserted = db_conn.execute(
+            """
+            INSERT INTO inbound_messages (agent_id,content,source,status,created_at,claimed_at,payload)
+            VALUES (%s,'same text','user','claimed',%s,%s,
+                    jsonb_build_object(%s::text,%s::text,%s::text,0,%s::text,true,%s::text,'{}'::jsonb))
+            RETURNING id
+            """,
+            (
+                agent,
+                STAMP,
+                STAMP,
+                INPUT_KEY_FIELD,
+                "wire-candidate",
+                EXTERNAL_ATTEMPT_EPOCH,
+                EXTERNAL_TIMELINE_PENDING,
+                EXTERNAL_ACCEPTED_INPUTS,
+            ),
+        ).fetchone()
+    assert inserted is not None
+    write_external_turn(
+        record,
+        harness=harness,
+        session_id=session_id,
+        cwd=cwd,
+        turn_tag="opaque",
+        input_key="wire-candidate",
+        prompt="same text",
+        reply="Reply with opaque ownership",
+        explicit_legacy_marker=False,
+    )
+    FileSessionRegistry(harness_sessions_dir(home=home)).save(
+        SessionRecord(
+            agent_id=agent,
+            session_id=session_id,
+            cwd=str(cwd),
+            model="test-model",
+            created_at=STAMP,
+            updated_at=STAMP,
+            harness=harness,
+            generation=1,
+        )
+    )
+    result = await activate_agent(
+        db_url, agent, home=home, environ={"HOME": str(tmp_path)}, dry_run=False, new_id=uuid4
+    )
+    assert result.status is ActivationStatus.ACTIVATED
+    stream = active_stream(db_conn, agent)
+    assert stream is not None
+    events = page(db_conn, agent, stream, first=1, last=stream.last_seq)
+    assert [(row.kind, row.turn_id) for row in events] == [("reply", None)]
+    assert read_indexed_payloads(db_conn, agent, harness=harness, record_path=record) == [
+        "Reply with opaque ownership"
+    ]
+    assert {row.id for row in list_pending_inbounds(db_conn, agent)} == {inserted[0]}
 
 
 async def test_activate_external_reuses_existing_active_binding_and_advances_unsealed_tail(

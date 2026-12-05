@@ -256,6 +256,10 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._turn_seq += 1
         return f"turn-{self._turn_seq}"
 
+    @property
+    def latest_turn_id(self) -> str | None:
+        return f"turn-{self._turn_seq}" if self._turn_seq else None
+
     # meiva:note
     # A process starts one generation above the last one this session's record names, so the count
     # keeps growing across sessions and across restarts of the host, not only across respawns of one

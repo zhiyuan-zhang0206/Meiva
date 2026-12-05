@@ -8,10 +8,17 @@ from psycopg import AsyncConnection, Connection
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.harness_input_key import (
+    EXTERNAL_ACCEPTED_INPUTS,
+    INPUT_KEY_FIELD,
+    external_input_is_confirmed,
     handed_input_keys,
 )
 from base.agents.messages.image_dimensions import ImageDimensions
-from base.agents.messages.inbound import InboundKind, payload_browser_send_id
+from base.agents.messages.inbound import (
+    EXTERNAL_ATTEMPT_EPOCH,
+    InboundKind,
+    payload_browser_send_id,
+)
 from base.agents.messages.inbound_images import (
     inbound_image_dimensions,
     inbound_upload_files,
@@ -72,6 +79,39 @@ class SentRow:
         return handed_input_keys(self.id, self.payload)
 
 
+@dataclass(frozen=True, slots=True)
+class RecordInputScope:
+    epoch: int
+    harness: str
+    sealed_lookup: bool = False
+
+    def keys(self, row: SentRow) -> tuple[str, ...]:
+        payload = row.payload
+        if payload is None or EXTERNAL_ACCEPTED_INPUTS not in payload:
+            return row.input_keys
+        if self.harness == "antigravity":
+            return ()
+        if self.sealed_lookup:
+            return row.input_keys
+        accepted = tuple(
+            key for key in row.input_keys if external_input_is_confirmed(payload, key, self.epoch)
+        )
+        current = payload.get(INPUT_KEY_FIELD)
+        if (
+            self.harness in ("claude_code", "codex")
+            and payload.get(EXTERNAL_ATTEMPT_EPOCH) == self.epoch
+            and isinstance(current, str)
+            and current
+            and current not in accepted
+        ):
+            return (*accepted, current)
+        return accepted
+
+
+def _input_keys(row: SentRow, scope: RecordInputScope | None) -> tuple[str, ...]:
+    return row.input_keys if scope is None else scope.keys(row)
+
+
 # meiva:note
 # The inbox rows that account for the person's inputs in a stretch of the record, found by the one fact that ties them: the
 # row's input key gives the id the CLI kept (`wire_id`), so a row of the record is matched to its inbox row by id and by no
@@ -99,6 +139,7 @@ def load_sent_rows(
     until: datetime,
     wanted: Mapping[str, InputRow],
     wire_id: Callable[[str], str],
+    scope: RecordInputScope | None = None,
 ) -> Found:
     pending = dict(wanted)
     found: list[SentRow] = []
@@ -107,7 +148,7 @@ def load_sent_rows(
         batch = _batch(conn, agent_id, until + CLAIM_SLACK, scanned)
         scanned += len(batch)
         found.extend(row for row, _claimed in batch)
-        _settle(pending, batch, wire_id)
+        _settle(pending, batch, wire_id, scope)
         if len(batch) < BATCH_ROWS:
             break
     if scanned >= MAX_ROWS:
@@ -121,7 +162,7 @@ def load_sent_rows(
             count=len(pending),
             scanned=scanned,
         )
-    mine = _matched_rows(found, wanted, wire_id)
+    mine = _matched_rows(found, wanted, wire_id, scope)
     ordered = sorted(
         mine, key=lambda row: (row.created_at or datetime.min.replace(tzinfo=UTC), row.id)
     )
@@ -134,6 +175,7 @@ async def load_sealed_sent_rows(
     *,
     wanted: Mapping[str, InputRow],
     wire_id: Callable[[str], str],
+    scope: RecordInputScope | None = None,
 ) -> Found:
     if not wanted:
         return Found([], 0)
@@ -149,7 +191,7 @@ async def load_sealed_sent_rows(
         """,
         (agent_id, until, list(DELIVERABLE_KINDS), MAX_ROWS),
     )
-    return Found(list(reversed(_matched_rows(rows, wanted, wire_id))), len(rows))
+    return Found(list(reversed(_matched_rows(rows, wanted, wire_id, scope))), len(rows))
 
 
 def quoted_inbound_matches(
@@ -169,9 +211,12 @@ def quoted_inbound_matches(
 
 
 def _matched_rows(
-    found: Sequence[SentRow], wanted: Mapping[str, InputRow], wire_id: Callable[[str], str]
+    found: Sequence[SentRow],
+    wanted: Mapping[str, InputRow],
+    wire_id: Callable[[str], str],
+    scope: RecordInputScope | None,
 ) -> list[SentRow]:
-    return [row for row in found if any(wire_id(key) in wanted for key in row.input_keys)]
+    return [row for row in found if any(wire_id(key) in wanted for key in _input_keys(row, scope))]
 
 
 # meiva:note
@@ -181,8 +226,10 @@ def _settle(
     pending: dict[str, InputRow],
     batch: Sequence[tuple[SentRow, datetime | None]],
     wire_id: Callable[[str], str],
+    scope: RecordInputScope | None,
 ) -> None:
-    for key in _matched_keys([row for row, _claimed in batch], wire_id) & pending.keys():
+    matched = {wire_id(key) for row, _ in batch for key in _input_keys(row, scope)}
+    for key in matched & pending.keys():
         del pending[key]
     oldest_claim = min((c for _row, c in batch if c is not None), default=None)
     if oldest_claim is None:
@@ -190,10 +237,6 @@ def _settle(
     for wire, stamp in list(pending.items()):
         if oldest_claim < stamp.stamp - CLAIM_SLACK:
             del pending[wire]
-
-
-def _matched_keys(rows: Sequence[SentRow], wire_id: Callable[[str], str]) -> set[str]:
-    return {wire_id(key) for row in rows for key in row.input_keys}
 
 
 # meiva:note
@@ -252,11 +295,13 @@ def _row(values: tuple[object, ...]) -> SentRow:
             raise ValueError(f"an inbox row of an unexpected shape: {values!r}")
 
 
-def sent_inputs(rows: Sequence[SentRow]) -> dict[str, list[TimelineItem]]:
+def sent_inputs(
+    rows: Sequence[SentRow], *, scope: RecordInputScope | None = None
+) -> dict[str, list[TimelineItem]]:
     grouped: dict[str, list[TimelineItem]] = {}
     for row in rows:
         item = row_item(row)
-        for key in row.input_keys:
+        for key in _input_keys(row, scope):
             items = grouped.setdefault(key, [])
             if item is not None:
                 items.append(item)

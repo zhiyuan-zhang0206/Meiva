@@ -670,7 +670,7 @@ async def test_external_drafts_long_turn_evicts_old_tools_and_preserves_steered_
         session_id,
     )
     await observer.observe(
-        AssistantText("long-1", "MEIVA_DISPLAY_TO_USER\nEval is running smoothly."),
+        AssistantText("long-1", "MEIVA_DISPLAY_TO_USER\nEval is running smoothly.", generation=1),
         session_id,
     )
 

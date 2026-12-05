@@ -13,7 +13,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.cancel import CancelReport
 from base.lm.harness.engine import CloseEvidence
 from base.lm.harness.process import process_proven_gone
-from base.native_process.runtime_incarnation import RuntimeIncarnation
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StopTarget
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +27,10 @@ class ExternalStop:
     @property
     def identity(self) -> Jsonb:
         return Jsonb(asdict(self))
+
+    @property
+    def turn_target(self) -> StopTarget:
+        return StopTarget(self.process_generation, self.session_id, self.turn_id)
 
 
 type StopState = Literal["requested", "unknown", "stopped", "target_gone", "fenced"]
@@ -83,12 +87,17 @@ async def record_stop(
     pool = ctx.ops_pool
     if pool is None:
         return
+    incarnation = ctx.require_original_incarnation(agent_id)
+    if target.runtime_generation != str(incarnation.generation):
+        return
     async with async_write_transaction(pool) as conn:
-        await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
+        await lock_inbound_owner(conn, agent_id, incarnation=incarnation)
         _ = await conn.execute(
             "UPDATE inbound_messages SET status=CASE WHEN %s THEN 'done' ELSE 'claimed' END, "
             "payload=jsonb_set(payload,'{external_stop}',payload->'external_stop' || "
-            "jsonb_build_object('state',%s::text,'cancel',%s::jsonb,'close',%s::jsonb)) "
+            "jsonb_build_object('state',%s::text,"
+            "'cancel',COALESCE(%s::jsonb,payload->'external_stop'->'cancel'),"
+            "'close',COALESCE(%s::jsonb,payload->'external_stop'->'close'))) "
             "WHERE agent_id=%s AND id=%s AND status='claimed' AND "
             "payload->'external_stop'->'target'=%s::jsonb",
             (

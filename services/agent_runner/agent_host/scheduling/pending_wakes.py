@@ -11,6 +11,7 @@ from base.agents.messages.inbound import (
     EXTERNAL_DEFERRED,
     EXTERNAL_INBOUND_KINDS,
     EXTERNAL_LATE_RECORD_CHECK,
+    external_claim_matches_active_epoch,
     external_continuation_ready,
     not_passive_inbound,
 )
@@ -19,10 +20,9 @@ from base.agents.recovery.breaker import PENDING_WAKE_RETRIES_HALT
 
 # meiva:note
 # Scan new inputs and explicit controls; never revive an expired turn, and never wake an idle
-# agent for a passive lifecycle note. An idling agent on an external harness whose inbox still holds
-# a row claimed for the harness is woken too: no invocation is running to settle it, so a crash or a
-# restart left it handed over and unacknowledged, and the turn this wake starts reconciles it against
-# the harness's record and delivers it again only when the record has no trace of it.
+# agent for a passive lifecycle note. Wake an idle external harness for a claim its active epoch can
+# reconcile or a reservation it can refund. A retired epoch's submitted attempt remains historical
+# evidence; its successor cannot verify or replay it.
 # meiva:link agent/graph/docs/harness-foreground.md
 async def scan_rows(
     pool: AsyncConnectionPool[psycopg.AsyncConnection],
@@ -44,12 +44,13 @@ async def scan_rows(
                     "WHERE handed.agent_id=agents_meta.id AND handed.kind = ANY(%s) "
                     "AND ((handed.status='claimed' "
                     "AND handed.payload->>'native_claim_lease' IS NULL "
-                    "AND {handed_not_passive} "
+                    "AND {handed_not_passive} AND {claim_epoch_matches} "
                     "AND (NOT COALESCE(handed.payload ? %s, false) "
                     "OR handed.payload ? %s)) OR ({continuation_ready})))))"
                 ).format(
                     pending_wake=pgsql.SQL(pending_wake_inbound("pending")),
                     handed_not_passive=pgsql.SQL(not_passive_inbound("handed")),
+                    claim_epoch_matches=pgsql.SQL(external_claim_matches_active_epoch("handed")),
                     recovery=pgsql.SQL(PENDING_WAKE_RETRIES_HALT),
                     continuation_ready=pgsql.SQL(external_continuation_ready("handed")),
                 ),

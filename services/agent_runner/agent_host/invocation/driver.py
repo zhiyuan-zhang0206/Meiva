@@ -68,6 +68,7 @@ def hosted_native_stops(
             number,
             partial(claim_stop_request, pool, incarnation, number),
             started_at=started_at,
+            generation=incarnation.generation,
         )
         await write_boundary(turn, "opened", started_at)
         return turn

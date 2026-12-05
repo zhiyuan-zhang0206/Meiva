@@ -19,6 +19,7 @@ from base.native_process.runtime_incarnation import (
     RowVerdict,
     StopReceipt,
     StopRequest,
+    StopTarget,
 )
 from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S
 
@@ -206,11 +207,13 @@ class NativeTurn:
         poll_stop: Callable[[Literal["restart"] | None], Awaitable[StopRequest | None]],
         *,
         started_at: datetime | None = None,
+        generation: UUID | None = None,
     ) -> None:
         self.agent_id = agent_id
         self.lease_id = lease_id
         self.turn = turn
         self.started_at: datetime | None = started_at
+        self._stop_target = StopTarget(generation, lease_id, turn)
         self.context_version = 0
         self.poll_stop = poll_stop
         self.deliver_stop: Callable[[StopRequest], bool] = self.accept_stop
@@ -235,8 +238,8 @@ class NativeTurn:
         return attempts
 
     def accept_stop(self, request: StopRequest) -> bool:
-        if (request.lease_id, request.turn) != (self.lease_id, self.turn):
-            raise ValueError("stop request targets a different Native turn")
+        if not self._stop_target.matches_turn(request.target):
+            return False
         if request.command_id in self._effective_stops or self.active_stop is not None:
             return False
         saved = self._requests.setdefault(request.command_id, request)

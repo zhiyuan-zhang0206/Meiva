@@ -38,6 +38,12 @@ import {
   submitUploadedFiles,
 } from "./upload-delivery";
 
+function pendingBridgeHeaders(inboundIds: readonly number[]) {
+  return inboundIds.length === 0
+    ? undefined
+    : { "X-Meiva-Pending-Bridge": inboundIds.slice(-128).join(",") };
+}
+
 export type Api = ReturnType<typeof createApi>;
 
 // meiva:note
@@ -73,9 +79,10 @@ export function createApi(http: Http) {
     getConversationSnapshot: (
       agentId: number,
       signal?: AbortSignal,
+      pendingIds: readonly number[] = [],
     ): Promise<ConversationSnapshotResponse> => {
       const path = `/api/agents/${agentId}/conversation-snapshot`;
-      return f(path, { signal }).then(
+      return f(path, { signal, headers: pendingBridgeHeaders(pendingIds) }).then(
         ok<ConversationSnapshotResponse>,
       );
     },
@@ -132,8 +139,10 @@ export function createApi(http: Http) {
       return f(agentShellPath(agentId, sessionId, lines), { signal }).then(ok<ShellCapture>);
     },
 
-    getPendingMessages: (agentId: number, signal?: AbortSignal): Promise<PendingInbound[]> => {
-      return f(`/api/agents/${agentId}/pending`, { signal }).then(ok<PendingInbound[]>);
+    getPendingMessages: (
+      agentId: number, signal?: AbortSignal, pendingIds: readonly number[] = [],
+    ): Promise<PendingInbound[]> => {
+      return f(`/api/agents/${agentId}/pending`, { signal, headers: pendingBridgeHeaders(pendingIds) }).then(ok<PendingInbound[]>);
     },
 
     getCommands: (agentId?: number | null): Promise<CommandItem[]> => {

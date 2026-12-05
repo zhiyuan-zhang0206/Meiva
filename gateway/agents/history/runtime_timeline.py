@@ -14,6 +14,8 @@ from pydantic import BaseModel, Field
 from base.agents.history.checkpoint_segment import read_native_body_batch
 from base.agents.history.runtime_locators import MAX_BODY_BATCH, NativeBodyBatch
 from base.agents.history.timeline_item import ResolvedTimelineBody, TimelineItem
+from base.agents.history.transcript_timeline.sent import SentRow, row_item
+from base.agents.messages.inbound import EXTERNAL_TIMELINE_PICKUP
 from base.agents.messages.quote import RuntimeQuoteEvidence
 from base.agents.runtime_events import reader
 from base.agents.runtime_events.live_drafts import read_live_drafts
@@ -40,6 +42,7 @@ from base.api_contracts.runtime_event import (
     format_utc_ms,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.db.rows import query_all
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.history.configuration import request_timeline_read
 from gateway.agents.history.record_timeline import (
@@ -90,6 +93,7 @@ async def resolve_rows(
     | None = None,
 ) -> dict[int, ResolvedTimelineBody]:
     groups, native = _body_groups(rows, bindings)
+    input_acks = [row for row in rows if row.has_inbox_input]
     resolved: dict[int, ResolvedTimelineBody] = {}
     capabilities: dict[str, RecordBodyCapability] = {}
     probe_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -119,7 +123,10 @@ async def resolve_rows(
         for chunk in binding.chunks(group):
             resolved.update(await _resolve_external(request, binding, chunk, mode, capability))
 
-    if not native and not groups:
+    async def resolve_input_acks() -> None:
+        resolved.update(await asyncio.to_thread(_resolve_input_acks, request, input_acks))
+
+    if not (native or groups or input_acks):
         return resolved
     timeout = gateway_config(request).timeline_read_timeout_seconds
     try:
@@ -132,22 +139,53 @@ async def resolve_rows(
             tasks.extend(
                 resolve_external_chunks(bindings[key], group) for key, group in groups.items()
             )
+            if input_acks:
+                tasks.append(resolve_input_acks())
             _ = await asyncio.gather(*tasks)
     except TimeoutError:
-        resolved.update(
-            (
-                row.seq,
-                ResolvedTimelineBody(
-                    seq=str(row.seq),
-                    source_key=row.event().source_key,
-                    body_state=RuntimeBodyState.TIMEOUT,
-                ),
-            )
-            for row in rows
-            if row.seq not in resolved
-            and (row.binding_id is not None or row.checkpoint_id is not None)
-        )
+        resolved.update(_body_timeouts(rows, resolved))
     return resolved
+
+
+def _body_timeouts(
+    rows: list[reader.EventRow], resolved: dict[int, ResolvedTimelineBody]
+) -> dict[int, ResolvedTimelineBody]:
+    return {
+        row.seq: ResolvedTimelineBody(
+            seq=str(row.seq),
+            source_key=row.event().source_key,
+            body_state=RuntimeBodyState.TIMEOUT,
+        )
+        for row in rows
+        if row.seq not in resolved
+        and (row.has_inbox_input or row.binding_id is not None or row.checkpoint_id is not None)
+    }
+
+
+def _resolve_input_acks(
+    request: Request, acks: list[reader.EventRow]
+) -> dict[int, ResolvedTimelineBody]:
+    with gateway_state(request).db_pool.connection() as conn:
+        inputs = query_all(
+            conn,
+            SentRow,
+            "SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at "
+            "FROM inbound_messages WHERE id=ANY(%s) AND kind='chat' "
+            "AND (status='done' OR payload->%s = 'true'::jsonb)",
+            ([row.fact_ref for row in acks], EXTERNAL_TIMELINE_PICKUP),
+        )
+    items = {(row.agent_id, row.id): row_item(row) for row in inputs}
+    return {
+        row.seq: ResolvedTimelineBody(
+            seq=str(row.seq),
+            source_key=row.event().source_key,
+            body_state=RuntimeBodyState.AVAILABLE,
+            item=item,
+        )
+        for row in acks
+        if row.fact_ref is not None
+        and (item := items.get((row.agent_id, row.fact_ref))) is not None
+    }
 
 
 type _NativeBatchKey = tuple[int, int, str, int]
@@ -251,7 +289,10 @@ class PageSelector(BaseModel):
 def _snapshot(
     request: Request, agent_id: int, selector: PageSelector
 ) -> tuple[
-    _TimelineWindow, list[reader.EventRow], dict[UUID, reader.RecordBinding], UserDeliveryMode
+    _TimelineWindow,
+    list[reader.EventRow],
+    dict[UUID, reader.RecordBinding],
+    UserDeliveryMode,
 ]:
     with gateway_state(request).db_pool.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -304,6 +345,7 @@ def _snapshot(
                 epoch=None if previous is None else previous.epoch,
             )
         )
+        bindings = reader.record_bindings(conn, rows)
         return (
             _window(
                 conn,
@@ -318,7 +360,7 @@ def _snapshot(
                 page_floor=page_floor,
             ),
             rows,
-            reader.record_bindings(conn, rows),
+            bindings,
             mode,
         )
 
@@ -361,7 +403,7 @@ def _window(
         fence=[str(block) if block is not None else None for _, block in fence[:MAX_BODY_BATCH]],
         fence_after_seq=str(fence[MAX_BODY_BATCH - 1][0]) if len(fence) > MAX_BODY_BATCH else None,
         reset_window=reset,
-        quote_eligible=[str(row.seq) for row in rows if row.quote_eligible],
+        quote_eligible=[str(row.seq) for row in rows if row.can_quote],
         items=[],
         delivery_mode=mode,
     )
@@ -378,19 +420,7 @@ def _reply_publication_key(item: TimelineItem) -> str | None:
 def event_body(kind: RuntimeEventKind, item: TimelineItem) -> RuntimeEventBody:
     match kind:
         case RuntimeEventKind.INPUT:
-            return RuntimeInputBody(
-                text=item.payload,
-                created_at=item.created_at,
-                source=item.source,
-                inbound_id=item.inbound_id,
-                browser_send_id=(
-                    browser_send_id(item.browser_send_id) if item.source == "user" else None
-                ),
-                quote=item.quote,
-                images=item.images,
-                image_dimensions=item.image_dimensions,
-                files=item.files,
-            )
+            return _input_body(item)
         case RuntimeEventKind.REPLY:
             return RuntimeReplyBody(
                 text=item.payload,
@@ -443,6 +473,20 @@ def event_body(kind: RuntimeEventKind, item: TimelineItem) -> RuntimeEventBody:
             )
 
 
+def _input_body(item: TimelineItem) -> RuntimeInputBody:
+    return RuntimeInputBody(
+        text=item.payload,
+        created_at=item.created_at,
+        source=item.source,
+        inbound_id=item.inbound_id,
+        browser_send_id=browser_send_id(item.browser_send_id) if item.source == "user" else None,
+        quote=item.quote,
+        images=item.images,
+        image_dimensions=item.image_dimensions,
+        files=item.files,
+    )
+
+
 def _has_external_pending(
     rows: list[reader.EventRow], resolved: dict[int, ResolvedTimelineBody]
 ) -> bool:
@@ -456,16 +500,23 @@ def _has_external_pending(
 
 
 def _settled_event(
-    row: reader.EventRow, entry: ResolvedTimelineBody | None, *, clear_pending: bool
+    row: reader.EventRow,
+    entry: ResolvedTimelineBody | None,
+    *,
+    clear_pending: bool,
 ) -> RuntimeEventV2:
     item = entry.item if entry is not None else None
     if item is not None and clear_pending and row.binding_id is not None and item.activity_pending:
         item = item.model_copy(update={"activity_pending": None})
-    body = event_body(RuntimeEventKind(row.kind), item) if item is not None else None
+    presented_kind = RuntimeEventKind.INPUT if row.has_inbox_input else None
+    body = (
+        event_body(presented_kind or RuntimeEventKind(row.kind), item) if item is not None else None
+    )
     return row.event(
         body,
         state=entry.body_state if entry is not None else None,
         source_identity=_source_identity(item),
+        kind=presented_kind,
     )
 
 
@@ -547,7 +598,12 @@ async def get_runtime_timeline(
         request, agent_id
     )
     window.items.extend(
-        _settled_event(row, resolved.get(row.seq), clear_pending=clear_pending) for row in rows
+        _settled_event(
+            row,
+            resolved.get(row.seq),
+            clear_pending=clear_pending,
+        )
+        for row in rows
     )
     await _attach_active_drafts(request, agent_id, selector, window)
     return TimelinePage.model_validate(

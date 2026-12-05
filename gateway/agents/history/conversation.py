@@ -1,6 +1,6 @@
 """Selected-agent pending inbounds and token usage refreshed together on stream attach."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from base.db import agent_exists
@@ -21,11 +21,13 @@ class ConversationSnapshotResponse(BaseModel):
     "/api/agents/{agent_id}/conversation-snapshot",
     dependencies=[Depends(deny_isolated_result_read)],
 )
-def get_conversation_snapshot(agent_id: int, request: Request) -> ConversationSnapshotResponse:
+def get_conversation_snapshot(
+    agent_id: int, request: Request, response: Response
+) -> ConversationSnapshotResponse:
     with gateway_state(request).db_pool.connection() as conn:
         if not agent_exists(conn, agent_id):
             raise HTTPException(404, "Agent not found")
     return ConversationSnapshotResponse(
         token_usage=get_token_usage(agent_id, request),
-        pending=get_pending_messages(agent_id, request),
+        pending=get_pending_messages(agent_id, request, response),
     )

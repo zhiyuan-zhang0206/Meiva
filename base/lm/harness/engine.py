@@ -109,6 +109,12 @@ class CloseEvidence:
 
 
 @runtime_checkable
+class LatestTurnReporting(Protocol):
+    @property
+    def latest_turn_id(self) -> str | None: ...
+
+
+@runtime_checkable
 class CloseIsolationReporting(Protocol):
     @property
     def close_isolated(self) -> bool | None: ...

@@ -260,24 +260,37 @@ async def _observe_publication(
     identity, _ = match
     if (saved := prior.get(identity.turn_id)) is not None:
         return _prior_attribution(row, saved)
-    prior[identity.turn_id] = await _consume_observation(conn, binding_id, row, identity.turn_id)
-    return "confirmed"
+    saved = await remember_observed_record_reply(
+        conn, binding_id, row.block_id, identity.turn_id, row.start_pos, row.text_digest
+    )
+    prior[identity.turn_id] = saved
+    return _prior_attribution(row, saved)
 
 
-async def _consume_observation(
-    conn: AsyncConnection, binding_id: UUID, row: PendingPublication, turn: str
+async def remember_observed_record_reply(
+    conn: AsyncConnection, binding_id: UUID, block: UUID, turn: str, offset: int, digest: str
 ) -> _ConsumedObservation:
-    key = f"{_OBSERVATION}{row.block_id}:{turn}"
-    _ = await conn.execute(
+    key = f"{_OBSERVATION}{block}:{turn}"
+    result = await conn.execute(
         """
         INSERT INTO runtime_source_facts
             (binding_id, source_kind, fact_key, content_digest, source_offset)
         VALUES (%s, 'record', %s, %s, %s)
         ON CONFLICT DO NOTHING
+        RETURNING fact_key
         """,
-        (binding_id, key, row.text_digest, row.start_pos),
+        (binding_id, key, digest, offset),
     )
-    return _ConsumedObservation(key, row.start_pos, row.text_digest)
+    if await result.fetchone() is not None:
+        return _ConsumedObservation(key, offset, digest)
+    (saved,) = await aquery_all(
+        conn,
+        _ConsumedObservation,
+        "SELECT fact_key,source_offset,content_digest FROM runtime_source_facts"
+        " WHERE binding_id=%s AND source_kind='record' AND fact_key=%s",
+        (binding_id, key),
+    )
+    return saved
 
 
 def _unique_observation(prior: dict[str, _ConsumedObservation]) -> _ConsumedObservation | None:

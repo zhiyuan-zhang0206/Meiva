@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 
 import psycopg
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from langchain_core.messages import AIMessage, BaseMessage
 from psycopg_pool import ConnectionPool
 
@@ -21,6 +21,7 @@ from base.agents.history.context_response import (
     context_breakdown_response,
     read_agent_model_config,
 )
+from base.agents.history.runtime_locators import MAX_BODY_BATCH
 from base.agents.inbox.attention.model import AttentionPolicy
 from base.agents.inbox.attention.store import remind_if_due
 from base.agents.inbox.chat_delivery import ClientMessageConflictError, claim_fresh_chat_key
@@ -428,15 +429,45 @@ def get_last_message(
     return LastMessageResponse(text=row[0] or None)
 
 
+_PENDING_BRIDGE_HEADER = "X-Meiva-Pending-Bridge"
+
+
+def _pickup_shadow_ids(request: Request) -> list[int]:
+    header = request.headers.get(_PENDING_BRIDGE_HEADER, "")
+    if not header:
+        return []
+    if len(header) > MAX_BODY_BATCH * 20:
+        raise HTTPException(422, "Pending bridge exceeds its input limit")
+    values = header.split(",")
+    if len(values) > MAX_BODY_BATCH or any(
+        not value.isascii() or not value.isdecimal() or len(value) > 19 for value in values
+    ):
+        raise HTTPException(422, "Pending bridge requires valid inbound IDs")
+    ids = [int(value) for value in values]
+    if any(not 0 < row_id < 2**63 for row_id in ids):
+        raise HTTPException(422, "Pending bridge requires valid inbound IDs")
+    return ids
+
+
 @router.get(
     "/api/agents/{agent_id}/pending",
     dependencies=[Depends(deny_isolated_result_read)],
-    description="Chat inbounds still queued for the agent, oldest first. The web UI shows them\nin a compact strip above the composer. Native chats leave the strip when\nclaimed. External-harness chats stay visible until provider acceptance moves\nthem to the timeline or delivery uncertainty is recorded. A multimodal\nmessage carries its image reference urls (`images`) so the strip can\nrender thumbnails before delivery. Each row also carries `sender`, the\nclosed category of its `source` tag (user / agent / automation / system),\nso a client selects human-originated rows without parsing the tag.\n\nReturns an empty list for a nonexistent agent.",
+    description="Chat inbounds waiting for pickup, oldest first. The web UI joins these "
+    "to the timeline by inbound ID so a message stays visible during pickup.",
 )
-def get_pending_messages(agent_id: int, request: Request) -> list[PendingInbound]:
-
+def get_pending_messages(
+    agent_id: int, request: Request, response: Response
+) -> list[PendingInbound]:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers.add_vary_header(_PENDING_BRIDGE_HEADER)
+    shadow_ids = _pickup_shadow_ids(request)
     with gateway_state(request).db_pool.connection() as conn:
-        rows = list_pending_inbounds(conn, agent_id)
+        rows = list_pending_inbounds(
+            conn,
+            agent_id,
+            pickup_shadow_limit=MAX_BODY_BATCH,
+            pickup_shadow_ids=shadow_ids,
+        )
     return [
         PendingInbound(
             id=r.id,

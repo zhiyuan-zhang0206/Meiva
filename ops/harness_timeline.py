@@ -29,6 +29,7 @@ from base.agents.history.transcript_timeline.record.read import (
     read_window,
 )
 from base.agents.history.transcript_timeline.sent import (
+    RecordInputScope,
     load_sent_rows,
     quoted_inbound_matches,
     sent_inputs,
@@ -188,6 +189,7 @@ def read_harness_body_batch(
         )
 
     def load_sent(until: datetime, wanted: Mapping[str, InputRow]) -> dict[str, list[TimelineItem]]:
+        scope = RecordInputScope(batch.epoch, batch.harness, sealed_lookup=True)
         with pool.connection() as conn, conn.transaction():
             _ = conn.execute("SET TRANSACTION READ ONLY")
             rows = load_sent_rows(
@@ -196,8 +198,9 @@ def read_harness_body_batch(
                 until=until,
                 wanted=wanted,
                 wire_id=lambda key: wire_id(batch.harness, key),
+                scope=scope,
             )
-        return sent_inputs(rows.rows)
+        return sent_inputs(rows.rows, scope=scope)
 
     return read_record_bodies(
         batch,

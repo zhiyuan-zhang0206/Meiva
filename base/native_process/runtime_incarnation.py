@@ -94,6 +94,28 @@ class RowVerdict(BaseModel):
 type StopKind = Literal["interrupt", "restart", "terminate", "self_restart", "stall", "shutdown"]
 
 
+@dataclass(frozen=True, slots=True)
+class StopTarget:
+    generation: UUID | int | None
+    owner_id: UUID | str | None
+    turn: int | str | None = None
+
+    def matches_owner(self, generation: UUID | int | None, owner_id: UUID | str | None) -> bool:
+        return (
+            self.generation not in (None, 0)
+            and bool(self.owner_id)
+            and self.generation == generation
+            and self.owner_id == owner_id
+        )
+
+    def matches_turn(self, other: StopTarget) -> bool:
+        return (
+            self.matches_owner(other.generation, other.owner_id)
+            and self.turn is not None
+            and self.turn == other.turn
+        )
+
+
 class StopRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
     command_id: int
@@ -106,6 +128,10 @@ class StopRequest(BaseModel):
     scope: Literal["foreground", "session"]
     deadline: datetime
     admission_at: datetime
+
+    @property
+    def target(self) -> StopTarget:
+        return StopTarget(self.generation, self.lease_id, self.turn)
 
 
 class StopReceipt(BaseModel):

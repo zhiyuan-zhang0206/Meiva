@@ -326,7 +326,12 @@ async def test_live_timer_notice_survives_steer_and_keeps_separate_usage(tmp_pat
 @pytest.mark.parametrize("stop_reason", ["end_turn", "max_tokens"])
 @pytest.mark.parametrize(
     ("case", "expected_text"),
-    [("fresh-one", "ACTUAL_FRESH"), ("fresh-tool", "ACTUAL_FRESH"), ("fresh-textless", "")],
+    [
+        ("fresh-one", "ACTUAL_FRESH"),
+        ("fresh-tool", "ACTUAL_FRESH"),
+        ("fresh-record-only", "ACTUAL_FRESH"),
+        ("fresh-textless", ""),
+    ],
 )
 async def test_resumed_prompt_without_usage_ignores_timer_replay(
     tmp_path: Path, stop_reason: str, case: str, expected_text: str
@@ -346,6 +351,11 @@ async def test_resumed_prompt_without_usage_ignores_timer_replay(
         )
         _assert_reopened(harness, pid, done)
         assert done.text == expected_text and done.stop_reason == stop_reason
+        assert [
+            (e.text, e.record_only)
+            for e in harness.events
+            if isinstance(e, AssistantText) and e.turn_id == done.turn_id
+        ] == ([(expected_text, case == "fresh-record-only")] if expected_text else [])
         assert not any(
             isinstance(e, ToolUse) and e.tool_use_id == "old-timer-command" for e in harness.events
         )

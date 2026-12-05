@@ -71,6 +71,7 @@ from base.agents.incarnation.write_lease import (
     matches_runtime_writer,
     read_write_lease,
 )
+from base.agents.messages.inbound import external_claim_matches_active_epoch
 from base.agents.recovery.breaker import admit_pending_wake_locked
 from base.api_contracts.agent_contract import AgentStatus
 from base.db.protocols import AsyncConnectionLike, AsyncPool, DatabaseLike
@@ -409,13 +410,15 @@ async def admit_record_writer(
             return RuntimeIncarnation(agent_id, generation, owner, lease)
 
 
-async def _has_admissible_work(conn: AsyncConnectionLike, agent_id: int) -> bool:
+async def _has_admissible_work(conn: AsyncConnectionLike, agent_id: int, *, native: bool) -> bool:
     row = await (
         await conn.execute(
             "SELECT EXISTS (SELECT 1 FROM inbound_messages m "  # noqa: S608
             "WHERE m.agent_id = %s AND "
-            f"(({pending_wake_inbound('m')}) OR m.status = 'claimed'))",
-            (agent_id,),
+            f"(({pending_wake_inbound('m')}) OR (m.status = 'claimed' AND "
+            "((%s AND m.payload->>'native_claim_lease' IS NOT NULL) "
+            f"OR {external_claim_matches_active_epoch('m')}))))",
+            (agent_id, native),
         )
     ).fetchone()
     return row == (True,)
@@ -430,7 +433,7 @@ async def _admit_locked(
     admission_attempt_id: UUID | None,
     prepared_record: PreparedRecordActivation | None,
 ) -> tuple[UUID, RuntimeIncarnation, Event] | None:
-    if not await _has_admissible_work(conn, agent_id):
+    if not await _has_admissible_work(conn, agent_id, native=row.harness == "meiva"):
         return None
     if not await admit_pending_wake_locked(conn, agent_id):
         return None

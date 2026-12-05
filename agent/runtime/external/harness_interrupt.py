@@ -33,6 +33,7 @@ from base.lm.harness import (
 from base.lm.harness.cancel import CancelReport
 from base.lm.harness.engine import HarnessTurn, TurnEngine
 from base.log import logger
+from base.native_process.runtime_incarnation import StopTarget
 
 # meiva:note
 # This tick keeps host custody alive while a harness owns the invocation.
@@ -278,8 +279,8 @@ async def await_foreground(
     projector: TimelineNotifications,
     execute: Callable[[], Awaitable[None]],
     *,
-    foreground_turn: Callable[[], str | None] | None = None,
-    terminal_turn: Callable[[str, int], bool | None] | None = None,
+    foreground_turn: Callable[[], tuple[str | None, int]] | None = None,
+    terminal_turn: Callable[[StopTarget], bool | None] | None = None,
 ) -> CancelReport | None:
     resources = ctx.hosted_resources
     async with (
@@ -294,14 +295,19 @@ async def await_foreground(
 
         async def request_interrupt() -> None:
             if foreground_turn is not None and interrupt.command_id is not None:
-                turn_id, generation = foreground_turn(), bridge.generation
-                session_id = bridge.session_id if isinstance(bridge, HarnessBridge) else None
+                turn_id, generation = foreground_turn()
+                current_generation = bridge.generation
+                session_id = (
+                    bridge.session_id
+                    if isinstance(bridge, HarnessBridge) and current_generation == generation
+                    else None
+                )
                 dispatch.target = await request_stop(
                     ctx, agent_id, interrupt.command_id, turn_id, generation, session_id
                 )
                 if dispatch.target is None:
                     return
-                if generation == 0:
+                if generation == current_generation == 0:
                     await record_stop(
                         ctx, agent_id, dispatch.target, state="target_gone", report=None
                     )
@@ -344,23 +350,24 @@ async def _settle_external_stop(
     bridge: TurnEngine,
     target: ExternalStop,
     report: CancelReport | None,
-    terminal_turn: Callable[[str, int], bool | None],
+    terminal_turn: Callable[[StopTarget], bool | None],
 ) -> None:
-    if report is None or target.turn_id is None or report.turn_id != target.turn_id:
+    if report is None or target.turn_id is None:
         return
-    interrupted = terminal_turn(target.turn_id, target.process_generation)
+    interrupted = terminal_turn(target.turn_target)
     if report.settled is True and not report.remaining and interrupted is not None:
         state = "stopped" if interrupted else "target_gone"
         await record_stop(ctx, agent_id, target, state=state, report=report)
     elif report.remaining and isinstance(bridge, HarnessBridge):
         try:
-            await bridge.retire(reason="interrupted foreground left residual processes")
+            await bridge.retire_stop_target(
+                target.turn_target, reason="interrupted foreground left residual processes"
+            )
         except (OSError, RuntimeError):
             logger.opt(exception=True).warning("could not isolate an interrupted harness")
         close = bridge.last_retirement
-        if close is not None and (close.generation, close.session_id) == (
-            target.process_generation,
-            target.session_id,
+        if close is not None and target.turn_target.matches_owner(
+            close.generation, close.session_id
         ):
             await record_stop(ctx, agent_id, target, state="unknown", report=report, close=close)
 
@@ -458,8 +465,8 @@ async def interrupt_engine(
     try:
         if target is None:
             report = await bridge.interrupt()
-        elif isinstance(bridge, HarnessBridge) and target.turn_id is not None:
-            report = await bridge.interrupt_target(target.turn_id, target.process_generation)
+        elif isinstance(bridge, HarnessBridge):
+            report = await bridge.interrupt_target(target.turn_target)
         else:
             return None, "provider turn identity unavailable"
     except Exception as exc:

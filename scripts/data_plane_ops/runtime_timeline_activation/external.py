@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -10,17 +10,15 @@ import psycopg
 
 from base.agents.history.transcript_timeline.project import Projected
 from base.agents.history.transcript_timeline.record.harness import record_file
+from base.agents.history.transcript_timeline.sent import RecordInputScope
 from base.agents.runtime_events.model import SealEvent
 from base.api_contracts.agent_contract import Harness
 from base.db.rows import aquery_one
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES
-from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
-from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.registry import FileSessionRegistry
 from base.lm.harness.session.transcript.record_file import (
     MAX_BLOCK_BYTES,
-    Block,
     FileRow,
     RecordFile,
     UnreadRows,
@@ -80,7 +78,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.timeline import
     index_record_rows,
     project_record_rows,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns import RecordTurnIds
+from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns import (
+    RecordTurnIds,
+    record_turn_cut_key,
+)
 
 _READ_LIMITS = ReadBudget(
     max_bytes=MAX_BLOCK_BYTES,
@@ -210,18 +211,6 @@ def _read_all_rows(
     if cursor != end_cut:
         raise SourceUnprovenError("record backfill cut diverged from pinned end anchor")
     return tuple(rows), stamp
-
-
-def _enrich_agy_inputs(path: Path, start: int, end: int, rows: Sequence[FileRow]) -> dict[int, str]:
-    if not rows or not any(row.row.get("type") == "USER_INPUT" for row in rows):
-        return {}
-    block = AntigravityRecordFile(path).enrich_sealed_rows(Block(start, end, tuple(rows)))
-    return {
-        row.offset: key
-        for row in block.rows
-        if row.offset not in block.unavailable_offsets
-        and isinstance(key := row.row.get(ROW_KEY), str)
-    }
 
 
 def _resolve_existing_source(
@@ -354,11 +343,6 @@ def prepare_external(
     if mismatch is not None:
         return mismatch
     rows, end_stamp = _read_all_rows(resolved.record_path, start_cut, end_cut)
-    input_keys = (
-        _enrich_agy_inputs(resolved.record_path, start_cut.position, end_cut.position, rows)
-        if target.harness == Harness.ANTIGRAVITY.value
-        else {}
-    )
     return ExternalPrepared(
         existing_binding=resolved.existing_binding,
         existing_watermark=resolved.existing_watermark,
@@ -373,7 +357,6 @@ def prepare_external(
         end_cut=end_cut,
         end_stamp=end_stamp,
         rows=rows,
-        input_keys=input_keys,
     )
 
 
@@ -383,7 +366,7 @@ def _backfill_turn_ids(
     aliases = {
         entry.turn: timeline_id(origin, entry.turn)
         for entry in projected.items
-        if entry.turn is not None
+        if entry.turn is not None and binding.harness != Harness.ANTIGRAVITY.value
     }
     if binding.harness != Harness.CODEX.value:
         for turn, input_key in projected.input_turns:
@@ -516,14 +499,16 @@ async def _project_and_index_external(
 ) -> list[SealEvent]:
     if not prepared.rows:
         return []
+    input_scope = RecordInputScope(binding.epoch, binding.harness)
     projected = await project_record_rows(
         conn,
         target.id,
         target.harness,
         prepared.rows,
-        input_keys=prepared.input_keys,
+        input_keys={},
         mode=target.mode,
         unread=unread,
+        input_scope=input_scope,
     )
     turns = _backfill_turn_ids(binding, origin, projected)
     if (
@@ -539,7 +524,7 @@ async def _project_and_index_external(
             """,
             (
                 binding.binding_id,
-                f"timeline-turn:{prepared.end_cut.position}:{active_turn}",
+                record_turn_cut_key(binding.harness, prepared.end_cut.position, str(active_turn)),
                 prepared.end_cut.anchor_digest,
                 prepared.end_cut.position,
             ),
@@ -554,7 +539,12 @@ async def _project_and_index_external(
         projected,
     )
     await clear_external_timeline_pending(
-        conn, target.id, projected, harness=binding.harness, rows=prepared.rows
+        conn,
+        target.id,
+        projected,
+        harness=binding.harness,
+        rows=prepared.rows,
+        input_scope=input_scope,
     )
     return events
 

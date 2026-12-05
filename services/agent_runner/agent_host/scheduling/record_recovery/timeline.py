@@ -16,8 +16,11 @@ from base.agents.history.transcript_timeline.record.harness import (
     wire_id,
 )
 from base.agents.history.transcript_timeline.record.read import project_confirmed_rows
-from base.agents.history.transcript_timeline.sent import load_sealed_sent_rows, sent_inputs
-from base.agents.messages.harness_input_key import recorded_input_key
+from base.agents.history.transcript_timeline.sent import (
+    RecordInputScope,
+    load_sealed_sent_rows,
+    sent_inputs,
+)
 from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING, InboundKind
 from base.agents.runtime_events.model import (
     EffectIntent,
@@ -73,7 +76,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns import (
     RecordTurnIds,
+    match_unassigned_block,
+    record_input_locators,
     record_turn_ids,
+    without_indexed_pickups,
 )
 
 _CONTENT_BLOCK_KINDS = frozenset(
@@ -220,9 +226,10 @@ class RecordTimeline:
             conn,
             binding.binding_id,
             source.watermark.legacy_settled_cut,
-            _verified_inputs(projected, settlement.row_digests),
+            record_input_locators(binding.harness, rows, projected, settlement.row_digests),
         )
         settlement.configure_publication(boundary, source.watermark.legacy_settled_cut)
+        display = await without_indexed_pickups(conn, binding.agent_id, projected)
         events, effects = index_record_rows(
             binding,
             boundary.offset,
@@ -230,7 +237,7 @@ class RecordTimeline:
             context,
             turns,
             rows,
-            projected,
+            display,
             existing_turns=existing_turns,
             observations=self.observations,
             settlement=settlement,
@@ -241,7 +248,12 @@ class RecordTimeline:
             conn, incarnation, binding.epoch, context, (), resolution.effects
         )
         await clear_external_timeline_pending(
-            conn, binding.agent_id, projected, harness=binding.harness, rows=rows
+            conn,
+            binding.agent_id,
+            projected,
+            harness=binding.harness,
+            rows=rows,
+            input_scope=RecordInputScope(binding.epoch, binding.harness),
         )
         return TimelineSeal(
             published_head if published_head is not None else head,
@@ -295,6 +307,7 @@ class RecordTimeline:
             reasoning_ms=dict(source.timeline_reasoning_ms),
             mode=scope.mode,
             unread=self.unread,
+            input_scope=RecordInputScope(binding.epoch, binding.harness),
         )
         if source.timeline_prefix:
             settled_offsets = {row.offset for row in rows}
@@ -303,16 +316,6 @@ class RecordTimeline:
                 items=tuple(item for item in projected.items if item.offset in settled_offsets),
             )
         return rows, projected
-
-
-def _verified_inputs(
-    projected: Projected, row_digests: Mapping[int | None, str]
-) -> tuple[tuple[int, str, str], ...]:
-    return tuple(
-        (offset, key, digest)
-        for offset, key in projected.input_positions
-        if (digest := row_digests.get(offset)) is not None
-    )
 
 
 async def project_record_rows(
@@ -325,16 +328,21 @@ async def project_record_rows(
     reasoning_ms: Mapping[int, int] | None = None,
     mode: str,
     unread: UnreadRows,
+    input_scope: RecordInputScope | None = None,
 ) -> Projected:
     known_reasoning = reasoning_ms or {}
+    authoritative_agy = harness == "antigravity" and input_scope is not None
     enriched_rows: list[FileRow] = []
     for row in rows:
-        key = input_keys.get(row.offset)
+        key = None if authoritative_agy else input_keys.get(row.offset)
+        remove_candidate = authoritative_agy and ROW_KEY in row.row
         ms = known_reasoning.get(row.offset)
-        if key is None and ms is None:
+        if key is None and ms is None and not remove_candidate:
             enriched_rows.append(row)
         else:
             updated = dict(row.row)
+            if remove_candidate:
+                _ = updated.pop(ROW_KEY)
             if key is not None:
                 updated[ROW_KEY] = key
             if ms is not None:
@@ -346,8 +354,9 @@ async def project_record_rows(
         agent_id,
         wanted=input_wire_ids(harness, projection_rows),
         wire_id=lambda key: wire_id(harness, key),
+        scope=input_scope,
     )
-    inputs = sent_inputs(sent.rows)
+    inputs = sent_inputs(sent.rows, scope=input_scope)
     return project_confirmed_rows(
         projection_rows,
         harness,
@@ -365,6 +374,7 @@ async def clear_external_timeline_pending(
     *,
     harness: str,
     rows: Sequence[FileRow],
+    input_scope: RecordInputScope | None = None,
 ) -> None:
     inputs = [
         (entry.offset, entry.item.inbound_id)
@@ -374,9 +384,7 @@ async def clear_external_timeline_pending(
     inbound_ids = {inbound_id for _, inbound_id in inputs}
     if harness == "claude_code" and inputs:
         offsets = {offset for offset, _ in inputs}
-        inbound_ids.update(
-            dict.fromkeys(await _merged_claude_inputs(conn, agent_id, rows, offsets))
-        )
+        inbound_ids.update(await _merged_claude_inputs(conn, agent_id, rows, offsets, input_scope))
     if not inbound_ids:
         return
     _ = await conn.execute(
@@ -387,20 +395,23 @@ async def clear_external_timeline_pending(
 
 
 async def _merged_claude_inputs(
-    conn: AsyncConnection, agent_id: int, rows: Sequence[FileRow], offsets: set[int]
+    conn: AsyncConnection,
+    agent_id: int,
+    rows: Sequence[FileRow],
+    offsets: set[int],
+    input_scope: RecordInputScope | None,
 ) -> list[int]:
     merged = merged_input_wire_ids(row for row in rows if row.offset in offsets)
     if not merged:
         return []
     sent = await load_sealed_sent_rows(
-        conn, agent_id, wanted=merged, wire_id=lambda key: wire_id("claude_code", key)
+        conn,
+        agent_id,
+        wanted=merged,
+        wire_id=lambda key: wire_id("claude_code", key),
+        scope=input_scope,
     )
-    return [
-        row.id
-        for row in sent.rows
-        if row.kind == InboundKind.CHAT.value
-        and wire_id("claude_code", recorded_input_key(row.id, row.payload)) in merged
-    ]
+    return [row.id for row in sent.rows if row.kind == InboundKind.CHAT.value]
 
 
 def _parse_ts(raw: object) -> datetime | None:
@@ -621,6 +632,11 @@ def index_record_rows(
         block, block_id, identity = _block_identity(entry, kind, turns.origin, turn)
         reply_digest = _admitted_reply_digest(settlement, entry, kind, row.offset)
         reading = _observation(identity, observations)
+        if turn is None and binding.harness == "antigravity":
+            live_match = match_unassigned_block(
+                observations, binding.agent_id, kind, block_id, entry
+            )
+            identity, reading, turn = _reply_attribution(live_match, turn)
         if reply_digest is not None:
             match = _admission_reply_observation(
                 observations, binding.agent_id, block_id, turn, reply_digest
