@@ -101,7 +101,14 @@ incarnation or stale source proof cannot advance the cut.
 
 Codex uses its provider turn and item IDs. Claude Code and Antigravity use
 the original accepted input key and the binding's process generation when the
-record can prove that input as the start of a turn. Antigravity resolves the
+record can prove that input as the start of a turn. In the Claude Code suffix
+after the verified handoff cut, an opening matched by the durable wire ID
+establishes that identity before the host's `turn_opened` arrives. The seal
+can index that input and carry its identity to the next cut immediately. The
+host still owns both boundaries and live timestamps. Without a host
+observation or enough timing anchors, recovered work blocks retain unknown
+timing. Joined inputs and the legacy prefix retain their existing attribution
+rules. Antigravity resolves the
 input with its existing ledger outside the seal transaction. The event anchor
 still hashes the unmodified provider row. For a split record batch, the seal
 records the matched turn at its complete cut. Only the immediately following
