@@ -19,7 +19,14 @@ from base.agents.history.transcript_timeline.record.harness import (
     wire_id,
 )
 from base.api_contracts.reading import ReadingSourceUnavailableError, ReadingUnavailableReason
-from base.lm.harness.session.transcript.entries import AgentText, InputRow, Reasoning
+from base.lm.harness.session.transcript.entries import (
+    MAIN_RECORD,
+    AgentText,
+    AnyEntry,
+    HumanInput,
+    InputRow,
+    Reasoning,
+)
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
     MAX_BLOCK_BYTES,
@@ -367,7 +374,21 @@ def _items_of(
         entry.key for entry in entries if isinstance(entry, AgentText) and not entry.complete
     }
     return replace(
-        projected, items=tuple(item for item in projected.items if item.key not in incomplete)
+        projected,
+        items=tuple(item for item in projected.items if item.key not in incomplete),
+        input_positions=_record_input_positions(entries),
+    )
+
+
+def _record_input_positions(
+    entries: Sequence[AnyEntry],
+) -> tuple[tuple[int, str], ...]:
+    return tuple(
+        (entry.order.seq, entry.wire_id)
+        for entry in entries
+        if isinstance(entry, HumanInput)
+        and entry.wire_id is not None
+        and entry.record == MAIN_RECORD
     )
 
 

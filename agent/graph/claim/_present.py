@@ -13,6 +13,7 @@ from base.agents.context import MeivaContext
 from base.agents.epochs.native_slice import apply_native_slice
 from base.agents.history.timeline import build_timeline_items, tail_window
 from base.events.live.projection import InboundCommitted, TimelineSnapshot
+from base.native_process.turn_identity import ClaimedInput
 
 
 # meiva:note
@@ -38,6 +39,14 @@ def publish_claimed_timeline_snapshot(
     )
     if not delta:
         return
+    resources = ctx.hosted_resources
+    observe_input = resources.observe_claimed_input if resources is not None else None
+    if observe_input is not None:
+        for item in delta:
+            if item.kind == "inbound_chat":
+                observe_input(
+                    ClaimedInput(item.item_id, item.payload, item.source, item.inbound_id)
+                )
     SNAPSHOT_CURSOR[agent_id] = len(combined)
     ctx.event_publisher.emit(
         TimelineSnapshot(

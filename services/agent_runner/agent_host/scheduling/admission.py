@@ -30,15 +30,21 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from random import Random
 from uuid import UUID
 
+from loguru import logger
 from psycopg import OperationalError
 
-from agent.ownership.hosted import admit_hosted_runtime
+from agent.ownership.hosted import (
+    AdmittedRecordChangedError,
+    PreparedRecordActivation,
+    admit_hosted_runtime,
+)
 from base.clock.ids import new_uuid
 from base.db.protocols import AsyncPool, DatabaseLike
 from base.native_process.runtime_incarnation import RuntimeIncarnation
@@ -143,11 +149,26 @@ class TurnAdmission:
         }
 
 
+type ReadAdmissionRecord = Callable[[], Awaitable[PreparedRecordActivation | None]]
+type PrepareAdmissionRecord = Callable[[int, str], ReadAdmissionRecord]
+
+# meiva:link agent/ownership/README.md
+_RECORD_PREFLIGHT_ATTEMPTS = 3
+
+
 class AdmissionAttempts:
-    def __init__(self, rng: Random, pool: AsyncPool, *, home: Path) -> None:
+    def __init__(
+        self,
+        rng: Random,
+        pool: AsyncPool,
+        *,
+        home: Path,
+        prepare_admitted_record: PrepareAdmissionRecord | None = None,
+    ) -> None:
         self._rng = rng
         self._pool = pool
         self._home = home
+        self._prepare_admitted_record = prepare_admitted_record
         self._unresolved: dict[int, UUID] = {}
 
     async def claim(
@@ -161,18 +182,20 @@ class AdmissionAttempts:
     ) -> RuntimeIncarnation | None:
         previous = self._unresolved.get(agent_id)
         attempt_id = previous if previous is not None else new_uuid(self._rng)
+        commit = partial(
+            admit_hosted_runtime,
+            self._pool,
+            agent_id,
+            machine,
+            owner,
+            db=db,
+            home=self._home,
+            resident=resident,
+            admission_attempt_id=attempt_id,
+            check_receipt=previous is not None,
+        )
         try:
-            admitted = await admit_hosted_runtime(
-                self._pool,
-                agent_id,
-                machine,
-                owner,
-                db=db,
-                home=self._home,
-                resident=resident,
-                admission_attempt_id=attempt_id,
-                check_receipt=previous is not None,
-            )
+            admitted = await self._admit_with_preflight(agent_id, machine, commit)
         except BlockingIOError:
             return None
         except (OperationalError, asyncio.CancelledError):
@@ -180,3 +203,31 @@ class AdmissionAttempts:
             raise
         _ = self._unresolved.pop(agent_id, None)
         return admitted
+
+    async def _admit_with_preflight(
+        self,
+        agent_id: int,
+        machine: str,
+        commit: Callable[..., Awaitable[RuntimeIncarnation | None]],
+    ) -> RuntimeIncarnation | None:
+        if self._prepare_admitted_record is None:
+            return await commit()
+        sample = self._prepare_admitted_record(agent_id, machine)
+        for _ in range(_RECORD_PREFLIGHT_ATTEMPTS):
+            try:
+                prepared = await sample()
+            except (OSError, ValueError) as exc:
+                logger.warning(
+                    "Agent {} could not prepare runtime stream admission: {}", agent_id, exc
+                )
+                return await commit()
+            try:
+                return await commit(prepared_record=prepared)
+            except AdmittedRecordChangedError:
+                continue
+        logger.warning(
+            "Agent {} runtime stream activation deferred: external record changed in {} consecutive attempts",
+            agent_id,
+            _RECORD_PREFLIGHT_ATTEMPTS,
+        )
+        return await commit()

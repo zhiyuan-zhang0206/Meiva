@@ -269,7 +269,6 @@ def _seed_native_fixture(
                 kind="agent_reasoning",
                 payload="thinking...",
                 created_at=format_utc_ms(t0 + timedelta(seconds=10)),
-                reasoning_ms=6000,
             ),
         ),
         4: (
@@ -432,6 +431,7 @@ def _make_fake_native_reader(
                 source_key=native_items[int(loc.seq)][0],
                 body_state=RuntimeBodyState.AVAILABLE,
                 item=native_items[int(loc.seq)][1],
+                measured_duration_ms=6000 if loc.seq == "3" else None,
             )
             for loc in batch.locators
         )

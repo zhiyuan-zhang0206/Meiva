@@ -347,7 +347,7 @@ async def test_i1_and_i2_native_live_snapshot_and_persisted_equal(
     )
     async with aops_pool.connection() as conn, conn.transaction():
 
-        async def _load() -> list[BaseMessage]:
+        async def _load(_checkpoint_id: str) -> list[BaseMessage]:
             return msgs
 
         _ = await NativeTimelineWriter(UserDeliveryMode.NAIVE, system_clock().now)(

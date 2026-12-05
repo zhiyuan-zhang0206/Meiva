@@ -40,6 +40,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.effects import 
     stage_refresh,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import ReadBudget
+from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
+    prepare_admitted_record,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.launches import Launches
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
@@ -115,6 +118,15 @@ class HostRecordRecovery:
         def new_id() -> UUID:
             return UUID(bytes=rng.randbytes(16), version=4)
 
+        self.prepare_admitted_record = partial(
+            prepare_admitted_record,
+            pool=pool,
+            registry=registry,
+            home=home,
+            environ=environ,
+            budget=_SOURCE_READ,
+            new_id=new_id,
+        )
         self._launches = Launches(
             store,
             registry,

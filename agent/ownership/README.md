@@ -22,6 +22,23 @@ previous lease in the row update. Transferred agents also require a committed
 launch record and a matching ready workspace generation. Admission holds the
 local workspace generation lock across its PostgreSQL transaction.
 
+When the host first admits a turn for a seat with no active V2 timeline, that
+transaction also activates its stream. External recovery reserves a first
+provider session or binds the current session at its verified complete record
+boundary. The host scans the record before the transaction, then checks the
+file and its tail immediately before commit. Three attempts allow an initial
+read and two retries for late appends while bounding admission time if the
+provider keeps writing. Exhausting the attempts leaves the stream inactive
+and admits the turn through its existing delivery path.
+
+The host records the keys it submits before writing to an external provider.
+A binding created from legacy history suppresses publication until its record
+contains one of those input keys. Earlier rows remain indexed and contribute
+to the history count. The first matched input position is committed with the
+record seal, so later recovery batches and restarted owners use the same
+publication boundary. Native admission records the current checkpoint, so its existing
+replies remain history when the next checkpoint is indexed.
+
 The [transaction fence](../../base/agents/incarnation/write_lease.py) takes the
 owner row before the active epoch and session binding. Each operation uses that
 connection for its write. Acquire checkpoint and pending-write locks before

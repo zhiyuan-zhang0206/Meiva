@@ -18,11 +18,18 @@ from base.agents.runtime_events.model import (
     key_bytes,
     publication_receipt_digest,
 )
-from base.agents.runtime_events.store import (
-    append_seal,
-    append_under_owner_lock,
+from base.agents.runtime_events.pending_publication import (
+    resolve_pending_publications,
+    warn_unattributed_publications,
 )
-from base.agents.runtime_events.timing import MAX_TIMELINE_OBSERVATIONS
+from base.agents.runtime_events.record_publication import record_publication_start
+from base.agents.runtime_events.store import append_seal, append_under_owner_lock
+from base.agents.runtime_events.timing import (
+    MAX_TIMELINE_OBSERVATIONS,
+    BlockIdentity,
+    BlockObservation,
+    ObservationLedger,
+)
 from base.api_contracts.runtime_event import RuntimeEventKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
@@ -124,6 +131,12 @@ async def close_dangling_turn(
         return await repair_turn_boundaries(conn, agent)
 
 
+def timeline_observation(
+    ledger: ObservationLedger | None, identity: BlockIdentity
+) -> BlockObservation | None:
+    return None if ledger is None else ledger.get(identity)
+
+
 def publication_intent(
     item: TimelineItem,
     key: str,
@@ -190,6 +203,63 @@ async def append_batches[Row](
             ),
         )
     return head
+
+
+@dataclass(frozen=True)
+class _ActiveRecordBinding:
+    binding_id: UUID
+    legacy_settled_cut: int
+
+
+async def reconcile_record_publications(
+    pool: AsyncConnectionSource,
+    incarnation: RuntimeIncarnation,
+    scope: TimelineScope,
+    origin: str,
+    observations: ObservationLedger,
+    *,
+    ended_turn: UUID | None,
+) -> None:
+    agent_id = incarnation.agent_id
+    mode = UserDeliveryMode(scope.mode)
+    if not scope.reference_ready or mode is UserDeliveryMode.SDK:
+        return
+    async with async_write_transaction(pool) as conn:
+        _ = await lock_runtime_writer(conn, incarnation)
+        binding = await aquery_one(
+            conn,
+            _ActiveRecordBinding,
+            """
+            SELECT b.binding_id, w.legacy_settled_cut FROM runtime_record_bindings b
+            JOIN runtime_source_watermarks w USING (binding_id)
+            WHERE b.agent_id=%s AND b.epoch=%s AND b.state='active' AND w.source_kind='record'
+              AND concat(b.epoch, '/', b.harness, '/', b.session_id)=%s
+              AND EXISTS (
+                  SELECT 1 FROM runtime_source_facts f
+                  WHERE f.binding_id=b.binding_id AND f.source_kind='record'
+                    AND f.fact_key LIKE 'timeline-publication-pending:%%'
+              )
+            """,
+            (agent_id, scope.epoch, origin),
+        )
+        if binding is None:
+            return
+        boundary = await record_publication_start(
+            conn, binding.binding_id, binding.legacy_settled_cut, ()
+        )
+        resolution = await resolve_pending_publications(
+            conn,
+            binding.binding_id,
+            agent_id,
+            mode,
+            observations,
+            boundary=boundary,
+            ended_turn=ended_turn,
+        )
+        _ = await append_batches(
+            conn, incarnation, scope.epoch, scope.context_id, (), resolution.effects
+        )
+    warn_unattributed_publications(agent_id, resolution.unresolved, reason="missing_evidence")
 
 
 class PendingTurnEnds:

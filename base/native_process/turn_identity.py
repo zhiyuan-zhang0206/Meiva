@@ -23,12 +23,21 @@ from base.native_process.runtime_incarnation import (
 from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S
 
 
+@dataclass(frozen=True)
+class ClaimedInput:
+    item_id: str
+    text: str
+    source: str | None
+    inbound_id: int | None
+
+
 # meiva:note
 # The identity of one hosted turn Task within its service; never held by the model cache.
 @dataclass
 class HostedTurnResources:
     service: HostedServiceResources | None = None
     native_turn: NativeTurn | None = None
+    observe_claimed_input: Callable[[ClaimedInput], None] | None = None
 
     def require_service(self) -> HostedServiceResources:
         """Late work needs the actual service lifespan, beyond this turn's return."""

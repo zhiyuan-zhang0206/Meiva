@@ -2,14 +2,23 @@
 # Bounded, provenance-bearing inputs for user reply drafting across agents.
 
 import json
-from collections.abc import Iterable
+import logging
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from fastapi import HTTPException
 from psycopg import Connection
 from psycopg.rows import dict_row
 
+from base.agents.history.checkpoint import CheckpointReadError, load_checkpoint_messages
+from base.agents.history.timeline import TimelineItem, build_timeline_items
+from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user.delivery.reference import StoredPublication, read_publications
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.db import Database
+from gateway.message_admission.harness import agent_harness
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -90,3 +99,25 @@ def read_context(
         bool(questions or any(body is not None and item.suggestions for item, body in resolved)),
         bool(publications or questions),
     )
+
+
+def read_conversation_items(
+    db: Database,
+    agent_id: int,
+    *,
+    inputs: TimestampPolicy,
+    record_items: Sequence[TimelineItem] = (),
+) -> list[TimelineItem]:
+    with db.connect() as conn:
+        harness = agent_harness(conn, agent_id)
+    if harness != "meiva":
+        return list(record_items)
+    try:
+        messages = load_checkpoint_messages(db, agent_id)
+    except CheckpointReadError as exc:
+        _log.warning("reply suggestion checkpoint unavailable for agent %s: %r", agent_id, exc)
+        raise HTTPException(
+            status_code=503, detail=f"Checkpoint history unavailable for agent {agent_id}"
+        ) from exc
+    items, _ = build_timeline_items(messages, inputs=inputs)
+    return items

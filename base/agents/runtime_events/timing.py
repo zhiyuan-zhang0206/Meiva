@@ -4,6 +4,8 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
+from unicodedata import normalize
 
 from base.api_contracts.runtime_event import truncate_utc_ms
 from base.log import logger
@@ -42,6 +44,12 @@ class BlockIdentity:
 class BlockObservation:
     started_at: datetime
     ended_at: datetime | None
+    reply_digest: str | None = None
+
+
+def reply_text_digest(text: str) -> str:
+    normalized = normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n").strip())
+    return sha256(normalized.encode("utf-8")).hexdigest()
 
 
 @dataclass(slots=True)
@@ -93,6 +101,10 @@ class ObservationLedger:
             coverage.now = None
             self._report_if_settled(turn_id, coverage)
 
+    def turn_closed(self, turn_id: str) -> bool:
+        coverage = self._turns.get(turn_id)
+        return coverage is not None and coverage.closed
+
     def active_upper_bound(self, turn_id: str) -> datetime | None:
         coverage = self._turns.get(turn_id)
         return truncate_utc_ms(coverage.now()) if coverage is not None and coverage.now else None
@@ -134,6 +146,51 @@ class ObservationLedger:
 
     def get(self, identity: BlockIdentity) -> BlockObservation | None:
         return self._blocks.get(identity)
+
+    def has_turn_or_reply_observation(
+        self, agent_id: int, turn_id: str | None, block_id: str
+    ) -> bool:
+        if turn_id is None:
+            return any(turn.agent_id == agent_id for turn in self._turns.values())
+        if self._observed_turn(agent_id, turn_id):
+            return True
+        return any(
+            identity.kind == "reply"
+            and identity.block_id == block_id
+            and self._observed_turn(agent_id, identity.turn_id)
+            for identity in self._blocks
+        )
+
+    def _observed_turn(self, agent_id: int, turn_id: str) -> bool:
+        coverage = self._turns.get(turn_id)
+        return coverage is not None and coverage.agent_id == agent_id
+
+    def match_reply(
+        self, agent_id: int, block_id: str, turn_id: str | None, digest: str | None = None
+    ) -> tuple[BlockIdentity, BlockObservation] | None:
+        if turn_id is not None:
+            identity = BlockIdentity(turn_id, "reply", block_id)
+            if (reading := self.get(identity)) is not None and self._is_reply_match(
+                agent_id, identity, reading, digest
+            ):
+                return identity, reading
+        matches = [
+            (identity, reading)
+            for identity, reading in self._blocks.items()
+            if identity.kind == "reply"
+            and identity.block_id == block_id
+            and self._is_reply_match(agent_id, identity, reading, digest)
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    def _is_reply_match(
+        self, agent_id: int, identity: BlockIdentity, reading: BlockObservation, digest: str | None
+    ) -> bool:
+        return (
+            self._observed_turn(agent_id, identity.turn_id)
+            and reading.reply_digest is not None
+            and (digest is None or reading.reply_digest == digest)
+        )
 
     def acknowledge(self, identities: Iterable[BlockIdentity]) -> None:
         for identity in identities:

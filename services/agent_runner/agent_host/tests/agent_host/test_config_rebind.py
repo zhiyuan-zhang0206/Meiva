@@ -13,6 +13,9 @@ from langgraph.checkpoint.base import empty_checkpoint
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.tests.ownership_support import insert_lifecycle_command
+from agent.ownership.tests.ownership_support import (
+    legacy_stream_admission as legacy_stream_admission,
+)
 from base.api_contracts.agent_contract import Harness
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.sessions.tests.poll_until import poll_until_async
@@ -276,8 +279,9 @@ class TestTurnLoop:
     # A returned graph releases its cache before the owner-fenced application: the apply
     # waits on the agent's row, and the runtime is already gone while it waits.
     async def test_restart_requested_applies_after_continuation_and_cache_release(
-        self, wired: Build, db_conn: psycopg.Connection
+        self, wired: Build, db_conn: psycopg.Connection, legacy_stream_admission: None
     ) -> None:
+        _ = legacy_stream_admission
         host, graph, stored = wired({1: Row()}, {1: [dict(_IDLE_RESTART)]})
         restart = insert_lifecycle_command(db_conn, 1, "restart")
         claimed, proceed = graph.hold_after_claim(1)
