@@ -85,26 +85,32 @@ class UsageReceiptStore:
 
     @contextmanager
     def _open(self) -> Generator[Connection]:
-        with closing(connect(self.path, timeout=self.busy_seconds)) as conn, conn:
-            try:
-                with file_lock(self.path.with_suffix(".init.lock"), timeout_s=self.busy_seconds):
-                    journal_mode = conn.execute("PRAGMA journal_mode")
+        if not self.home.is_dir():
+            raise FileNotFoundError(self.home)
+        wait_budget = self.busy_seconds * (len(_BUSY_RETRY_DELAYS) + 1) + sum(_BUSY_RETRY_DELAYS)
+        try:
+            with (
+                file_lock(self.path.with_suffix(".lock"), timeout_s=wait_budget),
+                closing(connect(self.path, timeout=self.busy_seconds)) as conn,
+                conn,
+            ):
+                journal_mode = conn.execute("PRAGMA journal_mode")
+                (mode,) = _JOURNAL_MODE.validate_python(
+                    object_of(journal_mode.fetchone), strict=True
+                )
+                if mode != "wal":
+                    changed = conn.execute("PRAGMA journal_mode=WAL")
                     (mode,) = _JOURNAL_MODE.validate_python(
-                        object_of(journal_mode.fetchone), strict=True
+                        object_of(changed.fetchone), strict=True
                     )
                     if mode != "wal":
-                        changed = conn.execute("PRAGMA journal_mode=WAL")
-                        (mode,) = _JOURNAL_MODE.validate_python(
-                            object_of(changed.fetchone), strict=True
-                        )
-                        if mode != "wal":
-                            raise OSError("usage receipt spool requires SQLite WAL mode")
-            except LockTimeoutError as exc:
-                raise OSError("timed out initializing the usage receipt spool") from exc
-            _ = conn.execute("PRAGMA synchronous=FULL")
-            _ = conn.execute("PRAGMA max_page_count=32768")
-            _ = conn.execute(_SCHEMA)
-            yield conn
+                        raise OSError("usage receipt spool requires SQLite WAL mode")
+                _ = conn.execute("PRAGMA synchronous=FULL")
+                _ = conn.execute("PRAGMA max_page_count=32768")
+                _ = conn.execute(_SCHEMA)
+                yield conn
+        except LockTimeoutError as exc:
+            raise OSError("timed out accessing the usage receipt spool") from exc
 
     def stage(self, entry: UsageLedgerEntry) -> None:
         payload = encode_receipt(entry)
