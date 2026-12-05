@@ -30,7 +30,15 @@ def observe_claimed_inputs(
     )
     for item in delta:
         if item.kind == "inbound_chat":
-            observer(ClaimedInput(item.item_id, item.payload, item.source, item.inbound_id))
+            observer(
+                ClaimedInput(
+                    item.item_id,
+                    item.payload,
+                    item.source,
+                    item.inbound_id,
+                    browser_send_id=item.browser_send_id,
+                )
+            )
 
 
 async def publish_inbound_committed(

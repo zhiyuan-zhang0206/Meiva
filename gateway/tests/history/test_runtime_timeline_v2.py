@@ -126,6 +126,21 @@ def test_previous_epoch_pages_only_the_preceding_retained_epoch(
         assert empty["items"] == [] and empty["older_before_seq"] is None
 
 
+def test_input_body_omits_missing_and_scoped_send_ids() -> None:
+    from base.agents.history.timeline_item import TimelineItem
+    from base.api_contracts.idempotency import chat_message_key
+    from base.api_contracts.runtime_event import RuntimeEventKind
+    from gateway.agents.history.runtime_timeline import event_body
+
+    item = TimelineItem(item_id="1.0", kind="inbound_chat", source="user", payload="same text")
+    legacy = event_body(RuntimeEventKind.INPUT, item).model_dump()
+    assert "browser_send_id" not in legacy
+
+    key = chat_message_key("web-send:12472d5b-4ba3-4f7c-bfea-9df9f203ff95")
+    invalid = item.model_copy(update={"browser_send_id": key})
+    assert event_body(RuntimeEventKind.INPUT, invalid).model_dump() == legacy
+
+
 def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay() -> None:
     from base.agents.history.timeline_item import TimelineItem
     from base.api_contracts.runtime_event import (
@@ -169,6 +184,7 @@ def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay()
             kind="inbound_chat",
             source="user",
             inbound_id=99,
+            browser_send_id="web-send:12472d5b-4ba3-4f7c-bfea-9df9f203ff95",
             payload="Check this",
             created_at="2026-12-01T01:00:00Z",
             quote=quote,
@@ -182,6 +198,7 @@ def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay()
         created_at="2026-12-01T01:00:00Z",
         source="user",
         inbound_id=99,
+        browser_send_id="web-send:12472d5b-4ba3-4f7c-bfea-9df9f203ff95",
         quote=quote,
         images=["/img/1.png", "/img/2.png"],
         image_dimensions=dims,
@@ -426,6 +443,7 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
                 ended_at="2026-12-04T05:00:00.000Z",
                 source="user",
                 inbound_id=88,
+                browser_send_id="web-send:12472d5b-4ba3-4f7c-bfea-9df9f203ff95",
             ),
             ActiveDraftBlock(
                 turn_id=str(turn),
@@ -460,6 +478,9 @@ def test_runtime_timeline_v2_hydrates_active_drafts_and_respects_fence(
             assert body["active_turn_id"] == str(turn)
             assert body["active_turn_started_at"] == "2026-12-04T05:00:00.000Z"
             assert "phase" not in body
+            assert body["active_drafts"][0]["browser_send_id"] == (
+                "web-send:12472d5b-4ba3-4f7c-bfea-9df9f203ff95"
+            )
             assert [b["block_id"] for b in body["active_drafts"]] == [
                 "live_input_88",
                 str(fenced_block),

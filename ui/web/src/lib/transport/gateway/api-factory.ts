@@ -5,7 +5,6 @@ import type {
   AgentInspectStatistics,
   AgentInspectLive,
   BackgroundTaskDetail,
-  AgentMessageEnqueued,
   AgentRow,
   WireAgentRow,
   WireAgentRoster,
@@ -147,7 +146,7 @@ export function createApi(http: Http) {
       clientMessageId: string,
       quote?: Quote,
       options?: { reconcileFirst?: boolean },
-    ): Promise<AgentMessageEnqueued> => {
+    ) => {
       return sendMessageWithReconciliation(http, agentId, content, clientMessageId, quote, options?.reconcileFirst);
     },
 

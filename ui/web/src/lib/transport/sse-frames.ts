@@ -111,12 +111,14 @@ export function readTimelineSignal(
     const done = "done" in value ? value.done : undefined;
     const source = "source" in value ? value.source : undefined;
     const inboundId = "inbound_id" in value ? value.inbound_id : undefined;
+    const browserSendId = "browser_send_id" in value ? value.browser_send_id : undefined;
     const isError = "is_error" in value ? value.is_error : undefined;
     if (
       (endedAt !== null && typeof endedAt !== "string") ||
       !isOptionalBoolean(done) ||
       !isOptionalString(source) ||
       !isOptionalInt(inboundId) ||
+      !isOptionalString(browserSendId) ||
       !isOptionalBoolean(isError)
     ) {
       return null;
@@ -129,6 +131,7 @@ export function readTimelineSignal(
       ...(done !== undefined ? { done } : {}),
       ...(source !== undefined ? { source } : {}),
       ...(inboundId !== undefined ? { inbound_id: inboundId } : {}),
+      ...(browserSendId !== undefined ? { browser_send_id: browserSendId } : {}),
       ...(isError !== undefined ? { is_error: isError } : {}),
     };
   }

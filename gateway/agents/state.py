@@ -157,8 +157,9 @@ async def post_agent_message(
             ),
         )
 
-    await asyncio.to_thread(get_agent_status, gateway_state(request).db, agent_id)
-    if idempotency_key is not None:
+    if idempotency_key is None:
+        _ = await asyncio.to_thread(get_agent_status, gateway_state(request).db, agent_id)
+    else:
         try:
             existing = await reconcile_chat_delivery(
                 gateway_state(request).db_pool,
@@ -317,7 +318,6 @@ async def reconcile_agent_message(
                 "to a file and send the file path instead"
             ),
         )
-    await asyncio.to_thread(get_agent_status, gateway_state(request).db, agent_id)
     try:
         delivery = await reconcile_chat_delivery(
             gateway_state(request).db_pool,

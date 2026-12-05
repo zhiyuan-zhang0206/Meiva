@@ -5,7 +5,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.tests.fake_sdk import FakeSDK, ResultMessage, SystemMessage, UserMessage
 from base.lm.harness.claude.tests.support import Harness, replay, start
 from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
 from base.lm.harness.delivery.tests.sent import send
@@ -17,10 +20,13 @@ from base.lm.harness.events import (
     InputReceived,
     InterruptConfirmed,
     SessionFailed,
+    SessionStarted,
     TurnCompleted,
     TurnOrigin,
     TurnStarted,
 )
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 
 
 async def seen(harness: Harness, kind: type) -> list[Any]:
@@ -32,6 +38,138 @@ async def first_turn(harness: Harness) -> Any:
     ticket = await send(harness, "one", key="first")
     await asyncio.sleep(0.01)
     return ticket
+
+
+async def test_a_recorded_idle_input_opens_before_its_stream_echo(
+    tmp_path: Path, loguru_records: LogRecords
+) -> None:
+    path = tmp_path / ".claude" / "projects" / "workspace" / "session-1.jsonl"
+    path.parent.mkdir(parents=True)
+    wire_id = key_uuid("fresh")
+    user_row = {"type": "user", "sessionId": "session-1", "uuid": wire_id}
+    path.write_text(json.dumps(user_row) + "\n")
+    harness = await start(tmp_path, passive=True, environ={"HOME": str(tmp_path)})
+    try:
+        await harness.wait_for(lambda event: isinstance(event, SessionStarted))
+        await harness.session.deliver([HarnessInput.of("fresh", "fresh input")])
+
+        with path.open("a") as record:
+            record.write('{"type":"queue-operation","operation":"enqueue"}\n')
+            record.write(json.dumps({**user_row, "isSidechain": True}) + "\n")
+            record.write(json.dumps(user_row))
+        await asyncio.sleep(0.08)
+        assert harness.of(InputInContext) == []
+        with path.open("a") as record:
+            record.write("\n")
+
+        accepted = await harness.wait_for(lambda event: isinstance(event, InputInContext))
+        opened = harness.of(TurnStarted)
+        assert [(event.keys, event.origin) for event in opened] == [(("fresh",), TurnOrigin.INPUT)]
+        assert accepted.turn_id == opened[0].turn_id
+        assert harness.of(TurnCompleted) == []
+
+        harness.client.push(ResultMessage(result="done"))
+        await harness.wait_for(lambda event: isinstance(event, TurnCompleted))
+        harness.client.push(UserMessage(content="fresh input", uuid=wire_id))
+        assert await seen(harness, TurnStarted) == opened
+        assert harness.of(InputInContext) == [accepted]
+        (observation,) = loguru_records.extras(event="claude_opening_input_record_confirmed")
+        assert observation["wire_id"] == wire_id
+        assert isinstance(observation["submit_to_accept_ms"], float)
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.parametrize("reported_session", ["session-1", "session-2"])
+async def test_a_resumed_input_requires_the_stream_to_bind_its_expected_session(
+    tmp_path: Path, reported_session: str
+) -> None:
+    path = tmp_path / ".claude" / "projects" / "workspace" / "session-1.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("")
+    wire_id = key_uuid("resumed")
+    harness = await start(
+        tmp_path,
+        passive=True,
+        resume="session-1",
+        environ={"HOME": str(tmp_path)},
+        sdk=FakeSDK(defer_init=True),
+    )
+    try:
+        await harness.session.deliver([HarnessInput.of("resumed", "resumed input")])
+        path.write_text(
+            json.dumps({"type": "user", "sessionId": "session-1", "uuid": wire_id}) + "\n"
+        )
+        await asyncio.sleep(0.08)
+        assert harness.of(InputInContext) == []
+
+        harness.client.push(SystemMessage(subtype="init", data={"session_id": reported_session}))
+        await harness.wait_for(lambda event: isinstance(event, SessionStarted))
+        if reported_session != "session-1":
+            await asyncio.sleep(0.15)
+            assert harness.of(TurnStarted) == []
+            harness.client.push(UserMessage(content="resumed input", uuid=wire_id))
+        accepted = await harness.wait_for(lambda event: isinstance(event, InputInContext))
+        assert accepted.key == "resumed"
+        assert [(event.turn_id, event.keys) for event in harness.of(TurnStarted)] == [
+            (accepted.turn_id, ("resumed",))
+        ]
+    finally:
+        await harness.stop()
+
+
+async def test_an_earlier_provider_turn_prevents_record_confirmation(tmp_path: Path) -> None:
+    path = tmp_path / ".claude" / "projects" / "workspace" / "session-1.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("")
+    wire_id = key_uuid("fresh")
+    harness = await start(tmp_path, passive=True, environ={"HOME": str(tmp_path)})
+    try:
+        await harness.wait_for(lambda event: isinstance(event, SessionStarted))
+        await harness.session.deliver([HarnessInput.of("fresh", "fresh input")])
+        with path.open("a") as record:
+            record.write('{"type":"api-request","sessionId":"session-1"}\n')
+            record.write(json.dumps({"type": "user", "sessionId": "session-1", "uuid": wire_id}))
+            record.write("\n")
+        await asyncio.sleep(0.08)
+        assert harness.of(TurnStarted) == []
+
+        harness.client.push(ResultMessage(origin={"kind": "task-notification"}))
+        harness.client.push(UserMessage(content="fresh input", uuid=wire_id))
+        accepted = await harness.wait_for(lambda event: isinstance(event, InputInContext))
+        opened = harness.of(TurnStarted)
+        assert [event.keys for event in opened] == [(), ("fresh",)]
+        assert accepted.turn_id == opened[1].turn_id
+    finally:
+        await harness.stop()
+
+
+async def test_a_recorded_steer_waits_for_its_stream_turn(tmp_path: Path) -> None:
+    path = tmp_path / ".claude" / "projects" / "workspace" / "session-1.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("")
+    harness = await start(tmp_path, passive=True, environ={"HOME": str(tmp_path)})
+    try:
+        await harness.wait_for(lambda event: isinstance(event, SessionStarted))
+        await harness.session.deliver([HarnessInput.of("first", "first input")])
+        harness.client.push(UserMessage(content="first input", uuid=key_uuid("first")))
+        opened = await harness.wait_for(lambda event: isinstance(event, TurnStarted))
+        await harness.session.deliver([HarnessInput.of("steer", "steer input")])
+        wire_id = key_uuid("steer")
+        path.write_text(
+            json.dumps({"type": "user", "sessionId": "session-1", "uuid": wire_id}) + "\n"
+        )
+        await asyncio.sleep(0.08)
+        assert [event.key for event in harness.of(InputInContext)] == ["first"]
+
+        harness.client.push(UserMessage(content="steer input", uuid=wire_id))
+        accepted = await harness.wait_for(
+            lambda event: isinstance(event, InputInContext) and event.key == "steer"
+        )
+        assert accepted.turn_id == opened.turn_id
+        assert harness.of(TurnStarted) == [opened]
+    finally:
+        await harness.stop()
 
 
 async def test_an_input_written_during_a_tool_is_absorbed_into_the_running_turn(

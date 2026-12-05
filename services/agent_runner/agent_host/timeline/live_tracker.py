@@ -17,6 +17,7 @@ from base.agents.runtime_events.timing import (
     TurnTiming,
     reply_text_digest,
 )
+from base.api_contracts.idempotency import browser_send_id as parse_browser_send_id
 from base.api_contracts.runtime_event import (
     ActiveDraftBlock,
     TimelineDraftKind,
@@ -55,6 +56,7 @@ class DraftState:
     done: bool = False
     source: str | None = None
     inbound_id: int | None = None
+    browser_send_id: str | None = None
     is_error: bool | None = None
 
     def snapshot_block(self, turn_id: str) -> ActiveDraftBlock:
@@ -69,6 +71,7 @@ class DraftState:
             done=self.done,
             source=self.source,
             inbound_id=self.inbound_id,
+            browser_send_id=self.browser_send_id,
             is_error=self.is_error,
         )
 
@@ -173,12 +176,19 @@ class LiveBlockTracker:
         call_key: str | None = None,
         source: str | None = None,
         inbound_id: int | None = None,
+        browser_send_id: str | None = None,
         is_error: bool | None = None,
     ) -> bool:
         state = self._state_for(block_id, kind, now=now, call_key=call_key)
         if state is None:
             return False
-        self._apply_metadata(state, source=source, inbound_id=inbound_id, is_error=is_error)
+        self._apply_metadata(
+            state,
+            source=source,
+            inbound_id=inbound_id,
+            browser_send_id=browser_send_id,
+            is_error=is_error,
+        )
         completed = done is True and state.ended_at is None
         if completed:
             self._finish_block_timing(state, kind, block_id, now=now, call_key=call_key)
@@ -376,12 +386,15 @@ class LiveBlockTracker:
         *,
         source: str | None,
         inbound_id: int | None,
+        browser_send_id: str | None,
         is_error: bool | None,
     ) -> None:
         if source is not None:
             state.source = source
         if inbound_id is not None:
             state.inbound_id = inbound_id
+        if state.kind == "input" and source == "user" and browser_send_id is not None:
+            state.browser_send_id = parse_browser_send_id(browser_send_id)
         if is_error is not None:
             state.is_error = is_error
 
@@ -442,6 +455,7 @@ class LiveBlockTracker:
                 done=chunk_done,
                 source=source if idx == 0 else None,
                 inbound_id=inbound_id if idx == 0 else None,
+                browser_send_id=state.browser_send_id if idx == 0 else None,
                 is_error=is_error if idx == last_idx else None,
             )
             enqueue(draft.model_dump_json())

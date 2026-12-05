@@ -418,13 +418,14 @@ describe("feature.reloadReadingRestore on HomePageView", () => {
 });
 
 describe("home server-authoritative send lifecycle", () => {
-  it("preserves draft on send failure and refreshes pending and the V2 timeline after success without rendering an optimistic bubble", async () => {
+  it("shows submitted text immediately and shows it as pending on the POST receipt before a queue read returns", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     queryClient.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS, "behavior.replySuggestions": false });
     queryClient.setQueryData(["config", null], { fields: [] });
     queryClient.setQueryData(["pending", 88], []);
     transport.getConfig.mockResolvedValue({ fields: [] });
-    transport.getPendingMessages.mockResolvedValue([]);
+    const pendingRead = deferred<Awaited<ReturnType<typeof transport.getPendingMessages>>>();
+    transport.getPendingMessages.mockImplementation(() => pendingRead.promise);
     transport.getAgentQuestions.mockResolvedValue([]);
     transport.getCommands.mockResolvedValue([]);
 
@@ -467,11 +468,17 @@ describe("home server-authoritative send lifecycle", () => {
 
     await waitFor(() => expect(showError).toHaveBeenCalledWith(expect.stringContaining("Send failed")));
     expect(input.value).toBe("server truth");
+    expect(screen.queryByTestId("pending-strip")).toBeNull();
     expect(screen.queryByTestId("user-message-bubble")).toBeNull();
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
 
     fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByTestId("pending-sending-chat").textContent).toBe("server truth");
+    expect(screen.getByRole("status", { name: "" }).textContent).toBe("Sending…");
+    expect(screen.queryByText("1 pending")).toBeNull();
     await waitFor(() => expect(transport.sendMessage).toHaveBeenCalledTimes(2));
+    expect(transport.sendMessage.mock.calls[1][2]).toMatch(/^web-send:/);
+    expect(transport.sendMessage.mock.calls[1][2]).toBe(transport.sendMessage.mock.calls[0][2]);
     expect(screen.getByTestId<HTMLButtonElement>("composer-send").disabled).toBe(true);
     expect(screen.queryByTestId("user-message-bubble")).toBeNull();
 
@@ -479,10 +486,17 @@ describe("home server-authoritative send lifecycle", () => {
       pendingSend.resolve({ inbound_id: 99, status: "running", duplicate: false });
     });
     await waitFor(() => expect(input.value).toBe(""));
+    expect(screen.queryByTestId("pending-sending-chat")).toBeNull();
+    expect(screen.getByTestId("pending-strip").textContent).toContain("server truth");
+    expect(screen.getByText("1 pending")).toBeDefined();
     await waitFor(() => {
       expect(hooksState.retryTimeline).toHaveBeenCalledTimes(1);
       expect(transport.getPendingMessages).toHaveBeenCalled();
     });
+    act(() => {
+      pendingRead.resolve([]);
+    });
+    await waitFor(() => expect(screen.queryByTestId("pending-strip")).toBeNull());
 
     view.unmount();
     queryClient.clear();

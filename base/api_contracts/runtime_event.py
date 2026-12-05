@@ -177,6 +177,7 @@ class RuntimeInputBody(BaseModel):
     created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
     source: str | None = Field(default=None, exclude_if=_omitted_when_none)
     inbound_id: int | None = Field(default=None, exclude_if=_omitted_when_none)
+    browser_send_id: str | None = Field(default=None, exclude_if=_omitted_when_none)
     quote: Quote | None = Field(default=None, exclude_if=_omitted_when_none)
     images: list[str] | None = Field(default=None, exclude_if=_omitted_when_none)
     image_dimensions: list[ImageDimensions | None] | None = Field(
@@ -324,6 +325,7 @@ class ActiveDraftBlock(BaseModel):
     done: bool = False
     source: str | None = Field(default=None, exclude_if=_omitted_when_none)
     inbound_id: int | None = Field(default=None, exclude_if=_omitted_when_none)
+    browser_send_id: str | None = Field(default=None, exclude_if=_omitted_when_none)
     is_error: bool | None = Field(default=None, exclude_if=_omitted_when_none)
 
     @model_validator(mode="after")

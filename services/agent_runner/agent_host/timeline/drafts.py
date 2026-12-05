@@ -321,6 +321,7 @@ class ExternalDrafts:
             enqueue=self._enqueue,
             source=item.source,
             inbound_id=item.inbound_id,
+            browser_send_id=item.browser_send_id,
         )
         if emitted and item.inbound_id is not None:
             self._emitted_inbounds.add(item.inbound_id)

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
-from typing import cast
-from uuid import uuid4
+from typing import Literal, cast
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -20,16 +22,30 @@ from agent.runtime.external.harness_inbox import (
 )
 from base.agents.context import MeivaContext
 from base.agents.inbox.rows import list_pending_inbounds
+from base.agents.incarnation.write_lease import lock_runtime_writer
+from base.agents.runtime_events.boundaries import turn_event
+from base.agents.runtime_events.model import TurnAnchor
+from base.agents.runtime_events.reader import active_stream, page, turn_state
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db import create_agent
+from base.db.transaction import async_write_transaction
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session.transcript.record_file import UnreadRows
-from services.agent_runner.agent_host.runtime_timeline import external_timeline_origin, timeline_id
+from base.native_process.runtime_incarnation import RuntimeIncarnation
+from services.agent_runner.agent_host.runtime_timeline import (
+    active_scope,
+    append_batches,
+    external_input_turn_id,
+    external_timeline_origin,
+    timeline_id,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
     ReadBudget,
     SourceCandidate,
+    SourceCut,
+    pin_cut,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
@@ -49,6 +65,7 @@ _MACHINE = "claude-pending-order"
 _SESSION = "claude-pending-order"
 _PRIMARY = "primary-input"
 _MERGED = "merged-input"
+_BUDGET = ReadBudget(max_bytes=8192, max_rows=32, max_prefix_bytes=8192)
 
 
 @pytest.mark.parametrize("sealed_first", [False, True], ids=["ack-first", "seal-first"])
@@ -99,6 +116,235 @@ async def test_claude_input_leaves_pending_after_ack_and_record_seal(
         "SELECT status FROM inbound_messages WHERE id=ANY(%s)", ([primary, *peers],)
     ).fetchall()
     assert states == [("done",)] * (1 + len(peers))
+
+
+@dataclass(frozen=True)
+class _ClaudeTurn:
+    key: str
+    opening: dict[str, object]
+    reply: dict[str, object]
+
+
+async def _stage_turn(
+    conn: psycopg.Connection, ctx: MeivaContext, agent: int, index: int, *, hidden: bool = False
+) -> _ClaudeTurn:
+    rows = (_RECORDINGS / "record.jsonl").read_bytes().splitlines()
+    opening = cast(dict[str, object], json.loads(rows[0]))
+    reply = cast(dict[str, object], json.loads(rows[-1]))
+    key = f"fixture-turn-{index}"
+    stamp = f"2026-12-05T14:2{index}:05Z"
+    opening.update(uuid=str(key_uuid(key)), sessionId=_SESSION, timestamp=stamp)
+    reply.update(
+        uuid=str(uuid4()),
+        sessionId=_SESSION,
+        timestamp=f"2026-12-05T14:2{index}:08Z",
+        parentUuid=opening["uuid"],
+    )
+    cast(dict[str, object], reply["message"])["id"] = f"fixture-reply-{index}"
+    kind = "system_note" if hidden else "chat"
+    payload = json.dumps({"note_tag": "lifecycle_restart"}) if hidden else None
+    row = conn.execute(
+        "INSERT INTO inbound_messages(agent_id,kind,source,content,created_at,payload) "
+        "VALUES (%s,%s,'user','fixture input',%s,%s::jsonb) RETURNING id",
+        (agent, kind, stamp, payload),
+    ).fetchone()
+    assert row is not None and isinstance(row[0], int)
+    conn.commit()
+    reserved = await reserve_head_batch(ctx, agent, direct=True)
+    assert row[0] in {item.id for item in reserved}
+    _ = await mark_input_group(ctx, agent, [row[0]], key, direct=True)
+    return _ClaudeTurn(key, opening, reply)
+
+
+def _append_rows(record: Path, *rows: dict[str, object]) -> int:
+    offset = record.stat().st_size
+    with record.open("a", encoding="utf-8") as stream:
+        for row in rows:
+            _ = stream.write(json.dumps(row) + "\n")
+    return offset
+
+
+async def _host_boundary(
+    pool: AsyncConnectionPool,
+    owner: RuntimeIncarnation,
+    key: str,
+    boundary: Literal["opened", "ended"],
+    *,
+    at: str,
+) -> UUID:
+    origin = external_timeline_origin(0, "claude_code", _SESSION)
+    turn = external_input_turn_id(origin, 1, key)
+    async with async_write_transaction(pool) as conn:
+        _ = await lock_runtime_writer(conn, owner)
+        scope = await active_scope(conn, owner.agent_id, UserDeliveryMode.PREFIX)
+        assert scope is not None
+        event = turn_event(
+            owner.agent_id,
+            scope.epoch,
+            scope.context_id,
+            turn,
+            boundary=boundary,
+            at=datetime.fromisoformat(at),
+            anchor=TurnAnchor(
+                origin=origin,
+                process_generation=1,
+                input_keys=(key,),
+                provider_turn_id=None,
+                record_start=None,
+            )
+            if boundary == "opened"
+            else None,
+        )
+        _ = await append_batches(conn, owner, scope.epoch, scope.context_id, (event,), ())
+    return turn
+
+
+@pytest.mark.parametrize("order", ["host-first", "record-first", "never-observed"])
+async def test_confirmed_claude_turn_identity_survives_a_late_host_boundary(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path, order: str
+) -> None:
+    agent = _create_claude_agent(db_conn)
+    owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
+    assert owner is not None
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner, harness=Harness.CLAUDE_CODE)
+    record = tmp_path / "claude.jsonl"
+    record.touch()
+    recovery = await _recovery(aops_pool, ctx, record)
+    first = await _stage_turn(db_conn, ctx, agent, 1)
+    _ = await _host_boundary(aops_pool, owner, first.key, "opened", at="2026-12-05T14:21:05Z")
+    _ = _append_rows(record, first.opening, first.reply)
+    await recovery.recover(owner, _MACHINE)
+    _ = await _host_boundary(aops_pool, owner, first.key, "ended", at="2026-12-05T14:21:08Z")
+
+    second = await _stage_turn(db_conn, ctx, agent, 2)
+    opening_offset = _append_rows(record, second.opening)
+    expected = external_input_turn_id(
+        external_timeline_origin(0, "claude_code", _SESSION), 1, second.key
+    )
+    _ = db_conn.execute("UPDATE agents_meta SET status='running' WHERE id=%s", (agent,))
+    db_conn.commit()
+    if order == "host-first":
+        assert (
+            await _host_boundary(aops_pool, owner, second.key, "opened", at="2026-12-05T14:22:06Z")
+            == expected
+        )
+    await recovery.recover(owner, _MACHINE)
+    stream = active_stream(db_conn, agent)
+    assert stream is not None
+    active, _ = turn_state(db_conn, agent, stream)
+    assert active == (expected if order == "host-first" else None)
+    opening_head = stream.last_seq
+    early_page = page(db_conn, agent, stream, first=opening_head, last=opening_head)
+    assert [(row.kind, row.turn_id) for row in early_page] == [("input", expected)]
+    db_conn.commit()
+
+    if order == "record-first":
+        assert (
+            await _host_boundary(aops_pool, owner, second.key, "opened", at="2026-12-05T14:22:06Z")
+            == expected
+        )
+    reply_offset = _append_rows(record, second.reply)
+    await recovery.recover(owner, _MACHINE)
+    _assert_second_turn(
+        db_conn,
+        agent,
+        offsets=(opening_offset, reply_offset),
+        opening_head=opening_head,
+        expected=expected,
+        order=order,
+    )
+
+
+def _assert_second_turn(
+    db_conn: psycopg.Connection,
+    agent: int,
+    *,
+    offsets: tuple[int, int],
+    opening_head: int,
+    expected: UUID,
+    order: str,
+) -> None:
+    rows = cast(
+        list[tuple[str, UUID | None, datetime | None, datetime | None]],
+        db_conn.execute(
+            "SELECT kind,turn_id,started_at,ended_at FROM agent_runtime_events "
+            "WHERE agent_id=%s AND start_pos IN (%s,%s) ORDER BY seq",
+            (agent, *offsets),
+        ).fetchall(),
+    )
+    assert [(kind, turn) for kind, turn, _, _ in rows] == [
+        ("input", expected),
+        ("reply", expected),
+    ]
+    stream = active_stream(db_conn, agent)
+    assert stream is not None
+    active, opened_at = turn_state(db_conn, agent, stream)
+    later_page = page(db_conn, agent, stream, first=opening_head + 1, last=stream.last_seq)
+    assert [row.kind for row in later_page] == (
+        ["turn_opened", "reply"] if order == "record-first" else ["reply"]
+    )
+    if order == "never-observed":
+        assert (active, opened_at) == (None, None)
+        assert rows[1][2:] == (None, None)
+    else:
+        assert active == expected
+        reply_started_at = rows[1][2]
+        assert opened_at is not None and reply_started_at is not None
+        assert reply_started_at >= opened_at
+
+
+async def test_claude_handoff_excludes_a_hidden_legacy_open_and_keeps_new_turns_distinct(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+) -> None:
+    agent = _create_claude_agent(db_conn)
+    owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
+    assert owner is not None
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner, harness=Harness.CLAUDE_CODE)
+    record = tmp_path / "claude.jsonl"
+    record.touch()
+    legacy = await _stage_turn(db_conn, ctx, agent, 1, hidden=True)
+    _ = _append_rows(record, legacy.opening)
+    handoff = pin_cut(record, record.stat().st_size, _BUDGET)
+    generation = 7
+    recovery = await _recovery(aops_pool, ctx, record, handoff=handoff, generation=generation)
+    legacy_reply = _append_rows(record, legacy.reply)
+    first = await _stage_turn(db_conn, ctx, agent, 2)
+    steer = await _stage_turn(db_conn, ctx, agent, 3)
+    second = await _stage_turn(db_conn, ctx, agent, 4)
+    first_open = _append_rows(record, first.opening)
+    steered = _append_rows(
+        record,
+        {
+            "type": "attachment",
+            "attachment": {
+                "type": "queued_command",
+                "source_uuid": steer.opening["uuid"],
+                "prompt": "steer",
+            },
+            "timestamp": "2026-12-05T14:22:07Z",
+            "uuid": str(uuid4()),
+            "sessionId": _SESSION,
+            "isSidechain": False,
+        },
+    )
+    first_reply = _append_rows(record, first.reply)
+    second_open = _append_rows(record, second.opening)
+    second_reply = _append_rows(record, second.reply)
+    await recovery.recover(owner, _MACHINE)
+    origin = external_timeline_origin(0, "claude_code", _SESSION)
+    first_id = external_input_turn_id(origin, generation, first.key)
+    second_id = external_input_turn_id(origin, generation, second.key)
+    assert db_conn.execute(
+        "SELECT start_pos,kind,turn_id FROM agent_runtime_events WHERE agent_id=%s ORDER BY seq",
+        (agent,),
+    ).fetchall() == [
+        (legacy_reply, "reply", None),
+        (first_open, "input", first_id),
+        (steered, "input", first_id),
+        (first_reply, "reply", first_id),
+        (second_open, "input", second_id),
+        (second_reply, "reply", second_id),
+    ]
 
 
 def _create_claude_agent(conn: psycopg.Connection) -> int:
@@ -153,11 +399,18 @@ def _stage_record_inputs(
 
 
 async def _recovery(
-    pool: AsyncConnectionPool, ctx: MeivaContext, record: Path
+    pool: AsyncConnectionPool,
+    ctx: MeivaContext,
+    record: Path,
+    *,
+    handoff: SourceCut = ZERO_CUT,
+    generation: int = 1,
 ) -> OwnerRecordRecovery:
     owner = ctx.original_incarnation
     assert owner is not None
-    binding = BindingSpec(uuid4(), owner.agent_id, 0, _SESSION, "claude_code", _MACHINE, 0, 1)
+    binding = BindingSpec(
+        uuid4(), owner.agent_id, 0, _SESSION, "claude_code", _MACHINE, 0, generation
+    )
     store = RecordStore(
         pool, produce_timeline=RecordTimeline(UserDeliveryMode.PREFIX, UnreadRows())
     )
@@ -166,14 +419,14 @@ async def _recovery(
         binding,
         sources=(
             SourceRegistration(
-                RECORD, f"claude:{_SESSION}", record, _SESSION, ZERO_CUT, ZERO_CUT, ZERO_CUT
+                RECORD, f"claude:{_SESSION}", record, _SESSION, ZERO_CUT, ZERO_CUT, handoff
             ),
         ),
         writer_closed=True,
     )
     scanner = RecordRecovery(
         store,
-        budget=ReadBudget(max_bytes=8192, max_rows=32, max_prefix_bytes=8192),
+        budget=_BUDGET,
         scan_limit=10,
         check_interval_s=0,
     )

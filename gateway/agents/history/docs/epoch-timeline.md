@@ -7,6 +7,11 @@ context. Each recorded row identifies the epoch and its original source.
 Native events resolve against their checkpoint. External events resolve
 against a record binding and verified byte bounds on the host that owns the
 source. The gateway reports body availability independently of index ordering.
+User input bodies and live input drafts carry the optional `browser_send_id`
+from the stored inbound. The browser uses it to reconcile a visible input when
+its HTTP send receipt is still in flight. The value is the public browser send
+ID, and older inbounds without it omit the field.
+
 The frontend pages with the sequence cursor and follows the active context from
 the response. Use `around_seq` to restore a position in an earlier epoch.
 

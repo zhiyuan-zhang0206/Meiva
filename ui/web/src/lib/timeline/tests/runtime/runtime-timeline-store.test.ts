@@ -108,7 +108,7 @@ function draft(
   overrides: Partial<
     Pick<
       TimelineDraftEvent,
-      "block_id" | "kind" | "op" | "done" | "source" | "inbound_id" | "is_error" | "started_at" | "ended_at"
+      "block_id" | "kind" | "op" | "done" | "source" | "inbound_id" | "browser_send_id" | "is_error" | "started_at" | "ended_at"
     >
   > = {},
 ): TimelineDraftEvent {
@@ -220,6 +220,45 @@ describe("RuntimeTimelineStore", () => {
     store.draft(draft("1", "done without end", { block_id: "b-bad", kind: "reasoning", done: true, ended_at: null }));
     expect(warnings).toHaveLength(1);
     expect(store.items().at(-1)).toMatchObject({ partial: false, ended_at: null });
+  });
+
+  it("renders confirmed input before the host opens its turn across paging and reconnect", () => {
+    const input: RuntimeTimelinePage["items"][number] = {
+      schema_version: 2, agent_id: 42, seq: "1", epoch: 0, context_id: "context",
+      kind: "input", source_key: "input", turn_id: "turn", block_id: "input-block",
+      provenance: "inbound", started_at: SERVER_T0, ended_at: SERVER_T0, body_state: "available",
+      body: { type: "input", text: "fixture input", source: "user", inbound_id: 77 },
+    };
+    const opened: RuntimeTimelinePage["items"][number] = {
+      schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "context",
+      kind: "turn_opened", source_key: "opened", turn_id: "turn", block_id: null,
+      provenance: "host", started_at: serverAt(200), ended_at: serverAt(200),
+      body_state: "no_body",
+    };
+    const first = page({
+      head_seq: "1", scanned_through: "1", active_turn_id: null, active_turn_started_at: null,
+      items: [input],
+    });
+    const second = page({
+      head_seq: "2", scanned_through: "2", active_turn_started_at: serverAt(200),
+      items: [opened],
+    });
+    const store = new RuntimeTimelineStore(42);
+    expect(store.acceptPage(first, "tail")).toBe(true);
+    expect(store.working).toBe(false);
+    expect(store.items().map((item) => item.item_id)).toEqual(["input"]);
+
+    expect(store.acceptPage(second, "after")).toBe(true);
+    store.draft(draft("1", "fixture input", {
+      block_id: "live-input", kind: "input", source: "user", inbound_id: 77,
+    }));
+    expect(store.working).toBe(true);
+    expect(store.items().map((item) => item.item_id)).toEqual(["input", "opened"]);
+
+    const reconnected = new RuntimeTimelineStore(42);
+    expect(reconnected.acceptPage({ ...second, items: [input, opened] }, "tail")).toBe(true);
+    expect(reconnected.working).toBe(true);
+    expect(reconnected.items().map((item) => item.item_id)).toEqual(["input", "opened"]);
   });
 
   it("projects bodyless turn boundaries as ordered timing markers", () => {
@@ -543,6 +582,7 @@ describe("RuntimeTimelineStore", () => {
         done: true,
         source: "user",
         inbound_id: 501,
+        browser_send_id: "web-send:fixture",
         started_at: serverAt(50),
         ended_at: serverAt(50),
       }),
@@ -592,7 +632,7 @@ describe("RuntimeTimelineStore", () => {
 
     store.draft(draft("1", "All 40 steps done", { block_id: "live_reply", kind: "reply", done: true, started_at: serverAt(9_000), ended_at: serverAt(9_100) }));
     expect(store.items()).toHaveLength(122);
-    expect(store.items()[0]).toMatchObject({ kind: "inbound_chat", inbound_id: 501, source: "user" });
+    expect(store.items()[0]).toMatchObject({ kind: "inbound_chat", inbound_id: 501, source: "user", browser_send_id: "web-send:fixture" });
     expect(store.items()[2]).toMatchObject({
       kind: "agent_code",
       payload: "cmd-1",
