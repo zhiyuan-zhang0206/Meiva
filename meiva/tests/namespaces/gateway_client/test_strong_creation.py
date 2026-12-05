@@ -125,6 +125,7 @@ class TestSpawn:
             "spawner": "user",
             "prompt": "hello",
             "prompt_source": "user",
+            "display_to_user": False,
         }
 
     def test_spawn_without_prompt(self, bound_wire: GatewayWire):
@@ -138,7 +139,11 @@ class TestSpawn:
             idempotency_key="fork",
         )
         assert agent_id == 7
-        assert bound_wire.sent[0].body == {"spawner": "agent:1", "fork_from": 5}
+        assert bound_wire.sent[0].body == {
+            "spawner": "agent:1",
+            "fork_from": 5,
+            "display_to_user": False,
+        }
 
     def test_spawn_read_timeout_is_retried_under_the_same_key(self, bound_wire: GatewayWire):
         """Spawn is keyed: a ReadTimeout may mean the gateway already created
