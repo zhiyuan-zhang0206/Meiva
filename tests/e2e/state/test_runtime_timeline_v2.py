@@ -12,6 +12,7 @@ from base.config import settings
 from base.sessions.tests.poll_until import poll_until
 from scripts.verify.scripted_reply import REPLY_TEXT
 from tests.e2e._credentials import gateway_get, gateway_post
+from tests.e2e._timeline import observe_browser_timeline_reads
 from tests.e2e.fixture_environment import E2EEnv
 from tests.fixtures.gateway_config import post_spawn
 
@@ -305,6 +306,8 @@ def test_visible_v2_agents_switch_with_zero_http_and_live_background_updates(
     _assert_v2_stream_active(agent_a)
     _assert_v2_stream_active(agent_b)
 
+    observe_browser_timeline_reads(page)
+
     stream_urls: list[str] = []
     timeline_urls: list[str] = []
 
@@ -330,7 +333,12 @@ def test_visible_v2_agents_switch_with_zero_http_and_live_background_updates(
     page.click('[data-testid="composer-send"]')
     expect(page.get_by_text(REPLY_TEXT, exact=True)).to_be_visible(timeout=45_000)
     _wait_agent_idle(e2e_env.gateway_url, agent_a, page)
-    page.wait_for_timeout(300)
+    _ = page.wait_for_function(
+        "(agent) => window.__e2eTimelineReads[agent]?.tail === true"
+        " && window.__e2eTimelineReads[agent].pending === 0",
+        arg=agent_b,
+        timeout=20_000,
+    )
 
     stream_urls.clear()
     timeline_urls.clear()

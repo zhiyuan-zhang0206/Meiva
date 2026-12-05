@@ -43,6 +43,71 @@ _VIEW_KINDS = {
 }
 
 
+def observe_browser_timeline_reads(page: Page) -> None:
+    page.add_init_script(
+        r"""(() => {
+          const fetch = window.fetch;
+          const entries = Object.create(null);
+          const entryFor = (agent) => entries[agent] ??= {
+            pending: 0, tail: false, compactDone: false, scannedAfterCompact: null
+          };
+          window.__e2eTimelineReads = entries;
+          const EventStream = window.EventSource;
+          window.EventSource = class extends EventStream {
+            constructor(...args) {
+              super(...args);
+              this.addEventListener("message", ({ data }) => {
+                const frame = JSON.parse(data);
+                const events = Array.isArray(frame) ? frame : (frame.events ?? [frame]);
+                for (const event of events) {
+                  if (event.role === "compact_done") entryFor(event.agent_id).compactDone = true;
+                }
+              });
+            }
+          };
+          window.fetch = async function(input, init) {
+            const url = new URL(input instanceof Request ? input.url : input, location.href);
+            const agent = url.pathname.match(/^\/api\/agents\/(\d+)\/timeline\/v2$/)?.[1];
+            if (agent === undefined) return fetch.call(this, input, init);
+            const entry = entryFor(agent);
+            const afterCompact = entry.compactDone && url.searchParams.has("after_seq");
+            entry.pending += 1;
+            try {
+              const response = await fetch.call(this, input, init);
+              if (!response.ok) {
+                entry.pending -= 1;
+                return response;
+              }
+              const json = response.json.bind(response);
+              response.json = async (...args) => {
+                let data;
+                try {
+                  data = await json(...args);
+                  return data;
+                } finally {
+                  setTimeout(() => {
+                    if (data !== undefined) {
+                      if (url.search === "") entry.tail = true;
+                      if (afterCompact &&
+                          (entry.scannedAfterCompact === null ||
+                           BigInt(data.scanned_through) > BigInt(entry.scannedAfterCompact))) {
+                        entry.scannedAfterCompact = data.scanned_through;
+                      }
+                    }
+                    entry.pending -= 1;
+                  }, 0);
+                }
+              };
+              return response;
+            } catch (error) {
+              entry.pending -= 1;
+              throw error;
+            }
+          };
+        })()"""
+    )
+
+
 def read_timeline(
     gateway_url: str,
     agent_id: int,
