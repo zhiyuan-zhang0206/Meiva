@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 
@@ -181,12 +182,12 @@ def test_a_stop_whose_deadline_has_passed_takes_nothing_down(short_tmp: Path) ->
 def test_tiered_stop_drains_agent_host_first_then_stops_slow_siblings_in_parallel(
     short_tmp: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    siblings = ("gateway", "browser-mcp", "ops")
+    exit_barrier = Barrier(len(siblings), timeout=5.0)
     rows = [
-        UnitRow("agent-host", stop_tier=0, exit_delay_s=0.15),
-        UnitRow("gateway", stop_tier=1, exit_delay_s=0.3),
-        UnitRow("browser-mcp", stop_tier=1, exit_delay_s=0.3),
-        UnitRow("ops", stop_tier=1, exit_delay_s=0.3),
-        UnitRow("browser", stop_tier=2, exit_delay_s=0.05),
+        UnitRow("agent-host", stop_tier=0),
+        *(UnitRow(unit_id, stop_tier=1, exit_barrier=exit_barrier) for unit_id in siblings),
+        UnitRow("browser", stop_tier=2),
         UnitRow("pty-sessions", stop_tier=1),
     ]
 
@@ -204,17 +205,11 @@ def test_tiered_stop_drains_agent_host_first_then_stops_slow_siblings_in_paralle
             pid=_PID,
         )
 
-    events = root.events
-    names = [name for name, _ in events]
+    names = [name for name, _ in root.events]
     assert names[:2] == ["down agent-host", "exited agent-host"]
     assert set(names[2:5]) == {"down gateway", "down browser-mcp", "down ops"}
     assert set(names[5:8]) == {"exited gateway", "exited browser-mcp", "exited ops"}
     assert names[8:] == ["down browser", "exited browser"]
-    tier_one_began = events[1][1]
-    tier_one_ended = events[-2][1]
-    assert tier_one_ended - tier_one_began < 0.55, (
-        f"expected parallel <0.55s tier-1 wave (serial sum 0.9s), took {tier_one_ended - tier_one_began:.3f}s"
-    )
     out_lines = [line.strip() for line in capsys.readouterr().out.splitlines() if "stopped" in line]
     assert out_lines == [
         "✓ meiva-root unit meiva-agent-host stopped",

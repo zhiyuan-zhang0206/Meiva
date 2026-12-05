@@ -57,6 +57,7 @@ class UnitRow:
     # meiva:note
     # A root answers `down` only once the unit has exited: the reply waits this long.
     exit_delay_s: float = 0.0
+    exit_barrier: threading.Barrier | None = None
     # meiva:note
     # The root refuses to bring this unit up (an internal error reply).
     refuse_up: bool = False
@@ -179,15 +180,27 @@ class ScriptedRoot:
                 row.state = "stopped" if row.stays_down else "running"
                 state = row.state
         elif verb in ("down", "force-down"):
-            time.sleep(row.exit_delay_s)
-            with self._guard:
-                row.state = row.intent = "stopped"
-                self.events.append((f"exited {row.unit_id}", time.monotonic()))
-                state = row.state
+            return self._stop(row)
         else:
             with self._guard:
                 state = row.state
         return dict(ok_response({"unit": row.unit_id, "state": state}))
+
+    def _stop(self, row: UnitRow) -> dict[str, object]:
+        if row.exit_barrier is not None:
+            try:
+                _ = row.exit_barrier.wait()
+            except threading.BrokenBarrierError:
+                return dict(
+                    error_response(
+                        ErrorCode.INTERNAL, f"stop wave did not arrive for {row.unit_id!r}"
+                    )
+                )
+        time.sleep(row.exit_delay_s)
+        with self._guard:
+            row.state = row.intent = "stopped"
+            self.events.append((f"exited {row.unit_id}", time.monotonic()))
+        return dict(ok_response({"unit": row.unit_id, "state": "stopped"}))
 
 
 class _Handler(socketserver.StreamRequestHandler):
