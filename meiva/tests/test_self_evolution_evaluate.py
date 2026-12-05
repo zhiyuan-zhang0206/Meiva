@@ -170,7 +170,7 @@ def test_split_progress_separates_finished_agents_from_running_ones() -> None:
 
     progress = evaluate.split_progress(
         [41, 42, 44, 45, 46],
-        {41: "idling", 42: "terminated", 44: "idling", 45: "running"},
+        {41: "idling", 42: "idling", 44: "idling", 45: "running"},
     )
 
     assert progress == {"done": [41, 42, 44], "pending": [45, 46]}

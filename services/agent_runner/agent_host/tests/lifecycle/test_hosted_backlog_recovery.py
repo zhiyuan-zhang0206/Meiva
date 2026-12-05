@@ -164,7 +164,7 @@ async def test_old_pending_scan_never_cancels_a_running_turn(
 
 
 @pytest.mark.parametrize("status", ["running", "idling"])
-@pytest.mark.parametrize("boundary", ["same_owner", "foreign", "unowned", "fatal", "terminated"])
+@pytest.mark.parametrize("boundary", ["same_owner", "foreign", "unowned", "fatal"])
 async def test_owner_recovery_scan_excludes_unrelated_rows(
     redis_url: str,
     db_conn: psycopg.Connection,
@@ -203,7 +203,7 @@ async def test_owner_recovery_scan_excludes_unrelated_rows(
     db_conn.execute(
         "UPDATE agents_meta SET status=%s,machine=%s WHERE id=%s",
         (
-            "terminated" if boundary == "terminated" else status,
+            status,
             "another-machine" if boundary == "foreign" else machine_identity.name(),
             agent,
         ),

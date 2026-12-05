@@ -90,7 +90,6 @@ from window_records import (
 )
 
 from base.agents.history.checkpoint import CheckpointReadError, load_checkpoint_messages_full
-from base.agents.incarnation.lifecycle_commands import COMPLETED_TERMINATE
 from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
 from base.host.net.resilience import ExponentialBackoff, Policy, http_classifier, retry, retry_sleep
 from base.telemetry.audit_events import SkillInvokedPayload
@@ -373,9 +372,11 @@ def _meta_by_agent(
 ) -> dict[int, AgentMeta]:
     with conn.cursor(row_factory=class_row(_AgentMetaRow)) as cur:
         cur.execute(
-            "SELECT m.id, m.spawner, m.status, m.last_message_text, "  # noqa: S608
+            "SELECT m.id, m.spawner, m.status, m.last_message_text, "
             "EXISTS (SELECT 1 FROM inbound_messages t WHERE t.agent_id = m.id "
-            f"AND {COMPLETED_TERMINATE} "
+            "AND t.kind = 'terminate' AND t.status = 'done' "
+            "AND t.payload->'lifecycle_result' IS NULL "
+            "AND t.payload->>'consumed_without_execution' IS DISTINCT FROM 'true' "
             "AND COALESCE(t.claimed_at, t.created_at) >= "
             "    GREATEST(m.last_admission_at, %(start)s::timestamptz) "
             "AND COALESCE(t.claimed_at, t.created_at) <= %(end)s::timestamptz) "

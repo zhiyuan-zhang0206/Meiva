@@ -1,10 +1,9 @@
 from loguru import logger
-from psycopg import AsyncConnection, sql
+from psycopg import AsyncConnection
 from psycopg.rows import TupleRow, class_row
 
 from agent.ownership.inbound import queue_restart_note
 from agent.ownership.lifecycle_plan import ResumeNote
-from base.agents.incarnation.lifecycle_commands import COMPLETED_TERMINATE, after_external_terminate
 from base.agents.incarnation.write_lease import lock_owner
 from base.agents.messages.kwargs import NoteTag
 from base.agents.runtime_events.boundaries import dangling_turns, repair_turn_boundaries
@@ -22,24 +21,19 @@ _INTERRUPTED_TURN_NOTE = ResumeNote(
 )
 
 
-async def _release_or_terminate_owns_turn(conn: AsyncConnection[TupleRow], agent_id: int) -> bool:
+async def _turn_was_closed(conn: AsyncConnection[TupleRow], agent_id: int) -> bool:
     row = await (
         await conn.execute(
-            sql.SQL(
-                "SELECT EXISTS ("
-                "SELECT 1 FROM inbound_messages m WHERE m.agent_id = a.id AND m.kind = 'terminate' "
-                "AND (m.status = 'claimed' OR (m.status = 'pending' AND {after_terminate}))"
-                ") OR EXISTS ("
-                "SELECT 1 FROM inbound_messages t WHERE t.agent_id = a.id AND {completed} "
-                "AND t.claimed_at >= a.last_admission_at"
-                ") OR EXISTS ("
-                "SELECT 1 FROM audit_events e WHERE e.agent_id = a.id "
-                "AND e.event_name = 'agent_release' AND e.recorded_at >= a.last_admission_at"
-                ") FROM agents_meta a WHERE a.id = %s"
-            ).format(
-                completed=sql.SQL(COMPLETED_TERMINATE),
-                after_terminate=sql.SQL(after_external_terminate("m")),
-            ),
+            "SELECT EXISTS ("
+            "SELECT 1 FROM inbound_messages t WHERE t.agent_id = a.id "
+            "AND t.kind = 'terminate' AND t.status = 'done' "
+            "AND t.payload->'lifecycle_result' IS NULL "
+            "AND t.payload->>'consumed_without_execution' IS DISTINCT FROM 'true' "
+            "AND t.claimed_at >= a.last_admission_at"
+            ") OR EXISTS ("
+            "SELECT 1 FROM audit_events e WHERE e.agent_id = a.id "
+            "AND e.event_name = 'agent_release' AND e.recorded_at >= a.last_admission_at"
+            ") FROM agents_meta a WHERE a.id = %s",
             (agent_id,),
         )
     ).fetchone()
@@ -78,7 +72,7 @@ async def recover_interrupted_turns_at_start(
             if agent_id not in running and repaired is None:
                 continue
             recovered.add(agent_id)
-            if agent_id in running and not await _release_or_terminate_owns_turn(conn, agent_id):
+            if agent_id in running and not await _turn_was_closed(conn, agent_id):
                 await queue_restart_note(
                     conn, agent_id, _INTERRUPTED_TURN_NOTE, continuing_turn=True
                 )

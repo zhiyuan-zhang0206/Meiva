@@ -113,7 +113,7 @@ class OpenQuestion(BaseModel):
 # meiva:note
 # Full lifecycle state of one agent.
 #
-# `status` values: running / idling / terminated.
+# Agent lifecycle status is running or idling.
 #
 # `spawner` shape: "user" / "agent:<id>" / arbitrary external name — the
 # frontend builds a spawn tree from this.

@@ -16,10 +16,7 @@ from base.cluster.derive import swap_db
 from base.cluster.provision import provision_database
 from base.deploy.schema.forward_apply import apply_forward_sql, verify_forward_contract
 from base.deploy.schema.forward_markers import (
-    AGENT_STATUS_NORMALIZATION,
     FORWARD_MIGRATIONS,
-    RETIRE_LEGACY_AGENT_SETTINGS,
-    RETIRE_LIFECYCLE_INTERVAL_TRIGGER,
     RUNTIME_PUBLICATION_FEED_INDEX,
     RUNTIME_PUBLICATION_REFERENCE,
     RUNTIME_TIMELINE_INDEX,
@@ -130,71 +127,6 @@ def test_publication_expand_times_out_and_can_be_retried(db_url: str) -> None:
         assert migration.execute(
             "SELECT 1 FROM schema_migrations WHERE name=%s", (name,)
         ).fetchone() == (1,)
-
-
-def test_agent_status_normalization_is_optional_and_preserves_visibility(
-    db_conn: psycopg.Connection,
-) -> None:
-    markers = forward_by_name(FORWARD_MIGRATIONS)
-    marker = markers[AGENT_STATUS_NORMALIZATION]
-    visibility_name = "20261130T043400_agent-display-to-user"
-    assert marker.dependencies == {visibility_name, RETIRE_LIFECYCLE_INTERVAL_TRIGGER}
-    assert marker.compatible_release == "8ff7f242b82ac8ff172a3026a637f1d13b2463af"
-    _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN IF EXISTS display_to_user")
-    _ = db_conn.execute("DELETE FROM schema_migrations WHERE name = %s", (visibility_name,))
-    _ = db_conn.execute("INSERT INTO agents (id) VALUES (96101), (96102), (96103)")
-    _ = db_conn.execute(
-        "INSERT INTO agents_meta (id, status) "
-        "VALUES (96101, 'terminated'), (96102, 'idling'), (96103, 'running')"
-    )
-    _ = db_conn.execute("UPDATE agents_meta SET termination_source='user' WHERE id=96101")
-    _ = db_conn.execute(
-        "INSERT INTO inbound_messages (agent_id, content, kind, source, status) VALUES "
-        "(96101, 'pre-kill backlog', 'chat', 'user', 'pending'), "
-        "(96101, '', 'terminate', 'user', 'done')"
-    )
-    _ = db_conn.execute(
-        "INSERT INTO user_settings(key) VALUES ('display.show_terminated'), ('display.show_agent_status'), "
-        "('display.sidebar_view_mode'), ('display.sidebar_sort'), ('display.show_hidden_agents')"
-    )
-    applied_before = applied_migration_names(db_conn)
-    _ = apply_pending_migrations(
-        db_conn,
-        machine_name=lambda: "test-runner",
-        migrations_dir=MIGRATIONS_DIR,
-        home=MIGRATIONS_DIR.parent,
-    )
-    assert applied_migration_names(db_conn) == applied_before
-    assert db_conn.execute("SELECT status FROM agents_meta WHERE id=96101").fetchone() == (
-        "terminated",
-    )
-    apply_forward_sql(
-        db_conn, markers[visibility_name], next(MIGRATIONS_DIR.rglob(f"{visibility_name}.sql"))
-    )
-    _ = db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = 96103")
-    for name in (
-        RETIRE_LIFECYCLE_INTERVAL_TRIGGER,
-        AGENT_STATUS_NORMALIZATION,
-        RETIRE_LEGACY_AGENT_SETTINGS,
-    ):
-        apply_forward_sql(db_conn, markers[name], next(MIGRATIONS_DIR.rglob(f"{name}.sql")))
-    assert db_conn.execute(
-        "SELECT COUNT(*) FROM agent_lifecycle_intervals WHERE agent_id=96101"
-    ).fetchone() == (0,)
-    assert db_conn.execute(
-        "SELECT termination_source FROM agents_meta WHERE id=96101"
-    ).fetchone() == (None,)
-    assert db_conn.execute("SELECT key FROM user_settings").fetchall() == [
-        ("display.show_hidden_agents",)
-    ]
-    check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
-    assert db_conn.execute(
-        "SELECT status, display_to_user FROM agents_meta WHERE id BETWEEN 96101 AND 96103 ORDER BY id"
-    ).fetchall() == [("idling", False), ("idling", True), ("running", False)]
-    assert db_conn.execute(
-        "SELECT status, claimed_at, payload->>'consumed_without_execution' "
-        "FROM inbound_messages WHERE agent_id=96101 AND content='pre-kill backlog'"
-    ).fetchone() == ("done", None, "true")
 
 
 def test_runtime_timestamp_migration_accepts_only_empty_or_ordered_pairs(db_url: str) -> None:

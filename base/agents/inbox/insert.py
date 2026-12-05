@@ -35,10 +35,6 @@ def _reject_reserved_payload(payload: dict[str, object] | None) -> None:
         raise ValueError("lifecycle_receipt is reserved for hosted command settlement")
     if "launch_attempts" in payload:
         raise ValueError("launch_attempts is reserved for controller authorization")
-    if "resurrection_retry" in payload:
-        raise ValueError("resurrection_retry is reserved for the pending resurrection owner")
-    if {"resurrection_launch", "resurrection_launch_attempts"} & payload.keys():
-        raise ValueError("resurrection launch evidence is reserved for the lifecycle owner")
 
 
 def _validate_system_note_payload(kind: str, payload: dict[str, object] | None) -> None:
@@ -64,9 +60,7 @@ def _lineage_event(kind: str, source: str) -> tuple[str | None, int | None]:
     _kind_to_event: dict[str, str | None] = {
         "chat": "send_message",
         "system_note": "send_message",
-        "terminate": "terminate",
         "restart": "restart",
-        "resurrect": "resurrect",
         "fork": "fork",
     }
     event_type = _kind_to_event.get(kind)
@@ -99,8 +93,7 @@ def _lineage_event(kind: str, source: str) -> tuple[str | None, int | None]:
 #         `'user'`; a peer agent passes `'agent:N'`.
 #     kind: default `'chat'` (user dialogue). Other valid values
 #         see `db/schema.sql` CHECK constraint: `'compact_summary'`
-#         / `'compact_request'` / `'interrupt'` / `'terminate'` / `'restart'`
-#         / `'resurrect'`. Non-'chat' usually
+#         / `'compact_request'` / `'interrupt'` / `'restart'`. Non-'chat' usually
 #         pairs with `content=''` (control signal without payload).
 #     payload: optional JSONB sidecar. For a multimodal chat inbound this
 #         carries `{"content_blocks": [...]}` (the OpenAI-shaped text/image

@@ -331,7 +331,7 @@ class AgentRuntimeSettings(EnvSettings):
         title="Database connection wait timeout (seconds)",
         default=30.0,
         alias="MEIVA_DB_POOL_ACQUIRE_TIMEOUT_SECONDS",
-        description="Max seconds an agent waits to borrow a Postgres connection before raising. Keep it generous: a mid-turn raise exits the agent process, which is not auto-resurrected.",
+        description="Max seconds an agent waits to borrow a Postgres connection before raising. Keep it generous: a mid-turn raise exits the agent process.",
         json_schema_extra={
             "restart_required": "agent",
             "writable": True,

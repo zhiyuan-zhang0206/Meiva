@@ -15,10 +15,7 @@ from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 from base import telemetry
-from base.agents.incarnation.lifecycle_commands import (
-    SYSTEM_NOTICE_SOURCE,
-    after_external_terminate,
-)
+from base.agents.incarnation.lifecycle_commands import SYSTEM_NOTICE_SOURCE
 from base.agents.recovery.breaker import (
     ACTIVE_RECOVERY_HALT,
     FRESH_RECOVERY_CHAT,
@@ -48,9 +45,6 @@ from base.telemetry.process_logging import init_gateway_process
 from services.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
 from services.wake.delivery_watchdog.dead_letter import (
     dead_letter_stale_claimed as dead_letter_stale_claimed,
-)
-from services.wake.delivery_watchdog.dead_letter import (
-    dead_letter_stale_pending_resurrects as dead_letter_stale_pending_resurrects,
 )
 
 _log = logging.getLogger("services.wake.delivery_watchdog.daemon")
@@ -113,7 +107,7 @@ def select_stale_pending(
             "WHERE m.status = 'pending' AND m.kind = 'chat' "
             "  AND agents_meta.status = 'idling' "
             "  AND m.created_at < now() - make_interval(secs => %s) "
-            f"  AND NOT {SYSTEM_NOTICE_SOURCE} AND {after_external_terminate('m')} "
+            f"  AND NOT {SYSTEM_NOTICE_SOURCE} "
             f"  AND ({RECOVERY_BREAKER_CLEAR} OR ({FRESH_RECOVERY_CHAT})) "
             "ORDER BY m.created_at ASC",
             (threshold_s,),
@@ -237,7 +231,6 @@ _CLAIMED_SWEEP_INTERVAL_S = 30.0
 
 def _maybe_sweep_stale_inbounds(
     pool: ConnectionPool,
-    threshold_s: float,
     idling_threshold_s: float,
     last_sweep_at: float,
 ) -> float:
@@ -256,12 +249,6 @@ def _maybe_sweep_stale_inbounds(
                 "[delivery] dead-lettered %s stale claimed row(s)",
                 dead_lettered,
             )
-        stale_resurrects = dead_letter_stale_pending_resurrects(pool, threshold_s)
-        if stale_resurrects:
-            _log.info(
-                "[delivery] dead-lettered %s stale pending resurrect row(s)",
-                stale_resurrects,
-            )
     except Exception:
         _log.exception("[delivery] stale-inbound dead-letter sweep failed")
     return now_mono
@@ -278,7 +265,6 @@ async def scan_loop(pool: ConnectionPool, progress: LoopProgress) -> None:
         _, alerted = scan_once(pool, settings.daemon.delivery_watchdog_threshold_seconds, alerted)
         last_sweep = _maybe_sweep_stale_inbounds(
             pool,
-            settings.daemon.delivery_watchdog_stale_claimed_threshold_seconds,
             settings.daemon.delivery_watchdog_stale_claimed_idling_threshold_seconds,
             last_sweep,
         )

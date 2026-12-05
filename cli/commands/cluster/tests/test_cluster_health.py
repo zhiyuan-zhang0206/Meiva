@@ -219,7 +219,7 @@ def test_an_empty_cluster_fails_the_population_floor_with_the_class_local_intent
     # meiva:note
     # Local intent cannot hide a real global outage: the last start launched no agent host, so
     # the signal carries the maintenance class for the reader, and it is still emitted.
-    cluster.conn.execute("UPDATE agents_meta SET status = 'terminated'")
+    cluster.conn.execute("DELETE FROM agents_meta")
     cluster.conn.commit()
 
     assert cluster.probe() == 1
@@ -237,7 +237,7 @@ def test_an_empty_cluster_fails_the_population_floor_with_the_class_local_intent
 def test_an_empty_cluster_whose_start_launched_the_agent_host_is_a_code_failure(
     cluster: Cluster, signals: FollowedAttributes
 ) -> None:
-    cluster.conn.execute("UPDATE agents_meta SET status = 'terminated'")
+    cluster.conn.execute("DELETE FROM agents_meta")
     cluster.conn.commit()
     launch_record(cluster.command.home, "agent-host")
 
@@ -250,7 +250,7 @@ def test_an_empty_cluster_whose_start_launched_the_agent_host_is_a_code_failure(
 def test_a_reenabled_host_keeps_a_low_population_unhealthy(
     cluster: Cluster, signals: FollowedAttributes
 ) -> None:
-    cluster.conn.execute("UPDATE agents_meta SET status = 'terminated'")
+    cluster.conn.execute("DELETE FROM agents_meta")
     cluster.conn.commit()
     assert cluster.probe() == 1
     launch_record(cluster.command.home, "agent-host")
@@ -281,7 +281,7 @@ def test_an_unreachable_database_is_an_environment_class_population_failure_not_
 
 
 def test_an_agent_floor_of_zero_is_met_by_an_empty_cluster(cluster: Cluster) -> None:
-    cluster.conn.execute("UPDATE agents_meta SET status = 'terminated'")
+    cluster.conn.execute("DELETE FROM agents_meta")
     cluster.conn.commit()
 
     assert cluster.probe(rules=dataclasses.replace(cluster.options.rules, agent_min=0)) == 0

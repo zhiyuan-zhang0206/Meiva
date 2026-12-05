@@ -70,13 +70,10 @@ def test_runner_grant_matrix(runner_db: str) -> None:
 
         # inbound claim (SELECT + UPDATE) ...
         conn.execute("UPDATE inbound_messages SET status = 'claimed' WHERE id = %s", (inbound_id,))
-        # ... and self-lifecycle inbounds: meiva.self.terminate / restart / compact
-        # insert their OWN rows from the runner process (NOT via the gateway API)
-        # — e2e caught the missing INSERT: a self-terminate whose inbound could
-        # not land left the agent 'running' forever.
+        # The runner also writes self-lifecycle inbounds such as restart and compact.
         conn.execute(
             "INSERT INTO inbound_messages (agent_id, content, kind, source)"
-            " VALUES (%s, 'bye', 'terminate', 'self')",
+            " VALUES (%s, 'restart requested', 'restart', 'self')",
             (agent_id,),
         )
         # agents_meta status/liveness (SELECT + UPDATE; INSERT stays with spawn)

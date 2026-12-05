@@ -35,10 +35,10 @@ def _seed(db_conn: psycopg.Connection) -> tuple[int, int]:
     _ = db_conn.execute("UPDATE agents_meta SET session_index = 1 WHERE id = %s", (target,))
     _ = db_conn.execute(
         "INSERT INTO schedules (name, script, command, machine, owner_agent_id, "
-        "trigger_kind, interval_seconds) "
-        "VALUES ('owned', '', 'pass', 'claim-test', %s, 'every', 60), "
-        "('system', '', 'pass', 'claim-test', NULL, 'every', 60)",
-        (target,),
+        "trigger_kind, interval_seconds, created_by_agent_id) "
+        "VALUES ('owned', '', 'pass', 'claim-test', %s, 'every', 60, NULL), "
+        "('system', '', 'pass', 'claim-test', NULL, 'every', 60, %s)",
+        (target, target),
     )
     db_conn.commit()
     return target, existing_chat
@@ -46,14 +46,18 @@ def _seed(db_conn: psycopg.Connection) -> tuple[int, int]:
 
 def _check_retained_state(db_conn: psycopg.Connection, target: int, existing_chat: int) -> None:
     assert db_conn.execute(
-        "SELECT status, display_to_user, termination_source FROM agents_meta WHERE id = %s",
+        "SELECT status, display_to_user FROM agents_meta WHERE id = %s",
         (target,),
-    ).fetchone() == ("idling", False, None)
+    ).fetchone() == ("idling", False)
     assert db_conn.execute(
-        "SELECT name, enabled, status FROM schedules WHERE owner_agent_id = %s OR name = 'system' "
+        "SELECT name, enabled, status, owner_agent_id, created_by_agent_id FROM schedules "
+        "WHERE owner_agent_id = %s OR name = 'system' "
         "ORDER BY name",
         (target,),
-    ).fetchall() == [("owned", False, "cancelled"), ("system", True, "stopped")]
+    ).fetchall() == [
+        ("owned", False, "cancelled", target, None),
+        ("system", True, "stopped", None, target),
+    ]
     assert db_conn.execute(
         "SELECT content, source, payload->>'passive' FROM inbound_messages "
         "WHERE agent_id = %s AND kind = 'system_note'",

@@ -509,54 +509,6 @@ async def test_compact_with_super_long_summary_in_claim(
     assert long_summary in tail[0].content
 
 
-async def test_terminate_preserves_pending_summary_without_wiping_history(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-):
-    from agent.ownership.hosted import apply_hosted_lifecycle
-    from agent.tests.claim.test_inbound_ownership import admit_owner, agent_row
-
-    tid = agent_row(db_conn)
-    old = await admit_owner(aops_pool, tid, database_gate=database_gate)
-    summary_text = "summary before terminate"
-    insert_compact_summary(db_conn, tid, summary_text)
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind) VALUES (%s, '', 'terminate')",
-            (tid,),
-        )
-    db_conn.commit()
-
-    sys_msg = SystemMessage(content="<test sys prompt>")
-    initial_msgs: list[AnyMessage] = [
-        sys_msg,
-        *(HumanMessage(content=f"h-{i}") for i in range(8)),
-    ]
-    state = AgentState(messages=initial_msgs)
-    cmd = await claim_node(
-        state,
-        Runtime(
-            context=replace(
-                make_runtime(aops_pool, database_gate=database_gate).context,
-                original_incarnation=old,
-                hosted_resources=None,
-            )
-        ),
-        make_config(tid),
-    )
-    await apply_hosted_lifecycle(aops_pool, old, resume_turn=False)
-
-    assert cmd.goto == END
-    update = command_update(cmd)
-    assert "context_reset" not in update
-    assert state.messages == initial_msgs
-    assert db_conn.execute(
-        "SELECT kind,status FROM inbound_messages WHERE agent_id=%s ORDER BY id",
-        (tid,),
-    ).fetchall() == [("compact_summary", "pending"), ("terminate", "done")]
-
-
 async def test_compact_in_same_batch_as_restart(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,

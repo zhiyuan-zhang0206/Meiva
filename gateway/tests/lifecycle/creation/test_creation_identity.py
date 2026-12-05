@@ -48,7 +48,7 @@ def test_concurrent_retries_create_one_birth(client: TestClient, db_conn: psycop
     assert db_conn.execute("SELECT count(*) FROM agents_meta").fetchone() == (1,)
 
 
-def test_creation_retry_does_not_resurrect_terminated_agent(
+def test_creation_retry_does_not_relaunch_a_running_agent(
     client: TestClient, runner: RunnerOps, db_conn: psycopg.Connection
 ):
     key = uuid4().hex
@@ -56,7 +56,7 @@ def test_creation_retry_does_not_resurrect_terminated_agent(
     first = spawn_via_http(client, body, key=key)
     assert first.status_code == 201
     agent_id = first.json()["id"]
-    db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (agent_id,))
+    db_conn.execute("UPDATE agents_meta SET status='running' WHERE id=%s", (agent_id,))
     db_conn.commit()
 
     launches_before = len(runner.calls_of("spawn-launch"))
@@ -64,7 +64,7 @@ def test_creation_retry_does_not_resurrect_terminated_agent(
     assert retry.status_code == 201
     assert retry.json()["id"] == agent_id
     # meiva:note
-    # A creation retry must not launch later terminated work.
+    # A creation retry must not relaunch work on an already running agent.
     assert len(runner.calls_of("spawn-launch")) == launches_before
 
 

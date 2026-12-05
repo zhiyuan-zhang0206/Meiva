@@ -146,7 +146,6 @@ class RuntimeInvariantWatchRound(TypedDict):
     rounds: int
     checked_streams: int
     active_violations: int
-    terminated_count: int
     confirmed_i4_count: int
     confirmed_i6a_count: int
     confirmed_i6b_count: int
@@ -173,7 +172,6 @@ class RuntimeInvariantStateReset(TypedDict):
     reason: Literal["missing", "corrupt"]
     checked_streams: int
     live_violations: int
-    terminated_violations: int
 
 
 class RuntimeInvariantDeliveryExhausted(TypedDict):

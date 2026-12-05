@@ -28,8 +28,8 @@ _STOP_ELIGIBLE: LiteralString = (
     "FROM inbound_messages i JOIN agents_meta am ON am.id=i.agent_id "
     "WHERE i.agent_id=%s AND i.status IN ('pending','claimed') "
     "AND i.payload->'native_stop_result' IS NULL AND ("
-    "(%s::text IS NOT NULL AND i.kind=%s AND i.source='self') OR "
-    "(%s::text IS NULL AND i.source<>'self' AND (i.kind IN ('interrupt','terminate') OR "
+    "(%s::text IS NOT NULL AND i.kind='restart' AND i.source='self') OR "
+    "(%s::text IS NULL AND i.source<>'self' AND (i.kind='interrupt' OR "
     "(i.kind='restart' AND i.created_at <= statement_timestamp() - make_interval(secs => %s))))) "
     "AND (i.kind='interrupt' OR i.id=(" + LIFECYCLE_COMMAND_HEAD + ")) "
     "AND (i.payload->'native_stop_target' IS NULL OR ("
@@ -48,7 +48,7 @@ async def claim_stop_request(
     pool: AsyncConnectionPool,
     incarnation: RuntimeIncarnation,
     turn: int,
-    self_exit: Literal["restart", "terminate"] | None,
+    self_exit: Literal["restart"] | None,
 ) -> StopRequest | None:
     lease = incarnation.write_lease
     if lease is None or lease.harness != "meiva":
@@ -59,7 +59,6 @@ async def claim_stop_request(
             _STOP_ELIGIBLE,
             (
                 incarnation.agent_id,
-                self_exit,
                 self_exit,
                 self_exit,
                 RESTART_INTERRUPT_GRACE_S,
@@ -91,7 +90,7 @@ def _request_from_row(
             pass
         case _:
             raise ValueError("invalid Native stop command")
-    if kind not in ("restart", "interrupt", "terminate"):
+    if kind not in ("restart", "interrupt"):
         raise ValueError("invalid Native stop kind")
     if existing is not None:
         request = StopRequest.model_validate(existing)
@@ -168,7 +167,7 @@ async def fence_retired_stops(
             "THEN 'target_gone' ELSE 'fenced' END), "
             "status=CASE WHEN i.kind='interrupt' THEN 'done' ELSE i.status END "
             "FROM agents_meta am WHERE i.agent_id=%s AND am.id=i.agent_id "
-            "AND i.kind IN ('interrupt','restart','terminate') AND i.status IN ('pending','claimed') "
+            "AND i.kind IN ('interrupt','restart') AND i.status IN ('pending','claimed') "
             "AND i.payload->'native_stop_result' IS NULL "
             "AND ((i.payload->'native_stop_request' IS NOT NULL AND ("
             "i.payload->'native_stop_request'->>'lease_id'<>am.write_lease_id::text OR "

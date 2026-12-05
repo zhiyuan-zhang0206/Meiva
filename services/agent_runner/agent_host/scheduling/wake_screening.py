@@ -26,9 +26,8 @@ __all__ = ["is_runnable", "read_stored_config"]
 # Whether the host at `machine` should hand `agent_id` a turn right now. The
 # rejections stay quiet rather than WARNING: a foreign agent's wake is normal
 # cross-talk (the dispatcher's pattern subscription is cluster-wide, so every
-# runner sees every wake), a terminated agent's wake is the delivery watchdog's
-# resurrect path, and a row born on a harness this release has no launcher for
-# has nothing this host could run it on. None is a fault of this host.
+# runner sees every wake). A row configured with an unavailable harness has no
+# launcher on this host.
 # meiva:link base/agents/docs/harness/harness.md
 def is_runnable(
     machine: str,

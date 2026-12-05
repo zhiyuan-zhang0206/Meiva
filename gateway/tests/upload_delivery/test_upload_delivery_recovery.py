@@ -286,7 +286,6 @@ def test_lost_response_replay_retains_original_notification_after_deletion(
     assert source.complete(client.app.state.db_pool, request, proof) == iid
     db_conn.execute("DELETE FROM inbound_messages WHERE agent_id=%s", (agent,))
     db_conn.execute("DELETE FROM agents_meta WHERE id=%s", (agent,))
-    db_conn.execute("DELETE FROM agent_lifecycle_intervals WHERE agent_id=%s", (agent,))
     db_conn.execute("DELETE FROM agents WHERE id=%s", (agent,))
     db_conn.commit()
     assert source.complete(client.app.state.db_pool, request, proof) == iid

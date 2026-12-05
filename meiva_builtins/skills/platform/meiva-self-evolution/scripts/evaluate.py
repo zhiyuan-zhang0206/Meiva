@@ -116,11 +116,6 @@ def verify_replay(original_tools_called: dict[str, int], replayed: Record) -> tu
     return True, "ok"
 
 
-# A spawned eval agent is finished once it stops working: it either idled after
-# delivering, or terminated.
-DONE_STATUSES = ("idling", "terminated")
-
-
 # meiva:note
 # One replayed task as `launch` recorded it: the eval agent that re-runs it, the task's source
 # agent, the prompt it was given and the tool profile the original run had.
@@ -305,7 +300,7 @@ def poll(state: EvalState, *, database: Database) -> Progress:
 # Which eval agents are finished and which still run, from the statuses read for them: an agent
 # with no status row counts as still pending.
 def split_progress(run_ids: list[int], statuses: dict[int, str]) -> Progress:
-    done = [i for i in run_ids if statuses.get(i) in DONE_STATUSES]
+    done = [i for i in run_ids if statuses.get(i) == "idling"]
     pending = [i for i in run_ids if i not in done]
     return Progress(done=done, pending=pending)
 
@@ -456,7 +451,7 @@ def debrief(state: EvalState, skill_name: str, *, database: Database) -> list[De
     status = _status_of([entry["eval_agent_id"] for entry in state["runs"]], database=database)
     for entry in state["runs"]:
         eval_agent_id = entry["eval_agent_id"]
-        if status.get(eval_agent_id) not in DONE_STATUSES:
+        if status.get(eval_agent_id) != "idling":
             continue
         try:
             meiva.agents.send_message(

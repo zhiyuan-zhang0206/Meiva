@@ -59,7 +59,7 @@ class TestSendSystemNote:
         assert content == "Context was refreshed."
         assert payload == {"note_tag": "context", "delivery_resurrect": True}
 
-    def test_send_system_note_to_terminated_is_fine(
+    def test_send_system_note_to_a_hidden_agent(
         self,
         db_conn: psycopg.Connection,
         *,
@@ -67,9 +67,7 @@ class TestSendSystemNote:
         database_gate: ProcessDbGate,
         machine_identity: MachineIdentityReader,
     ) -> None:
-        """A note with wake=True reaches a terminated
-        agent — auto-resurrect is the gateway delivery detail, the SDK just
-        posts the note and returns its id."""
+        """A waking note reaches a hidden agent and the SDK returns the inbound ID."""
         pin_agent(
             spawn_agent(
                 config_authority=config_authority,

@@ -90,7 +90,7 @@
 # meiva:note
 # - **frozen** — resolved ONCE at the spawn boundary from the then-current default,
 #   persisted on the agent's own row (`agents_meta.birth_config`), and replayed on
-#   every restart / respawn / resurrect / compact for the rest of that agent's life.
+#   every restart / respawn / compact for the rest of that agent's life.
 #   Flipping the cluster default afterwards moves nobody who already exists. This is
 #   the agent's *identity material*: the brain (model / effort / thinking budget) and
 #   everything that shapes the system prompt. Compact rebuilds the system prompt from

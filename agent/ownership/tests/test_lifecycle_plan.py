@@ -5,25 +5,12 @@ import pytest
 from agent.ownership.lifecycle_plan import (
     ResumeNote,
     TurnClose,
-    lifecycle_kind,
     owns_inbound_row,
     resume_note,
-    shell_cutoff,
     turn_close,
 )
 from base.agents.messages.lifecycle_text import restart_resume_note
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-
-
-@pytest.mark.parametrize("kind", ["restart", "terminate"])
-def test_only_restart_and_terminate_are_executable(kind: str) -> None:
-    assert lifecycle_kind(kind) == kind
-
-
-@pytest.mark.parametrize("kind", ["interrupt", "chat", ""])
-def test_any_other_kind_is_refused(kind: str) -> None:
-    with pytest.raises(ValueError, match="not an executable lifecycle command"):
-        lifecycle_kind(kind)
 
 
 def test_a_restart_that_ended_an_unfinished_turn_queues_the_continuing_note() -> None:
@@ -40,10 +27,6 @@ def test_a_restart_that_ended_an_unfinished_turn_queues_the_continuing_note() ->
 def test_a_restart_of_an_idle_agent_queues_no_note() -> None:
     assert resume_note("user", resume_turn=False) is None
     assert resume_note("user", resume_turn=False, message="ignored when idle") is None
-
-
-def test_every_termination_captures_the_shell_cutoff() -> None:
-    assert shell_cutoff(7) == 7
 
 
 @pytest.mark.parametrize(

@@ -13,7 +13,7 @@ from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 
 
-def terminated(
+def idling_agent(
     conn: psycopg.Connection,
     *,
     config_authority: ConfigAuthority,
@@ -31,7 +31,7 @@ def terminated(
         config={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
     )
     conn.execute(
-        "UPDATE agents_meta SET status='terminated',termination_source='user' WHERE id=%s",
+        "UPDATE agents_meta SET status='idling' WHERE id=%s",
         (agent,),
     )
     conn.commit()
@@ -50,7 +50,7 @@ async def test_idling_owner_blocks_background_wake_until_new_chat(
 ) -> None:
     from base.agents.recovery.breaker import admit_pending_wake
 
-    agent = terminated(
+    agent = idling_agent(
         db_conn,
         config_authority=config_authority,
         model_catalog=model_catalog,
@@ -94,7 +94,7 @@ async def test_a_quota_halt_ignores_its_requeued_input_until_a_new_message(
     from base.agents.messages.harness_input_key import HANDBACK_COUNT_FIELD
     from base.agents.recovery.breaker import HALT_REASON_QUOTA_EXHAUSTED, admit_pending_wake
 
-    agent = terminated(
+    agent = idling_agent(
         db_conn,
         config_authority=config_authority,
         model_catalog=model_catalog,
@@ -142,7 +142,7 @@ async def test_an_operator_restart_admits_a_turn_while_the_breaker_is_tripped(
 ) -> None:
     from base.agents.recovery.breaker import admit_pending_wake
 
-    agent = terminated(
+    agent = idling_agent(
         db_conn,
         config_authority=config_authority,
         model_catalog=model_catalog,

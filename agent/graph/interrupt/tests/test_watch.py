@@ -48,7 +48,7 @@ async def test_the_watcher_keeps_polling_until_a_cancel_is_queued(
 
     await asyncio.sleep(10 * _POLL_S)
     assert not event.is_set()
-    queue_command(db_conn, agent_id, "terminate")
+    queue_command(db_conn, agent_id, "interrupt")
     await asyncio.wait_for(watcher, _ARRIVAL_TIMEOUT_S)
 
     assert event.is_set()
@@ -124,9 +124,7 @@ async def test_a_subscription_without_a_pool_never_fires() -> None:
         assert not event.is_set()
 
 
-@pytest.mark.parametrize(
-    ("kind", "fires"), [("interrupt", True), ("terminate", True), ("chat", False)]
-)
+@pytest.mark.parametrize(("kind", "fires"), [("interrupt", True), ("chat", False)])
 async def test_a_subscription_fires_for_a_command_that_was_already_pending_but_not_for_a_chat(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,

@@ -191,11 +191,12 @@ def test_a_new_shell_birth_is_a_new_notice(
 
 
 # meiva:note
-# A terminated owner gets no inbound, but its claim is recorded so a re-send stays dropped.
-def test_a_terminated_owner_gets_no_inbound(
+# A retained identity without a live metadata row gets no inbound, but its claim is recorded.
+def test_an_identity_without_agent_metadata_gets_no_inbound(
     db_conn: psycopg.Connection, database: Database, event_bus: EventBus
 ) -> None:
-    aid = _agent(db_conn, "terminated")
+    aid = create_agent(db_conn)
+    db_conn.commit()
 
     assert notices.write_notices(database, event_bus, [_notice(agent_id=aid)], direct=True) == []
 
@@ -217,15 +218,12 @@ def test_an_unknown_agent_gets_no_inbound(
 
 # meiva:note
 # A hundred-session batch writes every claim and every live owner's inbound in one pass; the
-# terminated owner's five are claimed and dropped.
+# five notices for an unknown owner are claimed and dropped.
 def test_a_hundred_session_batch_writes_every_claim_and_inbound(
     db_conn: psycopg.Connection, database: Database, event_bus: EventBus
 ) -> None:
-    live, second, dead = (
-        _agent(db_conn, "running"),
-        _agent(db_conn, "running"),
-        _agent(db_conn, "terminated"),
-    )
+    live, second = _agent(db_conn, "running"), _agent(db_conn, "idling")
+    absent = 99999
     batch = (
         [
             _notice(agent_id=live, session_id=1000 + n, birth=f"starttime:{5000 + n}")
@@ -236,7 +234,7 @@ def test_a_hundred_session_batch_writes_every_claim_and_inbound(
             for n in range(45)
         ]
         + [
-            _notice(agent_id=dead, session_id=3000 + n, birth=f"starttime:{7000 + n}")
+            _notice(agent_id=absent, session_id=3000 + n, birth=f"starttime:{7000 + n}")
             for n in range(5)
         ]
     )
@@ -245,7 +243,7 @@ def test_a_hundred_session_batch_writes_every_claim_and_inbound(
 
     assert len(_inbounds(db_conn, live)) == 50
     assert len(_inbounds(db_conn, second)) == 45
-    assert _inbounds(db_conn, dead) == []
+    assert _inbounds(db_conn, absent) == []
     assert len(_claims(db_conn)) == 100
 
 

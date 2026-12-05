@@ -211,7 +211,7 @@ async def test_stop_claim_cannot_overtake_the_durable_lifecycle_head(
     assert restart is not None
     _ = db_conn.execute(
         "INSERT INTO inbound_messages (agent_id,kind,source,content) "
-        "VALUES (%s,'terminate','user','')",
+        "VALUES (%s,'restart','user','')",
         (agent,),
     )
     db_conn.commit()

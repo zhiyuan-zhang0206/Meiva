@@ -31,7 +31,6 @@ from services.wake.delivery_watchdog.daemon import (
 )
 from services.wake.delivery_watchdog.dead_letter import (
     dead_letter_stale_claimed,
-    dead_letter_stale_pending_resurrects,
 )
 
 _THRESHOLD_S = 30.0
@@ -73,31 +72,6 @@ def idling_agent(
     )
     with db.cursor() as cur:
         cur.execute("UPDATE agents_meta SET status = 'idling' WHERE id = %s", (aid,))
-    db.commit()
-    return aid
-
-
-def terminated_agent(
-    db: psycopg.Connection,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    local_machine: MachineIdentityReader,
-) -> int:
-    aid = idling_agent(
-        db,
-        model_catalog=model_catalog,
-        config_authority=config_authority,
-        database_gate=database_gate,
-        local_machine=local_machine,
-    )
-    with db.cursor() as cur:
-        cur.execute(
-            "UPDATE agents_meta SET status = 'terminated', termination_source = 'user' "
-            "WHERE id = %s",
-            (aid,),
-        )
     db.commit()
     return aid
 
@@ -272,7 +246,7 @@ class TestSelectStalePending:
         _insert_old_inbound(db_conn, aid, age_s=_THRESHOLD_S - 1, database_gate=database_gate)
         assert select_stale_pending(pool, _THRESHOLD_S) == []
 
-    def test_terminated_owner_system_notification_is_not_a_stall(
+    def test_hidden_idling_owner_system_notification_is_not_a_stall(
         self,
         redis_url: str,
         db_conn: psycopg.Connection,
@@ -284,10 +258,8 @@ class TestSelectStalePending:
         machine_identity: MachineIdentityReader,
     ) -> None:
         # meiva:note
-        # A notice-expiry row is queued for a dead owner to read on a later life
-        # and is deliberately never woken: pending is its resting state, not a
-        # stall.
-        aid = terminated_agent(
+        # A notice-expiry row waits for the owner's next wake without a stall alert.
+        aid = idling_agent(
             db_conn,
             model_catalog=model_catalog,
             config_authority=config_authority,
@@ -301,6 +273,8 @@ class TestSelectStalePending:
             database_gate=database_gate,
             source="system:question-reply",
         )
+        _ = db_conn.execute("UPDATE agents_meta SET display_to_user=FALSE WHERE id=%s", (aid,))
+        db_conn.commit()
         assert select_stale_pending(pool, _THRESHOLD_S) == []
 
     def test_hidden_idling_owner_agent_chat_is_still_a_stall(
@@ -365,6 +339,8 @@ class TestSelectStalePending:
             database_gate=database_gate,
             source="system:question-reply",
         )
+        _ = db_conn.execute("UPDATE agents_meta SET display_to_user=FALSE WHERE id=%s", (aid,))
+        db_conn.commit()
         assert select_stale_pending(pool, _THRESHOLD_S) == []
 
     def test_running_owner_queues_are_not_stalls(
@@ -512,13 +488,12 @@ def test_dead_letter_applies_one_idle_claim_timeout_and_preserves_pending_work(
         "now() - interval '10 minutes'), "
         "(%s,'fresh claim','chat','user','claimed',now(),now()), "
         "(%s,'pending work','chat','user','pending',now() - interval '10 minutes',NULL), "
-        "(%s,'legacy marker','resurrect','system','pending',now() - interval '10 minutes',NULL)",
+        "(%s,'legacy marker','resurrect','system','done',now() - interval '10 minutes',NULL)",
         (aid, aid, aid, aid),
     )
     db_conn.commit()
 
     assert dead_letter_stale_claimed(pool, _THRESHOLD_S) == int(claimed_status == "done")
-    assert dead_letter_stale_pending_resurrects(pool, _THRESHOLD_S) == 1
     assert db_conn.execute(
         "SELECT content,status FROM inbound_messages WHERE agent_id = %s ORDER BY id", (aid,)
     ).fetchall() == [
@@ -598,7 +573,7 @@ def test_delivery_stall_legacy_halt_without_stamp_keeps_timestamp_cutoff(
     assert [stall[0] for stall in select_stale_pending(pool, _THRESHOLD_S)] == [fresh[0]]
 
 
-def test_recovery_halt_sample_excludes_legacy_and_terminated_rows_in_phase2(
+def test_recovery_halt_sample_counts_active_halts_in_both_statuses(
     db_conn: psycopg.Connection,
     pool: ConnectionPool,
     emitted_events: EmittedEvents,
@@ -608,20 +583,20 @@ def test_recovery_halt_sample_excludes_legacy_and_terminated_rows_in_phase2(
     )
     _ = db_conn.execute(
         "INSERT INTO agents_meta("
-        "id,status,display_to_user,termination_source,permanent_reject_streak,recovery_halted_at"
+        "id,status,display_to_user,permanent_reject_streak,recovery_halted_at"
         ") VALUES "
-        "(1,'idling',TRUE,NULL,1,now() - interval '5 minutes'),"
-        "(2,'running',TRUE,NULL,1,now() - interval '5 minutes'),"
-        "(3,'idling',FALSE,NULL,1,now() - interval '5 minutes'),"
-        "(4,'idling',FALSE,'user',1,NULL),"
-        "(5,'idling',FALSE,'reaper',1,NULL),"
-        "(6,'idling',FALSE,'exit',1,NULL),"
-        "(7,'idling',FALSE,'launch-confirm',1,NULL),"
-        "(8,'idling',FALSE,'integrity',1,now() - interval '10 minutes'),"
-        "(9,'idling',FALSE,NULL,1,NULL),"
-        "(10,'idling',FALSE,'user',1,NULL),"
-        "(11,'idling',FALSE,'user',1,now() - interval '20 minutes'),"
-        "(12,'idling',FALSE,NULL,1,now() - interval '2 minutes')"
+        "(1,'idling',TRUE,1,now() - interval '5 minutes'),"
+        "(2,'running',TRUE,1,now() - interval '5 minutes'),"
+        "(3,'idling',FALSE,1,now() - interval '5 minutes'),"
+        "(4,'idling',FALSE,1,NULL),"
+        "(5,'idling',FALSE,1,NULL),"
+        "(6,'idling',FALSE,1,NULL),"
+        "(7,'idling',FALSE,1,NULL),"
+        "(8,'idling',FALSE,0,NULL),"
+        "(9,'idling',FALSE,1,NULL),"
+        "(10,'idling',FALSE,1,NULL),"
+        "(11,'idling',FALSE,0,NULL),"
+        "(12,'idling',FALSE,1,now() - interval '2 minutes')"
     )
     _ = db_conn.execute(
         "INSERT INTO inbound_messages(agent_id,content,kind,source,status,created_at,claimed_at) "

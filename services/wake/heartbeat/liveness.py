@@ -21,8 +21,7 @@
 #
 # - machine offline  -> 'offline' (whole host unreachable)
 # - everything else on a reachable machine -> 'online'
-# - 'terminated' rows are never judged; rows whose machine is not in the
-#   machines table (or that the gateway has not judged yet) stay 'unknown',
+# - Rows whose machine is absent from the machines table or has no probe stay 'unknown',
 #   with no invented successful observation timestamp. The frontend exposes
 #   observation freshness separately from lifecycle intent.
 #
@@ -249,15 +248,13 @@ async def _record_probe(
 
 
 # meiva:note
-# Recompute `liveness_state` for every non-terminated row whose machine is
+# Recompute `liveness_state` for every agent whose machine is
 # registered, from the current machine_probe rows. Return the
 # ids whose user-visible liveness crossed into or out of `offline`.
 #
 # Pure SQL so the merge is one statement, atomic and O(agents) — the same
-# shape the reaper's passes use. A machine with no probe row yet (never
-# probed) reads as reachable (`cf = 0`), which matches the fresh-cluster
-# behaviour: rows start 'unknown' and only ever flip to offline on real
-# probe failures.
+# shape the reaper's passes use. An agent stays unknown until its
+# machine has a probe observation.
 def merge_liveness(pool: ConnectionPool) -> list[int]:
     with write_transaction(pool) as conn:
         rows = query_all(

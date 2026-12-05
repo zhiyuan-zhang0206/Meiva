@@ -6,13 +6,13 @@ from base.cluster.machine.tests.identity import machine_identity as machine_iden
 
 
 def test_by_who_self_returns_yourself():
-    from agent.graph.claim.node import by_who
+    from base.agents.messages.lifecycle_text import by_who
 
     assert by_who("self") == "yourself"
 
 
 def test_by_who_uppercase_self_passthrough():
-    from agent.graph.claim.node import by_who
+    from base.agents.messages.lifecycle_text import by_who
 
     assert by_who("SELF") == "SELF"
     assert by_who("Self") == "Self"
@@ -20,7 +20,7 @@ def test_by_who_uppercase_self_passthrough():
 
 
 def test_by_who_external_source_passthrough():
-    from agent.graph.claim.node import by_who
+    from base.agents.messages.lifecycle_text import by_who
 
     assert by_who("user") == "user"
     assert by_who("user") == "user"
@@ -29,7 +29,7 @@ def test_by_who_external_source_passthrough():
 
 
 def test_by_who_self_prefix_does_not_match_self():
-    from agent.graph.claim.node import by_who
+    from base.agents.messages.lifecycle_text import by_who
 
     assert by_who("selfish") == "selfish"
     assert by_who("self_other") == "self_other"

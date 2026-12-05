@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, LiteralString, cast
+from typing import Any, cast
 
 import httpx
 import psycopg
@@ -17,12 +17,12 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.base import CheckpointMetadata, empty_checkpoint
 from langgraph.checkpoint.postgres import PostgresSaver
+from psycopg.types.json import Jsonb
 
 from base.clock.tests.manual_timers import ManualTimers
 from base.cluster.machine import GatewayApiBaseMissing
 from base.config import settings
 from base.db import Database
-from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.host.net.resilience import retry_sleep
 from base.host.net.tests.local_http import closed_port_url
 from base.host.proc import run_bounded
@@ -515,7 +515,7 @@ def test_collect_one_reads_one_agents_week_and_warns_about_malformed_plugin_rows
         ),
     ]
     with db_conn.cursor() as cur:
-        world.insert_agent(cur, 7, status="terminated", last_message="delivered")
+        world.insert_agent(cur, 7, status="idling", last_message="delivered")
         world.insert_inbound(cur, 7, "user", "do the task", "1 hour")
     db_conn.commit()
 
@@ -669,7 +669,7 @@ def test_loaded_skills_keeps_only_validated_loads(collect_mod: Any) -> None:
 
 
 @pytest.mark.parametrize("evidence", ["command", "audit"])
-def test_normalization_keeps_the_latest_historical_episode_complete(
+def test_normalized_agents_keep_historical_termination_evidence(
     collect_mod: Any, db_conn: psycopg.Connection, evidence: str
 ) -> None:
     now = datetime.now(UTC)
@@ -681,17 +681,16 @@ def test_normalization_keeps_the_latest_historical_episode_complete(
         world.insert_agent(cur, 1)
         world.insert_agent(cur, 2)
         _ = cur.execute(
-            "UPDATE agents_meta SET status='terminated', termination_source='user', "
-            "last_message_text='Finished', last_admission_at=%s WHERE id=1",
+            "UPDATE agents_meta SET last_message_text='Finished', last_admission_at=%s WHERE id=1",
             (admitted,),
         )
-        _ = cur.execute("UPDATE agents_meta SET status='idling' WHERE id=2")
         if evidence == "command":
             _ = cur.execute(
-                "INSERT INTO inbound_messages (agent_id, content, kind, source, status, created_at) "
-                "VALUES (1, '', 'terminate', 'user', 'done', %s), "
-                "(2, '', 'terminate', 'user', 'pending', %s)",
-                (terminated, terminated),
+                "INSERT INTO inbound_messages "
+                "(agent_id, content, kind, source, status, created_at, payload) "
+                "VALUES (1, '', 'terminate', 'user', 'done', %s, NULL), "
+                "(2, '', 'terminate', 'user', 'done', %s, %s)",
+                (terminated, terminated, Jsonb({"consumed_without_execution": True})),
             )
         else:
             _ = cur.execute(
@@ -701,7 +700,7 @@ def test_normalization_keeps_the_latest_historical_episode_complete(
                 (terminated,),
             )
 
-    def grade(agent_id: int, sample: Any = window) -> tuple[str, str]:
+    def grade(agent_id: int, sample: Any = window) -> tuple[str, str, bool]:
         meta = collect_mod._meta_by_agent(db_conn, [agent_id], sample)[agent_id]
         events = (("llm_usage", {"in_total": 10, "out_total": 15}),)
         rec = _record(
@@ -709,18 +708,11 @@ def test_normalization_keeps_the_latest_historical_episode_complete(
             events=(*events, ("turn_end", {})) if sample.start <= admitted else events,
             transcript=({"type": "human", "content": "Finish the task"},),
         )
-        return rec["evidence_grade"], rec["label"]
+        return rec["evidence_grade"], rec["label"], rec["terminated"]
 
-    assert grade(1) == ("complete", "ok")
-    for suffix in (
-        "retire-lifecycle-interval-trigger.sql",
-        "agent-status-normalization.sql",
-        "retire-legacy-agent-settings.sql",
-    ):
-        migration = next(MIGRATIONS_DIR.rglob(f"*_{suffix}"))
-        _ = db_conn.execute(cast(LiteralString, migration.read_text()))
-    assert grade(1) == ("complete", "ok")
-    assert grade(1, window_mod.Window(reawakened, now)) == ("partial", "unknown")
-    assert grade(2) == ("partial", "unknown")
+    assert grade(1) == ("complete", "ok", True)
+    assert grade(1, window_mod.Window(reawakened, now)) == ("partial", "unknown", False)
+    assert grade(2) == ("partial", "unknown", False)
     _ = db_conn.execute("UPDATE agents_meta SET last_admission_at=%s WHERE id=1", (reawakened,))
-    assert grade(1, window_mod.Window(reawakened, now)) == ("partial", "unknown")
+    assert grade(1) == ("complete", "ok", False)
+    assert grade(1, window_mod.Window(reawakened, now)) == ("partial", "unknown", False)

@@ -5,7 +5,6 @@ from contextlib import aclosing
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
-from pathlib import Path
 from typing import Literal
 
 from agent.db import claim_inbound_batch
@@ -31,9 +30,7 @@ from base.native_process.turn_identity import NativeTurn
 from base.telemetry.tracing import turn_span
 from services.agent_runner.agent_host import TurnOutcome
 from services.agent_runner.agent_host.db_recovery import database_phase
-from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
-
-from .completion_decisions import lifecycle_follow_up
+from services.agent_runner.agent_host.lifecycle.restart import apply_lifecycle_command
 
 type WriteNativeBoundary = Callable[
     [NativeTurn, Literal["opened", "ended"], datetime], Awaitable[None]
@@ -86,7 +83,6 @@ def hosted_native_stops(
 class InvocationHooks:
     drop_agent: Callable[[int], None]
     wake_resumed: Callable[[int], object]
-    home: Path
     bus: EventBus | None = None
     read_extent: RecordExtentReader | None = None
     join_session: Callable[[int], Awaitable[None]] | None = None
@@ -183,7 +179,6 @@ async def settle_native_lifecycle(
             incarnation,
             bus=bus,
             resume_turn=resume_turn,
-            home=hooks.home,
             read_extent=hooks.read_extent,
             attempt=LifecycleApplyAttempt(),
             prepare=hooks.prepare_lifecycle,
@@ -194,7 +189,6 @@ async def settle_native_lifecycle(
         generation=str(incarnation.generation),
         command_kind=kind,
     )
-    follow_up = lifecycle_follow_up(kind, resume_turn=resume_turn)
-    if follow_up.wake_resumed:
+    if kind == "restart" and resume_turn:
         hooks.wake_resumed(agent_id)
-    return TurnOutcome(exited=follow_up.exited, crashed=False)
+    return TurnOutcome(exited=False, crashed=False)

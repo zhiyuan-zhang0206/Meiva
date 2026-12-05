@@ -203,8 +203,7 @@ def _schedule_signals(
 
 
 # meiva:note
-# One round's readings for one duty. A terminated or absent agent answers with its status alone:
-# the rule reads that as finished, so a duty the user ended is never resurrected by a sentinel.
+# An absent agent supplies no session or cadence evidence. The rule skips its duty.
 def observe(conn: Connection, entry: WatchedAgent, *, now: datetime) -> Observation:
     with conn.cursor() as cur:
         cur.execute(_STATUS_AND_ACTIVE, (entry.agent_id,))
@@ -212,8 +211,6 @@ def observe(conn: Connection, entry: WatchedAgent, *, now: datetime) -> Observat
         if row is None:
             return Observation("missing", 0, None, blind=("no agents_meta row",))
         status, active_minutes = row[0], (float(row[1]) if row[1] is not None else None)
-        if status == "terminated":
-            return Observation(status, 0, active_minutes)
         cur.execute(_LIVE_SESSIONS, (entry.agent_id,))
         counted = cur.fetchone()
         assert counted is not None

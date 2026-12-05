@@ -147,7 +147,7 @@ def test_unsupported_old_runner_has_no_fallback_and_keeps_acceptance(
     ]
 
 
-@pytest.mark.parametrize("changed", ["admitted", "terminated", "new-attempt", "machine", "deleted"])
+@pytest.mark.parametrize("changed", ["admitted", "running", "new-attempt", "machine", "deleted"])
 def test_native_repeat_rejects_superseded_target(
     client: GatewayTestClient,
     db_conn: psycopg.Connection[Any],
@@ -180,8 +180,8 @@ def test_native_repeat_rejects_superseded_target(
                 "UPDATE agents_meta SET last_admission_at=now() WHERE id=%s",
                 (agent_id,),
             )
-        elif changed == "terminated":
-            db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (agent_id,))
+        elif changed == "running":
+            db_conn.execute("UPDATE agents_meta SET status='running' WHERE id=%s", (agent_id,))
         elif changed == "new-attempt":
             submit(client, agent_id, accepted["launch_attempt_id"], "next")
         elif changed == "machine":

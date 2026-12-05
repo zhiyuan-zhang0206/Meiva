@@ -166,12 +166,12 @@ def test_the_interval_widens_after_the_report_and_the_escalation() -> None:
     assert quiet.actions == ()
 
 
-def test_a_terminated_duty_is_finished_not_silent() -> None:
-    plan = _plan(Observation("terminated", 0, None), WatchState(silent_since=1000.0), now=2000.0)
+def test_a_missing_agent_is_skipped() -> None:
+    plan = _plan(Observation("missing", 0, None), WatchState(silent_since=1000.0), now=2000.0)
     assert plan.reasons == ()
     assert plan.actions == ()
     assert plan.state == WatchState()
-    assert "status=terminated" in plan.log[0]
+    assert "status=missing" in plan.log[0]
 
 
 def test_a_blind_reading_is_carried_not_counted_as_healthy() -> None:

@@ -450,8 +450,8 @@ class MachinePaused(MeivaAgentError):  # noqa: N818 — state description, same 
     """The spawn target machine is registered but is currently PAUSED
     (`meiva cluster pause` — operator-set latch, migration 20260814T182039):
     it is temporarily pulled out of the cluster (e.g. the owner is away for a
-    week and disconnected it), so its ops server may be unreachable and its
-    agents have been terminated.
+    week and disconnected it). Pausing blocks new admissions and interrupts
+    or fences active turns.
 
     Resume it first (`meiva cluster resume <name>` on the gateway), then spawn.
     """

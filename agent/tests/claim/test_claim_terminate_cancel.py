@@ -1,5 +1,5 @@
 # meiva:note
-# The claim node's terminate and interrupt inbounds, the hosted turn boundary and the chat a terminate keeps or vetoes.
+# Claim handling for interrupt, restart, and the hosted turn boundary.
 
 from collections.abc import Callable
 from dataclasses import replace
@@ -34,52 +34,6 @@ from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import LiveEvents
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
-
-
-async def test_claim_terminate_kind_appends_lifecycle_marker_and_routes_to_end(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """terminate inbound → claim appends lifecycle marker (HumanMessage containing
-    'Termination was accepted from {source}' text + meiva_msg_type='lifecycle' metadata)
-    + goto END with exit_requested=True, so the per-turn runloop returns
-    (instead of re-invoking) and the process exits naturally."""
-    tid = running_agent()
-    insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
-
-    cmd = await claim_node(
-        AgentState(),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-    assert cmd.goto == END
-    update = command_update(cmd)
-    assert update["exit_requested"] is True
-    msgs = update_messages(update)
-    # Claim appends the lifecycle marker alone; the head belongs to `init_context`.
-    assert len(msgs) == 1
-    lifecycle = msgs[0]
-    assert isinstance(lifecycle, HumanMessage)
-    # HumanMessage.content type union (str | list[blocks]); system_note_message
-    # passes str, narrow with string methods
-    assert isinstance(lifecycle.content, str)
-    content = lifecycle.content
-    assert "Termination was accepted from user" in content
-    # meiva:note
-    # The marker is a system note: open tag, the bracketed timestamp (single pair — now_timestamp
-    # carries its own), the text, close tag.
-    # meiva:link agent/messages/docs/message-format.md
-    assert content.startswith("<system_note>\n[")
-    assert content.endswith("\n</system_note>")
-    assert "[system [" not in content  # anti-regression: double bracket bug
-    assert lifecycle.additional_kwargs.get("meiva_msg_type") == "system_note"
-    assert lifecycle.additional_kwargs.get("meiva_note_tag") == "lifecycle_terminate"
 
 
 async def test_claim_turn_boundary_ends_invocation_instead_of_waiting(
@@ -132,8 +86,7 @@ async def test_claim_hosted_ends_turn_instead_of_parking(
 
     No inbound is inserted; the empty queue must end the invocation immediately.
 
-    `exit_requested` stays False: an idle agent is not a terminated one — the
-    host drops the task and re-creates it on the next wake.
+    The host drops the idle task and creates a fresh one on the next wake.
     """
     tid = spawn_agent(
         catalog=model_catalog,
@@ -372,46 +325,7 @@ async def test_claim_interrupt_before_chat_cobatch_wakes_to_process_chat(
     assert "new instruction" in msgs[0].content
 
 
-# meiva:note
-# interrupt + terminate in the same claim batch (user clicks Stop then
-#     Terminate before claim runs) → terminate WINS: goto END (process exits), not
-#     the cancel idle. Both rows are claimed/done in one pass; the pause must not
-#     swallow the stronger kill. Regression for the cancel-over-terminate
-#     precedence inversion.
-# insertion order shouldn't matter; put cancel first to make the override tempting
-# the terminate lifecycle marker is still committed
-async def test_claim_interrupt_batched_with_terminate_terminate_wins(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    tid = running_agent()
-    insert_inbound_kind(db_conn, tid, "", "interrupt", source="user")
-    insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-    assert cmd.goto == END
-    update = command_update(cmd)
-    msgs = update_messages(update)
-    assert any(
-        isinstance(m, HumanMessage)
-        and isinstance(m.content, str)
-        and "Termination was accepted" in m.content
-        for m in msgs
-    )
-
-
 async def test_claim_lifecycle_marker_drops_timestamp_when_disabled(
-    running_agent: Callable[[], int],
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     *,
@@ -421,12 +335,16 @@ async def test_claim_lifecycle_marker_drops_timestamp_when_disabled(
     # meiva:note
     # message_timestamps=False → no timestamp: the open tag leads, then the text, no stray space.
     # meiva:link agent/messages/docs/message-format.md
-    tid = running_agent()
-    insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
+    from agent.ownership.tests.ownership_support import admit_owner, agent_row
+
+    tid = agent_row(db_conn)
+    insert_inbound_kind(db_conn, tid, "", "restart", source="user")
+    owner = await admit_owner(aops_pool, tid, database_gate=database_gate)
     runtime = make_runtime(ops_pool=aops_pool, database_gate=database_gate)
     runtime = Runtime(
         context=replace(
             runtime.context,
+            original_incarnation=owner,
             agent=AgentSlices.resolve({"message_timestamps": False}, default_reader=defaults()),
         )
     )
@@ -441,185 +359,7 @@ async def test_claim_lifecycle_marker_drops_timestamp_when_disabled(
     update = command_update(cmd)
     content = update_messages(update)[-1].content
     assert isinstance(content, str)
-    assert content.startswith("<system_note>\nTermination was accepted from user")
-
-
-async def test_claim_terminate_self_renders_by_yourself(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """source='self' (meiva.self.terminate() suicide) → marker text spells 'by yourself'
-    instead of 'by self', more accurately expressing 'agent shuts itself down' semantics."""
-    tid = running_agent()
-    insert_inbound_kind(db_conn, tid, "", "terminate", source="self")
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-    assert cmd.goto == END
-    update = command_update(cmd)
-    msgs = update_messages(update)
-    lifecycle = msgs[0]
-    assert "Termination was accepted from yourself" in lifecycle.content
-
-
-async def test_claim_self_terminate_retains_peer_chat_for_successor(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """Accepting self termination never acknowledges an unseen peer message."""
-    tid = running_agent()
-    insert_inbound_message(
-        db_conn,
-        tid,
-        "peer message during suicide",
-        source="agent:1",
-        bus=event_bus,
-        database=database,
-    )
-    terminate_id = insert_inbound_kind(db_conn, tid, "", "terminate", source="self")
-    await await_inbound_visible(aops_pool, terminate_id)
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-
-    assert cmd.goto == END
-    update = command_update(cmd)
-    msgs = update_messages(update)
-    assert len(msgs) == 1
-    assert isinstance(msgs[0], HumanMessage)
-    assert "Termination was accepted" in msgs[0].content
-    assert db_conn.execute(
-        "SELECT status,content FROM inbound_messages WHERE agent_id=%s AND kind='chat'", (tid,)
-    ).fetchone() == ("pending", "peer message during suicide")
-
-
-async def test_claim_self_terminate_retains_older_user_chat(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """An older user chat remains durable without vetoing the accepted command."""
-    tid = running_agent()
-    chat_id = insert_inbound_message(
-        db_conn, tid, "queued before the suicide", source="user", bus=event_bus, database=database
-    )
-    await await_inbound_visible(aops_pool, chat_id)
-    insert_inbound_kind(db_conn, tid, "", "terminate", source="self")
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-
-    assert cmd.goto == END
-    update = command_update(cmd)
-    msgs = update_messages(update)
-    assert any("Termination was accepted" in m.content for m in msgs)
-    assert db_conn.execute(
-        "SELECT status,content FROM inbound_messages WHERE id=%s", (chat_id,)
-    ).fetchone() == ("pending", "queued before the suicide")
-
-
-async def test_claim_external_terminate_retains_newer_chat(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """Newer chat does not replace an accepted lifecycle command or get lost."""
-    tid = running_agent()
-    insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
-    chat_id = insert_inbound_message(
-        db_conn, tid, "message after the kill", source="user", bus=event_bus, database=database
-    )
-    await await_inbound_visible(aops_pool, chat_id)
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-
-    assert cmd.goto == END
-    update = command_update(cmd)
-    msgs = update_messages(update)
-    assert any("Termination was accepted" in m.content for m in msgs)
-    assert db_conn.execute(
-        "SELECT status,content FROM inbound_messages WHERE id=%s", (chat_id,)
-    ).fetchone() == ("pending", "message after the kill")
-
-
-async def test_claim_external_terminate_with_older_chat_still_dies(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """Regression guard: a deliberate external kill is NOT vetoed by chats that
-    predate it — the actor decided with the pending queue visible, so the
-    terminate is the latest intent and the agent dies (END + marker). The
-    pre-death chat is committed to history as before; it is visible after a
-    resurrect."""
-    tid = running_agent()
-    chat_id = insert_inbound_message(
-        db_conn, tid, "old message before the kill", source="user", bus=event_bus, database=database
-    )
-    await await_inbound_visible(aops_pool, chat_id)
-    insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-
-    assert cmd.goto == END
-    update = command_update(cmd)
-    msgs = update_messages(update)
-    assert any("Termination was accepted from user" in m.content for m in msgs)
-    assert db_conn.execute(
-        "SELECT status,content FROM inbound_messages WHERE agent_id=%s AND kind='chat'", (tid,)
-    ).fetchone() == ("pending", "old message before the kill")
+    assert content.startswith("<system_note>\nRestart was accepted from user")
 
 
 async def test_claim_restart_kind_hosted_ends_turn_and_stays_runnable(
@@ -653,36 +393,6 @@ async def test_claim_restart_kind_hosted_ends_turn_and_stays_runnable(
     assert db_conn.execute(
         "SELECT status FROM inbound_messages WHERE id=%s", (restart_id,)
     ).fetchone() == ("claimed",)
-
-
-async def test_claim_restart_before_terminate_preserves_serial_order(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """The active restart is not discarded by a later termination request."""
-    tid = running_agent()
-    set_agent_status(db_conn, tid, "running")
-    # Later termination remains pending for the admitted successor.
-    insert_inbound_kind(db_conn, tid, "", "restart", source="user")
-    terminate_id = insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")], halted=True),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-
-    assert cmd.goto == END
-    await await_status(aops_pool, tid, "running")
-    assert db_conn.execute(
-        "SELECT status FROM inbound_messages WHERE id=%s", (terminate_id,)
-    ).fetchone() == ("pending",)
 
 
 # meiva:note
@@ -725,67 +435,3 @@ async def test_claim_interrupt_batched_with_restart_idle_restart_silent(
         "SELECT status FROM inbound_messages WHERE agent_id=%s AND kind='interrupt'", (tid,)
     ).fetchone() == ("pending",)
     await await_status(aops_pool, tid, "running")
-
-
-@pytest.mark.flaky
-async def test_claim_terminate_then_restart_preserves_serial_order(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """An owned runtime accepts the first lifecycle command, not latest-wins.
-
-    A following explicit restart remains pending for cold acceptance after exit;
-    it must not silently discard the accepted termination.
-    """
-    tid = running_agent()
-    set_agent_status(db_conn, tid, "running")
-    # A later restart cannot replace the active command pointer.
-    insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
-    restart_id = insert_inbound_kind(db_conn, tid, "", "restart", source="user")
-    await await_inbound_visible(aops_pool, restart_id)
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")], halted=True),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-
-    assert cmd.goto == END
-    await await_status(aops_pool, tid, "running")
-    assert db_conn.execute(
-        "SELECT status FROM inbound_messages WHERE id=%s", (restart_id,)
-    ).fetchone() == ("pending",)
-
-
-async def test_claim_terminate_external_source_renders_source_verbatim(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """source='agent:42' (another agent triggering terminate) → marker uses 'by agent:42'
-    as-is, does not go through _by_who's self special case."""
-    tid = running_agent()
-    insert_inbound_kind(db_conn, tid, "", "terminate", source="agent:42")
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-    assert cmd.goto == END
-    update = command_update(cmd)
-    msgs = update_messages(update)
-    assert isinstance(msgs[0].content, str)
-    assert "Termination was accepted from agent:42" in msgs[0].content
-    # anti-regression: must not contain 'yourself' (mutation that changed != to == made all sources go through self)
-    assert "yourself" not in msgs[0].content

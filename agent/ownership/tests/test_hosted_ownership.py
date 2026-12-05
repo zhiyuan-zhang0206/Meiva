@@ -156,27 +156,6 @@ async def test_admission_activates_missing_stream_once(
     assert db_conn.execute(stream_query, (agent_id,)).fetchone() == saved
 
 
-@pytest.mark.parametrize(("source", "can_admit"), [("user", False), ("self", True)])
-async def test_stale_wake_respects_completed_external_terminate(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    source: str,
-    can_admit: bool,
-) -> None:
-    agent = _agent(db_conn, pending=False)
-    _ = db_conn.execute("UPDATE agents_meta SET display_to_user=FALSE WHERE id=%s", (agent,))
-    _ = db_conn.execute(
-        "INSERT INTO inbound_messages (agent_id, content, kind, source, status) VALUES "
-        "(%s, 'old chat', 'chat', 'user', 'pending'), (%s, '', 'terminate', %s, 'done')",
-        (agent, agent, source),
-    )
-    db_conn.commit()
-    owner = uuid4()
-    admission = await admit_hosted_runtime(aops_pool, agent, "host-test", owner, db=database)
-    assert (admission is not None) is can_admit
-
-
 async def test_admission_is_one_update_that_stamps_the_row(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
@@ -452,18 +431,16 @@ async def test_stamp_turn_fatal_sanitizes_reason_and_survives_settlement(
     assert _marker(db_conn, agent_id) == first_at
     assert await settle_hosted_runtime(aops_pool, incarnation, bus=event_bus)
     assert db_conn.execute(
-        "SELECT status, termination_source, last_turn_fatal_reason FROM agents_meta WHERE id = %s",
+        "SELECT status, last_turn_fatal_reason FROM agents_meta WHERE id = %s",
         (agent_id,),
-    ).fetchone() == ("idling", None, "later fatal summary")
+    ).fetchone() == ("idling", "later fatal summary")
 
 
-async def test_legacy_self_terminate_settles_idling_and_admit_clears_stale_exit(
+async def test_admit_clears_stale_exit(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
 ) -> None:
-    from agent.ownership.hosted import apply_hosted_lifecycle
-
     agent_id = _agent(db_conn)
     db_conn.execute(
         "UPDATE agents_meta SET harness_exit_code = 0, harness_exit_at = now() WHERE id = %s",
@@ -476,45 +453,6 @@ async def test_legacy_self_terminate_settles_idling_and_admit_clears_stale_exit(
         "SELECT harness_exit_code, harness_exit_at FROM agents_meta WHERE id = %s",
         (agent_id,),
     ).fetchone() == (None, None)
-
-    assert (await stamp_turn_fatal(aops_pool, incarnation, reason="old transient error")).applied
-    db_conn.execute(
-        "INSERT INTO inbound_messages (agent_id, content, kind, source, status) "
-        "VALUES (%s, '', 'terminate', 'self', 'claimed')",
-        (agent_id,),
-    )
-    db_conn.commit()
-    applied = await apply_hosted_lifecycle(aops_pool, incarnation, resume_turn=False)
-    assert applied is not None and applied.kind == "terminate"
-    assert db_conn.execute(
-        "SELECT status, termination_source, last_turn_fatal_reason FROM agents_meta WHERE id = %s",
-        (agent_id,),
-    ).fetchone() == ("idling", None, "old transient error")
-
-
-async def test_external_terminate_preserves_fatal_reason(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-) -> None:
-    from agent.ownership.hosted import apply_hosted_lifecycle
-
-    agent_id = _agent(db_conn)
-    incarnation = await admit_hosted_runtime(aops_pool, agent_id, "host-test", uuid4(), db=database)
-    assert incarnation is not None
-    assert (await stamp_turn_fatal(aops_pool, incarnation, reason="fatal before kill")).applied
-    db_conn.execute(
-        "INSERT INTO inbound_messages (agent_id, content, kind, source, status) "
-        "VALUES (%s, '', 'terminate', 'user', 'claimed')",
-        (agent_id,),
-    )
-    db_conn.commit()
-    applied = await apply_hosted_lifecycle(aops_pool, incarnation, resume_turn=False)
-    assert applied is not None and applied.kind == "terminate"
-    assert db_conn.execute(
-        "SELECT status, termination_source, last_turn_fatal_reason FROM agents_meta WHERE id = %s",
-        (agent_id,),
-    ).fetchone() == ("idling", None, "fatal before kill")
 
 
 async def test_repeated_host_restarts_keep_the_latest_undelivered_resume_note(

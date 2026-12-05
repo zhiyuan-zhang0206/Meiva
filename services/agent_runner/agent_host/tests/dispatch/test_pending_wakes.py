@@ -4,7 +4,6 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
-from agent.db import has_pending_inbound_after
 from agent.ownership.hosted import admit_hosted_runtime
 from base.agents.messages.harness_input_key import HANDBACK_COUNT_FIELD
 from base.agents.recovery.breaker import (
@@ -29,9 +28,7 @@ from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
         ("chat", "agent:{peer}", "pending", "idling"),
         ("chat", "external_agent:codex", "pending", "idling"),
         ("restart", "agent:{peer}", "pending", "idling"),
-        ("terminate", "user", "pending", "idling"),
         ("restart", "self", "claimed", "running"),
-        ("terminate", "system", "claimed", "running"),
     ],
 )
 async def test_pending_scan_and_admission_share_the_breaker(
@@ -141,7 +138,6 @@ async def test_pending_scan_and_admission_ignore_retired_heartbeat_inbounds(
     db_conn.commit()
 
     assert await scan_rows(aops_pool, machine_identity.name()) == []
-    assert not await has_pending_inbound_after(aops_pool, aid, hb[0] - 1)
     assert (
         await admit_hosted_runtime(aops_pool, aid, machine_identity.name(), uuid4(), db=database)
         is None
@@ -155,7 +151,6 @@ async def test_pending_scan_and_admission_ignore_retired_heartbeat_inbounds(
     db_conn.commit()
 
     assert await scan_rows(aops_pool, machine_identity.name()) == [aid]
-    assert await has_pending_inbound_after(aops_pool, aid, hb[0])
     assert (
         await admit_hosted_runtime(aops_pool, aid, machine_identity.name(), uuid4(), db=database)
         is not None

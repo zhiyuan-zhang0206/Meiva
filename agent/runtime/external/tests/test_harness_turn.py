@@ -52,7 +52,6 @@ from base.lm.harness import (
     HarnessInput,
     HarnessSetupError,
     HarnessTurn,
-    InputInContext,
     ReasoningDelta,
     ReasoningText,
     SessionFailed,
@@ -60,8 +59,6 @@ from base.lm.harness import (
     ToolResult,
     ToolUse,
     TurnFaulted,
-    TurnOrigin,
-    TurnStarted,
     Usage,
 )
 from base.log.tests.log_records import LogRecords
@@ -555,41 +552,6 @@ def test_report_lost_turn_logs_turn_fault_lost_inbound(loguru_records: LogRecord
     assert extra["turn_key"] == "turn-1"
     assert extra["harness"] == "antigravity"
     assert extra["reason"] == "RuntimeError: boom"
-
-
-# meiva:link agent/graph/docs/turn-interrupts.md
-async def test_an_own_terminate_ends_an_invocation_whose_turn_cannot_finish(
-    db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
-) -> None:
-    def insert(kind: str, source: str) -> int:
-        row = db_conn.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source) VALUES (%s, '', %s, %s) RETURNING id",
-            (agent_id, kind, source),
-        ).fetchone()
-        db_conn.commit()
-        return scalar_int(row)
-
-    agent_id = agent_row(db_conn)
-    key = f"inbound-{insert('chat', 'user')}"
-    engine = FakeEngine(script=lambda _inputs: [])
-    ctx = harness_runtime(engine, agent_id=agent_id)
-    async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
-        node = tasks.create_task(run_turn(ctx, agent_id))
-        while not engine.delivered:
-            await asyncio.sleep(0.02)
-        engine.emit(TurnStarted("t1", TurnOrigin.INPUT, (key,), 1), InputInContext(key, "t1", 1))
-        terminate = insert("terminate", "self")
-        db_conn.execute(
-            "UPDATE inbound_messages SET created_at = clock_timestamp() - interval '1 minute' WHERE id=%s",
-            (terminate,),
-        )
-        db_conn.commit()
-        result = await node
-    assert result.interrupted is InterruptReason.SYSTEM
-    row = db_conn.execute(
-        "SELECT status FROM inbound_messages WHERE id=%s", (terminate,)
-    ).fetchone()
-    assert row == ("pending",), "driver dispatches the terminate next"
 
 
 async def test_after_the_cli_compacted_the_next_input_carries_the_open_questions(

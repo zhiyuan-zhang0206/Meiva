@@ -3,7 +3,6 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import assert_never
 from uuid import UUID
 
 from loguru import logger
@@ -44,9 +43,7 @@ from agent.ownership.lifecycle_plan import (
 )
 from agent.ownership.lifecycle_plan import (
     RestartInputs,
-    lifecycle_kind,
     restart_apply,
-    shell_cutoff,
     turn_close,
 )
 from agent.ownership.lifecycle_plan import (
@@ -84,26 +81,6 @@ from base.native_process.runtime_incarnation import (
 )
 from base.telemetry import Event, emit_prepared
 from base.telemetry.audit_events import prepare_event_log, record_audit_async
-
-
-# meiva:link agent/ownership/README.md
-async def _apply_terminate_command(
-    conn: AsyncConnectionLike,
-    incarnation: RuntimeIncarnation,
-    session_index: int,
-) -> int:
-    await conn.execute(
-        "UPDATE inbound_messages SET status='done' WHERE agent_id=%s AND kind='terminate' "
-        "AND status IN ('pending','claimed')",
-        (incarnation.agent_id,),
-    )
-    cutoff = shell_cutoff(session_index)
-    await conn.execute(
-        "UPDATE agents_meta SET status='idling', runtime_generation=NULL, runtime_owner=NULL "
-        "WHERE id=%s",
-        (incarnation.agent_id,),
-    )
-    return cutoff
 
 
 async def _apply_restart_command(
@@ -178,15 +155,13 @@ async def _apply_lifecycle_locked(
     sampled: tuple[LifecycleCommand, str, PreparedHarnessSwitch] | None,
     command_id: int | None,
 ) -> tuple[int, AppliedLifecycle] | None:
-    cutoff: int | None = None
-    switch: HarnessSwitch | None = None
     try:
         row = await lock_runtime_writer(conn, incarnation)
     except StaleIncarnationError:
         return None
     cursor = await conn.execute(
         "SELECT id,kind,source,content,payload FROM inbound_messages WHERE agent_id=%s "
-        "AND kind IN ('restart','terminate') AND status='claimed' "
+        "AND kind='restart' AND status='claimed' "
         "ORDER BY id LIMIT 1 FOR UPDATE",
         (incarnation.agent_id,),
     )
@@ -196,35 +171,21 @@ async def _apply_lifecycle_locked(
     command = LifecycleCommand.from_row(claimed)
     if command_id is not None and command.id != command_id:
         return None
-    kind = lifecycle_kind(command.kind)
     preparation = PreparedHarnessSwitch(SwitchExtents())
     if check_extents:
         if sampled is None or sampled[:2] != (command, row.harness):
             return None
         preparation = sampled[2]
-    await close_admitted_native_inbounds(
-        conn, incarnation, "fenced" if kind == "restart" else "target_gone", "aborted"
+    await close_admitted_native_inbounds(conn, incarnation, "fenced", "aborted")
+    switch = await _apply_restart_command(
+        conn,
+        incarnation,
+        command,
+        resume_turn=resume_turn,
+        stored_harness=row.harness,
+        preparation=preparation,
     )
-    match kind:
-        case "restart":
-            switch = await _apply_restart_command(
-                conn,
-                incarnation,
-                command,
-                resume_turn=resume_turn,
-                stored_harness=row.harness,
-                preparation=preparation,
-            )
-        case "terminate":
-            cutoff = await _apply_terminate_command(conn, incarnation, row.session_index)
-        case _:
-            assert_never(kind)
-    applied = AppliedLifecycle(
-        kind=kind,
-        agent_id=incarnation.agent_id,
-        shell_cutoff=cutoff,
-        switch=switch,
-    )
+    applied = AppliedLifecycle(kind="restart", agent_id=incarnation.agent_id, switch=switch)
     await record_lifecycle_receipt(conn, command.id, incarnation, applied)
     return command.id, applied
 
@@ -249,9 +210,7 @@ async def _apply_prepared_lifecycle(
         command, source, _ = sampled
         if await record_lifecycle_failure(conn, command.id, incarnation, source, reason):
             attempt.command_id = command.id
-            return command.id, AppliedLifecycle(
-                "restart", incarnation.agent_id, None, failure=reason
-            )
+            return command.id, AppliedLifecycle("restart", incarnation.agent_id, failure=reason)
         return None
     prepared = await _apply_lifecycle_locked(
         conn,

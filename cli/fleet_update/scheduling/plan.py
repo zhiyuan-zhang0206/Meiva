@@ -40,7 +40,7 @@ def directory_page(text: str) -> tuple[list[int], int | None]:
         if more:
             cursor = int(more[1])
             continue
-        row = re.match(r"\s*(\d+)\s+(running|idling|terminated)\s+\S+", line)
+        row = re.match(r"\s*(\d+)\s+(running|idling)\s+\S+", line)
         if not row:
             raise ValueError(f"unreadable agent directory: {line!r}")
         if row[2] == "running":

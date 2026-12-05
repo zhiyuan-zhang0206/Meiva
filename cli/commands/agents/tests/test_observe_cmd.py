@@ -78,7 +78,6 @@ def test_get_prints_fatal_turn_diagnostic_when_present(
 ) -> None:
     body = {
         **_agent(),
-        "status": "terminated",
         "harness": "claude_code",
         "harness_exit_code": 1,
         "last_turn_fatal_at": "2026-11-19T06:00:00+00:00",

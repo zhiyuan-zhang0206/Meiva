@@ -45,9 +45,9 @@ async def test_native_completion_in_both_schemas(
 
 
 @pytest.mark.usefixtures("pre_lease_schema")
-@pytest.mark.parametrize("end", ["interrupt", "restart", "terminate", "fatal"])
+@pytest.mark.parametrize("end", ["interrupt", "restart", "fatal"])
 async def test_pre_lease_native_claim_is_consumed_at_turn_end(
-    cluster: Cluster, end: Literal["interrupt", "restart", "terminate", "fatal"]
+    cluster: Cluster, end: Literal["interrupt", "restart", "fatal"]
 ) -> None:
     agent_id, script = cluster.spawn(
         chat="already delivered", steps=[Step(holds=True, fails=end == "fatal")]

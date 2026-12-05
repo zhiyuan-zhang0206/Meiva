@@ -1,8 +1,6 @@
 # meiva:note
-# The pure decisions of the hosted lifecycle: which claimed command may run, what a
-# restart leaves for the agent to read, which shell sessions a terminate may take with
-# it, and what closing a turn must do. `hosted.py` runs the transactions and executes
-# these values.
+# The pure decisions of the hosted lifecycle: what a restart leaves for the agent
+# to read and what closing a turn must do. `hosted.py` executes these values.
 
 from __future__ import annotations
 
@@ -28,7 +26,7 @@ from base.agents.messages.lifecycle_text import (
 )
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
-LifecycleKind = Literal["restart", "terminate"]
+LifecycleKind = Literal["restart"]
 
 
 # meiva:note
@@ -41,14 +39,11 @@ class HarnessSwitch:
 
 
 # meiva:note
-# What a committed lifecycle command leaves to do after the commit. A terminate's
-# `shell_cutoff` is the exclusive shell-ID bound for its mandatory shell cleanup;
-# a restart leaves it unset. `switch` is set when a restart stored a new harness.
+# The committed restart and its optional harness switch.
 @dataclass(frozen=True)
 class AppliedLifecycle:
     kind: LifecycleKind
     agent_id: int
-    shell_cutoff: int | None
     switch: HarnessSwitch | None = None
     failure: str | None = None
 
@@ -87,16 +82,6 @@ class ResumeNote:
 class TurnClose:
     stamp_fatal: bool
     settle: bool
-
-
-# meiva:note
-# The claim filters on these two kinds; any other kind reaching the apply is a defect.
-def lifecycle_kind(kind: str) -> LifecycleKind:
-    match kind:
-        case "restart" | "terminate":
-            return kind
-        case _:
-            raise ValueError(f"not an executable lifecycle command: {kind}")
 
 
 # meiva:note
@@ -187,14 +172,6 @@ def restart_apply(
         note_tag=NoteTag.LIFECYCLE_RESTART.value,
     )
     return RestartApply(tuple(statements), note, switches_harness=switches)
-
-
-# meiva:note
-# The exclusive shell-ID cutoff for mandatory post-commit termination cleanup.
-# `session_index` is the next shell ID read under the agent row lock, so all older
-# sessions existed before the durable transition to `terminated`.
-def shell_cutoff(session_index: int) -> int:
-    return session_index
 
 
 # meiva:note

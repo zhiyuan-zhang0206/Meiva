@@ -2,9 +2,7 @@
 
 Background-command and watcher completions are recorded as `completion_notice_events`
 rows; once an hour has completed, the loop delivers one digest per agent and hour as
-a chat inbound (source `system:completion-digest`) and marks the rows. A system
-notice never resurrects a terminated owner (`ops.lifecycle.resurrect_if_terminated`),
-so the digest waits in the owner's queue like any other framework notification.
+a chat inbound (source `system:completion-digest`) and marks the rows.
 
 The delivery key `completion-digest:<agent>:<hour>` makes a crash between the delivery
 and the mark exactly once: the retry meets the existing receipt. Unknown delivery

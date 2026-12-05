@@ -367,7 +367,7 @@ def test_test_only_window_still_exits_zero(report: Any) -> None:
 
 
 # meiva:note
-# A terminated agent in the database and the events it emitted. A failed run ended with no output after a turn; a plain one delivered.
+# Historical completion evidence comes from the settled command, even when the run ended without output.
 def _seed_run(
     cur: psycopg.Cursor, agent_id: int, *, label: str | None = None, failed: bool = False
 ) -> list[dict[str, object]]:
@@ -375,10 +375,15 @@ def _seed_run(
         cur,
         agent_id,
         label=label,
-        status="terminated",
+        status="idling",
         last_message=None if failed else "delivered",
     )
     world.insert_inbound(cur, agent_id, "user", "t" * 200, "1 hour")
+    _ = cur.execute(
+        "INSERT INTO inbound_messages (agent_id, content, kind, source, status, created_at) "
+        "VALUES (%s, '', 'terminate', 'user', 'done', %s)",
+        (agent_id, world.ts_after(22)),
+    )
     base_id = agent_id * 10
     return [
         world.event_row(

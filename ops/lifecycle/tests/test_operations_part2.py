@@ -43,7 +43,7 @@ async def test_launch_agent_op_hosted_validation_failure_preserves_its_row(
         (attempt_id, lifecycle_agent_id),
     )
     before = db_conn.execute(
-        "SELECT status, birth_config, termination_source FROM agents_meta WHERE id=%s",
+        "SELECT status, birth_config FROM agents_meta WHERE id=%s",
         (lifecycle_agent_id,),
     ).fetchone()
     db_conn.commit()
@@ -67,7 +67,7 @@ async def test_launch_agent_op_hosted_validation_failure_preserves_its_row(
         )
     assert (
         db_conn.execute(
-            "SELECT status, birth_config, termination_source FROM agents_meta WHERE id=%s",
+            "SELECT status, birth_config FROM agents_meta WHERE id=%s",
             (lifecycle_agent_id,),
         ).fetchone()
         == before

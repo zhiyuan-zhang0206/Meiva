@@ -16,16 +16,15 @@ from base.db.transaction import async_write_transaction
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 
-@pytest.mark.parametrize("kind", ["restart", "terminate"])
 async def test_unowned_lifecycle_refuses_before_acknowledging_any_batch(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, kind: str
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
 ) -> None:
     agent_id = agent_row(db_conn)
     chat = insert(db_conn, agent_id)
     command = db_conn.execute(
         "INSERT INTO inbound_messages(agent_id,content,kind,source) "
-        "VALUES(%s,'',%s,'user') RETURNING id",
-        (agent_id, kind),
+        "VALUES(%s,'','restart','user') RETURNING id",
+        (agent_id,),
     ).fetchone()
     assert command is not None
     db_conn.commit()

@@ -96,7 +96,6 @@ def test_runtime_invariant_watch_round_counts_rounds() -> None:
         "confirmed_i6a_count",
         "confirmed_i6b_count",
         "confirmed_i7_count",
-        "terminated_count",
     ):
         assert field in keys
     assert METRIC_DISPOSITION["runtime_invariant_watch_round"] == {

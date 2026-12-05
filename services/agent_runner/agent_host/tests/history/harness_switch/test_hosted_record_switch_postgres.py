@@ -40,7 +40,7 @@ from base.lm.harness.process import HarnessProcessExit, PsutilChildProbe
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
+from services.agent_runner.agent_host.lifecycle.restart import apply_lifecycle_command
 from services.agent_runner.agent_host.tests.history.harness_switch.switch_recovery_support import (
     MACHINE,
     SwitchEnv,
@@ -220,7 +220,6 @@ async def switch_runtime(
         owner,
         bus=env.event_bus,
         resume_turn=False,
-        home=env.meiva_home,
         attempt=LifecycleApplyAttempt(command.id),
         prepare=prepare,
     ) == ("restart" if succeeds else None)

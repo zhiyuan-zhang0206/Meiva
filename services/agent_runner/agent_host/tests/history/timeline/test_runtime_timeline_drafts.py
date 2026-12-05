@@ -118,7 +118,7 @@ def test_runtime_timing_models_reject_inverted_timestamps(
         _ = model.model_validate(fields)
 
 
-async def _noop_stop(_verb: Literal["restart", "terminate"] | None) -> None:
+async def _noop_stop(_verb: Literal["restart"] | None) -> None:
     return None
 
 

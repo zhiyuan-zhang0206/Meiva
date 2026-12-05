@@ -22,7 +22,6 @@ from agent.preparation.external import confirm_external
 from agent.runtime.external.harness_foreground import Handed, Reconciled, plan_reconciliation
 from agent.runtime.external.harness_render import render_message
 from base.agents.context import MeivaContext
-from base.agents.incarnation.lifecycle_commands import after_external_terminate
 from base.agents.messages.harness_input_key import (
     HANDBACK_COUNT_FIELD,
     HANDED_KEYS_FIELD,
@@ -68,25 +67,22 @@ _COLUMNS: LiteralString = (
 # The contiguous FIFO batch of pending deliverable rows at the head of the inbox. Any other pending kind
 # is a barrier for the rows behind it, by the same (created_at, id) order the claim uses to take control
 # rows, so each side waits only for what is in front of it: an interrupt queued behind a message lets the message
-# go and is claimed once it is out of the way. Nothing is handed over while a restart or terminate is pending
+# go and is claimed once it is out of the way. Nothing is handed over while a restart is pending
 # or claimed: the claim takes it first and alone. A batch of passive notes alone is not handed over: a
 # delivery would start a turn of the harness's own for notes that asked for none, so they wait and go
 # along with the next input that is not passive.
 # meiva:link agent/graph/docs/harness-turn.md
 _HEAD_ROWS: LiteralString = (
-    "SELECT m.id, m.payload FROM inbound_messages m "  # noqa: S608
+    "SELECT m.id, m.payload FROM inbound_messages m "
     "WHERE m.agent_id=%(agent)s AND m.status='pending' AND m.kind = ANY(%(kinds)s) "
-    f"  AND {after_external_terminate('m')} "
     "  AND NOT EXISTS ("
     "    SELECT 1 FROM inbound_messages b WHERE b.agent_id=%(agent)s AND b.status='pending' "
-    f"      AND {after_external_terminate('b')} "
     "      AND NOT (b.kind = ANY(%(kinds)s)) AND (b.created_at, b.id) <= (m.created_at, m.id)"
     "  ) "
     "  AND NOT EXISTS ("
     "    SELECT 1 FROM inbound_messages control WHERE control.agent_id=%(agent)s "
     "    AND control.status IN ('pending','claimed') "
-    "    AND control.kind IN ('restart','terminate') "
-    f"    AND (control.status='claimed' OR {after_external_terminate('control')})"
+    "    AND control.kind='restart'"
     "  )"
 )
 
@@ -125,9 +121,8 @@ async def restart_owed(ctx: MeivaContext, agent_id: int) -> bool:
     async with pool.connection() as conn:
         row = await (
             await conn.execute(
-                "SELECT EXISTS (SELECT 1 FROM inbound_messages m WHERE agent_id=%s "  # noqa: S608
-                "AND kind='restart' AND status IN ('pending','claimed') "
-                f"AND (status='claimed' OR {after_external_terminate('m')}))",
+                "SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE agent_id=%s "
+                "AND kind='restart' AND status IN ('pending','claimed'))",
                 (agent_id,),
             )
         ).fetchone()
@@ -715,7 +710,7 @@ async def defer_reconciliation(
 
 
 # meiva:note
-# A restart or resurrect note is a pending row like any other, so a row returned to the queue by a
+# A restart note is a pending row like any other, so a row returned to the queue by a
 # reconciliation sorts ahead of it by its original position. The agent has to learn that it was
 # restarted before it sees the messages that are delivered again, so within a batch the lifecycle
 # notes go first (stable: everything else keeps its queue order).

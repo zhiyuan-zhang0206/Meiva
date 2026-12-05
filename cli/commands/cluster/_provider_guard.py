@@ -135,9 +135,8 @@ class _Counts:
 # halt reason apart.
 #
 # Shares `ACTIVE_RECOVERY_HALT` with `observe_recovery_halts` so pre-cutoff legacy rows
-# (`recovery_halted_at IS NULL`, including rows whose `status_changed_at` was touched by B6
-# normalization) and rows retired by a completed `terminate` after the halt are excluded. Every
-# halt records `recovery_halted_at`, so one timestamp bounds all three classes to the active wave.
+# without `recovery_halted_at` are excluded. Every new halt records `recovery_halted_at`,
+# so one timestamp bounds all three classes to the active wave.
 # A completed turn or agent release clears the streak, reason, and `recovery_halted_at` together. None when the
 # query cannot run: the check reports "cannot judge" and passes, never a guessed healthy verdict.
 def halted_agents(window_hours: float, *, database_factory: DatabaseFactory) -> HaltedAgents | None:
