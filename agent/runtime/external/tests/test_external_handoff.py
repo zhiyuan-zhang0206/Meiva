@@ -169,6 +169,59 @@ def test_a_harness_switch_writes_the_new_instructions_in_the_same_file(
     assert codex_prompt.startswith(codex_saved.rstrip())
 
 
+@pytest.mark.parametrize(
+    ("harness", "provider", "codex_guidance", "gemini_calibration"),
+    [
+        (Harness.CODEX, "gpt", True, False),
+        (Harness.CODEX, "unregistered", True, False),
+        (Harness.ANTIGRAVITY, "gemini", False, True),
+        (Harness.ANTIGRAVITY, "claude", False, False),
+        (Harness.CLAUDE_CODE, "claude", False, False),
+    ],
+)
+def test_grounded_handoff_selects_conduct_for_the_launched_harness_and_model(
+    harness: Harness,
+    provider: str,
+    codex_guidance: bool,
+    gemini_calibration: bool,
+    database_gate: ProcessDbGate,
+) -> None:
+    ctx = _context(None, harness=harness, agent_id=42, database_gate=database_gate)
+    model = next(
+        (name for name, spec in ctx.require_catalog().models.items() if spec.provider == provider),
+        "unknown-model",
+    )
+    assert (model == "unknown-model") is (provider == "unregistered")
+    ctx = replace(
+        ctx,
+        agent=fixture_slices({"llm_model": model}, default_reader=defaults()),
+    )
+
+    rendered = build_grounded_handoff(ctx, agent_id=42).render()
+    saved = _instructions_file().read_text(encoding="utf-8")
+    for instruction in (rendered, saved):
+        assert instruction.count("# Working with the user in Codex") == int(codex_guidance)
+        assert ("carry forward the user's prior approval" in instruction) is codex_guidance
+        assert ("otherwise state Y directly" in instruction) is codex_guidance
+        assert ("match confidence to the evidence" in instruction) is gemini_calibration
+        assert ("carry forward the findings it leaves intact" in instruction) is gemini_calibration
+        assert ("trusted peer" in instruction) is gemini_calibration
+        assert "Do or delegate authorized next steps this turn" in instruction
+
+
+def test_disabling_user_tone_keeps_codex_task_guidance(database_gate: ProcessDbGate) -> None:
+    ctx = _context(None, harness=Harness.CODEX, agent_id=42, database_gate=database_gate)
+    ctx = replace(
+        ctx,
+        agent=fixture_slices(None, default_reader=defaults(agent__prompt_user_tone_enabled=False)),
+    )
+
+    rendered = build_grounded_handoff(ctx, agent_id=42).render()
+
+    assert "# Working with the user in Codex" in rendered
+    assert "otherwise state Y directly" not in rendered
+
+
 def test_a_failed_write_leaves_the_pointer_out_and_logs_a_warning(
     database_gate: ProcessDbGate,
 ) -> None:

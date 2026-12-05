@@ -375,10 +375,9 @@ class AgentPromptSettings(EnvSettings):
         default=None,
         alias="MEIVA_SYSTEM_PROMPT_USER_TONE",
         description=(
-            "Inject the 'Communicating with the user' section: per-family tone "
-            "guidance (honest judgment over flattery; directness; no condescension); "
-            "variant is per model family, this toggle gates the whole section; unset "
-            "resolves the per-model default (shared floor: on; claude models pinned off)."
+            "Include user communication style for Gemini models and external Codex sessions. "
+            "Unset resolves the model's default (shared floor: on). Codex task continuation "
+            "guidance is independent of this toggle."
         ),
         json_schema_extra={
             "restart_required": "agent",

@@ -374,7 +374,7 @@ Dimensions the upstream prompts cover that Meiva's is silent on, classified.
 | Dimension | Lands in | Status |
 |-----------|----------|--------|
 | Progress narration / interleaved updates | Meiva core (always-on milestone policy) | ✅ `user_reply_section` |
-| Tone / candor toward the user (honesty over flattery, directness, no condescension) | Meiva core (per-model family gradient) | ✅ `_user_tone_section` |
+| Tone / candor toward the user (honesty over flattery, directness, no condescension) | Meiva core (Gemini model or Codex harness) | ✅ `user_tone_section`, `codex_handoff_section` |
 | Output conciseness + final-answer shape (don't dump files, reference paths) | Meiva core | ✅ `_output_conciseness_section` |
 | Verify-before-claiming-done (run the narrow test, then widen) | `meiva_code` | ✅ `_coding_tools_section` preamble |
 | Editing discipline (minimal focused diffs, comment-only-when-why, don't revert working-tree changes) | — | ❌ dropped — the model already self-applies these, and Meiva rarely edits a human-authored working tree; not worth prompt weight |
