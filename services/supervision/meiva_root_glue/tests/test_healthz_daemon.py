@@ -313,15 +313,16 @@ def test_a_standard_daemons_session_derives_its_health_name() -> None:
 # The daemon-side calls that name the daemon. A mismatch is silent until boot (a name with
 # no port slot) or forever (the probe reads another `name` out of /healthz and the port
 # reads as taken), and a roster rename cannot see these literals.
-_HEALTH_NAME_CALLS = ("start_health_server", "init_gateway_process", "install_graceful_shutdown")
+_HEALTH_NAME_CALLS = ("start_health_server", "init_gateway_process", "shutdown label")
 _MODULE_CALLS = ("acquire_pidfile", "pidfile_holds_daemon")
 
 
 def _call_name(node: ast.Call) -> str | None:
     func = node.func
-    if isinstance(func, ast.Name):
-        return func.id
-    return func.attr if isinstance(func, ast.Attribute) else None
+    name = func.id if isinstance(func, ast.Name) else None
+    if isinstance(func, ast.Attribute):
+        name = func.attr
+    return "shutdown label" if name in ("install_graceful_shutdown", "run_until_shutdown") else name
 
 
 def _module_constants(tree: ast.Module) -> dict[str, str]:
@@ -610,7 +611,7 @@ def test_every_standard_daemon_names_itself_as_the_roster_does() -> None:
         source = (_REPO / (module.replace(".", "/") + ".py")).read_text(encoding="utf-8")
         found = _daemon_literals(source, module=module)
         for callee in _HEALTH_NAME_CALLS:
-            assert found.get(callee), f"{module}: no {callee}(...) with a literal name"
+            assert found.get(callee), f"{module}: missing literal name for {callee}"
             assert set(found[callee]) == {spec.health_name}, (module, callee, found[callee])
         for callee in _MODULE_CALLS:
             assert found.get(callee), f"{module}: no {callee}(path, module) with a literal"
@@ -625,13 +626,13 @@ def test_the_literal_finder_sees_a_mismatch() -> None:
         "    await start_health_server('beat')\n"
         "def main():\n"
         "    init_gateway_process(name='beat-x')\n"
-        "    install_graceful_shutdown('b')\n"
+        "    run_until_shutdown('b', run(), on_interrupt=notice)\n"
         "    acquire_pidfile(P, _M)\n"
     )
     assert _daemon_literals(source) == {
         "start_health_server": ["beat"],
         "init_gateway_process": ["beat-x"],
-        "install_graceful_shutdown": ["b"],
+        "shutdown label": ["b"],
         "acquire_pidfile": ["pkg.daemon"],
     }
 
@@ -661,7 +662,7 @@ def test_the_literal_finder_follows_the_default_frozen_dependency_instance() -> 
     )
     assert _daemon_literals(source) == {
         "init_gateway_process": ["wrong-log-name"],
-        "install_graceful_shutdown": ["wrong-stop-name"],
+        "shutdown label": ["wrong-stop-name"],
     }
 
 
@@ -717,7 +718,7 @@ def test_the_literal_finder_exposes_a_real_daemon_shutdown_name_mismatch(
     source = (_REPO / (module.replace(".", "/") + ".py")).read_text()
     assert call in source
     changed = source.replace(call, call.replace(health_name, "wrong-name"))
-    assert _daemon_literals(changed, module=module)["install_graceful_shutdown"] == ["wrong-name"]
+    assert _daemon_literals(changed, module=module)["shutdown label"] == ["wrong-name"]
 
 
 @pytest.mark.parametrize(

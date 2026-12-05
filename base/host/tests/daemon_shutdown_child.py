@@ -1,9 +1,11 @@
 import asyncio
 import os
 import signal
+import sys
 import time
 from pathlib import Path
-from typing import Any, Protocol
+from types import FrameType, FunctionType
+from typing import Any, Protocol, cast
 
 MARKERS_ENV = "DAEMON_SHUTDOWN_TEST_MARKERS"
 INTERNAL_STOP_ENV = "DAEMON_SHUTDOWN_TEST_INTERNAL_STOP"
@@ -36,6 +38,17 @@ async def _wait_for_stop() -> None:
     else:
         while True:
             await asyncio.sleep(0.1)
+
+
+def send_sigterm_on_health_detach() -> None:
+    detach = cast(FunctionType, vars(asyncio.Server)["_detach"]).__code__
+
+    def terminate_at_detach(frame: FrameType, event: str, _arg: object) -> None:
+        if event == "call" and frame.f_code is detach:
+            sys.settrace(None)
+            signal.raise_signal(signal.SIGTERM)
+
+    sys.settrace(terminate_at_detach)
 
 
 def run_wedged_daemon(mod: DaemonModule) -> None:

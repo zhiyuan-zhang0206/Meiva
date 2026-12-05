@@ -17,9 +17,8 @@ import asyncio
 import logging
 import os
 import random
-import signal
 import sys
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
@@ -37,11 +36,7 @@ from base.config.domains.lm import LmSettings
 from base.config.profiles import PROCESS_PROFILES
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
 from base.daemon.health import Liveness, start_health_server, stop_health_server
-from base.daemon.shutdown import (
-    cancel_and_drain,
-    install_graceful_shutdown,
-    sigterm_requests_exit,
-)
+from base.daemon.shutdown import run_until_shutdown
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import db_config_from_boot
@@ -294,29 +289,6 @@ async def run(
         _log.info("[labeler] daemon stopped")
 
 
-# meiva:link base/daemon/docs/daemon.md
-async def _run_until_stop(body: Coroutine[object, object, None]) -> bool:
-    serving = asyncio.current_task()
-    if serving is None:
-        raise RuntimeError("the labeler must run in an asyncio task")
-    requested = False
-
-    def request() -> None:
-        nonlocal requested
-        if not requested:
-            requested = True
-            serving.cancel()
-
-    with sigterm_requests_exit("labeler", request):
-        try:
-            await body
-        except asyncio.CancelledError:
-            if not requested or serving.uncancel() > 0:
-                raise
-            return True
-    return False
-
-
 def main() -> None:
     """Entry point: init logger + run asyncio loop.
 
@@ -357,37 +329,23 @@ def main() -> None:
         image=image,
         home=process_home,
     )
-    install_graceful_shutdown("labeler")
     code = 0
-    # `asyncio.Runner`, not `asyncio.run`: `run` closes in a `finally` that
-    # awaits `shutdown_default_executor`, joining the default executor's
-    # workers — and a stop signal must never wait on those (see `_hard_exit`).
-    # The runner is therefore never closed: after the explicit drain below,
-    # teardown is skipped by the hard exit.
-    runner = asyncio.Runner()
     try:
-        try:
-            interrupted = runner.run(
-                _run_until_stop(
-                    run(
-                        process_config=machine_config,
-                        runtime=process_home / "run",
-                        home=process_home,
-                        database=database,
-                        image=image,
-                        timers=SYSTEM_TIMERS,
-                    )
-                )
-            )
-        except KeyboardInterrupt:
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)
-            interrupted = True
-        if interrupted:
-            _log.info("[labeler] interrupted, shutting down")
-            failures = cancel_and_drain(runner)
-            if failures:
-                _log.error("[labeler] async shutdown failed: %r", failures)
-                code = 1
+        failures = run_until_shutdown(
+            "labeler",
+            run(
+                process_config=machine_config,
+                runtime=process_home / "run",
+                home=process_home,
+                database=database,
+                image=image,
+                timers=SYSTEM_TIMERS,
+            ),
+            on_interrupt=lambda: _log.info("[labeler] interrupted, shutting down"),
+        )
+        if failures:
+            _log.error("[labeler] async shutdown failed: %r", failures)
+            code = 1
     except Exception:
         _log.exception("[labeler] daemon crashed — uncaught exception escaped run()")
         code = 1

@@ -4,7 +4,6 @@ import asyncio
 import logging
 import os
 import random
-import signal
 import sys
 import time
 from collections.abc import Callable
@@ -24,7 +23,7 @@ from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
 from base.daemon.health import Liveness, start_health_server, stop_health_server
-from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
+from base.daemon.shutdown import run_until_shutdown
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import db_config_from_boot
@@ -661,12 +660,9 @@ def main() -> None:
             image=image,
             home=process_home,
         )
-        install_graceful_shutdown("memory_indexer")
-        # Keep executor joins outside the stop path: drain tasks explicitly,
-        # then hard-exit without closing Runner and its default executor.
-        runner = asyncio.Runner()
         try:
-            runner.run(
+            failures = run_until_shutdown(
+                "memory_indexer",
                 run(
                     config=config,
                     runtime=process_home / "run",
@@ -677,16 +673,9 @@ def main() -> None:
                     tuning=MemoryIndexerConfig(),
                     now=now,
                     rng=rng,
-                )
+                ),
+                on_interrupt=lambda: _log.info("[indexer] received interrupt, shutting down"),
             )
-        except KeyboardInterrupt:
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a retry must not abort the bounded exit
-            _log.info("[indexer] received interrupt, shutting down")
-            # The signal path skips Runner's own cancellation, so drain the loop's
-            # tasks explicitly: run()'s finally still stops the observer, closes
-            # the backend and removes the pidfile. The executor is deliberately
-            # NOT drained.
-            failures = cancel_and_drain(runner)
             if failures:
                 _log.error("[indexer] async shutdown failed: %r", failures)
                 code = 1

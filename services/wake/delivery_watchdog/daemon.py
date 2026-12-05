@@ -1,10 +1,8 @@
 """Observe stalled deliveries and retire stale inputs without dispatching work."""
 
-import asyncio
 import logging
 import os
 import random
-import signal
 import sys
 import time
 from collections.abc import Callable
@@ -30,7 +28,7 @@ from base.daemon import round_loop
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
 from base.daemon.health import start_health_server, stop_health_server
 from base.daemon.loop_health import LivenessGroup, LoopProgress
-from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
+from base.daemon.shutdown import run_until_shutdown
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import db_config_from_boot
@@ -349,31 +347,18 @@ def main() -> None:
         image=image,
         home=process_home,
     )
-    install_graceful_shutdown("delivery_watchdog")
     code = 0
-    # `asyncio.Runner`, not `asyncio.run`: `run` closes in a `finally` that
-    # awaits `shutdown_default_executor`, joining the default executor's
-    # workers — and a stop signal must never wait on those (see `_hard_exit`).
-    # The runner is therefore never closed: after the explicit drain below,
-    # teardown is skipped by the hard exit.
-    runner = asyncio.Runner()
     try:
-        runner.run(
+        failures = run_until_shutdown(
+            "delivery_watchdog",
             run(
                 process_config=machine_config,
                 runtime=process_home / "run",
                 database=database,
                 image=image,
-            )
+            ),
+            on_interrupt=lambda: _log.info("[delivery] interrupted, shutting down"),
         )
-    except KeyboardInterrupt:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a retry must not abort the bounded exit
-        _log.info("[delivery] interrupted, shutting down")
-        # The signal path skips Runner's own cancellation, so drain the loop's
-        # tasks explicitly: `run`'s finally still stops the health server,
-        # closes the DB pool and removes the pidfile. The executor is
-        # deliberately NOT drained.
-        failures = cancel_and_drain(runner)
         if failures:
             _log.error("[delivery] async shutdown failed: %r", failures)
             code = 1

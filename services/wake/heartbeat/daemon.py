@@ -2,7 +2,6 @@ import asyncio
 import logging
 import os
 import random
-import signal
 import sys
 from collections.abc import Callable
 from functools import partial
@@ -19,7 +18,7 @@ from base.config import ConfigBoot, settings
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
 from base.daemon.health import start_health_server, stop_health_server
 from base.daemon.loop_health import LivenessGroup
-from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
+from base.daemon.shutdown import run_until_shutdown
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import db_config_from_boot
@@ -214,17 +213,10 @@ def main() -> None:
         image=image,
         home=process_home,
     )
-    install_graceful_shutdown("heartbeat")
     code = 0
-    # `asyncio.Runner`, not `asyncio.run`: `run` closes in a `finally` that
-    # awaits `shutdown_default_executor`, joining the default executor's
-    # workers — a stranded-hold grading pass among them — and a stop signal
-    # must never wait on those (see `_hard_exit`). The runner is therefore
-    # never closed: after the explicit drain below, teardown is skipped by the
-    # hard exit.
-    runner = asyncio.Runner()
     try:
-        runner.run(
+        failures = run_until_shutdown(
+            "heartbeat",
             run(
                 process_config=machine_config,
                 runtime=process_home / "run",
@@ -232,16 +224,9 @@ def main() -> None:
                 image=image,
                 machine=machine,
                 clock=Clock.from_settings(),
-            )
+            ),
+            on_interrupt=lambda: _log.info("[heartbeat] interrupted, shutting down"),
         )
-    except KeyboardInterrupt:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a retry must not abort the bounded exit
-        _log.info("[heartbeat] interrupted, shutting down")
-        # The signal path skips Runner's own cancellation, so drain the loop's
-        # tasks explicitly: run()'s finally still cancels the liveness loop,
-        # closes the pool and stops the health server. The executor is
-        # deliberately NOT drained.
-        failures = cancel_and_drain(runner)
         if failures:
             _log.error("[heartbeat] async shutdown failed: %r", failures)
             code = 1
