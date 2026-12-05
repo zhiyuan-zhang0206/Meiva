@@ -76,11 +76,8 @@ export function useTokenUsage(
     [agentId, queryClient],
   );
 
-  // Don't report closed/reconnecting (useTimeline's banner already
-  // expresses it on the same endpoint; avoid double banners / toasts).
-  // Only report parse-failed — otherwise schema drift on token_usage
-  // would silently drop in the frontend, reproducing silent-failure-
-  // hunter F7.
+  // The runtime timeline pool owns connection status. Report parse
+  // errors here to surface token_usage schema drift.
   const onConnectionEvent = useCallback(
     (ev: ConnectionEvent) => {
       switch (ev.type) {
