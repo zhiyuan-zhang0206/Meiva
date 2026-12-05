@@ -245,7 +245,6 @@ class RecordTimeline:
             tuple(sorted(settlement.pending)),
             tuple(settlement.file_derived.items()),
             sum(isinstance(event, UntimedRecoveredEvent) for event in events),
-            resolution.digest_mismatches,
             resolution.unresolved,
         )
 

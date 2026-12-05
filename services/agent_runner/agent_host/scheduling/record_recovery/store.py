@@ -8,7 +8,6 @@ from psycopg import AsyncConnection, sql
 
 from base.agents.runtime_events.model import MAX_SEAL_EFFECTS, SealBatch
 from base.agents.runtime_events.pending_publication import (
-    warn_reply_digest_mismatches,
     warn_unattributed_publications,
 )
 from base.agents.runtime_events.store import append_usage_effects
@@ -203,7 +202,6 @@ class RecordStore:
         if self._observations is not None:
             self._observations.note_file_timings(dict(timeline.file_derived))
             self._observations.acknowledge(timeline.matched)
-        warn_reply_digest_mismatches(incarnation.agent_id, timeline.digest_mismatches)
         warn_unattributed_publications(
             incarnation.agent_id, timeline.unresolved_publications, reason="missing_evidence"
         )

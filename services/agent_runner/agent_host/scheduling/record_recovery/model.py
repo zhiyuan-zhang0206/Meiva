@@ -143,5 +143,4 @@ class TimelineSeal:
     pending: tuple[str, ...] | None = None
     file_derived: tuple[tuple[str, int], ...] = ()
     untimed_rows: int = 0
-    digest_mismatches: tuple[PendingPublication, ...] = ()
     unresolved_publications: tuple[PendingPublication, ...] = ()
