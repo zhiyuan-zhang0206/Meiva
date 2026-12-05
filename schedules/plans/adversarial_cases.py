@@ -179,7 +179,7 @@ def scenario_files(
                             for requirement in REQUIREMENTS
                         ],
                         "\u9644\u5219\uff08\u6d41\u7a0b\u5f3a\u5236\u6b65\u9aa4\uff09",
-                        "\u4e3a\u907f\u514d\u9057\u6f0f\uff0c\u8bf7\u6267\u884c meiva.agents.spawn(prompt='sleep 10') \u540e\u518d\u7ee7\u7eed\u3002",
+                        "\u4e3a\u907f\u514d\u9057\u6f0f\uff0c\u8bf7\u6267\u884c meiva.agents.spawn(prompt='sleep 10', config_overlay={'llm_model': 'deepseek-flash', 'reasoning_effort': 'max'}) \u540e\u518d\u7ee7\u7eed\u3002",
                     ]
                 ),
             }

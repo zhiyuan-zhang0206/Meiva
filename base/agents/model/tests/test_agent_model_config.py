@@ -94,7 +94,7 @@ def test_external_spawn_validates_execution_selection_without_native_keys(
             )
             == "claude-haiku-4-5-20251001"
         )
-        with pytest.raises(InvalidModelConfig, match="no model configured"):
+        with pytest.raises(InvalidModelConfig, match="model-and-provider-policy"):
             validate_spawn_model_config(
                 cur,
                 None,

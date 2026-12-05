@@ -256,6 +256,7 @@ class TestSpawnFork:
         )
         new_id = spawn_agent(
             spawner=f"agent:{parent}",
+            config={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
             config_authority=config_authority,
             model_catalog=model_catalog,
             database_gate=database_gate,

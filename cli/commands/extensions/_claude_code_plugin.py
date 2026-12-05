@@ -187,7 +187,7 @@ reference opens with its own when-to-invoke / scope. Available dimensions:
    simplification / polish dimension **last**, only when no critical issues
    remain and the change is non-trivial (> ~50 lines).
 3. **Dispatch** — for each enabled dimension: `meiva.files.read()` its reference,
-   then `meiva.agents.spawn()` a sub-agent whose prompt carries the reference body
+   then call `meiva.agents.spawn` with an explicit model in `config_overlay` and the reference body in the prompt
    + the worktree path + base branch + an instruction to report back via
    `meiva.agents.send_message(<your agent_id>, report)`.
    You can dispatch several in parallel.

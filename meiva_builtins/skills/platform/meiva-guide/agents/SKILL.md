@@ -255,8 +255,15 @@ meiva.agents.spawn(prompt="...",
                  config_overlay={"llm_model": model_id, "reasoning_effort": "high"},
 )
 
-# Omit both to inherit the spawning agent's own model and effort; every key must be a per_agent field
-meiva.agents.spawn(prompt="...", config_overlay={"skills_to_inject_into_system_prompt": ["..."]})
+# A fresh spawn always names the model, including when attaching skills.
+meiva.agents.spawn(
+    prompt="...",
+    config_overlay={
+        "llm_model": model_id,
+        "reasoning_effort": "high",
+        "skills_to_inject_into_system_prompt": ["..."],
+    },
+)
 ```
 
 Per-agent config is snapshotted into the agent row at spawn; a later

@@ -18,7 +18,9 @@ def _inbound_rows(conn: psycopg.Connection, agent_id: int) -> list[tuple[str, st
 
 
 def _spawn_self() -> int:
-    aid = meiva.agents.spawn()
+    aid = meiva.agents.spawn(
+        config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"}
+    )
     pin_agent(aid)
     return aid
 

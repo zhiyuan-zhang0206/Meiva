@@ -45,7 +45,7 @@ agent identity, so it is not a CLI):
 ```python
 import os, sys; sys.path.insert(0, os.path.join(os.environ["MEIVA_HOME"], "skills", "meiva-self-evolution", "scripts"))
 import evaluate
-state = evaluate.launch("meiva-goal", tasks)   # spawns one fresh agent per safe task
+state = evaluate.launch("meiva-goal", tasks, model="deepseek-flash", reasoning_effort="max")
 ```
 
 Then wait for the eval agents to finish — launch a goal-watch

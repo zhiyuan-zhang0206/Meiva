@@ -85,7 +85,7 @@ What a checkpoint watches is the choice left:
 
 1. Open the demo folder
 2. Copy the prompt from the markdown file
-3. Send it to an Meiva agent (or spawn a new one with `meiva.agents.spawn(prompt=...)`)
+3. Send it to an Meiva agent (or spawn a new one with `meiva.agents.spawn(prompt=..., config_overlay={"llm_model": model, "reasoning_effort": effort})`)
 4. Watch the agent orchestrate its fleet
 
 ## For contributors

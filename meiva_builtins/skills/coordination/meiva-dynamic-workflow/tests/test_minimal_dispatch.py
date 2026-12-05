@@ -9,13 +9,20 @@ from typing import Any
 import httpx
 import pytest
 
+from base.config.tests.config_authority import config_authority as config_authority
+from base.packages.tests.model_catalog import model_catalog as model_catalog
+from base.paths.tests.homes import unit_home as unit_home
 from meiva.tests.fixtures.gateway_wire import GatewayStub, GatewayWire, Reply
 from meiva.tests.fixtures.gateway_wire import gateway_stub as gateway_stub
+from meiva.tests.fixtures.model_owner import model_installation as model_installation
+from meiva.tests.fixtures.model_owner import sdk_model_owner as sdk_model_owner
 from meiva.tests.fixtures.pin_agent import pin_agent
 
 REFERENCE = Path(__file__).resolve().parents[1] / "references/minimal_dispatch.py"
 TASKS = [{"id": "one", "prompt": "Analyze input one"}, {"id": "two", "prompt": "Analyze input two"}]
 _SPAWN = "/api/keyed/v1/agents"
+
+pytestmark = pytest.mark.usefixtures("sdk_model_owner")
 
 
 def _load() -> Any:

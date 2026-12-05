@@ -1,8 +1,7 @@
 # meiva:note
 # Birth-frozen per-agent config — resolution at spawn, replay for life.
-# Neither meiva nor external harnesses provide a fallback default model. At birth,
-# llm_model must be explicitly provided in config_overlay, or inherited from the
-# spawning parent agent (Case A) or fork source (Case B).
+# Fresh births pin an explicit model in the overlay. A fork keeps the source's
+# model, which can already be pinned in its frozen birth config.
 
 from __future__ import annotations
 

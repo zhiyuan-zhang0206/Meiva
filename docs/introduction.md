@@ -61,6 +61,7 @@ for product in products:
         prompt=f"Research {product} from live sources; "
                f"write findings to out/{product}.md",
         label=f"research-{product}",
+        config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
     )
 meiva.shell.run_background(
     '"$MEIVA_PYTHON" gather_wave_1.py', timeout=30 * 60, name="gather-w1",

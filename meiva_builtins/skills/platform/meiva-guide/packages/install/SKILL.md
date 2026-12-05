@@ -176,7 +176,8 @@ server connects the next time a tool on it is called.
 **Do not grade your own install from your own session.** You already know what
 the package is supposed to do, your context is full of its README, and a
 half-loaded namespace can make a broken package look fine. Spawn a fresh agent
-and give it a task that only succeeds if the package really works:
+with a model and effort available to its harness, and give it a task that only
+succeeds if the package really works:
 
 ```python
 
@@ -186,7 +187,7 @@ tid = meiva.agents.spawn(prompt=(
     "without it>. Report exactly what you called, what came back, and anything "
     "confusing or missing in the instructions. Do not work around it — if it is "
     "broken, say so."
-))
+), config_overlay={"llm_model": model, "reasoning_effort": effort})
 ```
 
 Poll `meiva.agents.get_status(tid)` and read the verdict with
@@ -234,14 +235,15 @@ recommendation to remove it. Point the user at `/control#skills`,
 
 Every one of these installs is **local to the machine you run on**. There is no
 remote install flag, and you should not invent one out of ssh. To install
-somewhere else, hand the whole job to an agent over there:
+somewhere else, hand the whole job to an agent over there. Choose a model and
+effort available on that machine:
 
 ```python
 
 meiva.agents.spawn(machine="<machine-name>", prompt=(
     "Install <package> on this machine and verify it. Read and follow "
     "meiva.skills.meiva_guide.packages.install."
-))
+), config_overlay={"llm_model": model, "reasoning_effort": effort})
 ```
 
 `meiva cluster machines` names the hosts. That agent runs this same skill on

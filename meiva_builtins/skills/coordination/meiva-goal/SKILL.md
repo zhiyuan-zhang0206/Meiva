@@ -84,7 +84,8 @@ below apply only when you choose this pattern.
    ```python
 
    target_id = meiva.agents.spawn(
-       prompt="<the goal, stated as a concrete task>"
+       prompt="<the goal, stated as a concrete task>",
+       config_overlay={"harness": "meiva", "llm_model": "deepseek-flash", "reasoning_effort": "max"},
    )
    ```
 

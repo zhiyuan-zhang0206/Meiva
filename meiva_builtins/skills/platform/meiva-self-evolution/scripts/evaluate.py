@@ -237,14 +237,13 @@ def launch(
     skill: str,
     tasks: list[RecordBody],
     *,
-    model: str | None = None,
+    model: str,
     reasoning_effort: str | None = None,
 ) -> EvalState:
     """Spawn one fresh agent per replay-safe task to re-run it under the current
     skill text. Returns (and persists) the eval state; pass it to `gather` once
-    the agents finish. Must run inside an agent process. Without `model` the eval agents
-    inherit the caller's model and effort; naming a `model` means naming its
-    `reasoning_effort` too (omit it only for a model with no effort levels)."""
+    the agents finish. Must run inside an agent process. Choose the replay model
+    explicitly and provide its reasoning effort when the model supports one."""
     import meiva
 
     runs: list[EvalRun] = []
@@ -254,11 +253,9 @@ def launch(
         if not safe:
             skipped.append(SkippedTask(source_agent_id=task["agent_id"], reason=why))
             continue
-        overlay: dict[str, object] = {"eval_isolation": True}
-        if model:
-            overlay["llm_model"] = model
-            if reasoning_effort:
-                overlay["reasoning_effort"] = reasoning_effort
+        overlay: dict[str, object] = {"eval_isolation": True, "llm_model": model}
+        if reasoning_effort is not None:
+            overlay["reasoning_effort"] = reasoning_effort
         prompt = task_prompt_of(task)
         eval_id = meiva.agents.spawn(
             prompt=prompt,

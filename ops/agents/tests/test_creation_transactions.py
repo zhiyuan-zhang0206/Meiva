@@ -88,7 +88,7 @@ def test_a_root_birth_names_its_effort_with_its_model(
     assert _counts(db_conn) == before
 
 
-def test_a_child_inherits_its_parents_pair_but_a_new_model_names_its_own_effort(
+def test_a_child_names_its_model_and_reuses_effort_only_for_the_same_model(
     db_conn: psycopg.Connection,
     *,
     config_authority: ConfigAuthority,
@@ -102,16 +102,30 @@ def test_a_child_inherits_its_parents_pair_but_a_new_model_names_its_own_effort(
             machine_identity=machine_identity,
         )
     spawner = f"agent:{parent.agent_id}"
-    with db_conn.transaction(), db_conn.cursor() as cur:
-        child = _birth(
+    before = _counts(db_conn)
+    with (
+        pytest.raises(ValueError, match="model-and-provider-policy"),
+        db_conn.transaction(),
+        db_conn.cursor() as cur,
+    ):
+        _birth(
             cur,
             None,
             config_authority=config_authority,
             machine_identity=machine_identity,
             spawner=spawner,
         )
+    assert _counts(db_conn) == before
+    with db_conn.transaction(), db_conn.cursor() as cur:
+        child = _birth(
+            cur,
+            {"llm_model": "deepseek-flash"},
+            config_authority=config_authority,
+            machine_identity=machine_identity,
+            spawner=spawner,
+        )
     assert child.birth_config is not None
-    assert child.birth_config["llm_model"] == "deepseek-flash"
+    assert "llm_model" not in child.birth_config
     assert child.birth_config["reasoning_effort"] == "max"
 
     with (

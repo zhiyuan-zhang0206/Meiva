@@ -17,6 +17,8 @@ from meiva import agents
 from meiva.gateway_client import use_client
 from meiva.sdk_surface import process_context
 
+pytestmark = pytest.mark.usefixtures("sdk_model_owner")
+
 
 @pytest.fixture
 def gateway_requests(sdk_environment: MeivaContext) -> Iterator[list[httpx.Request]]:
@@ -57,6 +59,7 @@ class TestAgentsEntries:
         self, gateway_requests: list[httpx.Request]
     ) -> None:
         result = agents.spawn(
+            config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
             prompt=("hello",),  # pyright: ignore[reportArgumentType]
             machine="test-machine",
         )
@@ -69,6 +72,7 @@ class TestAgentsEntries:
             "spawner": "agent:1",
             "machine": "test-machine",
             "display_to_user": False,
+            "config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"},
         }
 
     @pytest.mark.parametrize(
@@ -171,6 +175,7 @@ class TestAgentsEntries:
 def test_core_spawn_forwards_caller_key(gateway_requests: list[httpx.Request]) -> None:
     assert (
         agents.spawn(
+            config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
             prompt="goal",
             machine="test-machine",
         )
@@ -184,6 +189,7 @@ def test_core_spawn_forwards_caller_key(gateway_requests: list[httpx.Request]) -
         "spawner": "agent:1",
         "machine": "test-machine",
         "display_to_user": False,
+        "config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"},
     }
     assert "require_idempotency" not in json.loads(request.content)
     assert request.headers["Idempotency-Key"]

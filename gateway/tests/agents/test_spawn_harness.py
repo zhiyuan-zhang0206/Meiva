@@ -537,7 +537,7 @@ class TestSpawnHarness:
             fork = _spawn(client, {"fork_from": source, "config": {"harness": "meiva"}})
         assert _harness(db_conn, fork) == "meiva"
 
-    def test_agent_spawner_inherits_parent_model_and_effort(
+    def test_agent_spawner_uses_explicit_model_and_inherits_harness(
         self, db_conn: psycopg.Connection
     ) -> None:
         with gateway_test_client() as client:
@@ -554,18 +554,20 @@ class TestSpawnHarness:
             )
             child_resp = spawn_via_http(
                 client,
-                {"spawner": f"agent:{parent}"},
+                {"spawner": f"agent:{parent}", "config": {"llm_model": "gemini-4-argon"}},
             )
             assert child_resp.status_code == 201
             child_id = int(child_resp.json()["id"])
             assert _harness(db_conn, child_id) == "antigravity"
 
         with db_conn.cursor() as cur:
-            cur.execute("SELECT birth_config FROM agents_meta WHERE id = %s", (child_id,))
+            cur.execute(
+                "SELECT config_overlay, birth_config FROM agents_meta WHERE id = %s", (child_id,)
+            )
             row = cur.fetchone()
         assert row is not None
         assert row[0]["llm_model"] == "gemini-4-argon"
-        assert row[0]["reasoning_effort"] == "high"
+        assert row[1]["reasoning_effort"] == "high"
 
     def test_agent_spawner_cross_harness_requires_model(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:
@@ -585,3 +587,4 @@ class TestSpawnHarness:
                 {"spawner": f"agent:{parent}", "config": {"harness": "codex"}},
             )
             assert child_resp.status_code == 422
+            assert "model-and-provider-policy" in child_resp.text

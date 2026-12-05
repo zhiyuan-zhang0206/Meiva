@@ -1,4 +1,9 @@
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
+from base.paths.tests.homes import unit_home as unit_home
 from meiva.tests.fixtures.sdk import sdk_environment as sdk_environment
 from meiva.tests.fixtures.sdk import sdk_identity as sdk_identity
 from meiva.tests.fixtures.sdk import sdk_metering as sdk_metering
+from base.config.tests.config_authority import config_authority as config_authority
+from base.packages.tests.model_catalog import model_catalog as model_catalog
+from meiva.tests.fixtures.model_owner import model_installation as model_installation
+from meiva.tests.fixtures.model_owner import sdk_model_owner as sdk_model_owner
