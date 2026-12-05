@@ -100,7 +100,7 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
         ) : null}
         <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
           {inspecting ? (
-            <div data-testid="shared-inspector" className={cn(MIN_H_0, FLEX_1, FLEX)}>
+            <div data-testid="shared-inspector" data-agent-id={agentId} className={cn(MIN_H_0, FLEX_1, FLEX)}>
               <InspectorPanel
                 agentId={agentId}
                 onWorkerNavigate={mobile ? onClose : maximized

@@ -98,7 +98,9 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
     }
   }, [agentId, open, queryClient]);
 
-  const focusSection = useStore((state) => state.inspectorFocus);
+  const focusRequest = useStore((state) =>
+    state.inspectorFocus?.agentId === agentId ? state.inspectorFocus : null,
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const viewport = scrollRef.current?.querySelector<HTMLDivElement>(
@@ -108,15 +110,16 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
   }, [agentId]);
 
   useEffect(() => {
-    if (!open || !focusSection) return;
+    if (!open || !focusRequest || useStore.getState().inspectorFocus !== focusRequest) return;
     const section = liveData && scrollRef.current?.querySelector<HTMLElement>(
-      `[data-inspector-section="${focusSection}"]`,
+      `[data-inspector-section="${focusRequest.section}"]`,
     );
     if (!section?.querySelector("li") && (liveQuery.isPending || liveQuery.fetchStatus !== "idle")) return;
     section?.focus({ preventScroll: true });
     section?.scrollIntoView({ block: "nearest" });
-    useStore.getState().setInspectorFocus(null);
-  }, [focusSection, open, liveData, liveQuery.isPending, liveQuery.fetchStatus]);
+    const store = useStore.getState();
+    if (store.inspectorFocus === focusRequest) store.setInspectorFocus(null);
+  }, [focusRequest, open, liveData, liveQuery.isPending, liveQuery.fetchStatus]);
 
   const onConnectionEvent = useCallback(
     (event: { type: string }) => {

@@ -442,6 +442,7 @@ export const TimelineView = memo(function TimelineView({
           className="w-full"
           style={visible ? undefined : { visibility: "hidden" }}
           data-timeline-column
+          data-thread-key={threadKey}
         >
           <div
             ref={contentRef}

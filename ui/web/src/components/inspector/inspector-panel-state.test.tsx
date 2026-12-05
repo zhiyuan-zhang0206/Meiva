@@ -20,7 +20,10 @@ import {
 import { InspectorPanel } from "./inspector-panel";
 
 beforeEach(setupInspectorTest);
-afterEach(cleanupInspectorTest);
+afterEach(async () => {
+  await cleanupInspectorTest();
+  useStore.setState({ activeId: null, inspectorFocus: null });
+});
 
 describe("InspectorPanel", () => {
   it.each(["shells", "schedules", "subagents"] as const)(
@@ -55,13 +58,13 @@ describe("InspectorPanel", () => {
       expect(getAgentInspectLive).not.toHaveBeenCalled();
 
       act(() => {
-        useStore.getState().setInspectorFocus(section);
+        useStore.getState().setInspectorFocus({ agentId: 1, section });
         setInspectorOpen(true, qc);
       });
       await waitFor(() => expect(getAgentInspectLive).toHaveBeenCalled());
       const selector = `[data-inspector-section="${section}"]`;
       expect(document.querySelector(selector)).toBeNull();
-      expect(useStore.getState().inspectorFocus).toBe(section);
+      expect(useStore.getState().inspectorFocus).toEqual({ agentId: 1, section });
 
       await act(async () => {
         refresh.resolve(fresh);
@@ -81,13 +84,40 @@ describe("InspectorPanel", () => {
     const empty = liveFixture({ shells: [], shells_available: true });
     const qc = createInspectorQueryClient();
     qc.setQueryData(inspectLiveQueryKey(1), empty);
-    useStore.getState().setInspectorFocus(section);
+    useStore.getState().setInspectorFocus({ agentId: 1, section });
     if (result === "failed") getAgentInspectLive.mockRejectedValue(new Error("Refresh failed"));
     else getAgentInspectLive.mockResolvedValue(empty);
 
     render(<InspectorPanel agentId={1} />, qc);
     await waitFor(() => expect(useStore.getState().inspectorFocus).toBeNull());
     expect(document.querySelector(`[data-inspector-section="${section}"]`)).toBeNull();
+  });
+
+  it("keeps the selected agent's focus request for its own Inspector", async () => {
+    const qc = createInspectorQueryClient();
+    getAgentInspectLive.mockImplementation((agentId) => Promise.resolve(liveFixture({
+      agent_id: agentId,
+      background_work: {
+        shells_available: true,
+        tasks: [
+          { task_id: "shell:7", kind: "shell", source: "platform", label: "Build", status: "running", inspectable: false },
+        ],
+      },
+    })));
+    const view = render(<InspectorPanel agentId={1} />, qc);
+    const priorSection = await screen.findByRole("region", { name: "Background Shells" });
+    const request = { agentId: 2, section: "shells" } as const;
+
+    act(() => {
+      useStore.getState().setActiveId(2);
+      useStore.getState().setInspectorFocus(request);
+    });
+    expect(useStore.getState().inspectorFocus).toBe(request);
+    expect(document.activeElement).not.toBe(priorSection);
+
+    view.rerender(<QueryClientProvider client={qc}><InspectorPanel agentId={2} /></QueryClientProvider>);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("region", { name: "Background Shells" })));
+    expect(useStore.getState().inspectorFocus).toBeNull();
   });
 
   it("omits activity sections with an empty background work response", async () => {

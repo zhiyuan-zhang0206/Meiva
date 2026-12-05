@@ -38,21 +38,22 @@ function mount() {
     { checkAuth: () => Promise.resolve({ authenticated: true }), sessionInvalid: () => undefined },
     "",
   );
-  return render(
+  const reporter = (agentId: number | null) => (
     <ApiProvider api={api}>
       <BrowserProvider browser={browser}>
         <StreamHubProvider hub={hub}>
           <WallClockProvider wallNow={() => Date.now()}>
-            <FocusReporter />
+            <FocusReporter presentedAgentId={agentId} />
           </WallClockProvider>
         </StreamHubProvider>
       </BrowserProvider>
-    </ApiProvider>,
+    </ApiProvider>
   );
-}
-
-function select(agentId: number | null) {
-  act(() => useStore.setState({ activeId: agentId }));
+  const view = render(reporter(null));
+  return {
+    present: (agentId: number | null) => view.rerender(reporter(agentId)),
+    unmount: view.unmount,
+  };
 }
 
 beforeEach(() => {
@@ -67,18 +68,18 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("posts the selected agent on each change and nothing before the first look", () => {
-  mount();
+it("posts the presented agent on each change and nothing before the first look", () => {
+  const { present } = mount();
   expect(posts).toEqual([]);
-  select(3);
-  select(4);
-  select(null);
+  present(3);
+  present(4);
+  present(null);
   expect(posts).toEqual([3, 4, null]);
 });
 
 it("repeats the look as a heartbeat while it lasts", () => {
-  mount();
-  select(3);
+  const { present } = mount();
+  present(3);
   act(() => {
     for (let elapsed = 0; elapsed < ATTENTION_HEARTBEAT_MS; elapsed += 60_000) {
       tab.page.defaultView.dispatchEvent(new Event("pointerdown"));
@@ -89,8 +90,8 @@ it("repeats the look as a heartbeat while it lasts", () => {
 });
 
 it("ends the look when the reader goes idle and resumes it on input", () => {
-  mount();
-  select(3);
+  const { present } = mount();
+  present(3);
   act(() => {
     vi.advanceTimersByTime(IDLE_AFTER_MS + IDLE_CHECK_MS);
   });
@@ -102,15 +103,15 @@ it("ends the look when the reader goes idle and resumes it on input", () => {
 });
 
 it("ends the look on blur at once", () => {
-  mount();
-  select(3);
+  const { present } = mount();
+  present(3);
   act(() => tab.page.focus(false));
   expect(posts).toEqual([3, null]);
 });
 
 it("ends the look by beacon when the page hides, without a second null", () => {
-  mount();
-  select(3);
+  const { present } = mount();
+  present(3);
   act(() => tab.page.show(false));
   expect(browser.actions.beaconed).toHaveLength(1);
   expect(browser.actions.beaconed[0].url).toMatch(/\/api\/attention\/focus$/);
@@ -119,8 +120,20 @@ it("ends the look by beacon when the page hides, without a second null", () => {
 });
 
 it("ends an open look when the page unmounts", () => {
-  const view = mount();
-  select(3);
-  view.unmount();
+  const { present, unmount } = mount();
+  present(3);
+  unmount();
   expect(posts).toEqual([3, null]);
+});
+
+it("skips sidebar selections that never become the presented conversation", () => {
+  const { present } = mount();
+  act(() => useStore.setState({ activeId: 3 }));
+  present(3);
+  act(() => useStore.setState({ activeId: 4 }));
+  expect(posts).toEqual([3]);
+  act(() => useStore.setState({ activeId: 5 }));
+  expect(posts).toEqual([3]);
+  present(5);
+  expect(posts).toEqual([3, 5]);
 });

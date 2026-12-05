@@ -451,16 +451,19 @@ export function AgentEventStreamProvider({
   timeline = false,
   visible = false,
   pinnedAgentId = null,
+  presentedAgentId,
   enabled = true,
 }: {
   children: React.ReactNode;
   timeline?: boolean;
   visible?: boolean;
   pinnedAgentId?: number | null;
+  presentedAgentId?: number | null;
   enabled?: boolean;
 }) {
   const runtime = useSseRuntime();
-  const { activeId, isVisible } = runtime;
+  const { isVisible } = runtime;
+  const activeId = presentedAgentId === undefined ? runtime.activeId : presentedAgentId;
   const path = enabled && !visible && isVisible && activeId !== null
     ? `/api/system/all?agents=${activeId}`
     : null;
