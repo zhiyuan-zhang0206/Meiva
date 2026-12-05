@@ -69,6 +69,9 @@ in `FileSessionRegistry`.
   `meiva_instructions.md` in the agent's workspace and ends the message with a pointer
   to it (see [the handoff document](../../../base/lm/harness/docs/handoff.md)); after
   a compaction the bridge puts a short reminder in front of the next turn's input.
+- The launch handoff includes [harness-specific conduct](system-prompt/framework-sections.md).
+  Codex gets guidance on owning the user’s goal and communicating decisions. Antigravity
+  receives evidence calibration when its configured catalog model is Gemini.
 - `deliver(inputs)` ensures the session, puts the handoff (first input of a fresh session) or the
   compaction reminder (first input after the CLI compacted) in front of the first input, and hands the
   batch over; `subscribe()` returns the session's events from now on, so a caller subscribes first. The

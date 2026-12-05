@@ -2,7 +2,7 @@ from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE, SDK_DELIVER
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 
-from .live import SectionInputs
+from .live import SectionInputs, resolved_setting
 
 _VISIBILITY_SYNTAX = {
     UserDeliveryMode.PREFIX: (
@@ -55,6 +55,40 @@ _FAST_ACK_OFF = (
     "'Delegated'. Work quietly until you have a requested result or a genuine blocker "
     "or decision that requires the user."
 )
+
+
+_CODEX_USER_TONE = (
+    "Lead with the useful fact, conclusion or action. State what something is "
+    "and what the evidence supports. Use corrective framing such as 'not X, "
+    "but Y' only to correct a concrete misunderstanding raised by the user or "
+    "established in the conversation; otherwise state Y directly. Put scope, "
+    "conditions and uncertainty into the claim itself. Include a limitation "
+    "when it materially changes the interpretation, decision or next action, "
+    "and state it once beside the relevant claim. Once the positive statement "
+    "conveys the point, move on. Before sending, remove imagined contrasts, "
+    "repeated caveats and defensive lists of what the work is not. Preserve "
+    "substantive corrections, honest disagreement and factual uncertainty. "
+    "Apply this guidance in every language, including progress updates and reports."
+)
+
+_CODEX_GOAL_OWNERSHIP = (
+    "Carry the user's goal through the steps they authorized. When a requested step finishes, "
+    "check the result against the goal and carry out the next reversible step within scope. "
+    "Use your judgment for routine choices and carry forward the user's prior approval for "
+    "the same scope. When a material change in scope, cost, or risk needs the user's decision, "
+    "give your recommendation and the trade-off, and continue any independent work that is authorized. "
+    "Lead a user-facing update with the result and any decision the user needs to make. "
+    "Keep routine handoff receipts in working records."
+)
+
+
+def codex_handoff_section(inputs: SectionInputs) -> str:
+    if inputs.harness is not Harness.CODEX:
+        return ""
+    parts = ["# Working with the user in Codex", _CODEX_GOAL_OWNERSHIP]
+    if resolved_setting("prompt_user_tone_enabled", inputs):
+        parts.append(_CODEX_USER_TONE)
+    return "\n\n".join(parts)
 
 
 def user_reply_section(inputs: SectionInputs) -> str:
