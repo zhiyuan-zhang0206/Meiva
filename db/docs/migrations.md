@@ -69,6 +69,27 @@ the drift gate refuses unmirrored dependency changes before DB mutation.
    Keep the guard narrow: it covers the fixture, never a cluster that should have the
    table
 
+## Cold rollback after an additive migration
+
+After a release with the rollback-proof reader is live, a later release can let
+that reader restart against new, independent schema objects. Register the
+migration name and the SHA-256 of its exact SQL in
+[`ROLLBACK_PROOFS`](../../base/deploy/schema/rollback_proofs.py). The migration
+owner verifies the digest, then commits the DDL and the ledger proof together.
+For a folded migration, stamp `(name, rollback_safe)` with `true` in
+`db/schema.sql` so a fresh database has the same proof.
+
+The allowlist accepts a new independent table, a nullable column with no default
+or constraint, or a plain non-unique B-tree index on named columns. Qualify the
+target with `public`. The allowlist checks the whole PostgreSQL parse tree.
+Changes to stored rows or existing contracts keep strict admission. A cold
+rollback keeps the new database objects and the data written to them.
+
+List columns on application INSERTs and on SELECTs whose results have a fixed
+row shape. The SQL row-shape lint checks repository SQL sources, including
+statically visible queries in Python. Its baseline retains name-based and fixed-projection queries, plus immutable
+migration SQL. The baseline cannot grow.
+
 ## Forward migrations
 
 Use the [forward manifest and explicit applier](../../base/deploy/schema/docs/migrations.md#forward-migrations-during-a-mixed-version-rollout)

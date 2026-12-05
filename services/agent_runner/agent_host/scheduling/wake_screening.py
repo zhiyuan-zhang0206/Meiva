@@ -78,7 +78,9 @@ async def read_stored_config(
             conn,
             StoredConfig,
             "WITH stored AS ("
-            " SELECT m.*, to_jsonb(m) AS raw_row FROM agents_meta m WHERE m.id = %s"
+            " SELECT m.id, m.machine, m.status, m.harness, m.config_overlay, m.birth_config,"
+            " m.fork_source_agent_id, m.fork_source_checkpoint_id, to_jsonb(m) AS raw_row"
+            " FROM agents_meta m WHERE m.id = %s"
             ") "
             "SELECT m.machine, m.status, m.harness, m.config_overlay, m.birth_config, "
             "CASE WHEN m.fork_source_agent_id IS NOT NULL "

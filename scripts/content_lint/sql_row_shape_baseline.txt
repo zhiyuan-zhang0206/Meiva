@@ -1,0 +1,9 @@
+# Existing SQL projections whose consumers already read named columns.
+# The Codex SQLite inspection reads cursor descriptions and names every field.
+select-star ops/agent_transfer/harness_transfer.py 298166d4226058ef
+select-star ops/agent_transfer/harness_transfer.py 00ee61a6f6505d0c
+# The subquery has a fixed projection, consumed through psycopg class_row.
+select-star scripts/data_plane_ops/runtime_timeline_activation/contracts.py c72d1a727d632777
+# Immutable migration SQL for a view and a fixed inner projection.
+select-star migrations/2026/11/04/18/20261104T181300_audit-machine-canonical.sql a8d087e7be9e7660
+select-star migrations/2026/11/25/06/20261125T062100_agent-harness-epochs-backfill.sql 33d8eedac359f51b
