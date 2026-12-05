@@ -3725,6 +3725,7 @@ export interface components {
             source_key: string;
             created_at: string;
             seen: boolean;
+            body_state?: "temporarily_unavailable" | null;
         };
         UserMessageFeed: {
             mode: components["schemas"]["UserDeliveryMode"];

@@ -18355,6 +18355,18 @@
           "seen": {
             "type": "boolean",
             "title": "Seen"
+          },
+          "body_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "temporarily_unavailable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body State"
           }
         },
         "additionalProperties": false,

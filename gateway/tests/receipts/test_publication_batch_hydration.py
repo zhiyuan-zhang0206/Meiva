@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal, cast
 from uuid import UUID, uuid4
@@ -18,15 +20,19 @@ from base.agents.history.runtime_locators import (
     RECORD_BODY_CAPABILITY,
     NativeBodyBatch,
     RecordBodyBatch,
+    anchor_digest,
     source_key,
 )
 from base.agents.history.timeline_item import ResolvedTimelineBody, TimelineItem
+from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
+from base.agents.history.transcript_timeline.record.read import read_sealed_record_bodies
 from base.agents.runtime_events import reader
 from base.agents.runtime_events.model import key_bytes
 from base.agents.to_user.delivery.reference import record_reference
 from base.agents.to_user.delivery.store import publish
 from base.api_contracts.runtime_event import RuntimeBodyState
 from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, RecordFile, UnreadRows
 from gateway.agents.history.runtime_timeline import resolve_rows
 from gateway.agents.to_user.publication_body import latest_publications
 from gateway.agents.to_user.publications import UserMessageFeed
@@ -61,6 +67,7 @@ class FakeBatchRunner:
         resolver: Callable[[int, str], ResolvedTimelineBody],
     ) -> None:
         self._resolver = resolver
+        self.batch_reader: Callable[[RecordBodyBatch], RecordBodyBatchResult] | None = None
         self.batch_sizes: list[int] = []
         self.status_probes = 0
 
@@ -83,11 +90,15 @@ class FakeBatchRunner:
         batch = RecordBodyBatch.model_validate(payload["body_batch"])
         assert 1 <= len(batch.locators) <= MAX_BODY_BATCH
         self.batch_sizes.append(len(batch.locators))
-        result = RecordBodyBatchResult(
+        return self.resolve_batch(batch).model_dump(mode="json")
+
+    def resolve_batch(self, batch: RecordBodyBatch) -> RecordBodyBatchResult:
+        if self.batch_reader is not None:
+            return self.batch_reader(batch)
+        return RecordBodyBatchResult(
             wire_version=1,
             bodies=tuple(self._resolver(int(loc.seq), loc.source_key) for loc in batch.locators),
         )
-        return result.model_dump(mode="json")
 
 
 def _seed_external_stream(
@@ -96,14 +107,15 @@ def _seed_external_stream(
     *,
     last_seq: int,
     machine: str = "macmini",
+    harness: str = "codex",
 ) -> tuple[UUID, UUID]:
     context_id = uuid4()
     binding_id = uuid4()
     seal_id = uuid4()
     _ = conn.execute(
         "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
-        "VALUES (%s,0,'codex','birth') ON CONFLICT DO NOTHING",
-        (agent_id,),
+        "VALUES (%s,0,%s,'birth') ON CONFLICT DO NOTHING",
+        (agent_id, harness),
     )
     _ = conn.execute(
         "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active,last_seq) "
@@ -116,9 +128,9 @@ def _seed_external_stream(
             binding_id,agent_id,epoch,session_id,harness,machine,
             placement_revision,process_generation,state,revision
         )
-        VALUES (%s,%s,0,'sess-1','codex',%s,1,1,'active',1)
+        VALUES (%s,%s,0,'sess-1',%s,%s,1,1,'active',1)
         """,
-        (binding_id, agent_id, machine),
+        (binding_id, agent_id, harness, machine),
     )
     _ = conn.execute(
         """
@@ -289,7 +301,7 @@ def test_get_user_messages_batches_db_and_rpc_for_mixed_publications(
     assert runner.batch_sizes == [6]
 
 
-def test_get_user_messages_returns_503_when_event_or_body_unavailable(
+def test_get_user_messages_preserves_other_rows_when_event_or_body_unavailable(
     db_conn: psycopg.Connection,
 ) -> None:
     aid = seed_agent(db_conn)
@@ -311,8 +323,12 @@ def test_get_user_messages_returns_503_when_event_or_body_unavailable(
     with gateway_test_client() as client:
         client.app.state.rpc = runner
         res = client.get(f"/api/agents/{aid}/user-messages")
-    assert res.status_code == 503
-    assert res.json()["detail"] == "Publication source is temporarily unavailable"
+    assert res.status_code == 200
+    messages = UserMessageFeed.model_validate(res.json()).items
+    assert [(m.source_key, m.content, m.body_state) for m in messages] == [
+        ("ref:1", "body-1", None),
+        ("ref:2", None, "temporarily_unavailable"),
+    ]
     assert runner.batch_sizes == [2]
 
     with db_conn.transaction():
@@ -326,8 +342,13 @@ def test_get_user_messages_returns_503_when_event_or_body_unavailable(
     with gateway_test_client() as client:
         client.app.state.rpc = unused_runner
         res = client.get(f"/api/agents/{aid}/user-messages")
-    assert res.status_code == 503
-    assert unused_runner.batch_sizes == []
+    assert res.status_code == 200
+    messages = UserMessageFeed.model_validate(res.json()).items
+    assert [(m.source_key, m.content, m.body_state) for m in messages] == [
+        ("ref:1", "body-1", None),
+        ("ref:2", None, "temporarily_unavailable"),
+    ]
+    assert unused_runner.batch_sizes == [1]
 
 
 def test_latest_publications_batches_and_returns_none_for_unavailable_rows(
@@ -431,6 +452,95 @@ def test_get_user_messages_newest_limit_hydrates_only_bounded_tail(
     assert [item.id for item in feed.items] == sorted(item.id for item in feed.items)
     assert pool.checkouts == 2
     assert runner.batch_sizes == [limit]
+
+
+def test_sparse_publication_and_timeline_pages_read_recorded_claude_replies(
+    db_conn: psycopg.Connection, tmp_path: Path
+) -> None:
+    repo = Path(__file__).parents[3]
+    first = (
+        repo / "tests/fixtures/runtime_timeline/recorded/claude_code/record.jsonl"
+    ).read_bytes()
+    second = (
+        repo / "base/lm/harness/claude/transcript/tests/fixtures/long_session/main.jsonl"
+    ).read_bytes()
+    path = tmp_path / "long-claude.jsonl"
+    padding_row = second.splitlines(keepends=True)[0]
+    padding = padding_row * (MAX_BLOCK_BYTES // len(padding_row) + 1)
+    second_start = len(first) + len(padding)
+    _ = path.write_bytes(first + padding + second)
+
+    aid = seed_agent(db_conn)
+    expected: list[str] = []
+    with db_conn.transaction():
+        context, binding = _seed_external_stream(db_conn, aid, last_seq=2, harness="claude_code")
+        _ = db_conn.execute(
+            "UPDATE runtime_source_watermarks SET complete_position=%s WHERE binding_id=%s",
+            (path.stat().st_size, binding),
+        )
+        for seq, (base, recording) in enumerate(((0, first), (second_start, second)), 1):
+            start, line, text = _recorded_text_reply(recording)
+            expected.append(text)
+            key = _insert_external_reply_event(
+                db_conn, aid, seq=seq, context_id=context, binding_id=binding
+            )
+            _ = db_conn.execute(
+                "UPDATE agent_runtime_events SET start_pos=%s,end_pos=%s,anchor_digest=%s "
+                "WHERE agent_id=%s AND seq=%s",
+                (
+                    base + start,
+                    base + start + len(line),
+                    bytes.fromhex(anchor_digest(json.loads(line))),
+                    aid,
+                    seq,
+                ),
+            )
+            _ = record_reference(
+                db_conn,
+                aid,
+                f"ref:{seq}",
+                key,
+                mode=UserDeliveryMode.NAIVE,
+                created_at=datetime.now(UTC),
+            )
+
+    runner = FakeBatchRunner(lambda seq, key: _resolved_chat(seq, key, "fake"))
+    runner.batch_reader = lambda batch: RecordBodyBatchResult.from_batch(
+        batch,
+        RuntimeBodyState.REVISION_PENDING,
+        read_sealed_record_bodies(
+            RecordFile(path),
+            batch,
+            start_anchor=DIGEST,
+            policy=ReplyPolicy(False, "naive"),
+            render_tool=format_tool_use,
+            load_sent=lambda _until, _wanted: {},
+            unread=UnreadRows(),
+        ),
+    )
+    with gateway_test_client() as client:
+        client.app.state.rpc = runner
+        feed = client.get(f"/api/agents/{aid}/user-messages?newest=true&limit=2")
+        page = client.get(f"/api/agents/{aid}/timeline/v2?after_seq=0&limit=2")
+    assert feed.status_code == 200, feed.text
+    assert [item.content for item in UserMessageFeed.model_validate(feed.json()).items] == expected
+    assert page.status_code == 200, page.text
+    items = page.json()["items"]
+    assert [item["body_state"] for item in items] == ["available", "available"]
+    assert [item["body"]["text"] for item in items] == expected
+    assert runner.batch_sizes == [1, 1, 1, 1]
+
+
+def _recorded_text_reply(recording: bytes) -> tuple[int, bytes, str]:
+    offset = 0
+    for line in recording.splitlines(keepends=True):
+        row = json.loads(line)
+        if row.get("type") == "assistant":
+            blocks = row.get("message", {}).get("content", [])
+            if len(blocks) == 1 and blocks[0].get("type") == "text":
+                return offset, line, str(blocks[0]["text"])
+        offset += len(line)
+    raise AssertionError("The recorded fixture must contain an assistant reply")
 
 
 def test_resolve_rows_chunks_over_max_body_batch_for_native_events() -> None:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -38,6 +38,7 @@ from base.api_contracts.runtime_event import (
     format_utc_ms,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.history.configuration import request_timeline_read
 from gateway.agents.history.record_timeline import fetch_record_body_batch
@@ -80,6 +81,26 @@ def _chunks(rows: list[reader.EventRow]) -> list[list[reader.EventRow]]:
     return [rows[i : i + MAX_BODY_BATCH] for i in range(0, len(rows), MAX_BODY_BATCH)]
 
 
+def _record_chunks(
+    binding: reader.RecordBinding, rows: list[reader.EventRow]
+) -> Iterator[list[reader.EventRow]]:
+    chunk: list[reader.EventRow] = []
+    end = 0
+    for row in sorted(rows, key=lambda row: row.start_pos or 0, reverse=True):
+        start, stop = row.start_pos, row.end_pos
+        if start is None or stop is None or not binding.floor <= start < stop <= binding.sealed_end:
+            continue
+        high = max(end, stop)
+        if chunk and (len(chunk) >= MAX_BODY_BATCH or high - max(0, start - 1) > MAX_BLOCK_BYTES):
+            yield chunk
+            chunk = []
+            high = stop
+        chunk.append(row)
+        end = high
+    if chunk:
+        yield chunk
+
+
 async def resolve_rows(
     request: Request,
     rows: list[reader.EventRow],
@@ -106,10 +127,11 @@ async def resolve_rows(
         bodies = await asyncio.to_thread(read_native, request, batch)
         resolved.update((int(body.seq), body) for body in bodies)
 
-    async def resolve_external_chunk(
-        binding: reader.RecordBinding, chunk: list[reader.EventRow]
+    async def resolve_external_chunks(
+        binding: reader.RecordBinding, group: list[reader.EventRow]
     ) -> None:
-        resolved.update(await _resolve_external(request, binding, chunk, mode))
+        for chunk in _record_chunks(binding, group):
+            resolved.update(await _resolve_external(request, binding, chunk, mode))
 
     if not native and not groups:
         return resolved
@@ -122,9 +144,7 @@ async def resolve_rows(
                 for chunk in _chunks(group)
             ]
             tasks.extend(
-                resolve_external_chunk(bindings[key], chunk)
-                for key, group in groups.items()
-                for chunk in _chunks(group)
+                resolve_external_chunks(bindings[key], group) for key, group in groups.items()
             )
             _ = await asyncio.gather(*tasks)
     except TimeoutError:
