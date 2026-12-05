@@ -1,223 +1,46 @@
-# Nightly run of the whole backend suite on `main` under a shifted wall clock.
-#
-# A pull request re-runs its own backend tests once under the next Los Angeles 00:30
-# (`ci.yml`, tests/fixtures/docs/clock-shift.md). This run is the wide net behind it: the full
-# suite, every night, at six clock points -- UTC, Asia/Shanghai and America/Los_Angeles, each at
-# 23:30 (the evening before local midnight) and at 00:30 (just after it) -- so a behaviour that
-# only appears at some zone's night, or at a date rollover, shows up the morning after it lands
-# instead of when the clock reaches it. Each point uses the same eight native shards and eight
-# static groups as `ci.yml`, judged by the same baseline (tests/clock_shift_baseline.txt): only a
-# failure outside it turns a job red.
-#
-# The commit and the six instants are fixed once, in the `plan` job, and every job checks out that
-# commit and uses those instants: a merge while the matrix runs, or a queue that crosses a local
-# midnight, cannot mix commits or days inside one run.
-#
-# It is an alarm and nothing else: it runs on no pull request, is not a required check, and
-# `main-red-watch` reads it like the random-order run (a red run is a card on first sight).
-# Reproduce a failure locally with the point the job names:
-#
-#   pytest <test id> --clock-at=next:America/Los_Angeles@00:30
-#
-# The slot is off the other timed workflows (`ci.yml` nightly 18:00 UTC, the duration refresh
-# 19:30, `random-order.yml` 21:00, `release-gate.yml` at :17 every six hours); at most sixteen
-# jobs run at once because CI saturates the runner pool easily.
-#
-# `uses:` is pinned to a commit SHA with the version in a trailing comment, exactly as in `ci.yml`.
-
 name: Clock-shift backend run
+run-name: CI issue smoke ${{ inputs.test_case }}
 
 on:
-  schedule:
-    - cron: '30 22 * * *'  # UTC -- GitHub Actions schedule cron is always UTC (06:30 +08)
   workflow_dispatch:
+    inputs:
+      test_case:
+        description: Issue lifecycle smoke case.
+        required: true
+        type: choice
+        options: [red-one, red-two, green]
 
 permissions:
   contents: read
 
-env:
-  # uv reads UV_FROZEN=1 as --frozen: CI never rewrites uv.lock; a stale lock fails the run.
-  UV_FROZEN: "1"
-
-concurrency:
-  group: clock-shift
-  cancel-in-progress: false
-
 jobs:
-  plan:
-    name: pin the commit and the clock points
-    if: ${{ github.ref == 'refs/heads/main' }}
+  probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      sha: ${{ steps.pin.outputs.sha }}
-      points: ${{ steps.points.outputs.points }}
-      durations_key: ${{ steps.durations.outputs.key }}
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-
-      - name: Pin the commit every job checks out
-        id: pin
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: 0.13.1
-          enable-cache: true
-
-      - name: Install Python deps
-        uses: ./.github/actions/uv-sync
-
-      - name: Resolve the clock points to absolute instants
-        id: points
-        run: |
-          points="$(env -u VIRTUAL_ENV uv run python -m tests.fixtures.clock_shift points)"
-          echo "points=$points" >> "$GITHUB_OUTPUT"
-          {
-            echo "### Clock-shift run"
-            echo
-            echo "- commit: \`${{ steps.pin.outputs.sha }}\`"
-            echo "- points: \`$points\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Resolve the test durations
-        id: durations
-        uses: ./.github/actions/resolve-test-durations
-
-  shard:
-    name: ${{ matrix.point }} (${{ matrix.group }}/8)
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
-      options: --init --shm-size=2g
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 30
-    needs: [plan]
-    strategy:
-      fail-fast: false
-      max-parallel: 16
-      matrix:
-        point: [utc-evening, utc-after-midnight, shanghai-evening, shanghai-after-midnight, los-angeles-evening, los-angeles-after-midnight]
-        group: [1, 2, 3, 4, 5, 6, 7, 8]
-    env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
-    steps:
-      # A gate, not a note: a container whose PID 1 is not an init reparents orphans onto a
-      # process that never waits, and process/data-plane tests then fail as psutil timeouts.
-      - name: Container PID 1 reaps orphans
-        run: |
-          comm=$(cat /proc/1/comm)
-          case "$comm" in
-            docker-init|tini) echo "PID 1 is $comm, which reaps orphans" ;;
-            *) echo "::error::container PID 1 is '$comm', not an init that reaps orphans - container.options lost --init"; exit 1 ;;
-          esac
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-
-      - name: Restore the test durations
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ needs.plan.outputs.durations_key }}
-
-      - name: Cache uv wheels
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-container-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            uv-container-${{ runner.os }}-
-
-      - name: Install Python deps
-        uses: ./.github/actions/uv-sync
-
-      - name: Cache frontend node_modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ui/web/node_modules
-          key: ui-web-node-modules-${{ runner.os }}-${{ hashFiles('ui/web/pnpm-lock.yaml') }}
-
-      - name: Install frontend deps (TypeScript source parser)
-        timeout-minutes: 5
-        uses: ./.github/actions/pnpm-install
-
-      - name: Name the clock point
-        env:
-          CLOCK_AT_ISO: ${{ fromJSON(needs.plan.outputs.points)[matrix.point] }}
-        run: |
-          echo "CLOCK_AT=$CLOCK_AT_ISO" >> "$GITHUB_ENV"
-          echo "### ${{ matrix.point }} (\`$CLOCK_AT_ISO\`), group ${{ matrix.group }}/8, commit \`${{ needs.plan.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Run the native shard under the shifted clock
-        run: |
-          set -e
-          set -o pipefail
-          mkdir -p tmp/file-shards
-          timeout --kill-after=15s 4m uv run python -u -m scripts.ci.pull_requests.plan_file_shards \
-            --count 8 --plan tmp/file-shards/plan.json --stacks tmp/file-shards/plan-stacks.log \
-            2>&1 | tee tmp/file-shards/plan-collection.log
-          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests --ignore=tests/e2e -m "not flaky" -n 4 --dist=loadfile \
-            -p scripts.ci.file_shard_shadow --file-shard-execute \
-            --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
-            --file-shard-report=tmp/file-shards/collection.json \
-            --file-shard-runtime-report=tmp/file-shards/runtime.json \
-            --clock-at="$CLOCK_AT" --clock-baseline=tests/clock_shift_baseline.txt \
-            --clock-report=tmp/clock-shift-failed-native-${{ matrix.point }}-${{ matrix.group }}.txt \
-            --junit-xml=tmp/junit-clock-native-${{ matrix.point }}-${{ matrix.group }}.xml -o junit_family=xunit1 \
-            -o faulthandler_timeout=300 \
-            2>&1 | tee tmp/clock-native-${{ matrix.point }}-${{ matrix.group }}.log
-
-      - name: Run the static group under the shifted clock
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          mkdir -p tmp
-          uv run pytest --test-environment=static -q -n 4 --dist=loadfile \
-            -W error::pytest.PytestUnhandledThreadExceptionWarning \
-            --clock-at="$CLOCK_AT" --clock-baseline=tests/clock_shift_baseline.txt \
-            --clock-report=tmp/clock-shift-failed-static-${{ matrix.point }}-${{ matrix.group }}.txt \
-            --splits 8 --group ${{ matrix.group }} --splitting-algorithm least_duration \
-            --junit-xml=tmp/junit-clock-static-${{ matrix.point }}-${{ matrix.group }}.xml -o junit_family=xunit1 \
-            2>&1 | tee tmp/clock-static-${{ matrix.point }}-${{ matrix.group }}.log
-
-      - name: Upload the reports
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: clock-shift-${{ matrix.point }}-${{ matrix.group }}
-          path: |
-            tmp/junit-clock-*.xml
-            tmp/clock-*.log
-            tmp/clock-shift-failed-*.txt
-          if-no-files-found: warn
+      - env:
+          TEST_CASE: ${{ inputs.test_case }}
+        run: test "$TEST_CASE" = green
 
   report-result:
-    needs: [plan, shard]
+    needs: [probe]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
-      (contains(needs.*.result, 'failure') || (needs.plan.result == 'success' && needs.shard.result == 'success'))
+      !cancelled() && github.ref == 'refs/heads/meiva-ci-issue-smoke-9403' &&
+      (needs.probe.result == 'success' || needs.probe.result == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       issues: write
+    concurrency:
+      group: ci-issue-smoke-9403
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/sync-ci-issue
         with:
-          marker: 'ci-failure: clock-shift'
-          title: 'Clock-shift backend run failed'
-          result: ${{ contains(needs.*.result, 'failure') && 'failure' || 'success' }}
+          marker: 'ci-failure: notification-smoke-9403'
+          title: 'CI notification smoke test (intentional failure)'
+          result: ${{ needs.probe.result }}
