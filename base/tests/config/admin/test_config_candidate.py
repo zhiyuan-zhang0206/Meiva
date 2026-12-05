@@ -65,14 +65,14 @@ def test_patch_that_keeps_the_invariant_is_valid(configured_env: Path) -> None:
 
 def test_unrelated_domain_patch_is_valid(configured_env: Path) -> None:
     """Validation reconstructs only the domain the patch changes."""
-    assert _validate_env_patch(configured_env)({"llm_model": "candidate-model"}, set()) == []
+    assert _validate_env_patch(configured_env)({"labeler_model": "candidate-model"}, set()) == []
 
 
 def test_unrelated_invalid_domain_does_not_reject_a_candidate(configured_env: Path) -> None:
     """A broken sandbox file value cannot poison an independent model candidate."""
     _write(configured_env, {"exec_timeout_seconds": 1200, "exec_node_timeout_seconds": 300})
 
-    assert _validate_env_patch(configured_env)({"llm_model": "candidate-model"}, set()) == []
+    assert _validate_env_patch(configured_env)({"labeler_model": "candidate-model"}, set()) == []
 
 
 def test_removal_uses_the_field_default(configured_env: Path) -> None:

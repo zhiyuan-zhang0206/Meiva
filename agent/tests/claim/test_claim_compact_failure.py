@@ -72,6 +72,7 @@ async def test_compact_request_failing_on_every_attempt_idles_with_a_note(
     )
     insert_inbound_kind(db_conn, tid, "", "compact_request")
     llm = ScriptedChatModel(replies=[httpx.ConnectError("wire lost")])
+    await live_events.payloads()
 
     cmd = await claim_node(
         _history(),

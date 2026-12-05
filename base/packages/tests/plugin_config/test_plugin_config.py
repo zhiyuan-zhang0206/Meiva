@@ -648,8 +648,8 @@ def test_apply_config_overlay_framework_scope_only_mutates_settings(
     owner, other = ConfigBoot(), ConfigBoot()
     owner.read_process_environment()
     other.read_process_environment()
-    owner.set_field("workspace_in_system_prompt", False)
-    other.set_field("workspace_in_system_prompt", False)
+    owner.set_field("skills_to_expand_at_start", [])
+    other.set_field("skills_to_expand_at_start", [])
     assert (
         get_plugin_config(
             "overlay_test",
@@ -663,12 +663,14 @@ def test_apply_config_overlay_framework_scope_only_mutates_settings(
     )
 
     for field, value in plan_config_overlay(
-        {"workspace_in_system_prompt": True, "marker": ".hg"}, isolated_registry, home=unit_home
+        {"skills_to_expand_at_start": ["example"], "marker": ".hg"},
+        isolated_registry,
+        home=unit_home,
     ).framework_fields:
         owner.set_field(field, value)
 
-    assert owner.get_field("workspace_in_system_prompt") is True
-    assert other.get_field("workspace_in_system_prompt") is False
+    assert owner.get_field("skills_to_expand_at_start") == ["example"]
+    assert other.get_field("skills_to_expand_at_start") == []
     assert (
         get_plugin_config(
             "overlay_test",
