@@ -84,8 +84,7 @@ explicit home and ledger. The Gateway and indexer start consumers even with
 another embedding backend. Overlapping Gateway lifespans keep the same
 receipt workers until the last lifespan exits. Gateway and agent-host shutdown
 close work admission, then asynchronously allow eight seconds for staging and
-one second for Postgres delivery. The staging budget covers a five-second SQLite lock
-wait with time for commit and cleanup. If staging remains unconfirmed, shutdown
+one second for Postgres delivery. If staging remains unconfirmed, shutdown
 logs every affected receipt's full frozen payload before releasing the service.
 A write already in progress may commit after the diagnostic, and replay of the
 same `call_id` remains idempotent. Receipts already staged survive process exit.
@@ -129,10 +128,9 @@ to 32,768 pages. These defaults bound the footprint of a prolonged outage
 while reserving space for a substantial local backlog. Concurrent writers
 share a bounded per-spool file lock from SQLite open through commit and close.
 That keeps cold WAL setup and receipt writes under the same cross-process
-admission. The file-lock wait uses the aggregate budget of the already bounded
-SQLite busy window and backoffs. SQLite still protects the transaction, and the
-existing backoff covers contention from clients outside the file lock. Each consumer processes
-at most 16 rows per batch. Submissions wake the local consumer immediately.
+admission. The file lock and SQLite busy handler share one 20-second default
+contention budget. Each consumer processes at most 16 rows per batch.
+Submissions wake the local consumer immediately.
 It rescans at least every 30 seconds when idle, which finds receipts from
 other processes even if their producers exited without signalling.
 
