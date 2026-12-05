@@ -1,0 +1,42 @@
+name: Sync CI failure issue
+description: Open, update, or close the issue for one completed check on main.
+inputs:
+  marker:
+    description: Stable identifier in the first line of the issue body.
+    required: true
+  title:
+    description: Fixed issue title for this check.
+    required: true
+  result:
+    description: The check result (success or failure).
+    required: true
+  source-jobs:
+    description: Required source-job name regexes and their expected counts on a green run, as JSON.
+    default: ''
+  source-success-only:
+    description: Whether only a successful source run supplies a result (for audit findings).
+    default: 'false'
+  source-run-title:
+    description: Eligible source run title when a workflow also tests manually selected refs.
+    default: ''
+  detail:
+    description: Optional public detail to show above the run link.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ISSUE_MARKER: ${{ inputs.marker }}
+        ISSUE_TITLE: ${{ inputs.title }}
+        CHECK_RESULT: ${{ inputs.result }}
+        CHECK_DETAIL: ${{ inputs.detail }}
+        SOURCE_JOBS: ${{ inputs.source-jobs }}
+        SOURCE_SUCCESS_ONLY: ${{ inputs.source-success-only }}
+        SOURCE_RUN_TITLE: ${{ inputs.source-run-title }}
+        SOURCE_RUN_ID: ${{ github.event.workflow_run.id || github.run_id }}
+        SOURCE_RUN_NUMBER: ${{ github.event.workflow_run.run_number || github.run_number }}
+        SOURCE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || github.run_attempt }}
+        SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      run: bash "$GITHUB_ACTION_PATH/sync.sh"

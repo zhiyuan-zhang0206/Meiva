@@ -342,8 +342,7 @@ def _infrastructure_marker(log_text: str) -> str | None:
 # The steps of the alarm workflows (`_ALARM_WORKFLOWS`) that are themselves the checks: the two
 # audits of `scheduled-audits.yml`; the two steps of `update-model-pricing.yml` that read the
 # vendors' pages and write the catalog; and the step of `audit-branch-protection.yml` that ends the
-# run red on drift or on an audit that could not measure (the audit step itself is
-# `continue-on-error`, so it never reports red).
+# run red on drift or on an audit that could not measure.
 # meiva:link docs/history/2026-11-15/scheduled-audits-gitleaks-watch.md
 AUDIT_CHECK_STEPS = frozenset(
     {
@@ -351,7 +350,7 @@ AUDIT_CHECK_STEPS = frozenset(
         "Scan every ref's history",
         "Reconcile official pricing",
         "Sync plugin runtime prices",
-        "Alert on drift or on an audit that could not measure",
+        "Audit live protection state",
     }
 )
 

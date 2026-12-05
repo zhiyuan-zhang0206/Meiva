@@ -446,3 +446,29 @@ jobs:
           assert all(isinstance(v, (int, float)) for v in timings.values())
           print(f"restored {len(timings)} timings from the saved cache")
           PY
+
+  report-verdict:
+    needs: [verdict]
+    if: >-
+      !cancelled() && github.repository == 'zhiyuan-zhang0206/Meiva' &&
+      github.ref == 'refs/heads/main' &&
+      contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) &&
+      (needs.verdict.result == 'success' || needs.verdict.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Keep issue delivery out of the workflow conclusion read by the release gate.
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sync-ci-issue
+        with:
+          marker: 'ci-failure: nightly-verdict'
+          source-jobs: '{"^Nightly verdict \\(regression\\)$": 1}'
+          title: 'Nightly full-suite verdict failed'
+          result: ${{ needs.verdict.result }}

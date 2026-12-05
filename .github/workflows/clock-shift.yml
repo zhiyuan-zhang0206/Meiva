@@ -201,3 +201,28 @@ jobs:
             tmp/clock-*.log
             tmp/clock-shift-failed-*.txt
           if-no-files-found: warn
+
+  report-result:
+    needs: [plan, shard]
+    if: >-
+      !cancelled() && github.repository == 'zhiyuan-zhang0206/Meiva' &&
+      github.ref == 'refs/heads/main' &&
+      contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) &&
+      (contains(needs.*.result, 'failure') || (needs.plan.result == 'success' && needs.shard.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sync-ci-issue
+        with:
+          marker: 'ci-failure: clock-shift'
+          source-jobs: '{"^pin the commit and the clock points$": 1, "^(utc|shanghai|los-angeles)-(evening|after-midnight) \\([1-8]/8\\)$": 48}'
+          title: 'Clock-shift backend run failed'
+          result: ${{ contains(needs.*.result, 'failure') && 'failure' || 'success' }}
