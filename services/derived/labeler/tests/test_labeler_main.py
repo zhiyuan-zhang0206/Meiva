@@ -43,8 +43,8 @@ def _backend_names(db_conn: psycopg.Connection) -> set[str]:
 # leaves cleanly on SIGTERM. The child gets a home of its own, a free health port and a dead
 # telemetry endpoint; the database and Redis are the test's throwaway ones, inherited through the
 # environment.
-def test_the_entry_serves_with_the_captured_commit_and_stops_on_sigterm(
-    db_conn: psycopg.Connection, redis_url: str, tmp_path: Path
+def _assert_labeler_entry_stops(
+    db_conn: psycopg.Connection, tmp_path: Path, *, signal_during_health_close: bool
 ) -> None:
     home = tmp_path / "meiva-home"
     home.mkdir()
@@ -65,9 +65,17 @@ def test_the_entry_serves_with_the_captured_commit_and_stops_on_sigterm(
     env.pop("MEIVA_PERMISSIONS_HELPER_PID", None)
     log_path = tmp_path / "labeler.log"
     expected_name = f"meiva:labeler:v{CodeVersion(LoadedCommit.capture()).get()}"
+    command = [sys.executable, "-m", "services.derived.labeler.daemon"]
+    if signal_during_health_close:
+        command = [
+            sys.executable,
+            "-m",
+            "services.derived.labeler.tests.child_shutdown",
+            "--signal-during-health-close",
+        ]
     with log_path.open("wb") as log:
-        proc = subprocess.Popen(
-            [sys.executable, "-m", "services.derived.labeler.daemon"],
+        proc = subprocess.Popen(  # noqa: S603
+            command,
             cwd=_REPO_ROOT,
             env=env,
             stdout=log,
@@ -83,12 +91,16 @@ def test_the_entry_serves_with_the_captured_commit_and_stops_on_sigterm(
                 pytest.fail(
                     f"the entry never connected as {expected_name!r}:\n{log_path.read_text()[-4000:]}"
                 )
+            assert (home / "run" / "labeler.pid").exists()
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5.0) as health:
                 assert health.status == 200
-            assert (home / "run" / "labeler.pid").exists()
 
-            proc.send_signal(signal.SIGTERM)
-            exit_code = proc.wait(timeout=30.0)
+            if not signal_during_health_close:
+                proc.send_signal(signal.SIGTERM)
+            try:
+                exit_code = proc.wait(timeout=30.0)
+            except subprocess.TimeoutExpired:
+                pytest.fail(f"labeler did not exit after SIGTERM:\n{log_path.read_text()[-4000:]}")
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -97,3 +109,15 @@ def test_the_entry_serves_with_the_captured_commit_and_stops_on_sigterm(
     assert exit_code == 0, log_path.read_text()[-4000:]
     assert "[labeler] interrupted, shutting down" in log_path.read_text()
     assert not (home / "run" / "labeler.pid").exists()
+
+
+def test_the_entry_serves_with_the_captured_commit_and_stops_on_sigterm(
+    db_conn: psycopg.Connection, redis_url: str, tmp_path: Path
+) -> None:
+    _assert_labeler_entry_stops(db_conn, tmp_path, signal_during_health_close=False)
+
+
+def test_sigterm_during_health_connection_close_drains_the_server(
+    db_conn: psycopg.Connection, redis_url: str, tmp_path: Path
+) -> None:
+    _assert_labeler_entry_stops(db_conn, tmp_path, signal_during_health_close=True)
