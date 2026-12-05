@@ -489,6 +489,54 @@ async def test_external_terminate_preserves_fatal_reason(
     ).fetchone() == ("idling", None, "fatal before kill")
 
 
+async def test_repeated_host_restarts_keep_the_latest_undelivered_resume_note(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+) -> None:
+    from agent.ownership.hosted import apply_hosted_lifecycle
+    from base.deploy.lifecycle.host_exit_message import HOST_RESTART_SOURCE
+
+    agent_id = _agent(db_conn)
+    db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source,payload) VALUES "
+        "(%s,'released','system_note','user','{\"note_tag\":\"lifecycle_release\",\"passive\":true}'), "
+        "(%s,'schedules','system_note','system:schedules',"
+        '\'{"note_tag":"lifecycle_terminate","passive":true}\')',
+        (agent_id, agent_id),
+    )
+    db_conn.commit()
+    owner = uuid4()
+    for reason in ("first maintenance", "second maintenance"):
+        incarnation = await admit_hosted_runtime(
+            aops_pool, agent_id, "host-test", owner, db=database
+        )
+        assert incarnation is not None
+        db_conn.execute(
+            "INSERT INTO inbound_messages(agent_id,content,kind,source,status) "
+            "VALUES (%s,%s,'restart',%s,'claimed')",
+            (agent_id, reason, HOST_RESTART_SOURCE),
+        )
+        db_conn.commit()
+        applied = await apply_hosted_lifecycle(aops_pool, incarnation, resume_turn=True)
+        assert applied is not None and applied.kind == "restart"
+
+    notes = db_conn.execute(
+        "SELECT payload->>'note_tag', content, status, claimed_at, "
+        "payload->>'consumed_without_execution' FROM inbound_messages "
+        "WHERE agent_id=%s AND kind='system_note' ORDER BY id",
+        (agent_id,),
+    ).fetchall()
+    release, termination, first, second = notes
+    assert release == ("lifecycle_release", "released", "pending", None, None)
+    assert termination == ("lifecycle_terminate", "schedules", "pending", None, None)
+    assert first[0] == second[0] == "lifecycle_restart"
+    assert "first maintenance" in first[1]
+    assert "second maintenance" in second[1]
+    assert first[2:] == ("done", None, "true")
+    assert second[2:] == ("pending", None, None)
+
+
 @pytest.mark.parametrize(
     ("source", "operator"),
     [

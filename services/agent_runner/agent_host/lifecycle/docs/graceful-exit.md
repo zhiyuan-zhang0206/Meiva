@@ -47,7 +47,7 @@ the root process: a change reaches a running root only through a stop and start 
    signalled as a group) emits `llm_turn_aborted` with
    `cause=planned_restart`, which `meiva-ops-llm-turn-aborted` leaves out; an abort
    in any other exit, or outside one, carries no cause and alerts.
-2. **One lifecycle command per running turn (and passive notes when explained).**
+2. **One lifecycle command per running turn.**
    `serve_until_exit` consumes `$MEIVA_HOME/run/host-exit-message.json` once
    (`base/deploy/lifecycle/host_exit_message.py`; staged by `meiva stop`/`restart`
    or by `watch_plugins_for_restart`'s `PLUGINS_RESTART_MESSAGE`, with any stale
@@ -57,17 +57,8 @@ the root process: a change reaches a running root only through a stop and start 
    gateway restart writes, under the agent row lock a gateway restart or
    terminate also takes. An agent that already has an unfinished restart or
    terminate (an operator's) keeps that one and gets no second: the next host
-   would apply both. When `message` is absent (`--no-message`), an idle agent has
-   no turn task and gets nothing. When `message` is non-empty, `write_exit_idle_notes`
-   inserts one passive `system_note` (`payload={"note_tag": "lifecycle_restart", "passive": true}`,
-   `source='system:restart'`) for each eligible local live agent outside the
-   in-flight turn set inside the same drain deadline: passive rows are excluded
-   from `pending_wakes.scan_rows`, heartbeat selection and backoff resets,
-   inspect's `pending_inbound`, and terminated-owner dead-lettering, so idle
-   agents are not woken by the rollout and read the explanation in `created_at`
-   FIFO order on their next ordinary wake. A turn task that has not started
-   running, or not yet been admitted, is owed a `restart` too; its restart is
-   durable, so counting it loses nothing.
+   would apply both. Idle agents have no turn to resume. The snapshot also covers
+   turn tasks that have yet to start or complete admission.
 3. **Drain.** The writes and the wait share one `HOST_GRACEFUL_EXIT_DRAIN_S`
    deadline, so a slow database cannot spend the stop ceiling before the turns
    are waited for. The restart takes effect where the turn is. A turn that
@@ -77,7 +68,8 @@ the root process: a change reaches a running root only through a stop and start 
    cut short ([Turn interrupts (cancel, terminate and restart)](../../../../../agent/graph/docs/turn-interrupts.md)). Then the graph
    ends, the checkpoint flushes, and the host applies the command: the row goes
    idling and ownership is released. If the turn was unfinished, the same
-   transaction queues one pending `system_note` that continues it
+   transaction discards any older unclaimed host-restart note and queues one pending
+   `system_note` that continues it
    ([Agent Runtime Ownership](../../../../../agent/ownership/README.md)); a turn that had finished
    is idle and only reads "Restart was accepted from system:restart".
    A turn that ends before its next claim leaves the restart pending instead;

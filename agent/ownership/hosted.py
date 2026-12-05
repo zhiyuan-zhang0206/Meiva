@@ -36,7 +36,7 @@ from agent.ownership.hosted_receipts import (
     record_lifecycle_failure,
     record_lifecycle_receipt,
 )
-from agent.ownership.inbound import LegacyClaims, close_admitted_native_inbounds
+from agent.ownership.inbound import LegacyClaims, close_admitted_native_inbounds, queue_restart_note
 from agent.ownership.lifecycle_plan import (
     AppliedLifecycle as AppliedLifecycle,
 )
@@ -163,17 +163,9 @@ async def _apply_restart_command(
         "WHERE id=%s",
         (command.id,),
     )
-    note = plan.note
-    if note is not None:
-        await conn.execute(
-            "INSERT INTO inbound_messages(agent_id,content,kind,source,payload) "
-            "VALUES(%s,%s,'system_note',%s,jsonb_build_object('note_tag',%s::text))",
-            (
-                incarnation.agent_id,
-                note.content,
-                note.source,
-                note.note_tag,
-            ),
+    if plan.note is not None:
+        await queue_restart_note(
+            conn, incarnation.agent_id, plan.note, continuing_turn=command.transition is None
         )
     if plan.switches_harness and command.transition is not None:
         return HarnessSwitch(stored_harness, command.transition.target_harness)

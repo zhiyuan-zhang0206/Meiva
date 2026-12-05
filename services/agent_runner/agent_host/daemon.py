@@ -134,7 +134,6 @@ from .lifecycle.configuration import (
 from .lifecycle.graceful_exit import (
     OwedRestart,
     serve_until_exit,
-    write_exit_idle_notes,
     write_exit_restart,
 )
 from .lifecycle.instance import take_instance_lock
@@ -360,7 +359,6 @@ async def serve_host_lifecycle(
     write_restart: Callable[[int, str | None], Awaitable[OwedRestart]],
     read_exit_message: Callable[[], str | None],
     read_planned: Callable[[], bool],
-    write_idle_notes: Callable[[str, frozenset[int]], Awaitable[int]] | None,
     clients: ClientSet | None = None,
     usage_receipts: UsageReceiptRuntime | None = None,
     instance_lock: int | None = None,
@@ -385,7 +383,6 @@ async def serve_host_lifecycle(
                 write_restart=write_restart,
                 read_exit_message=read_exit_message,
                 read_planned=read_planned,
-                write_idle_notes=write_idle_notes,
             )
         finally:
             try:
@@ -667,7 +664,6 @@ async def run(
             write_restart=partial(write_exit_restart, db, bus),
             read_exit_message=partial(consume_host_exit_message, home),
             read_planned=lambda: operator_stop_in_progress(home, now=stamping.clock.monotonic()),
-            write_idle_notes=partial(write_exit_idle_notes, db, local_machine),
             clients=clients,
             usage_receipts=usage_receipts,
             instance_lock=instance_lock,
