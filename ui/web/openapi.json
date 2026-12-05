@@ -14515,6 +14515,16 @@
               }
             ],
             "title": "Body"
+          },
+          "source_identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuntimeSourceIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -14861,6 +14871,46 @@
           "text"
         ],
         "title": "RuntimeReplyBody"
+      },
+      "RuntimeSourceIdentity": {
+        "properties": {
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "inbound_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inbound Id"
+          },
+          "block_idx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Idx"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RuntimeSourceIdentity"
       },
       "RuntimeTextBody": {
         "properties": {

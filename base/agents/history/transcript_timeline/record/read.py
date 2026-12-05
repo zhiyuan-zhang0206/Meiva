@@ -11,6 +11,7 @@ from base.agents.history.transcript_timeline.project import (
     Projected,
     ProjectedItem,
     RecordProjector,
+    with_record_identity,
 )
 from base.agents.history.transcript_timeline.record.harness import (
     entry_reader,
@@ -177,16 +178,20 @@ def project_confirmed_rows(
     )
 
 
-def _sealed_items_by_id(projected: Projected, batch: RecordBodyBatch) -> dict[str, TimelineItem]:
-    items: dict[str, TimelineItem] = {}
-    for entry in projected.items:
-        item = entry.item
-        if item.kind == "agent_chat" and item.publication_key is None:
-            item = item.model_copy(
-                update={"publication_key": reply_key(batch.harness, entry.key, batch.session_id)}
-            )
-        items[item.item_id] = item
-    return items
+def _sealed_item(entry: ProjectedItem, batch: RecordBodyBatch) -> TimelineItem:
+    item = entry.item
+    if item.kind == "agent_chat" and item.publication_key is None:
+        item = item.model_copy(
+            update={"publication_key": reply_key(batch.harness, entry.key, batch.session_id)}
+        )
+    return with_record_identity(
+        item,
+        agent_id=batch.agent_id,
+        harness=batch.harness,
+        session=batch.session_id,
+        offset=entry.offset,
+        entry_key=entry.key,
+    )
 
 
 def _sealed_batch_block(
@@ -250,7 +255,7 @@ def read_sealed_record_bodies(
     )
     if file.watch_signature() != revision:
         return {}
-    items = _sealed_items_by_id(projected, batch)
+    items = {entry.item.item_id: entry for entry in projected.items}
     matched: dict[str, TimelineItem] = {}
     for locator in batch.locators:
         if locator.start in enriched.unavailable_offsets:
@@ -258,9 +263,9 @@ def read_sealed_record_bodies(
         row = rows_by_start.get(locator.start)
         if row is None or row.end != locator.end or anchor_digest(row.row) != locator.anchor:
             continue
-        item = items.get(f"h{locator.start}.{locator.block}")
-        if item is not None:
-            matched[locator.seq] = item
+        entry = items.get(f"h{locator.start}.{locator.block}")
+        if entry is not None:
+            matched[locator.seq] = _sealed_item(entry, batch)
     return matched
 
 

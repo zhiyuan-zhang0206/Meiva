@@ -141,6 +141,15 @@ def _fixture_event(item: Mapping[str, object], seq: int, agent_id: int) -> dict[
         body["user_facing"] = item.get("user_facing", True)
     if kind == "compact":
         body["compact_kind"] = "request" if view_kind.endswith("request") else "summary"
+    source_identity = {
+        key: item[source]
+        for key, source in (
+            ("message_id", "source_message_id"),
+            ("inbound_id", "source_inbound_id"),
+            ("block_idx", "source_block_idx"),
+        )
+        if item.get(source) is not None
+    }
     return {
         "schema_version": 2,
         "agent_id": agent_id,
@@ -156,6 +165,7 @@ def _fixture_event(item: Mapping[str, object], seq: int, agent_id: int) -> dict[
         "ended_at": item.get("ended_at"),
         "body_state": "available",
         "body": body,
+        **({"source_identity": source_identity} if source_identity else {}),
     }
 
 

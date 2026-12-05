@@ -25,6 +25,7 @@ from base.api_contracts.runtime_event import (
     RuntimeInputAckBody,
     RuntimeMembershipBody,
     RuntimeProvenance,
+    RuntimeSourceIdentity,
     RuntimeTextBody,
     RuntimeTimingBody,
     format_utc_ms,
@@ -68,7 +69,11 @@ class EventRow:
     ended_at: datetime | None
 
     def event(
-        self, body: RuntimeEventBody | None = None, *, state: RuntimeBodyState | None = None
+        self,
+        body: RuntimeEventBody | None = None,
+        *,
+        state: RuntimeBodyState | None = None,
+        source_identity: RuntimeSourceIdentity | None = None,
     ) -> RuntimeEventV2:
         if body is None:
             body = self._control_body()
@@ -95,6 +100,7 @@ class EventRow:
             ended_at=None if self.ended_at is None else format_utc_ms(self.ended_at),
             body_state=state,
             body=body,
+            source_identity=source_identity,
         )
 
     def _control_body(self) -> RuntimeEventBody | None:

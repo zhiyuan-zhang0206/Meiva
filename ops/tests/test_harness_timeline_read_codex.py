@@ -24,6 +24,7 @@ from base.agents.history.runtime_locators import (
     anchor_digest,
     source_key,
 )
+from base.agents.history.transcript_timeline import record_identity
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.record.harness import reply_key
 from base.agents.history.transcript_timeline.record.read import (
@@ -233,7 +234,12 @@ def test_compressed_batch_reads_multiple_cold_anchors_in_one_pass(tmp_path: Path
         unread=unread,
     )
     expected = [
-        entry.item.model_copy(update={"publication_key": reply_key("codex", entry.key, THREAD)})
+        entry.item.model_copy(
+            update={
+                "publication_key": reply_key("codex", entry.key, THREAD),
+                "source_message_id": record_identity(1, "codex", THREAD, entry.offset, entry.key),
+            }
+        )
         for entry in legacy.items
         if entry.item.kind == "agent_chat"
     ][:2]

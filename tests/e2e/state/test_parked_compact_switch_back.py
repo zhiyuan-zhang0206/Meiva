@@ -8,13 +8,13 @@ from typing import Any, cast
 import httpx
 import psycopg
 import pytest
-from playwright.sync_api import Page, Route, expect
+from playwright.sync_api import Page, Response, Route, expect
 
 from base.api_contracts.agent_contract import AgentStatus
 from base.config import settings
 from base.db import Database
 from base.sessions.tests.poll_until import poll_until
-from tests.e2e._credentials import gateway_post
+from tests.e2e._credentials import gateway_get, gateway_post
 from tests.e2e._db import enqueue_compact_history_fixture, wait_for_status
 from tests.e2e._timeline import fixture_timeline_page, read_timeline
 from tests.e2e.fakes.scenarios.parked_compact import (
@@ -145,7 +145,7 @@ def test_switch_back_at_bottom_stays_there_after_unread_refresh(e2e_env: E2EEnv)
         with (
             page.expect_response(
                 lambda response: (
-                    response.url == f"{gateway_url}/api/agents/{agent}/conversation-snapshot"
+                    f"/api/agents/{agent}/user-messages?" in response.url
                     and response.request.method == "GET"
                 )
             ) as source_read,
@@ -157,7 +157,7 @@ def test_switch_back_at_bottom_stays_there_after_unread_refresh(e2e_env: E2EEnv)
             ) as seen_write,
         ):
             _sidebar_row(page, agent).click()
-        assert source_read.value.ok, "the selected conversation authority read failed"
+        assert source_read.value.ok, "the user message refresh failed"
         assert seen_write.value.ok, "the selected conversation seen update failed"
         page.wait_for_url(re.compile(rf"[?&]agent_id={agent}\b"))
         expect(page.get_by_test_id("cold-load-ring")).to_have_count(0)
@@ -200,9 +200,7 @@ def test_switch_back_after_parked_compact_shows_post_compact_state(
         _sidebar_row(page, agent_b).click()
         page.wait_for_function(f"location.href.includes('agent_id={agent_b}')", timeout=15_000)
 
-        enqueue_compact_history_fixture(agent_a, database=database)
-        _wait_kind(gateway_url, agent_a, "inbound_compact_request")
-        wait_for_status(agent_a, AgentStatus.IDLING.value)
+        _wait_for_parked_compact_sync(page, gateway_url, agent_a, database)
 
         switch_back_reads: list[str] = []
         page.on(
@@ -256,3 +254,32 @@ def test_switch_back_after_parked_compact_shows_post_compact_state(
     finally:
         with contextlib.suppress(httpx.HTTPError):
             gateway_post(f"{gateway_url}/api/agents/{agent_b}/release", timeout=5.0)
+
+
+def _wait_for_parked_compact_sync(
+    page: Page, gateway_url: str, agent: int, database: Database
+) -> None:
+    path = f"/api/agents/{agent}/timeline/v2"
+    scanned = 0
+
+    def capture(response: Response) -> None:
+        nonlocal scanned
+        if response.ok and f"{path}?after_seq=" in response.url:
+            payload = cast(dict[str, str], response.json())
+            scanned = max(scanned, int(payload["scanned_through"]))
+
+    page.on("response", capture)
+    try:
+        enqueue_compact_history_fixture(agent, database=database)
+        _wait_kind(gateway_url, agent, "inbound_compact_request")
+        wait_for_status(agent, AgentStatus.IDLING.value)
+        tail = cast(dict[str, str], gateway_get(f"{gateway_url}{path}", timeout=5).json())
+        head = int(tail["head_seq"])
+
+        def caught_up() -> tuple[bool, object]:
+            page.wait_for_timeout(100)
+            return scanned >= head, (scanned, head)
+
+        poll_until(caught_up, timeout=45, interval=0.1, what="the parked timeline to catch up")
+    finally:
+        page.remove_listener("response", capture)

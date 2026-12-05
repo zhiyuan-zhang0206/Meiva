@@ -40,3 +40,8 @@ Runtime event sequence numbers are scoped to the agent's stream and increase
 across harness epochs. Older pages request `before_seq` with the cursor returned
 by the gateway. The timeline places rows in sequence order even when their
 timestamps overlap.
+
+Confirmed V2 rows carry the stable message or inbound identity and block index
+when the source provides them. A saved quote without a sequence matches this
+identity across loaded and older pages. New quotes identify the event by its
+source key and sequence.

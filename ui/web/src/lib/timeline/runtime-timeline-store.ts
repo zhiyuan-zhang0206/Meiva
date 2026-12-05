@@ -388,17 +388,7 @@ export class RuntimeTimelineStore {
   private itemFor(event: Event, quoteEligible: boolean): BackendTimelineItem | null {
     const kind = event.kind;
     const locator = `runtime:v2:${event.seq}`;
-    const base: {
-      item_id: string;
-      source: string | null;
-      inbound_id: number | null;
-      created_at: string | null;
-      started_at: string | null;
-      ended_at: string | null;
-      runtimeSeq: string;
-      runtimeQuoteEligible: boolean;
-      reading_locator: string;
-    } = {
+    const base = {
       item_id: event.source_key,
       source: null,
       inbound_id: null,
@@ -408,6 +398,9 @@ export class RuntimeTimelineStore {
       runtimeSeq: event.seq,
       runtimeQuoteEligible: quoteEligible,
       reading_locator: locator,
+      source_message_id: event.source_identity?.message_id,
+      source_inbound_id: event.source_identity?.inbound_id,
+      source_block_idx: event.source_identity?.block_idx,
     };
     if (kind === "turn_opened" || kind === "turn_ended") {
       return {

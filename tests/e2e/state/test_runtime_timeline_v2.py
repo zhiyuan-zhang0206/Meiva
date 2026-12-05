@@ -120,10 +120,13 @@ def test_first_message_activates_the_timeline_of_a_seat_without_history(
 
     updated = gateway_get(history, timeout=5).json()
     assert updated["active_context_id"] is not None
-    assert any(
-        item["kind"] == "reply" and item.get("body", {}).get("text") == REPLY_TEXT
+    (reply,) = [
+        item
         for item in updated["items"]
-    )
+        if item["kind"] == "reply" and item.get("body", {}).get("text") == REPLY_TEXT
+    ]
+    assert reply["source_identity"]["message_id"]
+    assert reply["source_identity"]["block_idx"] >= 0
 
 
 def _assert_native_usage_settled(agent: int) -> None:

@@ -52,8 +52,9 @@ def test_selected_quote_preserves_draft_and_native_selection(
             "source_inbound_id": 2,
             "quote": {
                 "source_agent_id": 1,
-                "source_item_id": fixture_item_key("1.0"),
-                "source_seq": "1",
+                "source_item_id": "1.0",
+                "source_message_id": "durable-quote-source",
+                "source_block_idx": 0,
                 "author": "Agent #1",
                 "text": sent_text,
                 "created_at": "2026-11-17T00:00:00Z",
@@ -233,6 +234,8 @@ def _check_sent_quote(page: Page, text: str, width: int, tmp_path: Path) -> None
     expect(card.get_by_role("button", name="Quoted · Agent #1")).to_be_visible()
     _ = page.screenshot(path=str(tmp_path / f"quote-sent-full-{width}.png"))
     card.get_by_role("button", name="Quoted · Agent #1").click()
+    source = page.locator(f'[data-item-id="{fixture_item_key("1.0")}"]')
+    expect(source).to_be_in_viewport()
     page.wait_for_function(
         """itemId => document.querySelector(`[data-item-id="${itemId}"]`)
             ?.getAnimations().length > 0""",

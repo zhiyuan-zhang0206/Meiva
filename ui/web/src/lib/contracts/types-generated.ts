@@ -3186,6 +3186,7 @@ export interface components {
             ended_at: string | null;
             body_state: components["schemas"]["RuntimeBodyState"];
             body?: (components["schemas"]["RuntimeTextBody"] | components["schemas"]["RuntimeInputBody"] | components["schemas"]["RuntimeReplyBody"] | components["schemas"]["RuntimeReasoningBody"] | components["schemas"]["RuntimeToolCallBody"] | components["schemas"]["RuntimeToolResultBody"] | components["schemas"]["RuntimeAttachmentBody"] | components["schemas"]["RuntimeCompactBody"] | components["schemas"]["RuntimeInputAckBody"] | components["schemas"]["RuntimeMembershipBody"] | components["schemas"]["RuntimeTimingBody"] | components["schemas"]["RuntimeFaultBody"] | components["schemas"]["RuntimeGapBody"]) | null;
+            source_identity?: components["schemas"]["RuntimeSourceIdentity"] | null;
         };
         RuntimeFaultBody: {
             type: "fault";
@@ -3229,6 +3230,11 @@ export interface components {
             user_facing: boolean;
             publication_key?: string | null;
             activity_pending?: boolean | null;
+        };
+        RuntimeSourceIdentity: {
+            message_id?: string | null;
+            inbound_id?: number | null;
+            block_idx?: number | null;
         };
         RuntimeTextBody: {
             type: "text";

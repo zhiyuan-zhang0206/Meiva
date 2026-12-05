@@ -101,17 +101,16 @@ def test_proven_readers_reject_invalid_literal_contracts(expression: str) -> Non
         explicit_config_reads(source)
 
 
-def test_real_sdk_and_agent_consumers_supply_display_and_web() -> None:
+def test_real_sdk_and_agent_consumers_supply_declared_domains() -> None:
     root = Path(__file__).resolve().parents[5]
     for path, domain in (
         ("meiva/web/wiring.py", "web"),
         ("meiva/shell/sessions.py", "display"),
-        ("agent/graph/_init_context.py", "display"),
-        ("agent/graph/claim/_present.py", "display"),
-        ("agent/graph/claim/node.py", "display"),
-        ("agent/graph/exec/node.py", "display"),
-        ("agent/graph/llm/node.py", "display"),
-        ("agent/graph/hooks/node.py", "display"),
+        ("agent/graph/_init_context.py", "agent"),
+        ("agent/graph/claim/node.py", "agent"),
+        ("agent/graph/exec/node.py", "sandbox"),
+        ("agent/graph/llm/node.py", "agent"),
+        ("agent/graph/hooks/node.py", "agent"),
     ):
         assert domain in {
             owner for owner, _field in explicit_config_reads((root / path).read_text(), path)

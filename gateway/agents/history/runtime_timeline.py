@@ -30,6 +30,7 @@ from base.api_contracts.runtime_event import (
     RuntimeInputBody,
     RuntimeReasoningBody,
     RuntimeReplyBody,
+    RuntimeSourceIdentity,
     RuntimeTextBody,
     RuntimeToolCallBody,
     RuntimeToolResultBody,
@@ -435,7 +436,21 @@ def _settled_event(
     if item is not None and clear_pending and row.binding_id is not None and item.activity_pending:
         item = item.model_copy(update={"activity_pending": None})
     body = event_body(RuntimeEventKind(row.kind), item) if item is not None else None
-    return row.event(body, state=entry.body_state if entry is not None else None)
+    return row.event(
+        body,
+        state=entry.body_state if entry is not None else None,
+        source_identity=_source_identity(item),
+    )
+
+
+def _source_identity(item: TimelineItem | None) -> RuntimeSourceIdentity | None:
+    if item is None or (item.source_message_id is None and item.source_inbound_id is None):
+        return None
+    return RuntimeSourceIdentity(
+        message_id=item.source_message_id,
+        inbound_id=item.source_inbound_id,
+        block_idx=item.source_block_idx,
+    )
 
 
 def _allows_live_drafts(selector: PageSelector, window: _TimelineWindow) -> bool:
