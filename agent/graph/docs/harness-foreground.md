@@ -6,7 +6,11 @@ rendered, and handed to the engine with `deliver()` after the invocation has sub
 events. Whether the harness starts a turn for it or the running turn absorbs it is the harness's decision; the
 foreground driver learns what happened from provider events. Control kinds (restart, interrupt, fork,
 compaction) are barriers: nothing behind one is delivered until the claim has dispatched it, and nothing is
-delivered at all while a restart is pending. A batch made only of passive notes is not handed
+delivered at all while a restart is pending. The hosted path checks again under the
+agent owner lock when it records submission, so a restart queued during prompt preparation
+returns the reserved batch to the inbox. A restart replaces only the earlier unsent
+continuation note and leaves the rest of the batch for the next run.
+A batch made only of passive notes is not handed
 over: it waits and goes along with the next input that is not passive. That holds after the empty rows settle too: a
 batch whose only row that is not passive has no text hands over just its synthetic inputs, and its passive rows
 are returned to the queue to wait.

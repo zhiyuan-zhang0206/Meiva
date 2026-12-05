@@ -132,6 +132,7 @@ def test_restart_apply_announces_fast_acknowledgement_overlay_changes() -> None:
         stored_harness="claude_code",
     )
     assert ext_transition_on.note is not None
+    assert "while your turn was unfinished: enable fast ack" in ext_transition_on.note.content
     assert "[Config updated: fast_acknowledgement=on]" in ext_transition_on.note.content
 
 

@@ -1991,7 +1991,7 @@
   "gateway/agents/launch/lifecycle_plan.py": 5,
   "gateway/agents/launch/scheduled_lifecycle.py": 3,
   "gateway/agents/launch_retry.py": 2,
-  "gateway/agents/lifecycle.py": 4,
+  "gateway/agents/lifecycle.py": 3,
   "gateway/agents/questions/answers.py": 3,
   "gateway/agents/questions/asks.py": 2,
   "gateway/agents/questions/feed.py": 3,

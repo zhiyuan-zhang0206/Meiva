@@ -6,7 +6,7 @@ import asyncio
 import json
 import os
 from collections.abc import AsyncGenerator, Callable, Collection, Mapping, Sequence
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 
 import psycopg
 import pytest
+from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool
 
 from agent.runtime.external.harness_interrupt import HarnessTimeline
@@ -30,7 +31,7 @@ from base.clock import Clock
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
+from base.db import PG_KEEPALIVE_KWARGS, Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
@@ -648,3 +649,28 @@ async def harness_runtime(
     event_bus: EventBus,
 ) -> RuntimeFixture:
     return RuntimeFixture(aops_pool, hosted_resources, database_gate, event_bus)
+
+
+class PauseAfterReservationPool(AsyncConnectionPool):
+    def __init__(self, delegate: AsyncConnectionPool, inbound_id: int) -> None:
+        super().__init__(open=False, kwargs={**PG_KEEPALIVE_KWARGS})
+        self.delegate = delegate
+        self.inbound_id = inbound_id
+        self.reserved = asyncio.Event()
+        self.proceed = asyncio.Event()
+
+    @asynccontextmanager
+    async def connection(
+        self, timeout: float | None = None
+    ) -> AsyncGenerator[psycopg.AsyncConnection[TupleRow]]:
+        async with self.delegate.connection(timeout=timeout) as conn:
+            yield conn
+            if self.reserved.is_set():
+                return
+            cursor = await conn.execute(
+                "SELECT status FROM inbound_messages WHERE id=%s", (self.inbound_id,)
+            )
+            row = await cursor.fetchone()
+            if row == ("claimed",) and not self.reserved.is_set():
+                self.reserved.set()
+                _ = await self.proceed.wait()

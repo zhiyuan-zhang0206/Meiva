@@ -144,7 +144,8 @@ def test_switch_back_at_bottom_stays_there_after_unread_refresh(e2e_env: E2EEnv)
         assert viewport.evaluate(at_bottom)
 
         _sidebar_row(page, other).click()
-        page.wait_for_url(re.compile(rf"[?&]agent_id={other}\b"))
+        other_timeline = page.locator(f'[data-timeline-column][data-thread-key="{other}"]')
+        expect(other_timeline).to_be_visible(timeout=15_000)
         feed["items"] = [delivery]
         with (
             page.expect_response(
@@ -162,7 +163,9 @@ def test_switch_back_at_bottom_stays_there_after_unread_refresh(e2e_env: E2EEnv)
         ):
             _sidebar_row(page, agent).click()
         assert source_read.value.ok, "the user message refresh failed"
+        assert source_read.value.json()["items"] == [delivery]
         assert seen_write.value.ok, "the selected conversation seen update failed"
+        assert seen_write.value.request.post_data_json == {"up_to_id": delivery["id"]}
         page.wait_for_url(re.compile(rf"[?&]agent_id={agent}\b"))
         expect(page.get_by_test_id("cold-load-ring")).to_have_count(0)
         _ = page.evaluate(
