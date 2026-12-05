@@ -10,6 +10,7 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config import settings
+from base.db.code_version_gate import ProcessDbGate
 from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
@@ -22,6 +23,7 @@ from base.deploy.schema.migrations import (
     check_schema_version,
     list_migration_files,
     required_migration_set,
+    schema_migration_sets,
     schema_mutation_lock,
 )
 from base.deploy.schema.tests.migration_support import (
@@ -29,6 +31,7 @@ from base.deploy.schema.tests.migration_support import (
     SYN2,
     init_repo,
     set_table_to,
+    throwaway_database,
     try_lock_from_other_conn,
 )
 from base.deploy.schema.tests.migration_support import (
@@ -68,6 +71,109 @@ def test_check_raises_when_code_behind(db_conn: psycopg.Connection) -> None:
     with pytest.raises(CodeBehindSchema) as ei:
         check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
     assert SYN in str(ei.value)
+
+
+@pytest.mark.parametrize("proof", [False, None, True])
+def test_unknown_migration_needs_an_explicit_rollback_safety_proof(
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+    machine_identity: MachineIdentityReader,
+    proof: bool | None,
+) -> None:
+    init_repo(tmp_path)
+    _ = db_conn.execute("ALTER TABLE schema_migrations ADD COLUMN rollback_safe boolean")
+    _ = db_conn.execute(
+        "INSERT INTO schema_migrations (name, rollback_safe) VALUES (%s, %s)", (SYN, proof)
+    )
+
+    def pending() -> list[str]:
+        return apply_pending_migrations(
+            db_conn,
+            machine_name=machine_identity.name,
+            migrations_dir=tmp_path,
+            home=tmp_path,
+        )
+
+    required, applied = schema_migration_sets(db_conn, migrations_dir=tmp_path)
+    assert required == {BASELINE_NAME}
+    assert applied_migration_names(db_conn) == {BASELINE_NAME, SYN}
+    if proof is True:
+        assert applied == required
+        check_schema_version(db_conn, migrations_dir=tmp_path)
+        assert pending() == []
+        assert applied_migration_names(db_conn) == {BASELINE_NAME, SYN}
+
+        _ = db_conn.execute("DELETE FROM schema_migrations WHERE name = %s", (BASELINE_NAME,))
+        with pytest.raises(SchemaVersionMismatch, match=BASELINE_NAME):
+            check_schema_version(db_conn, migrations_dir=tmp_path)
+    else:
+        assert applied - required == {SYN}
+        with pytest.raises(CodeBehindSchema, match=SYN):
+            check_schema_version(db_conn, migrations_dir=tmp_path)
+        with pytest.raises(CodeBehindSchema, match=SYN):
+            pending()
+
+
+def test_planner_reads_proofs_and_minimum_from_one_snapshot(
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+    machine_identity: MachineIdentityReader,
+) -> None:
+    _ = db_conn
+    init_repo(tmp_path)
+    with (
+        throwaway_database("planner_snapshot") as url,
+        psycopg.connect(url, autocommit=True) as writer,
+        psycopg.connect(url, autocommit=True) as reader,
+    ):
+        _ = writer.execute("""
+            CREATE TABLE ledger (name text PRIMARY KEY, rollback_safe boolean);
+            CREATE TABLE deployment_state (id integer PRIMARY KEY, min_code_version bigint);
+            INSERT INTO deployment_state (id, min_code_version) VALUES (1, 0);
+            CREATE FUNCTION ledger_proof(proof boolean) RETURNS boolean LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE NOTICE 'ledger snapshot established';
+                RETURN proof;
+            END $$;
+            CREATE VIEW schema_migrations AS SELECT name, ledger_proof(rollback_safe)
+                AS rollback_safe FROM ledger;
+            """)
+        _ = writer.execute("INSERT INTO ledger (name) VALUES (%s)", (BASELINE_NAME,))
+        versions: list[int] = []
+        wrote = False
+
+        def publish_after_ledger_snapshot(notice: psycopg.errors.Diagnostic) -> None:
+            nonlocal wrote
+            if notice.message_primary != "ledger snapshot established" or wrote:
+                return
+            with writer.transaction():
+                _ = writer.execute(
+                    "INSERT INTO ledger (name, rollback_safe) VALUES (%s, false)", (SYN,)
+                )
+                _ = writer.execute("UPDATE deployment_state SET min_code_version = 1")
+            wrote = True
+
+        reader.add_notice_handler(publish_after_ledger_snapshot)
+        gate = ProcessDbGate(version=lambda: 0, process="test", end_process=versions.append)
+
+        assert (
+            apply_pending_migrations(
+                reader,
+                machine_name=machine_identity.name,
+                migrations_dir=tmp_path,
+                home=tmp_path,
+                gate=gate,
+            )
+            == []
+        )
+        assert wrote
+        assert versions == []
+
+        assert reader.execute(
+            "SELECT min_code_version FROM deployment_state WHERE id = 1"
+        ).fetchone() == (1,)
+        with pytest.raises(CodeBehindSchema, match=SYN):
+            check_schema_version(reader, migrations_dir=tmp_path)
 
 
 def test_apply_pending_nothing_when_baselined(

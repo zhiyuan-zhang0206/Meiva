@@ -72,6 +72,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import psycopg
+from psycopg.pq import TransactionStatus
 
 from base.cluster.dataplane.pg_admin import OwnerAuthority
 from base.cluster.machine import MachineNameMissing
@@ -105,7 +106,7 @@ from base.deploy.schema.migration_errors import MigrationFailed as MigrationFail
 from base.deploy.schema.migration_errors import MigrationHistoryGap as MigrationHistoryGap
 from base.deploy.schema.migration_errors import MigrationLayoutError as MigrationLayoutError
 from base.deploy.schema.migration_errors import SchemaVersionMismatch as SchemaVersionMismatch
-from base.deploy.schema.migration_history import RESET_ANCHOR, reset_history_names
+from base.deploy.schema.migration_history import RESET_ANCHOR, RESET_INVENTORY, reset_history_names
 from base.deploy.schema.migration_history import V010_PRE_RESET_SET as V010_PRE_RESET_SET
 from base.deploy.schema.migration_layout import BASELINE_NAME as BASELINE_NAME
 from base.deploy.schema.migration_layout import FILENAME_RE as FILENAME_RE
@@ -161,24 +162,36 @@ def _schema_migrations_shape(conn: psycopg.Connection) -> str:
     )
 
 
-def _applied_migration_set(conn: psycopg.Connection) -> set[str]:
-    """Read the applied-migration NAME set from schema_migrations.
+@dataclass(frozen=True)
+class _AppliedMigration:
+    name: str
+    rollback_safe: bool
 
-    Table absent (a DB that has never been provisioned) -> empty set; the caller
-    decides whether that is behind-code (check) or nothing-to-do (apply). A
-    table keyed by integer versions is unsupported and raises MigrationLayoutError.
-    """
+
+def _applied_migrations(conn: psycopg.Connection) -> list[_AppliedMigration]:
     if _schema_migrations_shape(conn) == "absent":
-        return set()
-    with conn.cursor() as cur:
-        cur.execute("SELECT name FROM schema_migrations")
-        return {r[0] for r in cur.fetchall()}
+        return []
+    return query_all(
+        conn,
+        _AppliedMigration,
+        "SELECT m.name, (to_jsonb(m)->'rollback_safe' = 'true'::jsonb) IS TRUE AS rollback_safe "
+        "FROM public.schema_migrations AS m",
+    )
 
 
 def applied_migration_names(conn: psycopg.Connection) -> set[str]:
-    """The DB's applied-migration name set — the snapshot a start captures
-    right before it applies a batch."""
-    return _applied_migration_set(conn)
+    """The complete ledger, including expansions unknown to this checkout."""
+    return {row.name for row in _applied_migrations(conn)}
+
+
+def _applicable_migration_names(
+    conn: psycopg.Connection, names: set[str], markers: dict[str, ForwardMigration]
+) -> set[str]:
+    dependencies = {name for marker in markers.values() for name in marker.dependencies}
+    strict = names | RESET_INVENTORY | markers.keys() | dependencies
+    return {
+        row.name for row in _applied_migrations(conn) if not row.rollback_safe or row.name in strict
+    }
 
 
 def _required_ordinary_migrations(names: set[str], applied: set[str]) -> set[str]:
@@ -193,12 +206,11 @@ def schema_migration_sets(
     migrations_dir: Path,
     manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
 ) -> tuple[set[str], set[str]]:
-    """Return required/applied names, including validated forward markers already present."""
+    """Return the required and applied sets for this checkout's admission."""
     markers = forward_by_name(manifest)
-    applied = _applied_migration_set(conn)
-    required = _required_ordinary_migrations(
-        required_migration_set(migrations_dir=migrations_dir) - markers.keys(), applied
-    )
+    names = required_migration_set(migrations_dir=migrations_dir)
+    applied = _applicable_migration_names(conn, names, markers)
+    required = _required_ordinary_migrations(names - markers.keys(), applied)
     _verify_applied_forward(conn, applied, markers)
     return required | (applied & markers.keys()), applied
 
@@ -209,7 +221,7 @@ def check_schema_version(
     migrations_dir: Path,
     manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
 ) -> None:
-    """Require the ordinary baseline and accept only verified forward markers."""
+    """Require the ordinary baseline and verify admission of extra markers."""
     required, applied = schema_migration_sets(
         conn, migrations_dir=migrations_dir, manifest=manifest
     )
@@ -229,6 +241,14 @@ def check_schema_version(
             f"{sorted(missing)}. Run `meiva start --all-services` (or this unit's own service selection) (which applies pending migrations) "
             "to catch up."
         )
+
+
+@contextlib.contextmanager
+def schema_admission_snapshot(conn: psycopg.Connection) -> Generator[None]:
+    """Read ledger proofs, forward predicates and the writer floor in one snapshot."""
+    with conn.transaction():
+        _ = conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        yield
 
 
 def assert_schema_current(db_url: str, *, gate: ProcessDbGate | None = None) -> None:
@@ -257,8 +277,7 @@ def assert_schema_current(db_url: str, *, gate: ProcessDbGate | None = None) -> 
     `respawn_and_verify` reports it down and respawns another one that wedges
     identically. Bounded at 5s, boot raises the socket error instead.
     """
-    with connect_url(db_url, autocommit=True) as conn, conn.transaction():
-        _ = conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    with connect_url(db_url, autocommit=True) as conn, schema_admission_snapshot(conn):
         check_schema_version(conn, migrations_dir=MIGRATIONS_DIR)
         if gate is not None:
             gate.observe_minimum(read_minimum_code_version(conn))
@@ -383,11 +402,16 @@ def _plan_pending_migrations(
         for name, path in list_migration_files(migrations_dir=migrations_dir)
         if name not in markers
     ]
-    applied = _applied_migration_set(conn)
-    required = _required_ordinary_migrations({BASELINE_NAME} | {name for name, _ in files}, applied)
-    if gate is not None:
-        gate.observe_minimum(read_minimum_code_version(conn))
-    squash = _reset_candidates(conn, applied, required, markers)
+    names = {BASELINE_NAME} | {name for name, _ in files}
+    idle = conn.info.transaction_status == TransactionStatus.IDLE
+    if not idle and gate is not None:
+        raise MigrationLayoutError("Gated migration planning requires an idle connection")
+    with schema_admission_snapshot(conn) if idle else contextlib.nullcontext():
+        applied = _applicable_migration_names(conn, names, markers)
+        required = _required_ordinary_migrations(names, applied)
+        if gate is not None:
+            gate.observe_minimum(read_minimum_code_version(conn))
+        squash = _reset_candidates(conn, applied, required, markers)
     unapplied = required - applied
     pending = [(name, path) for name, path in files if name in unapplied]
     return unapplied, pending, squash
@@ -423,8 +447,6 @@ def apply_pending_migrations(
         MigrationLayoutError: layout broken.
         MigrationAuthorityMismatch: this checkout does not own the cluster.
     """
-    # Fast path + authority check before taking the session lock so no-op
-    # runners and unauthorized callers behind PgBouncer never acquire it.
     _, pending, squash = _plan_pending_migrations(
         conn, migrations_dir=migrations_dir, manifest=manifest, gate=gate
     )
@@ -502,7 +524,7 @@ def check_forward_schema(
     manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
 ) -> set[str]:
     check_schema_version(conn, migrations_dir=migrations_dir, manifest=manifest)
-    applied = _applied_migration_set(conn)
+    applied = applied_migration_names(conn)
     require_dependencies(marker, applied)
     return applied
 

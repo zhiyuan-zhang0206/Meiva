@@ -20,14 +20,14 @@ from base.db.code_version_gate import read_minimum_code_version
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
     MIGRATION_LOCK_KEY,
+    schema_admission_snapshot,
     schema_migration_sets,
 )
 from base.host.net.url_secret import url_with_query_param
 
 
 def schema_snapshot(url: str, migrations: Path) -> tuple[set[str], set[str], int]:
-    with connect_url(url, autocommit=True) as connection, connection.transaction():
-        _ = connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    with connect_url(url, autocommit=True) as connection, schema_admission_snapshot(connection):
         required, applied = schema_migration_sets(connection, migrations_dir=migrations)
         return required, applied, read_minimum_code_version(connection)
 
