@@ -19,6 +19,7 @@ from base.agents.runtime_events.store import append_runtime_batch_locked
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.db import create_agent
+from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
 
 
 def _agent_on(conn: psycopg.Connection[Any], *, machine_name: str) -> int:
@@ -107,6 +108,68 @@ async def _leave_running_writer_after_kill(dsn: str, agent: int, batch: SealBatc
     assert child.returncode == -signal.SIGKILL, stderr.decode(errors="replace")
 
 
+async def _assert_boundary_failure_rolls_back(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    machine: str,
+    agent: int,
+    status: str,
+) -> None:
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "ALTER TABLE agent_runtime_events ADD CONSTRAINT reject_repaired_boundary "
+            "CHECK (kind <> 'turn_ended') NOT VALID"
+        )
+    try:
+        with pytest.raises(psycopg.errors.CheckViolation, match="reject_repaired_boundary"):
+            _ = await recover_interrupted_turns_at_start(aops_pool, machine)
+        with db_conn.transaction():
+            assert db_conn.execute(
+                "SELECT status FROM agents_meta WHERE id=%s", (agent,)
+            ).fetchone() == (status,)
+            assert (
+                db_conn.execute(
+                    "SELECT id FROM inbound_messages WHERE agent_id=%s", (agent,)
+                ).fetchall()
+                == []
+            )
+    finally:
+        with db_conn.transaction():
+            _ = db_conn.execute(
+                "ALTER TABLE agent_runtime_events DROP CONSTRAINT reject_repaired_boundary"
+            )
+
+
+async def _assert_boot_inbox_and_wakes(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    machine: str,
+    agent: int,
+    idle: int,
+    status: str,
+) -> None:
+    notes = db_conn.execute(
+        "SELECT agent_id, kind, source, status, payload->>'note_tag', content "
+        "FROM inbound_messages WHERE agent_id IN (%s,%s) ORDER BY id",
+        (agent, idle),
+    ).fetchall()
+    if status == "idling":
+        assert notes == []
+        assert await scan_rows(aops_pool, machine) == []
+        return
+
+    assert await scan_rows(aops_pool, machine) == [agent]
+    [(recipient, kind, source, note_status, tag, content)] = notes
+    assert (recipient, kind, source, note_status, tag) == (
+        agent,
+        "system_note",
+        "system:restart",
+        "pending",
+        "lifecycle_restart",
+    )
+    assert "turn was unfinished" in content
+
+
 @pytest.mark.parametrize(
     ("timed", "status"), [(True, "running"), (False, "running"), (True, "idling")]
 )
@@ -117,13 +180,13 @@ async def test_host_restart_recovers_only_the_interrupted_turn(
     agent = _agent_on(db_conn, machine_name=machine)
     idle = _agent_on(db_conn, machine_name=machine)
     context, turn = uuid4(), uuid4()
-    at = datetime(2026, 12, 4, 14, 20, tzinfo=UTC)
+    at = datetime(2026, 11, 20, 14, 20, tzinfo=UTC)
     latest = at + timedelta(seconds=3) if timed else None
     with db_conn.transaction():
         _ = db_conn.execute(
-            "UPDATE agents_meta SET status=%s,last_admission_at=%s,"
+            "UPDATE agents_meta SET status=%s,last_admission_at=%s,last_active_at=%s,"
             "runtime_owner=%s,runtime_generation=%s WHERE id=%s",
-            (status, at, uuid4(), uuid4(), agent),
+            (status, at, at, uuid4(), uuid4(), agent),
         )
         _ = db_conn.execute(
             "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
@@ -150,29 +213,7 @@ async def test_host_restart_recovers_only_the_interrupted_turn(
         assert len(await dangling_turns(conn, agent_id=agent, include_running=True)) == 1
 
     if timed:
-        with db_conn.transaction():
-            _ = db_conn.execute(
-                "ALTER TABLE agent_runtime_events ADD CONSTRAINT reject_repaired_boundary "
-                "CHECK (kind <> 'turn_ended') NOT VALID"
-            )
-        try:
-            with pytest.raises(psycopg.errors.CheckViolation, match="reject_repaired_boundary"):
-                _ = await recover_interrupted_turns_at_start(aops_pool, machine)
-            with db_conn.transaction():
-                assert db_conn.execute(
-                    "SELECT status FROM agents_meta WHERE id=%s", (agent,)
-                ).fetchone() == (status,)
-                assert (
-                    db_conn.execute(
-                        "SELECT id FROM inbound_messages WHERE agent_id=%s", (agent,)
-                    ).fetchall()
-                    == []
-                )
-        finally:
-            with db_conn.transaction():
-                _ = db_conn.execute(
-                    "ALTER TABLE agent_runtime_events DROP CONSTRAINT reject_repaired_boundary"
-                )
+        await _assert_boundary_failure_rolls_back(db_conn, aops_pool, machine, agent, status)
 
     assert await recover_interrupted_turns_at_start(aops_pool, machine) == [agent]
     assert await recover_interrupted_turns_at_start(aops_pool, machine) == []
@@ -184,20 +225,7 @@ async def test_host_restart_recovers_only_the_interrupted_turn(
         "WHERE a.id=%s AND e.turn_id=%s AND e.kind='turn_ended'",
         (agent, turn),
     ).fetchall() == [("idling", latest, latest)]
-    notes = db_conn.execute(
-        "SELECT agent_id, kind, source, status, payload->>'note_tag', content "
-        "FROM inbound_messages WHERE agent_id IN (%s,%s) ORDER BY id",
-        (agent, idle),
-    ).fetchall()
-    [(recipient, kind, source, note_status, tag, content)] = notes
-    assert (recipient, kind, source, note_status, tag) == (
-        agent,
-        "system_note",
-        "system:restart",
-        "pending",
-        "lifecycle_restart",
-    )
-    assert "turn was unfinished" in content
+    await _assert_boot_inbox_and_wakes(db_conn, aops_pool, machine, agent, idle, status)
 
 
 if __name__ == "__main__":

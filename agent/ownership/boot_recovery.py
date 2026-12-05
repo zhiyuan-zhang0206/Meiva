@@ -46,14 +46,9 @@ async def _release_or_terminate_owns_turn(conn: AsyncConnection[TupleRow], agent
     return row == (True,)
 
 
-async def _lock_owned_idle_agent(conn: AsyncConnectionLike, agent_id: int, machine: str) -> bool:
+async def _lock_local_idle_agent(conn: AsyncConnectionLike, agent_id: int, machine: str) -> bool:
     owner = await lock_owner(conn, agent_id)
-    return (
-        owner is not None
-        and owner.machine == machine
-        and owner.status == "idling"
-        and owner.owner is not None
-    )
+    return owner is not None and owner.machine == machine and owner.status == "idling"
 
 
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md
@@ -75,7 +70,7 @@ async def recover_interrupted_turns_at_start(
         open_turns = await dangling_turns(conn, machine=machine) if indexed else []
         recovered = set(running)
         for agent_id in sorted(running | {turn.agent_id for turn in open_turns}):
-            if agent_id not in running and not await _lock_owned_idle_agent(
+            if agent_id not in running and not await _lock_local_idle_agent(
                 conn, agent_id, machine
             ):
                 continue
@@ -83,7 +78,7 @@ async def recover_interrupted_turns_at_start(
             if agent_id not in running and repaired is None:
                 continue
             recovered.add(agent_id)
-            if not await _release_or_terminate_owns_turn(conn, agent_id):
+            if agent_id in running and not await _release_or_terminate_owns_turn(conn, agent_id):
                 await queue_restart_note(
                     conn, agent_id, _INTERRUPTED_TURN_NOTE, continuing_turn=True
                 )
