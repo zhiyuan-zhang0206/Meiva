@@ -3,7 +3,7 @@
 import { ArrowLeft, ScanSearch } from "lucide-react";
 import { FLEX, FLEX_1, FLEX_COL, ICON_SIZE_CLASS, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { attachNativeTitlebar } from "@/components/app/bridge";
@@ -40,6 +40,10 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
   const maximized = useWorkspaceFileStore((s) => s.maximized) && !mobile;
   const isViewingFile = activeFile !== null && activeFile.agentId === agentId;
   const inspecting = inspectorOpen && !isViewingFile;
+  const closeInspector = useEffectEvent(() => setInspectorOpen(false));
+  useEffect(() => {
+    if (isViewingFile && inspectorOpen) closeInspector();
+  }, [isViewingFile, inspectorOpen]);
   const showingOngoing = isOngoingTab(activeFile, agentId);
   const shownDocument = showingOngoing ? ongoing : document;
   const documentScroll = useRef<HTMLDivElement>(null);
@@ -92,6 +96,7 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
         hasOngoing={!ongoing.isError && Boolean(ongoing.data?.content)}
         onInspect={mobile ? undefined : toggleInspection}
         onCollapse={onCollapse}
+        onDismissPreview={mobile ? onClose : onCollapse}
         onOpenSidebar={onOpenSidebar}
       />
       {inspecting || maximized ? null : <PathBar agentId={agentId} documentModifiedAt={shownDocument.data?.modified_at} ongoing={showingOngoing} />}

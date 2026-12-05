@@ -16,7 +16,7 @@ def _icon_button_size(button: Locator) -> tuple[float, float, float, float]:
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
-def test_timeline_file_temporarily_replaces_inspector(e2e_env: E2EEnv) -> None:
+def test_closing_timeline_file_keeps_inspector_closed(e2e_env: E2EEnv) -> None:
     file_path = workspace_dir(e2e_env.agent_id, home=resolve_meiva_home()) / "notes.md"
     _ = file_path.write_text("# Preview fixture\n", encoding="utf-8")
 
@@ -36,6 +36,7 @@ def test_timeline_file_temporarily_replaces_inspector(e2e_env: E2EEnv) -> None:
     expect(preview.get_by_role("heading", name="Preview fixture")).to_be_visible()
     close_file = page.get_by_role("button", name="Close notes.md")
     collapse = page.get_by_test_id("context-panel-collapse")
+    reopen = page.get_by_test_id("context-panel-toggle")
     left_size = _icon_button_size(page.get_by_test_id("sidebar-collapse"))
     assert _icon_button_size(close_file) == left_size
     assert _icon_button_size(collapse) == left_size
@@ -43,15 +44,17 @@ def test_timeline_file_temporarily_replaces_inspector(e2e_env: E2EEnv) -> None:
 
     collapse.click()
     expect(preview).to_have_count(0)
+    expect(inspector).to_have_count(0)
+    expect(reopen).to_be_visible()
+    reopen.click()
+    page.get_by_test_id("open-inspector").click()
     expect(inspector).to_be_visible()
     page.get_by_role("link", name="Read the fixture").click()
     expect(preview).to_be_visible()
     close_file.click()
-    expect(inspector).to_be_visible()
-    assert _icon_button_size(page.get_by_test_id("open-inspector")) == left_size
-
-    collapse.click()
-    reopen = page.get_by_test_id("context-panel-toggle")
+    expect(preview).to_have_count(0)
+    expect(inspector).to_have_count(0)
     assert _icon_button_size(reopen) == left_size
     reopen.click()
     expect(collapse).to_be_visible()
+    expect(inspector).to_have_count(0)

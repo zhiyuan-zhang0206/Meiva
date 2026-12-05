@@ -30,13 +30,14 @@ const tabClass = (active: boolean) => cn(
 // collapsing the panel. Selecting a tab is a history entry like opening a file; Back and Forward
 // are the browser's.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onInspect, onCollapse, onOpenSidebar }: {
+export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onInspect, onCollapse, onDismissPreview, onOpenSidebar }: {
   agentId: number;
   mobile: boolean;
   inspecting: boolean;
   hasOngoing?: boolean;
   onInspect?: () => void;
   onCollapse?: () => void;
+  onDismissPreview?: () => void;
   onOpenSidebar?: () => void;
 }) {
   const tNav = useTranslations("nav");
@@ -83,7 +84,10 @@ export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onIn
                   </button>
                   <SidebarIconButton
                     label={t("filesClose", { name })}
-                    onClick={() => closeTab(tab)}
+                    onClick={() => {
+                      closeTab(tab);
+                      if (active && useWorkspaceFileStore.getState().activeFile === null) onDismissPreview?.();
+                    }}
                   >
                     <X aria-hidden className={ICON_SIZE_CLASS} />
                   </SidebarIconButton>

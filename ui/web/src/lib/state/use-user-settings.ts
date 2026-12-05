@@ -11,6 +11,7 @@
 // The hook returns the merged settings map (defaults + server values),
 // a setSetting(key, value) that writes to the server and updates the cache
 // once the server confirms, and isPending for in-flight write feedback.
+// A caller can opt a key into immediate cache updates and ordered writes.
 // Falls back to defaults when the server is unreachable.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -29,7 +30,7 @@ import {
 
 export { SETTINGS_QUERY_KEY } from "./user-settings-plan";
 
-export function useUserSettings(): {
+export function useUserSettings({ optimisticKey }: { optimisticKey?: string } = {}): {
   settings: Record<string, unknown>;
   setSetting: (key: string, value: unknown) => void;
   isLoading: boolean;
@@ -57,9 +58,12 @@ export function useUserSettings(): {
   });
 
   const mutation = useMutation({
+    scope: optimisticKey === undefined ? undefined : { id: `user-setting:${optimisticKey}` },
     mutationFn: ({ key, value }: { key: string; value: unknown }) =>
       client.putSetting(key, value),
-    onSuccess: (saved) => {
+    onSuccess: (saved, requested) => {
+      const current = queryClient.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY);
+      if (requested.key === optimisticKey && current?.[requested.key] !== requested.value) return;
       queryClient.setQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY, (old) =>
         withConfirmedSetting(old, saved.key, saved.value),
       );
@@ -72,13 +76,20 @@ export function useUserSettings(): {
 
   const setSetting = useCallback(
     (key: string, value: unknown) => {
+      if (key === optimisticKey) {
+        void queryClient.cancelQueries({ queryKey: SETTINGS_QUERY_KEY });
+        queryClient.setQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY, (current) => ({
+          ...(current ?? defaultUserSettings()),
+          [key]: value,
+        }));
+      }
       // User-modeling telemetry: every settings/layout/preference change is
       // one interaction. `value` is sanitized client-side (bool / number /
       // ≤64-char scalar); the settings key is the allowlisted vocabulary.
       track("setting-change", { key, value });
       mutation.mutate({ key, value });
     },
-    [mutation],
+    [mutation, optimisticKey, queryClient],
   );
 
   return {

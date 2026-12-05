@@ -201,10 +201,7 @@ export function HomePageView(props: HomePageProps) {
   const dismissContext = () => {
     const files = useWorkspaceFileStore.getState();
     if (isLarge) files.setMaximized(false);
-    if (viewingWorkspaceFile) {
-      files.closeFile();
-      if (inspector.open) return;
-    }
+    if (viewingWorkspaceFile) files.closeFile();
     if (isLarge) {
       contextPanel.setOpen(false);
     } else {
