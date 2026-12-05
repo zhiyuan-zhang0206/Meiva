@@ -251,7 +251,6 @@ def restart(
         force=force,
         timeout=12.0,
         start_timeout=0.2,
-        database_factory=None,
     )
 
 

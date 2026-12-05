@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -18,13 +17,10 @@ from pathlib import Path
 from typing import TextIO, assert_never
 
 from base.agents.context.clients import DatabaseFactory
-from base.agents.inbox.passive_lifecycle_note import insert_passive_host_lifecycle_notes
 from base.clock import Deadline
 from base.deploy.lifecycle import start_serving
 from base.deploy.lifecycle.host_exit_message import (
-    HOST_RESTART_SOURCE,
     clear_host_exit_message,
-    consume_host_exit_message,
     write_host_exit_message,
 )
 from base.deploy.lifecycle.status_journal import phase as journal_phase
@@ -133,40 +129,6 @@ def execute_plan(
     return outcome
 
 
-# meiva:note
-# When `agent-host` was already down before a smooth stop or restart, `GracefulExit` never ran to
-# consume the staged exit message. Write the passive lifecycle notes directly so live idle agents
-# on this runner still learn why the host stopped, without failing a completed stop if the DB is
-# unreachable.
-def flush_unconsumed_exit_notes(
-    command: CommandRuntime,
-    database_factory: DatabaseFactory,
-    message: str,
-) -> None:
-    roles = command.machine.role()
-    if "agent-runner" not in roles:
-        return
-    direct_db = "gateway" in roles
-    try:
-        conn = database_factory().connect(direct=direct_db)
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute("SET TRANSACTION READ WRITE")
-            insert_passive_host_lifecycle_notes(
-                conn,
-                machine=command.machine.name(),
-                source=HOST_RESTART_SOURCE,
-                message=message,
-            )
-            conn.commit()
-    except Exception as exc:
-        print(
-            f"lifecycle exit note for {command.machine.name()!r} could not be written: "
-            f"{type(exc).__name__}: {exc}",
-            file=sys.stderr,
-        )
-
-
 def _stop_services_step(step: StopServices, env: StopEnvironment, run: StopRun) -> None:
     command = env.command
     if step.phase == "services":
@@ -187,9 +149,7 @@ def _stop_services_step(step: StopServices, env: StopEnvironment, run: StopRun) 
         pid=command.pid,
     )
     if step.phase == "services" and not step.force:
-        leftover = consume_host_exit_message(command.home)
-        if leftover:
-            flush_unconsumed_exit_notes(command, env.database_factory, leftover)
+        clear_host_exit_message(command.home)
 
 
 def _stop_data_plane_step(
