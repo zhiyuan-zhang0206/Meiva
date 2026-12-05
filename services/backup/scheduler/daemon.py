@@ -8,7 +8,6 @@ import asyncio
 import logging
 import os
 import random
-import signal
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -24,7 +23,7 @@ from base.config import ConfigBoot
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
 from base.daemon.health import start_health_server, stop_health_server
 from base.daemon.health_schema import DEGRADED, OK, component
-from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
+from base.daemon.shutdown import run_until_shutdown
 from base.host.exit_codes import hard_exit as _hard_exit
 from base.native_process.child_env import inherited_process_env
 from base.native_process.loaded_commit import LoadedCommit
@@ -331,12 +330,10 @@ def main() -> None:
         image=image,
         home=process_home,
     )
-    install_graceful_shutdown("pg_backup")
     code = 0
-
-    runner = asyncio.Runner()
     try:
-        runner.run(
+        failures = run_until_shutdown(
+            "pg_backup",
             run(
                 config=config,
                 image=image,
@@ -344,13 +341,9 @@ def main() -> None:
                 tree=BackupTree(process_home),
                 launch=WorkerLaunch(WORKER_MODULE, inherited_process_env()),
                 settings=SchedulerSettings.read(config),
-            )
+            ),
+            on_interrupt=lambda: _log.info("[pg-backup] interrupted, shutting down"),
         )
-    except KeyboardInterrupt:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        _log.info("[pg-backup] interrupted, shutting down")
-
-        failures = cancel_and_drain(runner)
         if failures:
             _log.error("[pg-backup] async shutdown failed: %r", failures)
             code = 1

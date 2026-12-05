@@ -1,10 +1,10 @@
 # meiva:note
 # Route service stop signals through cleanup, then leave without thread joins.
 #
-# Normal stop requests SIGTERM, which becomes KeyboardInterrupt, matching the
-# daemon's existing asyncio.run()/finally cleanup. Normal stop waits for actual
-# completion and reports an incomplete stop on timeout; only an explicit force
-# request interrupts the remaining resources.
+# Normal stop requests SIGTERM. Loop-managed sidecars schedule cancellation after
+# the current callback. Older entry points still use KeyboardInterrupt unwind.
+# Normal stop waits for actual completion and reports an incomplete stop on
+# timeout; only an explicit force request interrupts the remaining resources.
 #
 # Launchers exec into the daemon before direct SIGTERM delivery. SIGINT keeps
 # Python's existing handler.
@@ -28,7 +28,7 @@ import asyncio
 import contextlib
 import signal
 import types
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Coroutine, Generator
 
 from base.log import logger
 
@@ -85,14 +85,6 @@ def install_graceful_shutdown(label: str) -> None:
     signal.signal(signal.SIGTERM, _handler)
 
 
-# meiva:note
-# A daemon with a bounded exit of its own takes SIGTERM over for the block: `request`
-# runs as a loop callback, never inside a signal frame, so it may schedule work, and it
-# must be idempotent because a second SIGTERM calls it again. Before the block and after
-# it the KeyboardInterrupt route of `install_graceful_shutdown` applies, except that a
-# SIGTERM received inside leaves the signal ignored: a retry cannot abort the exit the
-# first one started.
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md
 @contextlib.contextmanager
 def sigterm_requests_exit(label: str, request: Callable[[], None]) -> Generator[None]:
     loop = asyncio.get_running_loop()
@@ -111,3 +103,70 @@ def sigterm_requests_exit(label: str, request: Callable[[], None]) -> Generator[
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
         signal.signal(signal.SIGTERM, signal.SIG_IGN if received else previous)
+
+
+_SIDECAR_STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+
+def run_until_shutdown(
+    label: str,
+    body: Coroutine[object, object, None],
+    *,
+    on_interrupt: Callable[[], None],
+) -> list[Exception]:
+    """Run a sidecar and drain its loop on stop, leaving the runner open for the hard exit."""
+    runner = asyncio.Runner()
+    try:
+        stopped = runner.run(_serve_until_stop(label, body, on_interrupt))
+    except KeyboardInterrupt as interrupt:
+        for stop_signal in _SIDECAR_STOP_SIGNALS:
+            _ = signal.signal(stop_signal, signal.SIG_IGN)
+        return [
+            RuntimeError("shutdown interrupted outside loop-managed cleanup"),
+            *cancel_and_drain(runner, interrupted_by=interrupt),
+        ]
+    return cancel_and_drain(runner) if stopped else []
+
+
+async def _serve_until_stop(
+    label: str,
+    body: Coroutine[object, object, None],
+    on_interrupt: Callable[[], None],
+) -> bool:
+    loop = asyncio.get_running_loop()
+    serving = asyncio.current_task()
+    if serving is None:
+        raise RuntimeError("the daemon must run in an asyncio task")
+    requested = False
+
+    def request(stop_signal: signal.Signals) -> None:
+        nonlocal requested
+        if requested:
+            logger.info(
+                "[{service}] received {sig} during shutdown, continuing cleanup",
+                service=label,
+                sig=stop_signal.name,
+            )
+            return
+        requested = True
+        logger.info(
+            "[{service}] received {sig}, exiting gracefully", service=label, sig=stop_signal.name
+        )
+        on_interrupt()
+        if not serving.cancelling():
+            _ = serving.cancel()
+
+    previous = {stop_signal: signal.getsignal(stop_signal) for stop_signal in _SIDECAR_STOP_SIGNALS}
+    for stop_signal in _SIDECAR_STOP_SIGNALS:
+        loop.add_signal_handler(stop_signal, request, stop_signal)
+    try:
+        await body
+    except asyncio.CancelledError:
+        if not requested or serving.uncancel() > 0:
+            raise
+    finally:
+        if not requested:
+            for stop_signal, handler in previous.items():
+                _ = loop.remove_signal_handler(stop_signal)
+                _ = signal.signal(stop_signal, handler)
+    return requested

@@ -52,8 +52,17 @@ advances after the loaded image is captured to prove health responses retain the
 process image, including an explicit unknown image; probes report that evidence
 without treating checkout changes as an unhealthy daemon.
 
-The labeler handles SIGTERM on the serving event loop. Cancellation is queued
-after the current callback, so closing a health connection can complete its
-server bookkeeping. A synchronous interrupt during that callback can leave
-the connection counted open even after its socket closes, trapping the
-daemon in the server's shutdown wait.
+`run_until_shutdown` owns the serving loop of the backup scheduler, memory
+indexer, labeler, events maintenance, TTL reaper, delivery watchdog, heartbeat,
+and schedule manager. SIGTERM and SIGINT share one stop request. The loop
+queues cancellation after the current callback, allowing health connection
+detach to update the server's connection count. Subsequent stop signals
+leave cleanup running. The handlers remain installed through the drain and
+hard exit. An interrupt that escapes loop-managed cleanup reports a failed
+shutdown. Callers keep their resource cleanup and exit-code policy. The
+runner stays open so a wedged executor cannot delay process exit.
+
+`sigterm_requests_exit` delivers the request on the loop. The request callback
+must be idempotent, since more signals can arrive during cleanup. The context
+restores the preceding handler on normal return and ignores later SIGTERM once
+it has received a stop signal.

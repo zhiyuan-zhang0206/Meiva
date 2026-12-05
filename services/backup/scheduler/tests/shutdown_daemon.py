@@ -8,15 +8,15 @@
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import os
 import random
 import sys
 from pathlib import Path
 
 from base.config import ConfigBoot, ensure_eager
+from base.daemon.shutdown import run_until_shutdown
 from base.host.env import port_lease
+from base.host.exit_codes import hard_exit
 from base.native_process.child_env import inherited_process_env
 from base.native_process.loaded_commit import LoadedCommit
 from services.backup.layout import BackupTree
@@ -53,18 +53,20 @@ def main(root: Path, mode: str, postgres_base: Path) -> None:
             "MEIVA_TEST_BACKUP_POSTGRES_BASE": str(postgres_base),
         },
     )
-    daemon.install_graceful_shutdown("backup-shutdown-test")
-    with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(
-            daemon.run(
-                config=config,
-                image=LoadedCommit(Path(), None),
-                runtime=root / "run",
-                tree=BackupTree(root),
-                launch=launch,
-                settings=SchedulerSettings.read(config),
-            )
-        )
+    failures = run_until_shutdown(
+        "backup-shutdown-test",
+        daemon.run(
+            config=config,
+            image=LoadedCommit(Path(), None),
+            runtime=root / "run",
+            tree=BackupTree(root),
+            launch=launch,
+            settings=SchedulerSettings.read(config),
+        ),
+        on_interrupt=lambda: None,
+    )
+    assert not failures, failures
+    hard_exit(0)
 
 
 if __name__ == "__main__":
