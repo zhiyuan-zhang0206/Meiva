@@ -113,9 +113,19 @@ def live_children(shell: psutil.Process) -> list[psutil.Process]:
     return []
 
 
-def wait_for_file(path: Path, what: str) -> int:
-    assert support.wait_for(path.exists, 15), f"{what} never appeared"
-    return int(path.read_text(encoding="utf-8"))
+def wait_for_pid(path: Path, what: str) -> int:
+    pid = 0
+
+    def read_pid() -> bool:
+        nonlocal pid
+        try:
+            pid = int(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            return False
+        return pid > 0
+
+    assert support.wait_for(read_pid, 15), f"{what} did not publish a valid PID"
+    return pid
 
 
 def wait_exit(pid: int, timeout: float = 10.0) -> bool:
