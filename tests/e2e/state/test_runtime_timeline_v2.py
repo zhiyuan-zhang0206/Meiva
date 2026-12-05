@@ -293,9 +293,83 @@ def _wait_background_turn_synced(gateway_url: str, agent_id: int, page: Page, pr
     page.wait_for_timeout(300)
 
 
+def _switch_during_prewarm(page: Page, agent_id: int, *, times_out: bool) -> None:
+    page.evaluate(
+        """({ id, timeout }) => {
+          const surface = document.querySelector('[data-testid="timeline-surface"]');
+          const oldColumn = surface.querySelector('[data-timeline-column]');
+          const state = { hidden: 0, spinner: 0, firstSelection: null, loadingAfterMs: null };
+          let active = true;
+          const sample = () => {
+            const col = surface.querySelector('[data-timeline-column]');
+            const spinner = surface.querySelector('[data-testid="cold-load-spinner"]');
+            if (col && getComputedStyle(col).visibility === 'hidden') state.hidden += 1;
+            if (spinner) state.spinner += 1;
+            if (!state.firstSelection) {
+              const title = surface.querySelector('header .truncate')?.textContent;
+              const row = document.querySelector('.agent-row-pill-active button');
+              const rowLabel = row?.querySelector('.truncate')?.textContent;
+              if (title === 'Agent #' + id &&
+                  (rowLabel === '#' + id || rowLabel?.startsWith('#' + id + ' ·'))) {
+                state.firstSelection = {
+                  at: performance.now(),
+                  oldVisible: col === oldColumn && getComputedStyle(col).visibility === 'visible',
+                  oldInert: Boolean(oldColumn.closest('[inert]')),
+                  loading: Boolean(spinner),
+                };
+                if (!timeout) window.__prewarmGate.release();
+              }
+            }
+            if (spinner && state.firstSelection && state.loadingAfterMs === null) {
+              state.loadingAfterMs = performance.now() - state.firstSelection.at;
+            }
+          };
+          const observer = new MutationObserver(sample);
+          observer.observe(document.body, {
+            subtree: true, childList: true, characterData: true, attributes: true,
+            attributeFilter: ['class', 'style', 'data-testid', 'inert'],
+          });
+          const tick = () => {
+            if (!active) return;
+            sample();
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+          window.__prewarmTransition = state;
+          window.__stopFlashProbe = () => {
+            active = false;
+            observer.disconnect();
+            return { hidden: state.hidden, spinner: state.spinner };
+          };
+        }""",
+        {"id": agent_id, "timeout": times_out},
+    )
+
+    _sidebar_row(page, agent_id).click()
+    _ = page.wait_for_function("() => window.__prewarmTransition.firstSelection !== null")
+    first = cast(
+        dict[str, bool | float], page.evaluate("() => window.__prewarmTransition.firstSelection")
+    )
+    assert first["oldVisible"] and first["oldInert"] and not first["loading"], first
+
+    if times_out:
+        expect(page.get_by_test_id("cold-load-ring")).to_be_visible(timeout=5_000)
+        loading_after_ms = cast(
+            float | None, page.evaluate("() => window.__prewarmTransition.loadingAfterMs")
+        )
+        assert loading_after_ms is not None and loading_after_ms >= 250, loading_after_ms
+        expect(page.get_by_text("First prompt on A", exact=True)).to_have_count(0)
+        page.evaluate("() => window.__prewarmGate.release()")
+
+    expect(page.get_by_text("First prompt on A", exact=True)).to_have_count(0)
+    expect(page.get_by_test_id("cold-load-ring")).to_have_count(0)
+
+
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
+@pytest.mark.parametrize("prewarm_times_out", [False, True], ids=["early-click", "prewarm-timeout"])
 def test_visible_v2_agents_switch_with_zero_http_and_live_background_updates(
     e2e_env: E2EEnv,
+    prewarm_times_out: bool,
 ) -> None:
     page = e2e_env.page
     agent_a = e2e_env.agent_id
@@ -304,6 +378,23 @@ def test_visible_v2_agents_switch_with_zero_http_and_live_background_updates(
     agent_b = cast(dict[str, int], resp.json())["id"]
     _assert_v2_stream_active(agent_a)
     _assert_v2_stream_active(agent_b)
+
+    _ = page.add_init_script(
+        f'(() => {{ const path = "/api/agents/{agent_b}/timeline/v2";'
+        """const json = Response.prototype.json;
+          const gate = { held: false };
+          const opened = new Promise((resolve) => { gate.release = resolve; });
+          window.__prewarmGate = gate;
+          Response.prototype.json = async function (...args) {
+            if (!gate.held && this.ok && this.url && new URL(this.url).pathname === path
+                && new URL(this.url).search === "") {
+              gate.held = true;
+              await opened;
+            }
+            return json.apply(this, args);
+          };
+        })()"""
+    )
 
     stream_urls: list[str] = []
     timeline_urls: list[str] = []
@@ -330,48 +421,19 @@ def test_visible_v2_agents_switch_with_zero_http_and_live_background_updates(
     page.click('[data-testid="composer-send"]')
     expect(page.get_by_text(REPLY_TEXT, exact=True)).to_be_visible(timeout=45_000)
     _wait_agent_idle(e2e_env.gateway_url, agent_a, page)
-    page.wait_for_timeout(300)
-
+    _ = page.wait_for_function("() => window.__prewarmGate.held")
     stream_urls.clear()
     timeline_urls.clear()
 
-    page.evaluate(
-        """() => {
-          const state = { hidden: 0, spinner: 0, active: true };
-          const sample = () => {
-            const col = document.querySelector('[data-timeline-column]');
-            if (col && getComputedStyle(col).visibility === 'hidden') state.hidden += 1;
-            if (document.querySelector('[data-testid="cold-load-spinner"]')) state.spinner += 1;
-          };
-          const observer = new MutationObserver(sample);
-          observer.observe(document.body, {
-            subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'data-testid'],
-          });
-          const tick = () => {
-            if (!state.active) return;
-            sample();
-            requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-          window.__stopFlashProbe = () => {
-            state.active = false;
-            observer.disconnect();
-            return { hidden: state.hidden, spinner: state.spinner };
-          };
-        }"""
-    )
-
-    _sidebar_row(page, agent_b).click()
-    expect(page.get_by_text(f"Agent #{agent_b}")).to_be_visible(timeout=10_000)
-    expect(page.get_by_test_id("cold-load-ring")).to_have_count(0)
-
+    _switch_during_prewarm(page, agent_b, times_out=prewarm_times_out)
     _sidebar_row(page, agent_a).click()
     expect(page.get_by_text(REPLY_TEXT, exact=True)).to_be_visible(timeout=10_000)
 
     flash_counts = cast(dict[str, int], page.evaluate("() => window.__stopFlashProbe()"))
-    assert flash_counts == {"hidden": 0, "spinner": 0}, (
-        f"Expected 0 hidden/spinner frames on warm V2 A->B->A switch, got {flash_counts}"
-    )
+    if not prewarm_times_out:
+        assert flash_counts == {"hidden": 0, "spinner": 0}, (
+            f"Expected 0 hidden/spinner frames on early V2 A->B->A switch, got {flash_counts}"
+        )
 
     assert timeline_urls == [], (
         f"Expected 0 /timeline/v2 requests on hot switch, got {timeline_urls}"
