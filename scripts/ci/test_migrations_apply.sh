@@ -124,15 +124,15 @@ INSERT INTO agents_meta (id, status, machine)
     VALUES ((SELECT max(id) FROM agents), 'running', 'smoke-machine');
 INSERT INTO schedules (
     name, script, command, machine, owner_agent_id, trigger_kind, run_at,
-    next_launch_at, on_owner_terminate, status
+    next_launch_at, status
 ) VALUES (
     'cancel-on-owner-termination', 'pass', 'python run.py', 'smoke-machine',
     (SELECT max(id) FROM agents), 'at', now() + interval '1 hour',
-    now() + interval '1 hour', 'cancel', 'scheduled'
+    now() + interval '1 hour', 'scheduled'
 ), (
     'keep-on-owner-termination', 'pass', 'python run.py', 'smoke-machine',
-    (SELECT max(id) FROM agents), 'at', now() + interval '1 hour',
-    now() + interval '1 hour', 'keep', 'scheduled'
+    NULL, 'at', now() + interval '1 hour',
+    now() + interval '1 hour', 'scheduled'
 );
 UPDATE agents_meta SET status = 'terminated'
     WHERE id = (SELECT max(id) FROM agents);

@@ -364,6 +364,7 @@ async def test_same_tier_slow_units_stop_in_parallel_preserving_result_order(
     tmp_path: Path, mode: str
 ) -> None:
     events = tmp_path / "events.log"
+    release = tmp_path / "release"
     names = ("alpha", "beta", "gamma")
     manifests = [
         UnitManifest(
@@ -376,11 +377,12 @@ async def test_same_tier_slow_units_stop_in_parallel_preserving_result_order(
                 str(tmp_path / f"ready-{name}"),
                 str(events),
                 name,
-                "0.3",
+                "0",
+                str(release),
             ),
             RestartPolicy.ALWAYS,
             "root",
-            stop_timeout_s=5.0,
+            stop_timeout_s=10.0,
             stop_tier=1,
         )
         for name in names
@@ -392,28 +394,39 @@ async def test_same_tier_slow_units_stop_in_parallel_preserving_result_order(
         clock=system_clock(),
         root_pid=os.getpid(),
     )
+
+    async def release_after_signals() -> None:
+        try:
+            async with asyncio.timeout(5):
+                while not events.exists() or len(events.read_text().splitlines()) < len(names):
+                    await asyncio.sleep(0.02)
+            assert set(events.read_text().splitlines()) == {f"term {name}" for name in names}
+        finally:
+            release.touch()
+
     await owner.start()
-    for name in names:
-        await wait_file(tmp_path / f"ready-{name}")
     try:
-        if mode == "down_root":
-            result = await asyncio.wait_for(owner.down("root"), timeout=0.55)
-            units = cast("list[dict[str, object]]", result["units"])
-            assert [row["id"] for row in units] == list(names)
-            assert all(row["action"] == "stopped" for row in units)
-        elif mode == "concurrent_down":
-            results = await asyncio.wait_for(
-                asyncio.gather(*(owner.down(name) for name in names)), timeout=0.55
-            )
-            assert [cast("list[dict[str, object]]", r["units"])[0]["id"] for r in results] == list(
-                names
-            )
-        else:
-            await asyncio.wait_for(owner.shutdown(), timeout=0.55)
+        for name in names:
+            await wait_file(tmp_path / f"ready-{name}")
+        async with asyncio.TaskGroup() as tasks:
+            _ = tasks.create_task(release_after_signals())
+            if mode == "down_root":
+                result = await owner.down("root")
+                units = cast("list[dict[str, object]]", result["units"])
+                assert [row["id"] for row in units] == list(names)
+                assert all(row["action"] == "stopped" for row in units)
+            elif mode == "concurrent_down":
+                results = await asyncio.gather(*(owner.down(name) for name in names))
+                units = [cast("list[dict[str, object]]", result["units"])[0] for result in results]
+                assert [row["id"] for row in units] == list(names)
+                assert all(row["action"] == "stopped" for row in units)
+            else:
+                await owner.shutdown()
         recorded = events.read_text(encoding="utf-8").splitlines()
         assert set(recorded[:3]) == {f"term {name}" for name in names}
         assert set(recorded[3:]) == {f"exit {name}" for name in names}
     finally:
+        release.touch()
         await owner.shutdown()
 
 

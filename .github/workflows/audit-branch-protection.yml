@@ -12,7 +12,6 @@ on:
 permissions:
   contents: read
   actions: read
-  issues: write
 
 env:
   UV_FROZEN: "1"
@@ -26,6 +25,7 @@ jobs:
     name: audit branch protection
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    if: github.ref == 'refs/heads/main'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -38,79 +38,34 @@ jobs:
         run: uv sync --frozen
 
       - name: Audit live protection state
-        id: audit
-        continue-on-error: true
         env:
           # The secret is still named `AVA_AUDIT_PAT`: GitHub cannot rename a secret
           # without discarding its value, and this one predates the product rename. The
           # name is the only remnant — nothing else here reads the old brand.
           GH_TOKEN: ${{ secrets.AVA_AUDIT_PAT }}
-        shell: bash
-        run: |
-          set -o pipefail
-          uv run python scripts/audit/branch_protection.py --json 2>&1 | tee /tmp/audit.out
+        run: uv run python scripts/audit/branch_protection.py --json
 
-      # `if:` stays `steps.audit.outcome == 'failure'` with no status function on purpose.
-      # The audit step carries `continue-on-error: true`, so the job is still `success()`
-      # and the implicit `success()` GHA adds does not skip this step. Writing
-      # `failure() && ...` here would skip it instead: a continue-on-error step never fails
-      # the job, so `failure()` is always false at this point.
-      #
-      # An audit that could not measure is as urgent as one that measured drift. Until
-      # this step covered `AUDIT_RESULT=error`, an unset token made the audit report
-      # "error" every week while the only signal was a red scheduled run nobody reads
-      # (2026-10-19 through 2026-11-02, three consecutive Mondays).
-      - name: Alert on drift or on an audit that could not measure
-        if: steps.audit.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          result="$(grep '^AUDIT_RESULT=' /tmp/audit.out | tail -n 1)"
-          case "$result" in
-            AUDIT_RESULT=drift) headline='Branch-protection drift is still present:' ;;
-            AUDIT_RESULT=error) headline='The branch-protection audit could not measure the live state:' ;;
-            *) exit 1 ;;
-          esac
-
-          marker='<!-- branch-protection-audit-drift -->'
-          report="$(cat /tmp/audit.out)"
-          gh api --method GET "repos/${GITHUB_REPOSITORY}/issues" \
-            -f state=open -f per_page=100 --paginate \
-            --jq '.[] | select(has("pull_request") | not) | select((.body // "") | contains("<!-- branch-protection-audit-drift -->")) | .number' \
-            > /tmp/branch-protection-issues
-          issue_number="$(sed -n '1p' /tmp/branch-protection-issues)"
-          body="$marker
-
-          $headline
-
-          \`\`\`json
-          $report
-          \`\`\`"
-          if [ -n "$issue_number" ]; then
-            gh api --method POST \
-              "repos/${GITHUB_REPOSITORY}/issues/${issue_number}/comments" \
-              -f body="$body"
-          else
-            gh issue create --title "Branch-protection audit needs attention" --body "$body"
-          fi
-          exit 1
-
-      - name: Close resolved drift alerts
-        if: steps.audit.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          gh api --method GET "repos/${GITHUB_REPOSITORY}/issues" \
-            -f state=open -f per_page=100 --paginate \
-            --jq '.[] | select(has("pull_request") | not) | select((.body // "") | contains("<!-- branch-protection-audit-drift -->")) | .number' \
-            > /tmp/branch-protection-issues
-          while IFS= read -r issue_number; do
-            [ -n "$issue_number" ] || continue
-            gh api --method POST \
-              "repos/${GITHUB_REPOSITORY}/issues/${issue_number}/comments" \
-              -f body="Branch-protection drift resolved."
-            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/${issue_number}" \
-              -f state=closed -f state_reason=completed
-          done < /tmp/branch-protection-issues
+  report-result:
+    needs: [audit]
+    if: >-
+      !cancelled() && github.repository == 'zhiyuan-zhang0206/Meiva' &&
+      github.ref == 'refs/heads/main' &&
+      contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) &&
+      (needs.audit.result == 'success' || needs.audit.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sync-ci-issue
+        with:
+          marker: branch-protection-audit-drift
+          source-jobs: '{"^audit branch protection$": 1}'
+          title: 'Branch-protection audit needs attention'
+          result: ${{ needs.audit.result }}

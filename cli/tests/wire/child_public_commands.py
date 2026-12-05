@@ -43,7 +43,6 @@ def direct(mode: str) -> int:
             owner_agent_id=None,
             timezone=None,
             timeout_seconds=600,
-            on_owner_terminate=None,
             idempotency_key="key",
         )
     if mode == "schedules-xor-both":
@@ -61,7 +60,6 @@ def direct(mode: str) -> int:
             owner_agent_id=None,
             timezone=None,
             timeout_seconds=600,
-            on_owner_terminate=None,
             idempotency_key="key",
         )
     if mode == "schedules-update-empty":

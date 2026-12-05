@@ -52,9 +52,8 @@ and its own SIGTERM exit settles the running turns
 When `--message TEXT` is given on a smooth stop or restart (both `--only agent-host` and
 service-tree scopes) that stops `agent-host`, `execute` stages `$MEIVA_HOME/run/host-exit-message.json`
 before signalling services and passes `message` into `CloseShellSessions` for busy shell closure
-notices; if `agent-host` was already down and left the file unconsumed, `execute.flush_unconsumed_exit_notes`
-writes the passive idle notes best-effort before any data-plane stop. `--mode force` clears any
-staged exit message without writing notices.
+notices. A smooth stop clears any staged message left after agent-host goes down.
+`--mode force` clears any staged exit message without writing notices.
 
 Test harness details live in [Stop and restart test harness](stop-test-harness.md).
 `stop/shell_sessions` and `data_plane/maintenance_stop` verify

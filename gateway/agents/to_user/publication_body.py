@@ -3,7 +3,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from uuid import UUID
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 from base.agents.history.timeline_item import ResolvedTimelineBody
 from base.agents.runtime_events import reader
@@ -38,8 +38,6 @@ def _load_referenced_events(
 def _group_events_by_mode(
     referenced: Sequence[StoredPublication],
     events_by_key: dict[_EventKey, reader.EventRow],
-    *,
-    require_body: bool,
 ) -> dict[_ModeGroup, list[reader.EventRow]]:
     events_by_group: dict[_ModeGroup, list[reader.EventRow]] = defaultdict(list)
     seen_by_group: dict[_ModeGroup, set[int]] = defaultdict(set)
@@ -49,8 +47,6 @@ def _group_events_by_mode(
             continue
         event = events_by_key.get((row.agent_id, key))
         if event is None:
-            if require_body:
-                raise HTTPException(503, "Publication source is temporarily unavailable")
             continue
         group_key = (row.agent_id, row.mode)
         if event.seq not in seen_by_group[group_key]:
@@ -63,9 +59,7 @@ def _hydrate_row(
     row: StoredPublication,
     events_by_key: dict[_EventKey, reader.EventRow],
     resolved_by_group: dict[_ModeGroup, dict[int, ResolvedTimelineBody]],
-    *,
-    require_body: bool,
-) -> UserMessage | None:
+) -> UserMessage:
     key = row.runtime_source_key
     if key is None:
         return row.with_content(row.content)
@@ -79,14 +73,12 @@ def _hydrate_row(
         item = resolved.item
         if item.kind == "agent_chat" and item.user_facing:
             return row.with_content(item.payload)
-    if require_body:
-        raise HTTPException(503, "Publication source is temporarily unavailable")
-    return None
+    return row.with_content(None).model_copy(update={"body_state": "temporarily_unavailable"})
 
 
 async def publication_bodies(
-    request: Request, rows: Sequence[StoredPublication], *, require_body: bool = True
-) -> list[UserMessage | None]:
+    request: Request, rows: Sequence[StoredPublication]
+) -> list[UserMessage]:
     if not rows:
         return []
     referenced = [row for row in rows if row.runtime_source_key is not None]
@@ -94,21 +86,12 @@ async def publication_bodies(
         return [row.with_content(row.content) for row in rows]
 
     events_by_key, bindings = await asyncio.to_thread(_load_referenced_events, request, referenced)
-    events_by_group = _group_events_by_mode(referenced, events_by_key, require_body=require_body)
+    events_by_group = _group_events_by_mode(referenced, events_by_key)
     resolved_by_group = {
         group_key: await resolve_rows(request, group_events, bindings, group_key[1])
         for group_key, group_events in events_by_group.items()
     }
-    return [
-        _hydrate_row(row, events_by_key, resolved_by_group, require_body=require_body)
-        for row in rows
-    ]
-
-
-async def publication_body(
-    request: Request, row: StoredPublication, *, require_body: bool = True
-) -> UserMessage | None:
-    return (await publication_bodies(request, [row], require_body=require_body))[0]
+    return [_hydrate_row(row, events_by_key, resolved_by_group) for row in rows]
 
 
 async def latest_publications(
@@ -119,8 +102,5 @@ async def latest_publications(
             return read_publications(conn, agent_id, newest=True, limit=5)
 
     rows = await asyncio.to_thread(read)
-    hydrated = await publication_bodies(request, rows, require_body=False)
-    return [
-        (row, message.content if message is not None else None)
-        for row, message in zip(rows, hydrated, strict=True)
-    ]
+    hydrated = await publication_bodies(request, rows)
+    return [(row, message.content) for row, message in zip(rows, hydrated, strict=True)]

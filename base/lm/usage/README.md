@@ -84,8 +84,7 @@ explicit home and ledger. The Gateway and indexer start consumers even with
 another embedding backend. Overlapping Gateway lifespans keep the same
 receipt workers until the last lifespan exits. Gateway and agent-host shutdown
 close work admission, then asynchronously allow eight seconds for staging and
-one second for Postgres delivery. The staging budget covers a five-second SQLite lock
-wait with time for commit and cleanup. If staging remains unconfirmed, shutdown
+one second for Postgres delivery. If staging remains unconfirmed, shutdown
 logs every affected receipt's full frozen payload before releasing the service.
 A write already in progress may commit after the diagnostic, and replay of the
 same `call_id` remains idempotent. Receipts already staged survive process exit.
@@ -127,11 +126,11 @@ same service home used to bind the ledger. The producer limits admission to
 4,096 rows of up to 8 KiB, including quarantined rows, and limits the database
 to 32,768 pages. These defaults bound the footprint of a prolonged outage
 while reserving space for a substantial local backlog. Concurrent writers
-share admission through a SQLite write transaction in WAL mode. Each staged
-write can wait up to five seconds for a lock. Three bounded backoff retries
-cover transient `SQLITE_BUSY` and `SQLITE_LOCKED` errors, including concurrent
-spool initialization. Each consumer processes
-at most 16 rows per batch. Submissions wake the local consumer immediately.
+share a bounded per-spool file lock from SQLite open through commit and close.
+That keeps cold WAL setup and receipt writes under the same cross-process
+admission. The file lock and SQLite busy handler share one 20-second default
+contention budget. Each consumer processes at most 16 rows per batch.
+Submissions wake the local consumer immediately.
 It rescans at least every 30 seconds when idle, which finds receipts from
 other processes even if their producers exited without signalling.
 
@@ -177,7 +176,9 @@ usage paths continue to own accounting.
 ### Recover a receipt logged during a storage failure
 
 `submit` returns `staged` after durable admission or `fallback_logged` if a
-storage or capacity failure required the log fallback. The same recovery
+storage or capacity failure required the log fallback. File-lock and SQLite
+contention share one wait budget. The fallback reports the payload immediately
+without attempting another spool read. The same recovery
 record is emitted for each accepted entry whose staging remains unconfirmed
 at the end of the shutdown staging budget. A staging job shares one fallback
 record across shutdown and write failures. The fallback record's `receipt_json`

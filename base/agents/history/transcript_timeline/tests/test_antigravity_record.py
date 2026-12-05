@@ -37,6 +37,7 @@ from base.lm.harness.session.transcript.entries import (
 )
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
+    MAX_BLOCK_BYTES,
     FileRow,
     RecordReadBudgetError,
     UnreadRows,
@@ -353,8 +354,6 @@ def test_sealed_batch_excludes_a_rewritten_row_at_the_same_coordinates(tmp_path:
 def test_sealed_batch_reads_tail_window_on_file_larger_than_max_block_bytes(
     tmp_path: Path,
 ) -> None:
-    from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
-
     path = tmp_path / "large.jsonl"
     padding_row = {
         "type": "PLANNER_RESPONSE",
@@ -428,3 +427,51 @@ def test_sealed_batch_reads_tail_window_on_file_larger_than_max_block_bytes(
         )
         == {}
     )
+
+
+def test_sparse_sealed_reply_does_not_expand_lookback_to_previous_large_row(tmp_path: Path) -> None:
+    path = tmp_path / "large-previous-row.jsonl"
+    prior = row("PLANNER_RESPONSE", content="x" * (MAX_BLOCK_BYTES - BLOCK_BYTES // 2))
+    reply = row("PLANNER_RESPONSE", content="Available reply", extra="y" * BLOCK_BYTES)
+    prior_line = (json.dumps(prior) + "\n").encode()
+    reply_line = (json.dumps(reply) + "\n").encode()
+    start = len(prior_line)
+    end = start + len(reply_line)
+    assert start < MAX_BLOCK_BYTES < end
+    _ = path.write_bytes(prior_line + reply_line)
+    batch = RecordBodyBatch(
+        wire_version=1,
+        agent_id=1,
+        epoch=0,
+        harness="antigravity",
+        session_id="large-session",
+        binding_id=UUID(int=2),
+        binding_revision=0,
+        placement_revision=0,
+        record_revision="r1",
+        floor=0,
+        sealed_end=end,
+        seal_anchor="0" * 64,
+        locators=(
+            RecordBodyLocator(
+                seq="1",
+                source_key=source_key(1, "large-session", f"h{start}.0", "reply"),
+                start=start,
+                end=end,
+                block=0,
+                anchor=anchor_digest(reply),
+            ),
+        ),
+    )
+    file = AntigravityRecordFile(path)
+    result = read_sealed_record_bodies(
+        file,
+        batch,
+        start_anchor="0" * 64,
+        policy=ReplyPolicy(False, "naive"),
+        render_tool=format_tool_use,
+        load_sent=lambda _until, _wanted: {},
+        unread=UnreadRows(),
+    )
+    assert result["1"].payload == "Available reply"
+    assert file.bytes_read == len(reply_line) + BLOCK_BYTES + 1

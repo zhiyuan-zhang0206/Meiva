@@ -266,7 +266,6 @@ async def _drain_with(
         drain_s=drain_s,
         read_exit_message=lambda: None,
         read_planned=lambda: False,
-        write_idle_notes=None,
     )
     graceful.request()
     started = asyncio.get_running_loop().time()
@@ -329,38 +328,7 @@ async def test_an_idle_agent_gets_no_restart(cluster: Cluster, loguru_records: L
     assert len(loguru_records.events("host_exit_drained")) == 1
 
 
-# meiva:note
-# The idle agent stays unwoken after host drain, with its passive note waiting in FIFO order.
-async def _assert_idle_passive_note_unwoken(
-    cluster: Cluster, idle_id: int, idle_script: Script, reason: str
-) -> None:
-    assert cluster.inbound(idle_id, "restart") == []
-    [passive_note] = cluster.inbound(idle_id, "system_note")
-    assert (passive_note.source, passive_note.status, reason in passive_note.content) == (
-        RESTART_SOURCE,
-        "pending",
-        True,
-    )
-    assert not await cluster.woken_by_a_new_host(idle_id)
-    assert idle_script.calls == 0
-
-
-async def _assert_idle_passive_note_claimed_fifo(
-    cluster: Cluster, idle_id: int, idle_script: Script, reason: str
-) -> None:
-    await _assert_idle_passive_note_unwoken(cluster, idle_id, idle_script, reason)
-    cluster.send(idle_id, "next task")
-    assert await cluster.woken_by_a_new_host(idle_id)
-    second = await cluster.host()
-    await asyncio.wait_for(second.host.run_turn(idle_id), 30)
-    claimed = [str(m.content) for m in idle_script.histories[0]]
-    positions = [i for i, text in enumerate(claimed) if reason in text or "next task" in text]
-    assert (idle_script.calls, len(positions), reason in claimed[positions[0]]) == (1, 2, True)
-    assert [n.status for n in cluster.inbound(idle_id, "system_note")] == ["done"]
-    await second.close()
-
-
-async def test_exit_message_explains_running_turn_resume_and_leaves_passive_note_for_idle_agent(
+async def test_exit_message_reaches_only_the_running_turn(
     cluster: Cluster,
 ) -> None:
     reason = "Zhiyuan rolling out #9999"
@@ -385,7 +353,10 @@ async def test_exit_message_explains_running_turn_resume_and_leaves_passive_note
     [resume_note] = cluster.inbound(running_id, "system_note")
     assert f"while your turn was unfinished: {reason}\n" in resume_note.content
     assert await cluster.woken_by_a_new_host(running_id)
-    await _assert_idle_passive_note_claimed_fifo(cluster, idle_id, idle_script, reason)
+    assert cluster.inbound(idle_id, "restart") == []
+    assert cluster.inbound(idle_id, "system_note") == []
+    assert not await cluster.woken_by_a_new_host(idle_id)
+    assert idle_script.calls == 0
 
 
 def test_a_real_sigterm_drains_instead_of_interrupting_and_a_second_one_is_ignored() -> None:

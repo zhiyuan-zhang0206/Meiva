@@ -263,7 +263,6 @@ def _run_shutdown(failure: str, *, home: Path) -> None:
                     write_restart=_noop_restart,
                     read_exit_message=lambda: None,
                     read_planned=lambda: False,
-                    write_idle_notes=None,
                     pidfile=pidfile,
                 )
             )

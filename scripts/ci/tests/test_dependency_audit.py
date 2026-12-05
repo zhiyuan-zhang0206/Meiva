@@ -259,7 +259,7 @@ def test_report_runs_the_canonical_uv_pin(tmp_path: Path) -> None:
         "json",
     ]
     report = output.read_text()
-    assert report.startswith(audit.MARKER)
+    assert report.startswith("Weekly dependency audit")
     assert "| high | sample |" in report
     for name in pins:
         assert f"| {name} |" in report
@@ -294,53 +294,11 @@ def test_issue_is_actionable_on_high_unknown_or_a_behind_binary_only() -> None:
     assert audit.is_actionable([], [_binary("1.0", "1.1")])
 
 
-def test_report_orders_by_severity_and_carries_the_marker() -> None:
+def test_report_orders_by_severity() -> None:
     report = audit.render([_vuln("low"), _vuln("critical")], [_binary("1.0", "1.1")])
-    assert report.startswith(audit.MARKER)
+    assert report.startswith("Weekly dependency audit")
     assert report.index("| critical |") < report.index("| low |")
     assert "| x | 1.0 | 1.1 | src | behind |" in report
-
-
-class _FakeGh:
-    def __init__(self, open_numbers: list[int]) -> None:
-        self.calls: list[list[str]] = []
-        self._open = open_numbers
-
-    def __call__(self, argv: list[str]) -> str:
-        self.calls.append(argv)
-        if "--paginate" in argv:
-            return "\n".join(map(str, self._open))
-        if argv[:2] == ["issue", "create"]:
-            return "https://github.com/o/r/issues/9\n"
-        return ""
-
-
-def test_actionable_run_updates_the_existing_issue_instead_of_opening_another() -> None:
-    gh = _FakeGh([4])
-    assert audit.sync_issue("o/r", "body", actionable=True, gh=gh) == "updated #4"
-    assert not any(c[:2] == ["issue", "create"] for c in gh.calls)
-    assert gh.calls[-1][:4] == ["api", "--method", "PATCH", "repos/o/r/issues/4"]
-
-
-def test_actionable_run_with_no_issue_opens_one() -> None:
-    gh = _FakeGh([])
-    assert audit.sync_issue("o/r", "body", actionable=True, gh=gh).startswith("opened ")
-
-
-def test_clean_run_closes_the_open_issue_and_a_clean_repo_does_nothing() -> None:
-    gh = _FakeGh([4])
-    assert audit.sync_issue("o/r", "body", actionable=False, gh=gh) == "closed 1 issue(s)"
-    assert any("state=closed" in c for c in gh.calls)
-    quiet = _FakeGh([])
-    assert audit.sync_issue("o/r", "body", actionable=False, gh=quiet) == "closed 0 issue(s)"
-    assert len(quiet.calls) == 1
-
-
-def test_issue_lookup_filters_on_the_marker_and_skips_pull_requests() -> None:
-    gh = _FakeGh([])
-    audit.sync_issue("o/r", "body", actionable=False, gh=gh)
-    jq = gh.calls[0][gh.calls[0].index("--jq") + 1]
-    assert audit.MARKER in jq and 'has("pull_request") | not' in jq
 
 
 def test_bare_stdlib_script_help_requires_no_repository_or_site_imports(tmp_path: Path) -> None:
@@ -360,7 +318,7 @@ def test_bare_stdlib_script_help_requires_no_repository_or_site_imports(tmp_path
     )
     assert result.returncode == 0, result.stderr
     assert "Weekly dependency audit report" in result.stdout
-    assert "--sync-issue" in result.stdout
+    assert "--github-output" in result.stdout
 
 
 def test_github_failure_preserves_command_error_before_report_or_http(tmp_path: Path) -> None:

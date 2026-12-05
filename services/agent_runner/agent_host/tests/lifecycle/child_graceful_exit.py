@@ -71,7 +71,6 @@ async def _run() -> dict[str, Any]:
         write_restart=write_restart,
         read_exit_message=lambda: None,
         read_planned=lambda: False,
-        write_idle_notes=None,
     )
     return {"restarts_for": restarts_for, "turn_settled": task.done(), "repeats": repeats}
 

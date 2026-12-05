@@ -107,21 +107,28 @@ class RecordFile:
         self.prepare_anchor(offset)
 
     def sealed_rows(
-        self, floor: int, end: int, *, anchors: tuple[str, str] | None = None
+        self,
+        floor: int,
+        end: int,
+        *,
+        anchors: tuple[str, str] | None = None,
+        lookback: int = 0,
     ) -> Block | None:
-        low = max(0, floor - 1)
+        read_floor = max(0, floor - lookback)
+        low = max(0, read_floor - 1)
         if end - low > MAX_BLOCK_BYTES:
             raise RecordReadBudgetError("The sealed record extent exceeds the read budget")
         data = self._sealed_bytes(low, end)
-        if floor:
-            if data[:1] != b"\n":
-                return None
-            data = data[1:]
-        if len(data) != end - floor or not data.endswith(b"\n"):
+        boundary = floor - low
+        if len(data) != end - low or not data.endswith(b"\n"):
             return None
-        if anchors is not None and extend_jsonl_anchor(anchors[0], data) != anchors[1]:
+        if floor and data[boundary - 1 : boundary] != b"\n":
             return None
-        return Block(floor, end, _file_rows(floor, data))
+        if anchors is not None and extend_jsonl_anchor(anchors[0], data[boundary:]) != anchors[1]:
+            return None
+        prefix = data.find(b"\n") + 1 if read_floor else 0
+        start = low + prefix
+        return Block(start, end, _file_rows(start, data[prefix:]))
 
     def _sealed_bytes(self, low: int, end: int) -> bytes:
         with self._path.open("rb", buffering=0) as handle:

@@ -177,7 +177,7 @@ def test_an_unwritable_notice_is_loud_and_does_not_fail_the_stop(
     assert name in err and "agent 987" in err and "could not be written" in err
 
 
-def test_stop_message_reaches_closed_shell_notice_and_flushes_idle_note_without_live_agent_host(
+def test_stop_message_reaches_closed_shell_without_broadcast_when_agent_host_is_down(
     redis_url: str,
     home: Path,
     pty_reaper: PtyReaper,
@@ -231,13 +231,7 @@ def test_stop_message_reaches_closed_shell_notice_and_flushes_idle_note_without_
     closure_content, closure_msg = closure_row
     assert isinstance(closure_content, str)
     assert closure_msg == reason and f"Message: {reason}" in closure_content
-    assert len(idle_rows) == 1
-    idle_row: tuple[object, ...] = idle_rows[0]
-    idle_source, idle_content, idle_payload = idle_row
-    assert idle_source == "system:restart"
-    assert isinstance(idle_content, str)
-    assert reason in idle_content
-    assert idle_payload == {"note_tag": "lifecycle_restart", "passive": True}
+    assert idle_rows == []
 
     write_host_exit_message(home, "stale note before force stop")
     forced = do_stop(

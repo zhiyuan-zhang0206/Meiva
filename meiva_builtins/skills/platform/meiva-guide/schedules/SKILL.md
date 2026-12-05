@@ -35,7 +35,7 @@ check = meiva.schedules.every(
 )
 nightly = meiva.schedules.cron(
     "0 3 * * *", name="nightly-review", message="Review the nightly evidence.",
-    on_owner_terminate="keep",
+    owner_agent_id=None, target_agent_id=42,
 )
 ```
 
@@ -71,9 +71,10 @@ Local files belong to that machine; do not assume shared storage across hosts.
 
 SDK creation defaults to `owner_agent_id="self"`. Pass an explicit agent id to
 place work with another owner, or `None` for a system schedule. Owner placement
-follows the owner's machine unless `machine` is supplied. Owned schedules default
-to `on_owner_terminate="cancel"`: an operator release cancels unfinished work and
-stops active fires. Choose `"keep"` explicitly when work must outlive that owner.
+follows the owner's machine unless `machine` is supplied. Agent release cancels
+unfinished owned schedules and stops active fires. Use a system schedule for work
+that must continue independently. A system schedule with a message payload needs
+an explicit target agent.
 An owned payload retains schedule provenance and owner identity; it does not
 own the agent's turn and cannot restart the owner through `meiva.self`.
 
@@ -90,16 +91,15 @@ the run outcome and logs before claiming the work succeeded.
 `meiva schedules create NAME` takes exactly one trigger (`--at` with an aware
 ISO timestamp, `--cron` expression, or `--every` seconds) and exactly one payload
 (`--script` source, `--script-file` path or `-` for stdin, or `--message` text).
-Use `--owner-agent-id`, `--target-agent-id`, `--on-owner-terminate cancel|keep`,
-`--timeout-seconds`, `--machine`, and `--timezone` to make placement and lifetime
-explicit. CLI creation without an owner creates a system schedule.
+Use `--owner-agent-id`, `--target-agent-id`, `--timeout-seconds`, `--machine`,
+and `--timezone` to specify ownership, delivery, and placement. CLI creation
+without an owner creates a system schedule.
 
 ```bash
 meiva schedules create nightly-review --cron '0 3 * * *' \
-  --message 'Review the nightly evidence.' --owner-agent-id 42 \
-  --target-agent-id 42 --on-owner-terminate keep --timeout-seconds 60
+  --message 'Review the nightly evidence.' --target-agent-id 42 --timeout-seconds 60
 meiva schedules create check-result --every 60 --script-file check.py \
-  --owner-agent-id 42 --machine ubuntu --on-owner-terminate cancel
+  --owner-agent-id 42 --machine ubuntu
 ```
 
 Use `meiva schedules ls`, `get`, `logs`, `runs`, `enable`, `disable`, `cancel`,

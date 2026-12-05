@@ -5,10 +5,11 @@
 from typing import Literal
 
 from agent.ownership.lifecycle_plan import (
-    RuntimeOwnershipLostError as RuntimeOwnershipLostError,
+    ResumeNote,
+    owns_inbound_row,
 )
 from agent.ownership.lifecycle_plan import (
-    owns_inbound_row,
+    RuntimeOwnershipLostError as RuntimeOwnershipLostError,
 )
 from base.agents.incarnation.lifecycle_commands import (
     CLOSE_NATIVE_FOREGROUND_STOPS,
@@ -16,6 +17,7 @@ from base.agents.incarnation.lifecycle_commands import (
 )
 from base.agents.incarnation.write_lease import lock_owner, lock_runtime_writer
 from base.db.protocols import AsyncConnectionLike
+from base.deploy.lifecycle.host_exit_message import HOST_RESTART_SOURCE
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 
 
@@ -57,3 +59,23 @@ async def close_admitted_native_inbounds(
         _ = await conn.execute(
             CONSUME_LEGACY_NATIVE_CLAIMS, (unknown, incarnation.agent_id, unknown)
         )
+
+
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md
+async def queue_restart_note(
+    conn: AsyncConnectionLike, agent_id: int, note: ResumeNote, *, continuing_turn: bool
+) -> None:
+    if continuing_turn and note.source == HOST_RESTART_SOURCE:
+        _ = await conn.execute(
+            "UPDATE inbound_messages SET status='done', "
+            "payload=payload || jsonb_build_object('consumed_without_execution',true, "
+            "'discard_reason','superseded_host_restart') "
+            "WHERE agent_id=%s AND kind='system_note' AND source=%s "
+            "AND payload->>'note_tag'=%s AND status='pending' AND claimed_at IS NULL",
+            (agent_id, note.source, note.note_tag),
+        )
+    _ = await conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source,payload) "
+        "VALUES(%s,%s,'system_note',%s,jsonb_build_object('note_tag',%s::text))",
+        (agent_id, note.content, note.source, note.note_tag),
+    )

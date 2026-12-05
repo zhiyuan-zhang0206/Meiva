@@ -8,14 +8,15 @@ import json
 import logging
 import os
 import sys
-import time
 import types
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
+from base.clock.tests.fakes import clock_at
 from base.cluster.dataplane.direct_url import ClusterDirectUrl
 from base.config.tests.configuration import snapshot_process_config
 from base.daemon.health import DaemonProbe
@@ -232,18 +233,21 @@ def test_drill_heartbeat_probe_requires_freshness(tmp_path: Path) -> None:
     heartbeat_dir.mkdir()
     beat = heartbeat_dir / "u1.beat"
     beat.touch()
+    instant = datetime(2026, 8, 1, 12, tzinfo=UTC)
+    stamp = instant.timestamp()
+    os.utime(beat, (stamp, stamp))
     probe = drill.liveness_probe(
         _TreeStub(_view({"id": "u1", "state": "running", "pid": os.getpid()})),
         "u1",
         heartbeat_dir=heartbeat_dir,
-        clock=system_clock(),
+        clock=clock_at(instant),
     )
 
     fresh = probe()
     assert fresh.verdict.value == "alive"
     assert "heartbeat" in fresh.detail
 
-    stale_at = time.time() - 30.0
+    stale_at = stamp - 30.0
     os.utime(beat, (stale_at, stale_at))
     stale = probe()
     assert stale.verdict.value == "down"

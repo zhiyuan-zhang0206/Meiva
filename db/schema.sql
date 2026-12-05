@@ -1384,8 +1384,6 @@ CREATE TABLE schedules (
     interval_seconds      INTEGER CHECK (interval_seconds IS NULL OR interval_seconds >= 30),
     timezone              TEXT NOT NULL DEFAULT 'UTC',
     timeout_seconds       INTEGER NOT NULL DEFAULT 600 CHECK (timeout_seconds > 0),
-    on_owner_terminate    TEXT NOT NULL DEFAULT 'cancel'
-                          CHECK (on_owner_terminate IN ('cancel', 'keep')),
     CONSTRAINT schedules_trigger_payload_check CHECK (
         (trigger_kind = 'at' AND run_at IS NOT NULL AND cron_expr IS NULL AND interval_seconds IS NULL)
         OR (trigger_kind = 'cron' AND run_at IS NULL AND cron_expr IS NOT NULL AND interval_seconds IS NULL)
@@ -1399,17 +1397,15 @@ COMMENT ON COLUMN schedules.machine IS
 COMMENT ON COLUMN schedules.owner_plugin IS
     'Plugin directory name that owns and declared this schedule; NULL for operator-created and core builtin schedules.';
 COMMENT ON COLUMN schedules.owner_agent_id IS
-    'Agent this schedule speaks as and whose workspace contains its declarative run files; NULL means a system-level schedule. The SDK/API may assign it and default placement to that agent''s machine. Written into MEIVA_AGENT_ID and schedule_runs.agent_id; it controls attribution and locality, not additional authority.';
+    'Agent this schedule speaks as and whose workspace contains its declarative run files; NULL means a system-level schedule. The SDK/API may assign it and default placement to that agent''s machine. Written into MEIVA_AGENT_ID and schedule_runs.agent_id. It controls attribution, locality, and cancellation on owner release.';
 COMMENT ON COLUMN schedules.created_by_agent_id IS
-    'Agent that created this schedule (provenance only). Does not affect execution identity, workspace, machine placement, or on_owner_terminate lifecycle cancellation.';
+    'Agent that created this schedule (provenance only). Does not affect execution identity, workspace, machine placement, or cancellation on owner release.';
 COMMENT ON COLUMN schedules.secret_env_vars IS
     'Environment variable names injected into this schedule''s session at launch.';
 COMMENT ON COLUMN schedules.trigger_kind IS
     'Execution model: at/cron/every are declarative single-round triggers.';
 COMMENT ON COLUMN schedules.next_launch_at IS
     'The next declarative slot eligible to launch; NULL for completed/cancelled/disabled schedules.';
-COMMENT ON COLUMN schedules.on_owner_terminate IS
-    'cancel disables unfinished work when its owner agent terminates; keep leaves it independent of owner lifecycle.';
 CREATE INDEX ON schedules (enabled);
 CREATE INDEX schedules_machine_enabled_idx ON schedules (machine, enabled);
 CREATE INDEX schedules_owner_plugin_idx ON schedules (owner_plugin) WHERE owner_plugin IS NOT NULL;
@@ -1514,7 +1510,6 @@ BEGIN
                 next_launch_at = NULL,
                 updated_at = now()
             WHERE owner_agent_id = NEW.id
-              AND on_owner_terminate = 'cancel'
               AND status NOT IN ('completed', 'cancelled')
             RETURNING id, name
         )
@@ -1525,8 +1520,7 @@ BEGIN
             INSERT INTO inbound_messages (agent_id, content, kind, source, payload)
             VALUES (
                 NEW.id,
-                'Owner termination cancelled these schedules '
-                || '(on_owner_terminate=cancel):' || E'\n' || cancelled_schedules,
+                'Owner termination cancelled these schedules:' || E'\n' || cancelled_schedules,
                 'system_note', 'system:schedules',
                 '{"note_tag": "lifecycle_terminate", "passive": true}'::jsonb
             );
@@ -2177,6 +2171,10 @@ INSERT INTO schema_migrations (name) VALUES ('20261103T105346_schedule-owner-age
 INSERT INTO schema_migrations (name) VALUES ('20261103T142200_schedule-owner-provisioning');
 INSERT INTO schema_migrations (name) VALUES ('20261116T190521_declarative-schedules');
 INSERT INTO schema_migrations (name) VALUES ('20261117T100900_drop-schedule-daemon-trigger');
+INSERT INTO schema_migrations (name) VALUES ('20261121T044310_preserve-schedules-on-restart');
+INSERT INTO schema_migrations (name) VALUES ('20261121T150821_system-note-requires-note-tag');
+INSERT INTO schema_migrations (name) VALUES ('20261122T155500_schedule-created-by-agent');
+INSERT INTO schema_migrations (name) VALUES ('20261205T041400_drop-schedule-owner-terminate');
 INSERT INTO schema_migrations (name) VALUES ('20261123T184513_llm-usage-ledger');
 INSERT INTO schema_migrations (name) VALUES ('20261124T094903_llm-usage-ledger-price-only');
 INSERT INTO schema_migrations (name) VALUES ('20261125T062000_agent-harness-epochs');

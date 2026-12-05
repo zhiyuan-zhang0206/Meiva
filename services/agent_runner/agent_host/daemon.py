@@ -62,7 +62,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.execution.parent_facts import ParentFacts
 from agent.llm import execute_code
-from agent.ownership.hosted import settle_running_rows_at_start
+from agent.ownership.boot_recovery import recover_interrupted_turns_at_start
 from base.agents.context.clients import ClientSet
 from base.api_contracts.usage import ScheduledUsageReceipt
 from base.clock import Clock
@@ -134,7 +134,6 @@ from .lifecycle.configuration import (
 from .lifecycle.graceful_exit import (
     OwedRestart,
     serve_until_exit,
-    write_exit_idle_notes,
     write_exit_restart,
 )
 from .lifecycle.instance import take_instance_lock
@@ -360,7 +359,6 @@ async def serve_host_lifecycle(
     write_restart: Callable[[int, str | None], Awaitable[OwedRestart]],
     read_exit_message: Callable[[], str | None],
     read_planned: Callable[[], bool],
-    write_idle_notes: Callable[[str, frozenset[int]], Awaitable[int]] | None,
     clients: ClientSet | None = None,
     usage_receipts: UsageReceiptRuntime | None = None,
     instance_lock: int | None = None,
@@ -374,7 +372,9 @@ async def serve_host_lifecycle(
         await beat_tasks.__aenter__()
         beat = beat_tasks.create_task(beat_coro, name="host-ownership-heartbeat")
         settled = await settle_coro
-        logger.info("hosted boot settle: settled {n} stale running row(s)", n=len(settled))
+        logger.info(
+            "hosted boot settle: reconciled {n} agent(s) with interrupted work", n=len(settled)
+        )
         health = await open_health
         logger.info("hosted agent-runner started", event="host_started")
         try:
@@ -385,7 +385,6 @@ async def serve_host_lifecycle(
                 write_restart=write_restart,
                 read_exit_message=read_exit_message,
                 read_planned=read_planned,
-                write_idle_notes=write_idle_notes,
             )
         finally:
             try:
@@ -590,7 +589,7 @@ async def run(
                 bus,
                 read_alert_seconds=lambda: config.view.daemon.host_admission_wait_alert_seconds,
             ),
-            settle_coro=settle_running_rows_at_start(control_pool, local_machine),
+            settle_coro=recover_interrupted_turns_at_start(control_pool, local_machine),
             open_health=start_health_server(
                 "agent_host",
                 endpoint.health_port,
@@ -667,7 +666,6 @@ async def run(
             write_restart=partial(write_exit_restart, db, bus),
             read_exit_message=partial(consume_host_exit_message, home),
             read_planned=lambda: operator_stop_in_progress(home, now=stamping.clock.monotonic()),
-            write_idle_notes=partial(write_exit_idle_notes, db, local_machine),
             clients=clients,
             usage_receipts=usage_receipts,
             instance_lock=instance_lock,

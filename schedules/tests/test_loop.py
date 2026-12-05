@@ -23,6 +23,7 @@ from typing import Any, NoReturn
 import psycopg
 import pytest
 
+from base.clock.tests.fakes import clock_at
 from base.daemon.schedules.heartbeat import Beat, beat_path, read_beat
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
@@ -341,7 +342,7 @@ def _run_until_killed(
         fire,
         schedule_id=schedule_id,
         started_at=started_at,
-        clock=lambda: datetime.now(UTC),
+        clock=clock_at(_FIVE).now,
         home=home,
     )
 
@@ -355,7 +356,7 @@ def test_run_loop_claims_a_due_slot_in_its_own_process(
     outcomes = context.Queue()
     worker = context.Process(
         target=_run_until_killed,
-        args=(schedule_id, datetime.now(UTC) - timedelta(minutes=10), outcomes),
+        args=(schedule_id, _FIVE - timedelta(minutes=10), outcomes),
         kwargs={"database_gate": database_gate, "home": tmp_path},
     )
 
@@ -388,7 +389,7 @@ def test_run_loop_writes_the_round_heartbeat_its_manager_reads(
     outcomes = context.Queue()
     worker = context.Process(
         target=_run_until_killed,
-        args=(schedule_id, datetime.now(UTC) - timedelta(minutes=10), outcomes),
+        args=(schedule_id, _FIVE - timedelta(minutes=10), outcomes),
         kwargs={"database_gate": database_gate, "home": tmp_path},
     )
 

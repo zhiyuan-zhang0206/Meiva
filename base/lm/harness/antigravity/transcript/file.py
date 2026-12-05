@@ -188,8 +188,6 @@ class AntigravityRecordFile(RecordFile):
             return self._enrich(block, bound={})
         try:
             ledger = load_ledger(self._inputs, max_bytes=MAX_SCAN_BYTES)
-        except RecordReadBudgetError:
-            raise
         except (ValueError, RecursionError):
             return self._enrich(replace(block, unavailable_offsets=inputs), bound={})
         rows = [(file.offset, file.row) for file in block.rows if file.offset in inputs]
