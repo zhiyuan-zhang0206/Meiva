@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TextIO
@@ -259,23 +259,26 @@ def _monotonic() -> float:
 
 
 @contextlib.contextmanager
-def _bounded_file_lock(path: Path, timeout_s: float) -> Generator[None]:
-    """`file_lock`'s bounded mode — poll non-blocking take until deadline."""
+def bounded_file_lock(path: Path, *, timeout_s: float) -> Generator[Callable[[], float]]:
+    """Hold an exclusive lock and yield the remaining seconds on its wait budget."""
+    deadline = _monotonic() + timeout_s
+
+    def time_left() -> float:
+        return max(0.0, deadline - _monotonic())
+
+    path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        deadline: float | None = None
         while not _take_nonblocking(fd):
-            now = _monotonic()
-            if deadline is None:
-                deadline = now + timeout_s
-            if now >= deadline:
+            remaining = time_left()
+            if remaining <= 0:
                 raise LockTimeoutError(
                     f"could not take {path} within {timeout_s:g}s — another "
                     f"process holds it; it is released when that process exits"
                 )
-            time.sleep(_LOCK_POLL_S)
+            time.sleep(min(_LOCK_POLL_S, remaining))
         try:
-            yield
+            yield time_left
         finally:
             with contextlib.suppress(OSError):
                 import fcntl
@@ -293,11 +296,11 @@ def file_lock(path: Path, *, timeout_s: float | None = None) -> Generator[None]:
     unbounded default keeps historical caller behavior. The OS drops the lock
     on process exit, including a crash.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
     if timeout_s is not None:
-        with _bounded_file_lock(path, timeout_s):
+        with bounded_file_lock(path, timeout_s=timeout_s):
             yield
         return
+    path.parent.mkdir(parents=True, exist_ok=True)
     import fcntl
 
     with path.open("w") as f:
