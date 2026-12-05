@@ -44,7 +44,6 @@ def list_pending_inbounds(
             "OR (ib.payload->{picked_up}='true'::jsonb AND ib.id=ANY({ids}::bigint[]) AND ib.id IN ("
             "    SELECT event.fact_ref FROM agent_runtime_streams stream "
             "    JOIN agent_runtime_events event ON event.agent_id=stream.agent_id "
-            "    AND event.context_id=stream.context_id AND event.epoch=stream.epoch "
             "    WHERE stream.agent_id={agent} AND stream.active "
             "      AND event.kind='input_ack' AND event.provenance='inbound' "
             "      AND event.block_id IS NOT NULL AND event.visible "

@@ -229,7 +229,7 @@ class RecordTimeline:
             record_input_locators(binding.harness, rows, projected, settlement.row_digests),
         )
         settlement.configure_publication(boundary, source.watermark.legacy_settled_cut)
-        display = await without_indexed_pickups(conn, binding.agent_id, scope, projected)
+        display = await without_indexed_pickups(conn, binding.agent_id, projected)
         events, effects = index_record_rows(
             binding,
             boundary.offset,

@@ -20,7 +20,6 @@ from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.session.transcript.record_file import FileRow
 from base.log import logger
 from services.agent_runner.agent_host.runtime_timeline import (
-    TimelineScope,
     external_input_pickup_key,
     external_input_turn_id,
     timeline_id,
@@ -29,7 +28,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import RE
 
 
 async def without_indexed_pickups(
-    conn: AsyncConnection, agent_id: int, scope: TimelineScope, projected: Projected
+    conn: AsyncConnection, agent_id: int, projected: Projected
 ) -> Projected:
     inbound_ids = {
         entry.item.inbound_id
@@ -42,14 +41,13 @@ async def without_indexed_pickups(
         conn,
         IdRow,
         """
-        SELECT DISTINCT fact_ref AS id FROM agent_runtime_events
-        WHERE agent_id=%s AND epoch=%s AND context_id=%s AND visible
-          AND kind='input_ack' AND block_id IS NOT NULL AND source_key=ANY(%s)
+        SELECT DISTINCT e.fact_ref AS id FROM agent_runtime_events e
+        JOIN agent_runtime_streams s ON s.agent_id=e.agent_id
+        WHERE e.agent_id=%s AND e.visible AND e.seq>s.retention_floor
+          AND e.kind='input_ack' AND e.block_id IS NOT NULL AND e.source_key=ANY(%s)
         """,
         (
             agent_id,
-            scope.epoch,
-            scope.context_id,
             [
                 key_bytes(external_input_pickup_key(agent_id, inbound_id))
                 for inbound_id in inbound_ids

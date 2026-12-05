@@ -122,8 +122,12 @@ async def test_claude_input_leaves_pending_after_ack_and_record_seal(
     assert states == [("done",)] * (1 + len(peers))
 
 
+@pytest.mark.parametrize("context_changed", [False, True])
 async def test_claude_seal_keeps_one_picked_up_input(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+    context_changed: bool,
 ) -> None:
     agent = _create_external_agent(db_conn)
     owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
@@ -139,6 +143,10 @@ async def test_claude_seal_keeps_one_picked_up_input(
         assert scope is not None
         pickup = external_input_pickup_event(agent, scope, inbound, datetime.now(UTC))
         _ = await append_batches(conn, owner, scope.epoch, scope.context_id, (pickup,), ())
+        if context_changed:
+            _ = await conn.execute(
+                "UPDATE agent_runtime_streams SET context_id=%s WHERE agent_id=%s", (uuid4(), agent)
+            )
     recovery = await _recovery(aops_pool, ctx, record)
     await recovery.recover(owner, _MACHINE)
     events = db_conn.execute(
