@@ -178,7 +178,9 @@ usage paths continue to own accounting.
 ### Recover a receipt logged during a storage failure
 
 `submit` returns `staged` after durable admission or `fallback_logged` if a
-storage or capacity failure required the log fallback. The same recovery
+storage or capacity failure required the log fallback. File-lock and SQLite
+contention share one wait budget. The fallback reports the payload immediately
+without attempting another spool read. The same recovery
 record is emitted for each accepted entry whose staging remains unconfirmed
 at the end of the shutdown staging budget. A staging job shares one fallback
 record across shutdown and write failures. The fallback record's `receipt_json`

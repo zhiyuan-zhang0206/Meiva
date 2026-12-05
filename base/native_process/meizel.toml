@@ -15,7 +15,7 @@ exports = ["child_env.py", "code_version.py", "evidence.py", "exec_domain.py", "
 
 [roots]
 "child_env.py" = { kinds = ["environ"], why = "centralized process-protocol seam: copies the complete live env, consumes one-shot markers, and adopts a child's committed handoff; Settings cannot model dynamic per-process state" }
-"os_platform.py" = { kinds = ["monotonic", "pid"], why = "_monotonic() reports a duration, not an instant: `_bounded_file_lock` polls a non-blocking take and compares `now >= deadline` against a deadline it wrote itself, and never records the value. The kind is the narrow one, so `time.time()` or `datetime.now()` here still fails; the lock call sites keep taking no clock, because a duration compared with a deadline this process chose has no better provider above it; the file is also this process's own identity: `os.getpid()`, the `resource.getrlimit()` limits it inherited and the `sys.executable` it runs on are answers about the process asking, and a caller handing them in would let a component describe another process" }
+"os_platform.py" = { kinds = ["monotonic", "pid"], why = "_monotonic() serves `bounded_file_lock`, which uses the monotonic readings to enforce the lock deadline and expose only a remaining duration to a caller sharing that budget. The kind is the narrow one, so `time.time()` or `datetime.now()` here still fails; the lock call sites keep taking no clock, because a duration compared with a deadline this process chose has no better provider above it; the file is also this process's own identity: `os.getpid()`, the `resource.getrlimit()` limits it inherited and the `sys.executable` it runs on are answers about the process asking, and a caller handing them in would let a component describe another process" }
 
 [purity]
 "evidence.py" = "strict"
@@ -28,4 +28,4 @@ exports = ["child_env.py", "code_version.py", "evidence.py", "exec_domain.py", "
 "os_platform.py#platform sys.platform" = { count = 1, owner = "#5816", until = "waits for the interpreter: the platform this process was started on is fixed before any caller runs, and a caller passing it would be naming a value it can only have read the same way" }
 
 [debt.fake-entropy]
-"os_platform.py#interval-wrapper _monotonic" = { count = 1, owner = "#6018", until = "waits for the checker to have a duration class: the wrapper only answers now >= deadline inside the file-lock poll loop and the same call is already booked as ambient-read; inlining time.monotonic() would re-record that read under a new key, which is a rename rather than a repayment" }
+"os_platform.py#interval-wrapper _monotonic" = { count = 1, owner = "#6018", until = "waits for the checker to have a duration class: the wrapper only reads the monotonic counter for the file-lock budget and the same call is already booked as ambient-read; inlining time.monotonic() would re-record that read under a new key, which is a rename rather than a repayment" }
