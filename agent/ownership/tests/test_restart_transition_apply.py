@@ -21,6 +21,7 @@ from base.agents.epochs.model import RecordExtent
 from base.agents.epochs.read import read_epochs
 from base.agents.epochs.write import birth_epoch
 from base.agents.incarnation.restart_transition import RESTART_TRANSITION, RestartTransition
+from base.agents.messages.lifecycle_text import restart_resume_note
 from base.db import Database, create_agent
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
@@ -167,7 +168,7 @@ async def test_a_restart_that_keeps_its_harness_stores_the_overlay_and_reports_n
     assert (status, owner, harness, selection) == ("idling", None, "codex", None)
     assert isinstance(overlay, dict) and overlay["exec_timeout_seconds"] == 30
     assert _notes(db_conn, agent_id) == [
-        ("Restart was accepted from yourself: shorter timeout", "self", "pending")
+        (restart_resume_note("self", "shorter timeout"), "self", "pending")
     ]
 
 
