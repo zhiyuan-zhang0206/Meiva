@@ -107,7 +107,7 @@ def test_other_updates_leave_the_harness_alone(db_conn: psycopg.Connection) -> N
     _birth(db_conn, 505, "antigravity")
 
     with db_conn.cursor() as cur:
-        cur.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = 505")
+        cur.execute("UPDATE agents_meta SET status = 'running' WHERE id = 505")
         cur.execute("UPDATE agents_meta SET status = 'idling' WHERE id = 505")
         cur.execute("UPDATE agents_meta SET harness = harness WHERE id = 505")
     db_conn.commit()

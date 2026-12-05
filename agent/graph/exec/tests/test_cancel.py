@@ -56,8 +56,6 @@ _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}
 @pytest.mark.parametrize(
     ("kind", "source", "waited_s", "marker", "unfinished"),
     [
-        ("terminate", "user", 0, "[cancelled by user]", False),
-        ("terminate", "agent:9", 0, "[cancelled by system]", False),
         ("restart", "user", RESTART_INTERRUPT_GRACE_S + 1, "[interrupted by restart]", True),
     ],
 )

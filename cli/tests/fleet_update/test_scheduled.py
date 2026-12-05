@@ -73,7 +73,7 @@ def test_user_abort_and_empty_roster() -> None:
 
 
 def test_unreadable_directory_fails_closed() -> None:
-    for bad in ("", "gateway offline", "id status machine label\n7 unknown a worker"):
+    for bad in ("", "gateway offline", "7 unknown a worker", "7 terminated a worker"):
         with pytest.raises(ValueError):
             directory_page(bad)
 

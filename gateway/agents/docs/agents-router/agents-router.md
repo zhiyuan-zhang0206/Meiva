@@ -5,8 +5,8 @@
 `history/` groups conversation, timeline and context read models with their tests.
 Mutation routes remain in `gateway/agents/`.
 
-`/api/agents/*` covers spawn, terminate, resurrect, restart, cancel, compact,
-send_message, list, and patch — all in the `gateway/agents/` package. CRUD
+`/api/agents/*` covers spawning, release, restart, interrupt, compaction,
+message delivery, list, and patch — all in the `gateway/agents/` package. CRUD
 and spawn live in `router.py`; lifecycle actions live in `lifecycle.py`; message
 and state reads live in `state.py`; `forward.py` provides the cross-machine
 forwarding helpers. New message delivery retains an exact-input home-machine wake and bounded sender retry. Billing batch recovery is removed.
@@ -14,7 +14,6 @@ forwarding helpers. New message delivery retains an exact-input home-machine wak
 `POST /api/agents/{id}/interrupt` and `/compact` are plain unkeyed requests:
 [Interrupt and Compact Requests](../control-acceptance.md) owns their contract. `/api/models` lists models,
 their declared `fast_of` relationships and reasoning effort options.
-`/api/agents/{id}/exited` finalizes agent exit.
 
 The model picker receives `superseded_by` and each model's reasoning-effort
 options from the registry. `gateway/tests/test_agents_endpoints.py` compares
@@ -28,8 +27,7 @@ Lifecycle handlers pass the actual request app's database, pool and `GatewayConf
 `forward_to_home_machine`; home lookup borrows that pool, RPC uses that database, and the
 config carries the dispatch budget (`lifecycle_attempt_timeout_seconds`,
 `lifecycle_retries`, `lifecycle_deadline_seconds`: an offline runner becomes a named 502
-inside the caller's window). MCP termination reaches the same handler through the app, so
-`post_agent_terminate` serves shell TTL cleanup for both. Forward helpers do not import the assembled `gateway.app`.
+inside the caller's window). Forward helpers do not import the assembled `gateway.app`.
 
 `gateway/agents/launch/forward.py` holds the effects (the registry read, the dispatch and the
 clock bound around it); every decision is a pure function in a strict module:
@@ -48,8 +46,7 @@ constraints, creation acceptance and launch retries.
 
 `GET /api/agents` is a bounded, newest-first directory page with explicit
 scope, label/ID search and a keyset cursor. `GET /api/agents/roster` returns
-live cards and their minimal ancestor closure in one database snapshot;
-unrelated terminated rows receive no per-agent enrichment. Cards carry
+visible cards and their minimal ancestor closure in one database snapshot. Cards carry
 attention counts/priority and an open impersonation session number plus that
 lease's phase (`open_impersonation_status`: `requested` / `accepted` /
 `active`, or null), never question bodies — only `active` means the agent is

@@ -6,13 +6,12 @@ from uuid import uuid4
 
 import psycopg
 from langchain_core.messages import AnyMessage, SystemMessage
-from langgraph.graph import END
 from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import claim_node
-from agent.graph.claim.tests.claim_support import insert_inbound_kind, make_runtime, thread_config
-from agent.ownership.hosted import admit_hosted_runtime, apply_hosted_lifecycle
+from agent.graph.claim.tests.claim_support import make_runtime, thread_config
+from agent.ownership.hosted import admit_hosted_runtime
 from agent.state import AgentState
 from base.agents.inbox.insert import insert_inbound_message
 from base.agents.tests.units import spawn_agent
@@ -36,7 +35,7 @@ async def test_a_settled_legacy_terminate_does_not_swallow_new_chat(
     database_gate: ProcessDbGate,
     machine_identity: MachineIdentityReader,
 ):
-    """A settled prior command, not marker recency, protects the real successor."""
+    """A completed historical command leaves ordinary chat as the next claim."""
 
     tid = spawn_agent(
         catalog=model_catalog,
@@ -44,29 +43,11 @@ async def test_a_settled_legacy_terminate_does_not_swallow_new_chat(
         database_gate=database_gate,
         machine=machine_identity,
     )
-    stop = insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
-    old = await admit_hosted_runtime(aops_pool, tid, machine_identity.name(), uuid4(), db=database)
-    assert old is not None
-    assert (
-        await claim_node(
-            AgentState(messages=[SystemMessage(content="sys")]),
-            Runtime(
-                context=replace(
-                    make_runtime(ops_pool=aops_pool, database_gate=database_gate).context,
-                    original_incarnation=old,
-                )
-            ),
-            thread_config(
-                tid,
-            ),
-        )
-    ).goto == END
-
-    applied = await apply_hosted_lifecycle(aops_pool, old, resume_turn=False)
-    assert applied is not None and applied.kind == "terminate"
-    assert db_conn.execute(
-        "SELECT status FROM inbound_messages WHERE id=%s", (stop,)
-    ).fetchone() == ("done",)
+    db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, kind, content, source, status) "
+        "VALUES (%s, 'terminate', '', 'user', 'done')",
+        (tid,),
+    )
     db_conn.commit()
     insert_inbound_message(
         db_conn, tid, "are you there?", source="user", bus=event_bus, database=database

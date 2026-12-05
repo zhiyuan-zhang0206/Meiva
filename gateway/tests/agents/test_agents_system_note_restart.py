@@ -12,7 +12,7 @@ from base.api_contracts.idempotency import keyed_headers
 from base.lm.catalog import ModelCatalog
 from gateway.schemas.models import HarnessAvailability, HarnessModelOption
 from gateway.tests.auth.gateway_config import GatewayTestClient, gateway_test_client, spawn_via_http
-from gateway.tests.test_agents_endpoints import inbound_rows, terminate_hosted
+from gateway.tests.test_agents_endpoints import hide_hosted_agent, inbound_rows
 from gateway.tests.test_agents_endpoints import withdrawn_model as withdrawn_model
 
 pytestmark = pytest.mark.usefixtures("gateway_local_runner")
@@ -87,12 +87,11 @@ class TestSystemNote:
         assert source == "system"
         assert content == "Context was refreshed."
         assert payload == {"note_tag": "context", "delivery_resurrect": True}
-        assert all(r[1] != "resurrect" for r in rows)
 
-    def test_system_note_is_delivered_to_a_legacy_agent(self, db_conn: psycopg.Connection) -> None:
+    def test_system_note_is_delivered_to_a_hidden_agent(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:
             agent_id = spawn_via_http(client, {}).json()["id"]
-            terminate_hosted(db_conn, agent_id)
+            hide_hosted_agent(db_conn, agent_id)
             resp = client.post(
                 f"/api/agents/{agent_id}/system-note",
                 json={"content": "Context was refreshed.", "note_tag": "context"},
@@ -102,12 +101,12 @@ class TestSystemNote:
         rows = inbound_rows(db_conn, agent_id)
         assert rows == [("Context was refreshed.", "system_note", "system")]
 
-    def test_passive_system_note_is_queued_for_a_legacy_agent(
+    def test_passive_system_note_is_queued_for_a_hidden_agent(
         self, db_conn: psycopg.Connection
     ) -> None:
         with gateway_test_client() as client:
             agent_id = spawn_via_http(client, {}).json()["id"]
-            terminate_hosted(db_conn, agent_id)
+            hide_hosted_agent(db_conn, agent_id)
             resp = client.post(
                 f"/api/agents/{agent_id}/system-note",
                 json={
@@ -321,10 +320,10 @@ class TestRestart:
         assert resp.status_code == 422
         assert inbound_rows(db_conn, agent_id) == []
 
-    def test_restart_is_queued_for_a_legacy_agent(self, db_conn: psycopg.Connection) -> None:
+    def test_restart_is_queued_for_a_hidden_agent(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:
             agent_id = spawn_via_http(client, {}).json()["id"]
-            terminate_hosted(db_conn, agent_id)
+            hide_hosted_agent(db_conn, agent_id)
             response = client.post(f"/api/agents/{agent_id}/restart", json={"message": "continue"})
         assert response.status_code == 200, response.text
         assert response.json() == {"status": "enqueued"}
@@ -338,15 +337,15 @@ class TestRestart:
             resp = client.post("/api/agents/9999/restart", json={"message": "restarting"})
         assert resp.status_code == 404
 
-    @pytest.mark.parametrize("legacy", [False, True])
+    @pytest.mark.parametrize("hidden", [False, True])
     def test_harness_switch_is_queued_for_the_host(
-        self, db_conn: psycopg.Connection, legacy: bool
+        self, db_conn: psycopg.Connection, hidden: bool
     ) -> None:
         with gateway_test_client() as client:
             _seed_restart_harnesses(client)
             agent_id = spawn_via_http(client, {}).json()["id"]
-            if legacy:
-                terminate_hosted(db_conn, agent_id)
+            if hidden:
+                hide_hosted_agent(db_conn, agent_id)
             response = client.post(
                 f"/api/agents/{agent_id}/restart",
                 json={

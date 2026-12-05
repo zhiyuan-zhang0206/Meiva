@@ -21,9 +21,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 import psycopg
-import pytest
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from langgraph.graph import END
+from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 from psycopg_pool import AsyncConnectionPool
 
@@ -33,12 +31,9 @@ from agent.graph.claim.tests.claim_support import (
     make_runtime,
     thread_config,
 )
-from agent.graph.hooks.compact import compose_summary_message
 from agent.messages import NoteTag, system_note_message
 from agent.state import AgentState
-from agent.tests.claim.claim_status_support import compact_tail
 from agent.tests.claim.claim_status_support import running_agent as running_agent
-from agent.tests.scripted_model import ScriptedChatModel
 from base.agents.context import MeivaContext
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import command_update, update_messages
@@ -68,212 +63,10 @@ _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 # re-injected after compact because REMOVE_ALL wipes the prior copy.
 
 
-async def test_claim_resurrect_kind_appends_marker_and_continues(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """resurrect inbound (delivered to the new process by resurrect_agent) → claim appends
-    lifecycle marker 'You were woken by {source}' + goto BEFORE_LLM."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "resurrect", source="user")
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-
-    assert cmd.goto == "before_turn"
-    update = command_update(cmd)
-    msgs = update_messages(update)
-    assert len(msgs) == 1
-    lifecycle = msgs[0]
-    assert isinstance(lifecycle, HumanMessage)
-    assert "You were woken by user" in lifecycle.content
-    assert lifecycle.additional_kwargs.get("meiva_msg_type") == "system_note"
-    assert lifecycle.additional_kwargs.get("meiva_note_tag") == "lifecycle_resurrect"
-
-
-async def test_claim_resurrect_batch_appends_only_latest_marker(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """Repeated failed recoveries are consumed together but render one marker."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    first = insert_inbound_kind(db_conn, tid, "", "resurrect", source="system:retry")
-    latest = insert_inbound_kind(db_conn, tid, "", "resurrect", source="user")
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-
-    update = command_update(cmd)
-
-    msgs = update_messages(update)
-    assert len(msgs) == 1
-    assert "You were woken by user" in msgs[0].content
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, status FROM inbound_messages WHERE id = ANY(%s)", ([first, latest],)
-        )
-        assert dict(cur.fetchall()) == {first: "done", latest: "done"}
-
-
 # ────────────────────────────────────────────────────────────────────────
 # Lifecycle commands bind to an admitted incarnation and dispatch serially.
 # A notification's recency cannot stand in for completed termination or actual
 # successor admission. Unaccepted work survives for the correct consumer.
-
-
-async def test_unowned_resurrect_notification_cannot_cancel_pending_terminate(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """A newer notification is not admission or proof that prior intent completed."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    # id == insertion order: terminate older than the resurrect that follows it
-    insert_inbound_kind(db_conn, tid, "", "interrupt", source="user")
-    insert_inbound_kind(db_conn, tid, "", "interrupt", source="user")
-    insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
-    insert_inbound_kind(db_conn, tid, "", "resurrect", source="user")
-
-    with pytest.raises(RuntimeError, match="lifecycle claim requires an admitted"):
-        await claim_node(
-            AgentState(messages=[SystemMessage(content="sys")]),
-            make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-            thread_config(
-                tid,
-            ),
-        )
-    assert db_conn.execute(
-        "SELECT kind,status,claimed_at FROM inbound_messages WHERE agent_id=%s ORDER BY id", (tid,)
-    ).fetchall() == [
-        (kind, "pending", None) for kind in ["interrupt", "interrupt", "terminate", "resurrect"]
-    ]
-
-
-async def test_claim_resurrect_then_terminate_still_dies(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """An owned terminate dispatches alone; an older notification is not lost."""
-    tid = running_agent()
-    notice = insert_inbound_kind(db_conn, tid, "", "resurrect", source="user")
-    insert_inbound_kind(db_conn, tid, "", "terminate", source="user")
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-
-    assert cmd.goto == END
-    update = command_update(cmd)
-    contents = [str(m.content) for m in update_messages(update)]
-    assert any("Termination was accepted from user" in c for c in contents)
-    assert not any("resurrected" in c for c in contents)
-    assert db_conn.execute(
-        "SELECT status,claimed_at FROM inbound_messages WHERE id=%s", (notice,)
-    ).fetchone() == ("pending", None)
-
-
-async def test_claim_auto_resurrect_compact_request_batch_compacts_and_wakes(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """Auto-resurrect-on-compact path: a /compact delivered to a terminated agent
-    inserts the compact_request then a resurrect (newer id). The resurrect wins the
-    recency routing so the agent wakes; the compact_request is NOT an exit loser
-    (exit_kind is None), so it still runs — the history is compacted and the
-    resurrect marker is appended after the summary. Without auto-resurrect the
-    compact_request would sit pending with no live process to claim it."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "compact_request", source="user")
-    insert_inbound_kind(db_conn, tid, "", "resurrect", source="user")
-
-    state = AgentState(
-        messages=[
-            SystemMessage(content="<test sys prompt>"),
-            *(HumanMessage(content=f"history-{i}") for i in range(10)),
-        ]
-    )
-
-    fake_llm = ScriptedChatModel(replies=[AIMessage(content="LLM-generated summary")])
-    cmd = await claim_node(
-        state,
-        make_runtime(
-            ops_pool=aops_pool, llm=fake_llm, database_gate=database_gate, timestamps_enabled=False
-        ),
-        thread_config(
-            tid,
-        ),
-    )
-
-    assert cmd.goto == "init_context"
-    assert cmd.update["context_reset"].resume == "before_turn"  # type: ignore[index]
-    msgs = compact_tail(cmd)
-    assert msgs[0].content == compose_summary_message(
-        "LLM-generated summary", inputs=TimestampPolicy.off()
-    )
-    # resurrect marker appended after the summary — the revive still wakes the agent
-    contents = [m.content for m in msgs if isinstance(m.content, str)]
-    assert any("You were woken by user" in c for c in contents)
 
 
 def _agent_id_note(_ctx: MeivaContext) -> HumanMessage:

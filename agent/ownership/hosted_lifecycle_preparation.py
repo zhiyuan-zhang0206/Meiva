@@ -75,7 +75,7 @@ async def prepare_claimed_lifecycle(
         row = await (
             await conn.execute(
                 "SELECT id,kind,source,content,payload FROM inbound_messages WHERE agent_id=%s "
-                "AND kind IN ('restart','terminate') AND status='claimed' "
+                "AND kind='restart' AND status='claimed' "
                 "AND (%s::bigint IS NULL OR id=%s) ORDER BY id LIMIT 1",
                 (agent_id, command_id, command_id),
             )

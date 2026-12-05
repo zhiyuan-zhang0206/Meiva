@@ -70,7 +70,6 @@ from ._dispatch import (
 # Names moved to co-located submodules during the Task #1006 split, re-exported
 # here so existing `from agent.graph.claim.node import ...` call sites (tests)
 # keep working unchanged. New code should import from the submodule that owns them.
-from ._dispatch import by_who as by_who
 from ._dispatch import handle_heartbeat as handle_heartbeat
 from ._present import (
     observe_claimed_inputs,
@@ -176,8 +175,7 @@ def _record_native_reservations(ctx: MeivaContext, batch: list[ClaimedInbound]) 
 # Everything the claim does once it holds a batch: resolve the batch's winner, dispatch every
 # item through its handler, tell the frontend which chat inbounds were committed, decide the one
 # Command, publish the end snapshot, and stamp the turn and exit channels. It takes the batch as a
-# value, so the dispatch and veto rules are exercised with claimed rows of any kind without a claim
-# in front of them.
+# value so the dispatch rules can be exercised independently of the claim.
 async def settle_claimed_batch(
     ctx: MeivaContext,
     state: _state.AgentState,
@@ -188,7 +186,7 @@ async def settle_claimed_batch(
     _record_native_reservations(ctx, batch)
     for item in batch:
         link_inbox_input(item.trace_context)
-    routing = await resolve_routing(ctx, agent_id, batch)
+    routing = resolve_routing(batch)
     st = BatchState()
     await dispatch_batch(ctx, state, agent_id, batch, routing, st)
     observe_claimed_inputs(ctx, state, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
@@ -201,19 +199,15 @@ async def settle_claimed_batch(
     # meiva:note
     # A dispatched batch means this invocation is mid-turn: stamp turn_active so a later claim
     # pass that finds nothing to do ends the invocation (the turn boundary) instead of blocking.
-    # exit_requested carries the process-exit intent to the runloop and restart_requested the
-    # hosted restart intent (drop the runtime, no exit-notify). Both key on the dispatch verdict
-    # (st.next_goto == END: a terminate or restart won the batch), not on the command's own goto:
-    # a compact co-batched with a terminate routes through INIT_CONTEXT first and only then
-    # reaches END via reset.resume. The two channels are mutually exclusive by construction:
-    # restart_requested is only ever set by the hosted restart branch, which never flips the row.
+    # A restart can follow an already computed compact summary through INIT_CONTEXT
+    # before reaching END. Carry the restart intent separately from the immediate goto.
     update = dict(outcome.command.update or {})  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
     resolved_non_human_wake = resolve_non_human_wake(state, batch, routing, st)
     if not state.turn_active or state.halted:
         update["user_delivery_baseline"] = await delivery_baseline(ctx, agent_id)
     update["turn_active"] = True
     update["non_human_wake"] = resolved_non_human_wake
-    update["exit_requested"] = (st.next_goto == END) and not st.restart_requested
+    update["exit_requested"] = False
     update["restart_requested"] = st.restart_requested
     if state.interrupted_by_restart:
         # meiva:note

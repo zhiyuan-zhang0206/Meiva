@@ -51,7 +51,7 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.paths import harness_sessions_dir
 from ops.harness_timeline import read_harness_body_batch
 from ops.rpc_schemas import HarnessTimelineReadRequest
-from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
+from services.agent_runner.agent_host.lifecycle.restart import apply_lifecycle_command
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     log_prior_seal_summary,
     seal_open_prior_bindings,
@@ -405,7 +405,6 @@ class SwitchEnv:
                 owner,
                 bus=self.event_bus,
                 resume_turn=False,
-                home=self.meiva_home,
                 prepare=partial(
                     self.recovery.switch_writer.prepare, owner, stopped, 10.0, system_clock().now
                 ),

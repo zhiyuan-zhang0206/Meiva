@@ -50,16 +50,16 @@ def test_insert_system_note_accepts_valid_note_tag(db_conn: psycopg.Connection) 
         inbound_id, _ = insert_inbound_message_in_transaction(
             cur,
             agent_id,
-            "cancelled schedules",
-            "system:schedules",
+            "restart notice",
+            "system:restart",
             kind="system_note",
-            payload={"note_tag": NoteTag.LIFECYCLE_TERMINATE.value, "passive": True},
+            payload={"note_tag": NoteTag.LIFECYCLE_RESTART.value, "passive": True},
         )
     db_conn.commit()
     row = db_conn.execute(
         "SELECT kind, payload FROM inbound_messages WHERE id = %s", (inbound_id,)
     ).fetchone()
-    assert row == ("system_note", {"note_tag": "lifecycle_terminate", "passive": True})
+    assert row == ("system_note", {"note_tag": "lifecycle_restart", "passive": True})
 
 
 @pytest.mark.parametrize(
@@ -89,7 +89,6 @@ def test_every_schema_sql_system_note_insert_declares_a_valid_note_tag() -> None
         re.DOTALL | re.IGNORECASE,
     )
     system_note_inserts = [stmt for stmt in inserts if "'system_note'" in stmt]
-    assert system_note_inserts, "expected at least one SQL trigger system_note INSERT in schema.sql"
 
     valid_tags = {tag.value for tag in NoteTag}
     for stmt in system_note_inserts:
@@ -102,17 +101,3 @@ def test_every_schema_sql_system_note_insert_declares_a_valid_note_tag() -> None
         assert isinstance(tag, str) and tag in valid_tags, (
             f"SQL system_note INSERT has missing or invalid note_tag {tag!r}:\n{stmt}"
         )
-
-
-def test_cancel_schedules_trigger_uses_lifecycle_terminate_note_tag() -> None:
-    match = re.search(
-        r"CREATE OR REPLACE FUNCTION cancel_agent_schedules_on_termination\(\)\s*"
-        r"RETURNS TRIGGER AS \$\$(.*?)\$\$ LANGUAGE plpgsql;",
-        _SCHEMA_SQL,
-        re.DOTALL,
-    )
-    assert match is not None, "cancel_agent_schedules_on_termination() not found in db/schema.sql"
-    json_match = re.search(r"'(\{[^']*\})'::jsonb", match.group(1))
-    assert json_match is not None
-    payload = json.loads(json_match.group(1))
-    assert payload == {"note_tag": NoteTag.LIFECYCLE_TERMINATE.value, "passive": True}

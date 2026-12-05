@@ -190,7 +190,7 @@ class MatrixTurn:
             scope = await active_scope(conn, self.agent, _MODE)
         assert scope is not None
 
-        async def no_stop(_verb: Literal["restart", "terminate"] | None) -> None:
+        async def no_stop(_verb: Literal["restart"] | None) -> None:
             return None
 
         writer = NativeDrafts(

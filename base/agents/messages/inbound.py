@@ -32,10 +32,8 @@ def payload_browser_send_id(payload: Mapping[str, object] | None) -> str | None:
 
 
 # meiva:note
-# Which pending rows a watcher reacts to. ALL is a native node's (a terminate at once, a restart after its
-# grace); FOREGROUND is an external harness's interrupt; LIFECYCLE is its
-# terminate and restart, and the only scope that also reads the agent's own terminate, since no exec
-# node raises it there.
+# ALL sees interrupts and aged restarts. FOREGROUND sees interrupts only.
+# LIFECYCLE sees aged restarts only.
 # meiva:link agent/graph/docs/turn-interrupts.md
 class InterruptScope(StrEnum):
     ALL = "all"
@@ -46,11 +44,8 @@ class InterruptScope(StrEnum):
 class InboundKind(StrEnum):
     """Legal values for inbound_messages.kind — in sync with the CHECK constraint in db/schema.sql.
 
-    StrEnum lets the enum value be both a str (can be passed to SQL) and comparable
-    to literals. The claim node's `match item.kind:` uses `case InboundKind.CHAT:`
-    so pyright statically exhaustively checks (when a new kind is added but
-    dispatch isn't synced, pyright reports "unmatched"). Same pattern as
-    `base.api_contracts.agent_contract.AgentStatus(StrEnum)`.
+    The retired terminate and resurrect kinds are retained for completed history.
+    The claim node dispatches the kinds accepted by the live queue.
     """
 
     CHAT = "chat"
@@ -70,7 +65,7 @@ DELIVERABLE_INBOUND_KINDS = (
     InboundKind.SYSTEM_NOTE.value,
     InboundKind.HEARTBEAT.value,
 )
-EXTERNAL_LIFECYCLE_INBOUND_KINDS = (InboundKind.FORK.value, InboundKind.RESURRECT.value)
+EXTERNAL_LIFECYCLE_INBOUND_KINDS = (InboundKind.FORK.value,)
 EXTERNAL_INBOUND_KINDS = (*DELIVERABLE_INBOUND_KINDS, *EXTERNAL_LIFECYCLE_INBOUND_KINDS)
 
 EXTERNAL_ATTEMPT_EPOCH = "external_attempt_epoch"
@@ -131,7 +126,7 @@ class ClaimedInbound(NamedTuple):
     created_at: datetime | None = None
     claimed_at: datetime | None = None
     # meiva:note
-    # Internal dispatch fact: the claimed restart/terminate command, never payload input.
+    # Internal dispatch fact: the claimed restart command.
     durable_lifecycle: bool = False
     trace_context: dict[str, object] | None = None
 

@@ -180,6 +180,25 @@ def _restore_dropped_tables(conn: psycopg.Connection) -> None:
     conn.execute("CREATE TABLE telemetry_events (event_uid bigint)")
 
 
+_FOLDED_LIFECYCLE = frozenset(
+    {
+        "20261116T190521_declarative-schedules",
+        "20261121T044310_preserve-schedules-on-restart",
+        "20261121T150821_system-note-requires-note-tag",
+        "20261205T041400_drop-schedule-owner-terminate",
+        "20261205T051025_retire-terminated-agent-schema",
+    }
+)
+
+
+def _set_reset_predecessor(conn: psycopg.Connection, before: set[str]) -> None:
+    _ = conn.execute(
+        "DELETE FROM schema_migrations WHERE name <> ALL(%s)", (sorted(_FOLDED_LIFECYCLE),)
+    )
+    for name in sorted(before):
+        _ = conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
+
+
 def test_current_reset_converges_when_the_missing_names_still_have_files(
     db_url: str,
     machine_identity: MachineIdentityReader,
@@ -223,9 +242,7 @@ def test_current_reset_converges_when_the_missing_names_still_have_files(
                 "CREATE TABLE IF NOT EXISTS agent_harness_messages "
                 "(id bigserial primary key, agent_id bigint, item jsonb)"
             )
-            c.execute("DELETE FROM schema_migrations")
-            for name in sorted(before):
-                c.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
+            _set_reset_predecessor(c, before)
         with psycopg.connect(url) as conn:
             applied = apply_pending_migrations(
                 conn,
@@ -274,9 +291,7 @@ def _live_reset_shape(url: str) -> set[str]:
             "CREATE TABLE IF NOT EXISTS agent_impersonations "
             "(id bigint, capabilities jsonb, capability_declared_by text)"
         )
-        c.execute("DELETE FROM schema_migrations")
-        for name in sorted(before):
-            c.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
+        _set_reset_predecessor(c, before)
     return file_backed
 
 

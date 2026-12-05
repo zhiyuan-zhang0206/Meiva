@@ -182,14 +182,6 @@ def _fallthrough_outcome(st: BatchState, *, agent_idle: bool) -> _Outcome:
     )
 
 
-def _veto_reentry(routing: Routing, st: BatchState) -> bool:
-    return (
-        routing.terminate_vetoed_by_pending
-        and not st.committed_chat_ids
-        and st.compact_payload is None
-    )
-
-
 async def decide(
     ctx: MeivaContext,
     state: _state.AgentState,
@@ -199,14 +191,6 @@ async def decide(
 ) -> _Outcome:
     if st.interrupted and routing.interrupt_applies:
         return _interrupt_outcome(ctx, agent_id, st)
-
-    if _veto_reentry(routing, st):
-        return _Outcome(
-            command=Command[ClaimGoto](
-                update={"messages": st.new_msgs, "halted": False},
-                goto=CLAIM,
-            )
-        )
 
     if st.compact_payload is not None:
         return await _compact_outcome(ctx, state, agent_id, st)

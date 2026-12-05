@@ -132,69 +132,153 @@ def test_publication_expand_times_out_and_can_be_retried(db_url: str) -> None:
         ).fetchone() == (1,)
 
 
-def test_agent_status_normalization_is_optional_and_preserves_visibility(
-    db_conn: psycopg.Connection,
-) -> None:
+_RETIRE_TERMINATED = "20261205T051025_retire-terminated-agent-schema"
+
+
+def _restore_pre_termination_contract(conn: psycopg.Connection) -> None:
+    _ = conn.execute(
+        """
+        ALTER TABLE agents_meta DROP CONSTRAINT agents_meta_status_check,
+            ADD CONSTRAINT agents_meta_status_check
+                CHECK (status IN ('running', 'idling', 'terminated')),
+            ADD COLUMN termination_source TEXT,
+            DROP COLUMN display_to_user;
+        ALTER TABLE inbound_messages DROP CONSTRAINT inbound_messages_retired_lifecycle_done;
+        CREATE INDEX agents_meta_live_roster_idx ON agents_meta (id) WHERE status <> 'terminated';
+
+        CREATE FUNCTION record_agent_lifecycle_interval() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.status <> 'terminated'
+                AND (TG_OP = 'INSERT' OR OLD.status = 'terminated') THEN
+                INSERT INTO agent_lifecycle_intervals (agent_id, started_at)
+                VALUES (NEW.id, clock_timestamp());
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER agents_meta_lifecycle_interval
+            AFTER INSERT OR UPDATE OF status ON agents_meta
+            FOR EACH ROW EXECUTE FUNCTION record_agent_lifecycle_interval();
+        """
+    )
+    schedule_migration = next(MIGRATIONS_DIR.rglob("*_drop-schedule-owner-terminate.sql"))
+    function = schedule_migration.read_text().split(
+        "CREATE OR REPLACE FUNCTION cancel_agent_schedules_on_termination()", 1
+    )[1]
+    _ = conn.execute(
+        cast(
+            LiteralString,
+            "CREATE OR REPLACE FUNCTION cancel_agent_schedules_on_termination()" + function,
+        )
+    )
+    _ = conn.execute(
+        "CREATE TRIGGER agents_meta_cancel_schedules AFTER UPDATE OF status ON agents_meta "
+        "FOR EACH ROW EXECUTE FUNCTION cancel_agent_schedules_on_termination()"
+    )
+
+
+def test_status_normalization_and_retirement_preserve_historical_fences(db_url: str) -> None:
+    _ = db_url
     markers = forward_by_name(FORWARD_MIGRATIONS)
-    marker = markers[AGENT_STATUS_NORMALIZATION]
-    visibility_name = "20261130T043400_agent-display-to-user"
-    assert marker.dependencies == {visibility_name, RETIRE_LIFECYCLE_INTERVAL_TRIGGER}
-    assert marker.compatible_release == "8ff7f242b82ac8ff172a3026a637f1d13b2463af"
-    _ = db_conn.execute("ALTER TABLE agents_meta DROP COLUMN IF EXISTS display_to_user")
-    _ = db_conn.execute("DELETE FROM schema_migrations WHERE name = %s", (visibility_name,))
-    _ = db_conn.execute("INSERT INTO agents (id) VALUES (96101), (96102), (96103)")
-    _ = db_conn.execute(
-        "INSERT INTO agents_meta (id, status) "
-        "VALUES (96101, 'terminated'), (96102, 'idling'), (96103, 'running')"
-    )
-    _ = db_conn.execute("UPDATE agents_meta SET termination_source='user' WHERE id=96101")
-    _ = db_conn.execute(
-        "INSERT INTO inbound_messages (agent_id, content, kind, source, status) VALUES "
-        "(96101, 'pre-kill backlog', 'chat', 'user', 'pending'), "
-        "(96101, '', 'terminate', 'user', 'done')"
-    )
-    _ = db_conn.execute(
-        "INSERT INTO user_settings(key) VALUES ('display.show_terminated'), ('display.show_agent_status'), "
-        "('display.sidebar_view_mode'), ('display.sidebar_sort'), ('display.show_hidden_agents')"
-    )
-    applied_before = applied_migration_names(db_conn)
-    _ = apply_pending_migrations(
-        db_conn,
-        machine_name=lambda: "test-runner",
-        migrations_dir=MIGRATIONS_DIR,
-        home=MIGRATIONS_DIR.parent,
-    )
-    assert applied_migration_names(db_conn) == applied_before
-    assert db_conn.execute("SELECT status FROM agents_meta WHERE id=96101").fetchone() == (
-        "terminated",
-    )
-    apply_forward_sql(
-        db_conn, markers[visibility_name], next(MIGRATIONS_DIR.rglob(f"{visibility_name}.sql"))
-    )
-    _ = db_conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = 96103")
-    for name in (
-        RETIRE_LIFECYCLE_INTERVAL_TRIGGER,
-        AGENT_STATUS_NORMALIZATION,
-        RETIRE_LEGACY_AGENT_SETTINGS,
+    visibility = "20261130T043400_agent-display-to-user"
+    normalization = markers[AGENT_STATUS_NORMALIZATION]
+    assert normalization.dependencies == {visibility, RETIRE_LIFECYCLE_INTERVAL_TRIGGER}
+    assert normalization.compatible_release == "8ff7f242b82ac8ff172a3026a637f1d13b2463af"
+
+    with (
+        throwaway_database("agent_status_contract") as url,
+        psycopg.connect(url, autocommit=True) as conn,
     ):
-        apply_forward_sql(db_conn, markers[name], next(MIGRATIONS_DIR.rglob(f"{name}.sql")))
-    assert db_conn.execute(
-        "SELECT COUNT(*) FROM agent_lifecycle_intervals WHERE agent_id=96101"
-    ).fetchone() == (0,)
-    assert db_conn.execute(
-        "SELECT termination_source FROM agents_meta WHERE id=96101"
-    ).fetchone() == (None,)
-    assert db_conn.execute("SELECT key FROM user_settings").fetchall() == [
-        ("display.show_hidden_agents",)
-    ]
-    check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
-    assert db_conn.execute(
-        "SELECT status, display_to_user FROM agents_meta WHERE id BETWEEN 96101 AND 96103 ORDER BY id"
-    ).fetchall() == [("idling", False), ("idling", True), ("running", False)]
-    assert db_conn.execute(
-        "SELECT status, claimed_at, payload->>'consumed_without_execution' "
-        "FROM inbound_messages WHERE agent_id=96101 AND content='pre-kill backlog'"
-    ).fetchone() == ("done", None, "true")
+        _ = conn.execute(cast(LiteralString, SCHEMA_SQL.read_text()))
+        _restore_pre_termination_contract(conn)
+        forward_steps = (
+            visibility,
+            RETIRE_LIFECYCLE_INTERVAL_TRIGGER,
+            AGENT_STATUS_NORMALIZATION,
+            RETIRE_LEGACY_AGENT_SETTINGS,
+        )
+        _ = conn.execute(
+            "DELETE FROM schema_migrations WHERE name = ANY(%s)",
+            ([*forward_steps, _RETIRE_TERMINATED],),
+        )
+        _ = conn.execute("INSERT INTO agents (id) VALUES (96101), (96102), (96103)")
+        _ = conn.execute(
+            "INSERT INTO agents_meta (id, status, termination_source, permanent_reject_streak, "
+            "recovery_halted_at, wake_suppressed_until, wake_suppress_reason) VALUES "
+            "(96101, 'terminated', 'user', 1, now() - interval '1 hour', now(), 'stranded_wake'), "
+            "(96102, 'idling', NULL, 1, now(), NULL, NULL), "
+            "(96103, 'running', NULL, 0, NULL, NULL, NULL)"
+        )
+        _ = conn.execute(
+            "INSERT INTO inbound_messages (agent_id, content, kind, source, status) VALUES "
+            "(96101, 'pre-kill backlog', 'chat', 'user', 'pending'), "
+            "(96101, 'old claim', 'chat', 'user', 'claimed'), "
+            "(96101, '', 'terminate', 'user', 'done'), "
+            "(96101, 'new message', 'chat', 'user', 'pending')"
+        )
+        _ = conn.execute(
+            "INSERT INTO user_settings(key) VALUES ('display.show_terminated'), "
+            "('display.show_agent_status'), ('display.sidebar_view_mode'), "
+            "('display.sidebar_sort'), ('display.show_hidden_agents')"
+        )
+
+        with pytest.raises(MigrationFailed, match="agent status normalization"):
+            _ = apply_pending_migrations(
+                conn,
+                machine_name=lambda: "test-runner",
+                migrations_dir=MIGRATIONS_DIR,
+                home=MIGRATIONS_DIR.parent,
+            )
+        for name in forward_steps:
+            apply_forward_sql(conn, markers[name], next(MIGRATIONS_DIR.rglob(f"{name}.sql")))
+            if name == visibility:
+                _ = conn.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = 96103")
+
+        _ = conn.execute(
+            "INSERT INTO inbound_messages (agent_id, content, kind, source) "
+            "VALUES (96101, '', 'resurrect', 'system')"
+        )
+        with pytest.raises(MigrationFailed, match="Settle outstanding terminate and resurrect"):
+            _ = apply_pending_migrations(
+                conn,
+                machine_name=lambda: "test-runner",
+                migrations_dir=MIGRATIONS_DIR,
+                home=MIGRATIONS_DIR.parent,
+            )
+        assert _RETIRE_TERMINATED not in applied_migration_names(conn)
+        _ = conn.execute("UPDATE inbound_messages SET status = 'done' WHERE kind = 'resurrect'")
+        assert apply_pending_migrations(
+            conn,
+            machine_name=lambda: "test-runner",
+            migrations_dir=MIGRATIONS_DIR,
+            home=MIGRATIONS_DIR.parent,
+        ) == [_RETIRE_TERMINATED]
+        check_schema_version(conn, migrations_dir=MIGRATIONS_DIR)
+        assert conn.execute(
+            "SELECT status, display_to_user FROM agents_meta ORDER BY id"
+        ).fetchall() == [("idling", False), ("idling", True), ("running", False)]
+        assert conn.execute(
+            "SELECT COUNT(*) FROM agent_lifecycle_intervals WHERE agent_id=96101"
+        ).fetchone() == (0,)
+        assert conn.execute("SELECT key FROM user_settings").fetchall() == [
+            ("display.show_hidden_agents",)
+        ]
+        assert conn.execute(
+            "SELECT content, status, payload->>'consumed_without_execution' "
+            "FROM inbound_messages ORDER BY id"
+        ).fetchall() == [
+            ("pre-kill backlog", "done", "true"),
+            ("old claim", "done", "true"),
+            ("", "done", None),
+            ("new message", "pending", None),
+            ("", "done", None),
+        ]
+        assert conn.execute(
+            "SELECT permanent_reject_streak, recovery_halted_at IS NOT NULL, wake_suppress_reason "
+            "FROM agents_meta WHERE id IN (96101, 96102) ORDER BY id"
+        ).fetchall() == [(0, False, "stranded_wake"), (1, True, None)]
+        with pytest.raises(psycopg.errors.CheckViolation):
+            _ = conn.execute("UPDATE agents_meta SET status = 'terminated' WHERE id=96101")
 
 
 def test_runtime_timestamp_migration_accepts_only_empty_or_ordered_pairs(db_url: str) -> None:

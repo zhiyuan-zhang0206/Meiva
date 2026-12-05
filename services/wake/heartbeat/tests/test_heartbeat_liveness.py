@@ -536,7 +536,7 @@ class TestLivenessPass:
         assert _state(db_conn, aid)[0] == "online"
 
     @pytest.mark.usefixtures(pool.__name__)
-    def test_legacy_rows_receive_liveness(
+    def test_hidden_idling_agents_receive_liveness(
         self,
         redis_url: str,
         pool: ConnectionPool,
@@ -550,15 +550,15 @@ class TestLivenessPass:
         register_machine(db_conn)
         aid = _make_agent(
             db_conn,
-            status="terminated",
+            status="idling",
             model_catalog=model_catalog,
             config_authority=config_authority,
             database_gate=database_gate,
             local_machine=machine_identity,
         )
         with db_conn.cursor() as cur:
-            cur.execute(
-                "UPDATE agents_meta SET liveness_state = 'unknown' WHERE id = %s",
+            _ = cur.execute(
+                "UPDATE agents_meta SET display_to_user = FALSE, liveness_state = 'unknown' WHERE id = %s",
                 (aid,),
             )
         db_conn.commit()

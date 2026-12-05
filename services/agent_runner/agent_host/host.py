@@ -763,7 +763,6 @@ class AgentHost:
             hooks=InvocationHooks(
                 drop_agent=self.drop_agent,
                 wake_resumed=self._wake_resumed,
-                home=self._home,
                 write_native_boundary=write_boundary,
                 prepare_lifecycle=self._prepare_lifecycle(
                     ctx.require_original_incarnation(agent_id)

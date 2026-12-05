@@ -122,26 +122,26 @@ async def test_claim_inbound_batch_stamps_claimed_at(
     with db_conn.cursor() as cur:
         cur.execute(
             "INSERT INTO inbound_messages (agent_id, content, kind, source) "
-            "VALUES (%s, %s, 'terminate', 'system') RETURNING id",
+            "VALUES (%s, %s, 'restart', 'system') RETURNING id",
             (tid, "bye"),
         )
-        term_id = first_int(cur.fetchone())
+        restart_id = first_int(cur.fetchone())
     db_conn.commit()
 
     rows = await claim_inbound_batch(
         aops_pool, tid, incarnation=meiva.context.require_original_incarnation(tid)
     )
     by_id = {r.id: r for r in rows}
-    assert set(by_id) == {term_id}
-    assert by_id[term_id].claimed_at is not None
+    assert set(by_id) == {restart_id}
+    assert by_id[restart_id].claimed_at is not None
 
     with db_conn.cursor() as cur:
         cur.execute(
             "SELECT id, status, claimed_at FROM inbound_messages WHERE id = ANY(%s) ORDER BY id",
-            ([chat_id, term_id],),
+            ([chat_id, restart_id],),
         )
         state = cur.fetchall()
-    assert [(r[0], r[1]) for r in state] == [(chat_id, "pending"), (term_id, "claimed")]
+    assert [(r[0], r[1]) for r in state] == [(chat_id, "pending"), (restart_id, "claimed")]
     assert state[0][2] is None and state[1][2] is not None
 
     # A fresh unclaimed row keeps claimed_at NULL.
@@ -407,15 +407,9 @@ async def test_claim_chat_publishes_inbound_committed_per_id(
 
 
 # meiva:note
-# A lifecycle kind (terminate / resurrect) does not publish InboundCommitted:
-# these are lifecycle markers, not user conversation, and the frontend does not
-# depend on a reload trigger (the timeline renders the lifecycle HumanMessage via
-# system_marker, outside the inbound_chat anchor sequence). The restart test
-# below covers a claim that neither appends a message nor publishes.
-@pytest.mark.parametrize("kind", ["terminate", "resurrect"])
-async def test_claim_lifecycle_kind_does_not_publish_committed(
+# An interrupt creates no user conversation and does not publish InboundCommitted.
+async def test_claim_interrupt_does_not_publish_committed(
     running_agent: Callable[[], int],
-    kind: str,
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
@@ -424,7 +418,7 @@ async def test_claim_lifecycle_kind_does_not_publish_committed(
     machine_identity: MachineIdentityReader,
 ) -> None:
     tid = running_agent()
-    insert_inbound_kind(db_conn, tid, "", kind, source="user")
+    insert_inbound_kind(db_conn, tid, "", "interrupt", source="user")
 
     await claim_node(
         AgentState(messages=[SystemMessage(content="sys")]),
@@ -569,11 +563,11 @@ async def test_claim_chat_only_publishes_chat_id_not_lifecycle_in_mixed_batch(
     database_gate: ProcessDbGate,
     machine_identity: MachineIdentityReader,
 ):
-    """same batch chat + resurrect → publish only for the chat's inbound_id, lifecycle
+    """same batch chat + interrupt → publish only for the chat's inbound_id, lifecycle
     inbound id does not enter committed_chat_ids.
 
     Lock down `committed_chat_ids.append(item.id)` appearing only in CHAT branch —
-    mutation moving it to dispatch top / resurrect branch would cause publish for extra
+    mutation moving it to dispatch top / interrupt branch would cause publish for extra
     lifecycle id, frontend fetching timeline would not find reload anchor."""
     tid = spawn_agent(
         catalog=model_catalog,
@@ -584,7 +578,7 @@ async def test_claim_chat_only_publishes_chat_id_not_lifecycle_in_mixed_batch(
     chat_id = insert_inbound_message(
         db_conn, tid, "user msg", source="user", bus=event_bus, database=database
     )
-    insert_inbound_kind(db_conn, tid, "", "resurrect", source="user")
+    insert_inbound_kind(db_conn, tid, "", "interrupt", source="user")
 
     state = AgentState(messages=[SystemMessage(content="sys")])
     await claim_node(

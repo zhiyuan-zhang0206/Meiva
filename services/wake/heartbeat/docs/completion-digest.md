@@ -18,8 +18,7 @@ Delivery still uses the actual shared chat-inbound operation, with the stable
 `completion-digest:<agent>:<hour>` receipt key. Durable delivery precedes marking
 the authoritative completion rows. A restart after delivery but before marking
 recovers the same inbound rather than delivering twice. Unknown failures end the
-round; later agents remain pending. System notices retain their existing policy
-against resurrecting terminated owners.
+round; later agents remain pending.
 
 Tests use a complete scripted round for pacing and immediate failure, and actual
 PostgreSQL delivery for event marking, receipt recovery and hourly boundaries.

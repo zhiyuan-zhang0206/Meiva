@@ -76,9 +76,7 @@ def system_note_tag(payload: dict[str, object] | None) -> NoteTag:
 
 
 def is_human_wake_item(item: ClaimedInbound) -> bool:
-    return item.kind in (InboundKind.CHAT, InboundKind.RESURRECT) and (
-        sender_class(item.source) == "user"
-    )
+    return item.kind == InboundKind.CHAT and sender_class(item.source) == "user"
 
 
 # meiva:link base/lm/harness/docs/fork.md
@@ -96,26 +94,15 @@ def fork_marker_text(prefix: str, source: str, agent_id: int, workspace: Path | 
 
 def prepare_external_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
     from agent.preparation.prompt.context_notes import fork_notes, fork_tail_skills_note
-    from base.agents.messages.lifecycle_text import by_who
     from base.agents.messages.reply_intent import delivery_disabled_entries
     from base.host.boundary.json_values import is_object_list
     from base.paths import workspace_dir
 
     kind = InboundKind(item.kind)
-    if kind not in (InboundKind.FORK, InboundKind.RESURRECT):
+    if kind != InboundKind.FORK:
         return prepare_steered_inbound(ctx, item)
     now = ctx.require_clock().now()
     inputs = ctx.timestamp_policy()
-    if kind is InboundKind.RESURRECT:
-        return [
-            system_note_message(
-                content=f"You were woken by {by_who(item.source)}",
-                tag=NoteTag.LIFECYCLE_RESURRECT,
-                picked_up_at=now,
-                created_at=now,
-                inputs=inputs,
-            )
-        ]
     home = ctx.require_meiva_home()
     notes: list[BaseMessage] = [
         system_note_message(

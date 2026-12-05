@@ -17,10 +17,7 @@ from agent.db.lifecycle_sql import LIFECYCLE_COMMAND_HEAD
 from agent.db.native_settlement import NATIVE_CLAIM_LEASE
 from agent.ownership.inbound import lock_inbound_owner
 from base.agents.inbox.wake import publish_inbound_wake
-from base.agents.incarnation.lifecycle_commands import (
-    CONSUME_LEGACY_NATIVE_CLAIMS,
-    after_external_terminate,
-)
+from base.agents.incarnation.lifecycle_commands import CONSUME_LEGACY_NATIVE_CLAIMS
 from base.agents.messages.inbound import ClaimedInbound as ClaimedInbound
 from base.agents.messages.inbound import (
     InterruptReason,
@@ -254,7 +251,7 @@ async def enqueue_fatal_provider_report_to_nearest_alive_ancestor(
 
 
 # meiva:note
-# Claim the agent's oldest restart/terminate command; None when there is none.
+# Claim the agent's oldest restart command; None when there is none.
 #
 #     A command the previous incarnation claimed but never applied is claimed
 #     again, so a host that died between the two steps loses nothing.
@@ -279,10 +276,8 @@ async def _refuse_unadmitted_lifecycle[RowT: tuple[object, ...]](
     cur: psycopg.AsyncCursor[RowT], agent_id: int
 ) -> None:
     await cur.execute(
-        sql.SQL(
-            "SELECT id FROM inbound_messages m WHERE agent_id=%s AND status='pending' "
-            "AND kind IN ('restart','terminate') AND {after_terminate} ORDER BY id LIMIT 1 FOR UPDATE"
-        ).format(after_terminate=sql.SQL(after_external_terminate("m"))),
+        "SELECT id FROM inbound_messages WHERE agent_id=%s AND status='pending' "
+        "AND kind='restart' ORDER BY id LIMIT 1 FOR UPDATE",
         (agent_id,),
     )
     if await cur.fetchone() is not None:
@@ -292,7 +287,7 @@ async def _refuse_unadmitted_lifecycle[RowT: tuple[object, ...]](
 # meiva:note
 # Claim under current runtime ownership in one explicit write transaction.
 #
-#     Owned restart/terminate commands are claimed serially and returned alone.
+#     Owned restart commands are claimed serially and returned alone.
 #     The internal dispatch fact is minted only by this claim, never from caller
 #     payload. Other inbounds remain pending for the successor.
 #
@@ -363,12 +358,12 @@ async def claim_inbound_batch(
                 "WHERE id IN ("
                 "  SELECT id FROM inbound_messages m "
                 "  WHERE status = 'pending' AND agent_id = %s "
-                "  AND claimed_at IS NULL AND {after_terminate} "
-                "  AND (NOT %s OR kind NOT IN ('restart','terminate')) "
+                "  AND claimed_at IS NULL "
+                "  AND (NOT %s OR kind <> 'restart') "
                 "  AND NOT (kind = ANY(%s)) "
                 "  AND (NOT %s OR (kind NOT IN ('chat','system_note','heartbeat') AND NOT EXISTS ("
                 "    SELECT 1 FROM inbound_messages d WHERE d.agent_id = %s AND d.status = 'pending' "
-                "    AND {not_passive} AND {earlier_after_terminate} "
+                "    AND {not_passive} "
                 "    AND (d.kind IN ('chat','system_note','heartbeat') OR d.kind = ANY(%s)) "
                 "    AND (d.created_at, d.id) < (m.created_at, m.id)"
                 "  ))) "
@@ -378,8 +373,6 @@ async def claim_inbound_batch(
                 "{business_payload}, created_at, claimed_at, trace_context"
             ).format(
                 not_passive=sql.SQL(not_passive_inbound("d")),
-                after_terminate=sql.SQL(after_external_terminate("m")),
-                earlier_after_terminate=sql.SQL(after_external_terminate("d")),
                 business_payload=sql.SQL(business_inbound_payload()),
             ),
             (
@@ -455,7 +448,7 @@ async def finalize_claimed_inbounds(
                 conn,
                 _LifecycleKindRow,
                 "SELECT kind FROM inbound_messages "
-                "WHERE agent_id = %s AND kind IN ('restart', 'interrupt', 'terminate') "
+                "WHERE agent_id = %s AND kind IN ('restart', 'interrupt') "
                 "ORDER BY id DESC LIMIT 1",
                 (agent_id,),
             )
@@ -492,29 +485,6 @@ async def finalize_claimed_inbounds(
     return len(rows)
 
 
-async def has_pending_inbound_after(
-    pool: AsyncConnectionPool,
-    agent_id: int,
-    after_id: int,
-) -> bool:
-    """Whether any status='pending' inbound for `agent_id` has id > `after_id`.
-
-    The claim node's terminate veto uses this as a final queue recheck: after
-    claiming a batch, a pending row newer than the whole batch means the world
-    moved while the exit was being decided — the terminate must yield so the
-    fresh message gets processed instead of being stranded by the process death
-    (see the veto block in `agent/graph/claim/node.py` claim_node routing).
-    """
-    async with pool.connection() as conn, conn.cursor() as cur:
-        await cur.execute(
-            "SELECT 1 FROM inbound_messages m "  # noqa: S608
-            "WHERE status = 'pending' AND agent_id = %s AND id > %s "
-            f"AND m.kind <> 'heartbeat' AND {after_external_terminate('m')} LIMIT 1",
-            (agent_id, after_id),
-        )
-        return await cur.fetchone() is not None
-
-
 async def has_pending_interrupt(pool: AsyncConnectionSource, agent_id: int) -> bool:
     """Whether a durable external abort is present, without claiming it."""
     return await pending_interrupt_reason(pool, agent_id) is not None
@@ -525,32 +495,23 @@ async def has_pending_interrupt(pool: AsyncConnectionSource, agent_id: int) -> b
 #
 #     A status='pending' EXTERNAL interrupt fires: the in-flight llm/exec node
 #     polls this (via `subscribe_interrupt`) to abort the current action the
-#     moment a pause/terminate lands — without claiming the row; the dispatch
-#     itself (interrupt -> idle, terminate -> END, restart -> END and resume) stays
+#     moment an interrupt lands — without claiming the row; the dispatch
+#     itself (interrupt -> idle, restart -> END and resume) stays
 #     in the claim node, the single owner of inbound semantics.
 #
-#     An interrupt or terminate acts at once. A restart interrupts only after
+#     An interrupt acts at once. A restart interrupts only after
 #     it has waited `RESTART_INTERRUPT_GRACE_S` (its own `created_at`, read on
 #     the database clock): most code runs end well inside the grace, and the
 #     restart then takes effect at the turn's next boundary without cutting
 #     anything short.
 #
-#     Self-initiated lifecycle (`source='self'`, i.e. `meiva.self.terminate()` /
-#     restart from inside the agent's own exec) is EXCLUDED: that path already
+#     A restart from inside the agent's own exec (`source='self'`) is EXCLUDED: that path already
 #     raises `LifecycleExit` inside the exec child, which the exec node handles
 #     directly, so the watcher must not also fire on the agent's own row — doing
 #     so would race the clean lifecycle exit with an external interrupt. Only
 #     external interrupts (user / admin / peer) need the in-flight abort; the
 #     self row is still dispatched normally at claim.
 #
-#     The one exception is an external harness's foreground (`InterruptScope.LIFECYCLE`):
-#     its agent's `meiva.self.terminate()` runs in a shell of the CLI, not in an
-#     exec node, so nothing raises `LifecycleExit` and the row would otherwise
-#     wait for the CLI's turn to end on its own, which a provider outage the CLI
-#     retries forever never does (agent 7600, 2026-11-11). That row interrupts
-#     after the same grace a restart waits: the closing words a turn writes after
-#     the call arrive within seconds, and a turn that is still running past the
-#     grace has nothing left to say. A self restart still waits for the turn.
 # meiva:note
 # The kind and source of a pending external abort, one field per selected column. A row of another
 # width fails in the constructor naming the missing or unexpected column, not in a silent unpack — a
@@ -562,7 +523,7 @@ class PendingInterrupt:
     source: str
 
     # meiva:note
-    # The interrupt this row names: a restart is its own reason; an interrupt or terminate is the
+    # The interrupt this row names: a restart is its own reason; an interrupt is the
     # user's when it carries `source='user'` and the system's otherwise.
     @property
     def reason(self) -> InterruptReason:
@@ -584,20 +545,15 @@ async def pending_interrupt(
         conn.cursor(row_factory=class_row(PendingInterrupt)) as cur,
     ):
         await cur.execute(
-            "SELECT i.id AS command_id, i.kind, i.source "  # noqa: S608
+            "SELECT i.id AS command_id, i.kind, i.source "
             "FROM inbound_messages i WHERE i.agent_id=%s "
-            f"AND {after_external_terminate('i')} "
-            "AND (i.source <> 'self' OR (%s AND i.kind='terminate' "
-            "AND i.created_at <= clock_timestamp() - make_interval(secs => %s))) "
-            "AND i.status='pending' AND (i.kind IN ('interrupt','terminate') "
+            "AND i.source <> 'self' AND i.status='pending' AND (i.kind='interrupt' "
             "OR (i.kind='restart' "
             "AND i.created_at <= clock_timestamp() - make_interval(secs => %s))) "
             "AND (%s OR i.kind <> 'interrupt') AND (%s OR i.kind = 'interrupt') "
             "ORDER BY i.id LIMIT 1",
             (
                 agent_id,
-                scope is InterruptScope.LIFECYCLE,
-                RESTART_INTERRUPT_GRACE_S,
                 RESTART_INTERRUPT_GRACE_S,
                 scope is not InterruptScope.LIFECYCLE,
                 scope is not InterruptScope.FOREGROUND,

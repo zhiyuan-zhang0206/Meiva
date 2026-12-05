@@ -1,4 +1,4 @@
-# Interrupting a turn: interrupt, terminate and restart
+# Interrupting or restarting a turn
 
 A public interrupt (`POST /api/agents/{id}/interrupt`) first commits, in one transaction, a
 `lifecycle_interrupt` system note (who interrupted), the interrupter's message as an ordinary `chat`
@@ -48,39 +48,17 @@ on the timeline as soon as the interrupt has taken effect:
 An interrupt whose target has already ended is settled without stopping a successor. An interrupt of
 an agent with no running turn writes only its optional message as ordinary chat.
 
-Terminate remains a durable inbound. The two-second DB poll in
-`agent/graph/interrupt/` (`watch_for_interrupt`, cadence `INTERRUPT_POLL_S`) observes a pending terminate row during
-LLM/exec, halts and returns to claim, which routes termination to `END`. A pending restart
-joins the poll after a grace, below. The external harness foreground watcher
-(`InterruptScope.FOREGROUND`) reads `kind='interrupt'`. Hosted Native nodes use the current
-invocation's typed stop request for interrupt, terminate and restart.
-
-A terminate **yields to a message the death decision did not see**: a chat
-co-batched with a self-initiated terminate (a legacy self-sourced inbound — the chat
-arrived during the very turn the agent terminated in), a chat newer than an
-external terminate (the latest intent wins, same recency rule as the
-resurrect veto), or any pending inbound newer than the whole claimed batch (a
-final queue recheck before the exit is committed). The vetoed terminate is a
-consumed no-op: no marker, no `END`, never retried — the agent stays alive and
-processes the message, so the last message is never swallowed by a racing
-death.
-
-An external harness's own terminate is the one self-initiated command that interrupts. The agent's
-a legacy self-sourced terminate can arrive from a shell of the CLI, where nothing raises `LifecycleExit`, so the row would
-wait for the CLI's turn to end by itself, and a turn blocked on a provider the CLI keeps retrying never
-does (agent 7600, 2026-11-11: the model request after the call failed for three hours). The foreground's
-lifecycle watcher (`InterruptScope.LIFECYCLE`) therefore reads the agent's own terminate once its row has
-waited `RESTART_INTERRUPT_GRACE_S`: the closing words an agent writes after the call arrive within seconds,
-so a normal turn ends inside the grace with nothing cut short, and one that is still running has nothing
-left to say. The interrupted invocation returns to claim, which takes the terminate as for any other.
-Native nodes keep excluding the agent's own row.
+The Native foreground stop path handles an interrupt request. The external
+foreground watcher reads `kind='interrupt'`. A restart interrupts after the
+grace described below. The operator's `meiva agents release` drains and
+reclaims an agent's runtime resources. See [Agent Runtime Ownership](../../ownership/README.md).
 
 Node-level discard semantics differ, and deliberately so:
 
 - **llm_node** discards the partial generation whole — nothing was committed, so
   there is nothing worth keeping.
 - **exec_node** keeps partial stdout/stderr when its watcher fires and attributes the tool result to
-  the first effective stop: `[cancelled by user]` for a user's interrupt or terminate,
+  the first effective stop: `[cancelled by user]` for a user's interrupt,
   `[cancelled by system]` for a stop from another source, and `[interrupted by restart]`
   for a restart. The watcher retains that
   attribution through subprocess cleanup; a later inbound cannot relabel it.
@@ -98,7 +76,7 @@ exec by raising) is an interrupt too, but only once its row has waited
 `RESTART_INTERRUPT_GRACE_S` (10 s, `base/native_process/stop_timing.py`) on the
 database clock; `pending_interrupt_reason` reads the row's `created_at`. Most code
 runs end inside the grace and the restart then takes effect at the next turn
-boundary with nothing cut short. Interrupt and terminate need no grace. The watcher's
+boundary with nothing cut short. Interrupt takes effect without the restart grace. The watcher's
 poll (`INTERRUPT_POLL_S`) bounds how soon past the grace the node notices, and the
 graceful exit's drain is held above grace, poll and one unwind by the clock lattice. The
 production cadence and the five-second exit bound are the defaults of

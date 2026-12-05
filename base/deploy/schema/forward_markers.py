@@ -268,9 +268,14 @@ FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
         sql_sha256="0e5f156fc30523badb7722fd36998320593583f5e821b5ae8bfa0e0ae53c95b9",
         compatible_release="8ff7f242b82ac8ff172a3026a637f1d13b2463af",
         verify="""
-            SELECT NOT EXISTS (
-                SELECT FROM public.agents_meta WHERE termination_source IS NOT NULL
-            )
+            SELECT CASE WHEN EXISTS (
+                SELECT FROM pg_attribute
+                WHERE attrelid = 'public.agents_meta'::regclass
+                  AND attname = 'termination_source' AND NOT attisdropped
+            ) THEN NOT EXISTS (
+                SELECT FROM public.agents_meta AS m
+                WHERE to_jsonb(m)->>'termination_source' IS NOT NULL
+            ) ELSE TRUE END
         """,
     ),
     ForwardMigration(

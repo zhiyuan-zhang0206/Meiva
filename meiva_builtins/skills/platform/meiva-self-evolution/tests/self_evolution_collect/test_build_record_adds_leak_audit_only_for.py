@@ -72,8 +72,8 @@ def test_test_label_ids_excludes_direct_children_of_test_orchestrators(
         )
         cur.execute(
             "INSERT INTO agents_meta (id, spawner, status) VALUES "
-            "(9010, 'user', 'terminated'), (9011, 'agent:9010', 'terminated'), "
-            "(9012, 'user', 'terminated')"
+            "(9010, 'user', 'idling'), (9011, 'agent:9010', 'idling'), "
+            "(9012, 'user', 'idling')"
         )
     db_conn.commit()
 

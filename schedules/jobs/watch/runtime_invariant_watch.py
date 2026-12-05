@@ -261,7 +261,6 @@ def _i6a_violation(row: tuple[object, ...]) -> Violation:
             f"has_publication={bool(has_publication)} mode={delivery_mode} "
             f"status={status} epoch={epoch} last_seq={last_seq}"
         ),
-        terminated=str(status) == "terminated",
     )
 
 
@@ -304,7 +303,6 @@ def observe_invariants(
                         f"epoch={epoch} context_id={context_id} opened_seq={opened_seq} "
                         f"turn_id={turn_id} last_seq={last_seq}"
                     ),
-                    terminated=str(status) == "terminated",
                 )
             )
 
@@ -338,7 +336,6 @@ def observe_invariants(
                     f"status={status} last_active_at={_iso(last_active_at)} "
                     f"last_admission_at={_iso(last_admission_at)}"
                 ),
-                terminated=str(status) == "terminated",
             )
             for (
                 agent_id,
@@ -589,8 +586,7 @@ def _deliver_round(
                 {
                     "reason": decision.state_reset.reason,
                     "checked_streams": checked_streams,
-                    "live_violations": len(decision.live_observed),
-                    "terminated_violations": len(decision.terminated_observed),
+                    "live_violations": len(decision.observed),
                 },
                 reset_level,
             )
@@ -687,8 +683,7 @@ def _format_dry_run(
     raw_counts: Mapping[InvariantCode, int],
 ) -> str:
     header = (
-        f"dry_run=1 streams={len(observation.streams)} "
-        f"active={len(decision.live_observed)} terminated={len(decision.terminated_observed)} "
+        f"dry_run=1 streams={len(observation.streams)} active={len(decision.observed)} "
         f"i4={raw_counts['I4']} i6a={raw_counts['I6a']} "
         f"i6b={raw_counts['I6b']} i7={raw_counts['I7']} "
         f"confirmed_i4={decision.confirmed_counts['I4']} "
@@ -696,11 +691,11 @@ def _format_dry_run(
         f"confirmed_i6b={decision.confirmed_counts['I6b']} "
         f"confirmed_i7={decision.confirmed_counts['I7']}"
     )
-    if not decision.live_observed:
+    if not decision.observed:
         return header
     details = [
         f"  {item.invariant} #{item.agent_id} [{item.subject}]: {item.evidence}"
-        for item in decision.live_observed
+        for item in decision.observed
     ]
     return "\n".join([header, *details])
 
@@ -731,7 +726,7 @@ def run_round(
         max_delivery_attempts=config.max_delivery_attempts,
         state_reset=state_reset,
     )
-    raw_counts = _counts_by_invariant(decision.live_observed)
+    raw_counts = _counts_by_invariant(decision.observed)
     if dry_run:
         return _format_dry_run(observation, decision, raw_counts)
 
@@ -750,8 +745,7 @@ def run_round(
             {
                 "rounds": 1,
                 "checked_streams": len(observation.streams),
-                "active_violations": len(decision.live_observed),
-                "terminated_count": len(decision.terminated_observed),
+                "active_violations": len(decision.observed),
                 "confirmed_i4_count": decision.confirmed_counts["I4"],
                 "confirmed_i6a_count": decision.confirmed_counts["I6a"],
                 "confirmed_i6b_count": decision.confirmed_counts["I6b"],
@@ -773,8 +767,7 @@ def run_round(
 
     parts = [
         f"round streams={len(observation.streams)}",
-        f"active={len(decision.live_observed)}",
-        f"terminated={len(decision.terminated_observed)}",
+        f"active={len(decision.observed)}",
         f"i4={raw_counts['I4']}",
         f"i6a={raw_counts['I6a']}",
         f"i6b={raw_counts['I6b']}",

@@ -156,8 +156,7 @@ async def test_permanent_provider_error_reports_metadata_to_nearest_alive_ancest
 ) -> None:
     """A blocked descendant reports only metadata through immutable SPAWN lineage.
 
-    The immediate parent is terminated, so the report must skip it and reach
-    the nearest live ancestor. The rejected provider body is deliberately
+    The immediate parent is an idling hidden agent and receives the report. The rejected provider body is deliberately
     distinctive: no history or error body may be replayed into the ancestor's
     prompt. The provider is the anthropic-compat error path while the pinned
     model makes the vendor the billed DeepSeek account: the report must name
@@ -170,7 +169,7 @@ async def test_permanent_provider_error_reports_metadata_to_nearest_alive_ancest
         database_gate=database_gate,
         machine=machine_identity,
     )
-    terminated_parent_id = spawn_agent(
+    parent_id = spawn_agent(
         spawner=f"agent:{ancestor_id}",
         catalog=model_catalog,
         authority=config_authority,
@@ -178,7 +177,7 @@ async def test_permanent_provider_error_reports_metadata_to_nearest_alive_ancest
         machine=machine_identity,
     )
     child_id = spawn_agent(
-        spawner=f"agent:{terminated_parent_id}",
+        spawner=f"agent:{parent_id}",
         catalog=model_catalog,
         authority=config_authority,
         database_gate=database_gate,
@@ -190,12 +189,12 @@ async def test_permanent_provider_error_reports_metadata_to_nearest_alive_ancest
             (ancestor_id,),
         )
         cur.execute(
-            "UPDATE agents_meta SET spawner = %s, status = 'terminated' WHERE id = %s",
-            (f"agent:{ancestor_id}", terminated_parent_id),
+            "UPDATE agents_meta SET spawner = %s, status = 'idling', display_to_user = FALSE WHERE id = %s",
+            (f"agent:{ancestor_id}", parent_id),
         )
         cur.execute(
             "UPDATE agents_meta SET spawner = %s WHERE id = %s",
-            (f"agent:{terminated_parent_id}", child_id),
+            (f"agent:{parent_id}", child_id),
         )
     db_conn.commit()
 
@@ -238,7 +237,7 @@ async def test_permanent_provider_error_reports_metadata_to_nearest_alive_ancest
 
     assert rows == [
         (
-            ancestor_id,
+            parent_id,
             "Descendant agent "
             f"{child_id} is blocked after a permanent provider rejection. "
             "error_class=permanent vendor=deepseek provider=anthropic status=400 reason=bad_request "

@@ -7,7 +7,7 @@ heartbeat cadence and consecutive-failure window, shared with the writer.
 The liveness merge preserves the actual probe timestamp; absent probes remain
 unknown rather than gaining a synthetic successful observation.
 
-Lifecycle remains running, idling, or terminated. A probe does not prove
+Agent lifecycle status is running or idling. A probe does not prove
 ownership: this slice reports runtime owner as unknown until a
 generation-bound ownership contract is available. Execution
 progress and `last_active_at` are not heartbeats. UI renders observation age
@@ -29,7 +29,7 @@ unchanged.
 
 `agents_meta.last_launch_failure_reason` and `last_launch_failure_at` hold a
 per-agent failed dispatch observation (`launch_unreachable`, `launch_rejected`,
-or `launch_unknown`). For a nonterminated row it takes precedence over host
+or `launch_unknown`). This takes precedence over host
 probe evidence and does not expire silently. The paired fields clear on a
 successful dispatch for the same `last_launch_attempt_id` or in the same
 transaction as a host admission. A delayed failure response cannot

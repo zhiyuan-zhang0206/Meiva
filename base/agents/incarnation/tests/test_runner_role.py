@@ -110,18 +110,24 @@ def test_runner_group_is_a_nologin_capability_and_the_refresh_is_idempotent(
     assert attrs == (False, False, False, False), "meiva_runner is a NOLOGIN capability group"
 
 
-def test_runner_records_actual_lifecycle(runner_db: str) -> None:
+def test_runner_status_changes_leave_lifecycle_history_intact(runner_db: str) -> None:
     grant_runner(runner_db)
     with psycopg.connect(runner_db, autocommit=True) as conn:
         conn.execute("INSERT INTO agents (id) VALUES (712345)")
         conn.execute("INSERT INTO agents_meta (id,status) VALUES (712345,'running')")
+        conn.execute(
+            "INSERT INTO agent_lifecycle_intervals (agent_id, started_at, ended_at) "
+            "VALUES (712345, now() - interval '1 hour', now())"
+        )
     with psycopg.connect(runner_url(runner_db), autocommit=True) as conn:
-        conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=712345")
         conn.execute("UPDATE agents_meta SET status='idling' WHERE id=712345")
+        assert conn.execute("SELECT status FROM agents_meta WHERE id=712345").fetchone() == (
+            "idling",
+        )
         assert conn.execute(
             "SELECT count(*), count(*) FILTER (WHERE ended_at IS NULL) "
             "FROM agent_lifecycle_intervals WHERE agent_id=712345"
-        ).fetchone() == (2, 1)
+        ).fetchone() == (1, 0)
 
 
 def test_ensure_checkpoint_schema_creates_tables_owned_by_identity(runner_db: str) -> None:

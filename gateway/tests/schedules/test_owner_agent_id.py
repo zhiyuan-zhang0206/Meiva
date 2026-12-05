@@ -129,39 +129,6 @@ def test_cluster_schedule_records_creator_and_preserves_cluster_placement(
         assert client.get(f"/api/schedules/{cluster_id}").json()["created_by_agent_id"] == creator
 
 
-def test_terminating_creator_cancels_owned_schedule_but_keeps_cluster_schedule(
-    db_conn: psycopg.Connection,
-) -> None:
-    creator = _owner(db_conn, "creator-machine")
-    with schedule_client() as client:
-        owned_id = _post(
-            client, "agent-owned", owner_agent_id=creator, created_by_agent_id=creator
-        ).json()["id"]
-        cluster_id = _post(
-            client,
-            "cluster-created-by-agent",
-            owner_agent_id=None,
-            created_by_agent_id=creator,
-        ).json()["id"]
-
-    db_conn.execute(
-        "UPDATE agents_meta SET status = 'terminated' WHERE id = %s",
-        (creator,),
-    )
-    db_conn.commit()
-
-    owned_state = db_conn.execute(
-        "SELECT enabled, status FROM schedules WHERE id = %s",
-        (owned_id,),
-    ).fetchone()
-    cluster_state = db_conn.execute(
-        "SELECT enabled, status, owner_agent_id, created_by_agent_id FROM schedules WHERE id = %s",
-        (cluster_id,),
-    ).fetchone()
-    assert owned_state == (False, "cancelled")
-    assert cluster_state == (True, "scheduled", None, creator)
-
-
 def test_missing_created_by_agent_is_rejected(db_conn: psycopg.Connection) -> None:
     with schedule_client() as client:
         response = _post(client, "missing-creator", created_by_agent_id=999_999)

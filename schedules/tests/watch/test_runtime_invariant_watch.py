@@ -1058,7 +1058,6 @@ def test_corrupt_state_emits_warning_and_marks_next_alert_as_possible_repeat(
                 "reason": "corrupt",
                 "checked_streams": 1,
                 "live_violations": 1,
-                "terminated_violations": 0,
             },
             "warning",
         )
@@ -1105,7 +1104,6 @@ def test_missing_state_emits_info_and_stamps_reset_time_on_next_alert(
                 "reason": "missing",
                 "checked_streams": 1,
                 "live_violations": 1,
-                "terminated_violations": 0,
             },
             "info",
         )
@@ -1186,14 +1184,17 @@ def test_busy_cluster_rotating_transient_pending_keeps_confirmed_gauge_zero(
     assert all(attrs["confirmed_i6a_count"] == 0 for attrs in round_events)
 
 
-def test_terminated_agents_count_in_round_but_never_notify_or_alert(
+def test_hidden_idling_agent_violations_are_monitored(
     db_conn: psycopg.Connection, tmp_path: Path
 ) -> None:
     state_path = tmp_path / "state.json"
-    term = _create_agent(db_conn, status="terminated", status_changed_at=_T0 - timedelta(minutes=5))
-    _add_epoch(db_conn, term, seq=0)
-    ctx = _add_stream(db_conn, term, epoch=0)
-    _add_event(db_conn, term, seq=1, epoch=0, context_id=ctx, kind="turn_opened", turn_id=uuid4())
+    agent = _create_agent(db_conn, status="idling", status_changed_at=_T0 - timedelta(minutes=5))
+    with db_conn.cursor() as cur:
+        _ = cur.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (agent,))
+    db_conn.commit()
+    _add_epoch(db_conn, agent, seq=0)
+    ctx = _add_stream(db_conn, agent, epoch=0)
+    _add_event(db_conn, agent, seq=1, epoch=0, context_id=ctx, kind="turn_opened", turn_id=uuid4())
 
     sent: list[tuple[int, str]] = []
     emitted: list[tuple[str, Mapping[str, object], EventLevel]] = []
@@ -1208,12 +1209,12 @@ def test_terminated_agents_count_in_round_but_never_notify_or_alert(
             emit=lambda name, attrs, level: emitted.append((name, dict(attrs), level)),
         )
 
-    assert sent == []
-    assert "terminated=1" in line
-    assert [n for n, _, _ in emitted if n == VIOLATION_EVENT_NAME] == []
+    assert tuple(target for target, _ in sent) == _CFG.notify_agents
+    assert "active=1" in line
+    assert [n for n, _, _ in emitted if n == VIOLATION_EVENT_NAME] == [VIOLATION_EVENT_NAME]
     round_attrs = [attrs for n, attrs, _ in emitted if n == ROUND_EVENT_NAME][-1]
-    assert round_attrs["terminated_count"] == 1
-    assert round_attrs["confirmed_i4_count"] == 0
+    assert round_attrs["active_violations"] == 1
+    assert round_attrs["confirmed_i4_count"] == 1
 
 
 def test_delivery_failures_retry_only_failed_recipient_without_duplicate_alerts(

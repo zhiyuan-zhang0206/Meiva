@@ -220,7 +220,7 @@ async def test_a_control_row_is_a_barrier_that_delivery_does_not_cross(
 ) -> None:
     agent_id = agent_row(db_conn)
     before = insert_row(db_conn, agent_id, "chat", "user", "before")
-    barrier = insert_row(db_conn, agent_id, "resurrect", "system", "")
+    barrier = insert_row(db_conn, agent_id, "compact_request", "user", "")
     behind = insert_row(db_conn, agent_id, "chat", "user", "behind")
     engine = FakeEngine()
     rt = harness_runtime(engine, agent_id=agent_id)

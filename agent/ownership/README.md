@@ -17,7 +17,7 @@ refusal.
 Returning the foreground slot sets the row to `idling`. When the same external
 session is resident and the route still matches, it can borrow the slot again
 using its existing lease. A fresh grant always generates a new UUID. Changing
-placement, harness, generation, owner or entering `terminated` clears the
+placement, harness, generation, or owner clears the
 previous lease in the row update. Transferred agents also require a committed
 launch record and a matching ready workspace generation. Admission holds the
 local workspace generation lock across its PostgreSQL transaction.
@@ -58,7 +58,7 @@ documented follow-up pin and fleet checks.
 The host settles its machine's `running` rows to `idling` at startup. A fatal
 turn settles to `idling` and retains `last_turn_fatal_at` until a successful
 model turn. The next admission is fenced by machine, placement and runtime
-generation. Historical stored `terminated` rows project as idle and hidden.
+generation.
 
 ## Entry points
 
@@ -78,7 +78,5 @@ resume gets a continuation note in that transaction. The next admission mints
 a new generation.
 
 The operator's `meiva agents release` drains the runtime and its resources while
-preserving the identity and transcript. The host still understands historical
-lifecycle markers and can settle a legacy terminate command already committed by
-an older writer. That settlement idles the row and retains the exact shell
-cleanup cutoff.
+preserving the identity and transcript. Release settles the current inbox,
+clears the recovery halt and cancels unfinished schedules owned by the agent.

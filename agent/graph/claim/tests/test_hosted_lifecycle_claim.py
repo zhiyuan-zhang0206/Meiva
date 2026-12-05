@@ -99,7 +99,7 @@ async def test_a_system_note_row_keeps_its_arrival_and_is_picked_up_by_the_conte
                 created_at=arrival,
             )
         ],
-        Routing(exit_kind=None, has_revive=False, terminate_vetoed_by_pending=False),
+        Routing(has_restart=False),
         batch,
     )
 
