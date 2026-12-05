@@ -400,6 +400,7 @@ def test_child_attach_rejected_for_text_only_model(tmp_path: Path) -> None:
         tmp_path,
         "import meiva\nmeiva.self.attach('/tmp/render.png')",
         config_overlay={"llm_model": "glm-5.3"},
+        state={"messages": [HumanMessage(content="attach it")], "halted": False},
     )
 
     assert proc.returncode == 0, proc.stderr
@@ -486,8 +487,8 @@ def test_child_applies_overlay_framework_and_pops_env(tmp_path: Path) -> None:
     proc, _request, result = spawn_real_child(
         tmp_path,
         (
-            "from meiva.sdk_surface.settings import agent_setting\n"
-            "print(agent_setting('llm_model'))\n"
+            "from meiva.sdk_surface.settings import agent_model, agent_setting\n"
+            "print(agent_model())\n"
             "print(agent_setting('llm_stream_ttft_timeout_seconds'))\n"
             "import os\nprint(os.environ.get('MEIVA_AGENT_CONFIG_OVERLAY', 'GONE'))\n"
         ),

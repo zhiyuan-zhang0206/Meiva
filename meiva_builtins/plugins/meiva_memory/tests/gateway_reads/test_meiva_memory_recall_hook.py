@@ -19,8 +19,7 @@ from agent.messages import InboundTimes, inbound_message
 from agent.state import CompactState, MemoryState, build_agent_state
 from base.agents.context import MeivaContext
 from base.clock import Clock
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home, memory_dir
@@ -56,7 +55,7 @@ def _state(messages: list[AnyMessage], **fields: Any):
 def _runtime(catalog: ModelCatalog, wire: GatewayWire, **pins: Any) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
-            agent=AgentSlices.resolve(
+            agent=fixture_slices(
                 {"passive_memory_recall_enabled": True, **pins}, default_reader=defaults()
             ),
             catalog=catalog,

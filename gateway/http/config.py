@@ -70,11 +70,9 @@ class DisplayDefaults:
 
 
 # meiva:note
-# The models a request falls back to: the default chat model, the hierarchy model and the
-# `llm_override` that routes every model call of the cluster to one model when it is set.
+# The hierarchy generation model and the test-only chat override.
 @dataclass(frozen=True)
 class ModelDefaults:
-    llm_model: str
     hierarchy_model: str
     llm_override: str
 
@@ -318,7 +316,6 @@ def gateway_config_from_boot(
             timeline_default_limit=view.display.timeline_default_limit,
         ),
         models=ModelDefaults(
-            llm_model=lm.llm_model,
             hierarchy_model=lm.hierarchy_model,
             llm_override=lm.llm_override,
         ),

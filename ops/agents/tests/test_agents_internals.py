@@ -248,14 +248,15 @@ class TestSpawnAgent:
                 )
             },
         )
-        default_model_agent = spawn_agent(
+        unpinned_agent = spawn_agent(
             config_authority=config_authority,
             model_catalog=model_catalog,
             database_gate=database_gate,
             local_machine=machine_identity,
         )
         db_conn.execute(
-            "UPDATE agents_meta SET birth_config = '{}' WHERE id = %s", (default_model_agent,)
+            "UPDATE agents_meta SET birth_config = '{}', config_overlay = '{}' WHERE id = %s",
+            (unpinned_agent,),
         )
         db_conn.commit()
         text_only_agent = spawn_agent(
@@ -273,27 +274,24 @@ class TestSpawnAgent:
             local_machine=machine_identity,
         )
 
-        default_snapshot = select_one(
+        unpinned_snapshot = select_one(
             db_conn,
-            default_model_agent,
+            unpinned_agent,
             catalog=model_catalog,
-            default_model="claude-sonnet-5",
         )
         text_only_snapshot = select_one(
             db_conn,
             text_only_agent,
             catalog=model_catalog,
-            default_model="claude-sonnet-5",
         )
         withdrawn_snapshot = select_one(
             db_conn,
             withdrawn_vision_agent,
             catalog=model_catalog,
-            default_model="claude-sonnet-5",
         )
 
-        assert default_snapshot is not None
-        assert default_snapshot.supports_vision is True
+        assert unpinned_snapshot is not None
+        assert unpinned_snapshot.supports_vision is None
         assert text_only_snapshot is not None
         assert text_only_snapshot.supports_vision is False
         assert withdrawn_snapshot is not None
@@ -332,13 +330,11 @@ class TestSpawnAgent:
             db_conn,
             born_vision,
             catalog=model_catalog,
-            default_model="glm-5.3",
         )
         text = select_one(
             db_conn,
             born_text,
             catalog=model_catalog,
-            default_model="glm-5.3",
         )
 
         assert vision is not None and vision.supports_vision is True

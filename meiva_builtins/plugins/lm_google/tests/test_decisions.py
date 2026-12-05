@@ -313,7 +313,7 @@ def test_decision_is_registered_separately_from_chat(model_catalog: ModelCatalog
     assert provider.key_env == "GEMINI_API_KEY"
 
 
-def test_new_defaults_keep_explicit_decision_pins_and_chat_selection() -> None:
+def test_decision_model_defaults_and_explicit_pins() -> None:
     from base.config.domains.agent.settings import AgentSettings
     from base.config.domains.lm import LmSettings
     from base.config.domains.services.settings import ServiceSettings
@@ -321,7 +321,6 @@ def test_new_defaults_keep_explicit_decision_pins_and_chat_selection() -> None:
     assert AgentSettings().skill_recall_model == "liquid-d1.2-ultra"
     assert ServiceSettings().memory_rerank_model == "liquid-d1.2-ultra"
     assert LmSettings().reply_suggestion_gate_model == "liquid-d1.2-ultra"
-    assert LmSettings().llm_model == "deepseek-flash"
     assert (
         AgentSettings.model_validate({"MEIVA_SKILL_RECALL_MODEL": MODEL}).skill_recall_model
         == MODEL

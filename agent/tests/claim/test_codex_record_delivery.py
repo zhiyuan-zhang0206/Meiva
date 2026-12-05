@@ -32,13 +32,12 @@ from base.agents.context import HostedTurnResources, MeivaContext
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import LiveEvents
 from base.events.live.tests.live_capture import live_events as live_events
-from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import BridgeEvent, HarnessInput
 from base.lm.harness.antigravity.tests.support import sent_request
 from base.log.tests.log_records import LogRecords
@@ -133,7 +132,7 @@ def _wired(
         environ={"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path / "codex")},
         db=Database.from_settings(gate=gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-        agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
+        agent=fixture_slices({"user_delivery_mode": "naive"}, default_reader=defaults()),
     )
 
 

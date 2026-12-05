@@ -16,8 +16,7 @@ from agent.graph.recall.skill_recall import peer_gate_passes, recall_skills
 from agent.messages import InboundTimes, inbound_message
 from agent.preparation.prompt.capabilities import RecallCandidate
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.lm.provider_api import (
     Decision,
@@ -91,7 +90,7 @@ async def _gate(model_catalog: ModelCatalog, binding: _Binding, **pins: object) 
     catalog = _catalog(model_catalog, binding)
     return await peer_gate_passes(
         "please review PR 1234 against the docs",
-        agent=AgentSlices.resolve(pins, default_reader=defaults()),
+        agent=fixture_slices(pins, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=7798,
@@ -191,7 +190,7 @@ async def test_the_gate_and_the_recall_pass_send_the_six_second_default_timeout(
             )
         ],
         [RecallCandidate("alpha", "Alpha skill", "alpha")],
-        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        agent=fixture_slices({}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=7798,

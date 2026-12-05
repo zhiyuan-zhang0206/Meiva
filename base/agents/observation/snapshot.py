@@ -226,15 +226,14 @@ def agent_supports_vision(
     birth_config: object,
     *,
     catalog: ModelCatalog | None,
-    default_model: str | None = None,
 ) -> bool | None:
     from base.lm.factory import model_supports_vision
 
     pins = _pins_of(config_overlay, birth_config)
     if catalog is None:
         return None
-    model = _model_of_pins(pins, catalog=catalog, default_model=default_model)
-    return model_supports_vision(model, catalog=catalog)
+    model = _model_of_pins(pins, catalog=catalog)
+    return None if model is None else model_supports_vision(model, catalog=catalog)
 
 
 # meiva:note
@@ -250,14 +249,15 @@ def agent_model_and_effort(
     birth_config: object,
     *,
     catalog: ModelCatalog | None,
-    default_model: str | None = None,
 ) -> tuple[str | None, str | None]:
     from base.lm.registry import resolve_setting
 
     if catalog is None:
         return None, None
     pins = _pins_of(config_overlay, birth_config)
-    model = _model_of_pins(pins, catalog=catalog, default_model=default_model)
+    model = _model_of_pins(pins, catalog=catalog)
+    if model is None:
+        return None, None
     effort = resolve_setting(
         "reasoning_effort",
         model=model,
@@ -267,18 +267,12 @@ def agent_model_and_effort(
     return model, effort or None
 
 
-def _model_of_pins(
-    pins: Mapping[str, object], *, catalog: ModelCatalog, default_model: str | None = None
-) -> str:
+def _model_of_pins(pins: Mapping[str, object], *, catalog: ModelCatalog) -> str | None:
     from base.lm.registry import resolve_available_model
 
     pinned = pins.get("llm_model")
-    if not pinned:
-        if default_model:
-            return resolve_available_model(default_model, models=catalog.models)
-        raise ValueError("the agent has no pinned llm_model and no default model is available")
-    if not isinstance(pinned, str):
-        raise TypeError("the llm_model pin must be a model name")
+    if not isinstance(pinned, str) or not pinned.strip():
+        return None
     return resolve_available_model(pinned, models=catalog.models)
 
 
@@ -339,15 +333,10 @@ def _row_to_snapshot(
     row: _SnapshotRow,
     *,
     catalog: ModelCatalog | None,
-    default_model: str | None = None,
     now: datetime,
 ) -> AgentSnapshot:
-    supports_vision = agent_supports_vision(
-        row.config_overlay, row.birth_config, catalog=catalog, default_model=default_model
-    )
-    model, effort = agent_model_and_effort(
-        row.config_overlay, row.birth_config, catalog=catalog, default_model=default_model
-    )
+    supports_vision = agent_supports_vision(row.config_overlay, row.birth_config, catalog=catalog)
+    model, effort = agent_model_and_effort(row.config_overlay, row.birth_config, catalog=catalog)
     checkpoint = row.fork_source_checkpoint_id
     if checkpoint is not None and checkpoint.startswith(LEGACY_PROVIDER_FORK_PREFIX):
         checkpoint = None
@@ -398,7 +387,6 @@ def select_one(
     agent_id: int,
     *,
     catalog: ModelCatalog | None,
-    default_model: str | None = None,
 ) -> AgentSnapshot | None:
     """Look up a single agent's snapshot; returns None when the row does not exist."""
     now = db_now(conn)
@@ -413,11 +401,7 @@ def select_one(
         ),
         (agent_id,),
     )
-    return (
-        _row_to_snapshot(row, catalog=catalog, default_model=default_model, now=now)
-        if row is not None
-        else None
-    )
+    return _row_to_snapshot(row, catalog=catalog, now=now) if row is not None else None
 
 
 # meiva:note
@@ -434,14 +418,11 @@ def agent_model_target(
     *,
     fallback: str,
     catalog: ModelCatalog,
-    default_model: str | None = None,
 ) -> tuple[str, ModelOverrides]:
     """The model `agent_id`'s own calls run, withdrawal-resolved, and its tuning pins.
 
-    The agent host's own resolution: `llm_model` is a birth-frozen field, so the
-    pin is `config_overlay` over `birth_config` (an agent born under an older
-    cluster default keeps its birth model), the live cluster default only when
-    neither pins it, and a withdrawn id is served by its registered fallback. The
+    The model comes from `config_overlay` over `birth_config`, and a withdrawn
+    id is served by its registered replacement. The
     `ModelOverrides` are the agent's explicit tuning values (reasoning effort,
     thinking budget, ...) from the same pins, unset ones left to the cluster
     default exactly as `resolve_setting` reads them. A consumer couples to both so
@@ -480,6 +461,7 @@ def agent_model_target(
         _config_map(row.config_overlay if row else None, "config_overlay"),
         _config_map(row.birth_config if row else None, "birth_config"),
     )
-    return _model_of_pins(
-        pins, catalog=catalog, default_model=default_model
-    ), ModelOverrides.from_pins(pins)
+    model = _model_of_pins(pins, catalog=catalog)
+    if model is None:
+        return fallback, ModelOverrides.from_pins(None)
+    return model, ModelOverrides.from_pins(pins)

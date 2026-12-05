@@ -11,7 +11,8 @@ def _agent_on(conn: psycopg.Connection, machine: str) -> int:
     row = conn.execute("INSERT INTO agents DEFAULT VALUES RETURNING id").fetchone()
     assert row is not None
     conn.execute(
-        "INSERT INTO agents_meta(id,spawner,status,machine) VALUES (%s,'user','idling',%s)",
+        "INSERT INTO agents_meta(id,spawner,status,machine,birth_config) "
+        "VALUES (%s,'user','idling',%s,jsonb_build_object('llm_model','deepseek-flash'))",
         (row[0], machine),
     )
     conn.commit()

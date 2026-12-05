@@ -61,6 +61,12 @@ def test_snapshot_composes_pending_and_token_usage(
     db_conn: psycopg.Connection, test_client: TestClient, database: Database, event_bus: EventBus
 ) -> None:
     tid = create_agent(db_conn)
+    db_conn.execute(
+        "INSERT INTO agents_meta (id, status, birth_config) "
+        "VALUES (%s, 'idling', jsonb_build_object('llm_model', 'deepseek-flash'))",
+        (tid,),
+    )
+    db_conn.commit()
     _put_checkpoint(tid, [_usage_message(100, 20, 7)])
     pending_id = insert_inbound_message(
         db_conn, tid, "queued question", source="user", bus=event_bus, database=database

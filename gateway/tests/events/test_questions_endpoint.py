@@ -4,7 +4,6 @@ import psycopg
 
 from base.agents.observation.snapshot import select_one
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.config import settings
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 from gateway.tests.auth.gateway_config import gateway_test_client
@@ -100,7 +99,6 @@ def test_snapshot_lists_awaiting_oldest_first(
         db_conn,
         a,
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     assert snap is not None
     assert [n.id for n in snap.questions_awaiting_response] == [n1, n2]
@@ -117,7 +115,6 @@ def test_snapshot_awaiting_empty_when_none(
         db_conn,
         a,
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     assert snap is not None
     assert snap.questions_awaiting_response == []
@@ -135,7 +132,6 @@ def test_snapshot_scoped_by_agent(
         db_conn,
         a,
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     assert snap_a is not None
     assert [n.id for n in snap_a.questions_awaiting_response] == [na]
@@ -252,7 +248,6 @@ def test_answer_marks_and_delivers_inbound(
         db_conn,
         a,
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     assert snap is not None
     assert snap.questions_awaiting_response == []
@@ -274,7 +269,6 @@ def test_answer_empty_reply_422(
         db_conn,
         a,
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     assert snap is not None
     assert [n.id for n in snap.questions_awaiting_response] == [nid]

@@ -11,8 +11,7 @@ from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.config import FIELD_INFOS
 from base.config.service_read import ConfigAuthority
 from base.config.tests.config_authority import config_authority as config_authority
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.packages.plugin_config_images import DiskPluginConfigImages
 from base.packages.plugins.extensions import EMPTY
@@ -60,9 +59,7 @@ def test_p95_contracts_leave_rare_namespaces_on_demand(
         sampling=fixed_sampling_owner(),
     )
 
-    slices = AgentSlices.resolve(
-        default_reader=defaults(agent__sdk_expand_in_system_prompt=factory())
-    )
+    slices = fixture_slices(default_reader=defaults(agent__sdk_expand_in_system_prompt=factory()))
 
     text = sdk_expand_section(
         SectionInputs(

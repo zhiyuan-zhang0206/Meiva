@@ -16,11 +16,10 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home
@@ -138,7 +137,7 @@ async def test_cold_build_preserves_legacy_claims_without_attempt_evidence(
         machine=configured_machine(),
         commands=CommandCatalog.system(skills=list, home=meiva_home()),
     )
-    slices = AgentSlices.resolve(default_reader=defaults())
+    slices = fixture_slices(default_reader=defaults())
 
     await host._build_runtime(agent, "fingerprint", slices, incarnation=incarnation)
 

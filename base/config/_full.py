@@ -54,7 +54,7 @@ from base.host.env.process_profile import (
 
 class Settings(BaseModel):
     """Aggregate of the per-domain config sub-models. Access is nested:
-    `settings.lm.llm_model`, `settings.data_plane.db_url`. Each sub-model is a
+    `settings.lm.hierarchy_model`, `settings.data_plane.db_url`. Each sub-model is a
     `BaseSettings` that reads the flat env; this composite just holds one of each.
 
     `profile` selects the per-process domain set (PROCESS_PROFILES): a domain

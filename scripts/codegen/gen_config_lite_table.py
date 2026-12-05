@@ -200,12 +200,6 @@ LITE_MANIFEST: tuple[LiteField, ...] = (
         "eval isolation network gate (conditional: isolation on)",
     ),
     LiteField(
-        "llm_model",
-        "literal",
-        None,
-        "meiva/sdk_surface/attachment_transport.py model gate + lifecycle reads",
-    ),
-    LiteField(
         "telemetry_otlp_enabled", "literal", None, "base/telemetry/otlp/telemetry_otlp boot read"
     ),
     LiteField(

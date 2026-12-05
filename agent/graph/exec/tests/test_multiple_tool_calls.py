@@ -31,7 +31,7 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
@@ -227,7 +227,7 @@ def _runtime(
         context=MeivaContext(
             meiva_home=resolve_meiva_home(),
             event_publisher=idle_publisher(),
-            agent=agent or AgentSlices.resolve(default_reader=defaults()),
+            agent=agent or fixture_slices(default_reader=defaults()),
             db=Database.from_settings(gate=database_gate),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             clients=snapshot_clients(),
@@ -245,7 +245,7 @@ def _node_runtime(
         context=MeivaContext(
             meiva_home=resolve_meiva_home(),
             event_publisher=publisher or idle_publisher(),
-            agent=agent or AgentSlices.resolve(default_reader=defaults()),
+            agent=agent or fixture_slices(default_reader=defaults()),
             identity=AgentIdentity(agent_id=7, owns_loop=True),
             catalog=build_model_catalog(home=meiva_home()),
             clock_factory=Clock.from_settings,
@@ -332,7 +332,7 @@ async def test_notes_and_media_follow_all_results_and_stream_ids_match(
     result = await _run_calls(
         _messages_state("first()", "second()"),
         _node_runtime(
-            AgentSlices.resolve(pins={"llm_model": "claude-sonnet-5"}, default_reader=defaults()),
+            fixture_slices(pins={"llm_model": "claude-sonnet-5"}, default_reader=defaults()),
             live_events.publisher,
         ),
         {"configurable": {"thread_id": "7"}},

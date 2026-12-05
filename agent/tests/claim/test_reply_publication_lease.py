@@ -13,10 +13,9 @@ from agent.ownership.tests.ownership_support import (
 from base.agents.context import MeivaContext
 from base.agents.history.timeline_item import TimelineItem
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.events.live.bus import EventBus
-from base.host.env.agent_slices import AgentSlices
 
 
 async def test_only_current_owner_publishes_each_reply_once(
@@ -36,7 +35,7 @@ async def test_only_current_owner_publishes_each_reply_once(
         db=database,
         bus=event_bus,
         clock_factory=system_clock,
-        agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
+        agent=fixture_slices({"user_delivery_mode": "naive"}, default_reader=defaults()),
         original_incarnation=first,
     )
     reply = TimelineItem(item_id="h0.1", kind="agent_chat", payload="Committed", user_facing=True)

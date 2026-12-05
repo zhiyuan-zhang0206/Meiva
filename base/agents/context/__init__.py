@@ -332,6 +332,7 @@ class MeivaContext:
     bus_factory: BusFactory | None = None
 
     agent: AgentSlices | None = None
+    exec_model: str | None = field(default=None, kw_only=True)
     """This agent's per-turn configuration, resolved by the host when the turn starts."""
 
     extensions: ExtensionRegistry | None = None

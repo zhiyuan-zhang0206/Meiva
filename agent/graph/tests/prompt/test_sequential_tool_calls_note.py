@@ -4,8 +4,7 @@ import pytest
 
 from agent.preparation.prompt.system_prompt import build_system_prompt
 from base.config import settings
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home
@@ -18,7 +17,7 @@ _SENTENCE = "Several tool calls in one response run one at a time, in the order 
 def _prompt(**changes: object) -> str:
     return build_system_prompt(
         EMPTY,
-        AgentSlices.resolve(default_reader=defaults(**changes)),
+        fixture_slices(default_reader=defaults(**changes)),
         agent_id=1,
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),

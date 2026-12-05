@@ -185,16 +185,24 @@ def test_attach_modality_matrix_follows_registry(
 
 @pytest.fixture
 def exec_turn() -> Iterator[dict[str, Any]]:
+    prior = process_context.ambient_context()
     update: dict[str, Any] = {}
     process_context.set_state(object())
     process_context.set_state_update(update)
     yield update
     process_context.unbind_exec_turn()
+    process_context.bind_context(prior)
+
+
+def _pin_exec_model(model: str) -> None:
+    from base.agents.context import MeivaContext
+
+    context = process_context.ambient_context() or MeivaContext()
+    process_context.bind_context(replace(context, exec_model=model))
 
 
 # meiva:note
-# The facade reads the held installation's catalog, the agent's model from its configuration
-# authority and the exec-turn slot, then registers: one registration lands in the turn's update.
+# The facade reads the held installation's catalog, the model delivered to its exec context and the exec-turn slot, then registers: one registration lands in the turn's update.
 def test_register_reads_the_process_and_records_into_the_turn(
     tmp_path: Path,
     model_catalog: ModelCatalog,
@@ -202,7 +210,7 @@ def test_register_reads_the_process_and_records_into_the_turn(
     unit_home: Path,
 ) -> None:
     owner = snapshot_process_config()
-    owner.set_field("llm_model", _MEDIA_MODEL)
+    _pin_exec_model(_MEDIA_MODEL)
     authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
     image = tmp_path / "result.png"
     image.write_bytes(b"png")
@@ -218,7 +226,7 @@ def test_register_reads_the_process_and_records_into_the_turn(
 
 
 # meiva:note
-# `register` hands the model its settings configure to the gate: a text-only configuration refuses
+# `register` hands the model its context carries to the gate: a text-only configuration refuses
 # the registration and names that model, so a hard-coded or defaulted model would pass silently.
 def test_register_gates_on_the_model_its_settings_configure(
     tmp_path: Path,
@@ -227,7 +235,7 @@ def test_register_gates_on_the_model_its_settings_configure(
     unit_home: Path,
 ) -> None:
     owner = snapshot_process_config()
-    owner.set_field("llm_model", _TEXT_ONLY_MODEL)
+    _pin_exec_model(_TEXT_ONLY_MODEL)
     authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
     image = tmp_path / "result.png"
     image.write_bytes(b"png")
@@ -259,7 +267,7 @@ def test_attach_resolves_a_relative_path_under_the_workspace_of_the_contexts_hom
     from meiva.tests.fixtures.pin_agent import pin_agent
 
     owner = snapshot_process_config()
-    owner.set_field("llm_model", _MEDIA_MODEL)
+    _pin_exec_model(_MEDIA_MODEL)
     authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
     context_home = tmp_path / "context-home"
     user_home = tmp_path / "user-home"
@@ -269,7 +277,9 @@ def test_attach_resolves_a_relative_path_under_the_workspace_of_the_contexts_hom
     pin_agent(7)
     bound = process_context.current_context()
     process_context.unbind_context()
-    process_context.bind_context(replace(bound, meiva_home=context_home, user_home=user_home))
+    process_context.bind_context(
+        replace(bound, meiva_home=context_home, user_home=user_home, exec_model=_MEDIA_MODEL)
+    )
     assert context_home != unit_home
     assert user_home != Path.home()
 
@@ -297,7 +307,7 @@ def test_attach_expands_a_tilde_path_against_the_contexts_user_home(
     from meiva.tests.fixtures.pin_agent import pin_agent
 
     owner = snapshot_process_config()
-    owner.set_field("llm_model", _MEDIA_MODEL)
+    _pin_exec_model(_MEDIA_MODEL)
     authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
     context_home = tmp_path / "context-home"
     user_home = tmp_path / "user-home"
@@ -307,7 +317,9 @@ def test_attach_expands_a_tilde_path_against_the_contexts_user_home(
     pin_agent(7)
     bound = process_context.current_context()
     process_context.unbind_context()
-    process_context.bind_context(replace(bound, meiva_home=context_home, user_home=user_home))
+    process_context.bind_context(
+        replace(bound, meiva_home=context_home, user_home=user_home, exec_model=_MEDIA_MODEL)
+    )
     assert user_home != Path.home()
 
     with held_installation(
@@ -333,7 +345,7 @@ def test_register_in_a_turn_it_does_not_run_is_refused(
     from meiva.tests.fixtures.pin_agent import pin_agent
 
     owner = snapshot_process_config()
-    owner.set_field("llm_model", _MEDIA_MODEL)
+    _pin_exec_model(_MEDIA_MODEL)
     authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
     image = tmp_path / "result.png"
     image.write_bytes(b"png")
@@ -364,7 +376,7 @@ def test_register_refuses_a_turn_borrowed_through_a_lease(
     from meiva.tests.fixtures.pin_agent import pin_agent
 
     owner = snapshot_process_config()
-    owner.set_field("llm_model", _MEDIA_MODEL)
+    _pin_exec_model(_MEDIA_MODEL)
     authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
     image = tmp_path / "result.png"
     image.write_bytes(b"png")

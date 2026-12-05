@@ -72,7 +72,6 @@ def test_replay_survives_mutable_config_admission_and_target_deletion(
 ) -> None:
     agent_id, prior = birth(client)
     accepted = submit(client, agent_id, prior).json()
-    client.app.state.gateway_process.config.set_field("llm_model", "changed-after-acceptance")
     snapshot = db_conn.execute(
         "SELECT config_overlay, birth_config FROM agent_launch_retry_receipts"
     ).fetchone()

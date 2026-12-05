@@ -42,7 +42,7 @@ def read_only_owners() -> None:
     assert dict(os.environ) == before, sorted(
         key for key in set(before) | set(os.environ) if before.get(key) != os.environ.get(key)
     )
-    assert all(model.lm.llm_model == "delivered-model" for model in models)
+    assert all(model.lm.labeler_model == "delivered-model" for model in models)
     assert all(model.general.timezone == "Asia/Tokyo" for model in models)
     assert all(not model.general.message_timestamps for model in models)
     assert all(owner.field_explicitly_set("timezone") for owner in owners)
@@ -50,7 +50,7 @@ def read_only_owners() -> None:
         model.lm.gemini_api_key.get_secret_value() == "delivered-provider-key" for model in models
     )
     complete = owners[0].complete_read_model()
-    assert complete.lm.llm_model == "delivered-model"
+    assert complete.lm.labeler_model == "delivered-model"
     assert dict(os.environ) == before
 
 

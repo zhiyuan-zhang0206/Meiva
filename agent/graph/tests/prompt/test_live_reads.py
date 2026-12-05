@@ -13,8 +13,7 @@ import pytest
 from agent.graph.tests.prompt.skill_support import write_skill
 from agent.preparation.prompt.capabilities import McpServer
 from agent.preparation.prompt.live import read_mcp_servers, read_skills, read_view, skill_view
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.packages.extensions import install_registry
 from base.packages.extensions.install_registry import InstalledPackage
 from base.paths import meiva_home, skills_dir
@@ -65,7 +64,7 @@ def test_unresolved_inject_names_warn_each_time_the_view_is_read(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     _install_skill("alpha")
-    prompt = AgentSlices.resolve(
+    prompt = fixture_slices(
         {"skills_to_inject_into_system_prompt": ["alpha", "ghost"]}, default_reader=defaults()
     ).prompt
 

@@ -2,8 +2,8 @@ export function configPath(machine?: string): string {
   return `/api/config${machine != null ? `?machine=${encodeURIComponent(machine)}` : ""}`;
 }
 
-export function resolvedConfigPath(model?: string): string {
-  return `/api/config/resolved${model != null ? `?model=${encodeURIComponent(model)}` : ""}`;
+export function resolvedConfigPath(model: string): string {
+  return `/api/config/resolved?model=${encodeURIComponent(model)}`;
 }
 
 export function inventoryPath(machine: string): string {

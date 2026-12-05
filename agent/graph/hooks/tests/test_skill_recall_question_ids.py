@@ -16,10 +16,9 @@ from agent.messages import InboundTimes, inbound_message
 from agent.preparation.prompt.capabilities import recall_candidates
 from agent.preparation.prompt.skill_selection import SkillView
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.provider_api import DecisionBinding, DecisionBuildContext
 from base.log.tests.log_records import LogRecords
@@ -113,7 +112,7 @@ async def test_default_liquid_provider_recalls_colon_and_over_64_char_subskills(
             )
         ],
         candidates,
-        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        agent=fixture_slices({}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=7683,
@@ -213,7 +212,7 @@ async def test_gemini_provider_recalls_colon_and_over_64_char_subskills_without_
             )
         ],
         candidates,
-        agent=AgentSlices.resolve(
+        agent=fixture_slices(
             {"skill_recall_model": "gemini-decision-1"}, default_reader=defaults()
         ),
         catalog=catalog,

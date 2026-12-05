@@ -38,14 +38,13 @@ from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database, create_agent
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import (
     AssistantText,
     BridgeEvent,
@@ -86,7 +85,7 @@ async def test_sdk_harness_corrects_only_at_natural_end_and_keeps_raw_final_in_d
     sdk = replace(
         base,
         db=Database.from_settings(gate=database_gate),
-        agent=AgentSlices.resolve({"user_delivery_mode": "sdk"}, default_reader=defaults()),
+        agent=fixture_slices({"user_delivery_mode": "sdk"}, default_reader=defaults()),
     )
     with pytest.raises(FatalLLMStreamError, match="SDK delivery contract violated"):
         _ = await run_turn(
@@ -177,7 +176,7 @@ async def test_harness_reply_is_published_once_whether_or_not_the_turn_was_cut_o
         base,
         db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-        agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
+        agent=fixture_slices({"user_delivery_mode": "naive"}, default_reader=defaults()),
     )
     _ = await run_turn(naive, aid, harness_inputs=({"key": "human-request", "prompt": "Work"},))
 
@@ -260,7 +259,7 @@ def _record_wired(
         environ={"HOME": str(tmp_path)},
         db=Database.from_settings(gate=gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-        agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
+        agent=fixture_slices({"user_delivery_mode": "naive"}, default_reader=defaults()),
     )
 
 
@@ -568,7 +567,7 @@ async def test_external_harness_publishes_pre_tool_display_before_tool_completes
         harness_bridge=SimpleNamespace(session_id=sid),
         db=Database.from_settings(gate=database_gate),
         environ=env,
-        agent=AgentSlices.resolve(
+        agent=fixture_slices(
             {"user_delivery_mode": "prefix", "fast_acknowledgement": True},
             default_reader=defaults(),
         ),
@@ -654,7 +653,7 @@ async def test_flush_text_wakes_on_disk_growth_while_stdout_is_silent_and_refres
         refresh_calls += 1
 
     ctx = MeivaContext(
-        agent=AgentSlices.resolve({"user_delivery_mode": "prefix"}, default_reader=defaults()),
+        agent=fixture_slices({"user_delivery_mode": "prefix"}, default_reader=defaults()),
         harness=Harness.ANTIGRAVITY,
         meiva_home=tmp_path,
         db=Database.from_settings(gate=database_gate),

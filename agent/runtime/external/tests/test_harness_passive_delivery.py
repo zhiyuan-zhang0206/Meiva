@@ -40,9 +40,8 @@ from base.agents.recovery.breaker import (
     SUPPRESS_REASON_PERMANENT_REJECT,
 )
 from base.api_contracts.agent_contract import Harness
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db.code_version_gate import ProcessDbGate
-from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import (
     AssistantText,
     BridgeEvent,
@@ -481,7 +480,7 @@ class DedupingEngine(FakeEngine):
 
 
 def _with_stall_seconds(rt: MeivaContext, seconds: float) -> MeivaContext:
-    agent = AgentSlices.resolve({"harness_turn_stall_seconds": seconds}, default_reader=defaults())
+    agent = fixture_slices({"harness_turn_stall_seconds": seconds}, default_reader=defaults())
     return replace(rt, agent=agent)
 
 

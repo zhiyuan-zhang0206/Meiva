@@ -29,18 +29,19 @@ def launch(
     machine_identity: MachineIdentityReader,
 ) -> LaunchAgentRequest:
     """A freshly created agent row and the launch attempt its creation committed."""
+    config: dict[str, object] = {"llm_model": "deepseek-flash", "reasoning_effort": "max"}
     agent_id, birth_config, _inbound_id, attempt = create_agent_row(
         database,
         event_bus,
         machine=machine_identity.name(),
-        config={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
+        config=config,
         prompt="one goal",
         prompt_source="user",
         catalog=build_model_catalog(home=meiva_home()),
         authority=config_authority,
     )
     return LaunchAgentRequest(
-        agent_id=agent_id, launch_attempt_id=attempt, birth_config=birth_config
+        agent_id=agent_id, launch_attempt_id=attempt, config=config, birth_config=birth_config
     )
 
 

@@ -48,10 +48,6 @@ def test_fresh_schema_sql_bootstrap_is_baselined(machine_identity: MachineIdenti
             expected_stamped = {(name,) for name in schema_sql_stamped_migration_names()}
             row = conn.execute("SELECT name FROM schema_migrations").fetchall()
             assert set(row) == expected_stamped
-            default_model = conn.execute(
-                "SELECT llm_model FROM cluster_defaults WHERE id = 1"
-            ).fetchone()
-            assert default_model == ("deepseek-flash",)
         # Apply on the baselined DB: the folded migration marker makes the strict
         # ALTER skip a fresh schema that already carries the column; all other
         # post-baseline migrations replay cleanly, then a second apply is a no-op.
@@ -77,8 +73,7 @@ def test_fresh_schema_sql_bootstrap_is_baselined(machine_identity: MachineIdenti
                 )
                 == []
             )
-            settled = conn.execute("SELECT llm_model FROM cluster_defaults WHERE id = 1").fetchone()
-            assert settled == ("deepseek-flash",)
+            assert conn.execute("SELECT to_regclass('cluster_defaults')").fetchone() == (None,)
     finally:
         with psycopg.connect(admin_url, autocommit=True) as admin, admin.cursor() as cur:
             cur.execute(

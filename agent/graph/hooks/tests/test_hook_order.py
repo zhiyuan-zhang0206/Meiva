@@ -11,8 +11,7 @@ from agent.state import BaseAgentState, PluginStateHandle, build_agent_state, gu
 from base.agents.context import MeivaContext
 from base.agents.tests.langgraph_views import command_update
 from base.clock import Clock
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.packages.plugins.extensions import ExtensionRegistry, HookPoint, PluginContributions
 
 
@@ -81,7 +80,7 @@ async def test_repair_preserves_the_plugin_note_and_state_across_turns() -> None
     run = make_hook_runner("before_turn", "llm", hooks)
     runtime = Runtime(
         context=MeivaContext(
-            agent=AgentSlices.resolve(default_reader=defaults()),
+            agent=fixture_slices(default_reader=defaults()),
             clock_factory=Clock.from_settings,
         )
     )

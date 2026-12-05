@@ -29,12 +29,12 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
+from base.config.tests.configuration import fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus, EventBusConfig
 from base.events.live.projection import Error
 from base.events.live.publisher import AgentEventPublisher
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.packages.plugins.extensions import ExtensionRegistry
@@ -141,7 +141,7 @@ async def test_error_visible_after_cutoff_allows_immediate_new_chat(
         bus=event_bus,
         db=database,
         catalog=model_catalog,
-        agent=AgentSlices.resolve(default_reader=configured_policy().default_reader),
+        agent=fixture_slices(default_reader=configured_policy().default_reader),
         clock_factory=configured_policy().clock_factory,
         original_incarnation=incarnation,
     )

@@ -38,13 +38,12 @@ from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
 from base.config.service_read import ConfigAuthority
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.projection import ExecOutput, ExecStart, TokenUsage
 from base.events.live.tests.live_capture import LiveEvents
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.native_process.turn_identity import HostedTurnResources
 from base.packages.plugin_providers import build_model_catalog
@@ -88,7 +87,7 @@ def _make_runtime(
         event_publisher=cast(
             "AgentEventPublisher", event_publisher if event_publisher is not None else MagicMock()
         ),
-        agent=AgentSlices.resolve(default_reader=defaults(**(config_defaults or {}))),
+        agent=fixture_slices(default_reader=defaults(**(config_defaults or {}))),
         db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         clients=snapshot_clients(),

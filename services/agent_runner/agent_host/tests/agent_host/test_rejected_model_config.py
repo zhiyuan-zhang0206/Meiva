@@ -386,7 +386,8 @@ class TestSchedulerIntegration:
     ) -> None:
         overlay: dict[str, object] = {"llm_model": "claude-haiku-5-5"}
         host, _, _ = wired(
-            {1: Row(pending_chat="Start work", overlay=overlay)}, {1: [ValueError("turn failed")]}
+            {1: Row(pending_chat="Start work", overlay=overlay, birth={})},
+            {1: [ValueError("turn failed")]},
         )
         sched = TurnScheduler(
             host.run_turn, config_fingerprint=host.turn_fingerprints.get, timers=SYSTEM_TIMERS
@@ -402,7 +403,7 @@ class TestSchedulerIntegration:
         assert record["exception"].traceback is not None
         report = record["extra"]
         assert report["exception_type"] == "ValueError"
-        assert report["config_fingerprint"] == config_fingerprint(overlay, None, harness="meiva")
+        assert report["config_fingerprint"] == config_fingerprint(overlay, {}, harness="meiva")
         with pytest.raises(ValueError, match="turn failed"):
             await sched.aclose()
 
@@ -456,7 +457,6 @@ def test_a_non_string_llm_model_pin_is_rejected_not_raised(model_catalog: ModelC
         catalog=model_catalog,
         keys=ProviderKeys({}),
         llm_override="",
-        default_model="deepseek-flash",
     )
     assert admitted is False
     assert stats.config_rejected == 1
@@ -495,7 +495,6 @@ def test_only_legacy_history_pins_bypass_execution_validation(
             catalog=model_catalog,
             keys=ProviderKeys({}),
             llm_override="",
-            default_model="deepseek-flash",
         )
         is accepted
     )
@@ -530,7 +529,6 @@ def test_admit_stored_model_accepts_uncatalogued_external_cli_models(
             catalog=model_catalog,
             keys=ProviderKeys({}),
             llm_override="",
-            default_model="deepseek-flash",
         )
         is True
     )

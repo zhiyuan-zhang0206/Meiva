@@ -30,9 +30,8 @@ from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.untyped import object_mapping
-from base.host.env.agent_slices import AgentSlices
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY, ExtensionRegistry, PluginContributions
 from base.paths import meiva_home, resolve_meiva_home
@@ -71,7 +70,7 @@ def make_context(harness: Harness = Harness.MEIVA) -> MeivaContext:
         llm=ScriptedModel(scripts=[[end_turn_chunk()]]),
         rng=_rng(),
         event_publisher=sink_publisher(),
-        agent=AgentSlices.resolve(default_reader=defaults()),
+        agent=fixture_slices(default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=Clock.from_settings,
     )

@@ -34,13 +34,12 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.usage import UsageLedgerEntry
 from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.usage_ledger import bind_usage_ledger
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import LiveEvents
-from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import (
     AssistantText,
     BridgeEvent,
@@ -161,7 +160,7 @@ async def test_completed_native_task_uses_recorded_reply_visibility(
     reply = f"{prefix}\nTIMER_PURPLE"
     _write_native_planner(path, created_at="2026-11-22T19:43:05Z", content=reply)
     ctx = MeivaContext(
-        agent=AgentSlices.resolve({"user_delivery_mode": "prefix"}, default_reader=defaults()),
+        agent=fixture_slices({"user_delivery_mode": "prefix"}, default_reader=defaults()),
         harness=Harness.ANTIGRAVITY,
         meiva_home=tmp_path,
         db=Database.from_settings(gate=database_gate),
@@ -213,7 +212,7 @@ async def test_resumed_acp_replay_cannot_publish_historical_output(
     seed_replay_history(tmp_path)
     harness = await start(tmp_path, resume="conv-acp", extra_args=("--test-late-load-replay",))
     ctx = MeivaContext(
-        agent=AgentSlices.resolve({"user_delivery_mode": "prefix"}, default_reader=defaults()),
+        agent=fixture_slices({"user_delivery_mode": "prefix"}, default_reader=defaults()),
         harness=Harness.ANTIGRAVITY,
         meiva_home=tmp_path,
         db=Database.from_settings(gate=database_gate),
@@ -522,7 +521,7 @@ async def test_codex_start_distinguishes_denied_rollout_directory_from_new_rollo
     ctx = replace(
         harness_runtime(FakeEngine(), agent_id=agent_id),
         harness=Harness.CODEX,
-        agent=AgentSlices.resolve({"user_delivery_mode": "naive"}, default_reader=defaults()),
+        agent=fixture_slices({"user_delivery_mode": "naive"}, default_reader=defaults()),
         environ={"HOME": str(tmp_path), "CODEX_HOME": str(codex_home)},
     )
     now = ctx.require_clock().now()

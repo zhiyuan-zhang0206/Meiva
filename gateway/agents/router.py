@@ -36,7 +36,6 @@ from gateway.http.config import gateway_clock, gateway_ensure_harnesses, gateway
 from gateway.http.model_catalog import (
     catalog_for_observation,
     request_catalog,
-    request_default_model,
     require_model_catalog,
 )
 from gateway.inspect import neighbors
@@ -169,7 +168,6 @@ async def get_agents(
                 before_id=before_id,
                 limit=limit,
                 display_to_user=display_to_user,
-                default_model=request_default_model(request),
                 activity=activity,
             )
 
@@ -192,7 +190,6 @@ async def get_agent_roster(request: Request) -> roster.AgentRoster:
             return roster.select_roster(
                 conn,
                 catalog=catalog_for_observation(request_catalog(request)),
-                default_model=request_default_model(request),
                 activity=activity,
             )
 
@@ -271,7 +268,6 @@ def get_agent(agent_id: int, request: Request) -> AgentRow:
             conn,
             agent_id,
             catalog=catalog_for_observation(request_catalog(request)),
-            default_model=request_default_model(request),
         )
     if snap is None:
         raise AgentNotFound(f"agent {agent_id} does not exist")

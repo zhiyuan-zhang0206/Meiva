@@ -35,11 +35,10 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.cluster.machine import MachineFacts, MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot, settings
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.host.boundary.untyped import object_mapping
-from base.host.env.agent_slices import AgentSlices
 from base.paths import resolve_meiva_home
 from base.paths.tests.homes import point_home
 
@@ -64,8 +63,8 @@ def _context(
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True) if agent_id is not None else None,
-        agent=AgentSlices.resolve(
-            {"workspace_in_system_prompt": workspace},
+        agent=fixture_slices(
+            {"workspace_in_system_prompt": workspace, "llm_model": "deepseek-flash"},
             default_reader=defaults(general__message_timestamps=timestamps_enabled),
         ),
         clock_factory=_clock,
@@ -207,7 +206,7 @@ def test_note_states_the_stored_label_and_the_machine(clients: ClientSet) -> Non
 
     assert (
         _content(note)
-        == f"Your Agent ID is 29 (label: memory steward, machine: runner-a, harness: meiva, model: {settings.lm.llm_model})."
+        == "Your Agent ID is 29 (label: memory steward, machine: runner-a, harness: meiva, model: deepseek-flash)."
     )
 
 
@@ -223,7 +222,7 @@ def test_note_states_the_workspace_when_the_section_is_on(
     content = _content(agent_id_note(context))
 
     assert content.startswith(
-        f"Your Agent ID is 29 (label: memory steward, harness: meiva, model: {settings.lm.llm_model}). Your workspace is "
+        "Your Agent ID is 29 (label: memory steward, harness: meiva, model: deepseek-flash). Your workspace is "
     )
     assert content.endswith("beside your messages:\nWaiting on a decision")
 
@@ -256,8 +255,9 @@ def test_ongoing_context_honors_configured_utf8_budget(clients: ClientSet, unit_
     path.write_text(content)
     context = replace(
         _context(clients, workspace=True),
-        agent=AgentSlices.resolve(
-            None, default_reader=defaults(agent__ongoing_context_max_bytes=8191)
+        agent=fixture_slices(
+            {"llm_model": "deepseek-flash"},
+            default_reader=defaults(agent__ongoing_context_max_bytes=8191),
         ),
     )
 
@@ -300,7 +300,7 @@ def test_note_leaves_the_workspace_out_when_the_section_is_off(
 
     assert (
         _content(agent_id_note(context))
-        == f"Your Agent ID is 29 (label: memory steward, harness: meiva, model: {settings.lm.llm_model})."
+        == "Your Agent ID is 29 (label: memory steward, harness: meiva, model: deepseek-flash)."
     )
     assert not (unit_home / "workspaces").exists()
 
@@ -308,9 +308,7 @@ def test_note_leaves_the_workspace_out_when_the_section_is_off(
 def test_note_renders_under_a_hosted_turn_identity(clients: ClientSet) -> None:
     note = agent_id_note(_context(clients, agent_id=31))
 
-    assert (
-        _content(note) == f"Your Agent ID is 31 (harness: meiva, model: {settings.lm.llm_model})."
-    )
+    assert _content(note) == "Your Agent ID is 31 (harness: meiva, model: deepseek-flash)."
 
 
 def test_note_opts_out_without_any_identity() -> None:
@@ -486,7 +484,7 @@ def test_identity_note_uses_the_configured_timestamp_policy(
     assert (
         _content(agent_id_note(context))
         == (stamp if enabled else "")
-        + f"Your Agent ID is 29 (harness: meiva, model: {settings.lm.llm_model})."
+        + "Your Agent ID is 29 (harness: meiva, model: deepseek-flash)."
     )
 
 

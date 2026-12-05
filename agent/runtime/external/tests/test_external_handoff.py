@@ -19,7 +19,7 @@ from base.agents.context.identity import AgentIdentity
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database, create_agent
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
@@ -56,7 +56,7 @@ def _context(
         ops_pool=ops_pool,
         llm=AsyncMock(),
         event_publisher=MagicMock(),
-        agent=AgentSlices.resolve(None, default_reader=defaults()),
+        agent=fixture_slices(None, default_reader=defaults()),
         extensions=extensions,
         db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
@@ -117,7 +117,7 @@ def test_external_harness_handoff_includes_plugin_sections_ongoing_and_updates_o
 
     updated_ctx = replace(
         ctx,
-        agent=AgentSlices.resolve({"fast_acknowledgement": True}, default_reader=defaults()),
+        agent=fixture_slices({"fast_acknowledgement": True}, default_reader=defaults()),
     )
     _ = build_grounded_handoff(updated_ctx, agent_id=tid)
     on_disk = instructions_path(workspace).read_text()

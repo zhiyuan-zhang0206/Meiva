@@ -38,10 +38,9 @@ from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.events.live.bus import EventBus
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.provider_api import (
     Decision,
@@ -137,7 +136,7 @@ def _runtime(
     return Runtime(
         context=MeivaContext(
             meiva_home=meiva_home(),
-            agent=AgentSlices.resolve(
+            agent=fixture_slices(
                 {
                     "skills_to_inject_into_system_prompt": ["*"],
                     "skills_to_expand_at_start": [],

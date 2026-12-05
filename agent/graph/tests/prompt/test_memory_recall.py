@@ -28,7 +28,7 @@ from base.agents.context.gateway_client.transport import GatewayTransportInputs
 from base.agents.context.identity import AgentIdentity
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.config import FIELD_INFOS
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.fields import (
     int_field,
     optional_list_field,
@@ -155,7 +155,7 @@ def _conversation() -> list[AnyMessage]:
 
 
 def _agent(**changes: object) -> AgentSlices:
-    return AgentSlices.resolve(
+    return fixture_slices(
         default_reader=defaults(**{"agent__passive_memory_recall_enabled": True, **changes})
     )
 

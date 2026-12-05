@@ -17,6 +17,7 @@ from meiva.sdk_surface import process_context
 from meiva.sdk_surface.pure.media.attach.attach_model import running_model
 from meiva.sdk_surface.pure.media.attach.attach_plan import (
     ATTACH_CHANNEL,
+    OUTSIDE_TURN_MESSAGE,
     appended_channel,
     resolve_in,
 )
@@ -81,6 +82,11 @@ def register(path: str | Path, *, label: str | None, base: Path, user_home: Path
     from meiva.sdk_surface import settings as sdk_settings
 
     bound = process_context.ambient_context()
+    if not registers_in_turn(
+        in_exec_turn=process_context.in_exec_turn(),
+        identity=None if bound is None else bound.identity,
+    ):
+        raise RuntimeError(OUTSIDE_TURN_MESSAGE)
     catalog = sdk_settings.model_catalog()
     entry = plan_media(
         path,
@@ -88,10 +94,7 @@ def register(path: str | Path, *, label: str | None, base: Path, user_home: Path
         base=base,
         user_home=user_home,
         catalog=catalog,
-        model=running_model(sdk_settings.agent_setting("llm_model"), catalog=catalog),
-        in_turn=registers_in_turn(
-            in_exec_turn=process_context.in_exec_turn(),
-            identity=None if bound is None else bound.identity,
-        ),
+        model=running_model(sdk_settings.agent_model(), catalog=catalog),
+        in_turn=True,
     )
     record_media(process_context.get_state_update(), entry)

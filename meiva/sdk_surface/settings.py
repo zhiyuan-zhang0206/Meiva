@@ -10,7 +10,7 @@ process resource; the default database factory refuses it before a connection ca
 
 import random
 from collections.abc import Mapping
-from typing import Literal, Protocol, overload
+from typing import Protocol
 
 from pydantic import BaseModel
 
@@ -159,17 +159,23 @@ def attached_agent_view() -> tuple[Mapping[str, object], _PluginConfigReader] | 
     return lease.config()
 
 
-@overload
-def agent_setting(name: Literal["llm_model"]) -> str: ...
-
-
-@overload
-def agent_setting(name: str) -> object: ...
+def agent_model() -> str:
+    """The model bound to this agent run or attached lease."""
+    context = process_context.ambient_context()
+    attached = attached_agent_view()
+    if attached is not None:
+        model = attached[0].get("llm_model")
+    elif context is not None and context.agent is not None:
+        return context.agent.brain.llm_model
+    else:
+        model = None if context is None else context.exec_model
+    if not isinstance(model, str) or not model.strip():
+        raise RuntimeError("this process has no configured agent llm_model")
+    return model
 
 
 # meiva:note
-# One per-agent setting of this process's agent: the attached agent's pin, else the
-# settings (which carry the exec child's overlay).
+# The attached agent's pin, else the settings carrying the exec child's overlay.
 def agent_setting(name: str) -> object:
     from base.host.env.agent_slices import agent_setting
 

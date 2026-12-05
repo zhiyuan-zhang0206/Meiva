@@ -1,5 +1,4 @@
-"""LLM model catalog (GET /api/models) + the cluster default model
-(GET/PUT /api/config/default-model).
+"""LLM model catalog (GET /api/models).
 
 FastAPI generates the model-picker wire contract from these schemas and the
 canonical registry's vendor reference TPS metadata.

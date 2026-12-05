@@ -24,7 +24,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 _CASES: list[tuple[str, str, str]] = [
     ("user_delivery_mode", "MEIVA_USER_DELIVERY_MODE", "sdk"),
     ("user_delivery_mode", "MEIVA_USER_DELIVERY_MODE", "unknown"),
-    ("llm_model", "MEIVA_MODEL", "parity-model"),
+    ("machine_name", "MEIVA_MACHINE_NAME", "parity-model"),
     ("db_pool_acquire_timeout_seconds", "MEIVA_DB_POOL_ACQUIRE_TIMEOUT_SECONDS", "5"),
     ("db_pool_acquire_timeout_seconds", "MEIVA_DB_POOL_ACQUIRE_TIMEOUT_SECONDS", "2.5"),
     ("db_pool_acquire_timeout_seconds", "MEIVA_DB_POOL_ACQUIRE_TIMEOUT_SECONDS", "abc"),

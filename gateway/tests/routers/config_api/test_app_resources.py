@@ -24,7 +24,7 @@ def _home(root: Path, index: int) -> Path:
     home.mkdir(exist_ok=True)
     env = home / ".env"
     if not env.exists():
-        env.write_text(f"MEIVA_MODEL=model-{index}\nMEIVA_OPS_CONCURRENCY={index + 3}\n")
+        env.write_text(f"MEIVA_LABELER_MODEL=model-{index}\nMEIVA_OPS_CONCURRENCY={index + 3}\n")
     return home
 
 
@@ -47,5 +47,5 @@ def test_config_read_uses_each_apps_home(tmp_path: Path) -> None:
         assert response.status_code == 200, response.text
         fields = {field["name"]: field for field in response.json()["fields"]}
         assert fields["ops_concurrency"]["current_value"] == index + 3
-        assert fields["llm_model"]["current_value"] == f"model-{index}"
+        assert fields["labeler_model"]["current_value"] == f"model-{index}"
         assert response.json()["machine_capabilities"] == ["gateway"]

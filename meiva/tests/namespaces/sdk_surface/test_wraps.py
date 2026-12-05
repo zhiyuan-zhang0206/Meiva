@@ -25,8 +25,9 @@ from typing import Any
 
 import pytest
 
+from base.agents.context import MeivaContext
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
-from meiva.sdk_surface import install, wraps
+from meiva.sdk_surface import install, process_context, wraps
 from meiva.sdk_surface.installation import WrapAdded
 
 
@@ -270,7 +271,7 @@ def test_retry_calls_inner_twice(probe: tuple[Any, Any, Any], apply: Probe):
 @pytest.fixture
 def activations(
     sdk_model_owner: object, loguru_records: list[dict[str, Any]]
-) -> Callable[[], list[tuple[str, str, str, str]]]:
+) -> Iterator[Callable[[], list[tuple[str, str, str, str]]]]:
     """Read (plugin, surface, identifier, detail) per recorded activation from the log records
     the real recorder wrote: an unattributed firing is never recorded, so these tests read the
     emitted stream, not a call log."""
@@ -287,7 +288,14 @@ def activations(
             if r["extra"].get("event") == "plugin_activation"
         ]
 
-    return read
+    previous = process_context.bind_context(MeivaContext(exec_model="deepseek-flash"))
+    try:
+        yield read
+    finally:
+        if previous is None:
+            process_context.unbind_context()
+        else:
+            process_context.bind_context(previous)
 
 
 def test_short_circuit_records_an_activation(

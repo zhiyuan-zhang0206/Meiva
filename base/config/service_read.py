@@ -137,7 +137,6 @@ class ConfigAuthority:
             "chrome_binary",
             "db_url",
             "events_channel",
-            "llm_model",
             "llm_override",
             "machine_host",
             "redis_url",

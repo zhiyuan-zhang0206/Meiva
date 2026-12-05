@@ -134,7 +134,7 @@ export function createControlApi(http: Http) {
       return f(configPath(machine)).then(ok<ConfigView>);
     },
 
-    getResolvedConfig: (model?: string): Promise<ResolvedConfigView> => {
+    getResolvedConfig: (model: string): Promise<ResolvedConfigView> => {
       return f(resolvedConfigPath(model)).then(ok<ResolvedConfigView>);
     },
 

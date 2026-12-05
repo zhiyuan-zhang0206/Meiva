@@ -25,13 +25,12 @@ from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
 from base.config.service_read import ConfigAuthority
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_sequence
-from base.host.env.agent_slices import AgentSlices
 from base.lm.attach.constants import ATTACH_MAX_FILE_BYTES
 from base.lm.catalog import ModelCatalog
 from base.packages.plugin_providers import build_model_catalog
@@ -51,7 +50,7 @@ def _context(
         ops_pool=ops_pool,
         llm=cast("BaseChatModel", SimpleNamespace(model_name=model_name)),
         event_publisher=sink_publisher(),
-        agent=AgentSlices.resolve(default_reader=defaults()),
+        agent=fixture_slices(default_reader=defaults()),
         db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),

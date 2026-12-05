@@ -26,14 +26,13 @@ from base.agents.observation.turn_progress import TurnProgress
 from base.agents.tests.langgraph_views import command_update
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
 from base.events.tests.async_pubsub_view import async_messages
 from base.host.boundary.json_values import is_object_list
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 
 # meiva:note
@@ -160,7 +159,7 @@ def llm_runtime(
             ops_pool=None,
             llm=llm,
             event_publisher=event_publisher or sink_publisher(),
-            agent=AgentSlices.resolve(pins, default_reader=defaults()),
+            agent=fixture_slices(pins, default_reader=defaults()),
             db=Database.from_settings(gate=database_gate),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             catalog=model_catalog,

@@ -64,7 +64,11 @@ def test_host_settles_external_restarts_without_graph_access(
 ) -> None:
     machine = "graph-free-host"
     agents: list[int] = []
-    for harness in ("codex", "claude_code", "antigravity"):
+    for harness, model in (
+        ("codex", "gpt-6.1-sol"),
+        ("claude_code", "claude-sonnet-5-5"),
+        ("antigravity", "gemini-4-neon"),
+    ):
         agent_id = create_agent(db_conn)
         agents.append(agent_id)
         _ = db_conn.execute(
@@ -74,7 +78,12 @@ def test_host_settles_external_restarts_without_graph_access(
                 agent_id,
                 machine,
                 harness,
-                Jsonb({EXTERNAL_PREPARATION_BIRTH_VERSION_KEY: EXTERNAL_PREPARATION_BIRTH_VERSION}),
+                Jsonb(
+                    {
+                        EXTERNAL_PREPARATION_BIRTH_VERSION_KEY: EXTERNAL_PREPARATION_BIRTH_VERSION,
+                        "llm_model": model,
+                    }
+                ),
             ),
         )
         _ = db_conn.execute(

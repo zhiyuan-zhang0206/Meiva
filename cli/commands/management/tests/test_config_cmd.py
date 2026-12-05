@@ -107,7 +107,15 @@ def _field(
 def _view(raw_overrides: dict[str, Any] | None = None) -> ConfigView:
     return ConfigView(
         fields=[
-            _field("llm_model", "MEIVA_MODEL", "string", "old", True, "cluster-default", "agent"),
+            _field(
+                "labeler_model",
+                "MEIVA_LABELER_MODEL",
+                "string",
+                "old",
+                True,
+                "cluster-default",
+                "agent",
+            ),
             _field("ops_concurrency", "MEIVA_OPS_CONCURRENCY", "int", 2, True, "host", "ops"),
             _field(
                 "db_url", "MEIVA_DB_URL", "string", "postgresql://x", False, "cluster-pinned", "all"
@@ -125,15 +133,15 @@ def captured_put(unit_home: Path) -> Generator[ConfigGateway, None, None]:
 
 
 def test_set_by_env_var_name(captured_put: ConfigGateway) -> None:
-    result = captured_put.run("set", "MEIVA_MODEL=new")
+    result = captured_put.run("set", "MEIVA_LABELER_MODEL=new")
     assert result.returncode == 0, result.stderr
-    assert captured_put.body == {"llm_model": "new"}
+    assert captured_put.body == {"labeler_model": "new"}
 
 
 def test_set_by_field_name(captured_put: ConfigGateway) -> None:
-    result = captured_put.run("set", "llm_model=new")
+    result = captured_put.run("set", "labeler_model=new")
     assert result.returncode == 0, result.stderr
-    assert captured_put.body == {"llm_model": "new"}
+    assert captured_put.body == {"labeler_model": "new"}
 
 
 def test_set_coerces_int(captured_put: ConfigGateway) -> None:
@@ -169,7 +177,7 @@ def test_set_list_field_writes_bare_env_and_round_trips(captured_put: ConfigGate
 
 
 def test_set_sends_only_the_delta(captured_put: ConfigGateway) -> None:
-    captured_put.view = _view({"llm_model": "keep"})
+    captured_put.view = _view({"labeler_model": "keep"})
     result = captured_put.run("set", "MEIVA_OPS_CONCURRENCY=4")
     assert result.returncode == 0, result.stderr
     assert captured_put.body == {"ops_concurrency": 4}
@@ -188,7 +196,7 @@ def test_set_unknown_key_rejected(captured_put: ConfigGateway) -> None:
 
 
 def test_set_missing_equals_rejected(captured_put: ConfigGateway) -> None:
-    result = captured_put.run("set", "MEIVA_MODEL")
+    result = captured_put.run("set", "MEIVA_LABELER_MODEL")
     assert result.returncode == 1, result.stderr
     assert captured_put.body is None
 
@@ -200,10 +208,10 @@ def test_set_bad_int_clean_error(captured_put: ConfigGateway) -> None:
 
 
 def test_unset_sends_explicit_null(captured_put: ConfigGateway) -> None:
-    captured_put.view = _view({"llm_model": "x", "ops_concurrency": 4})
-    result = captured_put.run("unset", "MEIVA_MODEL")
+    captured_put.view = _view({"labeler_model": "x", "ops_concurrency": 4})
+    result = captured_put.run("unset", "MEIVA_LABELER_MODEL")
     assert result.returncode == 0, result.stderr
-    assert captured_put.body == {"llm_model": None}
+    assert captured_put.body == {"labeler_model": None}
 
 
 def test_set_machine_is_forwarded(captured_put: ConfigGateway) -> None:
@@ -579,9 +587,9 @@ def test_set_rejected_result_returns_1(captured_put: ConfigGateway) -> None:
 
 
 def test_get_single_key(captured_put: ConfigGateway) -> None:
-    result = captured_put.run("get", "MEIVA_MODEL")
+    result = captured_put.run("get", "MEIVA_LABELER_MODEL")
     assert result.returncode == 0, result.stderr
-    assert "MEIVA_MODEL" in result.stdout
+    assert "MEIVA_LABELER_MODEL" in result.stdout
     assert "old" in result.stdout
 
 
@@ -593,14 +601,14 @@ def test_config_audit_local_reads_newest_first_and_filters(
     from ops.host_config import record_env_write
 
     env_path = local_env_home / ".env"
-    env_path.write_text("MEIVA_MODEL=m\n")
+    env_path.write_text("MEIVA_LABELER_MODEL=m\n")
     record_env_write(
         env_path,
-        {"MEIVA_MODEL"},
+        {"MEIVA_LABELER_MODEL"},
         set(),
         site="first",
         now=system_clock().now,
-        changes=[{"alias": "MEIVA_MODEL", "old": "a", "new": "b"}],
+        changes=[{"alias": "MEIVA_LABELER_MODEL", "old": "a", "new": "b"}],
     )
     record_env_write(
         env_path, {"MEIVA_OPS_CONCURRENCY"}, set(), site="second", now=system_clock().now
@@ -618,7 +626,7 @@ def test_config_audit_local_reads_newest_first_and_filters(
     out = capsys.readouterr().out
     assert "site=first" in out and "site=second" in out
     assert out.index("site=second") < out.index("site=first")
-    assert "MEIVA_MODEL: a -> b" in out
+    assert "MEIVA_LABELER_MODEL: a -> b" in out
 
     assert (
         cfg.cmd_config_audit(
@@ -643,11 +651,11 @@ def test_config_audit_machine_fetches_via_gateway(captured_put: ConfigGateway) -
                 "machine": "m1",
                 "site": "remote-site",
                 "actor": "user_session:administrator",
-                "keys_written": ["MEIVA_MODEL", "ANTHROPIC_API_KEY"],
+                "keys_written": ["MEIVA_LABELER_MODEL", "ANTHROPIC_API_KEY"],
                 "keys_removed": [],
                 "changed": [
                     {
-                        "alias": "MEIVA_MODEL",
+                        "alias": "MEIVA_LABELER_MODEL",
                         "scope": "host",
                         "sensitive": False,
                         "old": "a",
@@ -671,7 +679,7 @@ def test_config_audit_machine_fetches_via_gateway(captured_put: ConfigGateway) -
     out = result.stdout
     assert "[m1]" in out and "remote-site" in out
     assert "actor=user_session:administrator" in out
-    assert "MEIVA_MODEL: a -> b" in out
+    assert "MEIVA_LABELER_MODEL: a -> b" in out
     assert "ANTHROPIC_API_KEY: (withheld)" in out
 
 

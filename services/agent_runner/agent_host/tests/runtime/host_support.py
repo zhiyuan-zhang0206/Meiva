@@ -105,14 +105,12 @@ class Row:
         self.harness = harness
         self.overlay = overlay
         self.pending_chat = pending_chat
-        self.birth = (
-            birth
-            if harness == "meiva"
-            else {
+        self.birth = {"llm_model": "deepseek-flash"} if birth is None else birth
+        if harness != "meiva":
+            self.birth = {
                 EXTERNAL_PREPARATION_BIRTH_VERSION_KEY: EXTERNAL_PREPARATION_BIRTH_VERSION,
-                **(birth or {}),
+                **self.birth,
             }
-        )
 
 
 # meiva:note
@@ -136,7 +134,7 @@ class AgentRows:
                 row.status,
                 row.harness,
                 Jsonb(row.overlay) if row.overlay is not None else None,
-                Jsonb(row.birth) if row.birth is not None else None,
+                Jsonb(row.birth),
             ),
         )
         if row.pending_chat is not None:

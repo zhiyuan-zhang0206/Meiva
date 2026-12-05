@@ -14,8 +14,7 @@ from agent.preparation.prompt.sdk_scope import disabled_by_sdk_config
 from agent.preparation.prompt.skill_selection import indexed_skill_identifiers
 from agent.preparation.prompt.system_prompt import build_system_prompt, delegation_check_section
 from base.config import FIELD_INFOS
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.packages.extensions import install_registry
 from base.packages.extensions.install_registry import InstalledPackage
 from base.packages.plugin_providers import build_model_catalog
@@ -32,7 +31,7 @@ def _delegation_check(root: Path, *, inject: list[str], servers: tuple[McpServer
     view = skill_view(root, inject=inject)
     return delegation_check_section(
         SectionInputs(
-            AgentSlices.resolve(
+            fixture_slices(
                 default_reader=defaults(
                     agent__prompt_delegation_check_enabled=True,
                     agent__skills_to_inject_into_system_prompt=inject,
@@ -312,9 +311,7 @@ def test_building_the_prompt_indexes_installed_skills_and_never_their_bodies() -
 
     prompt = build_system_prompt(
         EMPTY,
-        AgentSlices.resolve(
-            default_reader=defaults(agent__skills_to_inject_into_system_prompt=["*"])
-        ),
+        fixture_slices(default_reader=defaults(agent__skills_to_inject_into_system_prompt=["*"])),
         agent_id=1,
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
@@ -334,7 +331,7 @@ def test_a_skill_outside_the_registry_is_not_indexed() -> None:
 
     prompt = build_system_prompt(
         EMPTY,
-        AgentSlices.resolve(default_reader=defaults()),
+        fixture_slices(default_reader=defaults()),
         agent_id=1,
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),

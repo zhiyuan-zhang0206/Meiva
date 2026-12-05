@@ -20,9 +20,8 @@ import pytest
 from agent.execution.protocol import ResultPayload
 from agent.graph.exec.process import ExecOutputChunkPublisher, ExecResult, SubprocessExecProcess
 from agent.graph.exec.tests.process_inputs import live_parent_facts
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.tests.live_capture import idle_publisher
-from base.host.env.agent_slices import AgentSlices
 from base.host.env.dotenv_file import upsert_env
 from base.host.env.registry import env_keep_set
 from base.paths import exec_run_dir, run_dir
@@ -77,7 +76,7 @@ async def _paused_exec(home: Path, directory: Path) -> AsyncGenerator[ActiveExec
     )
     context = replace(
         exec_context(_AGENT_ID),
-        agent=AgentSlices.resolve(default_reader=defaults(sandbox__exec_timeout_seconds=90)),
+        agent=fixture_slices(default_reader=defaults(sandbox__exec_timeout_seconds=90)),
     )
     cancel = asyncio.Event()
     process = SubprocessExecProcess(live_parent_facts(), rng=_rng())

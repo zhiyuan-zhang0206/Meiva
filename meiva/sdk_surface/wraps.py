@@ -117,7 +117,7 @@ def _record_activation(target: str, plugin: str, inner_calls: int) -> None:
         from base.packages.plugins.activation import record as record_activation
         from meiva.sdk_surface import settings as _settings
 
-        model = _settings.agent_setting("llm_model")
+        model = _settings.agent_model()
     except Exception:
         from loguru import logger
 

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from fastapi import Request
 
 from base.lm.catalog import ModelCatalog
-from gateway.http.config import GatewayAppState, gateway_state, state_as
+from gateway.http.config import GatewayAppState, state_as
 
 _log = logging.getLogger(__name__)
 
@@ -56,13 +56,3 @@ def require_model_catalog(request: Request) -> ModelCatalog:
 
 def catalog_for_observation(result: ModelCatalog | CatalogLoadFailure) -> ModelCatalog | None:
     return None if isinstance(result, CatalogLoadFailure) else result
-
-
-# meiva:note
-# The cluster default model as of this request. The config authority is the live owner, so the
-# request is the unit of work that reads it once and hands the value down.
-def request_default_model(request: Request) -> str:
-    value = gateway_state(request).config_authority.service_field_value("llm_model")
-    if not isinstance(value, str):
-        raise TypeError("llm_model must be a string")
-    return value

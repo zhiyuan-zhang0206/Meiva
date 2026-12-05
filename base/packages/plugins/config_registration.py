@@ -164,7 +164,11 @@ def _per_agent_fields_for(cls: type[BaseModel]) -> set[str]:
 def _framework_field_tables() -> tuple[set[str], set[str], Callable[[str], str]]:
     from base.host.env.config_lite_table import FIELD_DOMAINS, PER_AGENT_FIELDS
 
-    return set(PER_AGENT_FIELDS), set(FIELD_DOMAINS), FIELD_DOMAINS.__getitem__
+    return (
+        {*PER_AGENT_FIELDS, "llm_model"},
+        {*FIELD_DOMAINS, "llm_model"},
+        FIELD_DOMAINS.__getitem__,
+    )
 
 
 def resolve_overlay_targets(
@@ -329,6 +333,16 @@ def _validate_framework_overlay_ranges(
             raise InvalidConfigOverlay(f"overlay key {field!r} {error}")
 
 
+def _validate_overlay_model_shape(overlay: Mapping[str, object]) -> None:
+    if "llm_model" not in overlay:
+        return
+    model = overlay["llm_model"]
+    if not isinstance(model, str) or not model.strip():
+        raise InvalidConfigOverlay(
+            f"overlay key 'llm_model' value {model!r} must be a non-empty model id"
+        )
+
+
 # meiva:link base/packages/plugins/docs/plugin-config/plugin-config.md
 def validate_config_overlay_shape(
     overlay: dict[str, object],
@@ -338,9 +352,11 @@ def validate_config_overlay_shape(
     check_native_effort: bool = True,
 ) -> None:
     targets = resolve_overlay_targets(overlay, configs, home=home)
+    _validate_overlay_model_shape(overlay)
     grouped: dict[str | None, dict[str, object]] = {}
     for key, (plugin, field) in targets.items():
-        grouped.setdefault(plugin, {})[field] = overlay[key]
+        if field != "llm_model":
+            grouped.setdefault(plugin, {})[field] = overlay[key]
 
     for plugin, updates in grouped.items():
         try:
@@ -410,16 +426,15 @@ def validate_config_overlay(
             if error is not None:
                 raise InvalidConfigOverlay(f"overlay key 'llm_model' {error}")
             _require_priced(raw_model, models, prices)
-        else:
-            if not isinstance(raw_model, str) or not raw_model.strip():
-                raise InvalidConfigOverlay(
-                    f"overlay key 'llm_model' value {raw_model!r} must be a non-empty model id"
-                )
-            if decision_models is not None and raw_model in decision_models:
-                raise InvalidConfigOverlay(
-                    f"overlay key 'llm_model' names decision model {raw_model!r}, "
-                    "which cannot be used as an agent chat model"
-                )
+        elif (
+            isinstance(raw_model, str)
+            and decision_models is not None
+            and raw_model in decision_models
+        ):
+            raise InvalidConfigOverlay(
+                f"overlay key 'llm_model' names decision model {raw_model!r}, "
+                "which cannot be used as an agent chat model"
+            )
     _validate_decision_model_fields(overlay, decision_models)
 
 
@@ -441,7 +456,9 @@ def plan_config_overlay(
 ) -> OverlayPlan:
     targets = resolve_overlay_targets(overlay, configs, home=home)
     framework = tuple(
-        (field, overlay[key]) for key, (plugin, field) in targets.items() if plugin is None
+        (field, overlay[key])
+        for key, (plugin, field) in targets.items()
+        if plugin is None and field != "llm_model"
     )
     resolved = dict(configs or {})
     grouped: dict[str, dict[str, object]] = {}

@@ -18,15 +18,14 @@ from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 
 
 def _context() -> MeivaContext:
     return MeivaContext(
-        agent=AgentSlices.resolve(default_reader=defaults()),
+        agent=fixture_slices(default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=Clock.from_settings,
     )
@@ -50,7 +49,7 @@ def _history(**fields: object) -> AgentState:
 
 def _ticking_context(timers: ManualTimers) -> MeivaContext:
     return MeivaContext(
-        agent=AgentSlices.resolve(default_reader=defaults()),
+        agent=fixture_slices(default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=lambda: Clock(
             ClockConfig("UTC", "UTC", False), timers=timers, now=timers.now

@@ -150,9 +150,8 @@ def _threshold(
     model, overrides = agent_model_target(
         db,
         agent_id,
-        fallback="",
+        fallback=config.view.lm.hierarchy_model,
         catalog=catalog,
-        default_model=config.view.lm.llm_model,
     )
     soft = resolve_context_budget(model, overrides, catalog=catalog).soft_compact_tokens
     if explicit is not None:

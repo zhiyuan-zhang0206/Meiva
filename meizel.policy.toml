@@ -610,7 +610,6 @@ native-fixtures = [
     "_clean_db",
     "_clean_redis",
     "gateway_data_plane",
-    "cluster_defaults_unset",
     "db_url",
     "database_version",
     "database_gate",

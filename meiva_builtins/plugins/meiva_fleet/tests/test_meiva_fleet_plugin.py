@@ -11,7 +11,7 @@ import pytest
 import meiva
 import meiva.agents
 from agent.preparation.prompt.system_prompt import build_system_prompt
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
@@ -32,7 +32,7 @@ ENVIRON = dict(os.environ)
 def _fleet_slices(**changes: Any) -> AgentSlices:
     installation = installed()
     assert installation is not None
-    return AgentSlices.resolve(
+    return fixture_slices(
         plugin_configs=installation.configs,
         default_reader=defaults(**changes),
     )
@@ -170,7 +170,7 @@ def test_fleet_contract_preserves_numeric_identifier_prefixes():
 def test_fleet_guidance_absent_when_plugin_disabled(**changes: Any):
     prompt = build_system_prompt(
         EMPTY,
-        AgentSlices.resolve(
+        fixture_slices(
             default_reader=defaults(**changes),
         ),
         agent_id=1,

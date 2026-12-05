@@ -21,6 +21,10 @@ from base.lm.attach.constants import (
 
 ATTACH_CHANNEL = "attach"
 _ATTACH_MEMBER = "meiva.self.attach"
+OUTSIDE_TURN_MESSAGE = (
+    "meiva.self.attach only works inside an agent turn (execute_code); "
+    "outside a turn there is no runner to deliver the attachment"
+)
 
 
 # meiva:note
@@ -66,11 +70,7 @@ def modality_of(suffix: str) -> str:
 
 def refusal(facts: AttachFacts) -> Refusal | None:
     if not facts.in_turn:
-        return Refusal(
-            RuntimeError,
-            "meiva.self.attach only works inside an agent turn (execute_code); "
-            "outside a turn there is no runner to deliver the attachment",
-        )
+        return Refusal(RuntimeError, OUTSIDE_TURN_MESSAGE)
     if not facts.is_file:
         return Refusal(
             FileNotFoundError,

@@ -159,7 +159,7 @@ class PluginConfigView:
 
 @dataclass(frozen=True)
 class AgentSlices:
-    brain: AgentBrain
+    _brain: AgentBrain | None
     prompt: Prompt
     memory: MemoryRecall
     skill_recall: SkillRecall
@@ -188,10 +188,11 @@ class AgentSlices:
 
         pins = pins or {}
         plugin_pins = plugin_pins or {}
+        model = pins.get("llm_model")
         return cls(
-            brain=brain
+            _brain=brain
             if brain is not None
-            else _slice(AgentBrain, fields(AgentBrain), pins, default_reader),
+            else (AgentBrain(model) if isinstance(model, str) and model.strip() else None),
             prompt=_slice(Prompt, fields(Prompt), pins, default_reader),
             memory=_slice(MemoryRecall, fields(MemoryRecall), pins, default_reader),
             skill_recall=_slice(SkillRecall, fields(SkillRecall), pins, default_reader),
@@ -206,6 +207,12 @@ class AgentSlices:
             _plugin_view=PluginConfigView(plugin_configs or {}, plugin_pins),
             _default_reader=default_reader,
         )
+
+    @property
+    def brain(self) -> AgentBrain:
+        if self._brain is None:
+            raise RuntimeError("agent slices have no configured llm_model")
+        return self._brain
 
     @overload
     def read(
@@ -277,7 +284,7 @@ class AgentSlices:
     def read(
         self,
         domain: str,
-        field: Literal["llm_override", "llm_model"],
+        field: Literal["llm_override"],
     ) -> str: ...
 
     @overload

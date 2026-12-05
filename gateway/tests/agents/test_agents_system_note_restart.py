@@ -281,12 +281,13 @@ class TestRestart:
     def test_restart_empty_config_overlay_keeps_legacy_restart_shape(
         self, db_conn: psycopg.Connection, config_overlay: dict[str, object] | None
     ) -> None:
+        saved_overlay = {"llm_model": "deepseek-flash", "reasoning_effort": "max"}
         with gateway_test_client() as client:
             agent_id = spawn_via_http(client, {}).json()["id"]
             with db_conn.cursor() as cur:
                 cur.execute(
                     "UPDATE agents_meta SET config_overlay = %s::jsonb WHERE id = %s",
-                    (json.dumps({"reasoning_effort": "low"}), agent_id),
+                    (json.dumps(saved_overlay), agent_id),
                 )
             db_conn.commit()
             resp = client.post(
@@ -297,7 +298,7 @@ class TestRestart:
         assert resp.status_code == 200
         with db_conn.cursor() as cur:
             cur.execute("SELECT config_overlay FROM agents_meta WHERE id = %s", (agent_id,))
-            assert cur.fetchone() == ({"reasoning_effort": "low"},)
+            assert cur.fetchone() == (saved_overlay,)
             cur.execute(
                 "SELECT payload FROM inbound_messages WHERE agent_id = %s AND kind = 'restart'",
                 (agent_id,),

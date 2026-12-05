@@ -57,13 +57,13 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.domains.agent.settings import AgentCompactionSettings
 from base.config.service_read import ConfigAuthority
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of, object_sequence
-from base.host.env.agent_slices import AgentSlices, HistoryDump
+from base.host.env.agent_slices import HistoryDump
 from base.lm.catalog import ModelCatalog
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import workspace_dir
@@ -201,7 +201,7 @@ def _runtime_with_llm(
             ops_pool=None,
             llm=llm,
             event_publisher=MagicMock(),
-            agent=AgentSlices.resolve(
+            agent=fixture_slices(
                 {
                     "history_dump_enabled": enabled,
                     "history_dump_keep": 5,
@@ -251,7 +251,7 @@ def _make_runtime(
         ops_pool=ops_pool,
         llm=llm if llm is not None else _fake_llm("synthetic summary"),
         event_publisher=MagicMock(),
-        agent=AgentSlices.resolve(
+        agent=fixture_slices(
             {"history_dump_enabled": enabled, "history_dump_keep": 5},
             default_reader=(
                 defaults()

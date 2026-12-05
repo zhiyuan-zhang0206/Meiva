@@ -12,7 +12,7 @@ from base.agents.context.identity import AgentIdentity
 from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader
 from base.config import get_field
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.daemon.endpoints import ServiceEndpoints
 from base.host.env.agent_slices import AgentSlices
 from base.packages.plugin_providers import build_model_catalog
@@ -29,7 +29,7 @@ def _table() -> ServiceEndpoints:
 
 
 def _slices(**pins: Any) -> AgentSlices:
-    return AgentSlices.resolve(pins, default_reader=defaults())
+    return fixture_slices(pins, default_reader=defaults())
 
 
 @pytest.fixture(autouse=True)

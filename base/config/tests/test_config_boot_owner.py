@@ -56,7 +56,7 @@ def test_read_only_owners_keep_delivered_values_through_parallel_eager_builds() 
         env={
             **os.environ,
             "MEIVA_CONFIG_FETCH": "skip",
-            "MEIVA_MODEL": "delivered-model",
+            "MEIVA_LABELER_MODEL": "delivered-model",
             "MEIVA_TIMEZONE": "Asia/Tokyo",
             "MEIVA_MESSAGE_TIMESTAMPS": "false",
             "GEMINI_API_KEY": "delivered-provider-key",
@@ -137,14 +137,14 @@ def test_process_entry_still_delivers_its_home_environment(tmp_path: Path) -> No
         "MEIVA_MACHINE_SERVE_GATEWAY=true\n"
         "MEIVA_DB_URL=postgresql://test:test@127.0.0.1:1/entry\n"
         "MEIVA_REDIS_URL=redis://127.0.0.1:1/0\n"
-        "MEIVA_MODEL=entry-model\nMEIVA_TIMEZONE=Asia/Tokyo\n",
+        "MEIVA_LABELER_MODEL=entry-model\nMEIVA_TIMEZONE=Asia/Tokyo\n",
         encoding="utf-8",
     )
     owner = ConfigBoot()
     owner.prepare()
-    assert os.environ["MEIVA_MODEL"] == "entry-model"
+    assert os.environ["MEIVA_LABELER_MODEL"] == "entry-model"
     assert os.environ["TZ"] == "Asia/Tokyo"
-    assert owner.view.lm.llm_model == "entry-model"
+    assert owner.view.lm.labeler_model == "entry-model"
     with pytest.raises(RuntimeError, match="already prepared"):
         owner.read_process_environment()
 
@@ -164,21 +164,21 @@ def test_a_handed_environment_is_captured_instead_of_the_live_one() -> None:
 def test_two_real_models_keep_stable_views_overlays_and_live_readers() -> None:
     first, second = ConfigBoot(), ConfigBoot()
     first_view, second_view = first.view, second.view
-    first.set_field("llm_model", "first-model")
-    second.set_field("llm_model", "second-model")
+    first.set_field("labeler_model", "first-model")
+    second.set_field("labeler_model", "second-model")
     first.set_field("skills_to_expand_at_start", ["first-skill"])
     second.set_field("skills_to_expand_at_start", ["second-skill"])
 
     def first_reader():
-        return first.view.lm.llm_model
+        return first.view.lm.labeler_model
 
     def second_reader():
-        return second.view.lm.llm_model
+        return second.view.lm.labeler_model
 
     assert (first_reader(), second_reader()) == ("first-model", "second-model")
     assert (first.is_full(), second.is_full()) == (False, False)
     legacy_settings = facade.settings
-    previous_legacy_model = facade.get_field("llm_model")
+    previous_legacy_model = facade.get_field("labeler_model")
     first_model = first.ensure_eager()
     second_model = second.ensure_eager()
     assert isinstance(first_model, _full.Settings)
@@ -188,16 +188,16 @@ def test_two_real_models_keep_stable_views_overlays_and_live_readers() -> None:
     assert (first.view, second.view) == (first_view, second_view)
     assert first_view.agent.skills_to_expand_at_start == ["first-skill"]
     assert second_view.agent.skills_to_expand_at_start == ["second-skill"]
-    first.set_field("llm_model", "first-update")
-    second_view.lm.llm_model = "second-update"
-    facade.set_field("llm_model", "legacy-model")
+    first.set_field("labeler_model", "first-update")
+    second_view.lm.labeler_model = "second-update"
+    facade.set_field("labeler_model", "legacy-model")
     try:
         assert (first_reader(), second_reader()) == ("first-update", "second-update")
-        assert first.get_field("llm_model") == "first-update"
+        assert first.get_field("labeler_model") == "first-update"
         assert first.ensure_eager() is first_model
         assert first.boot_state()["upgrades"] == second.boot_state()["upgrades"] == 1
     finally:
-        facade.set_field("llm_model", previous_legacy_model)
+        facade.set_field("labeler_model", previous_legacy_model)
 
 
 def test_lite_derived_default_uses_its_owner() -> None:
@@ -214,7 +214,7 @@ def test_full_view_assignment_and_data_plane_refresh_affect_only_its_owner(
 ) -> None:
     first, second = ConfigBoot(), ConfigBoot()
     first_view = first.view
-    first_view.lm.llm_model = "assigned-model"
+    first_view.lm.labeler_model = "assigned-model"
     assert first.is_full() and not second.is_full()
     second.ensure_eager()
     first_general = first_view.general
@@ -290,14 +290,14 @@ def test_owner_build_gate_is_bounded_and_does_not_block_another_owner() -> None:
 
 def test_same_thread_build_reads_lite_without_recursive_build_and_retries_failure() -> None:
     owner = ConfigBoot()
-    owner.set_field("llm_model", "pending-model")
+    owner.set_field("labeler_model", "pending-model")
     calls = 0
 
     def attempt_build() -> None:
         nonlocal calls
         with owner.in_flight_build():
             calls += 1
-            assert owner.view.lm.llm_model == "pending-model"
+            assert owner.view.lm.labeler_model == "pending-model"
             with pytest.raises(AttributeError, match="in flight"):
                 _ = owner.view.model_dump
             if calls == 1:
@@ -309,7 +309,7 @@ def test_same_thread_build_reads_lite_without_recursive_build_and_retries_failur
     assert not owner.is_full()
     assert owner.boot_state()["pending_count"] == 1
     attempt_build()
-    assert owner.view.lm.llm_model == "pending-model"
+    assert owner.view.lm.labeler_model == "pending-model"
     assert calls == 2
     assert owner.boot_state()["pending_count"] == 0
 

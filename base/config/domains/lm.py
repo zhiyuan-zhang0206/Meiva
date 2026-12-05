@@ -1,5 +1,5 @@
 # meiva:note
-# `LmSettings` (`base/config/domains/lm.py`) preserves the flat `.env` aliases for language-model settings. `llm_model` defaults to `deepseek-flash` with `capability="common"`, `scope="cluster-default"`, and `per_agent=True` so it serves as both the gateway spawn default and a per-agent overridable setting; `labeler_model` and `hierarchy_model` default to `deepseek-flash` with `capability="gateway"` so their provider keys survive the gateway profile pop; `meiva.understand` routes by content type, with `understand_text_model` and `understand_image_model` defaulting to `deepseek-flash` and `understand_pdf_model` / `understand_audio_model` / `understand_video_model` to `gemini-3.8-flash` (the retired `MEIVA_UNDERSTAND_MEDIA_MODEL` is no longer read; the `understand_media_*` knobs apply only to a media call a Gemini model answers); and `gemini_api_key` carries `capability="common"` for both gateway-side embeddings and agent-side Gemini calls.
+# `LmSettings` (`base/config/domains/lm.py`) preserves the flat `.env` aliases for language-model settings. `labeler_model` and `hierarchy_model` default to `deepseek-flash` with `capability="gateway"` so their provider keys survive the gateway profile pop; `meiva.understand` routes by content type, with `understand_text_model` and `understand_image_model` defaulting to `deepseek-flash` and `understand_pdf_model` / `understand_audio_model` / `understand_video_model` to `gemini-3.8-flash` (the retired `MEIVA_UNDERSTAND_MEDIA_MODEL` is no longer read; the `understand_media_*` knobs apply only to a media call a Gemini model answers); and `gemini_api_key` carries `capability="common"` for both gateway-side embeddings and agent-side Gemini calls.
 # meiva:link base/config/docs/process-profiles.md
 from __future__ import annotations
 
@@ -9,33 +9,13 @@ from base.config.base import EnvSettings
 
 
 class LmSettings(EnvSettings):
-    llm_model: str = Field(
-        title="Agent model",
-        default="deepseek-flash",
-        alias="MEIVA_MODEL",
-        description=(
-            "Agent model name, e.g. deepseek-flash or claude-*. Per-agent "
-            "overridable; a cross-provider override needs that provider's API key "
-            "set on the host, or model build fails fast."
-        ),
-        json_schema_extra={
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "capability": "common",
-            "per_agent": True,
-            "lifecycle": "frozen",
-            "scope": "cluster-default",
-        },
-    )
-
     labeler_model: str = Field(
         title="Conversation title model",
         default="deepseek-flash",
         alias="MEIVA_LABELER_MODEL",
         description=(
             "Model used only to generate a conversation's short display name "
-            "from its first message. Same provider matrix as llm_model; one "
+            "from its first message. Uses the chat provider catalog; one "
             "cluster-wide value (no per-agent override). Prompts on this path "
             "are frequently machine-authored agent briefs, which a weaker model "
             "executes instead of summarizing — measure before downgrading."

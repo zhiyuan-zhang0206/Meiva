@@ -33,9 +33,8 @@ from agent.llm.errors import (
     LLMStreamUnexpectedStopReasonError,
 )
 from agent.state import AgentState
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db.code_version_gate import ProcessDbGate
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.registry import ModelSpec, ModelTuning
 from base.log.tests.log_records import LogRecords
@@ -62,7 +61,7 @@ _QUICK = {
 
 
 def _policy(agent_id: int = _ZERO_PHASE, **pins: object):
-    agent = AgentSlices.resolve({"llm_model": _MODEL, **pins}, default_reader=defaults())
+    agent = fixture_slices({"llm_model": _MODEL, **pins}, default_reader=defaults())
 
     return retry_policy(agent, build_model_catalog(home=meiva_home()), agent_id)
 
@@ -156,7 +155,7 @@ def test_the_model_caps_the_number_of_tries(model_catalog: ModelCatalog) -> None
     )
 
     def cap(model: str, **pins: object) -> int:
-        agent = AgentSlices.resolve({"llm_model": model, **pins}, default_reader=defaults())
+        agent = fixture_slices({"llm_model": model, **pins}, default_reader=defaults())
         return retry_policy(agent, catalog, 1).max_attempts
 
     assert (cap("model-a"), cap("model-b")) == (2, 4)
@@ -174,7 +173,7 @@ def test_the_try_cap_of_the_model_ends_the_retries_at_that_failure(
         },
     )
     policy = retry_policy(
-        AgentSlices.resolve({"llm_model": "model-a"}, default_reader=defaults()), catalog, 1000
+        fixture_slices({"llm_model": "model-a"}, default_reader=defaults()), catalog, 1000
     )
     failure = ModelConnectionError("x")
 

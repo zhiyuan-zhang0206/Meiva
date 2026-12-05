@@ -17,7 +17,7 @@ from dataclasses import fields as dataclass_fields
 
 import pytest
 
-from base.config import field_names, settings
+from base.config import field_names
 from base.lm.catalog import ModelCatalog
 from base.lm.registry import DEFAULT_TUNING, ModelSpec, ModelTuning, tuning_field_names
 from base.packages.tests.model_catalog import AddModels
@@ -49,7 +49,7 @@ def test_resolved_covers_every_tuning_field() -> None:
     list to update, and every row keys a real config field so the frontend can
     link the row to that field's existing editor."""
     with gateway_test_client() as client:
-        resp = client.get("/api/config/resolved")
+        resp = client.get("/api/config/resolved", params={"model": "deepseek-flash"})
     assert resp.status_code == 200, resp.text
     body = resp.json()
 
@@ -63,14 +63,11 @@ def test_resolved_covers_every_tuning_field() -> None:
     assert {f["restart_required"] for f in body["fields"]} == {"agent"}
 
 
-def test_resolved_defaults_to_the_cluster_model() -> None:
-    """An omitted `model` resolves against the cluster's own llm_model and echoes
-    it back, so `curl /api/config/resolved` needs no argument to be useful."""
+def test_resolved_requires_model() -> None:
     with gateway_test_client() as client:
         resp = client.get("/api/config/resolved")
-    body = resp.json()
-    assert body["model"] == settings.lm.llm_model
-    assert body["registered"] is True
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["errors"][0]["loc"] == ["query", "model"]
 
 
 def test_shared_default_layer(tuned_model: tuple[str, ModelCatalog]) -> None:
@@ -146,7 +143,7 @@ def test_per_agent_flag_marks_the_overlay_reachable_fields() -> None:
     """`per_agent` is the backend's own flag, not a frontend guess — it marks the
     one layer above `explicit` that this cluster-wide view cannot show."""
     with gateway_test_client() as client:
-        resp = client.get("/api/config/resolved")
+        resp = client.get("/api/config/resolved", params={"model": "deepseek-flash"})
     fields = {f["name"]: f for f in resp.json()["fields"]}
     assert fields["auto_compact_fraction"]["per_agent"] is True
     assert fields["reasoning_effort"]["per_agent"] is True

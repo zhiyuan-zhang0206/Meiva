@@ -38,7 +38,6 @@ def configured_policy(**changes: Any) -> HostPolicy:
                 external_harness_idle_ttl_seconds=daemon.host_external_harness_idle_ttl_seconds,
                 size=daemon.host_agent_cache_size,
             ),
-            default_model=settings.lm.llm_model,
             llm_override=settings.lm.llm_override,
             default_reader=defaults(),
             clock_factory=Clock.from_settings,

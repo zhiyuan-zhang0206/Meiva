@@ -9,7 +9,6 @@ from pathlib import Path
 from psycopg_pool import ConnectionPool
 
 from base.api_contracts.agent_contract import InterruptResult, RestartResult
-from base.config import settings
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
@@ -51,7 +50,6 @@ async def restart_agent_op(
     db_pool: ConnectionPool,
     *,
     catalog: ModelCatalog,
-    default_model: str,
     home: Path,
     require_quiescent: bool = False,
 ) -> RestartAgentResponse:
@@ -65,7 +63,6 @@ async def restart_agent_op(
         body,
         db_pool,
         catalog=catalog,
-        default_model=default_model,
         home=home,
         require_quiescent=require_quiescent,
     )
@@ -119,7 +116,6 @@ async def lifecycle_op(
         RestartAgentRequest.model_validate(body),
         db_pool,
         catalog=catalog,
-        default_model=settings.lm.llm_model,
         home=home,
         require_quiescent=action == "restart-scheduled",
     )

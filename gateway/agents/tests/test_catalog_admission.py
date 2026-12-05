@@ -57,7 +57,6 @@ async def test_runner_catalog_refusal_precedes_any_write(
             request,
             pool,
             catalog=_catalog(),
-            default_model="test-provider-model",
             home=meiva_home(),
         )
     assert db_conn.execute(

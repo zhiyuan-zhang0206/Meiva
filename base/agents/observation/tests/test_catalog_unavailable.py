@@ -10,10 +10,6 @@ from base.agents.observation.roster import AgentCard, list_directory, select_ros
 from base.agents.observation.snapshot import AgentSnapshot, select_one
 from base.lm.catalog import ModelCatalog
 
-# meiva:note
-# The default never decides these reads: pins and an unavailable catalog come first.
-DEFAULT_MODEL = "deepseek-v4-flash"
-
 
 @pytest.fixture
 def existing_agents(db_conn: psycopg.Connection) -> psycopg.Connection:
@@ -29,27 +25,26 @@ def existing_agents(db_conn: psycopg.Connection) -> psycopg.Connection:
 def test_unavailable_capabilities_preserve_ancestors_and_keyset_history(
     existing_agents: psycopg.Connection,
 ) -> None:
-    roster = select_roster(existing_agents, catalog=None, default_model=DEFAULT_MODEL)
+    roster = select_roster(existing_agents, catalog=None)
     assert [card.agent_id for card in roster.agents] == [2, 3]
     assert all(card.supports_vision is None for card in roster.agents)
     assert all(card.llm_model is None and card.reasoning_effort is None for card in roster.agents)
     assert [link.agent_id for link in roster.ancestors] == [1]
-    first = list_directory(existing_agents, limit=2, catalog=None, default_model=DEFAULT_MODEL)
+    first = list_directory(existing_agents, limit=2, catalog=None)
     second = list_directory(
         existing_agents,
         limit=2,
         before_id=first.next_cursor,
         catalog=None,
-        default_model=DEFAULT_MODEL,
     )
     assert [card.agent_id for card in first.agents] == [3, 2]
     assert [card.agent_id for card in second.agents] == [1]
     assert second.next_cursor is None
-    detail = select_one(existing_agents, 1, catalog=None, default_model=DEFAULT_MODEL)
+    detail = select_one(existing_agents, 1, catalog=None)
     assert detail is not None and detail.supports_vision is None and detail.status == "idling"
     assert detail.llm_model is None and detail.reasoning_effort is None
     assert detail.config_overlay is None
-    assert select_one(existing_agents, 99, catalog=None, default_model=DEFAULT_MODEL) is None
+    assert select_one(existing_agents, 99, catalog=None) is None
 
 
 @pytest.mark.parametrize("reader", ["roster", "directory", "detail"])
@@ -67,18 +62,18 @@ def test_catalog_failure_does_not_hide_damaged_model_pins(
     )
     with pytest.raises(ValueError, match=column):
         if reader == "roster":
-            select_roster(existing_agents, catalog=None, default_model=DEFAULT_MODEL)
+            select_roster(existing_agents, catalog=None)
         elif reader == "directory":
-            list_directory(existing_agents, catalog=None, default_model=DEFAULT_MODEL)
+            list_directory(existing_agents, catalog=None)
         else:
-            select_one(existing_agents, 2, catalog=None, default_model=DEFAULT_MODEL)
+            select_one(existing_agents, 2, catalog=None)
 
 
 def test_nullable_capability_is_required_and_does_not_relax_agent_enums(
     existing_agents: psycopg.Connection,
 ) -> None:
-    card = select_roster(existing_agents, catalog=None, default_model=DEFAULT_MODEL).agents[0]
-    detail = select_one(existing_agents, 2, catalog=None, default_model=DEFAULT_MODEL)
+    card = select_roster(existing_agents, catalog=None).agents[0]
+    detail = select_one(existing_agents, 2, catalog=None)
     assert detail is not None
     for model, data in ((AgentCard, card.model_dump()), (AgentSnapshot, detail.model_dump())):
         with pytest.raises(ValidationError, match="status"):
@@ -99,9 +94,9 @@ def test_read_errors_are_not_replaced_by_empty_agents(existing_agents: psycopg.C
     closed.close()
     for read in (select_roster, list_directory):
         with pytest.raises(psycopg.OperationalError):
-            read(closed, catalog=None, default_model=DEFAULT_MODEL)
+            read(closed, catalog=None)
     with pytest.raises(psycopg.OperationalError):
-        select_one(closed, 2, catalog=None, default_model=DEFAULT_MODEL)
+        select_one(closed, 2, catalog=None)
 
 
 @pytest.mark.parametrize(
@@ -120,11 +115,9 @@ def test_healthy_catalog_preserves_unknown_model_capability_policy(
     for read in (select_roster, list_directory):
         assert all(
             card.supports_vision is expected
-            for card in read(
-                existing_agents, catalog=model_catalog, default_model=DEFAULT_MODEL
-            ).agents
+            for card in read(existing_agents, catalog=model_catalog).agents
         )
-    detail = select_one(existing_agents, 2, catalog=model_catalog, default_model=DEFAULT_MODEL)
+    detail = select_one(existing_agents, 2, catalog=model_catalog)
     assert detail is not None and detail.supports_vision is expected
 
 
@@ -137,7 +130,7 @@ def test_detail_exposes_effective_selection_and_stored_overlay(
         "UPDATE agents_meta SET config_overlay=%s, birth_config=%s WHERE id=2",
         (Jsonb(overlay), Jsonb({"llm_model": "deepseek-v4-pro", "reasoning_effort": "low"})),
     )
-    detail = select_one(existing_agents, 2, catalog=model_catalog, default_model=DEFAULT_MODEL)
+    detail = select_one(existing_agents, 2, catalog=model_catalog)
     assert detail is not None
     assert (detail.llm_model, detail.reasoning_effort) == ("deepseek-v4-pro", "high")
     assert detail.config_overlay == overlay

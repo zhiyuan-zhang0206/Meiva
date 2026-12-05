@@ -123,7 +123,6 @@ async def run_rounds(
     # meiva:note
     # `count` times: claim at most one job and finish it (the loop's claim, one step at a time).
     config = consumer_config()
-    config.set_field("llm_model", model)
     config.set_field("hierarchy_model", model)
     for _ in range(count):
         async with asyncio.TaskGroup() as tg:

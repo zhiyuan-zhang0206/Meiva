@@ -31,7 +31,6 @@ class TimelineRead:
 class UnderstandingRead:
     rendering: TimestampPolicy
     hierarchy_model: str
-    default_model: str
     chunk_ratio: float
     enabled: bool
 

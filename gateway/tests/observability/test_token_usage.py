@@ -66,8 +66,6 @@ def test_reverse_scan_finds_most_recent_usage(
     'reasoning_tokens' (OpenAI)."""
     from langchain_core.messages import AIMessage
 
-    from base.config import settings
-
     # Through resolve_context_budget, not by re-deriving fraction * window here:
     # the threshold formula is that module's contract (covered numerically in
     # base/packages/tests/lm/test_context_budget.py). What this test owns is that the
@@ -76,13 +74,19 @@ def test_reverse_scan_finds_most_recent_usage(
     from base.lm.context_budget import resolve_context_budget
 
     _budget = resolve_context_budget(
-        settings.lm.llm_model, ModelOverrides.from_pins({}), catalog=test_client.app.state.catalog
+        "deepseek-flash", ModelOverrides.from_pins({}), catalog=test_client.app.state.catalog
     )
     expected_max = _budget.max_context_tokens
     expected_soft = _budget.soft_compact_tokens
     expected_hard = _budget.hard_compact_tokens
 
     tid = create_agent(db_conn)
+    db_conn.execute(
+        "INSERT INTO agents_meta (id, status, birth_config) "
+        "VALUES (%s, 'idling', jsonb_build_object('llm_model','deepseek-flash'))",
+        (tid,),
+    )
+    db_conn.commit()
     messages = [
         AIMessage(
             content="x",
@@ -114,9 +118,7 @@ def test_new_agent_returns_zero(
     db_conn: psycopg.Connection, test_client: GatewayTestClient
 ) -> None:
     """No checkpoint -> 0/0 for token counts. max_input_tokens reflects the
-    cluster default model's context window (falls back from config_overlay)."""
-    from base.config import settings
-
+    stored birth model's context window."""
     # Through resolve_context_budget, not by re-deriving fraction * window here:
     # the threshold formula is that module's contract (covered numerically in
     # base/packages/tests/lm/test_context_budget.py). What this test owns is that the
@@ -125,13 +127,19 @@ def test_new_agent_returns_zero(
     from base.lm.context_budget import resolve_context_budget
 
     _budget = resolve_context_budget(
-        settings.lm.llm_model, ModelOverrides.from_pins({}), catalog=test_client.app.state.catalog
+        "deepseek-flash", ModelOverrides.from_pins({}), catalog=test_client.app.state.catalog
     )
     expected_max = _budget.max_context_tokens
     expected_soft = _budget.soft_compact_tokens
     expected_hard = _budget.hard_compact_tokens
 
     tid = create_agent(db_conn)
+    db_conn.execute(
+        "INSERT INTO agents_meta (id, status, birth_config) "
+        "VALUES (%s, 'idling', jsonb_build_object('llm_model','deepseek-flash'))",
+        (tid,),
+    )
+    db_conn.commit()
     resp = test_client.get(f"/api/agents/{tid}/token-usage")
     assert resp.status_code == 200
     assert resp.json() == {
@@ -149,7 +157,7 @@ def test_per_model_thresholds_scale_to_overlay_model(
 ) -> None:
     """soft/hard compact thresholds are a fraction of the agent model's window,
     resolved from the per-agent config_overlay — a 200K-window model reports
-    60K / 80K (the 0.3 / 0.4 rule), not the cluster-default model's numbers."""
+    60K / 80K (the 0.3 / 0.4 rule), using the stored model."""
     tid = create_agent(db_conn)
     # create_agent inserts only the `agents` row; add the agents_meta row that
     # carries config_overlay (status has no default, so it must be supplied).
@@ -200,15 +208,12 @@ def test_the_agents_own_compact_thresholds_are_reported(
 # A checkpoint store read failure is tolerated to 0/0 — the SSE token_usage
 # push refreshes the counter later (contrast the /messages data endpoint's
 # 503). The checkpoint table is taken away, so the saver's tuple read fails like a store outage.
-# max_input_tokens still reflects the cluster default model (read from
-# config_overlay before the checkpoint access).
+# max_input_tokens still reflects the model in the birth configuration.
 def test_checkpoint_read_failure_returns_zero(
     db_conn: psycopg.Connection,
     db_url: str,
     test_client: GatewayTestClient,
 ) -> None:
-    from base.config import settings
-
     # Through resolve_context_budget, not by re-deriving fraction * window here:
     # the threshold formula is that module's contract (covered numerically in
     # base/packages/tests/lm/test_context_budget.py). What this test owns is that the
@@ -217,13 +222,19 @@ def test_checkpoint_read_failure_returns_zero(
     from base.lm.context_budget import resolve_context_budget
 
     _budget = resolve_context_budget(
-        settings.lm.llm_model, ModelOverrides.from_pins({}), catalog=test_client.app.state.catalog
+        "deepseek-flash", ModelOverrides.from_pins({}), catalog=test_client.app.state.catalog
     )
     expected_max = _budget.max_context_tokens
     expected_soft = _budget.soft_compact_tokens
     expected_hard = _budget.hard_compact_tokens
 
     tid = create_agent(db_conn)
+    db_conn.execute(
+        "INSERT INTO agents_meta (id, status, birth_config) "
+        "VALUES (%s, 'idling', jsonb_build_object('llm_model','deepseek-flash'))",
+        (tid,),
+    )
+    db_conn.commit()
     with checkpoint_store_unreadable(db_url):
         resp = test_client.get(f"/api/agents/{tid}/token-usage")
     assert resp.status_code == 200

@@ -265,7 +265,6 @@ def test_receipt_read_failure_keeps_accepted_creation(fault: str, database: Data
             unreadable,
             987654,
             catalog=build_model_catalog(home=meiva_home()),
-            default_model="model",
             clock=clock,
         )
     assert availability.reason == AvailabilityReason.UNKNOWN

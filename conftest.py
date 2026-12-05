@@ -66,7 +66,6 @@ from tests.fixtures.guards import (  # noqa: E402
 from tests.fixtures.provisioning import (  # noqa: E402
     adb_conn,
     aops_pool,
-    cluster_defaults_unset,
     database,
     database_gate,
     db_conn,
@@ -80,7 +79,6 @@ from tests.fixtures.provisioning import (  # noqa: E402
 __all__ = [
     "adb_conn",
     "aops_pool",
-    "cluster_defaults_unset",
     "database",
     "database_gate",
     "db_conn",

@@ -31,10 +31,9 @@ from agent.runtime.external.tests.harness_support import (
 )
 from agent.runtime.external.tests.harness_support import hosted_resources as hosted_resources
 from base.agents.context import MeivaContext
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
-from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import (
     AssistantText,
     BridgeEvent,
@@ -72,7 +71,7 @@ def _without_timestamps(
         database_gate=database_gate,
         event_bus=event_bus,
     )
-    slices = AgentSlices.resolve(default_reader=defaults(general__message_timestamps=False))
+    slices = fixture_slices(default_reader=defaults(general__message_timestamps=False))
     return replace(context, agent=slices)
 
 

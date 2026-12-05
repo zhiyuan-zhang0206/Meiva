@@ -153,7 +153,6 @@ def test_restart_switching_onto_external_harness_drops_prior_harness_pins(
                 agent_id,
                 {"harness": "codex"},
                 catalog=model_catalog,
-                default_model=settings.lm.llm_model,
                 target=RestartHarnessTarget(
                     harness=Harness.CODEX,
                     probed_models=probed,
@@ -167,7 +166,6 @@ def test_restart_switching_onto_external_harness_drops_prior_harness_pins(
                 agent_id,
                 {"harness": "codex", "llm_model": "gpt-6.1-terra"},
                 catalog=model_catalog,
-                default_model=settings.lm.llm_model,
                 target=RestartHarnessTarget(
                     harness=Harness.CODEX,
                     probed_models=probed,
@@ -178,7 +176,6 @@ def test_restart_switching_onto_external_harness_drops_prior_harness_pins(
             agent_id,
             {"harness": "codex", "llm_model": "gpt-6.1-terra", "reasoning_effort": "low"},
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
             target=RestartHarnessTarget(
                 harness=Harness.CODEX,
                 probed_models=probed,
@@ -189,7 +186,6 @@ def test_restart_switching_onto_external_harness_drops_prior_harness_pins(
 
 def test_fork_preflight_keeps_its_birth_model_after_default_changes(
     db_conn: psycopg.Connection,
-    cluster_defaults_unset: None,
     tmp_path: Path,
     *,
     model_catalog: ModelCatalog,
@@ -231,7 +227,6 @@ def test_restart_changing_the_model_names_its_own_effort_and_never_inherits_the_
                 agent_id,
                 {"llm_model": "deepseek-flash"},
                 catalog=model_catalog,
-                default_model=settings.lm.llm_model,
             )
         with pytest.raises(InvalidModelConfig, match="unsupported reasoning effort"):
             validate_restart_model_config(
@@ -239,14 +234,12 @@ def test_restart_changing_the_model_names_its_own_effort_and_never_inherits_the_
                 agent_id,
                 {"llm_model": "deepseek-flash", "reasoning_effort": "low"},
                 catalog=model_catalog,
-                default_model=settings.lm.llm_model,
             )
         validate_restart_model_config(
             cur,
             agent_id,
             {"llm_model": "deepseek-flash", "reasoning_effort": "max"},
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
         )
 
         db_conn.execute(
@@ -258,11 +251,10 @@ def test_restart_changing_the_model_names_its_own_effort_and_never_inherits_the_
             agent_id,
             {"llm_model": "deepseek-flash"},
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
         )
 
 
-def test_legacy_restart_validates_effort_against_the_unpinned_model(
+def test_restart_rejects_missing_model_and_accepts_an_explicit_repair(
     db_conn: psycopg.Connection, *, model_catalog: ModelCatalog
 ) -> None:
     agent_id = create_agent(db_conn)
@@ -271,21 +263,15 @@ def test_legacy_restart_validates_effort_against_the_unpinned_model(
         (agent_id,),
     )
     with db_conn.cursor() as cur:
-        with pytest.raises(InvalidModelConfig, match="unsupported reasoning effort"):
-            validate_restart_model_config(
-                cur,
-                agent_id,
-                {"reasoning_effort": "max"},
-                catalog=model_catalog,
-                default_model="mimo-v2.6-pro",
-            )
-        validate_restart_model_config(
+        for overlay in ({}, {"reasoning_effort": "max"}):
+            with pytest.raises(InvalidModelConfig, match="no model configured"):
+                validate_restart_model_config(cur, agent_id, overlay, catalog=model_catalog)
+        assert validate_restart_model_config(
             cur,
             agent_id,
-            {"reasoning_effort": "high"},
+            {"llm_model": "deepseek-flash", "reasoning_effort": "high"},
             catalog=model_catalog,
-            default_model="mimo-v2.6-pro",
-        )
+        ) == ("deepseek-flash", "high")
 
 
 def test_native_root_spawn_names_the_effort_with_the_model_and_a_fork_inherits_it(

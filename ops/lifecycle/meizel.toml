@@ -8,6 +8,3 @@ exports = ["delivery.py", "events.py", "hosted_turn.py", "launch.py", "launch_re
 
 [purity]
 "launch_row.py" = "strict"
-
-[roots]
-"__init__.py" = { kinds = ["settings"], why = "Lifecycle op dispatch root reads the default model from settings; the local agent-host port it hands the stop gate arrives as a required number" }
