@@ -68,6 +68,7 @@ class TestAgentsEntries:
             "prompt_source": "agent:1",
             "spawner": "agent:1",
             "machine": "test-machine",
+            "display_to_user": False,
         }
 
     @pytest.mark.parametrize(
@@ -182,6 +183,7 @@ def test_core_spawn_forwards_caller_key(gateway_requests: list[httpx.Request]) -
         "prompt_source": "agent:1",
         "spawner": "agent:1",
         "machine": "test-machine",
+        "display_to_user": False,
     }
     assert "require_idempotency" not in json.loads(request.content)
     assert request.headers["Idempotency-Key"]
