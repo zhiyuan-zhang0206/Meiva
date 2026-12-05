@@ -82,7 +82,10 @@ class SpawnReceipt:
 
 def spawn_request(intent: SpawnIntent, idempotency_key: str) -> Request:
     key = validate_idempotency_key(idempotency_key)
-    body: dict[str, object] = {"spawner": intent.spawner}
+    body: dict[str, object] = {
+        "spawner": intent.spawner,
+        "display_to_user": intent.display_to_user,
+    }
     if intent.prompt is not None:
         body["prompt"] = intent.prompt
         body["prompt_source"] = intent.prompt_source
@@ -94,8 +97,6 @@ def spawn_request(intent: SpawnIntent, idempotency_key: str) -> Request:
         body["config"] = intent.config
     if intent.label is not None:
         body["label"] = intent.label
-    if intent.display_to_user:
-        body["display_to_user"] = True
     return Request("POST", "/api/keyed/v1/agents", body=body, idempotency_key=key)
 
 

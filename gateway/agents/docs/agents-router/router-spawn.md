@@ -88,9 +88,10 @@ Creation accepts an optional Boolean `display_to_user`. An omitted or null
 value defaults to visible for interactive user credentials (`cluster_bearer`,
 `user_session`, `trusted_network`, and managed browser sessions
 `machine_session:runner`) and hidden for machine API tokens and agent tokens.
-The Python SDK omits its default `false` for both spawn and fork
-and sends `true` as an explicit override. Using the caller's default preserves
-the legacy keyed request hash. An override participates in the hash.
+The Python SDK sends its visibility choice for both spawn and fork. Its
+default is `false`, including with interactive credentials. A value matching
+the credential's default preserves the legacy keyed request hash. An override
+participates in the hash.
 On a database awaiting the forward migration, births and reads use `true`.
 Applying the migration starts existing rows at `true`.
 

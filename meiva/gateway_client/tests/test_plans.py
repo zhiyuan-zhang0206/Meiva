@@ -34,25 +34,36 @@ def intent(**changes: object) -> SpawnIntent:
     return replace(BARE, **changes)
 
 
-def test_a_bare_spawn_names_only_its_spawner() -> None:
+def test_a_bare_spawn_sends_default_visibility() -> None:
     assert spawn_request(intent(), "key") == Request(
-        "POST", "/api/keyed/v1/agents", body={"spawner": "agent:1"}, idempotency_key="key"
+        "POST",
+        "/api/keyed/v1/agents",
+        body={"spawner": "agent:1", "display_to_user": False},
+        idempotency_key="key",
     )
 
 
 def test_a_prompt_travels_with_its_source() -> None:
     plan = spawn_request(intent(prompt="goal"), "key")
-    assert plan.body == {"spawner": "agent:1", "prompt": "goal", "prompt_source": "agent:1"}
+    assert plan.body == {
+        "spawner": "agent:1",
+        "prompt": "goal",
+        "prompt_source": "agent:1",
+        "display_to_user": False,
+    }
 
 
 def test_every_given_field_is_sent_and_an_empty_config_still_counts() -> None:
-    plan = spawn_request(intent(fork_from=4, machine="m", config={}, label="lead"), "key")
+    plan = spawn_request(
+        intent(fork_from=4, machine="m", config={}, label="lead", display_to_user=True), "key"
+    )
     assert plan.body == {
         "spawner": "agent:1",
         "fork_from": 4,
         "machine": "m",
         "config": {},
         "label": "lead",
+        "display_to_user": True,
     }
 
 
