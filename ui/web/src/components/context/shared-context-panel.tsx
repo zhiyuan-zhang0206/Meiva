@@ -41,8 +41,14 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
   const isViewingFile = activeFile !== null && activeFile.agentId === agentId;
   const inspecting = inspectorOpen && !isViewingFile;
   const closeInspector = useEffectEvent(() => setInspectorOpen(false));
+  const requestedInspectorClose = useRef(false);
   useEffect(() => {
-    if (isViewingFile && inspectorOpen) closeInspector();
+    if (!isViewingFile) {
+      requestedInspectorClose.current = false;
+    } else if (inspectorOpen && !requestedInspectorClose.current) {
+      requestedInspectorClose.current = true;
+      closeInspector();
+    }
   }, [isViewingFile, inspectorOpen]);
   const showingOngoing = isOngoingTab(activeFile, agentId);
   const shownDocument = showingOngoing ? ongoing : document;
