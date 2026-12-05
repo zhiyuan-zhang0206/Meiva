@@ -49,11 +49,9 @@ export {
   selectLruEvictionVictim,
   selectVisiblePrewarmCandidates,
   type PrewarmRosterAgent,
-  type PrewarmRouteHooks,
   type RuntimeTimelinePoolOptions,
   type RuntimeDraftBlock,
   type RuntimeDraftContext,
-  type TimelineRouteKind,
 } from "./runtime-drafts";
 export {
   isEventForThread,

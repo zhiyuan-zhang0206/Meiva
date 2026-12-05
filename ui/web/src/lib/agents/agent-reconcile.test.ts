@@ -23,7 +23,6 @@ function deferred<T>() {
 
 function snapshot(tag: string): ConversationSnapshotResponse {
   return {
-    timeline: { items: [], msg_count: 0, has_more: false },
     token_usage: { input_tokens: tag === "new" ? 2 : 1, output_tokens: 0, reasoning_tokens: 0,
       max_input_tokens: 100_000, soft_compact_tokens: 70_000, hard_compact_tokens: 90_000 },
     pending: [{ id: tag === "new" ? 2 : 1, content: tag, source: "user", sender: "user",
@@ -87,7 +86,7 @@ afterEach(async () => {
 });
 
 describe("composed conversation reconcile", () => {
-  it("collapses a same-tick reader burst into one read and writes all three keys", async () => {
+  it("collapses a same-tick reader burst into one read and writes pending and token usage", async () => {
     defaultAnswer = resolves(snapshot("fresh"));
     const unsubscribes = [reconcile.subscribe(42), reconcile.subscribe(42), reconcile.subscribe(42)];
 
@@ -101,14 +100,13 @@ describe("composed conversation reconcile", () => {
     expect(reads[0].signal).toBeInstanceOf(AbortSignal);
     await vi.waitFor(() => expect(client.getQueryData<PendingInbound[]>(["pending", 42])?.[0].content).toBe("fresh"));
     expect(client.getQueryData(["token-usage", 42])).toMatchObject({ input_tokens: 1 });
-    expect(client.getQueryData(["timeline", 42])).toMatchObject({ msg_count: 0 });
     const firstRevision = reconcile.readRevision(42);
     expect(firstRevision).toBeGreaterThan(0);
-    const unchanged = client.getQueryData(["timeline", 42]);
+    const unchanged = client.getQueryData(["pending", 42]);
     reconcile.request(42);
     await vi.advanceTimersByTimeAsync(0);
     await vi.waitFor(() => expect(reconcile.readRevision(42)).toBeGreaterThan(firstRevision));
-    expect(client.getQueryData(["timeline", 42])).toBe(unchanged);
+    expect(client.getQueryData(["pending", 42])).toBe(unchanged);
 
     for (const unsubscribe of unsubscribes) unsubscribe();
   });
@@ -168,9 +166,9 @@ describe("composed conversation reconcile", () => {
     expect(pending.map((row) => row.id)).toEqual([2]);
   });
 
-  it("falls back to invalidating the three keys when the composed read fails", async () => {
+  it("invalidates pending and token usage when the composed read fails", async () => {
     defaultAnswer = { kind: "text", status: 503, body: "gateway down" };
-    const domains = ["timeline", "token-usage", "pending"];
+    const domains = ["token-usage", "pending"];
     for (const domain of domains) client.setQueryData([domain, 42], null);
     for (const domain of domains) expect(client.getQueryState([domain, 42])?.isInvalidated).toBe(false);
     reconcile.subscribe(42);
@@ -195,7 +193,7 @@ describe("composed conversation reconcile", () => {
     expect(reads[0].signal?.aborted).toBe(true);
     first.resolve(resolves(snapshot("fresh")));
     await vi.advanceTimersByTimeAsync(400);
-    expect(client.getQueryData(["timeline", 42])).toBeUndefined();
+    expect(client.getQueryData(["pending", 42])).toBeUndefined();
     expect(client.getQueryData(["pending", 42])).toBeUndefined();
     expect(reconcile.readRevision(42)).toBe(0);
   });

@@ -109,6 +109,19 @@ export function createInspectorQueryClient(
   return qc;
 }
 
+export function setTokenUsage(
+  qc: QueryClient, context: number, maximum: number, soft = 0, hard = 0,
+) {
+  qc.setQueryData(["token-usage", 1], {
+    input_tokens: context,
+    output_tokens: 0,
+    reasoning_tokens: 0,
+    max_input_tokens: maximum,
+    soft_compact_tokens: soft,
+    hard_compact_tokens: hard,
+  });
+}
+
 export async function setupInspectorTest() {
   pageGateway = await startGateway(realNetwork.createServer, () => {
     return { kind: "text", status: 404, body: "unexpected route" };

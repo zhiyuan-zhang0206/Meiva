@@ -6,13 +6,10 @@ import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
-import { applySystemEvent } from "@/lib/fold/timeline";
-import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 afterEach(() => {
   cleanupTimelineTest();
-  useTimelineStore.getState().switchThread(null, [], false);
 });
 describe("work block expansion", () => {
   const runToggle = () => screen.getByTestId("turn-toggle");
@@ -36,10 +33,9 @@ describe("work block expansion", () => {
     expect(screen.getByText(/pnpm build/)).toBeTruthy();
 
     const answered = [prompt, ...tools, answer];
-    const waiting = applySystemEvent(answered, { role: "llm_keepalive", agent_id: 405, msg_idx: 4, content: "" });
-    const thinking = applySystemEvent(waiting, { role: "reasoning_start", agent_id: 405, item_id: "4.0" });
-    const executing = applySystemEvent(thinking, { role: "exec_start", agent_id: 405, item_id: "4.1" });
-    for (const items of [answered, waiting, thinking, executing]) {
+    const thinking = [...answered, makeItem({ item_id: "4.0", kind: "agent_reasoning", payload: "", partial: true })];
+    const executing = [...thinking, makeItem({ item_id: "4.1", kind: "code_output", payload: "", execPending: true })];
+    for (const items of [answered, thinking, executing]) {
       rerender(<TimelineView turnActive items={items} threadKey="parent" />);
       expect(screen.getByText(answer.payload)).toBeTruthy();
       expect(screen.getByText(/Verify build/)).toBeTruthy();
@@ -113,9 +109,7 @@ describe("work block expansion", () => {
   it("retains a committed empty output with no duration after loading history", () => {
     const command = makeItem({ item_id: "s1.9.1.0", kind: "agent_code", source: "run_command", payload: '{"command":"true"}' });
     const output = makeItem({ item_id: "s1.9.2.0", kind: "code_output", payload: "" });
-    useTimelineStore.getState().switchThread(405, [], true);
-    useTimelineStore.getState().prependOlder([command, output], false);
-    const history = useTimelineStore.getState().items;
+    const history = [command, output];
 
     const { container } = render(<TimelineView items={history} />);
     fireEvent.click(runToggle());
@@ -124,7 +118,9 @@ describe("work block expansion", () => {
   });
 
   it("contains a streamed SSE error as a collapsed card before and after committing the timeline", () => {
-    const items = applySystemEvent([], { role: "error", agent_id: 405, content: "SSE failure retained" }, 1000);
+    const items = [makeItem({
+      item_id: "_marker.1970-01-01T00:00:01.000Z", kind: "system_marker", payload: "error:SSE failure retained",
+    })];
     const { rerender } = render(<TimelineView turnActive items={items} />);
     expect(runToggle().getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText(/SSE failure retained/)).toBeNull();

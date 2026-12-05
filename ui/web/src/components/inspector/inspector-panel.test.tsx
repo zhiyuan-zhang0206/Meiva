@@ -8,7 +8,6 @@ import type {
 } from "@/lib/contracts/types";
 import { AGENTS_QUERY_KEY } from "@/lib/fold/agents";
 import { useStore } from "@/lib/state/store";
-import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import { capabilitiesForHarness } from "@/test-support/harness-capabilities";
 import {
   cleanupInspectorTest,
@@ -23,6 +22,7 @@ import {
   renderWithGlobalRetries,
   rosterFixture,
   setupInspectorTest,
+  setTokenUsage,
 } from "./inspector-test-mock";
 
 
@@ -382,12 +382,13 @@ describe("InspectorPanel", () => {
   });
 
   it("gates Context section on agent.capabilities rather than harness name", async () => {
-    useTimelineStore.setState({ tokenUsage: 1200, maxContextTokens: 8000 });
+    const qc = createInspectorQueryClient();
+    setTokenUsage(qc, 1_200, 8_000);
     getAgentRoster.mockResolvedValue(rosterFixture({
       harness: "codex",
       capabilities: { ...capabilitiesForHarness("codex"), has_context_meter: true },
     }));
-    const first = render(<InspectorPanel agentId={1} />);
+    const first = render(<InspectorPanel agentId={1} />, qc);
     await waitFor(() => expect(screen.getByTestId("inspector-context-used")).toBeTruthy());
     first.unmount();
 
@@ -395,7 +396,9 @@ describe("InspectorPanel", () => {
       harness: "meiva",
       capabilities: { ...capabilitiesForHarness("meiva"), has_context_meter: false },
     }));
-    render(<InspectorPanel agentId={1} />);
+    const nextClient = createInspectorQueryClient();
+    setTokenUsage(nextClient, 1_200, 8_000);
+    render(<InspectorPanel agentId={1} />, nextClient);
     await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
     expect(screen.queryByTestId("inspector-context-used")).toBeNull();
   });

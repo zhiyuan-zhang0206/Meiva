@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   RuntimeTimelinePage,
-  RuntimeTimelineResponse,
   TimelineDraftEvent,
   TimelineDraftKind,
 } from "../../../contracts/types";
@@ -93,7 +92,6 @@ class SimulatedDraftHost {
   makePage(): RuntimeTimelinePage {
     const t = this.now();
     return {
-      route: "v2",
       head_seq: String(this.headSeq),
       scanned_through: String(this.headSeq),
       retention_floor: "0",
@@ -141,7 +139,7 @@ class SimulatedDraftHost {
 
   api() {
     return {
-      getRuntimeTimeline: vi.fn((): Promise<RuntimeTimelineResponse> => {
+      getRuntimeTimeline: vi.fn((): Promise<RuntimeTimelinePage> => {
         this.requests += 1;
         const page = this.makePage();
         return new Promise((resolve) => {

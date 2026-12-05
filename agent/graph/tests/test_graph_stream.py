@@ -361,10 +361,6 @@ async def test_llm_node_dispatches_chunks_to_handler_with_anthropic_shape(
     assert "chat_delta" in roles
     assert "code_start" in roles
     assert "code_delta" in roles
-    # node_lifecycle enter publishes timeline_snapshot first (before the LLM
-    # stream starts). finish() emits LLMDone when the stream loop completes;
-    # TokenUsage is published after final_msg processing, so it lands last.
-    assert roles[0] == "timeline_snapshot"
     assert roles[-2:] == ["llm_done", "token_usage"]
 
 

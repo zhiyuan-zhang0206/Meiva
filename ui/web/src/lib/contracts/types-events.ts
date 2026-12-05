@@ -3,10 +3,28 @@ import type { components } from "./types-generated";
 
 type Schemas = components["schemas"];
 
-export type BackendTimelineItem = Omit<
-  Schemas["TimelineItem"],
-  "source" | "created_at" | "inbound_id" | "user_facing"
-> & {
+export interface BackendTimelineItem {
+  readonly item_id: string;
+  readonly payload: string;
+  readonly kind: "inbound_chat" | "inbound_compact_summary" | "inbound_compact_request"
+    | "attach" | "agent_chat" | "agent_code" | "agent_reasoning" | "code_output"
+    | "system_prompt" | "system_marker";
+  readonly show_timestamp: boolean;
+  readonly reading_locator?: string | null;
+  readonly browser_send_id?: string | null;
+  readonly publication_key?: string | null;
+  readonly quote?: Schemas["Quote"] | null;
+  readonly activity_pending?: boolean | null;
+  readonly source_message_id?: string | null;
+  readonly source_inbound_id?: number | null;
+  readonly source_block_idx?: number | null;
+  readonly compact_id?: string | null;
+  readonly reasoning_tokens?: number | null;
+  readonly images?: string[] | null;
+  readonly image_dimensions?: (Schemas["ImageDimensions"] | null)[] | null;
+  readonly files?: Schemas["TimelineUploadFile"][] | null;
+  readonly image_captions?: string[] | null;
+  readonly sdk_calls?: Schemas["SdkCall"][] | null;
   readonly source: string | null;
   readonly created_at: string | null;
   readonly started_at?: string | null;
@@ -25,13 +43,6 @@ export type BackendTimelineItem = Omit<
   readonly explicitVisibility?: boolean;
   readonly deliveryMode?: UserMessage["mode"];
   readonly userDelivery?: UserMessage;
-};
-
-export interface TimelineResponse {
-  readonly items: BackendTimelineItem[];
-  readonly msg_count: number;
-  readonly has_more: boolean;
-  readonly current_epoch?: number;
 }
 
 export type ConnectionEvent =
@@ -144,11 +155,6 @@ export interface TokenUsageEvent extends BaseEvent {
   readonly output_tokens: number;
   readonly reasoning_tokens?: number;
 }
-export interface LLMKeepaliveEvent extends BaseEvent {
-  readonly role: "llm_keepalive";
-  readonly msg_idx: number;
-  readonly content: "";
-}
 export interface LLMDoneEvent extends BaseEvent {
   readonly role: "llm_done";
 }
@@ -171,14 +177,6 @@ export interface OngoingChangedEvent extends BaseEvent {
 export interface WorkspacePanelsResyncEvent extends BaseEvent {
   readonly role: "workspace_panels_resync";
   readonly agent_id: 0;
-}
-
-export interface TimelineSnapshotEvent extends BaseEvent {
-  readonly role: "timeline_snapshot";
-  readonly items: readonly BackendTimelineItem[];
-
-  readonly msg_count: number;
-  readonly retires?: readonly string[];
 }
 
 export type AgentSnapshot = Schemas["AgentRow"];
@@ -210,7 +208,6 @@ export interface NotificationEvent extends BaseEvent {
 }
 
 export type RuntimeTimelinePage = Schemas["TimelinePage"];
-export type RuntimeTimelineResponse = RuntimeTimelinePage | Schemas["LegacyTimelineRoute"];
 
 export interface TimelineHeadEvent extends BaseEvent {
   readonly role: "timeline_head";
@@ -263,9 +260,7 @@ export type SystemEvent =
   | OngoingChangedEvent
   | WorkspacePanelsResyncEvent
   | TokenUsageEvent
-  | LLMKeepaliveEvent
   | LLMDoneEvent
-  | TimelineSnapshotEvent
   | AgentSpawnedEvent
   | AgentUpdatedEvent
   | QuestionAskedEvent

@@ -14,6 +14,7 @@ import pytest
 from playwright.sync_api import Browser, expect
 
 from tests.e2e._ports import FRONTEND_URL
+from tests.e2e._timeline import fixture_item_key
 from tests.e2e.visual.stubbed_home import (
     OVERRIDE_BASE_URL,
     new_context,
@@ -42,7 +43,7 @@ def frontend_target(request: pytest.FixtureRequest) -> str:
 # copy controls.
 # meiva:link tests/e2e/visual/docs/layout-invariants.md
 MEASURE_JS = """
-() => {
+(humanId) => {
   const byMembers = (node) =>
     (node.getAttribute('data-turn-member-ids') || '').split(' ').filter(Boolean).length;
   const turns = [...document.querySelectorAll('[data-turn-id]')];
@@ -51,7 +52,7 @@ MEASURE_JS = """
   const rows = [...turn.querySelectorAll('.timeline-item')];
   if (!rows.length) return { error: 'work block has no child row' };
   const turnChromeCount = turn.querySelectorAll('[data-testid="card-chrome"]').length;
-  const humanRow = document.querySelector('.timeline-item[data-item-id="1.1"]');
+  const humanRow = document.querySelector(`.timeline-item[data-item-id="${humanId}"]`);
   if (!humanRow) return { error: 'no primary human message row rendered' };
   const band = humanRow.querySelector('[data-testid="card-chrome"]');
   if (!band) return { error: 'primary human row mounted no chrome band' };
@@ -125,8 +126,8 @@ def _open_work_block(browser: Browser, base_url: str, width: int = 1280):
         }"""
     )
     page.wait_for_timeout(300)
-    page.evaluate(
-        "() => document.querySelector('.timeline-item[data-item-id=\"1.1\"]').scrollIntoView({ block: 'center' })"
+    page.locator(f'.timeline-item[data-item-id="{fixture_item_key("1.1")}"]').evaluate(
+        "(row) => row.scrollIntoView({ block: 'center' })"
     )
     page.wait_for_timeout(300)
     return ctx, page
@@ -137,7 +138,7 @@ def test_last_block_timestamp_is_not_clipped(
 ) -> None:
     ctx, page = _open_work_block(playwright_browser, frontend_target)
     try:
-        measured = page.evaluate(MEASURE_JS)
+        measured = page.evaluate(MEASURE_JS, fixture_item_key("1.1"))
         assert "error" not in measured, measured
         assert measured["rowCount"] >= 4, measured
         assert measured["turnChromeCount"] == 0, measured
@@ -164,7 +165,7 @@ def test_copy_belongs_to_message_text_only(
 ) -> None:
     ctx, page = _open_work_block(playwright_browser, frontend_target)
     try:
-        measured = page.evaluate(MEASURE_JS)
+        measured = page.evaluate(MEASURE_JS, fixture_item_key("1.1"))
         assert "error" not in measured, measured
         labels = measured["copyLabels"]
         assert [label for label in labels if label and "copy" in label.lower()] == [], labels
@@ -179,7 +180,7 @@ def test_human_message_hover_scope_is_bubble_only(
     # meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
     ctx, page = _open_work_block(playwright_browser, frontend_target)
     try:
-        row = page.locator('.timeline-item[data-item-id="1.1"]')
+        row = page.locator(f'.timeline-item[data-item-id="{fixture_item_key("1.1")}"]')
         bubble = row.locator('[data-testid="user-message-bubble"]')
         band = row.locator('[data-testid="card-chrome"]')
         copy_btn = band.locator('button[aria-label="Copy message"]')
@@ -298,11 +299,11 @@ def test_work_block_agent_message_matches_primary_hover_chrome(
         )
         page.wait_for_selector("[data-turn-id]", timeout=15_000)
         page.locator('[data-testid="turn-toggle"]').click()
-        peer_row = page.locator('.timeline-item[data-item-id="1.2"]')
+        peer_row = page.locator(f'.timeline-item[data-item-id="{fixture_item_key("1.2")}"]')
         peer_row.locator('[data-testid="card-toggle"]').click()
 
         primary_band = page.locator(
-            '.timeline-item[data-item-id="2.0"] [data-testid="card-chrome"]'
+            f'.timeline-item[data-item-id="{fixture_item_key("2.0")}"] [data-testid="card-chrome"]'
         )
         primary_style = primary_band.evaluate(
             """el => {
@@ -316,7 +317,7 @@ def test_work_block_agent_message_matches_primary_hover_chrome(
                 "() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }"
             )
             page.mouse.move(0, 0)
-            row = page.locator(f'.timeline-item[data-item-id="{item_id}"]')
+            row = page.locator(f'.timeline-item[data-item-id="{fixture_item_key(item_id)}"]')
             body = row.locator("[data-quote-body] > *").first
             band = row.locator('[data-testid="card-chrome"]')
             stamp = band.locator("span")

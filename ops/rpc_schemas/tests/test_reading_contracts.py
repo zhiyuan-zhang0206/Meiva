@@ -3,11 +3,6 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from base.api_contracts.reading import (
-    ReadingDirection,
-    RecordReadingLocator,
-    encode_reading_locator,
-)
 from ops.rpc_schemas import HarnessTimelineReadRequest, HarnessTimelineWindow
 
 
@@ -36,8 +31,6 @@ def test_ordinary_wire_is_consumed_by_a_strict_old_reader(before: int | None) ->
     assert old.before == before and old.delivery_mode is None
     assert not {
         "anchor_item_id",
-        "reading_locator",
-        "reading_direction",
         "floor",
         "session_id",
     }.intersection(wire)
@@ -51,51 +44,17 @@ def test_ordinary_wire_is_consumed_by_a_strict_old_reader(before: int | None) ->
     }
 
 
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"reading_locator": "bad"},
-        {"reading_locator": None, "reading_direction": ReadingDirection.ANCHOR},
-        {"before": 1, "anchor_item_id": "h0.0"},
-        {"before": 1, "reading_direction": ReadingDirection.AFTER},
-        {"anchor_item_id": "h0.0", "reading_direction": ReadingDirection.BEFORE},
-    ],
-)
-def test_incomplete_and_mixed_selector_combinations_fail_at_the_typed_boundary(
-    changes: dict[str, object],
-) -> None:
-    token = encode_reading_locator(
-        RecordReadingLocator(agent_id=42, harness="codex", session_id="s", offset=0, block=0)
-    )
-    data = {
-        "agent_id": 42,
-        "harness": "codex",
-        "limit": 50,
-        "explicit_visibility": False,
-        "delivery_mode": None,
-        "reading_locator": token,
-        **changes,
-    }
+def test_mixed_window_selectors_fail_at_the_typed_boundary() -> None:
     with pytest.raises(ValidationError):
-        _ = HarnessTimelineReadRequest.model_validate(data)
-
-
-def test_new_selector_wire_requires_a_reader_that_supports_it() -> None:
-    token = encode_reading_locator(
-        RecordReadingLocator(agent_id=42, harness="codex", session_id="s", offset=0, block=0)
-    )
-    request = HarnessTimelineReadRequest(
-        agent_id=42,
-        harness="codex",
-        limit=50,
-        reading_locator=token,
-        reading_direction=ReadingDirection.ANCHOR,
-        explicit_visibility=False,
-        delivery_mode=None,
-    )
-    assert request.wire_payload()["reading_direction"] == "anchor"
-    with pytest.raises(ValidationError):
-        _ = StrictOldRequest.model_validate(request.wire_payload())
+        HarnessTimelineReadRequest(
+            agent_id=42,
+            harness="codex",
+            limit=50,
+            before=1,
+            anchor_item_id="h0.0",
+            explicit_visibility=False,
+            delivery_mode=None,
+        )
 
 
 def test_a_floor_and_a_session_are_sent_only_when_asked_for() -> None:

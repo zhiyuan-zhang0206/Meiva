@@ -52,11 +52,8 @@ class DisplaySettings(EnvSettings):
         le=1000,
         alias="MEIVA_TIMELINE_DEFAULT_LIMIT",
         description=(
-            "Default timeline tail-window (items) for GET /api/agents/{id}/timeline, the "
-            "agent-published timeline snapshot trim, and the CLI timeline command. The unit "
-            "is timeline items (one turn fans out into reasoning/code/output items), so 50 "
-            "is several screenfuls; both producers share it so a streaming turn always lands "
-            "inside the window the frontend already holds."
+            "Default number of projected record items used for external reply-suggestion context. "
+            "A short tail keeps context reads bounded while retaining several recent messages."
         ),
         json_schema_extra={
             "restart_required": "all",
@@ -102,48 +99,6 @@ class DisplaySettings(EnvSettings):
         ),
         json_schema_extra={
             "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    timeline_history_page_base: int = Field(
-        title="Initial timeline history page size",
-        default=50,
-        ge=1,
-        le=1000,
-        alias="MEIVA_TIMELINE_HISTORY_PAGE_BASE",
-        description=(
-            "Base page (items) the web UI fetches per timeline scroll-up; each successive "
-            "scroll-up doubles it (50, 100, 200, ... up to the endpoint's 1000 le). Read at "
-            "runtime from GET /api/config by the frontend; 50 keeps the first backfill "
-            "light while the doubling keeps deep histories a few fetches away."
-        ),
-        json_schema_extra={
-            "restart_required": "",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    timeline_retained_items_max: int = Field(
-        title="Maximum timeline items retained in view",
-        default=250,
-        ge=200,
-        le=500,
-        alias="MEIVA_TIMELINE_RETAINED_ITEMS_MAX",
-        description=(
-            "Maximum selected-thread timeline items retained while following the bottom. "
-            "The oldest items are evicted and remain available by scroll-up paging; a "
-            "reader parked in history keeps the visible window. 250 leaves room for "
-            "normal long sessions (a busy tail measured 57 items) while preventing the "
-            "measured runaway of 857 rendered items, 44k attached nodes, a 278ms frame, "
-            "and clicks taking over 5s."
-        ),
-        json_schema_extra={
-            "restart_required": "",
             "writable": True,
             "sensitive": False,
             "scope": "cluster-pinned",

@@ -10,9 +10,6 @@ from base.agents.messages.kwargs import ExecStatus
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import Clock
 from base.config import settings
-from gateway.tests.history.test_timeline import (
-    test_client as test_client,
-)
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -114,9 +111,9 @@ class TestAiMessageItems:
         items = self._items(msg)
         reasoning = items[0]
         assert reasoning.kind == "agent_reasoning"
-        assert reasoning.reasoning_ms == 8200
+        assert reasoning.measured_duration_ms == 8200
         assert reasoning.reasoning_tokens == 1234
-        assert items[1].reasoning_ms is None
+        assert items[1].measured_duration_ms is None
         assert items[1].reasoning_tokens is None
 
     def test_per_block_reasoning_ms_each_thinking_block(self):
@@ -136,18 +133,18 @@ class TestAiMessageItems:
             },
         )
         items = self._items(msg)
-        assert (items[0].reasoning_ms, items[0].reasoning_tokens) == (3000, 500)
-        assert (items[1].reasoning_ms, items[1].reasoning_tokens) == (1500, None)
+        assert (items[0].measured_duration_ms, items[0].reasoning_tokens) == (3000, 500)
+        assert (items[1].measured_duration_ms, items[1].reasoning_tokens) == (1500, None)
 
     def test_no_reasoning_metadata_leaves_fields_none(self):
         from langchain_core.messages import AIMessage
 
         msg = AIMessage(content=[{"type": "thinking", "thinking": "hmm", "index": 0}])
         items = self._items(msg)
-        assert items[0].reasoning_ms is None
+        assert items[0].measured_duration_ms is None
         assert items[0].reasoning_tokens is None
 
-    def test_exec_ms_surfaces_on_code_output(self):
+    def test_exec_duration_stays_available_as_measurement(self):
         from agent.messages import exec_output_message
 
         msg = exec_output_message(
@@ -161,7 +158,7 @@ class TestAiMessageItems:
         items, _ = build_timeline_items([msg], inputs=_TIMELINE_INPUTS)
         assert len(items) == 1
         assert items[0].kind == "code_output"
-        assert items[0].exec_ms == 1300
+        assert items[0].measured_duration_ms == 1300
 
     def test_exec_ms_absent_leaves_field_none(self):
         from langchain_core.messages import ToolMessage
@@ -173,7 +170,7 @@ class TestAiMessageItems:
         )
         items, _ = build_timeline_items([msg], inputs=_TIMELINE_INPUTS)
         assert items[0].kind == "code_output"
-        assert items[0].exec_ms is None
+        assert items[0].measured_duration_ms is None
 
     def test_system_note_renders_as_system_marker(self):
         from agent.messages import NoteTag, system_note_message

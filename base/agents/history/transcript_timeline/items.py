@@ -43,7 +43,9 @@ def item_of(
             )
             return _base(draft, "agent_chat", payload, user_facing=user_facing)
         case DraftKind.AGENT_REASONING:
-            return _base(draft, "agent_reasoning", draft.payload, reasoning_ms=draft.reasoning_ms)
+            return _base(
+                draft, "agent_reasoning", draft.payload, measured_duration_ms=draft.reasoning_ms
+            )
         case DraftKind.AGENT_CODE:
             name = draft.tool_name or ""
             return _base(
@@ -54,7 +56,7 @@ def item_of(
                 sdk_calls=[SdkCall(method=name, count=1)],
             )
         case DraftKind.CODE_OUTPUT:
-            return _base(draft, "code_output", draft.payload, exec_ms=draft.exec_ms)
+            return _base(draft, "code_output", draft.payload)
         case DraftKind.SYSTEM_MARKER:
             return _base(draft, "system_marker", _marker_line(draft), source=draft.source)
 

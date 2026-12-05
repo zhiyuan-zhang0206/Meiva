@@ -77,7 +77,6 @@ export function createAgentReconcile(client: QueryClient, api: Pick<Api, "getCon
   const publish = () => { for (const listener of watchers) listener(); };
 
   const keysFor = (agentId: number): QueryKey[] => [
-    ["timeline", agentId],
     ["token-usage", agentId],
     ["pending", agentId],
   ];
@@ -112,11 +111,7 @@ export function createAgentReconcile(client: QueryClient, api: Pick<Api, "getCon
     // timestamp — two writes inside one millisecond must not conflate).
     const baseline = keysFor(agentId).map((key) => client.getQueryState(key)?.data);
     try {
-      const runtimeRoute = () => client.getQueryData(["runtime-timeline-route", agentId]) === "v2";
-      const includeTimeline = !runtimeRoute();
-      const snapshot = await (includeTimeline
-        ? api.getConversationSnapshot(agentId, controller.signal)
-        : api.getConversationSnapshot(agentId, controller.signal, false));
+      const snapshot = await api.getConversationSnapshot(agentId, controller.signal);
       if (controller.signal.aborted || entries.get(agentId) !== entry) return;
       const superseded = keysFor(agentId).some((key, index) => {
         const state = client.getQueryState(key);
@@ -129,7 +124,6 @@ export function createAgentReconcile(client: QueryClient, api: Pick<Api, "getCon
         entry.dirty = true;
         return;
       }
-      if (includeTimeline && !runtimeRoute()) client.setQueryData(["timeline", agentId], snapshot.timeline);
       client.setQueryData(["token-usage", agentId], snapshot.token_usage);
       client.setQueryData(["pending", agentId], snapshot.pending);
       // meiva:note

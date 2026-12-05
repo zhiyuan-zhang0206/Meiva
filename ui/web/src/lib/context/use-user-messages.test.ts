@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
 import type { BackendTimelineItem, UserMessage } from "../contracts/types";
-import { applySystemEvent } from "../fold/timeline";
 import { withUserMessages } from "./use-user-messages";
 
 const publication: UserMessage = {
@@ -9,12 +8,18 @@ const publication: UserMessage = {
   created_at: "2026-11-06T00:00:00Z", seen: false,
 };
 
-it.each(["naive", "prefix", "sdk"] as const)("keeps %s routing across start, chunks and durable publication", (mode) => {
-  const text = mode === "prefix" ? "MEIVA_DISPLAY_TO_USER\nReady" : "Ready";
-  const start = applySystemEvent([], { role: "chat_start", agent_id: 7, item_id: "3.0", delivery_mode: mode, source_message_id: "message-1" }, 1);
-  const streamed = applySystemEvent(start, { role: "chat_delta", agent_id: 7, item_id: "3.0", content: text, delivery_mode: mode, source_message_id: "message-1" }, 2);
-  expect(streamed[0].payload).toBe("Ready");
-  expect(streamed[0].user_facing).toBe(mode !== "sdk");
+function nativeReply(
+  id: string, text: string, messageId: string, userFacing = true,
+): BackendTimelineItem {
+  return {
+    item_id: id, kind: "agent_chat", payload: text, source: null,
+    source_message_id: messageId, created_at: null, inbound_id: null,
+    user_facing: userFacing, show_timestamp: true,
+  };
+}
+
+it.each(["naive", "prefix", "sdk"] as const)("keeps %s routing when attaching a durable publication", (mode) => {
+  const streamed = [nativeReply("3.0", "Ready", "message-1", mode !== "sdk")];
   const records = mode === "sdk" ? [{ ...publication, mode, source_key: "sdk:publication-1" }] : [{ ...publication, mode }];
   const merged = withUserMessages(streamed, records);
   expect(merged.filter((item) => item.user_facing)).toHaveLength(1);
@@ -29,16 +34,16 @@ it("recovers SDK publications independently of compacted conversation history", 
 
 it.each(["naive", "prefix"] as const)("keeps %s history pagination owned by the timeline", (mode) => {
   const record = { ...publication, mode };
-  const recent = applySystemEvent([], { role: "chat_delta", agent_id: 7, item_id: "9.0", content: "Latest", delivery_mode: "naive", source_message_id: "message-2" }, 1);
+  const recent = [nativeReply("9.0", "Latest", "message-2")];
   expect(withUserMessages(recent, [record]).map((item) => item.item_id)).toEqual(["9.0"]);
-  const older = applySystemEvent([], { role: "chat_delta", agent_id: 7, item_id: "2.0", content: "Ready", delivery_mode: "naive", source_message_id: "message-1" }, 1);
+  const older = [nativeReply("2.0", "Ready", "message-1")];
   const loaded = withUserMessages([...older, ...recent], [record]);
   expect(loaded.map((item) => item.item_id)).toEqual(["2.0", "9.0"]);
   expect(loaded[0].userDelivery).toEqual(record);
 });
 
 it("uses persisted source identity after message indexes change through compaction", () => {
-  const streamed = applySystemEvent([], { role: "chat_delta", agent_id: 7, item_id: "2.0", content: "MEIVA_DISPLAY_TO_USER\nReady", delivery_mode: "prefix", source_message_id: "message-1" }, 1);
+  const streamed = [nativeReply("2.0", "Ready", "message-1")];
   expect(withUserMessages(streamed, [publication])).toHaveLength(1);
 });
 
@@ -82,7 +87,7 @@ it("keeps harness and native records on their own items in a merged cross-harnes
 });
 
 it("never attaches a delivery to an overlay row of an external harness", () => {
-  const live = applySystemEvent([], { role: "chat_delta", agent_id: 7, item_id: "live.t1.msg_a:0", content: "writing" }, 1);
+  const live = [nativeReply("live.t1.msg_a:0", "writing", "draft-1")];
   const message: UserMessage = { ...publication, mode: "prefix", source_key: "harness:live.t1.msg_a:0" };
   expect(withUserMessages(live, [message])[0].userDelivery).toBeUndefined();
 });

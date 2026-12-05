@@ -54,8 +54,6 @@ class TimelineItem(BaseModel):
     """
 
     item_id: str
-    reading_locator: str | None = Field(default=None, exclude_if=_omitted_when_none)
-    model_call_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
     browser_send_id: str | None = Field(default=None, exclude_if=_omitted_when_none)
     publication_key: str | None = Field(default=None, exclude_if=_omitted_when_none)
     quote: Quote | None = None
@@ -87,20 +85,8 @@ class TimelineItem(BaseModel):
     # with the live compact_started / compact_finished events (ticking
     # "Compacting" block → summary item handoff on the frontend).
     compact_id: str | None = None
-    # Reasoning-block summary on `agent_reasoning` items (None elsewhere).
-    # Drives the collapsed-reasoning chip ("Thought for 8s / 1.2k tokens") so
-    # the user keeps a sense of the thinking without reading it.
-    # `reasoning_ms` is per-block: the real wall-clock the llm node measured
-    # for that thinking block (agent/graph/_callbacks.py) and persisted on the
-    # message — a turn with several thinking blocks carries one value per
-    # block. `reasoning_tokens` stays turn-level (usage_metadata reports one
-    # total) and sits on the first thinking item only.
-    reasoning_ms: int | None = None
     reasoning_tokens: int | None = None
-    # Wall-clock the code ran, set only on `code_output` items (None elsewhere).
-    # Read from the exec_output message's meiva_exec_ms (agent/graph/exec/node.py).
-    # Drives the collapsed-output chip ("ran in 1.3s").
-    exec_ms: int | None = None
+    measured_duration_ms: int | None = Field(default=None, exclude=True)
     # Whether the frontend chip shows this item's wall-clock ts. True everywhere
     # except system_marker notes that read as standing context rather than
     # events (memory recall + the one-time guidance notes) — see
@@ -129,10 +115,6 @@ class TimelineItem(BaseModel):
     # SDK calls the block really executed (the runtime tally, read from its
     # exec_output ToolMessage's `sdk_calls`; None until that lands / other kinds).
     sdk_calls: list[SdkCall] | None = None
-    # Wall-clock the code-generation took, set only on `agent_code` items (None
-    # elsewhere). Read from the AIMessage's meiva_code_ms_by_block (keyed by code
-    # block_idx). Drives the detail-block chip "Wrote code for Xs".
-    code_elapsed_ms: int | None = None
 
 
 class ResolvedTimelineBody(BodyIdentity):
@@ -157,28 +139,13 @@ class ResolvedTimelineBody(BodyIdentity):
         bodies: list[Self] = []
         for locator in locators:
             item = found.get(locator.seq)
-            measured_duration_ms = (
-                None
-                if item is None
-                else item.reasoning_ms
-                if item.kind == "agent_reasoning"
-                else item.exec_ms
-            )
             bodies.append(
                 cls(
                     seq=locator.seq,
                     source_key=locator.source_key,
                     body_state=missing if item is None else RuntimeBodyState.AVAILABLE,
                     item=item,
-                    measured_duration_ms=measured_duration_ms,
+                    measured_duration_ms=None if item is None else item.measured_duration_ms,
                 )
             )
         return tuple(bodies)
-
-
-class ReadingWindow(BaseModel):
-    items: list[TimelineItem]
-    reading_source: str | None = None
-    anchor_item_id: str | None = None
-    older_cursor: str | None = None
-    newer_cursor: str | None = None

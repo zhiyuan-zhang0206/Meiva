@@ -231,10 +231,10 @@ describe("summarizeTurn — server-timestamp definition A", () => {
     expect(s.endedAtMs).toBe(t0 + 9_000);
   });
 
-  it("never falls back to created_at or legacy duration fields when started_at / ended_at are absent", () => {
+  it("never falls back to created_at when started_at / ended_at are absent", () => {
     const legacy = [
-      item("agent_reasoning", null, "1.0", { created_at: iso(5_000), reasoning_ms: 5_000 }),
-      item("code_output", null, "2.0", { created_at: iso(10_000), exec_ms: 5_000 }),
+      item("agent_reasoning", null, "1.0", { created_at: iso(5_000) }),
+      item("code_output", null, "2.0", { created_at: iso(10_000) }),
     ];
     const s = summarizeTurn(legacy);
     expect(s.startedAtMs).toBeNull();

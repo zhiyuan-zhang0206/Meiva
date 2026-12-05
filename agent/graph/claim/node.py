@@ -73,8 +73,7 @@ from ._dispatch import (
 from ._dispatch import by_who as by_who
 from ._dispatch import handle_heartbeat as handle_heartbeat
 from ._present import (
-    publish_claimed_timeline_snapshot,
-    publish_end_timeline_snapshot,
+    observe_claimed_inputs,
     publish_inbound_committed,
 )
 from ._routing import ClaimGoto, resolve_routing
@@ -192,15 +191,13 @@ async def settle_claimed_batch(
     routing = await resolve_routing(ctx, agent_id, batch)
     st = BatchState()
     await dispatch_batch(ctx, state, agent_id, batch, routing, st)
-    publish_claimed_timeline_snapshot(ctx, state, agent_id, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
+    observe_claimed_inputs(ctx, state, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
     await publish_inbound_committed(ctx, agent_id, st.committed_chat_ids)
     outcome = await decide(ctx, state, agent_id, st, routing)
     turn = ctx.native_turn
     if turn is not None:
         for attempt in turn.unsettled_attempts(st.committed_chat_ids):
             turn.record(attempt, RowDisposition.CONSUME)
-    if outcome.publish_end_snapshot:
-        publish_end_timeline_snapshot(ctx, state, agent_id, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
     # meiva:note
     # A dispatched batch means this invocation is mid-turn: stamp turn_active so a later claim
     # pass that finds nothing to do ends the invocation (the turn boundary) instead of blocking.
@@ -241,30 +238,12 @@ async def claim_node(
     flush_node_exit_aggregate(agent_id)
     event_publisher = runtime.context.event_publisher
     assert event_publisher is not None, "claim_node requires ctx.event_publisher"  # noqa: S101
-    # Turn-end fallback: when claim is about to block in _wait_for_batch
-    # (idle), publish a FULL-WINDOW snapshot on enter — the only race-free
-    # (in-memory, no checkpoint async-commit race) view of the finished turn.
-    # This is what heals a frontend that missed events (SSE gap / dropped
-    # deltas): the incremental snapshots in this design cover commits only, so
-    # without it a reconnect GET could read a lagging checkpoint and the tail
-    # of the turn would never appear. The shared `claim_will_idle` predicate is
-    # the same call claim_node_impl's idle branch makes, so the two cannot drift.
-    # If a batch wakes the
-    # claim right after, the snapshot is still a legal view of the committed
-    # state — the next node's incremental snapshot covers the new messages.
-    will_idle = claim_will_idle(state)
     async with node_lifecycle(
         CLAIM,
         messages=state.messages,
-        event_publisher=event_publisher,
         agent_id=agent_id,
         turn_progress=runtime.context.turn_progress,
         stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
-        full_window=will_idle,
-        timeline_inputs=runtime.context.timestamp_policy(),
-        timeline_limit=runtime.context.require_agent().read("display", "timeline_default_limit"),
-        publish_timeline=True,
-        epoch_slice=runtime.context.native_epoch_slice,
         native_turn=runtime.context.native_turn,
         context_version=state.compact.version,
     ):

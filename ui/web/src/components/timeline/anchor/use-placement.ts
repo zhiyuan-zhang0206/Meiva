@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { subscribeBeforeCompactDisplayChange, type CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { isDisplayOnlyItemId } from "@/lib/timeline/timeline";
-import type { OlderLoadOrigin } from "@/lib/timeline/use-timeline";
+import type { OlderLoadOrigin } from "@/lib/timeline/timeline-view";
 
 import {
   RELOAD_RESTORE_MAX_OLDER_ITEMS,

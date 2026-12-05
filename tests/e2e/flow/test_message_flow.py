@@ -11,8 +11,8 @@ from base.api_contracts.agent_contract import AgentStatus
 from base.config import settings
 from base.sessions.tests.poll_until import poll_until
 from scripts.verify.scripted_reply import REPLY_TEXT
-from tests.e2e._credentials import gateway_get
 from tests.e2e._db import wait_for_status
+from tests.e2e._timeline import read_timeline
 from tests.e2e.fixture_environment import E2EEnv
 
 _UNRECOGNIZED_RE = re.compile(
@@ -36,9 +36,7 @@ def _wait_for_scripted_reply_in_timeline(gateway_url: str, agent_id: int) -> lis
 
     def scripted_reply_reached_timeline() -> tuple[bool, object]:
         nonlocal items
-        items = gateway_get(
-            f"{gateway_url}/api/agents/{agent_id}/timeline?limit=1000", timeout=90.0
-        ).json()["items"]
+        items = read_timeline(gateway_url, agent_id, limit=1000, timeout=90.0)
         reply_seen = any(it["kind"] == "agent_chat" and REPLY_TEXT in it["payload"] for it in items)
         return reply_seen, {
             "timeline_kinds": [it["kind"] for it in items],
@@ -75,7 +73,7 @@ def _assert_timeline_fan_out_payloads(items: list[dict[str, Any]]) -> None:
     assert "print(1 + 2)" in code["payload"], code
     output = next(it for it in items if it["kind"] == "code_output")
     assert "3" in output["payload"], output
-    assert output.get("exec_ms") is not None, "code_output must carry exec_ms"
+    assert output["started_at"] and output["ended_at"], "sealed tool results carry timing"
     replies = [it["payload"] for it in items if it["kind"] == "agent_chat"]
     assert REPLY_TEXT in replies, replies
 

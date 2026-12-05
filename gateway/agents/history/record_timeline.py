@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import logging
 
-import anyio.from_thread
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
@@ -14,14 +13,12 @@ from base.agents.history.runtime_locators import (
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.to_user.delivery.store import delivery_mode
 from base.api_contracts.agent_contract import reads_timeline_from_record
-from base.api_contracts.reading import ReadingDirection
 from base.api_contracts.runtime_event import RuntimeBodyState
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import query_one
 from base.host.boundary.json_values import is_object_list
 from gateway.agents.history.configuration import request_timeline_read
 from gateway.http.config import gateway_config, gateway_rpc, gateway_state
-from gateway.message_admission.cursor import TimelineCursor
 from gateway.message_admission.harness import agent_harness
 from gateway.record_activity import settle_record_activity
 from ops.cluster.rpc import ClusterOpFailed, ClusterOpUnreachable
@@ -74,8 +71,6 @@ async def fetch_record_window(
     *,
     limit: int,
     before: int | None,
-    reading_locator: str | None = None,
-    reading_direction: ReadingDirection | None = None,
     floor: int | None = None,
     session_id: str | None = None,
 ) -> HarnessTimelineWindow:
@@ -90,8 +85,6 @@ async def fetch_record_window(
         before=before,
         explicit_visibility=mode.value == "prefix",
         delivery_mode=mode.value,
-        reading_locator=reading_locator,
-        reading_direction=reading_direction,
         floor=floor,
         session_id=session_id,
     )
@@ -188,56 +181,11 @@ async def fetch_record_body_batch(
     return result
 
 
-def fetch_record_window_sync(
-    request: Request,
-    agent_id: int,
-    harness: str,
-    *,
-    limit: int,
-    before: int | None,
-    floor: int | None = None,
-    session_id: str | None = None,
-) -> HarnessTimelineWindow:
-    async def ask() -> HarnessTimelineWindow:
-        return await fetch_record_window(
-            request,
-            agent_id,
-            harness,
-            limit=limit,
-            before=before,
-            floor=floor,
-            session_id=session_id,
-        )
-
-    return anyio.from_thread.run(ask)
-
-
-# meiva:note
-# The window of an agent whose timeline is read from its CLI's record: the items, the record's size (the exclusive bound
-# of their offsets, the timeline's `msg_count`) and whether older items exist. A page `before` an item asks for the window
-# ending at that item's row; a cursor of another kind has nothing to ask the record.
-def record_window_for(
-    request: Request,
-    agent_id: int,
-    harness: str,
-    limit: int,
-    before: str | None,
-    cursor: TimelineCursor | None,
-) -> tuple[list[TimelineItem], int, bool]:
-    if before is not None and (cursor is None or not cursor.is_harness or cursor.checkpoint_id):
-        return [], 0, False
-    offset = None if before is None or cursor is None else cursor.msg_idx
-    window = fetch_record_window_sync(request, agent_id, harness, limit=limit, before=offset)
-    return window.items, window.size, window.has_more
-
-
 def _harness_of(request: Request, agent_id: int) -> str:
     with gateway_state(request).db_pool.connection() as conn:
         return agent_harness(conn, agent_id)
 
 
-# meiva:note
-# The newest window of an agent whose timeline is read from its record, or nothing for any other agent.
 async def record_items_of(request: Request, agent_id: int) -> list[TimelineItem]:
     harness = await asyncio.to_thread(_harness_of, request, agent_id)
     if not reads_timeline_from_record(harness):

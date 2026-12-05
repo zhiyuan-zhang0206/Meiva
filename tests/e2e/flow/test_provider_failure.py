@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -18,6 +19,7 @@ from base.packages.tests.lm.providers.provider_plugin_support import (
     provider_plugin as provider_plugin,
 )
 from base.paths import plugins_dir, resolve_meiva_home
+from scripts.data_plane_ops.activate_runtime_timeline import activate_agent
 from tests.e2e._credentials import gateway_get
 from tests.e2e._ports import FRONTEND_URL, GATEWAY_URL
 
@@ -60,6 +62,14 @@ async def seed_running_agent(gate: ProcessDbGate) -> tuple[int, int]:
             {"source": "input", "step": 1, "parents": {}},
             {"messages": "1"},
         )
+    activation = await activate_agent(
+        settings.data_plane.db_url,
+        historical,
+        home=resolve_meiva_home(),
+        environ={},
+        new_id=uuid4,
+    )
+    assert activation.status.value == "activated", activation.detail
     return agent_id, historical
 
 

@@ -23,7 +23,6 @@ from agent.runtime.external.tests.harness_support import (
     run_turn,
     runtime,
     silent_engine,
-    snapshot_items,
     wait_until,
 )
 from agent.runtime.external.tests.harness_support import harness_runtime as harness_runtime
@@ -200,15 +199,6 @@ async def test_completed_native_task_uses_recorded_reply_visibility(
     assert (
         db_conn.execute("SELECT id FROM inbound_messages WHERE agent_id = %s", (aid,)).fetchall()
         == []
-    )
-    snapshots = [
-        e for e in await live_events.object_events() if e.get("role") == "timeline_snapshot"
-    ]
-    assert any(
-        item.get("kind") == "agent_chat"
-        and item.get("user_facing") is delivered
-        and "TIMER_PURPLE" in str(item.get("payload"))
-        for item in snapshot_items(snapshots)
     )
 
 

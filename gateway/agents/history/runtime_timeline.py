@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from collections.abc import Callable
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -30,6 +30,7 @@ from base.api_contracts.runtime_event import (
     RuntimeInputBody,
     RuntimeReasoningBody,
     RuntimeReplyBody,
+    RuntimeSourceIdentity,
     RuntimeTextBody,
     RuntimeToolCallBody,
     RuntimeToolResultBody,
@@ -52,18 +53,12 @@ from ops.cluster.rpc import ClusterOpFailed
 router = APIRouter()
 
 
-class LegacyTimelineRoute(BaseModel):
-    route: Literal["legacy"] = "legacy"
-    legacy_route: str
-
-
 class _TimelineWindow(BaseModel):
-    route: Literal["v2"] = "v2"
     head_seq: Seq
     retention_floor: Seq
     scanned_through: Seq
-    active_epoch: int
-    active_context_id: OpaqueId
+    active_epoch: int | None
+    active_context_id: OpaqueId | None
     active_turn_id: OpaqueId | None
     active_turn_started_at: Timestamp | None
     older_before_seq: Seq | None
@@ -253,12 +248,9 @@ class PageSelector(BaseModel):
 
 def _snapshot(
     request: Request, agent_id: int, selector: PageSelector
-) -> (
-    tuple[
-        _TimelineWindow, list[reader.EventRow], dict[UUID, reader.RecordBinding], UserDeliveryMode
-    ]
-    | None
-):
+) -> tuple[
+    _TimelineWindow, list[reader.EventRow], dict[UUID, reader.RecordBinding], UserDeliveryMode
+]:
     with gateway_state(request).db_pool.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         try:
@@ -267,7 +259,28 @@ def _snapshot(
             raise HTTPException(404, "Agent not found") from exc
         stream = reader.active_stream(conn, agent_id)
         if stream is None:
-            return None
+            _, _, reset = selector.extent(0, 0)
+            return (
+                _TimelineWindow(
+                    head_seq="0",
+                    retention_floor="0",
+                    scanned_through="0",
+                    active_epoch=None,
+                    active_context_id=None,
+                    active_turn_id=None,
+                    active_turn_started_at=None,
+                    older_before_seq=None,
+                    fence=[],
+                    fence_after_seq=None,
+                    reset_window=reset,
+                    quote_eligible=[],
+                    items=[],
+                    delivery_mode=mode,
+                ),
+                [],
+                {},
+                mode,
+            )
         floor, head = stream.retention_floor, stream.last_seq
         first, last, reset = selector.extent(floor, head)
         rows = (
@@ -434,7 +447,21 @@ def _settled_event(
     if item is not None and clear_pending and row.binding_id is not None and item.activity_pending:
         item = item.model_copy(update={"activity_pending": None})
     body = event_body(RuntimeEventKind(row.kind), item) if item is not None else None
-    return row.event(body, state=entry.body_state if entry is not None else None)
+    return row.event(
+        body,
+        state=entry.body_state if entry is not None else None,
+        source_identity=_source_identity(item),
+    )
+
+
+def _source_identity(item: TimelineItem | None) -> RuntimeSourceIdentity | None:
+    if item is None or (item.source_message_id is None and item.source_inbound_id is None):
+        return None
+    return RuntimeSourceIdentity(
+        message_id=item.source_message_id,
+        inbound_id=item.source_inbound_id,
+        block_idx=item.source_block_idx,
+    )
 
 
 def _allows_live_drafts(selector: PageSelector, window: _TimelineWindow) -> bool:
@@ -482,7 +509,7 @@ async def get_runtime_timeline(
     around_seq: Annotated[Seq | None, Query()] = None,
     fence_after_seq: Annotated[Seq | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_BODY_BATCH)] = MAX_BODY_BATCH,
-) -> LegacyTimelineRoute | TimelinePage:
+) -> TimelinePage:
     if sum(
         value is not None for value in (after_seq, before_seq, around_seq, fence_after_seq)
     ) > 1 or (through_seq is not None and after_seq is None):
@@ -495,10 +522,7 @@ async def get_runtime_timeline(
         fence_after_seq=fence_after_seq,
         limit=limit,
     )
-    snapshot = await asyncio.to_thread(_snapshot, request, agent_id, selector)
-    if snapshot is None:
-        return LegacyTimelineRoute(legacy_route=f"/api/agents/{agent_id}/timeline")
-    window, rows, bindings, mode = snapshot
+    window, rows, bindings, mode = await asyncio.to_thread(_snapshot, request, agent_id, selector)
     resolved = await resolve_rows(request, rows, bindings, mode)
     clear_pending = _has_external_pending(rows, resolved) and not await agent_is_running(
         request, agent_id

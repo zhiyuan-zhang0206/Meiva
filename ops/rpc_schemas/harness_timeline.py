@@ -13,12 +13,6 @@ from base.agents.history.runtime_locators import (
     RecordBodyWireVersion,
 )
 from base.agents.history.timeline_item import ResolvedTimelineBody, TimelineItem
-from base.api_contracts.reading import (
-    MAX_READING_LOCATOR_LENGTH,
-    ReadingDirection,
-    ReadingUnavailableReason,
-    decode_reading_locator,
-)
 from base.api_contracts.runtime_event import RuntimeBodyState
 
 
@@ -49,8 +43,6 @@ class HarnessTimelineReadRequest(BaseModel):
     anchor_item_id: str | None = Field(default=None, pattern=r"^h[0-9]{1,20}\.[0-9]{1,20}$")
     quote_identity: str | None = Field(default=None, max_length=512)
     quote_inbound_id: int | None = Field(default=None, gt=0, lt=2**63)
-    reading_locator: str | None = Field(default=None, max_length=MAX_READING_LOCATOR_LENGTH)
-    reading_direction: ReadingDirection | None = None
     explicit_visibility: bool
     delivery_mode: str | None
     floor: int | None = Field(default=None, ge=0)
@@ -59,9 +51,7 @@ class HarnessTimelineReadRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_selector(self) -> Self:
-        if self.floor is not None and (
-            self.anchor_item_id is not None or self.reading_locator is not None
-        ):
+        if self.floor is not None and self.anchor_item_id is not None:
             raise ValueError("A record floor applies to a plain or `before` window")
         if self.floor is not None and self.before is not None and self.before < self.floor:
             raise ValueError("A record window cannot end before its floor")
@@ -70,7 +60,6 @@ class HarnessTimelineReadRequest(BaseModel):
             for value in (
                 self.before,
                 self.anchor_item_id,
-                self.reading_locator,
                 self.quote_identity,
                 self.body_batch,
             )
@@ -79,10 +68,6 @@ class HarnessTimelineReadRequest(BaseModel):
             raise ValueError("A record window requires one exclusive or inclusive selector")
         if self.quote_inbound_id is not None and self.quote_identity is None:
             raise ValueError("A quote inbound id requires a quote identity")
-        if (self.reading_locator is None) != (self.reading_direction is None):
-            raise ValueError("A reading locator and direction are required together")
-        if self.reading_locator is not None:
-            _ = decode_reading_locator(self.reading_locator)
         return self
 
     @model_validator(mode="after")
@@ -100,8 +85,6 @@ class HarnessTimelineReadRequest(BaseModel):
             "anchor_item_id": self.anchor_item_id,
             "quote_identity": self.quote_identity,
             "quote_inbound_id": self.quote_inbound_id,
-            "reading_locator": self.reading_locator,
-            "reading_direction": self.reading_direction,
             "floor": self.floor,
             "session_id": self.session_id,
         }
@@ -133,14 +116,7 @@ class HarnessTimelineWindow(BaseModel):
     quote_evidence: RecordQuoteEvidence | None = Field(
         default=None, exclude_if=_missing_reading_metadata
     )
-    reading_source: str | None = Field(default=None, exclude_if=_missing_reading_metadata)
-    reading_applied: bool = Field(default=False, exclude_if=_missing_reading_metadata)
-    reading_unavailable: ReadingUnavailableReason | None = Field(
-        default=None, exclude_if=_missing_reading_metadata
-    )
     unreadable: RecordUnreadable | None = Field(default=None, exclude_if=_missing_reading_metadata)
-    older_cursor: str | None = Field(default=None, exclude_if=_missing_reading_metadata)
-    newer_cursor: str | None = Field(default=None, exclude_if=_missing_reading_metadata)
 
 
 class RecordBodyBatchResult(BaseModel):

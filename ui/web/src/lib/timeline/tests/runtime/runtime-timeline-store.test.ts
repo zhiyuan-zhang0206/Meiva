@@ -16,7 +16,7 @@ const serverAt = (offsetMs: number) => new Date(SERVER_T0_MS + offsetMs).toISOSt
 
 it.each([true, false])("rehydrates all windows when the older source is available=%s", async (olderOnline) => {
   const base: RuntimeTimelinePage = {
-    route: "v2", head_seq: "260", scanned_through: "260", retention_floor: "0",
+    head_seq: "260", scanned_through: "260", retention_floor: "0",
     active_context_id: "context", active_epoch: 0, active_turn_id: null,
     active_turn_started_at: null, server_now: serverAt(10_000),
     fence: [], fence_after_seq: null, older_before_seq: "133",
@@ -94,7 +94,7 @@ it.each([true, false])("rehydrates all windows when the older source is availabl
 
 function page(overrides: Partial<RuntimeTimelinePage> = {}): RuntimeTimelinePage {
   return {
-    route: "v2", head_seq: "9007199254740993", scanned_through: "9007199254740993",
+    head_seq: "9007199254740993", scanned_through: "9007199254740993",
     retention_floor: "0", active_context_id: "context", active_epoch: 0, active_turn_id: "turn",
     active_turn_started_at: SERVER_T0, server_now: serverAt(5_000),
     fence: [], fence_after_seq: null, older_before_seq: "9",
@@ -946,7 +946,7 @@ describe("RuntimeTimelineStore", () => {
 
 it("exposes streamingCode, liveCompact, compactBuffer, activeTurnStartedAt, and serverClockOffsetMs reactively from useRuntimeTimeline", async () => {
   const ctx1: RuntimeTimelinePage = {
-    route: "v2", head_seq: "1", scanned_through: "1", retention_floor: "0",
+    head_seq: "1", scanned_through: "1", retention_floor: "0",
     active_context_id: "ctx-1", active_epoch: 0, active_turn_id: "turn-1",
     active_turn_started_at: SERVER_T0, server_now: serverAt(10_000),
     fence: [], fence_after_seq: null, older_before_seq: null,

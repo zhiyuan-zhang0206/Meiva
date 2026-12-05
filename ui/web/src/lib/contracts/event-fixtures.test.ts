@@ -60,7 +60,6 @@ const REQUIRED_FIELDS: Record<SystemEvent["role"], readonly string[]> = {
   ongoing_changed: ["agent_id", "role"],
   workspace_panels_resync: ["agent_id", "role"],
   token_usage: ["agent_id", "role", "input_tokens", "output_tokens", "reasoning_tokens"],
-  llm_keepalive: ["agent_id", "role", "msg_idx", "content"],
   llm_done: ["agent_id", "role"],
   timeline_head: ["agent_id", "role", "head_seq", "freshness"],
   timeline_draft: [
@@ -77,7 +76,6 @@ const REQUIRED_FIELDS: Record<SystemEvent["role"], readonly string[]> = {
     "started_at",
     "ended_at",
   ],
-  timeline_snapshot: ["agent_id", "role", "items", "msg_count"],
   agent_spawned: ["agent_id", "role"],
   agent_updated: ["agent_id", "role"],
   question_asked: ["agent_id", "role", "question_id", "title"],
@@ -140,11 +138,9 @@ function assertSystemEventShape(obj: unknown): asserts obj is SystemEvent {
     case "workspace_panels_resync":
       break;
     case "token_usage":
-    case "llm_keepalive":
     case "llm_done":
     case "timeline_head":
     case "timeline_draft":
-    case "timeline_snapshot":
     case "agent_spawned":
     case "agent_updated":
     case "question_asked":

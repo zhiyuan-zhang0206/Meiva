@@ -1,10 +1,3 @@
-// store.ts direct unit tests — the UI + cluster-coordination store.
-//
-// The SSE-driven timeline that used to live in this store now has its own
-// store (`timeline-store.ts`); its state-machine tests moved to
-// timeline-store.test.ts. What remains here is the pure-client UI slice
-// (activeId / toast / sidebar / search).
-
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

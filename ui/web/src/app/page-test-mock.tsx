@@ -14,7 +14,7 @@ import type { HeaderBar as HeaderBarComponent } from "@/components/shell/header-
 import type { TimelineView as TimelineViewComponent } from "@/components/timeline";
 import type { AgentRow, BackendTimelineItem, QuestionItem, ReplySuggestionResponse } from "@/lib/contracts/types";
 import type { AlertsSignal } from "@/lib/notifications/use-firing-alerts";
-import type { ConnectionState } from "@/lib/timeline/use-timeline";
+import type { ConnectionState } from "@/lib/contracts/types";
 import { HomePageView } from "./home-view";
 import type { HomePageProps } from "./home-view";
 export { HomePageView };
@@ -237,10 +237,8 @@ export function homePageProps(): HomePageProps {
       compactBuffer: null,
       streamingCode: false,
       turnActive: state.turnActive,
-      runtimeCoordinates: false,
       activeTurnStartedAt: null,
       serverClockOffsetMs: 0,
-      awaitingPickup: false,
       hasMoreOlder: false,
       loadingOlder: false,
       readerLoadingOlder: false,
@@ -248,7 +246,6 @@ export function homePageProps(): HomePageProps {
       cancelBackgroundOlderLoad: () => false,
       isLoading: false,
       sourceReady: true,
-      retainedItemsMax: 0,
       error: state.timelineError,
       isFetching: state.timelineFetching,
       retryTimeline: state.retryTimeline,

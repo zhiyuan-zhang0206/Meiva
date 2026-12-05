@@ -1,24 +1,3 @@
-// Zustand store — pure-client UI preferences + cluster-coordination state.
-//
-// The SSE-driven streaming timeline used to live here too; it now has its own
-// store (`timeline-store.ts`, `useTimelineStore`) so the high-frequency SSE
-// fold — one set() per streaming delta — notifies only timeline subscribers,
-// not the sidebar / spawn dialog / cluster banner that read this store. The two
-// never cross-read: the timeline gate `activeThreadId` (in useTimelineStore)
-// and the sidebar selection `activeId` (here) are coordinated only at the hook
-// level (useTimeline calls switchThread when activeId changes).
-//
-// Server data (agents list, stats, timeline snapshot, token usage) lives in
-// TanStack Query. Earlier this file mirrored the agents list and lifecycle
-// pending flags here too; that mirror produced multi-source races (poll
-// vs optimistic vs SSE) and is now gone — sidebar reads agents directly
-// via useAgents → useQuery.
-//
-// Two slices:
-//   UI slice: pure-client UI state (activeId, toast, sidebar drawer, search).
-//   Cluster slice: SSE-reconnect + cluster-update coordination.
-//
-
 "use client";
 
 import { create } from "zustand";

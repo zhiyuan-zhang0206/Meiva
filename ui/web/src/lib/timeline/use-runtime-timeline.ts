@@ -1,13 +1,11 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   createElement,
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -15,42 +13,13 @@ import {
 import { errMsg } from "../contracts/errors";
 import type { ConnectionEvent, SystemEvent, TimelineSignal } from "../contracts/types";
 import { useDocumentVisible } from "../layout/use-document-visible";
-import { ApiError } from "../transport/api";
 import { useApi, useWallNow } from "../transport/transport-context";
 import { useAgentEventStream, useTimelineSignals } from "../transport/useEventStream";
 import {
   RuntimeTimelinePool,
   type PrewarmRosterAgent,
-  type TimelineRouteKind,
 } from "./runtime-timeline-pool";
-import type { OlderLoadOrigin, UseTimelineResult } from "./use-timeline";
-
-export const RUNTIME_TIMELINE_ROUTE_KEY = "runtime-timeline-route";
-
-export function runtimeTimelineRouteKey(agentId: number | null) {
-  return [RUNTIME_TIMELINE_ROUTE_KEY, agentId] as const;
-}
-
-export function useRuntimeTimelineCapability(agentId: number | null) {
-  const api = useApi();
-  const pool = useContext(RuntimeTimelinePoolContext);
-  return useQuery<TimelineRouteKind>({
-    queryKey: runtimeTimelineRouteKey(agentId),
-    enabled: agentId !== null,
-    staleTime: Infinity,
-    gcTime: Infinity,
-    initialData: () => (agentId !== null && pool?.hasWarmEntry(agentId) ? "v2" : undefined),
-    queryFn: async ({ signal }) => {
-      if (agentId === null) throw new Error("A timeline requires an agent");
-      try {
-        return (await api.getRuntimeTimeline(agentId, { limit: 1 }, signal)).route;
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 404) return "legacy";
-        throw error;
-      }
-    },
-  });
-}
+import type { OlderLoadOrigin, UseTimelineResult } from "./timeline-view";
 
 const RuntimeTimelinePoolContext = createContext<RuntimeTimelinePool | null>(null);
 
@@ -128,7 +97,6 @@ export function useRuntimeTimelinePrewarm({
   readonly requireLiveSse?: boolean;
 }): void {
   const pool = useContext(RuntimeTimelinePoolContext);
-  const queryClient = useQueryClient();
 
   const subscribeConnection = useCallback(
     (listener: () => void) => (pool ? pool.subscribeConnection(listener) : noopSubscribe()),
@@ -144,17 +112,6 @@ export function useRuntimeTimelinePrewarm({
     defaultConnectionState,
   );
 
-  const hooks = useMemo(
-    () => ({
-      onRouteDiscovered: (agentId: number, route: TimelineRouteKind) => {
-        queryClient.setQueryData<TimelineRouteKind>(runtimeTimelineRouteKey(agentId), route);
-      },
-      getCachedRoute: (agentId: number) =>
-        queryClient.getQueryData<TimelineRouteKind>(runtimeTimelineRouteKey(agentId)),
-    }),
-    [queryClient],
-  );
-
   useEffect(() => {
     pool?.setVisibleRoster(roster);
   }, [pool, roster]);
@@ -162,8 +119,8 @@ export function useRuntimeTimelinePrewarm({
   const readyToPrewarm = enabled && (!requireLiveSse || connectionState === "open");
 
   useEffect(() => {
-    pool?.setPrewarmEnabled(readyToPrewarm, hooks);
-  }, [pool, readyToPrewarm, hooks]);
+    pool?.setPrewarmEnabled(readyToPrewarm);
+  }, [pool, readyToPrewarm]);
 
   useEffect(() => {
     return () => {
@@ -276,16 +233,12 @@ export function useRuntimeTimeline(
     turnActive: view.working,
     activeTurnStartedAt: view.activeTurnStartedAt,
     serverClockOffsetMs: view.serverClockOffsetMs,
-    awaitingPickup: false,
-    settlingIdle: false,
-    runtimeCoordinates: true,
     sourceReady: ready,
+    historyUnmigrated: view.historyUnmigrated,
     sourceFresh: view.fresh && isVisible,
     isLoading: !ready && error === null,
-    isRefetching: false,
     error,
     isFetching: !ready && error === null,
-    loadingNewer: false,
     retryTimeline,
     hasMoreOlder: view.hasMoreOlder,
     loadingOlder,
@@ -293,6 +246,5 @@ export function useRuntimeTimeline(
     loadOlder,
     loadAround,
     cancelBackgroundOlderLoad,
-    retainedItemsMax: 250,
   };
 }

@@ -86,7 +86,7 @@ class _LsOptions:
 class _TimelineOptions:
     agent_id: int
     limit: int | None
-    before: str | None
+    before_seq: str | None
 
 
 @dataclass(frozen=True)
@@ -186,7 +186,10 @@ def _h_agents_timeline(args: argparse.Namespace) -> int:
 
     opts = options(args, _TimelineOptions)
     return cmd_agents_timeline(
-        gateway_access_from_boot(runtime_of(args).config), opts.agent_id, opts.limit, opts.before
+        gateway_access_from_boot(runtime_of(args).config),
+        opts.agent_id,
+        opts.limit,
+        opts.before_seq,
     )
 
 
@@ -392,9 +395,9 @@ def _add_timeline_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     parser = sub.add_parser("timeline", help="read standing context and recent conversation")
     parser.add_argument("agent_id", type=int)
     parser.add_argument(
-        "--limit", type=int, default=None, help="recent items, 1..1000 (default: configured window)"
+        "--limit", type=int, default=None, help="recent runtime events, 1..128 (default: 128)"
     )
-    parser.add_argument("--before", help="exclusive item_id cursor for older history")
+    parser.add_argument("--before-seq", help="exclusive sequence cursor for older history")
     parser.set_defaults(func=_h_agents_timeline)
 
 

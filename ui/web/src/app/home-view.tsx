@@ -44,7 +44,7 @@ import type { useBreakpoint } from "@/lib/layout/breakpoint";
 import type { Store } from "@/lib/state/store";
 import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
-import type { UseTimelineResult } from "@/lib/timeline/use-timeline";
+import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
 import { useApi, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
 
@@ -90,16 +90,14 @@ type TimelineViewState = Pick<
   | "compactBuffer"
   | "streamingCode"
   | "turnActive"
-  | "runtimeCoordinates"
   | "loadAround"
-  | "awaitingPickup"
   | "hasMoreOlder"
   | "loadingOlder"
   | "readerLoadingOlder"
   | "loadOlder"
   | "isLoading"
   | "sourceReady"
-  | "retainedItemsMax"
+  | "historyUnmigrated"
   | "error"
   | "isFetching"
   | "retryTimeline"
@@ -404,7 +402,6 @@ function HomeContent({
     compactBuffer,
     streamingCode,
     turnActive,
-    awaitingPickup,
     hasMoreOlder,
     loadingOlder,
     readerLoadingOlder,
@@ -412,7 +409,6 @@ function HomeContent({
     cancelBackgroundOlderLoad,
     isLoading,
     sourceReady,
-    retainedItemsMax,
     error: timelineError,
     isFetching,
     retryTimeline,
@@ -424,7 +420,7 @@ function HomeContent({
   );
   const activeAgentRunning = isAgentRunning(activeAgent);
   const agentReportsRunning = activeAgent?.status === "running";
-  const agentBusy = agentReportsRunning || (!timeline.runtimeCoordinates && turnActive);
+  const agentBusy = agentReportsRunning;
 
   const handleSend = useCallback(
     async (
@@ -437,8 +433,7 @@ function HomeContent({
       try {
         await client.sendMessage(activeId, content, clientMessageId, quote);
         void queryClient.invalidateQueries({ queryKey: ["pending", activeId] });
-        if (timeline.runtimeCoordinates) retryTimeline();
-        else void queryClient.invalidateQueries({ queryKey: ["timeline", activeId] });
+        retryTimeline();
         return true;
       } catch (e: unknown) {
         if (e instanceof MessageDeliveryUnknownError) {
@@ -449,7 +444,7 @@ function HomeContent({
         return false;
       }
     },
-    [activeId, client, queryClient, retryTimeline, showError, t, timeline.runtimeCoordinates],
+    [activeId, client, queryClient, retryTimeline, showError, t],
   );
 
   const handleUploadError = useCallback(
@@ -478,9 +473,7 @@ function HomeContent({
   const activeLabel = activeAgent
     ? `Agent #${activeAgent.agent_id}${activeAgent.label ? ` \u00b7 ${activeAgent.label}` : ""}`
     : "\u2026";
-  const timelineWorking = timeline.runtimeCoordinates
-    ? turnActive && activeAgentRunning
-    : (turnActive || activeAgentRunning) && !awaitingPickup;
+  const timelineWorking = turnActive && activeAgentRunning;
   const composerMode: "disabled" | "idle" | "busy" =
     activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
   const publications = useUserMessages(activeId);
@@ -543,7 +536,7 @@ function HomeContent({
   const replySuggestion = useReplySuggestion({
     agentId: activeId,
     status: activeAgent?.status,
-    busy: agentBusy,
+    busy: agentBusy || turnActive,
     items: displayedItems,
     enabled: !userSettingsLoading && userSettings["behavior.replySuggestions"] === true,
   });
@@ -588,6 +581,11 @@ function HomeContent({
               </InlineError>
             </div>
           )}
+          {timeline.historyUnmigrated && (
+            <p role="status" className="pointer-events-none absolute inset-0 z-10 grid place-content-center px-6 text-center text-sm text-muted-foreground">
+              {timelineText("historyUnmigrated")}
+            </p>
+          )}
           <TimelineView
             key={activeId ?? "unselected"}
             items={displayedItems}
@@ -605,9 +603,7 @@ function HomeContent({
             readerLoadingOlder={readerLoadingOlder}
             onLoadOlder={loadOlder}
             onLoadAround={timeline.loadAround}
-            runtimeCoordinates={timeline.runtimeCoordinates}
             onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
-            retainedItemsMax={retainedItemsMax}
             loading={isLoading || (agentsLoading && activeId === null)}
             maxWidthCss={contentColumnMaxWidth}
             onOpeningShown={onOpeningShown}
@@ -668,7 +664,7 @@ function HomeContent({
                   quoteSelection={quoteSelection}
                   maxWidthCss={composerMaxWidth}
                   mode={composerMode}
-                  emptyConversation={activeId !== null && sourceReady && !timelineError &&
+                  emptyConversation={activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError &&
                     !timelineWorking && !hasMoreOlder && displayedItems.length === 0 &&
                     visiblePendingMessages.length === 0 && pendingQuestions.length === 0}
                   onSend={handleSend}

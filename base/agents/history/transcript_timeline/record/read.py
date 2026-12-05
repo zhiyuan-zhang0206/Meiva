@@ -11,6 +11,7 @@ from base.agents.history.transcript_timeline.project import (
     Projected,
     ProjectedItem,
     RecordProjector,
+    with_record_identity,
 )
 from base.agents.history.transcript_timeline.record.harness import (
     entry_reader,
@@ -18,7 +19,6 @@ from base.agents.history.transcript_timeline.record.harness import (
     reply_key,
     wire_id,
 )
-from base.api_contracts.reading import ReadingSourceUnavailableError, ReadingUnavailableReason
 from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
     AgentText,
@@ -65,100 +65,13 @@ class Window:
     has_more: bool
     size: int
     turn_start: int | None
-    has_newer: bool = False
 
     @property
     def timeline_items(self) -> list[TimelineItem]:
         return [projected.item for projected in self.items]
 
-    def with_call_context(self, selected: Sequence[TimelineItem]) -> list[TimelineItem]:
-        if not selected:
-            return []
-        first = next(
-            i for i, item in enumerate(self.items) if item.item.item_id == selected[0].item_id
-        )
-        last = (
-            next(
-                i for i, item in enumerate(self.items) if item.item.item_id == selected[-1].item_id
-            )
-            + 1
-        )
-        cut = _cut(Projected(self.items[:last], (), 0, frozenset(), self.turn_start), last - first)
-        return [item.item for item in self.items[cut:last]]
-
 
 LoadSent = Callable[[datetime, Mapping[str, InputRow]], Mapping[str, Sequence[TimelineItem]]]
-
-
-# meiva:note
-# An opt-in parked read shares the committed-row parser and projector. Forward
-# rows and turn/call context stay inside the plain request or compressed held
-# region; inability to prove the requested source is explicit unavailability.
-# meiva:link base/lm/harness/docs/transcript-projection.md
-def read_reading_window(
-    file: RecordFile,
-    *,
-    harness: str,
-    offset: int,
-    policy: ReplyPolicy,
-    render_tool: Callable[[str, Mapping[str, object]], str],
-    load_sent: LoadSent,
-    unread: UnreadRows,
-) -> Window:
-    try:
-        file.prepare_reading(offset)
-        row = file.row_at(offset)
-        if row is None:
-            raise ReadingSourceUnavailableError(
-                ReadingUnavailableReason.IDENTITY, "The complete target row is unavailable"
-            )
-        terminal = file.complete_record_end()
-        forward = _forward_reading_rows(file, row.end, terminal)
-        rows = [row, *forward.rows]
-        start, want = row.offset, BLOCK_BYTES
-        while True:
-            block = file.rows_before(start, want)
-            rows = [*block.rows, *rows]
-            grown, start = start - block.start, block.start
-            projected = _items_of(
-                rows,
-                harness=harness,
-                tail=forward.end == terminal,
-                complete_only=True,
-                policy=policy,
-                render_tool=render_tool,
-                load_sent=load_sent,
-                unread=unread,
-            )
-            if start == 0 or not projected.items or _whole(projected, 0):
-                return Window(
-                    projected.items,
-                    start > 0,
-                    file.size(),
-                    projected.turn_start,
-                    forward.end < terminal,
-                )
-            if grown == 0:
-                raise ReadingSourceUnavailableError(
-                    ReadingUnavailableReason.BUDGET,
-                    "The source context exceeds the retained window",
-                )
-            want = min(want * 2, MAX_REQUEST_BYTES)
-    except RecordReadBudgetError as exc:
-        raise ReadingSourceUnavailableError(ReadingUnavailableReason.BUDGET, str(exc)) from exc
-
-
-def _forward_reading_rows(file: RecordFile, start: int, terminal: int) -> Block:
-    want = BLOCK_BYTES
-    while True:
-        block = file.rows_forward(start, want)
-        if block.rows or start >= terminal:
-            return block
-        if want >= MAX_REQUEST_BYTES:
-            raise ReadingSourceUnavailableError(
-                ReadingUnavailableReason.BUDGET, "The next row exceeds the source window"
-            )
-        want = min(want * 2, MAX_REQUEST_BYTES)
 
 
 def read_window(
@@ -265,16 +178,20 @@ def project_confirmed_rows(
     )
 
 
-def _sealed_items_by_id(projected: Projected, batch: RecordBodyBatch) -> dict[str, TimelineItem]:
-    items: dict[str, TimelineItem] = {}
-    for entry in projected.items:
-        item = entry.item
-        if item.kind == "agent_chat" and item.publication_key is None:
-            item = item.model_copy(
-                update={"publication_key": reply_key(batch.harness, entry.key, batch.session_id)}
-            )
-        items[item.item_id] = item
-    return items
+def _sealed_item(entry: ProjectedItem, batch: RecordBodyBatch) -> TimelineItem:
+    item = entry.item
+    if item.kind == "agent_chat" and item.publication_key is None:
+        item = item.model_copy(
+            update={"publication_key": reply_key(batch.harness, entry.key, batch.session_id)}
+        )
+    return with_record_identity(
+        item,
+        agent_id=batch.agent_id,
+        harness=batch.harness,
+        session=batch.session_id,
+        offset=entry.offset,
+        entry_key=entry.key,
+    )
 
 
 def _sealed_batch_block(
@@ -333,7 +250,7 @@ def read_sealed_record_bodies(
     )
     if file.watch_signature() != revision:
         return {}
-    items = _sealed_items_by_id(projected, batch)
+    items = {entry.item.item_id: entry for entry in projected.items}
     matched: dict[str, TimelineItem] = {}
     for locator in batch.locators:
         if locator.start in enriched.unavailable_offsets:
@@ -341,9 +258,9 @@ def read_sealed_record_bodies(
         row = rows_by_start.get(locator.start)
         if row is None or row.end != locator.end or anchor_digest(row.row) != locator.anchor:
             continue
-        item = items.get(f"h{locator.start}.{locator.block}")
-        if item is not None:
-            matched[locator.seq] = item
+        entry = items.get(f"h{locator.start}.{locator.block}")
+        if entry is not None:
+            matched[locator.seq] = _sealed_item(entry, batch)
     return matched
 
 

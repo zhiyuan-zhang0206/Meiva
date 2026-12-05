@@ -8,7 +8,6 @@
 
 import asyncio
 import json
-import re
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -39,8 +38,6 @@ from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import LiveEvents
 from base.events.live.tests.live_capture import live_events as live_events
-from base.host.boundary.fields import str_field
-from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import BridgeEvent, HarnessInput
 from base.lm.harness.antigravity.tests.support import sent_request
@@ -149,18 +146,7 @@ def _publications(db_conn: psycopg.Connection, agent_id: int) -> list[tuple[str,
     return [(str(key), str(content)) for key, content, *_ in rows]
 
 
-def _assert_page_saw_the_message(events: list[dict[str, object]], row: int) -> None:
-    snapshots = [e for e in events if e.get("role") == "timeline_snapshot"]
-    shown: dict[str, dict[str, object]] = {}
-    for snapshot in snapshots:
-        items = snapshot["items"]
-        assert is_object_list(items)
-        for item in items:
-            assert is_object_dict(item)
-            shown[str_field(item, "item_id")] = item
-    first = next(iter(shown.values()))
-    assert (first["kind"], first["inbound_id"]) == ("inbound_chat", row)
-    assert all(re.fullmatch(r"h\d+\.\d+", item_id) for item_id in shown)
+def _assert_input_committed(events: list[dict[str, object]], row: int) -> None:
     committed = [e["inbound_id"] for e in events if e.get("role") == "inbound_committed"]
     assert committed == [row]
 
@@ -181,9 +167,7 @@ async def test_a_codex_turn_reaches_the_page_the_user_and_the_inbox_through_the_
     _ = await run_turn(rt, agent_id)
 
     assert row_status(db_conn, row) == "done", "the input is settled without a timeline write"
-    _assert_page_saw_the_message(
-        [json.loads(payload) for payload in await live_events.payloads()], row
-    )
+    _assert_input_committed([json.loads(payload) for payload in await live_events.payloads()], row)
     published = _publications(db_conn, agent_id)
     assert len(published) == 1 and published[0][1] == REPLY
     assert published[0][0] == "harness:codex:msg_1"
@@ -332,7 +316,7 @@ async def test_antigravity_input_matching_and_conversation_publications_are_idem
     assert row_status(db_conn, row_id) == "done"
     first = _publications(db_conn, agent_id)
     assert len(first) == 1 and first[0][0].startswith(f"harness:antigravity:{SESSION}:")
-    _assert_page_saw_the_message([json.loads(p) for p in await live_events.payloads()], row_id)
+    _assert_input_committed([json.loads(p) for p in await live_events.payloads()], row_id)
     _ = await run_turn(rt(_engine()), agent_id)
     assert _publications(db_conn, agent_id) == first
 

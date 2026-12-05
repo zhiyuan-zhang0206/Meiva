@@ -9,7 +9,6 @@ import zstandard
 from psycopg_pool import ConnectionPool
 
 from base.agents.history.runtime_locators import RecordBodyBatch
-from base.agents.history.timeline import reading_target, reading_window
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.project import ProjectedItem, with_record_identity
@@ -27,8 +26,6 @@ from base.agents.history.transcript_timeline.record.harness import (
 )
 from base.agents.history.transcript_timeline.record.quote import RecordQuoteQuery, read_record_quote
 from base.agents.history.transcript_timeline.record.read import (
-    LoadSent,
-    read_reading_window,
     read_window,
 )
 from base.agents.history.transcript_timeline.sent import (
@@ -37,15 +34,6 @@ from base.agents.history.transcript_timeline.sent import (
     sent_inputs,
 )
 from base.api_contracts.agent_contract import reads_timeline_from_record
-from base.api_contracts.reading import (
-    ReadingSourceUnavailableError,
-    ReadingUnavailableReason,
-    RecordReadingLocator,
-    RecordReadingSource,
-    decode_reading_locator,
-    encode_reading_locator,
-    encode_reading_source,
-)
 from base.api_contracts.runtime_event import RuntimeBodyState
 from base.db.rows import query_one
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
@@ -114,8 +102,6 @@ def read_harness_timeline(
     if request.quote_identity is not None:
         return _quote_source(request, file, record.session_id, pool, unread)
     try:
-        if request.reading_locator is not None:
-            return _reading_window(request, file, record.session_id, load_sent, unread)
         window = read_window(
             file,
             harness=request.harness,
@@ -133,11 +119,9 @@ def read_harness_timeline(
     except FileNotFoundError:
         return _empty(request, RecordUnreadable.FILE_MISSING)
     except zstandard.ZstdError as error:
-        if request.reading_locator is not None:
-            raise
         _report_unreadable(request, environ, record.session_id, reason=str(error))
         return _empty(request, RecordUnreadable.UNDECODABLE)
-    items = _with_record_locators(window.timeline_items, request, record.session_id, window.items)
+    items = _with_record_identities(window.timeline_items, request, record.session_id, window.items)
     verified = (
         request.anchor_item_id
         if any(item.item_id == request.anchor_item_id for item in items)
@@ -313,42 +297,19 @@ def _empty(
         unreadable=unreadable,
         anchor_applied=request.anchor_item_id is not None,
         quote_applied=request.quote_identity is not None,
-        reading_applied=request.reading_locator is not None,
-        reading_unavailable=ReadingUnavailableReason.SOURCE
-        if request.reading_locator is not None
-        else None,
     )
 
 
-def _record_source(request: HarnessTimelineReadRequest, session: str) -> RecordReadingSource:
-    return RecordReadingSource.model_validate(
-        {
-            "agent_id": request.agent_id,
-            "harness": request.harness,
-            "session_id": session,
-        }
-    )
-
-
-def _with_record_locators(
+def _with_record_identities(
     items: list[TimelineItem],
     request: HarnessTimelineReadRequest,
     session: str,
     projected: Sequence[ProjectedItem],
 ) -> list[TimelineItem]:
-    source = _record_source(request, session)
     sources = {shown.item.item_id: shown for shown in projected}
     bound: list[TimelineItem] = []
     for item in items:
-        offset, block = item.item_id.split(".")
-        locator = RecordReadingLocator(
-            agent_id=source.agent_id,
-            harness=source.harness,
-            session_id=source.session_id,
-            offset=int(offset[1:]),
-            block=int(block),
-        )
-        update: dict[str, object] = {"reading_locator": encode_reading_locator(locator)}
+        update: dict[str, object] = {}
         if item.kind == "agent_chat":
             update["publication_key"] = reply_key(
                 request.harness, sources[item.item_id].key, session
@@ -417,77 +378,6 @@ def _quote_source(
         size=0,
         quote_applied=True,
         quote_evidence=evidence,
-    )
-
-
-def _reading_window(
-    request: HarnessTimelineReadRequest,
-    file: RecordFile,
-    session: str,
-    load_sent: LoadSent,
-    unread: UnreadRows,
-) -> HarnessTimelineWindow:
-    if request.reading_locator is None or request.reading_direction is None:
-        raise ValueError("A source reading selector is required")
-    locator = decode_reading_locator(request.reading_locator)
-    source = _record_source(request, session)
-    if not isinstance(locator, RecordReadingLocator) or (
-        locator.agent_id,
-        locator.harness,
-        locator.session_id,
-    ) != (request.agent_id, request.harness, session):
-        return _reading_unavailable(file, source, ReadingUnavailableReason.SOURCE)
-    try:
-        window = read_reading_window(
-            file,
-            harness=request.harness,
-            offset=locator.offset,
-            policy=ReplyPolicy(request.explicit_visibility, request.delivery_mode),
-            render_tool=format_tool_use,
-            load_sent=load_sent,
-            unread=unread,
-        )
-        items = _with_record_locators(window.timeline_items, request, session, window.items)
-        target = reading_target(items, locator)
-        selected = reading_window(
-            items,
-            target,
-            request.reading_direction,
-            request.limit,
-            older_available=window.has_more,
-            newer_available=window.has_newer,
-        )
-        contextual = window.with_call_context(selected.items)
-        selected_items = _with_record_locators(contextual, request, session, window.items)
-        return HarnessTimelineWindow(
-            items=selected_items,
-            has_more=selected.older_cursor is not None,
-            size=window.size,
-            anchor_item_id=selected.anchor_item_id,
-            reading_applied=True,
-            reading_source=encode_reading_source(source),
-            older_cursor=selected.older_cursor,
-            newer_cursor=selected.newer_cursor,
-        )
-    except ReadingSourceUnavailableError as exc:
-        reason = (
-            ReadingUnavailableReason.BUDGET
-            if exc.reason is ReadingUnavailableReason.SOURCE
-            else exc.reason
-        )
-        return _reading_unavailable(file, source, reason)
-
-
-def _reading_unavailable(
-    file: RecordFile, source: RecordReadingSource, reason: ReadingUnavailableReason
-) -> HarnessTimelineWindow:
-    return HarnessTimelineWindow(
-        items=[],
-        has_more=False,
-        size=file.size(),
-        reading_applied=True,
-        reading_source=encode_reading_source(source),
-        reading_unavailable=reason,
     )
 
 

@@ -2,7 +2,6 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { USER_SETTING_DEFAULTS, type BackendTimelineItem } from "@/lib/contracts/types";
 import { SETTINGS_QUERY_KEY } from "@/lib/state/use-user-settings";
-import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import {
   ChatMarkdownMock,
   ScrollAreaMock,
@@ -19,7 +18,6 @@ import { TimelineView } from "..";
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  useTimelineStore.getState().switchThread(null, [], false);
   cleanupTimelineTest();
 });
 
@@ -230,49 +228,6 @@ describe("the footer", () => {
       if (original) Object.defineProperty(HTMLElement.prototype, "offsetHeight", original);
       else Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
     }
-  });
-});
-
-// meiva:note
-// Only a following reader releases the oldest rows; the arrow makes the reader follow again.
-// meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
-describe("follower trimming", () => {
-  function readerAboveTrimmableHistory() {
-    const layout = timelineLayout({ rowHeight: 400 });
-    const fullItems = Array.from({ length: 12 }, (_, i) => chat(`${i + 1}.0`, `Msg ${i + 1}`));
-    useTimelineStore.getState().switchThread(99, fullItems.slice(6), true);
-    function Selected() {
-      const items = useTimelineStore((s) => s.items);
-      return <TimelineView items={items} threadKey="99" retainedItemsMax={6} />;
-    }
-    render(<Selected />);
-    layout.wheel(-1200);
-    act(() => {
-      useTimelineStore.getState().beginLoadOlder();
-      useTimelineStore.getState().prependOlder(fullItems.slice(0, 6), false);
-    });
-    expect(useTimelineStore.getState().items).toHaveLength(12);
-    return layout;
-  }
-
-  it("keeps a reader's history while they read, and trims it once the arrow's ride arrives", () => {
-    const layout = readerAboveTrimmableHistory();
-    fireEvent.click(arrow()!);
-    layout.finishSmooth();
-    expect(useTimelineStore.getState().items.length).toBeLessThanOrEqual(7);
-    expect(layout.top()).toBe(layout.naturalEnd());
-    expect(layout.viewport().querySelector('.timeline-item[data-item-id="12.0"]')).not.toBeNull();
-  });
-
-  // meiva:note
-  // Suspected regression: the arrow sets the tail anchor at the start of the ride, so the next
-  // commit trims the oldest rows while the ride is still in flight. The rows above the reader
-  // vanish under the ride (2472px here) and the smooth ride becomes a jump to the clamped end.
-  it("does not trim the reader's history before the ride arrives", () => {
-    const layout = readerAboveTrimmableHistory();
-    fireEvent.click(arrow()!);
-    expect(layout.smoothTarget()).not.toBeNull();
-    expect(useTimelineStore.getState().items).toHaveLength(12);
   });
 });
 

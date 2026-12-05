@@ -124,9 +124,8 @@ export function usePendingMessages(
 
   const onConnectionEvent = useCallback(
     (ev: ConnectionEvent) => {
-      // Banner/closed states are owned by useTimeline on the same shared
-      // connection; reopening refreshes the REST snapshot, and parse failures are
-      // surfaced (deduped) so schema drift doesn't fail silently.
+      // The runtime timeline pool owns the connection banner. Reopening
+      // reconciles the queue, and deduped parse errors expose schema drift.
       switch (ev.type) {
         case "open":
           // The shared composed reconcile refreshes the queue (and the other

@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import Browser, BrowserContext, Page, Route
 
 from base.api_contracts.agent_contract import harness_capabilities
+from tests.e2e._timeline import fixture_timeline_page
 
 # ── The stubbed Home page ──────────────────────────────────────────────
 # The deterministic page the shell-geometry suites drive: a fake EventSource
@@ -83,7 +84,6 @@ API_STUBS: dict[str, object] = {
         "last_probe_at": None,
     },
     "/api/questions/open": _AWAITING_QUESTIONS,
-    "/api/agents/1/timeline": {"items": [], "msg_count": 0, "has_more": False},
     "/api/agents/1/token-usage": {
         "input_tokens": 0,
         "output_tokens": 0,
@@ -189,13 +189,11 @@ def _timeline_items() -> Sequence[Mapping[str, object]]:
 
 _FAKE_SSE_TEMPLATE = """
 (() => {
-  const SNAPSHOT = __SNAPSHOT_JSON__;
   const RECONNECT = __RECONNECT__;
-  const DELTA = __DELTA_JSON__;
   const HB = {"role": "heartbeat"};
   const push = (es, ev, delay) => setTimeout(() => {
     if (es.readyState === 2) return; // closed
-    if (es.onmessage) es.onmessage({ data: JSON.stringify(ev) });
+    if (es.onmessage) es.onmessage({ data: JSON.stringify(es.url.includes("/api/stream") ? { ch: "all", events: [ev] } : ev) });
   }, delay);
   class FakeEventSource {
     static CONNECTING = 0; static OPEN = 1; static CLOSED = 2;
@@ -203,15 +201,13 @@ _FAKE_SSE_TEMPLATE = """
       this.url = url; this.readyState = FakeEventSource.CONNECTING;
       this.onopen = null; this.onmessage = null; this.onerror = null;
       this._timers = [];
-      const all = url.includes("/api/system/all");
+      const all = url.includes("/api/system/all") || url.includes("/api/stream");
       const self = this;
       this._timers.push(setTimeout(() => {
         if (self.readyState === 2) return;
         self.readyState = FakeEventSource.OPEN;
         if (self.onopen) self.onopen({});
         if (all) {
-          push(self, SNAPSHOT, 80);
-          if (DELTA) push(self, DELTA, 250);
           // When enabled, close the stream so a fresh instance re-runs
           // the whole script (the frontend's backoff reopen does `new
           // EventSource(...)` again).
@@ -286,39 +282,20 @@ def work_block_items() -> Sequence[Mapping[str, object]]:
     return items
 
 
-# meiva:note
-# The default conversation as the one `timeline_snapshot` event both stream
-# drivers send: the timer-fed fake starts from it, and a scripted suite seeds the
-# page with it before emitting its own turn.
-# meiva:link tests/e2e/visual/docs/layout-invariants.md
-def timeline_snapshot(items: Sequence[Mapping[str, object]] | None = None) -> dict[str, object]:
-    snapshot_items = _timeline_items() if items is None else items
+def fixture_draft(delta_seq: int, text: str) -> dict[str, object]:
     return {
-        "role": "timeline_snapshot",
+        "role": "timeline_draft",
         "agent_id": 1,
-        "msg_count": len(snapshot_items),
-        "items": list(snapshot_items),
+        "context_id": "fixture",
+        "epoch": 0,
+        "turn_id": "fixture-turn",
+        "block_id": "fixture-reply",
+        "kind": "reply",
+        "delta_seq": str(delta_seq),
+        "op": "append",
+        "text": text,
+        "started_at": "2026-08-07T00:01:00.000Z",
     }
-
-
-# meiva:note
-# The pre-app EventSource fake for one snapshot: `items` replaces the default
-# conversation, and a caller that supplies its own rows gets no streamed delta —
-# the delta appends to an item id only the default conversation has.
-# meiva:link tests/e2e/visual/docs/layout-invariants.md
-def _fake_sse_js(items: Sequence[Mapping[str, object]] | None = None) -> str:
-    snapshot = timeline_snapshot(items)
-    delta = (
-        {"role": "chat_delta", "agent_id": 1, "item_id": "1.33", "content": "streaming tail"}
-        if items is None
-        else None
-    )
-    return _FAKE_SSE_TEMPLATE.replace("__SNAPSHOT_JSON__", json.dumps(snapshot)).replace(
-        "__DELTA_JSON__", json.dumps(delta)
-    )
-
-
-_FAKE_SSE_JS = _fake_sse_js()
 
 
 # meiva:note
@@ -332,7 +309,7 @@ _SCRIPTED_SSE_JS = """
 (() => {
   const CLOSED = 2;
   const streams = [];
-  const systemStreams = () => streams.filter((s) => s.url.includes("/api/system/all"));
+  const systemStreams = () => streams.filter((s) => s.url.includes("/api/system/all") || s.url.includes("/api/stream"));
   class ScriptedEventSource {
     static CONNECTING = 0; static OPEN = 1; static CLOSED = 2;
     constructor(url) {
@@ -352,7 +329,7 @@ _SCRIPTED_SSE_JS = """
     close() { this.readyState = CLOSED; }
   }
   const deliver = (stream, event) => {
-    const message = { data: JSON.stringify(event) };
+    const message = { data: JSON.stringify(stream.url.includes("/api/stream") ? { ch: "all", events: [event] } : event) };
     let delivered = 0;
     if (stream.onmessage) { stream.onmessage(message); delivered += 1; }
     for (const handler of stream._listeners["message"] || []) { handler(message); delivered += 1; }
@@ -393,6 +370,31 @@ def new_context(browser: Browser, width: int) -> BrowserContext:
     return ctx
 
 
+def _fixture_pages(
+    tail: Sequence[Mapping[str, object]],
+    older: Sequence[Sequence[Mapping[str, object]]] | None,
+    *,
+    active: bool,
+) -> dict[str, dict[str, object]]:
+    all_pages = [*(older or ()), tail]
+    head = sum(map(len, all_pages))
+    result: dict[str, dict[str, object]] = {}
+    through = head
+    cursor = ""
+    for page in reversed(all_pages):
+        first = through - len(page) + 1
+        result[cursor] = fixture_timeline_page(
+            page,
+            first=first,
+            head=head,
+            has_more=first > 1,
+            active_turn=active,
+        )
+        cursor = str(first)
+        through = first - 1
+    return result
+
+
 def open_page(
     ctx: BrowserContext,
     base_url: str,
@@ -404,12 +406,13 @@ def open_page(
     scripted_sse: bool = False,
     extra_init_script: str | None = None,
     timeline_items: Sequence[Mapping[str, object]] | None = None,
-    timeline_pages: Mapping[str, object] | None = None,
+    timeline_pages: Sequence[Sequence[Mapping[str, object]]] | None = None,
+    timeline_active: bool = False,
+    agent_running: bool = False,
     settings: Sequence[Mapping[str, object]] | None = None,
 ) -> Page:
     # meiva:note
-    # `timeline_items` replaces the default conversation, and the fake stream and
-    # the `/api/agents/1/timeline` stub agree on it; `settings` replaces the
+    # `timeline_items` replaces the default conversation, and `settings` replaces the
     # `/api/settings` rows, which is how a suite picks a Display mode without
     # clicking through the UI.
     # meiva:link tests/e2e/visual/docs/layout-invariants.md
@@ -421,11 +424,7 @@ def open_page(
     # then renders only the events the suite emits, so a geometry measurement is
     # reproducible from the recorded event list alone.
     # meiva:link tests/e2e/visual/docs/layout-invariants.md
-    fake_sse = (
-        _SCRIPTED_SSE_JS
-        if scripted_sse
-        else (_fake_sse_js(timeline_items) if timeline_items is not None else _FAKE_SSE_JS)
-    )
+    fake_sse = _SCRIPTED_SSE_JS if scripted_sse else _FAKE_SSE_TEMPLATE
     page.add_init_script(fake_sse.replace("__RECONNECT__", json.dumps(reconnect_sse)))
     if extra_init_script is not None:
         # Suites that need another pre-app hook (e.g. the mobile-keyboard
@@ -433,11 +432,21 @@ def open_page(
         # the app's own code, in the order they were added.
         page.add_init_script(extra_init_script)
     if stub_api:
+        rows = _timeline_items() if timeline_items is None else timeline_items
+        pages = _fixture_pages(rows, timeline_pages, active=timeline_active)
+        running_agent = {**_AGENT, "status": "running"}
+        running_stubs: dict[str, object] = {
+            "/api/agents": {"agents": [running_agent], "next_cursor": None},
+            "/api/agents/roster": {"agents": [running_agent], "ancestors": []},
+            "/api/agents/1": {**running_agent, "questions_awaiting_response": []},
+        }
 
         def _stub(route: Route) -> None:
             url = route.request.url
             endpoint = "/api/" + url.split("/api/", 1)[1].split("?", 1)[0]
-            body = API_STUBS.get(endpoint)
+            body: object = API_STUBS.get(endpoint)
+            if agent_running and endpoint in running_stubs:
+                body = running_stubs[endpoint]
             if endpoint == "/api/questions/open":
                 agent_ids = parse_qs(urlsplit(url).query).get("agent_id", [])
                 body = [
@@ -445,15 +454,12 @@ def open_page(
                     for question in _AWAITING_QUESTIONS
                     if not agent_ids or str(question["agent_id"]) in agent_ids
                 ]
-            if timeline_items is not None and endpoint == "/api/agents/1/timeline":
-                body = {
-                    "items": timeline_items,
-                    "msg_count": len(timeline_items),
-                    "has_more": False,
-                }
-            if timeline_pages is not None and endpoint == "/api/agents/1/timeline":
-                before = parse_qs(urlsplit(url).query).get("before", [""])[0]
-                body = timeline_pages.get(before, {"items": [], "msg_count": 0, "has_more": False})
+            if endpoint == "/api/agents/1/timeline/v2":
+                query = parse_qs(urlsplit(url).query)
+                before = query.get("before_seq", [""])[0]
+                body = pages.get(before, fixture_timeline_page([]))
+                if "after_seq" in query:
+                    body = {**body, "items": []}
             if settings is not None and endpoint == "/api/settings":
                 body = {"settings": settings}
             elif open_inspector and endpoint == "/api/settings":

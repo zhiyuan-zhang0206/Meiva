@@ -8,7 +8,7 @@ from typing import Any, cast
 import httpx
 import psycopg
 import pytest
-from playwright.sync_api import Page, Route, expect
+from playwright.sync_api import Page, Response, Route, expect
 
 from base.api_contracts.agent_contract import AgentStatus
 from base.config import settings
@@ -16,6 +16,7 @@ from base.db import Database
 from base.sessions.tests.poll_until import poll_until
 from tests.e2e._credentials import gateway_get, gateway_post
 from tests.e2e._db import enqueue_compact_history_fixture, wait_for_status
+from tests.e2e._timeline import fixture_timeline_page, read_timeline
 from tests.e2e.fakes.scenarios.parked_compact import (
     POST_COMPACT_NARRATION,
     REPLY_1,
@@ -27,9 +28,7 @@ from tests.fixtures.gateway_config import post_spawn
 
 
 def _timeline(gateway_url: str, agent_id: int) -> list[dict[str, Any]]:
-    return gateway_get(
-        f"{gateway_url}/api/agents/{agent_id}/timeline?limit=1000", timeout=90.0
-    ).json()["items"]
+    return read_timeline(gateway_url, agent_id, limit=1000, timeout=90.0)
 
 
 def _wait_kind(gateway_url: str, agent_id: int, kind: str, timeout: float = 60.0) -> None:
@@ -93,15 +92,16 @@ def test_switch_back_at_bottom_stays_there_after_unread_refresh(e2e_env: E2EEnv)
             "show_timestamp": False,
             "source": None,
             "inbound_id": None,
+            "publication_key": f"harness:claude:reply-{index}",
         }
         for index in range(101, 133)
     ]
-    tail = {"items": messages, "msg_count": len(messages), "has_more": False}
+    tail = fixture_timeline_page(messages, agent_id=agent)
     delivery: dict[str, object] = {
         "id": 1,
         "agent_id": agent,
         "mode": "prefix",
-        "source_key": "harness:101.0",
+        "source_key": "harness:claude:reply-101",
         "content": "Reply 101",
         "suggestions": [],
         "created_at": "2026-11-10T00:00:00Z",
@@ -109,27 +109,18 @@ def test_switch_back_at_bottom_stays_there_after_unread_refresh(e2e_env: E2EEnv)
     }
     feed: dict[str, object] = {"mode": "prefix", "seen_id": 0, "items": []}
 
-    def snapshot(route: Route) -> None:
-        response = route.fetch()
-        body = cast(dict[str, object], response.json())
-        body["timeline"] = tail
-        route.fulfill(response=response, json=body)
+    def timeline(route: Route) -> None:
+        body: dict[str, object] = (
+            {**tail, "items": []} if "after_seq=" in route.request.url else tail
+        )
+        route.fulfill(json=body)
 
     def mark_seen(route: Route) -> None:
         feed["seen_id"] = 1
         route.fulfill(json={"seen_id": 1, "advanced": True})
 
     seen_url = f"**/api/keyed/v1/agents/{agent}/user-messages/seen"
-    _ = page.route(
-        re.compile(rf"/api/agents/{agent}/timeline/v2(?:\?|$)"),
-        lambda route: route.fulfill(
-            json={"route": "legacy", "legacy_route": f"/api/agents/{agent}/timeline"}
-        ),
-    )
-    _ = page.route(
-        re.compile(rf"/api/agents/{agent}/timeline(?:\?|$)"), lambda route: route.fulfill(json=tail)
-    )
-    _ = page.route(f"**/api/agents/{agent}/conversation-snapshot", snapshot)
+    _ = page.route(re.compile(rf"/api/agents/{agent}/timeline/v2(?:\?|$)"), timeline)
     _ = page.route(
         re.compile(rf"/api/agents/{agent}/user-messages\?"), lambda route: route.fulfill(json=feed)
     )
@@ -154,7 +145,7 @@ def test_switch_back_at_bottom_stays_there_after_unread_refresh(e2e_env: E2EEnv)
         with (
             page.expect_response(
                 lambda response: (
-                    response.url == f"{gateway_url}/api/agents/{agent}/conversation-snapshot"
+                    f"/api/agents/{agent}/user-messages?" in response.url
                     and response.request.method == "GET"
                 )
             ) as source_read,
@@ -166,7 +157,7 @@ def test_switch_back_at_bottom_stays_there_after_unread_refresh(e2e_env: E2EEnv)
             ) as seen_write,
         ):
             _sidebar_row(page, agent).click()
-        assert source_read.value.ok, "the selected conversation authority read failed"
+        assert source_read.value.ok, "the user message refresh failed"
         assert seen_write.value.ok, "the selected conversation seen update failed"
         page.wait_for_url(re.compile(rf"[?&]agent_id={agent}\b"))
         expect(page.get_by_test_id("cold-load-ring")).to_have_count(0)
@@ -209,9 +200,7 @@ def test_switch_back_after_parked_compact_shows_post_compact_state(
         _sidebar_row(page, agent_b).click()
         page.wait_for_function(f"location.href.includes('agent_id={agent_b}')", timeout=15_000)
 
-        enqueue_compact_history_fixture(agent_a, database=database)
-        _wait_kind(gateway_url, agent_a, "inbound_compact_request")
-        wait_for_status(agent_a, AgentStatus.IDLING.value)
+        _wait_for_parked_compact_sync(page, gateway_url, agent_a, database)
 
         switch_back_reads: list[str] = []
         page.on(
@@ -219,7 +208,7 @@ def test_switch_back_after_parked_compact_shows_post_compact_state(
             lambda req: (
                 switch_back_reads.append(req.url)
                 if (
-                    f"/api/agents/{agent_a}/timeline" in req.url
+                    f"/api/agents/{agent_a}/timeline/v2" in req.url
                     or f"/api/agents/{agent_a}/conversation-snapshot" in req.url
                 )
                 else None
@@ -233,7 +222,7 @@ def test_switch_back_after_parked_compact_shows_post_compact_state(
                     const url = String(input);
                     if (
                         url.includes('/api/agents/' + agentId + '/conversation-snapshot') ||
-                        url.includes('/api/agents/' + agentId + '/timeline')
+                        url.includes('/api/agents/' + agentId + '/timeline/v2')
                     ) {
                         window.__refreshReads.push(url);
                     }
@@ -265,3 +254,32 @@ def test_switch_back_after_parked_compact_shows_post_compact_state(
     finally:
         with contextlib.suppress(httpx.HTTPError):
             gateway_post(f"{gateway_url}/api/agents/{agent_b}/release", timeout=5.0)
+
+
+def _wait_for_parked_compact_sync(
+    page: Page, gateway_url: str, agent: int, database: Database
+) -> None:
+    path = f"/api/agents/{agent}/timeline/v2"
+    scanned = 0
+
+    def capture(response: Response) -> None:
+        nonlocal scanned
+        if response.ok and f"{path}?after_seq=" in response.url:
+            payload = cast(dict[str, str], response.json())
+            scanned = max(scanned, int(payload["scanned_through"]))
+
+    page.on("response", capture)
+    try:
+        enqueue_compact_history_fixture(agent, database=database)
+        _wait_kind(gateway_url, agent, "inbound_compact_request")
+        wait_for_status(agent, AgentStatus.IDLING.value)
+        tail = cast(dict[str, str], gateway_get(f"{gateway_url}{path}", timeout=5).json())
+        head = int(tail["head_seq"])
+
+        def caught_up() -> tuple[bool, object]:
+            page.wait_for_timeout(100)
+            return scanned >= head, (scanned, head)
+
+        poll_until(caught_up, timeout=45, interval=0.1, what="the parked timeline to catch up")
+    finally:
+        page.remove_listener("response", capture)

@@ -247,15 +247,9 @@ def _publish_checkpoint_reference(
     return publication.id
 
 
-def _assert_publication_feed(
-    harness: Harness, expected: list[tuple[int, str]], *, in_current_timeline: bool
-) -> None:
+def _assert_publication_feed(harness: Harness, expected: list[tuple[int, str]]) -> None:
     aid = harness.agent_id
-    body = expected[0][1]
     with gateway_test_client(catalog=harness.catalog) as client:
-        timeline = client.get(f"/api/agents/{aid}/timeline")
-        assert timeline.status_code == 200, timeline.text
-        assert (body in timeline.text) == in_current_timeline
         feed = client.get(f"/api/agents/{aid}/user-messages")
         assert feed.status_code == 200, feed.text
         assert [(row["id"], row["content"]) for row in feed.json()["items"]] == expected
@@ -288,7 +282,6 @@ def test_reference_body_does_not_enter_suggestion_offer(
     _assert_publication_feed(
         harness,
         [(publication_id, body), (sdk[0], sdk_body)],
-        in_current_timeline=in_current_timeline,
     )
     response = post(harness, reply_suggestion_gate_model="liquid-d1.2-ultra")
     assert response.status_code == 200, response.text

@@ -2,8 +2,8 @@
 
 This is the data-layer endpoint: raw state.messages as LangChain
 BaseMessage `model_dump()` dicts, for programmatic consumers (ops scripts /
-other agents / evals). The frontend-facing rendered view (TimelineItem) is
-GET .../timeline and is covered separately in test_timeline.py.
+other agents / evals). The frontend timeline reads V2 runtime events. Its
+contract coverage lives in gateway/tests/history/test_runtime_timeline_v2.py.
 
 Coverage:
   - 404 for a nonexistent agent (programmatic endpoint — a missing agent is a

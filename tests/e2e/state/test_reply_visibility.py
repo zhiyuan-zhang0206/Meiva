@@ -7,8 +7,8 @@ from playwright.sync_api import expect
 
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_CORRECTION
 from base.sessions.tests.poll_until import poll_until
-from tests.e2e._credentials import gateway_get
 from tests.e2e._db import chat_and_wait
+from tests.e2e._timeline import read_timeline
 from tests.e2e.fakes.scenario_recording import model_inputs
 from tests.e2e.fakes.scenarios.message_flow import (
     HIDDEN_REPLY,
@@ -23,9 +23,7 @@ def _chat_items(gateway_url: str, agent_id: int, wanted: tuple[str, ...]) -> lis
 
     def replies_projected() -> tuple[bool, object]:
         nonlocal items
-        items = gateway_get(
-            f"{gateway_url}/api/agents/{agent_id}/timeline?limit=1000", timeout=90.0
-        ).json()["items"]
+        items = read_timeline(gateway_url, agent_id, limit=1000, timeout=90.0)
         payloads = [str(it["payload"]) for it in items if it["kind"] == "agent_chat"]
         return all(payload in payloads for payload in wanted), {"payloads": payloads}
 
@@ -83,9 +81,7 @@ def test_native_inbound_body_survives_live_view_and_cold_reload(e2e_env: E2EEnv)
     page.goto(e2e_env.agent_url)
     page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
     chat_and_wait(e2e_env.agent_id, body)
-    items = gateway_get(
-        f"{e2e_env.gateway_url}/api/agents/{e2e_env.agent_id}/timeline?limit=100"
-    ).json()["items"]
+    items = read_timeline(e2e_env.gateway_url, e2e_env.agent_id, limit=100)
     assert any(item["kind"] == "inbound_chat" and item["payload"] == body for item in items)
     for reload in (False, True):
         if reload:

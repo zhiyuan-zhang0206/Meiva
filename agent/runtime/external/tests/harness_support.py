@@ -34,8 +34,6 @@ from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
-from base.host.boundary.fields import str_field
-from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_sequence
 from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import (
@@ -87,9 +85,7 @@ __all__ = [
     "scalar",
     "scalar_int",
     "silent_engine",
-    "snapshot_items",
     "timeline_inbound_ids",
-    "timeline_items",
     "turn_events",
     "wait_until",
     "with_virtual_clock",
@@ -108,21 +104,6 @@ def scalar_int(row: Sequence[object] | None) -> int:
     value = scalar(row)
     assert isinstance(value, int)
     return value
-
-
-def snapshot_items(events: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
-    found: list[Mapping[str, object]] = []
-    for event in events:
-        items = event.get("items", [])
-        assert is_object_list(items)
-        for item in items:
-            assert is_object_dict(item)
-            found.append(item)
-    return found
-
-
-def timeline_items(events: Sequence[Mapping[str, object]]) -> dict[str, Mapping[str, object]]:
-    return {str_field(item, "item_id"): item for item in snapshot_items(events)}
 
 
 def completed(

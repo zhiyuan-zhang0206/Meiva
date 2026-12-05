@@ -29,7 +29,7 @@ def test_native_duration_revises_only_same_reasoning_id_and_survives_cold_restar
     file = record_file("antigravity", path)
     before = window(file, harness="antigravity").timeline_items
     reasoning = next(item for item in before if item.kind == "agent_reasoning")
-    assert reasoning.reasoning_ms is None
+    assert reasoning.measured_duration_ms is None
     assert any(item.kind == "agent_chat" for item in before)
     native = parse_trajectory(
         {
@@ -64,11 +64,12 @@ def test_native_duration_revises_only_same_reasoning_id_and_survives_cold_restar
     assert len(refresh.items) == 1
     item = refresh.items[0].item
     assert item.item_id == reasoning.item_id
-    assert item.kind == "agent_reasoning" and item.reasoning_ms == 30265
+    assert item.kind == "agent_reasoning" and item.measured_duration_ms == 30265
     assert refresh.turns_closed == 0 and not refresh.pending
     reloaded = window(record_file("antigravity", path), harness="antigravity").timeline_items
-    assert [(i.item_id, i.reasoning_ms) for i in reloaded] == [
-        (i.item_id, 30265 if i.kind == "agent_reasoning" else i.reasoning_ms) for i in before
+    assert [(i.item_id, i.measured_duration_ms) for i in reloaded] == [
+        (i.item_id, 30265 if i.kind == "agent_reasoning" else i.measured_duration_ms)
+        for i in before
     ]
     timing_path(path).unlink()
     lost = reasoning_refresh(
@@ -80,7 +81,7 @@ def test_native_duration_revises_only_same_reasoning_id_and_survives_cold_restar
         unread=UnreadRows(),
     )
     assert lost.items[0].item.item_id == reasoning.item_id
-    assert lost.items[0].item.reasoning_ms is None
+    assert lost.items[0].item.measured_duration_ms is None
     assert record_file("codex", path).revision() == 0
 
 
@@ -118,5 +119,5 @@ def test_native_duration_advances_reasoning_created_at_to_completion_time(tmp_pa
     store_timings(path, native)
     items = window(record_file("antigravity", path), harness="antigravity").timeline_items
     reasoning = next(item for item in items if item.kind == "agent_reasoning")
-    assert reasoning.reasoning_ms == 30265
+    assert reasoning.measured_duration_ms == 30265
     assert reasoning.created_at == "2026-11-17T05:30:30.265000+00:00"
