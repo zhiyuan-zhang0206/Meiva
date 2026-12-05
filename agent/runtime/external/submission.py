@@ -98,7 +98,8 @@ async def commit_handed_locked(
         _AcceptedRow,
         f"""
         WITH requested AS (
-            SELECT * FROM unnest(%(cohort)s::int[], %(ids)s::bigint[], %(keys)s::text[], %(claims)s::timestamptz[])
+            SELECT receipt.cohort, receipt.id, receipt.key, receipt.claimed_at
+            FROM unnest(%(cohort)s::int[], %(ids)s::bigint[], %(keys)s::text[], %(claims)s::timestamptz[])
                 AS receipt(cohort, id, key, claimed_at)
         ), matched AS (
             SELECT r.cohort, r.id, r.key, m.status, m.kind
@@ -114,7 +115,7 @@ async def commit_handed_locked(
                 AND (m.status='claimed' OR
                      (m.status='done' AND m.payload->%(accepted)s::text ? r.key))
         ), whole AS (
-            SELECT m.*
+            SELECT m.id, m.key, m.status, m.kind
             FROM matched m
             WHERE NOT EXISTS (
                 SELECT 1 FROM requested r
