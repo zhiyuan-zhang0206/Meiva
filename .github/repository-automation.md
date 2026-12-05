@@ -47,7 +47,10 @@ scheduled audits also own issues. `actions/sync-ci-issue` uses the job's
 attempt and stores its last observed run and attempt numbers. Each check
 serializes issue writes, and repeated events for the same result leave the
 issue alone. Issues close on a successful run of the same check and reopen
-on recurrence. GitHub repository issue subscriptions deliver notifications.
+on recurrence. A newer run's completed reporting job supersedes an older
+inline result even when there is no open issue. Inline reporting errors are
+visible in Actions and leave the source workflow's verdict intact. GitHub
+repository issue subscriptions deliver notifications.
 
 ## `workflows/cache-warm.yml`
 
@@ -113,7 +116,8 @@ the version constants Meiva downloads outside the lockfiles (zonky Postgres,
 pgvector, otelcol-contrib, uv, pnpm, Grafana)
 against each upstream's newest release. One issue, found by its marker, is
 opened or updated while any advisory is high, critical or ungradable or any
-pin is behind, and closed on a clean run. The PR-time `dependency audit` job in
+pin is behind, and closed on a clean run. The issue links to the audit's run
+summary for the full findings table. The PR-time `dependency audit` job in
 `ci.yml` stays informational and never blocks. The report changes no pin:
 moving one is a dependency upgrade that needs approval. Package acquisition still
 uses its configured transport; only the audit's advisory request selects

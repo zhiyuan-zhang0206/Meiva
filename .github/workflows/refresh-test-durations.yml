@@ -450,13 +450,16 @@ jobs:
   report-verdict:
     needs: [verdict]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
+      !cancelled() && github.repository == 'zhiyuan-zhang0206/Meiva' &&
+      github.ref == 'refs/heads/main' &&
+      contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) &&
       (needs.verdict.result == 'success' || needs.verdict.result == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # Keep issue delivery out of the workflow conclusion read by the release gate.
     continue-on-error: true
     permissions:
+      actions: read
       contents: read
       issues: write
     steps:

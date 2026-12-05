@@ -48,7 +48,7 @@ def test_only_a_daily_schedule_and_dispatch_refresh_the_timings() -> None:
     }
     reporter = jobs["report-verdict"]
     assert reporter["needs"] == ["verdict"]
-    assert reporter["permissions"] == {"contents": "read", "issues": "write"}
+    assert reporter["permissions"] == {"actions": "read", "contents": "read", "issues": "write"}
     assert reporter["continue-on-error"] is True
     assert jobs["plan"]["if"] == "github.ref == 'refs/heads/main'"
     for name in ("measure-static", "measure-backend", "measure-e2e"):

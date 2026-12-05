@@ -48,11 +48,15 @@ jobs:
   report-result:
     needs: [audit]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
+      !cancelled() && github.repository == 'zhiyuan-zhang0206/Meiva' &&
+      github.ref == 'refs/heads/main' &&
+      contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) &&
       (needs.audit.result == 'success' || needs.audit.result == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    continue-on-error: true
     permissions:
+      actions: read
       contents: read
       issues: write
     steps:

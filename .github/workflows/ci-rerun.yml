@@ -129,6 +129,7 @@ jobs:
     # its retry, or explicitly report that GitHub could not start the retry.
     if: >-
       !cancelled() &&
+      github.repository == 'zhiyuan-zhang0206/Meiva' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       (github.event.workflow_run.conclusion == 'success' ||
@@ -181,6 +182,11 @@ jobs:
               ;;
             *) exit 0 ;;
           esac
+
+          if [[ "$SOURCE_EVENT" == push && "$CONCLUSION" != success &&
+                "$SOURCE_ATTEMPT" == 1 && "$RERUN_JOB" != failure ]]; then
+            exit 0
+          fi
 
           # A delayed completion can arrive after another commit has passed.
           # Compare against live GitHub state once, under the same writer lock.

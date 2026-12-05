@@ -2989,7 +2989,7 @@
   "scripts/ci/cli.py": 1,
   "scripts/ci/collection_tracebacks.py": 3,
   "scripts/ci/coverage_gates.py": 8,
-  "scripts/ci/dependency_audit.py": 11,
+  "scripts/ci/dependency_audit.py": 10,
   "scripts/ci/e2e_scope.py": 15,
   "scripts/ci/file_shard_runtime.py": 1,
   "scripts/ci/file_shard_shadow.py": 5,

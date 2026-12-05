@@ -205,11 +205,15 @@ jobs:
   report-result:
     needs: [plan, shard]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
+      !cancelled() && github.repository == 'zhiyuan-zhang0206/Meiva' &&
+      github.ref == 'refs/heads/main' &&
+      contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) &&
       (contains(needs.*.result, 'failure') || (needs.plan.result == 'success' && needs.shard.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    continue-on-error: true
     permissions:
+      actions: read
       contents: read
       issues: write
     steps:

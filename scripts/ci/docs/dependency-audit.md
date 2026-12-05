@@ -1,9 +1,9 @@
 # Weekly dependency audit
 
 `scripts/ci/dependency_audit.py` runs weekly (and on demand) from
-`.github/workflows/scheduled-audits.yml` (job `dependency-audit`). One markdown report carries three
-sections into one tracked GitHub issue, found by its marker and updated in
-place, then closed when a run comes back clean:
+`.github/workflows/scheduled-audits.yml` (job `dependency-audit`). The audit writes a
+three-section Markdown report to the run summary. The separate reporting job
+links that report from a single findings issue and closes the issue on a clean audit.
 
 - Python: `uv audit` over `uv.lock`; the JSON carries no severity, so each
   advisory id is graded through OSV (GitHub's reviewed severity) and an
@@ -37,7 +37,8 @@ A finding is dev-only when every advisory finding carries `dev: true` and reache
 
 The direct `python3 scripts/ci/dependency_audit.py` entry remains standard-library
 only. It supplies command and HTTP transports to the real audit, binary discovery,
-report and issue owners; nested transports are required. Type-only port imports
+and report generation. With `--github-output` it records whether the audit has
+actionable findings for the reporting job. Type-only port imports
 do not load application dependencies. Audit commands keep their 600-second bound,
 GitHub commands 60 seconds and HTTP requests 30 seconds. A nonzero GitHub command
 raises with its captured output; audit commands retain their distinct complete
