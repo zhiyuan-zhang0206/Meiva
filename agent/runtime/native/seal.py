@@ -17,6 +17,7 @@ from base.native_process.runtime_incarnation import (
     CheckpointSeal,
     RowDisposition,
     RuntimeIncarnation,
+    StopTarget,
 )
 
 NATIVE_TIMELINE_TURN = "__meiva_native_timeline_turn"
@@ -93,6 +94,11 @@ def native_checkpoint_seal(
     seal = CheckpointSeal.model_validate(value)
     if incarnation is None or (seal.agent_id, seal.lease_id) != (incarnation.agent_id, lease.id):
         raise ValueError("Native checkpoint targets a different admitted writer")
+    target = StopTarget(incarnation.generation, lease.id, seal.turn)
+    if any(not target.matches_turn(receipt.request.target) for receipt in seal.stop_receipts):
+        raise ValueError("Native checkpoint includes a stop receipt for another turn")
+    if seal.first_stop is not None and not target.matches_turn(seal.first_stop.target):
+        raise ValueError("Native checkpoint first stop targets another turn")
     return seal
 
 

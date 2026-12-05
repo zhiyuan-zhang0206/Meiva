@@ -49,6 +49,7 @@ type DeliveryMode = RuntimeTimelinePage["delivery_mode"];
 
 const itemKind: Partial<Record<Event["kind"], ItemKind>> = {
   input: "inbound_chat",
+  input_ack: "inbound_chat",
   prompt: "system_prompt",
   standing_note: "system_marker",
   system_return: "system_marker",
@@ -416,21 +417,25 @@ export class RuntimeTimelineStore {
     if (mappedKind === undefined) return null;
     if (event.body_state === "available" && event.body) {
       switch (event.body.type) {
-        case "input":
+        case "input_ack":
+        case "input": {
+          const input = event.body.type === "input_ack" ? event.body.input : event.body;
+          if (input == null) return null;
           return {
             ...base,
             kind: "inbound_chat",
-            payload: event.body.text,
-            source: event.body.source ?? null,
-            inbound_id: event.body.inbound_id ?? null,
-            browser_send_id: event.body.browser_send_id ?? null,
-            created_at: event.body.created_at ?? null,
-            quote: event.body.quote ?? null,
-            images: event.body.images ?? null,
-            image_dimensions: event.body.image_dimensions ?? null,
-            files: event.body.files ?? null,
+            payload: input.text,
+            source: input.source ?? null,
+            inbound_id: input.inbound_id ?? null,
+            browser_send_id: input.browser_send_id ?? null,
+            created_at: input.created_at ?? null,
+            quote: input.quote ?? null,
+            images: input.images ?? null,
+            image_dimensions: input.image_dimensions ?? null,
+            files: input.files ?? null,
             show_timestamp: true,
           };
+        }
         case "reply":
           return {
             ...base,
@@ -438,6 +443,7 @@ export class RuntimeTimelineStore {
             payload: event.body.text,
             created_at: event.body.created_at ?? null,
             user_facing: event.body.user_facing,
+            runtimeReplyUnassigned: event.body.attribution === "unassigned",
             publication_key: event.body.publication_key ?? null,
             activity_pending: event.body.activity_pending ?? null,
             show_timestamp: true,

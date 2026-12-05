@@ -38,6 +38,7 @@ _STOP_ELIGIBLE: LiteralString = (
     "(i.payload->'native_stop_target'->>'admission_at')::timestamptz=am.last_admission_at)) "
     "AND (i.payload->'native_stop_request' IS NULL OR ("
     "i.payload->'native_stop_request'->>'lease_id'=am.write_lease_id::text AND "
+    "i.payload->'native_stop_request'->>'generation'=am.runtime_generation::text AND "
     "(i.payload->'native_stop_request'->>'admission_at')::timestamptz=am.last_admission_at "
     "AND i.payload->'native_stop_request'->>'turn'=%s::text)) "
     "ORDER BY i.id LIMIT 1 FOR UPDATE OF i"
@@ -171,6 +172,7 @@ async def fence_retired_stops(
             "AND i.payload->'native_stop_result' IS NULL "
             "AND ((i.payload->'native_stop_request' IS NOT NULL AND ("
             "i.payload->'native_stop_request'->>'lease_id'<>am.write_lease_id::text OR "
+            "i.payload->'native_stop_request'->>'generation'<>am.runtime_generation::text OR "
             "(i.payload->'native_stop_request'->>'admission_at')::timestamptz<>am.last_admission_at "
             "OR i.payload->'native_stop_request'->>'turn'<>%s::text)) "
             "OR (i.payload->'native_stop_target' IS NOT NULL AND ("
@@ -226,6 +228,11 @@ async def seal_unwound_stop(
     receipt: StopReceipt,
     first_stop: StopRequest | None,
 ) -> None:
+    lease = incarnation.write_lease
+    if lease is None or not receipt.request.target.matches_owner(incarnation.generation, lease.id):
+        return
+    if first_stop is not None and not receipt.request.target.matches_turn(first_stop.target):
+        raise ValueError("Native first stop targets a different turn")
     agent_id = incarnation.agent_id
     async with async_write_transaction(pool) as conn, conn.cursor(row_factory=tuple_row) as cursor:
         await lock_inbound_owner(conn, agent_id, incarnation=incarnation)

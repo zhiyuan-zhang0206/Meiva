@@ -193,6 +193,7 @@ class RuntimeReplyBody(BaseModel):
     text: str
     created_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
     user_facing: bool = True
+    attribution: Literal["unassigned"] | None = Field(default=None, exclude_if=_omitted_when_none)
     publication_key: str | None = Field(default=None, exclude_if=_omitted_when_none)
     activity_pending: bool | None = Field(default=None, exclude_if=_omitted_when_none)
 
@@ -254,6 +255,7 @@ class RuntimeInputAckBody(BaseModel):
 
     type: Literal["input_ack"] = "input_ack"
     inbound_id: AgentId
+    input: RuntimeInputBody | None = Field(default=None, exclude_if=_omitted_when_none)
 
 
 class RuntimeMembershipBody(BaseModel):

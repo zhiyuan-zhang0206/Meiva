@@ -25,10 +25,8 @@ from base.lm.harness.antigravity.transcript.input_store import (
     record_sent_input,
     resolve_inputs,
     row_input_key,
-    settle_inputs,
     text_sha256,
     unbound_inputs,
-    verified_received_keys,
 )
 from base.lm.harness.delivery import ImageBlock, TextBlock
 from base.lm.harness.events import InputLost, InputRejected
@@ -261,7 +259,7 @@ def test_sealed_input_matching_uses_only_the_verified_rows(tmp_path: Path) -> No
     assert file.bytes_read == end
 
 
-def test_settle_inputs_returns_ledger_bound_and_legacy_keys_and_rejects_spoofing(
+def test_projection_binding_retains_explicit_legacy_delivery_proof(
     tmp_path: Path,
 ) -> None:
     record = tmp_path / "transcript_full.jsonl"
@@ -286,11 +284,7 @@ def test_settle_inputs_returns_ledger_bound_and_legacy_keys_and_rejects_spoofing
     assert bound_rows[1].get(ROW_KEY) == "steer-1"
     assert ROW_KEY not in bound_rows[3]
 
-    settled = settle_inputs(bound_rows, fresh, ["steer-1", "legacy", "spoof"])
-    assert settled == {"steer-1", "legacy"}
+    assert fresh is not None
+    record_bound_inputs(*fresh)
     assert load_ledger(inputs_path(record)).bound == {file_rows[1].offset: "steer-1"}
-    assert (
-        verified_received_keys([{"type": "PLANNER_RESPONSE", ROW_KEY: "steer-1"}], ["steer-1"])
-        == set()
-    )
-    assert legacy_received_keys(bound_rows, ["steer-1", "legacy"]) == {"legacy"}
+    assert legacy_received_keys(bound_rows, ["steer-1", "legacy", "spoof"]) == {"legacy"}

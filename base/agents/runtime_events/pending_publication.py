@@ -1,10 +1,10 @@
 from base64 import urlsafe_b64encode
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, Connection
 
 from base.agents.runtime_events.model import (
     EffectIntent,
@@ -15,7 +15,7 @@ from base.agents.runtime_events.model import (
 from base.agents.runtime_events.record_publication import RecordPublicationBoundary
 from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.db.rows import aquery_all
+from base.db.rows import aquery_all, query_all
 from base.log import logger
 
 _PENDING = "timeline-publication-pending:"
@@ -23,6 +23,36 @@ _REPORTED = "timeline-publication-unattributed:"
 _DUPLICATE = "timeline-publication-duplicate:"
 _CONTRADICTED = "timeline-publication-contradicted:"
 _OBSERVATION = "timeline-reply-observation:"
+
+
+@dataclass(frozen=True)
+class _PendingSource:
+    source_key: bytes
+
+
+def unassigned_publication_sources(
+    conn: Connection, agent_id: int, bindings_by_source: Mapping[bytes, UUID]
+) -> set[bytes]:
+    if not bindings_by_source:
+        return set()
+    rows = query_all(
+        conn,
+        _PendingSource,
+        """
+        SELECT candidate.source_key
+        FROM unnest(%s::bytea[], %s::uuid[]) AS candidate(source_key, binding_id)
+        WHERE EXISTS (
+            SELECT 1 FROM runtime_source_facts f
+            WHERE f.binding_id=candidate.binding_id AND f.source_kind='record'
+              AND f.fact_key LIKE %s || encode(candidate.source_key, 'hex') || ':%%'
+        ) AND NOT EXISTS (
+            SELECT 1 FROM agent_runtime_effects e
+            WHERE e.agent_id=%s AND e.kind='publication' AND e.source_key=candidate.source_key
+        )
+        """,
+        (list(bindings_by_source), list(bindings_by_source.values()), _PENDING, agent_id),
+    )
+    return {row.source_key for row in rows}
 
 
 @dataclass(frozen=True)

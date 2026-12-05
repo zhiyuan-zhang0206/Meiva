@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from base.lm.harness.antigravity.reconciliation.queue_files import reconcile_acp_inputs
+from base.lm.harness.antigravity.reconciliation.tests.test_reconcile import home_with_queue
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
     inputs_path,
@@ -37,14 +38,22 @@ def sent(path: Path, key: str, text: str, floor: int = 0) -> None:
     )
 
 
-def test_an_input_sent_then_recorded_is_in_context_even_if_the_host_died_before_binding_it(
+def test_an_equal_record_after_two_sends_does_not_confirm_either_attempt(
     tmp_path: Path,
 ) -> None:
     path = record_of(tmp_path)
-    sent(path, "k1", "B")
-    write(path, "B")
-    answers = reconcile_acp_inputs(tmp_path, SESSION, ["k1"])
-    assert answers == {"k1": Reconciliation.IN_CONTEXT}
+    sent(path, "unwritten-before-crash", "continue")
+    sent(path, "written-after-crash", "continue")
+    write(path, "continue")
+
+    answers = reconcile_acp_inputs(
+        tmp_path, SESSION, ["unwritten-before-crash", "written-after-crash"]
+    )
+
+    assert answers == {
+        "unwritten-before-crash": Reconciliation.UNKNOWN,
+        "written-after-crash": Reconciliation.UNKNOWN,
+    }
 
 
 def test_same_text_without_ledger_or_marker_does_not_confirm_delivery(tmp_path: Path) -> None:
@@ -74,7 +83,9 @@ def test_a_row_with_a_legacy_marker_confirms_the_key_it_names(tmp_path: Path) ->
     assert answers == {"k1": Reconciliation.IN_CONTEXT, "k2": Reconciliation.UNKNOWN}
 
 
-def test_bound_input_in_oversized_transcript_reconciles_in_context(tmp_path: Path) -> None:
+def test_bound_input_in_oversized_transcript_only_retains_a_display_association(
+    tmp_path: Path,
+) -> None:
     path = record_of(tmp_path)
     pad = b'{"type":"PLANNER_RESPONSE","content":"' + b"x" * (MAX_BLOCK_BYTES + 1024) + b'"}\n'
     row = (
@@ -87,12 +98,12 @@ def test_bound_input_in_oversized_transcript_reconciles_in_context(tmp_path: Pat
 
     answers = reconcile_acp_inputs(tmp_path, SESSION, ["k-bound", "k-missing"])
     assert answers == {
-        "k-bound": Reconciliation.IN_CONTEXT,
+        "k-bound": Reconciliation.UNKNOWN,
         "k-missing": Reconciliation.UNKNOWN,
     }
 
 
-def test_unbound_sent_input_in_oversized_transcript_tail_reconciles_in_context(
+def test_unbound_sent_input_in_oversized_transcript_tail_is_unknown(
     tmp_path: Path,
 ) -> None:
     path = record_of(tmp_path)
@@ -106,6 +117,22 @@ def test_unbound_sent_input_in_oversized_transcript_tail_reconciles_in_context(
 
     answers = reconcile_acp_inputs(tmp_path, SESSION, ["k-tail", "k-other"])
     assert answers == {
-        "k-tail": Reconciliation.IN_CONTEXT,
+        "k-tail": Reconciliation.UNKNOWN,
         "k-other": Reconciliation.UNKNOWN,
+    }
+
+
+def test_native_queue_evidence_controls_recovery_when_a_heuristic_binding_exists(
+    tmp_path: Path,
+) -> None:
+    home = home_with_queue(tmp_path)
+    path = record_of(home)
+    write(path, "continue")
+    sent(path, "k-waiting", "continue")
+    record_bound_inputs(inputs_path(path), {0: "k-waiting"})
+
+    assert reconcile_acp_inputs(home, SESSION, ["k-waiting", "k-delivered", "k-missing"]) == {
+        "k-waiting": Reconciliation.PERSISTED_UNDELIVERED,
+        "k-delivered": Reconciliation.IN_CONTEXT,
+        "k-missing": Reconciliation.UNKNOWN,
     }

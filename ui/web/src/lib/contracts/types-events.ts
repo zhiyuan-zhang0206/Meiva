@@ -35,6 +35,7 @@ export interface BackendTimelineItem {
   readonly runtimeSeq?: string;
   readonly runtimeTurnBoundary?: "turn_opened" | "turn_ended";
   readonly runtimeQuoteEligible?: boolean;
+  readonly runtimeReplyUnassigned?: boolean;
   readonly llmWaiting?: boolean;
   readonly interrupted?: boolean;
   readonly execPending?: true;

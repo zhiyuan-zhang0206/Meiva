@@ -39,12 +39,7 @@ from base.lm.harness import (
     TurnStarted,
     Usage,
 )
-from base.lm.harness.antigravity.transcript.input_store import (
-    inputs_path,
-    record_bound_inputs,
-    record_sent_input,
-    text_sha256,
-)
+from base.lm.harness.antigravity.transcript.input_store import text_sha256
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.record_file import UnreadRows
 from base.native_process.runtime_incarnation import RuntimeIncarnation
@@ -246,15 +241,8 @@ class MatrixTurn:
         )
         await _seal_record(recovery, owner, self.machine)
         if self.harness == "antigravity":
-            offset = record.stat().st_size
-            ledger = inputs_path(record)
-            record_sent_input(
-                ledger, key=key, min_offset=offset, text_sha256=text_sha256(_INPUT), image_count=0
-            )
-            _append_rows(record, opening)
-            record_bound_inputs(ledger, {offset: key})
-        else:
-            _append_rows(record, opening)
+            opening["content"] = _agy_legacy_input(key, _INPUT)
+        _append_rows(record, opening)
         payloads: list[str] = []
         observer = ExternalDrafts(pool, owner, _MODE, payloads.append, None, clock=system_clock())
         await observer.observe(
@@ -379,15 +367,6 @@ class StartedTurn:
         session = self.source.session
         assert session is not None
         record = self.source._record_path(session)
-        offset = record.stat().st_size
-        ledger = inputs_path(record)
-        record_sent_input(
-            ledger,
-            key=input_key,
-            min_offset=offset,
-            text_sha256=text_sha256(input_text),
-            image_count=0,
-        )
         confirmed_reply = f"Confirmed reply after live stream ({self.source.harness})"
         _append_rows(
             record,
@@ -395,7 +374,7 @@ class StartedTurn:
                 "type": "USER_INPUT",
                 "status": "DONE",
                 "created_at": _STAMP,
-                "content": input_text,
+                "content": _agy_legacy_input(input_key, input_text),
             },
             {
                 "type": "PLANNER_RESPONSE",
@@ -404,7 +383,6 @@ class StartedTurn:
                 "content": confirmed_reply,
             },
         )
-        record_bound_inputs(ledger, {offset: input_key})
         async with AsyncConnectionPool[AsyncConnection](
             self.source.dsn, min_size=0, max_size=2, open=False
         ) as pool:
@@ -463,6 +441,10 @@ class StartedTurn:
             self.owner,
         )
         _ = await writer.aput(config, checkpoint, {"source": "loop", "step": 1}, versions)
+
+
+def _agy_legacy_input(key: str, text: str) -> str:
+    return f"<USER_REQUEST>\n<!-- meiva-input:{text_sha256(key)} -->\n{text}\n</USER_REQUEST>"
 
 
 def _record_recovery(pool: AsyncConnectionPool) -> RecordRecovery:

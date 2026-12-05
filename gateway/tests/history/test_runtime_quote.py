@@ -15,11 +15,13 @@ from base.agents.runtime_events.model import key_bytes
 from base.api_contracts.runtime_event import RuntimeBodyState
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.config import settings
+from gateway.agents.history.runtime_timeline import resolve_quote_body
 from gateway.message_admission.quote_source import (
     ResolveRuntimeQuote,
     RuntimeQuoteAppState,
     resolve_runtime_quote,
 )
+from gateway.tests.auth.gateway_config import gateway_test_client
 from gateway.tests.events.test_questions_endpoint import seed_agent
 
 pytestmark = pytest.mark.usefixtures("gateway_data_plane")
@@ -56,7 +58,9 @@ def _make_request(pool: object, resolver: ResolveRuntimeQuote) -> Request:
     state = RuntimeQuoteAppState(
         {
             "db_pool": pool,
-            "gateway_config": SimpleNamespace(user_delivery_mode=UserDeliveryMode.PREFIX),
+            "gateway_config": SimpleNamespace(
+                user_delivery_mode=UserDeliveryMode.PREFIX, timeline_read_timeout_seconds=3.0
+            ),
             "resolve_runtime_quote_body": resolver,
         }
     )
@@ -202,3 +206,54 @@ def test_resolve_runtime_quote_returns_422_when_row_missing_or_out_of_scope(
 
     assert exc_info.value.status_code == 422
     assert exc_info.value.detail == "Quote source is outside the current conversation scope"
+
+
+def test_quote_and_reload_an_accepted_inbox_input_without_record_coordinates(
+    db_conn: psycopg.Connection,
+) -> None:
+    agent = seed_agent(db_conn)
+    other_agent = seed_agent(db_conn)
+    context, block = uuid4(), uuid4()
+    key = source_key(agent, "input", str(block), "input_ack")
+    bare_key = source_key(agent, "input", "legacy", "input_ack")
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
+            "VALUES (%s,0,'antigravity','birth') "
+            "ON CONFLICT (agent_id,seq) DO UPDATE SET harness='antigravity'",
+            (agent,),
+        )
+        row = db_conn.execute(
+            "INSERT INTO inbound_messages(agent_id,kind,source,content,status) "
+            "VALUES (%s,'chat','user','Accepted browser message','done') RETURNING id",
+            (agent,),
+        ).fetchone()
+        assert row is not None
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active,last_seq,retention_floor) "
+            "VALUES (%s,0,%s,true,2,0)",
+            (agent, context),
+        )
+        for seq, event_key, event_block in ((1, key, block), (2, bare_key, None)):
+            _ = db_conn.execute(
+                "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
+                "semantic_digest,provenance,visible,quote_eligible,block_id,fact_ref) "
+                "VALUES (%s,%s,0,%s,'input_ack',%s,%s,'inbound',true,false,%s,%s)",
+                (agent, seq, context, key_bytes(event_key), bytes(32), event_block, row[0]),
+            )
+    with gateway_test_client() as client:
+        page = client.get(f"/api/agents/{agent}/timeline/v2").json()
+    assert page["quote_eligible"] == ["1"]
+    assert page["items"][0]["body"]["input"]["text"] == "Accepted browser message"
+    assert page["items"][0]["body"]["input"]["inbound_id"] == row[0]
+    assert page["items"][1]["body"].get("input") is None
+
+    query = QuoteV2(source_key=key, seq="1", selection="browser message")
+    with ConnectionPool(settings.data_plane.db_url, min_size=1, max_size=2) as pool:
+        req = _make_request(pool, resolve_quote_body)
+        quote = asyncio.run(resolve_runtime_quote(req, agent, query))
+        with pytest.raises(HTTPException, match="outside the current conversation scope"):
+            _ = asyncio.run(resolve_runtime_quote(req, other_agent, query))
+    assert quote.source_item_id == key
+    assert quote.author == "user"
+    assert quote.text == "browser message"

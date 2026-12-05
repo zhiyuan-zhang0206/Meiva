@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from agent.db import ClaimedInbound
 from agent.preparation.inbound import is_human_wake_item
 from base.agents.context import MeivaContext
-from base.agents.messages.harness_input_key import recorded_input_key, row_input_key
+from base.agents.messages.harness_input_key import recorded_input_key
 from base.agents.messages.inbound import (
     EXTERNAL_DEFERRED,
     EXTERNAL_RESERVATION_FIELD,
@@ -37,7 +37,6 @@ from .harness_inbox import (
     CommitNotification,
     apply_reconciled,
     claimed_deliverable,
-    commit_reconciled,
     defer_reconciliation,
     is_passive,
     mark_unconfirmed,
@@ -45,6 +44,7 @@ from .harness_inbox import (
     requeue_handed,
     settle_halted_turn,
 )
+from .submission import commit_handed
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,8 +179,8 @@ class DeliveryRecovery:
     async def halt(self, attempt: HaltedAttempt) -> HaltedSettlement:
         decision = await self._halt_inputs(attempt)
         for entry in decision.commit_answered:
-            await commit_reconciled(self.ctx, self.agent_id, [entry], direct=self.direct)
-            self.on_commit(human_input=entry.human)
+            if await commit_handed(self.ctx, self.agent_id, [entry], direct=self.direct):
+                self.on_commit(human_input=entry.human)
         requeued = await settle_halted_turn(
             self.ctx,
             self.agent_id,
@@ -326,4 +326,4 @@ def _advance_queue(work: ContinuationWork, keep: tuple[Handed, ...]) -> Recovery
 
 
 def _handed_of(row: ClaimedInbound) -> Handed:
-    return Handed(row_input_key(row.id, row.payload), row.id, human=is_human_wake_item(row))
+    return Handed.from_claim(row, human=is_human_wake_item(row))

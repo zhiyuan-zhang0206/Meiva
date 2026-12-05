@@ -28,7 +28,11 @@ from base.lm.harness.antigravity.reconciliation.opening import AgyOpening, Sessi
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
 from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.timing_refresh import TimingRefresh, fetch_descendants
-from base.lm.harness.antigravity.transcript.input_store import drop_input, log_prompt, settle_inputs
+from base.lm.harness.antigravity.transcript.input_store import (
+    drop_input,
+    log_prompt,
+    observe_inputs,
+)
 from base.lm.harness.antigravity.transcript.snapshot import PrefixReader, TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
 from base.lm.harness.base_session import (
@@ -488,7 +492,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._invalidate_background_wait()
         match update.get("sessionUpdate"):
             case "user_message_chunk" if turn is not None:
-                self._ack_inputs(turn, self._transcript())
+                self._observe_transcript_inputs(turn, self._transcript())
             case "usage_update":
                 self.request_timing_refresh()
                 if turn is None:
@@ -601,9 +605,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         latest = request == turn.latest
         if latest:
             self._invalidate_background_wait()
-        transcript, key = self._transcript(), turn.requests.pop(request)
-        self._ack_inputs(turn, transcript)
+        key = turn.requests.pop(request)
         reason, error = turn.prompt_stop(request, response)
+        if reason is not None and reason != "cancelled":
+            self._ack_input(turn, key)
+        transcript = self._transcript()
+        self._observe_transcript_inputs(turn, transcript)
         if reason is None:
             self._apply(self._ledger.lost(key))
             if latest and turn.requests:
@@ -611,8 +618,6 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             elif latest:
                 self._fail_prompt_turn(RuntimeError(f"agy ACP prompt failed: {error!r}"))
             return
-        if reason != "cancelled":
-            self._ack_input(turn, key)
         if not latest:
             return
         projection = self._projection
@@ -623,8 +628,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         turn.stop_deadline = self._monotonic() + self.config.background_reply_seconds
         self._replay(turn, projection, transcript)
 
-    def _ack_inputs(self, turn: PromptTurn, transcript: TranscriptSnapshot) -> None:
-        for key in settle_inputs(transcript.rows, transcript.fresh, (*turn.keys, *self._adopted)):
+    def _observe_transcript_inputs(self, turn: PromptTurn, transcript: TranscriptSnapshot) -> None:
+        for key in observe_inputs(transcript.rows, transcript.fresh, (*turn.keys, *self._adopted)):
             self._ack_input(turn, key)
 
     def _ack_input(self, turn: PromptTurn, key: str) -> None:
@@ -689,21 +694,19 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             if self._transport is not transport or not await transport.acp.watch_stdout():
                 return
             transport.observe_children()
-            if (error := self._watch_output()) is not None:
-                self._retire_transport(transport, RuntimeError(error))
-                return
+            self._watch_output()
             turn = self._prompt_turn
             if turn is not None:
                 unacked = any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)
                 transcript = self._subagents.changed_parent(self._session_id, turn, retry=unacked)
                 if transcript is not None:
-                    self._ack_inputs(turn, transcript)
+                    self._observe_transcript_inputs(turn, transcript)
                 self._observe_parent_activity(turn, transcript.rows if transcript else None)
             if self._adopted and self._transport is transport:
                 await self._ack_adopted(transport)
 
-    def _watch_output(self) -> str | None:
-        projection, turn, mono = self._projection, self._prompt_turn, self._monotonic()
+    def _watch_output(self) -> None:
+        projection, turn = self._projection, self._prompt_turn
         now = self._clock.now().timestamp()
         deadline = self._background.reply_deadline()
         if turn is None:
@@ -713,12 +716,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         ):
             self._replay(turn, projection, self._transcript(), allow_unbound=True)
             turn = self._prompt_turn
-        if turn is not None and turn.stop_reason and mono >= turn.stop_deadline:
-            return "agy ACP output attribution timed out"
         if self._background.tick(foreground_active=turn is not None):
             self._recycle_when_idle = True
             self._recycle_idle_peer()
-        return None
 
     async def _ack_adopted(self, transport: AgyTransport) -> None:
         try:

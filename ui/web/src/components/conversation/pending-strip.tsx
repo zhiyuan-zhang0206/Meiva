@@ -67,8 +67,8 @@ export function PendingStrip({
   const t = useTranslations("pendingStrip");
   const queued = userPending(items);
   const showDelivering = deliveringBatch?.state === "pending";
-  const totalCount = queued.length + (showDelivering ? 1 : 0);
-  if (totalCount === 0 && sendingChat === null) return null;
+  const hasOtherRows = queued.length > 0 || showDelivering;
+  if (!hasOtherRows && sendingChat === null) return null;
   // meiva:note
   // The strip floats in the blank space between the last row and the composer (the timeline's
   // footer), on an opaque surface so rows scrolled beneath it stay hidden. One queued message fits
@@ -83,7 +83,13 @@ export function PendingStrip({
       <div className="border-t border-border py-1">
         <div className={cn("items-center gap-1.5 font-medium", FLEX)}>
           <Clock className="size-3 shrink-0" />
-          {totalCount > 0 ? t("pending", { count: totalCount }) : <span role="status">{t("sending")}</span>}
+          <span role="status">
+            {queued.length > 0
+              ? t("queued", { count: queued.length })
+              : showDelivering
+                ? t("delivering", { count: deliveringBatch.files.length })
+                : t("sending")}
+          </span>
         </div>
         <ScrollArea className="mt-0.5" viewportClassName="max-h-36">
         <ul className="space-y-1.5">
@@ -158,7 +164,7 @@ export function PendingStrip({
           })}
           {sendingChat !== null ? (
             <PendingRow testId="pending-sending-chat" quote={sendingChat.quote}>
-              {totalCount > 0 ? <span role="status" className="shrink-0">{t("sending")}</span> : null}
+              {hasOtherRows ? <span role="status" className="shrink-0">{t("sending")}</span> : null}
               <span className="truncate">{sendingChat.content}</span>
             </PendingRow>
           ) : null}

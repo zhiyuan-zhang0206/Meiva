@@ -475,7 +475,7 @@ describe("home server-authoritative send lifecycle", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(screen.getByTestId("pending-sending-chat").textContent).toBe("server truth");
     expect(screen.getByRole("status", { name: "" }).textContent).toBe("Sending…");
-    expect(screen.queryByText("1 pending")).toBeNull();
+    expect(screen.queryByText("Received by Meiva")).toBeNull();
     await waitFor(() => expect(transport.sendMessage).toHaveBeenCalledTimes(2));
     expect(transport.sendMessage.mock.calls[1][2]).toMatch(/^web-send:/);
     expect(transport.sendMessage.mock.calls[1][2]).toBe(transport.sendMessage.mock.calls[0][2]);
@@ -488,7 +488,7 @@ describe("home server-authoritative send lifecycle", () => {
     await waitFor(() => expect(input.value).toBe(""));
     expect(screen.queryByTestId("pending-sending-chat")).toBeNull();
     expect(screen.getByTestId("pending-strip").textContent).toContain("server truth");
-    expect(screen.getByText("1 pending")).toBeDefined();
+    expect(screen.getByText("Received by Meiva")).toBeDefined();
     await waitFor(() => {
       expect(hooksState.retryTimeline).toHaveBeenCalledTimes(1);
       expect(transport.getPendingMessages).toHaveBeenCalled();

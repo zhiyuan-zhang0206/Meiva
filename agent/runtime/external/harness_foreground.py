@@ -13,6 +13,8 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 
 from agent.runtime.external.harness_render import fit_input_images, skipped_images_note
+from base.agents.messages.harness_input_key import row_input_key
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.reply_intent import parse_reply_visibility
 from base.lm.harness import (
     AssistantText,
@@ -42,6 +44,7 @@ from base.lm.harness import (
     TurnStarted,
 )
 from base.lm.harness.engine import HarnessTurn
+from base.native_process.runtime_incarnation import ClaimAttempt, RowDisposition
 
 __all__ = [
     "RESUME_AFTER_RESTART",
@@ -52,6 +55,7 @@ __all__ = [
     "Handed",
     "Reconciled",
     "Requeue",
+    "Retain",
     "Settlement",
     "TurnProtocol",
     "event_generation",
@@ -75,6 +79,16 @@ class Handed:
     inbound_id: int | None
     human: bool = False
     carried: tuple[int, ...] = ()
+    attempts: tuple[ClaimAttempt, ...] = ()
+
+    @classmethod
+    def from_claim(cls, row: ClaimedInbound, *, human: bool = False) -> Handed:
+        attempts = (
+            (ClaimAttempt(row_id=row.id, claimed_at=row.claimed_at),)
+            if row.claimed_at is not None
+            else ()
+        )
+        return cls(row_input_key(row.id, row.payload), row.id, human=human, attempts=attempts)
 
     @property
     def row_ids(self) -> tuple[int, ...]:
@@ -91,6 +105,7 @@ def merge_handed(parts: Sequence[tuple[Handed, bool]]) -> Handed:
         primary.inbound_id,
         any(h.human for h, _ in parts),
         tuple(i for h, _ in parts for i in h.row_ids if i != primary.inbound_id),
+        tuple(attempt for h, _ in parts for attempt in h.attempts),
     )
 
 
@@ -106,7 +121,29 @@ class Requeue:
     reason: str
 
 
-Settlement = Commit | Requeue
+@dataclass(frozen=True, slots=True)
+class Retain:
+    handed: Handed
+
+
+Settlement = Commit | Requeue | Retain
+
+
+# meiva:link agent/graph/docs/harness-foreground.md
+def _input_disposition(
+    evidence: InputInContext | InputLost | InputRejected | Reconciliation, *, direct: bool
+) -> RowDisposition | None:
+    match evidence:
+        case InputInContext() | Reconciliation.IN_CONTEXT:
+            return RowDisposition.CONSUME
+        case InputRejected():
+            return RowDisposition.DEFER
+        case InputLost() | Reconciliation.NOT_FOUND if not direct:
+            return RowDisposition.DEFER
+        case InputLost() | Reconciliation.NOT_FOUND | Reconciliation.UNKNOWN:
+            return RowDisposition.UNKNOWN
+        case Reconciliation.PERSISTED_UNDELIVERED:
+            return None
 
 
 # meiva:note
@@ -161,14 +198,20 @@ class Foreground:
     def hand(self, batch: tuple[Handed, ...]) -> Foreground:
         return replace(self, handed=(*self.handed, *batch))
 
-    # meiva:note
-    # A frame of an earlier process than the one this foreground reads. Turn names restart with every
-    # session and input keys are reused by a re-delivery, so such a frame could end the wrong turn or settle
-    # a re-delivered input: it is dropped before anything reads it. A frame that carries no generation
-    # (0) is not judged.
-    def is_stale(self, event: BridgeEvent) -> bool:
+    # meiva:link agent/graph/docs/harness-foreground.md
+    def is_stale(
+        self, event: BridgeEvent, *, live_generation: int | None = None, direct: bool = False
+    ) -> bool:
         generation = event_generation(event)
-        return generation is not None and 0 < generation < self.generation
+        if generation is None:
+            return False
+        if 0 < generation < self.generation:
+            return True
+        if live_generation is None:
+            return False
+        if direct and isinstance(event, (InputInContext, InputRejected, InputLost)):
+            return generation != live_generation
+        return isinstance(event, SessionFailed) and generation > 0 and generation != live_generation
 
     # meiva:note
     # Inputs that were certainly never handed over (the session could not take them) leave the unsettled
@@ -177,7 +220,7 @@ class Foreground:
         return replace(self, handed=tuple(h for h in self.handed if h.key not in keys))
 
     def on_event(
-        self, event: BridgeEvent, *, reply_current: bool = True
+        self, event: BridgeEvent, *, reply_current: bool = True, direct: bool = False
     ) -> tuple[Foreground, tuple[Settlement, ...]]:
         if self.is_stale(event):
             return self, ()
@@ -196,9 +239,8 @@ class Foreground:
                     awaiting_reply_turns=self.awaiting_reply_turns - {turn_id},
                     replied_turns=self.replied_turns - {turn_id},
                 ), ()
-            case InputInContext(key=key, turn_id=turn_id):
-                updated, settlements = self._settle(key, lambda h: Commit(h, turn_id))
-                return (updated._on_committed(turn_id) if settlements else updated), settlements
+            case InputInContext() | InputRejected() | InputLost():
+                return self._observe_input(event, direct=direct)
             case (
                 ToolUse(turn_id=turn_id, parent_tool_use_id=None)
                 | ToolResult(turn_id=turn_id, parent_tool_use_id=None)
@@ -209,12 +251,23 @@ class Foreground:
                 return self._rearm(turn_id), ()
             case AssistantText(turn_id=turn_id, text=text) if text.strip() and reply_current:
                 return self._mark_replied(turn_id), ()
-            case InputRejected(key=key, reason=reason):
-                return self._settle(key, lambda h: Requeue(h, reason))
-            case InputLost(key=key):
-                return self._settle(key, lambda h: Requeue(h, "the harness lost the input"))
             case _:
                 return self, ()
+
+    def _observe_input(
+        self, event: InputInContext | InputRejected | InputLost, *, direct: bool
+    ) -> tuple[Foreground, tuple[Settlement, ...]]:
+        disposition = _input_disposition(event, direct=direct)
+        if disposition is RowDisposition.CONSUME and isinstance(event, InputInContext):
+            turn_id = event.turn_id
+            updated, settlements = self._settle(event.key, lambda handed: Commit(handed, turn_id))
+            return (updated._on_committed(turn_id) if settlements else updated), settlements
+        if disposition is RowDisposition.DEFER:
+            reason = (
+                event.reason if isinstance(event, InputRejected) else "the harness lost the input"
+            )
+            return self._settle(event.key, lambda handed: Requeue(handed, reason))
+        return self._settle(event.key, Retain)
 
     def _on_committed(self, turn_id: str) -> Foreground:
         if turn_id not in self.turns:
@@ -303,17 +356,15 @@ def plan_reconciliation(
     keep: list[Handed] = []
     unknown: list[Handed] = []
     for entry in handed:
-        match answers.get(entry.key, Reconciliation.UNKNOWN):
-            case Reconciliation.IN_CONTEXT:
+        match _input_disposition(answers.get(entry.key, Reconciliation.UNKNOWN), direct=direct):
+            case RowDisposition.CONSUME:
                 commit.append(entry)
-            case Reconciliation.NOT_FOUND if not direct:
+            case RowDisposition.DEFER:
                 requeue.append(entry)
-            case Reconciliation.NOT_FOUND:
+            case RowDisposition.UNKNOWN:
                 unknown.append(entry)
-            case Reconciliation.PERSISTED_UNDELIVERED:
+            case None:
                 keep.append(entry)
-            case Reconciliation.UNKNOWN:
-                unknown.append(entry)
     return Reconciled(tuple(commit), tuple(requeue), tuple(keep), tuple(unknown))
 
 

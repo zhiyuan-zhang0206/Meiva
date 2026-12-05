@@ -15,9 +15,13 @@ from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import format_tool_use
 from base.agents.history.transcript_timeline.sent import DELIVERABLE_KINDS, SentRow, row_item
 from base.agents.incarnation.write_lease import lock_runtime_writer
+from base.agents.messages.harness_input_key import (
+    EXTERNAL_ACCEPTED_INPUTS,
+    external_input_is_confirmed,
+)
 from base.agents.runtime_events.boundaries import turn_event
 from base.agents.runtime_events.live_drafts import clear_live_drafts
-from base.agents.runtime_events.model import TurnAnchor
+from base.agents.runtime_events.model import IndexedEvent, TurnAnchor
 from base.agents.runtime_events.timing import (
     TIMELINE_DRAIN_SECONDS,
     BlockIdentity,
@@ -61,6 +65,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
     active_scope,
     append_batches,
+    external_input_ack_event,
     external_input_turn_id,
     external_timeline_origin,
     reconcile_record_publications,
@@ -81,6 +86,7 @@ class _BindingGeneration:
 @dataclass(frozen=True)
 class _ExternalTurn:
     bridge_id: str
+    bridge_generation: int
     scope: TimelineScope
     event_id: UUID
     origin: str
@@ -104,6 +110,7 @@ class ExternalDrafts:
         observations: ObservationLedger | None = None,
         pending_ends: PendingTurnEnds | None = None,
         ingest: LiveRecordIngest | None = None,
+        durable_input_acks: bool = False,
     ) -> None:
         self._pool = pool
         self._incarnation = incarnation
@@ -115,6 +122,7 @@ class ExternalDrafts:
         self._observations = observations
         self._pending_ends = pending_ends if pending_ends is not None else PendingTurnEnds()
         self._ingest = ingest
+        self._durable_input_acks = durable_input_acks
         self._ingest_lock = asyncio.Lock()
         self._turn: _ExternalTurn | None = None
         self._tracker: LiveBlockTracker | None = None
@@ -209,22 +217,14 @@ class ExternalDrafts:
                     scope.epoch,
                 )
                 return None
-            origin = external_timeline_origin(lease.epoch, lease.harness, session_id)
-            generation = await _binding_generation(
-                conn, agent, scope.epoch, lease.harness, session_id, fallback=event.generation
-            )
-            turn_id = _live_turn_id(lease.harness, event, origin, generation)
-            turn = _ExternalTurn(event.turn_id, scope, turn_id, origin, opened_at)
-            anchor = TurnAnchor(
-                origin=origin,
-                process_generation=generation,
-                input_keys=event.keys,
-                provider_turn_id=event.provider_turn_id,
-                record_start=event.record_start,
+            turn, anchor = await _external_turn(
+                conn, agent, lease.harness, session_id, scope, event, opened_at
             )
             _, pending = await self._pending_ends.flush_locked(conn, self._incarnation, scope)
             head = await self._stage(conn, turn, boundary="opened", at=opened_at, anchor=anchor)
-            input_items = await _load_input_items(conn, agent, event.keys) if event.keys else []
+            input_items = await _load_input_items(
+                conn, agent, event.keys, scope.epoch, opening=True
+            )
         self._pending_ends.committed(agent, pending)
         return turn, head, input_items
 
@@ -244,7 +244,7 @@ class ExternalDrafts:
                 _ = self._emit_input(item, now=opened_at)
             if self._tracker is not None:
                 await self._tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
-            await self._publish(head)
+            await self.publish_head(head)
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
             logger.warning("External timeline turn open deferred: {}", type(exc).__name__)
 
@@ -277,6 +277,8 @@ class ExternalDrafts:
         self._compact_counter = 0
 
     async def _on_input_in_context(self, event: InputInContext) -> None:
+        if self._durable_input_acks:
+            return
         turn = self._turn
         tracker = self._tracker
         if (
@@ -288,7 +290,9 @@ class ExternalDrafts:
             return
         try:
             async with self._pool.connection() as conn:
-                items = await _load_input_items(conn, self._incarnation.agent_id, (event.key,))
+                items = await _load_input_items(
+                    conn, self._incarnation.agent_id, (event.key,), turn.scope.epoch
+                )
         except (DatabaseError, PoolTimeout):
             return
         now = _now_utc(self._clock)
@@ -298,6 +302,71 @@ class ExternalDrafts:
                 changed = True
         if changed:
             await tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
+
+    async def seal_external_input_ack(
+        self,
+        conn: AsyncConnection,
+        session_id: str | None,
+        event: TurnStarted | None,
+        inbound_ids: Sequence[int],
+    ) -> int | None:
+        lease = self._incarnation.write_lease
+        if (
+            lease is None
+            or lease.harness != "antigravity"
+            or (session_id is None) != (event is None)
+            or (session_id is not None and _ineligible_reason(lease, session_id))
+        ):
+            raise StaleIncarnationError("Input acknowledgement does not own the AGY session")
+        agent = self._incarnation.agent_id
+        scope = await active_scope(conn, agent, self._mode)
+        if scope is None or scope.epoch != lease.epoch:
+            raise StaleIncarnationError("Input acknowledgement does not own the timeline scope")
+        at = _now_utc(self._clock)
+        events: list[IndexedEvent] = []
+        turn_id = None
+        if session_id is not None and event is not None:
+            turn_id, opened = await self._input_ack_turn(conn, session_id, scope, event, at)
+            if opened is not None:
+                events.append(opened)
+        events.extend(
+            external_input_ack_event(agent, scope, turn_id, inbound_id, at)
+            for inbound_id in inbound_ids
+        )
+        return await append_batches(
+            conn, self._incarnation, scope.epoch, scope.context_id, events, ()
+        )
+
+    async def _input_ack_turn(
+        self,
+        conn: AsyncConnection,
+        session_id: str,
+        scope: TimelineScope,
+        event: TurnStarted,
+        at: datetime,
+    ) -> tuple[UUID, IndexedEvent | None]:
+        turn = self._turn
+        if (
+            turn is not None
+            and turn.bridge_id == event.turn_id
+            and turn.bridge_generation == event.generation
+            and turn.scope == scope
+            and turn.origin == external_timeline_origin(scope.epoch, "antigravity", session_id)
+        ):
+            return turn.event_id, None
+        agent = self._incarnation.agent_id
+        turn, anchor = await _external_turn(
+            conn, agent, "antigravity", session_id, scope, event, at
+        )
+        return turn.event_id, turn_event(
+            agent,
+            scope.epoch,
+            scope.context_id,
+            turn.event_id,
+            boundary="opened",
+            at=at,
+            anchor=anchor,
+        )
 
     def _emit_input(self, item: TimelineItem, *, now: datetime) -> bool:
         tracker, turn = self._tracker, self._turn
@@ -612,7 +681,7 @@ class ExternalDrafts:
                 )
             self._pending_ends.committed(agent, pending)
             self._end_written = True
-            await self._publish(head)
+            await self.publish_head(head)
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
             logger.warning(
                 "External timeline turn end deferred for agent {}: {}",
@@ -635,7 +704,7 @@ class ExternalDrafts:
         )
         return await append_batches(conn, self._incarnation, epoch, ctx, (event,), ())
 
-    async def _publish(self, head: int | None) -> None:
+    async def publish_head(self, head: int | None) -> None:
         if head is not None and self._hint is not None:
             await self._hint(self._incarnation.agent_id, head)
 
@@ -678,8 +747,33 @@ def _live_turn_id(harness: str, event: TurnStarted, origin: str, generation: int
     return timeline_id(origin, f"live/{generation}/{event.turn_id}")
 
 
+async def _external_turn(
+    conn: AsyncConnection,
+    agent: int,
+    harness: str,
+    session_id: str,
+    scope: TimelineScope,
+    event: TurnStarted,
+    opened_at: datetime,
+) -> tuple[_ExternalTurn, TurnAnchor]:
+    origin = external_timeline_origin(scope.epoch, harness, session_id)
+    generation = await _binding_generation(
+        conn, agent, scope.epoch, harness, session_id, fallback=event.generation
+    )
+    turn_id = _live_turn_id(harness, event, origin, generation)
+    return _ExternalTurn(
+        event.turn_id, event.generation, scope, turn_id, origin, opened_at
+    ), TurnAnchor(
+        origin=origin,
+        process_generation=generation,
+        input_keys=event.keys,
+        provider_turn_id=event.provider_turn_id,
+        record_start=event.record_start,
+    )
+
+
 async def _load_input_items(
-    conn: AsyncConnection, agent_id: int, keys: Sequence[str]
+    conn: AsyncConnection, agent_id: int, keys: Sequence[str], epoch: int, *, opening: bool = False
 ) -> list[TimelineItem]:
     wanted = set(keys)
     if not wanted:
@@ -695,5 +789,12 @@ async def _load_input_items(
     return [
         item
         for row in reversed(rows)
-        if any(key in wanted for key in row.input_keys) and (item := row_item(row)) is not None
+        if _matches_live_input(row, wanted, epoch, opening=opening)
+        and (item := row_item(row)) is not None
     ]
+
+
+def _matches_live_input(row: SentRow, keys: set[str], epoch: int, *, opening: bool) -> bool:
+    if row.payload is None or EXTERNAL_ACCEPTED_INPUTS not in row.payload:
+        return any(key in keys for key in row.input_keys)
+    return not opening and any(external_input_is_confirmed(row.payload, key, epoch) for key in keys)

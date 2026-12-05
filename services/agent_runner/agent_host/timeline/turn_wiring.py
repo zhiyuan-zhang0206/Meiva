@@ -31,11 +31,14 @@ class TurnLiveWiring:
 
     def bind_context(self, ctx: MeivaContext) -> MeivaContext:
         drafts = self.external_drafts
+        agy = drafts if ctx.harness is Harness.ANTIGRAVITY else None
         return replace(
             ctx,
             event_publisher=self.publisher,
             observe_external_timeline=drafts.observe if drafts is not None else None,
             flush_external_timeline=drafts.flush_completed if drafts is not None else None,
+            seal_external_input_ack=agy.seal_external_input_ack if agy is not None else None,
+            publish_external_input_ack=agy.publish_head if agy is not None else None,
         )
 
     def close_open_blocks(self) -> None:
@@ -110,6 +113,7 @@ async def build_turn_live_wiring(
             observations=observations,
             pending_ends=pending_ends,
             ingest=ingest,
+            durable_input_acks=harness is Harness.ANTIGRAVITY,
         )
         if harness is not Harness.MEIVA and scope is not None and scope.reference_ready
         else None

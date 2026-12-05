@@ -2,10 +2,12 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from psycopg import AsyncConnection
 
+from base.agents.history.runtime_locators import anchor_digest, source_key
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.runtime_events.boundaries import repair_turn_boundaries
@@ -13,6 +15,7 @@ from base.agents.runtime_events.model import (
     MAX_SEAL_EVENTS,
     EffectIntent,
     EffectKind,
+    IndexedEvent,
     SealBatch,
     SealEvent,
     key_bytes,
@@ -30,7 +33,7 @@ from base.agents.runtime_events.timing import (
     BlockObservation,
     ObservationLedger,
 )
-from base.api_contracts.runtime_event import RuntimeEventKind
+from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
@@ -93,6 +96,28 @@ async def timeline_schema[Row](conn: AsyncConnection[Row]) -> bool:
             )
         ).fetchone()
         is not None
+    )
+
+
+def external_input_ack_event(
+    agent: int, scope: TimelineScope, turn_id: UUID | None, inbound_id: int, at: datetime
+) -> IndexedEvent:
+    kind = RuntimeEventKind.INPUT_ACK
+    context = str(scope.context_id)
+    key = source_key(agent, context, str(inbound_id), kind.value)
+    return IndexedEvent(
+        epoch=scope.epoch,
+        context_id=scope.context_id,
+        kind=kind,
+        source_key=key,
+        semantic_digest=anchor_digest({"inbound_id": inbound_id}),
+        provenance=RuntimeProvenance.INBOUND,
+        visible=True,
+        turn_id=turn_id,
+        block_id=timeline_id(context, f"input/{inbound_id}"),
+        fact_ref=inbound_id,
+        started_at=at,
+        ended_at=at,
     )
 
 

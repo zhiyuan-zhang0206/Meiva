@@ -28,10 +28,10 @@ from .harness_foreground import Handed
 from .harness_inbox import (
     CommitNotification,
     DeferredRow,
-    commit_reconciled,
     due_continuation_row,
     newly_deferred_chat_ids,
 )
+from .submission import commit_handed_locked
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,7 +234,7 @@ async def seal_continuation(
         )
         if updated.rowcount != 1:
             return
-        await commit_reconciled(ctx, agent_id, confirmed, direct=True, connection=conn)
+        accepted, head = await commit_handed_locked(conn, ctx, agent_id, confirmed, direct=True)
         deferred_rows: list[DeferredRow] = []
         for item in work.cohort:
             deferred_rows.extend(
@@ -267,7 +267,10 @@ async def seal_continuation(
                     ),
                 )
             )
+    if head is not None and ctx.publish_external_input_ack is not None:
+        await ctx.publish_external_input_ack(head)
     for entry in confirmed:
-        on_commit(human_input=entry.human)
+        if accepted.intersection(entry.row_ids):
+            on_commit(human_input=entry.human)
     if cleared := newly_deferred_chat_ids(deferred_rows):
         on_commit(cleared=cleared)

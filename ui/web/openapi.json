@@ -14628,6 +14628,16 @@
             "maximum": 9.223372036854776e+18,
             "exclusiveMinimum": 0.0,
             "title": "Inbound Id"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuntimeInputBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -14868,6 +14878,18 @@
             "type": "boolean",
             "title": "User Facing",
             "default": true
+          },
+          "attribution": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "unassigned"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution"
           },
           "publication_key": {
             "anyOf": [

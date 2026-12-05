@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import psycopg
 import pytest
 from langchain_core.runnables import RunnableConfig
@@ -27,6 +29,7 @@ from base.native_process.runtime_incarnation import (
     RowVerdict,
     StopReceipt,
 )
+from base.native_process.turn_identity import NativeTurn
 from services.agent_runner.agent_host.daemon import build_checkpointer
 
 
@@ -168,6 +171,19 @@ async def test_host_stall_claim_and_unwind_keep_system_attribution(
     )
     assert _status(db_conn, ticket.command_id) == ("claimed",)
     receipt = StopReceipt(request=ticket, state="stopped")
+    assert owner.write_lease is not None
+
+    async def no_stop(_: object) -> None:
+        return None
+
+    turn = NativeTurn(agent, owner.write_lease.id, 1, no_stop, generation=owner.generation)
+    stale = ticket.model_copy(update={"generation": uuid4()})
+    assert not turn.accept_stop(stale)
+    assert not turn.accept_stop(ticket.model_copy(update={"turn": 2}))
+    await seal_unwound_stop(aops_pool, owner, StopReceipt(request=stale, state="stopped"), None)
+    assert _status(db_conn, ticket.command_id) == ("claimed",)
+    assert turn.accept_stop(ticket)
+    assert not turn.accept_stop(ticket)
     for _retry in range(2):
         await seal_unwound_stop(aops_pool, owner, receipt, ticket)
     assert _status(db_conn, ticket.command_id) == ("done",)

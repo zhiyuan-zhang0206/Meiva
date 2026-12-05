@@ -45,8 +45,19 @@ on the timeline as soon as the interrupt has taken effect:
   `pending` until the next real input and rides in that input's text, which is how the CLI's context
   learns of the stop and how the note reaches the record-backed timeline once delivered.
 
-An interrupt whose target has already ended is settled without stopping a successor. An interrupt of
-an agent with no running turn writes only its optional message as ordinary chat.
+An interrupt whose target has already ended is settled without stopping a successor. Native and
+External compare a stop's turn and its original owner. For Native, the owner is the admitted write
+lease and runtime generation. For External, the provider session and process generation identify
+the original executing process. The host's original write lease still controls database writes.
+An unidentified turn or process cannot supply an interruption receipt.
+
+An External stop needs both a matching terminal event and a confirmed foreground tool sweep.
+Completion without interruption records that the target finished before it could be stopped.
+Remaining processes may require isolating the old provider process. A late sweep cannot retire
+another process or a provider turn that began after the stop target. Isolation after process exit
+can fence the old command independently of a successful interruption.
+
+An interrupt of an agent with no running turn writes only its optional message as ordinary chat.
 
 The Native foreground stop path handles an interrupt request. The external
 foreground watcher reads `kind='interrupt'`. A restart interrupts after the

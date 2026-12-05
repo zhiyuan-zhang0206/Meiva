@@ -41,9 +41,9 @@ sent.
   rows. A missing or unsupported record reports a setup failure naming the session and location.
   An interrupted or faulted turn keeps its original disposition while the sink flushes the view.
 - An input is settled by the stream's acknowledgement (`InputInContext`) or by reading the record after a failure, and
-  the inbound row is set `done` (`commit_handed`, `commit_reconciled`). The timeline
-  shows the input from the confirmed record. Its `inbound_id` and the separate
-  `InboundCommitted` event reconcile the pending strip.
+  `commit_handed` settles the same claimed attempt in both cases. The timeline
+  shows the inbox body attached to an exact provider record or indexed input
+  acknowledgement. Its `inbound_id` connects it to the pending strip.
 - The reply to the user is delivered from the projected items, once each, under the harness record's stable key
   (`capture_keyed_items`). For a forked Claude Code agent whose cloned `.jsonl` carries the parent's history (with copied `user` rows stamped with the child's first `promptId`), `ReadTimelineSink` anchors and persists a per-session fork delivery floor (`<agent_id>.<harness>.floor`) at the start of the child's own rows so pre-fork parent replies stay readable on the timeline without ever publishing into `agent_publications`. The reply-visibility check of a finished reply, and with it the correction input, is made on the
   `AssistantText` event or the terminal reply text if no reply event arrived.

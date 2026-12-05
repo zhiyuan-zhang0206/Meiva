@@ -42,7 +42,7 @@ from __future__ import annotations
 import enum
 import random
 import threading
-from collections.abc import Awaitable, Callable, Mapping, Sized
+from collections.abc import Awaitable, Callable, Mapping, Sequence, Sized
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, Self
@@ -65,7 +65,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.harness import BridgeEvent
+from base.lm.harness import BridgeEvent, TurnStarted
 from base.lm.harness.engine import TurnEngine
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources, NativeTurn
@@ -84,6 +84,7 @@ if TYPE_CHECKING:
     import httpx
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.runnables import RunnableConfig
+    from psycopg import AsyncConnection
     from psycopg_pool import AsyncConnectionPool
 
     from base.config import ConfigBoot
@@ -198,6 +199,13 @@ class MeivaContext:
 
     observe_external_timeline: Callable[[BridgeEvent, str | None], Awaitable[bool]] | None = None
     flush_external_timeline: Callable[[], Awaitable[bool]] | None = None
+    seal_external_input_ack: (
+        Callable[
+            [AsyncConnection, str | None, TurnStarted | None, Sequence[int]], Awaitable[int | None]
+        ]
+        | None
+    ) = None
+    publish_external_input_ack: Callable[[int], Awaitable[None]] | None = None
 
     ops_pool: AsyncConnectionPool | None = None
     """Pool for all kernel-side transactional SQL (claim_inbound_batch /

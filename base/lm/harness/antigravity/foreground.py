@@ -664,7 +664,7 @@ class PromptTurn:
         if reason is None or self.projection_ready(projection, rows):
             return reason
         if self.requires_output_attribution:
-            if monotonic() < self.stop_deadline or not self._latest_marker_recorded(rows):
+            if monotonic() < self.stop_deadline:
                 return None
         elif not at_poll:
             return None

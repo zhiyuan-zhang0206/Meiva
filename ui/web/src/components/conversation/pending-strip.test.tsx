@@ -95,7 +95,7 @@ describe("PendingStrip", () => {
 
   it("shows only the user-originated pending message of a mixed queue", () => {
     render(<PendingStrip items={mixedQueue()} />);
-    expect(screen.getByText("1 pending")).toBeTruthy();
+    expect(screen.getByText("Received by Meiva")).toBeTruthy();
     expect(screen.getByText("check the logs")).toBeTruthy();
     expect(screen.queryByText("peer asks for a status")).toBeNull();
     expect(screen.queryByText("[system] compact now")).toBeNull();
@@ -122,7 +122,7 @@ describe("PendingStrip", () => {
         ]}
       />,
     );
-    expect(screen.getByText("2 pending")).toBeTruthy();
+    expect(screen.getByText("2 messages received by Meiva")).toBeTruthy();
     expect(screen.getByText("check the logs")).toBeTruthy();
     expect(screen.getByText("here is the result")).toBeTruthy();
   });

@@ -35,9 +35,6 @@ from base.db import Database, create_agent
 from base.events.live import projection as live_ev
 from base.events.live.bus import EventBus
 from base.lm import harness as lh
-from base.lm.harness.antigravity.transcript.input_store import (
-    inputs_path,
-)
 from base.lm.harness.session.transcript.record_file import UnreadRows
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources, NativeTurn
@@ -56,8 +53,8 @@ from services.agent_runner.agent_host.scheduling.record_recovery.store import Re
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
 from services.agent_runner.agent_host.tests.history.timeline.recorded_live_replay import (
     RECORDED_HARNESSES,
-    RECORDINGS,
     SteppableClock,
+    fill_record,
     read_recording,
     replay_before_terminal,
 )
@@ -417,14 +414,6 @@ async def _register_record(
     return agent, machine, owner, store
 
 
-def _fill_record(path: Path, harness: str) -> None:
-    source = RECORDINGS / harness
-    path.write_bytes((source / "record.jsonl").read_bytes())
-    sidecar = source / "meiva-inputs.jsonl"
-    if sidecar.exists():
-        inputs_path(path).write_bytes(sidecar.read_bytes())
-
-
 def _recover_record(store: RecordStore, batch_rows: int) -> OwnerRecordRecovery:
     budget = ReadBudget(max_bytes=128 * 1024, max_rows=batch_rows)
     return OwnerRecordRecovery(
@@ -487,7 +476,7 @@ async def test_i1_i2_real_cli_record_matches_live_by_block_identity(
     _assert_i1_live(drafts, snapshot, turn_started_at=parse_utc_ms(format_utc_ms(t0)))
     if finish_first:
         await observer.finish(force=True)
-    _fill_record(record_path, harness)
+    fill_record(record_path, harness, opened.keys[0])
     await _recover_record(store, batch_rows).recover(owner, machine)
     if not finish_first:
         await observer.finish(force=True)
@@ -546,7 +535,7 @@ async def test_crash_recovery_uses_real_record_before_closing_turn(
         observations=ObservationLedger(128),
     )
     await observer.observe(opened, session)
-    _fill_record(record_path, harness)
+    fill_record(record_path, harness, opened.keys[0])
     await _recover_record(store, 1).recover(owner, machine)
     assert await close_dangling_turn(aops_pool, owner, UserDeliveryMode.NAIVE) is not None
     rows = _load_persisted_rows(db_conn, agent)
@@ -609,7 +598,7 @@ async def test_reply_is_published_before_an_unfinished_tool_closes(
         events,
         clock,
         session,
-        partial(_fill_record, record_path, harness),
+        partial(fill_record, record_path, harness, opened.keys[0]),
         lambda: not any(row[0] == "reply" for row in _load_persisted_rows(db_conn, agent)),
         observe_reply=observe_reply,
     )

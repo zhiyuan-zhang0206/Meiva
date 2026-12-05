@@ -122,6 +122,39 @@ function draft(
 }
 
 describe("RuntimeTimelineStore", () => {
+  it("replaces a tentative input only by the accepted inbox identity", () => {
+    const store = new RuntimeTimelineStore(42);
+    const loaded = page({
+      items: [{
+        schema_version: 2, agent_id: 42, seq: "2", epoch: 0, context_id: "context",
+        kind: "input_ack", source_key: "bare-old-ack", turn_id: "turn", block_id: null,
+        provenance: "inbound", body_state: "available", started_at: SERVER_T0, ended_at: SERVER_T0,
+        body: { type: "input_ack", inbound_id: 72 },
+      }, {
+        schema_version: 2, agent_id: 42, seq: "3", epoch: 0, context_id: "context",
+        kind: "input_ack", source_key: "accepted-inbox", turn_id: "turn", block_id: "input-73",
+        provenance: "inbound", body_state: "available", started_at: SERVER_T0, ended_at: SERVER_T0,
+        body: {
+          type: "input_ack", inbound_id: 73,
+          input: { type: "input", inbound_id: 73, browser_send_id: "browser-73", text: "Same words" },
+        },
+      }],
+      quote_eligible: ["3"],
+    });
+    store.acceptPage(page(), "tail");
+    expect(store.draft(draft("1", "Same words", { kind: "input", block_id: "input-73", inbound_id: 73 }))).toBe("applied");
+    expect(store.draft(draft("1", "Same words", { kind: "input", block_id: "input-72", inbound_id: 72 }))).toBe("applied");
+    store.acceptPage(loaded, "after");
+    const input = store.items().find(item => item.item_id === "accepted-inbox");
+    expect(input).toMatchObject({
+      kind: "inbound_chat", inbound_id: 73, browser_send_id: "browser-73",
+      payload: "Same words", runtimeQuoteEligible: true,
+    });
+    expect(store.items().filter(item => item.inbound_id === 73)).toHaveLength(1);
+    expect(store.items().filter(item => item.inbound_id === 72)).toHaveLength(1);
+    expect(store.items().some(item => item.item_id === "bare-old-ack")).toBe(false);
+  });
+
   it("keeps a monotonic target and rejects another context or a reset page", () => {
     const store = new RuntimeTimelineStore(42);
     store.observeHead("9007199254740994");

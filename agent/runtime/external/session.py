@@ -17,7 +17,7 @@ from agent.runtime.external.auth_retirement import (
     begin_auth_retirement,
     finish_auth_retirement,
 )
-from agent.runtime.external.harness_inbox import restart_owed, settle_stale_interrupts
+from agent.runtime.external.harness_inbox import settle_stale_interrupts
 from agent.runtime.external.harness_interrupt import (
     HarnessTimeline,
     TimelineNotifications,
@@ -31,6 +31,7 @@ from agent.runtime.external.output_evidence import output_evidence
 from agent.runtime.external.stop import record_harness_exit as record_harness_exit
 from agent.runtime.external.stop import record_retired_stops as record_retired_stops
 from agent.runtime.external.stop import recover_external_stops
+from agent.runtime.external.submission import restart_owed
 from agent.runtime.external.turn_input import ForegroundInput
 from base.agents.context import MeivaContext
 from base.agents.history.transcript_timeline.record.harness import (

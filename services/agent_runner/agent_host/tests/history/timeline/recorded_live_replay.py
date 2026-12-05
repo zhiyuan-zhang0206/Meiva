@@ -2,12 +2,13 @@ import json
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, cast
 
 from pydantic import TypeAdapter
 
 import base.lm.harness as lh
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.lm.harness.antigravity.transcript.input_store import text_sha256
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts
 
 
@@ -101,3 +102,21 @@ def read_recording(harness: str) -> list[tuple[datetime, lh.BridgeEvent]]:
         event = _BRIDGE_TYPES[frame["kind"]].validate_python(frame["event"])
         events.append((datetime.fromisoformat(frame["observed_at"]), event))
     return events
+
+
+def fill_record(path: Path, harness: str, input_key: str) -> None:
+    record = (RECORDINGS / harness / "record.jsonl").read_bytes()
+    if harness == "antigravity":
+        # meiva:link base/lm/harness/docs/transcript-projection.md
+        first, rest = record.split(b"\n", 1)
+        opening = cast(dict[str, object], json.loads(first))
+        content = opening["content"]
+        assert isinstance(content, str)
+        request = content.partition("</USER_REQUEST>")[0].removeprefix("<USER_REQUEST>")
+        opening["content"] = (
+            f"<USER_REQUEST>\n<!-- meiva-input:{text_sha256(input_key)} -->{request}</USER_REQUEST>"
+        )
+        stamped = json.dumps(opening, separators=(",", ":")).encode("utf-8")
+        assert len(stamped) <= len(first)
+        record = stamped.ljust(len(first)) + b"\n" + rest
+    _ = path.write_bytes(record)
