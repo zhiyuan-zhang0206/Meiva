@@ -41,6 +41,8 @@ from schedules.tests.support.gateway_directory import (
 
 _LEAD = ReportRecipient("probe-schedule", "MEIVA_PROBE_REPORT_AGENT", "lead", None)
 
+pytestmark = pytest.mark.usefixtures("sdk_model_owner")
+
 
 def _agents(*rows: tuple[int, str | None]) -> tuple[ListedAgent, ...]:
     return tuple(ListedAgent(agent_id, label) for agent_id, label in rows)

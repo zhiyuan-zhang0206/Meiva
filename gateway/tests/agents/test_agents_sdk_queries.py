@@ -133,7 +133,9 @@ class TestListAgents:
     def test_gateway_directory_row_preserves_fork_source(
         self, db_conn: psycopg.Connection, self_agent: int, forked: bool
     ) -> None:
-        agent_id = meiva.agents.spawn()
+        agent_id = meiva.agents.spawn(
+            config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"}
+        )
         db_conn.execute(
             "UPDATE agents_meta SET fork_source_agent_id = %s, "
             "fork_source_checkpoint_id = %s WHERE id = %s",
@@ -152,7 +154,9 @@ class TestListAgents:
     def test_agent_row_keeps_domain_fields(
         self, db_conn: psycopg.Connection, self_agent: int
     ) -> None:
-        agent_id = meiva.agents.spawn()
+        agent_id = meiva.agents.spawn(
+            config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"}
+        )
         db_conn.execute("UPDATE agents SET label = 'test-agent' WHERE id = %s", (agent_id,))
         db_conn.execute("UPDATE agents_meta SET status = 'running' WHERE id = %s", (agent_id,))
         db_conn.commit()
@@ -215,7 +219,7 @@ class TestSpawnConfig:
 
         with gateway_wire() as requests, pytest.raises(InvalidConfigOverlay):
             meiva.agents.spawn(
-                config_overlay={"db_url": "postgres://nope"},
+                config_overlay={"db_url": "postgres://nope", "llm_model": "deepseek-flash"},
             )
         assert requests == []
 

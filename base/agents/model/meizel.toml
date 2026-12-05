@@ -1,7 +1,7 @@
 exports = ["birth_config.py", "harness_models.py", "model_config.py", "model_overrides.py", "overlay_columns.py", "restart_config.py"]
 
 [uses]
-"model_config.py" = ["birth_config.py", "harness_models.py", "restart_config.py"]
+"model_config.py" = ["birth_config.py", "harness_models.py", "overlay_columns.py", "restart_config.py"]
 "restart_config.py" = ["harness_models.py", "overlay_columns.py"]
 "tests" = ["harness_models.py", "model_config.py", "overlay_columns.py"]
 

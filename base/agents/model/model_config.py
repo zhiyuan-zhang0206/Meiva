@@ -7,6 +7,7 @@ import psycopg
 
 from base.agents.model.birth_config import resolve_birth_config
 from base.agents.model.harness_models import resolve_probed_harness_selection
+from base.agents.model.overlay_columns import require_spawn_model
 from base.agents.model.restart_config import (
     RestartHarnessTarget as RestartHarnessTarget,
 )
@@ -25,7 +26,6 @@ from base.config.service_read import ConfigAuthority
 from base.lm import factory
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.log import logger
 
 
 def _resolve_probed_spawn_defaults(
@@ -87,59 +87,24 @@ def _resolve_spawn_fork_source(
     return resolved_config, inherited
 
 
-def _resolve_spawn_parent_inheritance(
+def _resolve_spawn_parent_effort(
     cur: psycopg.Cursor[tuple[object, ...]],
     parent_id: int,
-    config: dict[str, object] | None,
+    requested_model: str,
     harness: Harness,
 ) -> dict[str, object] | None:
     cur.execute(
         "SELECT harness, config_overlay, birth_config FROM agents_meta WHERE id=%s",
         (parent_id,),
     )
-    p_row = cur.fetchone()
-    if p_row is None:
-        logger.warning(
-            "parent agent {id} does not exist in agents_meta; defaulting to meiva deepseek-flash at max effort",
-            id=parent_id,
-        )
-        parent_harness = "meiva"
-        parent_model = "deepseek-flash"
-        parent_effort = "max"
-    else:
-        parent_harness = str(p_row[0])
-        parent_overlay = _as_mapping(p_row[1])
-        parent_birth = _as_mapping(p_row[2])
-        parent_model = (
-            parent_overlay.get("llm_model")
-            if "llm_model" in parent_overlay
-            else parent_birth.get("llm_model")
-        )
-        parent_effort = (
-            parent_overlay.get("reasoning_effort")
-            if "reasoning_effort" in parent_overlay
-            else parent_birth.get("reasoning_effort")
-        )
-    req_model = config.get("llm_model") if config else None
-    req_effort = config.get("reasoning_effort") if config else None
-
-    if harness.value != parent_harness:
-        if not req_model:
-            raise InvalidModelConfig(
-                f"llm_model must be explicitly provided when spawning on a different harness ({harness.value} != {parent_harness})"
-            )
+    row = cur.fetchone()
+    if row is None or row[0] != harness.value:
         return None
-
-    inherited: dict[str, object] = {}
-    if not req_model:
-        inherited["llm_model"] = parent_model
-    if (
-        req_effort in (None, "")
-        and parent_effort is not None
-        and (req_model is None or req_model == parent_model)
-    ):
-        inherited["reasoning_effort"] = parent_effort
-    return inherited or None
+    config = {**_as_mapping(row[2]), **_as_mapping(row[1])}
+    effort = config.get("reasoning_effort")
+    if config.get("llm_model") == requested_model and effort is not None:
+        return {"reasoning_effort": effort}
+    return None
 
 
 def _check_launch(
@@ -201,8 +166,14 @@ def validate_spawn_model_config(
             # meiva:link base/lm/harness/docs/fork.md
             pinned = {**(inherited or {}), **(config or {})}.get("llm_model")
             return str(pinned or "")
-    elif spawner and (parent_id := parse_spawner_agent_id(spawner)) is not None:
-        inherited = _resolve_spawn_parent_inheritance(cur, parent_id, config, harness)
+    else:
+        try:
+            model = require_spawn_model(config)
+        except ValueError as exc:
+            raise InvalidModelConfig(str(exc)) from exc
+        effort = config.get("reasoning_effort") if config else None
+        if effort in (None, "") and spawner and (parent_id := parse_spawner_agent_id(spawner)):
+            inherited = _resolve_spawn_parent_effort(cur, parent_id, model, harness)
 
     return _check_launch(
         config,

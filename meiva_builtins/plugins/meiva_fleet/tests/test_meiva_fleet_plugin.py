@@ -217,6 +217,11 @@ def test_fleet_spawn_uses_internal_creation_uid(
     pin_agent(7, clients=wire.context.clients)
     assert (
         meiva.agents.spawn(
+            config_overlay={
+                "harness": "codex",
+                "llm_model": "gpt-6.2-sol",
+                "reasoning_effort": "medium",
+            },
             prompt="one goal",
         )
         == 42

@@ -50,7 +50,14 @@ class TestList:
     ) -> None:
         with gateway_test_client() as client:
             a_id = spawn_via_http(client, {}).json()["id"]
-            b_id = spawn_via_http(client, {"spawner": f"agent:{a_id}"}).json()["id"]
+            child = spawn_via_http(
+                client,
+                {
+                    "spawner": f"agent:{a_id}",
+                    "config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"},
+                },
+            )
+            b_id = child.json()["id"]
             with db_conn.cursor() as cur:
                 cur.execute("UPDATE agents_meta SET status = 'idling' WHERE id = %s", (b_id,))
             db_conn.commit()

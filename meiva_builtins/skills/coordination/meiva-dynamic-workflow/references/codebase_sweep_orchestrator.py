@@ -67,6 +67,11 @@ def hf(wave: int, role: str) -> Path:
 
 def spawn(prompt: str, label: str, wave: int, role: str) -> int:
     wid = meiva.agents.spawn(
+        config_overlay={
+            "harness": "meiva",
+            "llm_model": "deepseek-flash",
+            "reasoning_effort": "max",
+        },
         prompt=prompt,
     )
     registry[wid] = {"wave": wave, "role": role, "label": label}

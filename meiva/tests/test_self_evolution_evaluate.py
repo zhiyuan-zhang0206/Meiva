@@ -43,18 +43,9 @@ def _evaluate_module() -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize(
-    ("model", "expected_overlay"),
-    [
-        (None, {"eval_isolation": True}),
-        ("claude-sonnet-5", {"eval_isolation": True, "llm_model": "claude-sonnet-5"}),
-    ],
-)
 @pytest.mark.usefixtures("sdk_model_owner")
 def test_launch_spawns_eval_isolated_agents(
     machine_identity: MachineIdentityReader,
-    model: str | None,
-    expected_overlay: dict[str, object],
 ) -> None:
     evaluate = _evaluate_module()
     pin_agent(7, machine=machine_identity)
@@ -71,11 +62,14 @@ def test_launch_spawns_eval_isolated_agents(
         state = evaluate.launch(
             "meiva-goal",
             [{"agent_id": 9, "task_prompt": "Inspect the output", "tools_called": []}],
-            model=model,
+            model="deepseek-flash",
+            reasoning_effort="max",
         )
     Path(state["path"]).unlink()
 
-    assert [body["config"] for body in received] == [expected_overlay]
+    assert [body["config"] for body in received] == [
+        {"eval_isolation": True, "llm_model": "deepseek-flash", "reasoning_effort": "max"}
+    ]
     assert [body["prompt"] for body in received] == ["Inspect the output"]
     assert state["runs"][0]["eval_agent_id"] == 42
     assert state["runs"][0]["original_tools_called"] == []

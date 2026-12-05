@@ -76,6 +76,11 @@ def _draft_text(path: Path) -> str:
 
 def spawn(prompt: str) -> int:
     return meiva.agents.spawn(
+        config_overlay={
+            "harness": "meiva",
+            "llm_model": "deepseek-flash",
+            "reasoning_effort": "max",
+        },
         prompt=prompt,
     )
 

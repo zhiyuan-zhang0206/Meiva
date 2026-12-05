@@ -24,7 +24,8 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
         It can wake only the original pending, unadmitted attempt; historical
         acceptance does not prove execution or revive later work.
         Supply a standing objective in prompt. label names the agent in fleet
-        views; machine selects its host. config_overlay overrides its settings.
+        views; machine selects its host. config_overlay must include llm_model and
+        should name its reasoning_effort when applicable.
         prompt_source (default `user`) and spawner (default `mcp`) are declared
         by you and validated by the API.
         No automatic retries are added.

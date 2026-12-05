@@ -66,13 +66,18 @@ def _harness(conn: psycopg.Connection, agent_id: int) -> str:
     return row[0]
 
 
+@pytest.mark.usefixtures("sdk_model_owner")
 def test_sdk_fork_without_a_harness_keeps_the_source_harness(
     wire: AppTransport, db_conn: psycopg.Connection, sdk_environment: object
 ) -> None:
     source = meiva.agents.spawn(
         prompt="one goal",
         machine="local-test",
-        config_overlay={"harness": "meiva"},
+        config_overlay={
+            "harness": "meiva",
+            "llm_model": "deepseek-flash",
+            "reasoning_effort": "max",
+        },
     )
     _checkpoint(db_conn, source)
     child = meiva.agents.spawn(

@@ -6,6 +6,7 @@ import httpx
 import psycopg
 import pytest
 
+from base.agents.birth.creation_identity import creation_request_hash
 from base.api_contracts.agent_contract import GatewayUnavailable
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
@@ -18,6 +19,7 @@ from gateway.tests.lifecycle.creation.test_guarded_creation import runner as run
 from gateway.tests.lifecycle.creation.test_sdk_strong_creation import sdk
 from gateway.tests.support.runner_ops.ops_stub import RunnerOps
 from meiva.gateway_client import use_client
+from ops.rpc_schemas import SpawnAgentRequest
 
 
 @pytest.mark.parametrize("rotate", [False, True])
@@ -100,7 +102,7 @@ def machine_client(
         yield client
 
 
-def test_legacy_sdk_spawn_replays_with_default_visibility(
+def test_machine_spawn_replays_with_omitted_or_explicit_default_visibility(
     machine_client: GatewayTestClient,
 ) -> None:
     headers = {**HEADERS, "Idempotency-Key": "sdk-intent"}
@@ -109,16 +111,61 @@ def test_legacy_sdk_spawn_replays_with_default_visibility(
         "prompt": "one goal",
         "prompt_source": "agent:1",
         "spawner": "agent:1",
+        "config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"},
     }
     original = machine_client.post(PATH, json=body, headers=headers)
     assert original.status_code == 201, original.text
     with wired_sdk(machine_client):
-        assert sdk(spawner="agent:1", prompt_source="agent:1", config=None) == original.json()["id"]
+        assert sdk(spawner="agent:1", prompt_source="agent:1") == original.json()["id"]
     explicit_default = machine_client.post(
         PATH, json={**body, "display_to_user": False}, headers=headers
     )
     assert explicit_default.status_code == 201, explicit_default.text
     assert explicit_default.json()["id"] == original.json()["id"]
+
+
+def test_recorded_pre_upgrade_spawn_without_model_keeps_its_key(
+    machine_client: GatewayTestClient,
+    db_conn: psycopg.Connection,
+    runner: RunnerOps,
+) -> None:
+    old_body = {
+        "machine": "local-test",
+        "prompt": "one goal",
+        "prompt_source": "agent:1",
+        "spawner": "agent:1",
+    }
+    explicit_body = {
+        **old_body,
+        "config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"},
+    }
+    accepted = machine_client.post(PATH, json=explicit_body, headers=HEADERS)
+    assert accepted.status_code == 201, accepted.text
+    receipt = db_conn.execute(
+        "SELECT launch_attempt_id FROM agent_creation_snapshots WHERE agent_id=%s",
+        (accepted.json()["id"],),
+    ).fetchone()
+    assert receipt is not None
+    (attempt,) = receipt
+    old_identity = SpawnAgentRequest.model_validate(explicit_body).model_dump(
+        mode="json",
+        exclude={"display_to_user"},
+    )
+    old_identity["config"] = None
+    db_conn.execute(
+        "UPDATE agent_creation_snapshots SET request_hash=%s WHERE launch_attempt_id=%s",
+        (creation_request_hash(old_identity), attempt),
+    )
+    db_conn.commit()
+    launched_before = len(runner.calls_of("spawn-launch"))
+
+    replay = machine_client.post(PATH, json=old_body, headers=HEADERS)
+    assert replay.status_code == 422, replay.text
+    assert "model-and-provider-policy" in replay.text
+    changed = machine_client.post(PATH, json=explicit_body, headers=HEADERS)
+    assert changed.status_code == 409, changed.text
+    _assert_one_birth(db_conn, attempt)
+    assert len(runner.calls_of("spawn-launch")) == launched_before
 
 
 @pytest.mark.parametrize("initial_visibility", [False, True])

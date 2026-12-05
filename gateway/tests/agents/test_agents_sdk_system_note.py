@@ -36,7 +36,9 @@ class TestSendSystemNote:
                 local_machine=machine_identity,
             )
         )
-        peer_id = meiva.agents.spawn()
+        peer_id = meiva.agents.spawn(
+            config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"}
+        )
 
         inbound_id = meiva.agents.send_system_note(
             peer_id,
@@ -75,7 +77,9 @@ class TestSendSystemNote:
                 local_machine=machine_identity,
             )
         )
-        peer_id = meiva.agents.spawn()
+        peer_id = meiva.agents.spawn(
+            config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"}
+        )
         with db_conn.cursor() as cur:
             cur.execute("UPDATE agents_meta SET display_to_user = FALSE WHERE id = %s", (peer_id,))
         db_conn.commit()
@@ -106,7 +110,9 @@ class TestSendSystemNote:
                 local_machine=machine_identity,
             )
         )
-        peer_id = meiva.agents.spawn()
+        peer_id = meiva.agents.spawn(
+            config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"}
+        )
 
         # Runtime value of `("Context was " "refreshed.",)`: implicit
         # concatenation plus trailing comma.
@@ -140,7 +146,9 @@ class TestSendSystemNote:
                 local_machine=machine_identity,
             )
         )
-        peer_id = meiva.agents.spawn()
+        peer_id = meiva.agents.spawn(
+            config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"}
+        )
 
         content: object = ("Context was ", "refreshed.")
         with pytest.raises(TypeError, match="content must be a string"):

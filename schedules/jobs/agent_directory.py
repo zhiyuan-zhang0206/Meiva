@@ -65,6 +65,11 @@ def ensure_agent(label: str, prompt: str) -> AgentDispatch:
         agent_id = meiva.agents.spawn(
             prompt=prompt,
             label=label,
+            config_overlay={
+                "harness": "meiva",
+                "llm_model": "deepseek-flash",
+                "reasoning_effort": "max",
+            },
         )
         return AgentDispatch(agent_id, "spawned")
     meiva.agents.send_message(found.agent_id, prompt)
