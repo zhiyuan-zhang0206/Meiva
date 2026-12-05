@@ -8,17 +8,29 @@ from uuid import UUID
 
 from loguru import logger
 from psycopg import OperationalError
+from psycopg.errors import LockNotAvailable
 from psycopg.rows import class_row
 
 from agent.ownership.audit_payloads import (
     admitted_payload,
     settled_payload,
 )
+from agent.ownership.hosted_lifecycle_preparation import (
+    LifecycleCommand,
+    prepare_claimed_lifecycle,
+)
+from agent.ownership.hosted_lifecycle_preparation import (
+    PreparedHarnessSwitch as PreparedHarnessSwitch,
+)
+from agent.ownership.hosted_lifecycle_preparation import (
+    PrepareLifecycle as PrepareLifecycle,
+)
 from agent.ownership.hosted_receipts import LifecycleApplyAttempt as LifecycleApplyAttempt
 from agent.ownership.hosted_receipts import (
     admission_receipt_payload,
     read_admission_receipt,
     read_lifecycle_receipt,
+    record_lifecycle_failure,
     record_lifecycle_receipt,
 )
 from agent.ownership.inbound import LegacyClaims, close_admitted_native_inbounds
@@ -50,10 +62,6 @@ from agent.ownership.runtime_stream import activate_admitted_stream
 from agent.ownership.transfer_admission import lock_launchable_placement, lock_local_placement
 from base.agents.epochs.model import RecordExtentReader, SwitchExtents
 from base.agents.incarnation.lifecycle_commands import pending_wake_inbound
-from base.agents.incarnation.restart_transition import (
-    RestartTransition,
-    restart_transition_of,
-)
 from base.agents.incarnation.write_lease import (
     LockedOwner,
     lease_schema_applied,
@@ -62,12 +70,13 @@ from base.agents.incarnation.write_lease import (
     matches_runtime_writer,
     read_write_lease,
 )
-from base.agents.messages.lifecycle_text import fast_acknowledgement_note
 from base.agents.recovery.breaker import admit_pending_wake_locked
+from base.agents.runtime_events.boundaries import repair_turn_boundaries
 from base.api_contracts.agent_contract import AgentStatus
 from base.db.protocols import AsyncConnectionLike, AsyncPool, DatabaseLike
 from base.db.rows import IdRow
-from base.db.transaction import async_write_transaction
+from base.db.transaction import AsyncConnectionSource, async_write_transaction
+from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
 from base.lm.harness import sanitize_error_text
@@ -79,35 +88,6 @@ from base.native_process.runtime_incarnation import (
 )
 from base.telemetry import Event, emit_prepared
 from base.telemetry.audit_events import prepare_event_log, record_audit_async
-
-
-# meiva:note
-# The four columns of a claimed restart/terminate command, matched by type rather than trusted: a
-# row of another shape fails here, naming what it is, instead of carrying an unchecked value into
-# the lifecycle write. `content` is the message the command carried, empty for a bare terminate.
-@dataclass(frozen=True)
-class _LifecycleCommand:
-    id: int
-    kind: str
-    source: str
-    content: str
-    transition: RestartTransition | None
-    fast_ack_note: str | None
-
-    @classmethod
-    def from_row(cls, row: tuple[object, ...]) -> "_LifecycleCommand":
-        match row:
-            case (int() as id_, str() as kind, str() as source, str() as content, payload):
-                return cls(
-                    id_,
-                    kind,
-                    source,
-                    content,
-                    restart_transition_of(payload),
-                    fast_acknowledgement_note(payload),
-                )
-            case _:
-                raise TypeError("a claimed lifecycle command row has columns of unexpected types")
 
 
 # meiva:link agent/ownership/README.md
@@ -130,29 +110,14 @@ async def _apply_terminate_command(
     return cutoff
 
 
-def _switch_extents(
-    command: _LifecycleCommand,
-    agent_id: int,
-    stored_harness: str,
-    read_extent: RecordExtentReader | None,
-) -> SwitchExtents:
-    transition = command.transition
-    if read_extent is None or transition is None or transition.target_harness == stored_harness:
-        return SwitchExtents()
-    return SwitchExtents(
-        leaving=read_extent(agent_id, stored_harness),
-        arriving=read_extent(agent_id, transition.target_harness),
-    )
-
-
 async def _apply_restart_command(
     conn: AsyncConnectionLike,
     incarnation: RuntimeIncarnation,
-    command: _LifecycleCommand,
+    command: LifecycleCommand,
     *,
     resume_turn: bool,
     stored_harness: str,
-    extents: SwitchExtents,
+    preparation: PreparedHarnessSwitch,
 ) -> HarnessSwitch | None:
     from base.agents.recovery.breaker import (
         clear_permanent_reject_halt,
@@ -168,7 +133,7 @@ async def _apply_restart_command(
             transition=command.transition,
         ),
         stored_harness=stored_harness,
-        extents=extents,
+        extents=preparation.extents,
     )
     if command.transition is None and plan.note is not None and command.fast_ack_note is not None:
         plan = replace(
@@ -180,6 +145,8 @@ async def _apply_restart_command(
         )
     for sql, params in plan.statements:
         await conn.execute(sql, params)
+    if plan.switches_harness and preparation.commit is not None:
+        await preparation.commit(conn)
     await conn.execute(
         "UPDATE agents_meta SET status='idling',runtime_generation=NULL,"
         "runtime_owner=NULL WHERE id=%s",
@@ -214,39 +181,13 @@ async def _apply_restart_command(
     return None
 
 
-async def _sample_switch_extents(
-    pool: AsyncPool,
-    agent_id: int,
-    read_extent: RecordExtentReader | None,
-    command_id: int | None,
-) -> tuple[_LifecycleCommand, str, SwitchExtents] | None:
-    if read_extent is None:
-        return None
-    async with pool.connection() as conn:
-        stored = await (
-            await conn.execute("SELECT harness FROM agents_meta WHERE id=%s", (agent_id,))
-        ).fetchone()
-        row = await (
-            await conn.execute(
-                "SELECT id,kind,source,content,payload FROM inbound_messages WHERE agent_id=%s "
-                "AND kind IN ('restart','terminate') AND status='claimed' "
-                "AND (%s::bigint IS NULL OR id=%s) ORDER BY id LIMIT 1",
-                (agent_id, command_id, command_id),
-            )
-        ).fetchone()
-    if stored is None or not isinstance(stored[0], str) or row is None:
-        return None
-    command = _LifecycleCommand.from_row(row)
-    return command, stored[0], _switch_extents(command, agent_id, stored[0], read_extent)
-
-
 async def _apply_lifecycle_locked(
     conn: AsyncConnectionLike,
     incarnation: RuntimeIncarnation,
     *,
     resume_turn: bool,
     check_extents: bool,
-    sampled: tuple[_LifecycleCommand, str, SwitchExtents] | None,
+    sampled: tuple[LifecycleCommand, str, PreparedHarnessSwitch] | None,
     command_id: int | None,
 ) -> tuple[int, AppliedLifecycle] | None:
     cutoff: int | None = None
@@ -264,15 +205,15 @@ async def _apply_lifecycle_locked(
     claimed = await cursor.fetchone()
     if claimed is None:
         return None
-    command = _LifecycleCommand.from_row(claimed)
+    command = LifecycleCommand.from_row(claimed)
     if command_id is not None and command.id != command_id:
         return None
     kind = lifecycle_kind(command.kind)
-    extents = SwitchExtents()
-    if kind == "restart" and check_extents:
+    preparation = PreparedHarnessSwitch(SwitchExtents())
+    if check_extents:
         if sampled is None or sampled[:2] != (command, row.harness):
             return None
-        extents = sampled[2]
+        preparation = sampled[2]
     await close_admitted_native_inbounds(
         conn, incarnation, "fenced" if kind == "restart" else "target_gone", "aborted"
     )
@@ -284,7 +225,7 @@ async def _apply_lifecycle_locked(
                 command,
                 resume_turn=resume_turn,
                 stored_harness=row.harness,
-                extents=extents,
+                preparation=preparation,
             )
         case "terminate":
             cutoff = await _apply_terminate_command(conn, incarnation, row.session_index)
@@ -300,6 +241,44 @@ async def _apply_lifecycle_locked(
     return command.id, applied
 
 
+async def _apply_prepared_lifecycle(
+    conn: AsyncConnectionLike,
+    incarnation: RuntimeIncarnation,
+    attempt: LifecycleApplyAttempt,
+    *,
+    resume_turn: bool,
+    check_extents: bool,
+    sampled: tuple[LifecycleCommand, str, PreparedHarnessSwitch] | None,
+) -> tuple[int, AppliedLifecycle] | None:
+    if sampled is not None and (timeout := sampled[2].lock_timeout) is not None:
+        _ = await conn.execute("SELECT set_config('lock_timeout', %s, true)", (f"{timeout:g}s",))
+    command_id = attempt.command_id
+    if command_id is not None:
+        receipt = await read_lifecycle_receipt(conn, command_id, incarnation)
+        if receipt is not None:
+            return command_id, receipt
+    if sampled is not None and (reason := sampled[2].failure) is not None:
+        command, source, _ = sampled
+        if await record_lifecycle_failure(conn, command.id, incarnation, source, reason):
+            attempt.command_id = command.id
+            return command.id, AppliedLifecycle(
+                "restart", incarnation.agent_id, None, failure=reason
+            )
+        return None
+    prepared = await _apply_lifecycle_locked(
+        conn,
+        incarnation,
+        resume_turn=resume_turn,
+        check_extents=check_extents,
+        sampled=sampled,
+        command_id=command_id,
+    )
+    if prepared is not None:
+        attempt.command_id = prepared[0]
+        attempt.after_commit = sampled[2].after_commit if sampled is not None else None
+    return prepared
+
+
 async def apply_hosted_lifecycle(
     pool: AsyncPool,
     incarnation: RuntimeIncarnation,
@@ -308,39 +287,54 @@ async def apply_hosted_lifecycle(
     read_extent: RecordExtentReader | None = None,
     command_id: int | None = None,
     attempt: LifecycleApplyAttempt | None = None,
+    prepare: PrepareLifecycle | None = None,
 ) -> AppliedLifecycle | None:
     attempt = attempt if attempt is not None else LifecycleApplyAttempt(command_id)
     command_id = attempt.command_id
-    sampled = await _sample_switch_extents(pool, incarnation.agent_id, read_extent, command_id)
+    sampled = await prepare_claimed_lifecycle(
+        pool, incarnation.agent_id, read_extent, command_id, prepare
+    )
     prepared: tuple[int, AppliedLifecycle] | None = None
     try:
         async with async_write_transaction(pool) as conn:
-            if command_id is not None:
-                _ = await lock_owner(conn, incarnation.agent_id)
-                receipt = await read_lifecycle_receipt(conn, command_id, incarnation)
-                if receipt is not None:
-                    return receipt
-            prepared = await _apply_lifecycle_locked(
+            prepared = await _apply_prepared_lifecycle(
                 conn,
                 incarnation,
+                attempt,
                 resume_turn=resume_turn,
-                check_extents=read_extent is not None,
+                check_extents=read_extent is not None or prepare is not None,
                 sampled=sampled,
-                command_id=command_id,
             )
-            if prepared is not None:
-                attempt.command_id = prepared[0]
+    except LockNotAvailable:
+        if sampled is None or sampled[2].lock_timeout is None:
+            raise
+        command, source, _ = sampled
+        rejection = PreparedHarnessSwitch(
+            SwitchExtents(),
+            failure="the final harness switch transaction reached its lock deadline",
+        )
+        async with async_write_transaction(pool) as conn:
+            prepared = await _apply_prepared_lifecycle(
+                conn,
+                incarnation,
+                attempt,
+                resume_turn=False,
+                check_extents=True,
+                sampled=(command, source, rejection),
+            )
     except OperationalError:
         if prepared is None:
             raise
         async with async_write_transaction(pool) as conn:
-            _ = await lock_owner(conn, incarnation.agent_id)
             receipt = await read_lifecycle_receipt(conn, prepared[0], incarnation)
         if receipt is None:
             raise
         prepared = prepared[0], receipt
+    after_commit, attempt.after_commit = attempt.after_commit, None
     if prepared is None:
         return None
+    if after_commit is not None and prepared[1].switch is not None:
+        after_commit()
     return prepared[1]
 
 
@@ -468,9 +462,9 @@ async def _admit_locked(
     admission_attempt_id: UUID | None,
     prepared_record: PreparedRecordActivation | None,
 ) -> tuple[UUID, RuntimeIncarnation, Event] | None:
-    if not await _has_admissible_work(conn, agent_id) or not await admit_pending_wake_locked(
-        conn, agent_id
-    ):
+    if not await _has_admissible_work(conn, agent_id):
+        return None
+    if not await admit_pending_wake_locked(conn, agent_id):
         return None
     claimed = await (
         await conn.execute(
@@ -734,7 +728,6 @@ async def turn_crash_marked(pool: AsyncPool, agent_id: int) -> bool:
 
 # meiva:note
 # Close one hosted turn: stamp the fatal marker first, then settle.
-#
 # The stamp is best-effort and independent of settlement (which may be
 # blocked by unsettled resources): the death evidence must land even when
 # the idling write could not. It must also run BEFORE the settle — its CAS
@@ -779,7 +772,7 @@ async def settle_and_stamp_turn(
 # Host start: this machine's `running` rows belong to a host that no longer exists
 # (one host per machine and home), so each becomes idling. The next wake admits
 # it under the new boot. This is the only place a stale row is settled.
-async def settle_running_rows_at_start(pool: AsyncPool, machine: str) -> list[int]:
+async def settle_running_rows_at_start(pool: AsyncConnectionSource, machine: str) -> list[int]:
     async with (
         async_write_transaction(pool) as conn,
         conn.cursor(row_factory=class_row(IdRow)) as cur,
@@ -790,6 +783,13 @@ async def settle_running_rows_at_start(pool: AsyncPool, machine: str) -> list[in
             (machine,),
         )
         settled = [row.id for row in await cur.fetchall()]
+        if settled:
+            schema = await conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
+            )
+            if await schema.fetchone() is not None:
+                for agent in settled:
+                    _ = await repair_turn_boundaries(conn, agent)
     if settled:
         logger.info(
             "hosted start: settled {n} running row(s) {ids}",

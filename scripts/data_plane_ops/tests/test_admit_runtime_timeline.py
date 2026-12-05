@@ -56,11 +56,8 @@ from services.agent_runner.agent_host.scheduling.admission import (
     AdmissionAttempts,
     ReadAdmissionRecord,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.admitted_record import (
+from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
     prepare_admitted_record,
-)
-from services.agent_runner.agent_host.scheduling.record_recovery.files import (
-    SourceUnprovenError,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
@@ -699,19 +696,8 @@ async def test_admit_external_handles_missing_registry_atomically(
     )
     host = uuid4()
     if expects_existing:
-        with pytest.raises(SourceUnprovenError, match="has no registry"):
-            _ = await admission.claim(agent, machine, host, db=database, resident=None)
-        assert active_stream(db_conn, agent) is None
-        assert db_conn.execute(
-            "SELECT status, last_admission_at, write_lease_id FROM agents_meta WHERE id=%s",
-            (agent,),
-        ).fetchone() == ("idling", None, None)
-        assert (
-            db_conn.execute(
-                "SELECT 1 FROM runtime_record_bindings WHERE agent_id=%s", (agent,)
-            ).fetchone()
-            is None
-        )
+        assert await admission.claim(agent, machine, host, db=database, resident=None) is not None
+        _assert_activation_deferred(db_conn, agent)
         return
 
     owner = await admission.claim(agent, machine, host, db=database, resident=None)

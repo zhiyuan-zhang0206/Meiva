@@ -17,6 +17,7 @@ from base.agents.runtime_events.model import (
     TimelineConflictError,
     key_bytes,
 )
+from base.api_contracts.runtime_event import RuntimeEventKind
 from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
@@ -25,6 +26,7 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleInc
 @dataclass(frozen=True)
 class _Head:
     last_seq: int
+    epoch: int
 
 
 @dataclass(frozen=True)
@@ -79,11 +81,15 @@ async def append_runtime_batch_locked[Row](
     stream = await aquery_one(
         conn,
         _Head,
-        "SELECT last_seq FROM agent_runtime_streams WHERE agent_id=%s AND active FOR UPDATE",
+        "SELECT last_seq,epoch FROM agent_runtime_streams WHERE agent_id=%s AND active FOR UPDATE",
         (agent_id,),
     )
     if stream is None:
         return None
+    if batch.epoch != stream.epoch and not any(
+        event.kind is RuntimeEventKind.HARNESS_SWITCH for event in batch.events
+    ):
+        raise TimelineConflictError("Only a harness switch may advance the runtime stream epoch")
     head = await append_events(conn, agent_id, stream.last_seq, batch.events)
     if head != stream.last_seq:
         _ = await conn.execute(

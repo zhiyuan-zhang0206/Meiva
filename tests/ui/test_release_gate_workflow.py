@@ -28,7 +28,8 @@ def test_release_gate_supports_scheduled_train_and_manual_dispatch() -> None:
     workflow = _yaml(_RELEASE_GATE)
     triggers = workflow[True]
 
-    assert set(triggers) == {"schedule", "workflow_dispatch", "pull_request"}
+    assert set(triggers) == {"schedule", "workflow_dispatch", "pull_request", "push"}
+    assert triggers["push"] == {"branches": ["main"]}
     assert triggers["schedule"] == [{"cron": "17 */6 * * *"}]
     inputs = triggers["workflow_dispatch"]["inputs"]
     assert set(inputs) == {"verify_only", "target_ref", "version", "hotfix_of", "reason"}
@@ -50,15 +51,38 @@ def test_preflight_checks_its_dispatch_commit_and_cannot_publish() -> None:
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
     assert "Verify release tree {0}" in workflow["run-name"]
     assert "inputs.verify_only == true" in workflow["run-name"]
+    assert "github.event_name != 'schedule'" in workflow["run-name"]
     assert "verify-release-{0}" in workflow["concurrency"]["group"]
+    assert "'release-verify-main'" in workflow["concurrency"]["group"]
     resolve = _step(jobs["precheck"]["steps"], "Resolve target and check idle train")
-    assert '"$VERIFY_ONLY" = true' in resolve["run"]
-    assert '"$EVENT_NAME" = pull_request' in resolve["run"]
+    assert '"$PUBLISHES" != true' in resolve["run"]
     assert '"$GITHUB_SHA" >> "$GITHUB_OUTPUT"' in resolve["run"]
-    assert "github.event_name != 'pull_request'" in jobs["certify"]["if"]
-    assert "inputs.verify_only != true" in jobs["certify"]["if"]
+    assert "needs.precheck.outputs.publishes == 'true'" in jobs["certify"]["if"]
     lookup = _step(jobs["precheck"]["steps"], "Find a complete verification for this tree")
     assert "steps.target.outputs.source_ref == 'refs/heads/main'" in lookup["if"]
+
+
+def test_only_scheduled_and_non_verify_dispatch_runs_publish() -> None:
+    jobs = _yaml(_RELEASE_GATE)["jobs"]
+    kind = _step(jobs["precheck"]["steps"], "Classify the run (publishes or only verifies)")
+    assert '"$EVENT_NAME" = schedule' in kind["run"]
+    assert '"$EVENT_NAME" = workflow_dispatch' in kind["run"]
+    assert '"$VERIFY_ONLY" != true' in kind["run"]
+    assert jobs["precheck"]["outputs"]["publishes"] == "${{ steps.kind.outputs.publishes }}"
+
+
+def test_a_release_waits_for_the_merge_verification_and_reads_a_listing_wide_enough_for_a_day() -> (
+    None
+):
+    lookup = _step(
+        _yaml(_RELEASE_GATE)["jobs"]["precheck"]["steps"],
+        "Find a complete verification for this tree",
+    )["run"]
+    assert "event=push&per_page=30" in lookup
+    assert "evidence --pending" in lookup
+    assert "deadline=$((SECONDS + 900))" in lookup
+    assert "release-gate.yml/runs?branch=main&per_page=100" in lookup
+    assert "event=workflow_dispatch" not in lookup
 
 
 def test_every_leg_runs_on_the_commit_the_precheck_resolved_and_skips_idle_train() -> None:
@@ -226,14 +250,13 @@ def test_cluster_release_workflows_publish_no_github_release() -> None:
 
 def test_unified_release_waits_for_successful_client_builds() -> None:
     job = _yaml(_RELEASE_GATE)["jobs"]["publish-client-release"]
-    assert set(job["needs"]) == {"certify", "release-app", "release-android"}
+    assert set(job["needs"]) == {"precheck", "certify", "release-app", "release-android"}
     assert "!cancelled() && !failure()" in job["if"]
     assert (
         "needs.release-app.result == 'success' || needs.release-android.result == 'success'"
         in job["if"]
     )
-    assert "github.event_name != 'pull_request'" in job["if"]
-    assert "inputs.verify_only != true" in job["if"]
+    assert "needs.precheck.outputs.publishes == 'true'" in job["if"]
 
 
 def test_unified_release_checks_latest_and_creates_an_immutable_release() -> None:

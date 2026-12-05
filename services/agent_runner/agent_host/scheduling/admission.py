@@ -216,14 +216,15 @@ class AdmissionAttempts:
         for _ in range(_RECORD_PREFLIGHT_ATTEMPTS):
             try:
                 prepared = await sample()
-                return await commit(prepared_record=prepared)
-            except AdmittedRecordChangedError:
-                continue
-            except (OSError, TypeError, ValueError) as exc:
+            except (OSError, ValueError) as exc:
                 logger.warning(
                     "Agent {} could not prepare runtime stream admission: {}", agent_id, exc
                 )
-                raise
+                return await commit()
+            try:
+                return await commit(prepared_record=prepared)
+            except AdmittedRecordChangedError:
+                continue
         logger.warning(
             "Agent {} runtime stream activation deferred: external record changed in {} consecutive attempts",
             agent_id,

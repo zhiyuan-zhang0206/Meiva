@@ -13,6 +13,7 @@ from base.api_contracts.agent_contract import Harness
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.db import create_agent
+from base.lm.harness.base_session import SessionAuthority
 from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import start as start_codex
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
@@ -228,7 +229,8 @@ async def test_host_recovers_an_opened_session_and_then_a_late_parent_return(
         db_conn.commit()
         assert await first._record_recovery.before_turn(incarnation, Harness.CODEX)
         binding_id = _launch_intent(db_conn, agent_id)
-        await _provider_generation(tmp_path, registry, agent_id, session, 1)
+        authority = first._record_recovery.session_authority(incarnation)
+        await _provider_generation(tmp_path, registry, agent_id, session, 1, authority=authority)
         assert await settle_hosted_runtime(first._control_pool, incarnation, bus=first._bus)
     finally:
         await first.aclose()
@@ -299,12 +301,15 @@ async def _provider_generation(
     agent_id: int,
     session: str,
     generation: int,
+    *,
+    authority: SessionAuthority | None = None,
 ) -> None:
     provider = await start_codex(
         tmp_path,
         server=FakeAppServer(thread_id=session),
         registry=registry,
         agent_id=agent_id,
+        authority=authority,
     )
     await provider.stop()
     record = registry.load(agent_id, harness="codex")

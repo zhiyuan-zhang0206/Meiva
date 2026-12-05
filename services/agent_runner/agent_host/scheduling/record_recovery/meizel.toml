@@ -1,12 +1,11 @@
-exports = ["admitted_record.py", "catalog.py", "files.py", "host_recovery.py", "locators.py", "model.py", "owner.py", "scanner.py", "store.py", "tests", "timeline.py", "timeline_turns.py"]
+exports = ["catalog.py", "files.py", "host_recovery.py", "launch_sources.py", "locators.py", "model.py", "owner.py", "scanner.py", "store.py", "tests", "timeline.py", "timeline_turns.py", "usage_records.py"]
 
 [purity]
 "__init__.py" = "strict"
 
 [uses]
-"admitted_record.py" = ["catalog.py", "files.py", "locators.py", "model.py"]
 "effects.py" = ["catalog.py", "files.py", "model.py"]
-"host_recovery.py" = ["admitted_record.py", "effects.py", "files.py", "launches.py", "owner.py", "scanner.py", "store.py", "timeline.py"]
+"host_recovery.py" = ["effects.py", "files.py", "launch_sources.py", "launches.py", "owner.py", "scanner.py", "store.py", "switch.py", "timeline.py"]
 "launches.py" = ["catalog.py", "files.py", "launch_sources.py", "locators.py", "model.py", "store.py"]
 "launch_sources.py" = ["catalog.py", "files.py", "locators.py", "model.py"]
 "catalog.py" = ["files.py", "model.py"]
@@ -14,10 +13,11 @@ exports = ["admitted_record.py", "catalog.py", "files.py", "host_recovery.py", "
 "import_proof.py" = ["files.py", "model.py", "sidecars.py"]
 "model.py" = ["files.py"]
 "owner.py" = ["catalog.py", "model.py", "scanner.py", "store.py"]
-"scanner.py" = ["catalog.py", "files.py", "import_proof.py", "locators.py", "model.py", "sidecars.py", "store.py"]
+"scanner.py" = ["catalog.py", "files.py", "import_proof.py", "locators.py", "model.py", "sidecars.py", "store.py", "usage_records.py"]
 "sidecars.py" = ["files.py"]
 "store.py" = ["catalog.py", "files.py", "ledger.py", "model.py", "usage_records.py"]
+"switch.py" = ["catalog.py", "files.py", "launches.py", "model.py", "scanner.py", "sidecars.py", "store.py"]
 "usage_records.py" = ["model.py"]
 "tests" = ["catalog.py", "scanner.py", "store.py", "files.py", "import_proof.py", "locators.py", "model.py", "owner.py", "sidecars.py", "timeline.py"]
-"timeline.py" = ["model.py", "timeline_turns.py"]
+"timeline.py" = ["catalog.py", "model.py", "timeline_turns.py"]
 "timeline_turns.py" = ["model.py"]

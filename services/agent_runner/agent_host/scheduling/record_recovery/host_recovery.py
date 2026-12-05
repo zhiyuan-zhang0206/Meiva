@@ -11,13 +11,16 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from agent.ownership.hosted import admit_record_writer
 from agent.ownership.inbound import RuntimeOwnershipLostError
+from base.agents.epochs.extent import extent_reader
+from base.agents.epochs.session_facts import record_session_creation, session_is_blocked
 from base.agents.runtime_events.model import TimelineConflictError
-from base.agents.runtime_events.timing import ObservationLedger
+from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Timers
 from base.events.live.bus import EventBus
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES
+from base.lm.harness.base_session import SessionAuthority
 from base.lm.harness.registration import SecureRandom
 from base.lm.harness.registry import FileSessionRegistry
 from base.lm.harness.session.transcript.record_file import (
@@ -28,17 +31,18 @@ from base.lm.harness.session.transcript.record_file import (
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.runtime_timeline import (
+    PendingTurnEnds,
     close_dangling_turn,
     seal_record_timeline,
-)
-from services.agent_runner.agent_host.scheduling.record_recovery.admitted_record import (
-    prepare_admitted_record,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
     announce_refreshes,
     stage_refresh,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import ReadBudget
+from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
+    prepare_admitted_record,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.launches import Launches
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
@@ -47,6 +51,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.store import (
     RecordStore,
     StaleSourceError,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.switch import SwitchWriter
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
 
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
@@ -70,6 +75,15 @@ _STEP_ERRORS = (
 
 
 class HostRecordRecovery:
+    def session_authority(self, owner: RuntimeIncarnation | None) -> SessionAuthority | None:
+        if owner is None or (lease := owner.write_lease) is None:
+            return None
+        return SessionAuthority(
+            partial(session_is_blocked, self._pool, owner.agent_id, lease.harness),
+            partial(record_session_creation, self._pool, owner),
+            lease.epoch,
+        )
+
     def __init__(
         self,
         pool: AsyncConnectionPool[AsyncConnection],
@@ -132,6 +146,18 @@ class HostRecordRecovery:
             ),
             stage_refresh,
             new_id,
+        )
+        self.pending_ends = PendingTurnEnds()
+        self.switch_writer = SwitchWriter(
+            pool,
+            self._launches,
+            attach=partial(self._launches.attach, machine=machine),
+            recover=partial(self._recovery.recover, machine=machine),
+            budget=_SOURCE_READ,
+            pending_ends=self.pending_ends,
+            read_extent=extent_reader(registry, environ),
+            mode=delivery_mode,
+            new_id=new_id,
         )
 
     async def run(self, *, interval: float, timers: Timers) -> None:
@@ -211,13 +237,24 @@ class HostRecordRecovery:
 
         return await self._run_step(incarnation.agent_id, "close_turn", close)
 
+    async def persist_live(
+        self, incarnation: RuntimeIncarnation, settled: Callable[[tuple[BlockIdentity, ...]], None]
+    ) -> bool:
+        try:
+            await self._launches.attach(incarnation, self._machine)
+            await self._launches.ensure_current(incarnation, self._machine)
+            return await self._recovery.seal_live(incarnation, self._machine, settled)
+        except (*_OWNERSHIP_ERRORS, *_STEP_ERRORS) as exc:
+            logger.warning(
+                "Live record seal deferred for agent {}: {}",
+                incarnation.agent_id,
+                type(exc).__name__,
+            )
+            return False
+
     async def recover(self, incarnation: RuntimeIncarnation) -> None:
         agent_id = incarnation.agent_id
         steps: tuple[tuple[str, Callable[[], Awaitable[object]]], ...] = (
-            (
-                "retire_ended_launches",
-                lambda: self._launches.retire_ended_launches(incarnation, self._machine),
-            ),
             ("attach", lambda: self._launches.attach(incarnation, self._machine)),
             ("ensure_current", lambda: self._launches.ensure_current(incarnation, self._machine)),
             ("seal", lambda: self._recovery.recover(incarnation, self._machine)),
@@ -225,6 +262,11 @@ class HostRecordRecovery:
         for step_name, run in steps:
             if not await self._run_step(agent_id, step_name, run):
                 return
+        _ = await self._run_step(
+            agent_id,
+            "usage",
+            lambda: self._recovery.scanner.store.retry_usage(incarnation, self._machine),
+        )
 
     async def _run_step(
         self,

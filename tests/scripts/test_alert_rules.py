@@ -251,9 +251,11 @@ def test_main_red_watch_silence_rule_waits_for_two_missed_rounds() -> None:
     (expr,) = rule_query_exprs(rule, "prometheus")
     assert rule_query_exprs(rule, "loki") == []
     metric = "meiva_main_red_watch_round_rounds_total"
-    window = re.match(rf"absent_over_time\({metric}\[(\d+)h\]\) and on\(\) ", expr)
+    window = re.match(rf"absent_over_time\({metric}\[(\d+)([mh])\]\) and on\(\) ", expr)
     assert window, expr
-    assert int(window.group(1)) * 60 == 2 * _manifest_cron_interval_minutes("main-red-watch")
+    assert int(window.group(1)) * (60 if window.group(2) == "h" else 1) == 2 * (
+        _manifest_cron_interval_minutes("main-red-watch")
+    )
     assert f"count(last_over_time({metric}[6d])) > 0" in expr, "a never-seen watch must not alert"
     assert threshold_params(rule) == [[0]]
     assert rule["for"] == "5m"

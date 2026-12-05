@@ -126,6 +126,23 @@ def _grant_gateway(conn: Conn, owner: str, gateway: str) -> None:
 
 def _grant_runtime_tables(conn: Conn, runner: str) -> None:
     if conn.execute(
+        "SELECT to_regclass('public.runtime_harness_session_facts') IS NOT NULL"
+    ).fetchone() == (True,):
+        _grant(
+            conn,
+            "GRANT SELECT, INSERT, UPDATE ON {} TO {}",
+            "runtime_harness_session_facts",
+            runner,
+        )
+
+    if conn.execute(
+        "SELECT to_regclass('public.runtime_record_usage_pending') IS NOT NULL"
+    ).fetchone() == (True,):
+        _grant(
+            conn, "GRANT SELECT, INSERT, DELETE ON {} TO {}", "runtime_record_usage_pending", runner
+        )
+
+    if conn.execute(
         "SELECT to_regclass('public.runtime_external_preparation') IS NOT NULL"
     ).fetchone() == (True,):
         _grant(

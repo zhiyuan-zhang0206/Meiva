@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -12,10 +12,27 @@ from schedules.jobs.watch.main_red_watch import (
     WatchState,
     load_state,
     save_state,
-    watch_once,
 )
+from schedules.jobs.watch.main_red_watch import watch_once as _watch_once
+
 from schedules.plans.watch.junit_cases import CaseObservation, CaseOutcome
 from schedules.plans.watch.main_red import Card, Entry, Failure, RunFacts, STATE_CONFIRMED
+
+
+def _primed[**P](run: Callable[P, str]) -> Callable[P, str]:
+    def call(*args: P.args, **kwargs: P.kwargs) -> str:
+        state_path = kwargs["state_path"]
+        assert isinstance(state_path, Path)
+        state = load_state(state_path)
+        if state.started_at is None:
+            save_state(state_path, replace(state, started_at="1970-01-01T00:00:00+00:00"))
+        return run(*args, **kwargs)
+
+    return call
+
+
+watch_once = _primed(_watch_once)
+
 
 FIRST = datetime(2026, 11, 10, 23, 1, tzinfo=UTC)
 CASE = "tests/integration/test_schedule_runner_cleanup.py::test_runner_hard_exit_child_ownership[complete]"
@@ -47,7 +64,7 @@ def round_once(
     watch_once(
         state_path=tmp_path / STATE_FILE,
         now=FIRST + timedelta(days=1),
-        fetch=lambda _workflow, _when, _attempt: runs,
+        fetch=lambda _workflow, _seen: runs,
         last_start=lambda _workflow: FIRST,
         open_card=open_card,
         close_card=lambda issue_number, _why: closed.append(issue_number),
@@ -144,6 +161,24 @@ def test_case_failed_in_junit_is_a_second_red_not_an_opportunity_card(tmp_path: 
     assert load_state(tmp_path / STATE_FILE).entries["ci.yml::" + CASE].state == STATE_CONFIRMED
 
 
+def test_late_exact_case_green_does_not_close_a_newer_red(tmp_path: Path) -> None:
+    cards: list[Card] = []
+    closed: list[int] = []
+    events: list[Mapping[str, object]] = []
+    later = RunFacts("ci.yml", "review", FIRST + timedelta(hours=1), "failure", (), run_id=11)
+    middle = RunFacts("ci.yml", "middle", FIRST + timedelta(hours=2), "success", (), run_id=12)
+    newest = replace(red(), head_sha="latest", created_at=FIRST + timedelta(hours=3), run_id=13)
+    round_once(tmp_path, (red(),), CaseOutcome.UNREADABLE, cards, closed, events)
+    round_once(tmp_path, (later,), CaseOutcome.SKIPPED, cards, closed, events)
+    round_once(tmp_path, (newest,), CaseOutcome.SKIPPED, cards, closed, events)
+    round_once(tmp_path, (middle,), CaseOutcome.PASSED, cards, closed, events)
+
+    assert len(cards) == 1 and not closed
+    entry = load_state(tmp_path / STATE_FILE).entries["ci.yml::" + CASE]
+    assert entry.state == STATE_CONFIRMED and entry.issue_number == 101
+    assert entry.last_red_position == newest.position
+
+
 def test_phase_one_opportunity_is_backfilled_without_charging_or_replaying_runs(
     tmp_path: Path,
 ) -> None:
@@ -160,7 +195,7 @@ def test_phase_one_opportunity_is_backfilled_without_charging_or_replaying_runs(
         replace(
             state,
             entries={name: replace(state.entries[name], opportunities=1)},
-            watermarks={"ci.yml": later.created_at.isoformat() + "|1"},
+            read_attempts={"ci.yml": {11: 1}},
         ),
     )
     reads: list[int] = []
@@ -177,7 +212,7 @@ def test_phase_one_opportunity_is_backfilled_without_charging_or_replaying_runs(
         watch_once(
             state_path=tmp_path / STATE_FILE,
             now=FIRST + timedelta(days=1),
-            fetch=lambda _workflow, _when, _attempt: (),
+            fetch=lambda _workflow, _seen: (),
             last_start=lambda _: FIRST,
             open_card=open_card,
             close_card=lambda i, _: closed.append(i),
@@ -202,10 +237,9 @@ def test_unavailable_phase_one_history_still_exposes_one_review_card(
 
     name = "ci.yml::" + CASE
     entry = Entry(name, "suspected", "red", FIRST, "red", FIRST, 1, opportunities=1, run_id=10)
-    later = RunFacts("ci.yml", "new", FIRST + timedelta(hours=8), "failure", (), run_id=11)
     save_state(
         tmp_path / STATE_FILE,
-        WatchState({name: entry}, {"ci.yml": later.created_at.isoformat() + "|1"}, {}),
+        WatchState({name: entry}, {"ci.yml": {11: 1}}, {}),
     )
     cards: list[Card] = []
 
@@ -222,7 +256,7 @@ def test_unavailable_phase_one_history_still_exposes_one_review_card(
         watch_once(
             state_path=tmp_path / STATE_FILE,
             now=FIRST + timedelta(days=1),
-            fetch=lambda _workflow, _when, _attempt: (),
+            fetch=lambda _workflow, _seen: (),
             last_start=lambda _: FIRST,
             open_card=open_card,
             close_card=lambda _id, _why: None,
@@ -239,3 +273,95 @@ def test_unavailable_phase_one_history_still_exposes_one_review_card(
     assert state.entries[name].review_outcome == CaseOutcome.UNREADABLE
     assert "opportunities: 1" in cards[0].body
     assert "unreadable" in cards[0].body
+
+
+def test_a_suspect_older_than_the_window_is_dropped_before_a_new_run_can_review_it(
+    tmp_path: Path,
+) -> None:
+    cards: list[Card] = []
+    events: list[Mapping[str, object]] = []
+    round_once(tmp_path, (red(),), CaseOutcome.UNREADABLE, cards, [], events)
+    state = load_state(tmp_path / STATE_FILE)
+    name = "ci.yml::" + CASE
+    save_state(
+        tmp_path / STATE_FILE,
+        replace(state, entries={name: replace(state.entries[name], opportunities=1)}),
+    )
+    later = RunFacts("ci.yml", "new", FIRST + timedelta(days=20), "success", (), run_id=11)
+    reads: list[int] = []
+
+    def read_case(_entry: object, run: RunFacts) -> CaseObservation:
+        reads.append(run.run_id)
+        return CaseObservation(CaseOutcome.PASSED, "real case")
+
+    line = _watch_once(
+        state_path=tmp_path / STATE_FILE,
+        now=FIRST + timedelta(days=21),
+        fetch=lambda _workflow, _seen: (later,),
+        last_start=lambda _: FIRST,
+        open_card=lambda card: cards.append(card) or 101,
+        close_card=lambda _i, _why: None,
+        emit=events.append,
+        workflows=("ci.yml",),
+        liveness=(),
+        notify=None,
+        read_case=read_case,
+        review_history=lambda _: (later, red()),
+    )
+
+    assert cards == [] and reads == []
+    assert name not in load_state(tmp_path / STATE_FILE).entries
+    assert "dropped stale suspect" in line
+
+
+def test_the_suspect_window_default_is_the_configured_default() -> None:
+    from base.config.domains.daemon.settings import DaemonSettings
+    from schedules.jobs.watch.main_red_review import SUSPECT_WINDOW
+
+    hours = DaemonSettings.model_fields["main_red_watch_suspect_window_hours"].default
+    assert timedelta(hours=hours) == SUSPECT_WINDOW
+
+
+def test_a_suspect_from_before_the_ledger_started_is_not_backfilled_into_a_card(
+    tmp_path: Path,
+) -> None:
+    cards: list[Card] = []
+    events: list[Mapping[str, object]] = []
+    round_once(tmp_path, (red(),), CaseOutcome.UNREADABLE, cards, [], events)
+    state = load_state(tmp_path / STATE_FILE)
+    name = "ci.yml::" + CASE
+    started = FIRST + timedelta(hours=19)
+    save_state(
+        tmp_path / STATE_FILE,
+        replace(
+            state,
+            entries={name: replace(state.entries[name], opportunities=1)},
+            read_attempts={"ci.yml": {11: 1}},
+            started_at=started.isoformat(),
+        ),
+    )
+    before_start = RunFacts("ci.yml", "old", FIRST + timedelta(hours=8), "success", (), run_id=11)
+    reads: list[int] = []
+
+    def read_case(_entry: object, run: RunFacts) -> CaseObservation:
+        reads.append(run.run_id)
+        return CaseObservation(CaseOutcome.PASSED, "real case")
+
+    for _ in range(2):
+        _watch_once(
+            state_path=tmp_path / STATE_FILE,
+            now=FIRST + timedelta(hours=20),
+            fetch=lambda _workflow, _seen: (),
+            last_start=lambda _: FIRST,
+            open_card=lambda card: cards.append(card) or 101,
+            close_card=lambda _i, _why: None,
+            emit=events.append,
+            workflows=("ci.yml",),
+            liveness=(),
+            notify=None,
+            read_case=read_case,
+            review_history=lambda _: (before_start, red()),
+        )
+
+    assert cards == [] and reads == []
+    assert name in load_state(tmp_path / STATE_FILE).entries

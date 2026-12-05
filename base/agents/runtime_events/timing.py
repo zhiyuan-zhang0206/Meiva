@@ -11,6 +11,7 @@ from base.api_contracts.runtime_event import truncate_utc_ms
 from base.log import logger
 
 MAX_TIMELINE_OBSERVATIONS = 4096
+TIMELINE_DRAIN_SECONDS = 2.5
 
 _INSTANT_KINDS = frozenset(
     {

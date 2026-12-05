@@ -46,9 +46,6 @@ from services.agent_runner.agent_host.runtime_timeline import (
     external_timeline_origin,
     timeline_id,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.admitted_record import (
-    settled_record_sources,
-)
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     insert_sources,
     publish_binding,
@@ -65,6 +62,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     prefix_observation,
     probe,
     read_jsonl,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
+    settled_record_sources,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.locators import (
     LocalSessionSources,

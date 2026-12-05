@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from schedules.plans.watch.junit_cases import CaseObservation, CaseOutcome
 from schedules.plans.watch.main_red import (
@@ -41,6 +41,7 @@ def review_run(
             or (current.state != STATE_SUSPECTED and not old.review_run_id)
             or old.workflow != run.workflow
             or run.created_at <= old.first_seen_at
+            or run.position < old.last_red_position
         ):
             continue
         if any(failure.test_id == name.partition("::")[2] for failure in run.failures):
@@ -100,6 +101,7 @@ def review_run(
         entries[name] = updated
 
 
+SUSPECT_WINDOW = timedelta(hours=72)
 _SUSPECT_LIMIT = 10
 _SUSPECT_NOTE_LIMIT = 3
 
@@ -171,13 +173,14 @@ def first_suspect(previous: Mapping[str, Entry], current: Mapping[str, Entry]) -
 def backfill_reviews(
     entries: dict[str, Entry],
     workflow: str,
+    started: datetime,
     history: Callable[[str], tuple[RunFacts, ...]],
     read_case: CaseReader,
     open_card: Callable[[Card], int],
     close_card: Callable[[int, str], None],
     notes: list[str],
     *,
-    seen_through: datetime | None = None,
+    seen_attempts: Mapping[int, int],
 ) -> None:
     pending = {
         name: entry
@@ -186,6 +189,7 @@ def backfill_reviews(
         and entry.state == STATE_SUSPECTED
         and entry.opportunities > 0
         and entry.review_run_id == 0
+        and entry.first_seen_at >= started
     }
     if not pending:
         return
@@ -201,7 +205,7 @@ def backfill_reviews(
         )
         return
     for run in sorted(runs, key=lambda run: (run.created_at, run.attempt)):
-        if seen_through is not None and run.created_at > seen_through:
+        if run.attempt != seen_attempts.get(run.run_id):
             continue
         current = {name: entries[name] for name in pending if name in entries}
         review_run(current, entries, run, read_case, open_card, close_card, notes, charge=False)

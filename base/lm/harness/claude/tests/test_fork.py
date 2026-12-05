@@ -8,7 +8,7 @@ import pytest
 from claude_agent_sdk import project_key_for_directory
 
 from base.lm.harness import FileSessionRegistry
-from base.lm.harness.base_session import ForkSourceUnavailableError
+from base.lm.harness.base_session import ForkSourceUnavailableError, SessionAuthority
 from base.lm.harness.claude.session import fork_source_available
 from base.lm.harness.claude.tests.fake_sdk import FakeSDK, Say
 from base.lm.harness.claude.tests.support import Harness, start
@@ -35,7 +35,12 @@ async def _source(tmp_path: Path, registry: FileSessionRegistry, sdk: FakeSDK) -
 
 
 async def _child(
-    workspace: Path, registry: FileSessionRegistry, sdk: FakeSDK, *, home: Path
+    workspace: Path,
+    registry: FileSessionRegistry,
+    sdk: FakeSDK,
+    *,
+    home: Path,
+    authority: SessionAuthority | None = None,
 ) -> Harness:
     return await start(
         workspace,
@@ -44,6 +49,7 @@ async def _child(
         sdk=sdk,
         fork_source_agent_id=SOURCE,
         environ={"HOME": str(home)},
+        authority=authority,
     )
 
 
@@ -125,6 +131,44 @@ async def test_sealed_clone_recovers_before_registry_write_and_preserves_options
         assert recovered.session.context_digests == {}
     finally:
         await recovered.stop()
+
+
+async def test_fork_retries_creation_with_receipted_epoch_after_restart(tmp_path: Path) -> None:
+    registry = FileSessionRegistry(tmp_path / "sessions")
+    sdk = FakeSDK()
+    await _source(tmp_path, registry, sdk)
+    attempts: list[tuple[str, int | None]] = []
+
+    async def is_blocked(_session: str) -> bool:
+        return False
+
+    async def record_creation(session: str, epoch: int | None) -> None:
+        attempts.append((session, epoch))
+        if len(attempts) == 1:
+            raise ConnectionError("creation write interrupted")
+
+    with pytest.raises(ConnectionError, match="creation write interrupted"):
+        await _child(
+            tmp_path,
+            registry,
+            sdk,
+            home=tmp_path,
+            authority=SessionAuthority(is_blocked, record_creation, epoch=2),
+        )
+    assert registry.load(CHILD, harness="claude_code") is None
+    clone, _ = attempts[0]
+    child = await _child(
+        tmp_path,
+        registry,
+        sdk,
+        home=tmp_path,
+        authority=SessionAuthority(is_blocked, record_creation, epoch=3),
+    )
+    try:
+        assert attempts == [(clone, 2), (clone, 2)]
+        assert sdk.clients[-1].options.resume == clone
+    finally:
+        await child.stop()
 
 
 async def test_a_fork_whose_source_has_no_session_here_is_refused(tmp_path: Path) -> None:

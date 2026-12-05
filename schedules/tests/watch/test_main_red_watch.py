@@ -6,10 +6,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import json
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import pytest
 
 from schedules.jobs.watch.main_red_slot import slot_round
 from schedules.jobs.watch.main_red_watch import (
@@ -27,8 +30,9 @@ from schedules.jobs.watch.main_red_watch import (
     WatchState,
     load_state,
     save_state,
-    watch_once,
 )
+from schedules.jobs.watch.main_red_watch import watch_once as _watch_once
+
 from schedules.plans.watch.main_red import (
     FAILURE_CHECK,
     FAILURE_TEST,
@@ -42,6 +46,22 @@ from schedules.plans.watch.main_red import (
     RunFacts,
 )
 from schedules.plans.watch.release_gate_slot import RELEASE_GATE_SLOT_CADENCE, SlotFacts
+
+
+def _primed[**P](run: Callable[P, str]) -> Callable[P, str]:
+    def call(*args: P.args, **kwargs: P.kwargs) -> str:
+        state_path = kwargs["state_path"]
+        assert isinstance(state_path, Path)
+        state = load_state(state_path)
+        if state.started_at is None:
+            save_state(state_path, replace(state, started_at="1970-01-01T00:00:00+00:00"))
+        return run(*args, **kwargs)
+
+    return call
+
+
+watch_once = _primed(_watch_once)
+
 
 # meiva:note
 # The three streams whose silence is reported, as the schedule entry wires them: the helper below
@@ -73,11 +93,20 @@ def _red(
         (Failure(test_id, FAILURE_TEST, job=job, covers_full_suite=not partial_job),),
         covers_full_suite=full_suite,
         head_title=title,
+        run_id=int(when.timestamp()),
     )
 
 
 def _green(workflow: str, sha: str, when: datetime, *, full_suite: bool = True) -> RunFacts:
-    return RunFacts(workflow, sha, when, "success", (), covers_full_suite=full_suite)
+    return RunFacts(
+        workflow,
+        sha,
+        when,
+        "success",
+        (),
+        covers_full_suite=full_suite,
+        run_id=int(when.timestamp()),
+    )
 
 
 def _watch(
@@ -91,10 +120,9 @@ def _watch(
     workflows: tuple[str, ...] = ("release-gate.yml",),
     starts: Mapping[str, datetime | None] | None = None,
     attempt_of: AttemptOf | None = None,
+    compare: Callable[[str, str], tuple[str, ...]] | None = None,
 ) -> str:
-    def fetch(
-        _workflow: str, _seen_at: datetime | None, _seen_attempt: int | None
-    ) -> tuple[RunFacts, ...]:
+    def fetch(_workflow: str, _seen: Mapping[int, int]) -> tuple[RunFacts, ...]:
         return tuple(runs)
 
     def open_card(card: Card) -> int:
@@ -125,6 +153,7 @@ def _watch(
         workflows=workflows,
         liveness=_LIVENESS,
         attempt_of=attempt_of,
+        compare=compare,
         notify=None,
     )
 
@@ -284,7 +313,7 @@ def test_a_stale_schedule_is_reported_in_the_round_line(tmp_path: Path) -> None:
     late = watch_once(
         state_path=tmp_path / STATE_FILE,
         now=now,
-        fetch=lambda _w, _s=None, _a=None: (),
+        fetch=lambda _w, _seen: (),
         last_start=last_start,
         open_card=lambda _c: 1,
         close_card=lambda _t, _r: None,
@@ -332,7 +361,7 @@ def test_a_red_nightly_full_run_opens_a_card_and_its_silence_is_reported(tmp_pat
     silent = watch_once(
         state_path=tmp_path / "other" / STATE_FILE,
         now=second,
-        fetch=lambda _w, _s=None, _a=None: (),
+        fetch=lambda _w, _seen: (),
         open_card=lambda _c: 1,
         close_card=lambda _t, _r: None,
         emit=lambda _p: None,
@@ -399,11 +428,11 @@ def test_a_green_narrow_gate_does_not_close_a_card_the_nightly_opened(tmp_path: 
 
     _watch(
         tmp_path,
-        [_green("main-push.yml", "sha3", second, full_suite=False)],
+        [_green("scheduled-audits.yml", "sha3", second, full_suite=False)],
         opened=opened,
         closed=closed,
         heartbeats=[],
-        workflows=("main-push.yml",),
+        workflows=("scheduled-audits.yml",),
     )
     assert closed == []
 
@@ -430,7 +459,7 @@ def test_a_stream_first_seen_now_is_not_reported_until_a_threshold_passes(tmp_pa
         return watch_once(
             state_path=tmp_path / STATE_FILE,
             now=now,
-            fetch=lambda _w, _s=None, _a=None: (),
+            fetch=lambda _w, _seen: (),
             last_start=lambda _w: None,
             open_card=lambda _c: 1,
             close_card=lambda _t, _r: None,
@@ -456,11 +485,9 @@ def test_one_unreadable_stream_leaves_the_others_read_and_the_round_whole(tmp_pa
     heartbeats: list[dict[str, object]] = []
     asked: list[str] = []
 
-    def fetch(
-        workflow: str, _seen_at: datetime | None, _seen_attempt: int | None
-    ) -> tuple[RunFacts, ...]:
+    def fetch(workflow: str, _seen: Mapping[int, int]) -> tuple[RunFacts, ...]:
         asked.append(workflow)
-        if workflow == "main-push.yml":
+        if workflow == "scheduled-audits.yml":
             raise RuntimeError(
                 "gh api repos/o/r/actions/runs/1/jobs failed: gh: Server Error (HTTP 502)"
             )
@@ -474,13 +501,13 @@ def test_one_unreadable_stream_leaves_the_others_read_and_the_round_whole(tmp_pa
         open_card=lambda card: opened.append(card) or 899,
         close_card=lambda task_id, reason: closed.append((task_id, reason)),
         emit=lambda payload: heartbeats.append(dict(payload)),
-        workflows=("release-gate.yml", "main-push.yml"),
+        workflows=("release-gate.yml", "scheduled-audits.yml"),
         liveness=(LivenessStream("nightly", "refresh-test-durations.yml", NIGHTLY_STALE_AFTER),),
         notify=None,
     )
 
-    assert asked == ["release-gate.yml", "main-push.yml"]
-    assert "stream main-push.yml unreadable" in line
+    assert asked == ["release-gate.yml", "scheduled-audits.yml"]
+    assert "stream scheduled-audits.yml unreadable" in line
     assert "HTTP 502" in line
     assert heartbeats[0] | {"suspects": None, "suspects_dropped": None} == {
         "rounds": 1,
@@ -494,7 +521,7 @@ def test_one_unreadable_stream_leaves_the_others_read_and_the_round_whole(tmp_pa
         "unreadable": 1,
         "stream_errors": [
             {
-                "workflow": "main-push.yml",
+                "workflow": "scheduled-audits.yml",
                 "error": (
                     "RuntimeError: gh api repos/o/r/actions/runs/1/jobs failed: "
                     "gh: Server Error (HTTP 502)"
@@ -515,16 +542,26 @@ def test_the_round_counts_the_reds_it_could_not_name(tmp_path: Path) -> None:
         "Full static checks (structure): unnamed failure (Validate source notes)", FAILURE_UNNAMED
     )
     red = RunFacts(
-        "release-gate.yml", "sha1", datetime(2026, 11, 7, 15, 36, tzinfo=UTC), "failure", (failure,)
+        "release-gate.yml",
+        "sha1",
+        datetime(2026, 11, 7, 15, 36, tzinfo=UTC),
+        "failure",
+        (failure,),
+        run_id=1,
     )
     second = RunFacts(
-        "release-gate.yml", "sha2", datetime(2026, 11, 7, 21, 36, tzinfo=UTC), "failure", (failure,)
+        "release-gate.yml",
+        "sha2",
+        datetime(2026, 11, 7, 21, 36, tzinfo=UTC),
+        "failure",
+        (failure,),
+        run_id=2,
     )
 
     line = watch_once(
         state_path=tmp_path / STATE_FILE,
         now=datetime(2026, 11, 8, 0, tzinfo=UTC),
-        fetch=lambda _w, _s=None, _a=None: (red, second),
+        fetch=lambda _w, _seen: (red, second),
         last_start=lambda _w: datetime(2026, 11, 7, 22, tzinfo=UTC),
         open_card=lambda card: 900,
         close_card=lambda task_id, reason: None,
@@ -551,7 +588,7 @@ def test_an_unreadable_liveness_stream_does_not_stop_the_round(tmp_path: Path) -
     line = watch_once(
         state_path=tmp_path / STATE_FILE,
         now=datetime(2026, 11, 2, 12, tzinfo=UTC),
-        fetch=lambda _w, _s=None, _a=None: (),
+        fetch=lambda _w, _seen: (),
         last_start=last_start,
         open_card=lambda _c: 1,
         close_card=lambda _t, _r: None,
@@ -675,7 +712,7 @@ def test_a_confirmed_red_lists_the_commits_since_the_last_green(tmp_path: Path) 
         return watch_once(
             state_path=tmp_path / STATE_FILE,
             now=datetime(2026, 11, 2, 12, tzinfo=UTC),
-            fetch=lambda _workflow, _s=None, _a=None: tuple(runs),
+            fetch=lambda _workflow, _seen: tuple(runs),
             last_start=lambda _workflow: datetime(2026, 11, 2, 11, tzinfo=UTC),
             open_card=lambda card: (opened.append(card), 899 + len(opened))[1],
             close_card=lambda _task, _reason: None,
@@ -712,7 +749,7 @@ def test_an_unreadable_range_still_opens_the_card_and_says_so(tmp_path: Path) ->
         return watch_once(
             state_path=tmp_path / STATE_FILE,
             now=datetime(2026, 11, 2, 12, tzinfo=UTC),
-            fetch=lambda _workflow, _s=None, _a=None: tuple(runs),
+            fetch=lambda _workflow, _seen: tuple(runs),
             last_start=lambda _workflow: datetime(2026, 11, 2, 11, tzinfo=UTC),
             open_card=lambda card: (opened.append(card), 899 + len(opened))[1],
             close_card=lambda _task, _reason: None,
@@ -735,7 +772,7 @@ def test_an_unreadable_range_still_opens_the_card_and_says_so(tmp_path: Path) ->
 
 # meiva:note
 # A slot leg that cannot be read is not a quiet slot. Skipping it keeps the round and its heartbeat
-# alive, which is right -- but three quiet rounds in a row would otherwise be indistinguishable from
+# alive, which is right -- but eighteen quiet rounds in a row would otherwise be indistinguishable from
 # a gate that keeps its schedule. The count lives in the ledger so the round says so, and the first
 # readable round afterwards says how long it was dark.
 def test_an_unreadable_slot_leg_reports_itself_instead_of_going_quiet(tmp_path: Path) -> None:
@@ -750,7 +787,7 @@ def test_an_unreadable_slot_leg_reports_itself_instead_of_going_quiet(tmp_path: 
             close_card=lambda _task, _reason: None,
             unreadable="RuntimeError: 502",
         )
-        for _ in range(3)
+        for _ in range(18)
     ]
     back = slot_round(
         state_path=path,
@@ -766,9 +803,9 @@ def test_an_unreadable_slot_leg_reports_itself_instead_of_going_quiet(tmp_path: 
         close_card=lambda _task, _reason: None,
     )
 
-    assert quiet[:2] == [None, None]
-    assert quiet[2] is not None and "3 consecutive rounds" in quiet[2]
-    assert back is not None and "readable again after 3 unreadable" in back
+    assert quiet[:17] == [None] * 17
+    assert quiet[17] is not None and "18 consecutive rounds" in quiet[17]
+    assert back is not None and "readable again after 18 unreadable" in back
 
 
 # meiva:note
@@ -777,7 +814,9 @@ def test_an_unreadable_slot_leg_reports_itself_instead_of_going_quiet(tmp_path: 
 # written, so a schedule that collected a range correctly could still find it gone next round.
 def test_a_slot_round_keeps_the_memory_of_the_last_green(tmp_path: Path) -> None:
     path = tmp_path / STATE_FILE
-    save_state(path, WatchState({}, {}, {}, greens={"release-gate.yml": "a" * 40}))
+    now = datetime(2026, 11, 2, 12, tzinfo=UTC)
+    green = replace(_green("release-gate.yml", "a" * 40, now), run_id=100)
+    save_state(path, WatchState({}, {}, {}, greens={"release-gate.yml": (green,)}))
 
     slot_round(
         state_path=path,
@@ -788,7 +827,7 @@ def test_a_slot_round_keeps_the_memory_of_the_last_green(tmp_path: Path) -> None
         unreadable="RuntimeError: 502",
     )
 
-    assert load_state(path).greens == {"release-gate.yml": "a" * 40}
+    assert load_state(path).greens == {"release-gate.yml": (green,)}
 
 
 # meiva:note
@@ -796,57 +835,166 @@ def test_a_slot_round_keeps_the_memory_of_the_last_green(tmp_path: Path) -> None
 # is new evidence — it may repeat the red on the same commit, which is the second sighting that
 # confirms a named failure, so the watermark has to carry the attempt number (task #6488). Before
 # this, attempt 2 was invisible: the same red counted once, and its recovery could not close a card.
-def test_a_second_attempt_of_the_same_run_is_read_once_and_counts(tmp_path: Path) -> None:
+def test_an_older_runs_second_attempt_is_read_once_after_a_newer_run(tmp_path: Path) -> None:
     when = datetime(2026, 11, 2, 10, tzinfo=UTC)
     opened: list[Card] = []
     closed: list[tuple[int, str]] = []
     heartbeats: list[dict[str, object]] = []
 
-    first = replace(_red("release-gate.yml", "a" * 40, when), run_id=701, attempt=1)
+    first = replace(_red("release-gate.yml", "a" * 40, when, job="backend"), run_id=701, attempt=1)
+    newer = replace(
+        _red("release-gate.yml", "b" * 40, when + timedelta(minutes=5), "test_other"),
+        run_id=702,
+    )
     _watch(tmp_path, [first], opened=opened, closed=closed, heartbeats=heartbeats)
     state = load_state(tmp_path / STATE_FILE)
     assert [entry.red_count for entry in state.entries.values()] == [1]
     assert opened == [], "one sighting of a named failure is not yet a card"
 
-    again = replace(first, attempt=2)
-    _watch(tmp_path, [again], opened=opened, closed=closed, heartbeats=heartbeats)
+    _watch(tmp_path, [newer, first], opened=opened, closed=closed, heartbeats=heartbeats)
+    again = replace(first, attempt=2, previous_failed_jobs=("backend",))
+    for _ in range(2):
+        _watch(tmp_path, [newer, again], opened=opened, closed=closed, heartbeats=heartbeats)
     state = load_state(tmp_path / STATE_FILE)
-    assert [entry.red_count for entry in state.entries.values()] == [2], "attempt 2 is evidence"
-    assert len(opened) == 1, "the second sighting confirms the card"
+    assert [entry.red_count for entry in state.entries.values()] == [2, 1]
+    assert state.read_attempts["release-gate.yml"] == {701: 2, 702: 1}
+    assert len(opened) == 1, "the older run's rerun confirms exactly once"
 
-    _watch(tmp_path, [again], opened=opened, closed=closed, heartbeats=heartbeats)
+
+@pytest.mark.parametrize("newer_attempt", [1, 2])
+def test_late_red_rerun_does_not_let_an_intermediate_green_close_the_newer_card(
+    tmp_path: Path,
+    newer_attempt: int,
+) -> None:
+    when = datetime(2026, 11, 2, 10, tzinfo=UTC)
+    workflow = "release-gate.yml"
+    older = replace(
+        _red(workflow, "a" * 40, when, job="backend"),
+        run_id=701,
+        attempt=2,
+        previous_failed_jobs=("backend",),
+    )
+    middle = replace(_green(workflow, "m" * 40, when + timedelta(minutes=5)), run_id=702)
+    newer = replace(
+        older,
+        head_sha="b" * 40,
+        created_at=when + timedelta(minutes=10),
+        run_id=703,
+        attempt=newer_attempt,
+    )
+    opened: list[Card] = []
+    closed: list[tuple[int, str]] = []
+    for run in (newer, older, middle):
+        _ = _watch(tmp_path, [run], opened=opened, closed=closed, heartbeats=[])
     state = load_state(tmp_path / STATE_FILE)
-    assert [entry.red_count for entry in state.entries.values()] == [2], "a round is idempotent"
-    assert len(opened) == 1, "the same attempt never opens a second card"
+    (entry,) = state.entries.values()
+    assert len(opened) == 1 and closed == []
+    assert entry.issue_number == 900
+    assert f"Latest red: `{newer.head_sha}`" in opened[0].body
+    assert (entry.last_red_at, entry.run_id, entry.last_red_sha) == (
+        newer.created_at,
+        newer.run_id,
+        newer.head_sha,
+    )
+    assert entry.red_count == 2
+
+
+@pytest.mark.parametrize("green_source", ["newer run", "same run", "other full suite"])
+def test_same_sha_newer_green_wins_in_both_arrival_orders(
+    tmp_path: Path, green_source: str
+) -> None:
+    when = datetime(2026, 12, 4, 10, tzinfo=UTC)
+    workflow = "release-gate.yml"
+    red = replace(
+        _red(workflow, "a" * 40, when, job="backend"),
+        run_id=701,
+        attempt=2,
+        previous_failed_jobs=("backend",),
+    )
+    green = (
+        replace(_green(workflow, red.head_sha, when), run_id=701, attempt=3)
+        if green_source == "same run"
+        else replace(_green(workflow, red.head_sha, when + timedelta(minutes=5)), run_id=702)
+    )
+    if green_source == "other full suite":
+        green = replace(green, workflow="ci.yml")
+    later = replace(_green(green.workflow, "b" * 40, when + timedelta(minutes=10)), run_id=703)
+    final_states: list[WatchState] = []
+    for arrivals in ((green, later, red), (red, green, later)):
+        folder = tmp_path / arrivals[0].conclusion
+        opened: list[Card] = []
+        closed: list[tuple[int, str]] = []
+        for run in arrivals:
+            _ = _watch(
+                folder,
+                [run],
+                opened=opened,
+                closed=closed,
+                heartbeats=[],
+                workflows=(run.workflow,),
+            )
+        assert len(opened) == len(closed) == int(arrivals[0] is red)
+        state = load_state(folder / STATE_FILE)
+        assert not state.entries
+        final_states.append(state)
+
+    assert final_states[0] == final_states[1]
+
+
+def test_late_green_rerun_does_not_move_the_candidate_range_base_back(
+    tmp_path: Path,
+) -> None:
+    when = datetime(2026, 11, 2, 10, tzinfo=UTC)
+    workflow = "release-gate.yml"
+    older = replace(_green(workflow, "a" * 40, when), run_id=701, attempt=2)
+    newer = replace(_green(workflow, "b" * 40, when), run_id=702)
+    red = replace(
+        _red(workflow, "c" * 40, when + timedelta(minutes=5), job="backend"),
+        run_id=703,
+        attempt=2,
+        previous_failed_jobs=("backend",),
+    )
+    opened: list[Card] = []
+    for run in (newer, older, red):
+        _ = _watch(tmp_path, [run], opened=opened, closed=[], heartbeats=[])
+    (card,) = opened
+    assert f"Last green: `{newer.head_sha}`" in card.body
 
 
 # meiva:note
-# A ledger written before the watermark carried an attempt holds a bare ISO timestamp, and it means
-# "that run was read, at whatever attempt it then had". Reading it again would count one red twice
-# and could confirm a card from a single event, so the old boundary run stays read (task #6488).
-def test_an_old_watermark_does_not_replay_its_boundary_run(tmp_path: Path) -> None:
-    when = datetime(2026, 11, 2, 10, tzinfo=UTC)
+# The old cursors and SHA-only greens lack run order. The other state survives a rollout.
+def test_old_watermarks_and_unordered_greens_are_discarded(tmp_path: Path) -> None:
     path = tmp_path / STATE_FILE
-    legacy = _red("release-gate.yml", "b" * 40, when)
-    fetch = [legacy]
-
-    opened: list[Card] = []
-    closed: list[tuple[int, str]] = []
-    heartbeats: list[dict[str, object]] = []
-    _watch(tmp_path, fetch, opened=opened, closed=closed, heartbeats=heartbeats)
-
-    raw = load_state(path)
-    legacy_watermarks = {name: stamp.split("|")[0] for name, stamp in raw.watermarks.items()}
-    save_state(path, replace(raw, watermarks=legacy_watermarks))
-
-    _watch(
-        tmp_path, [replace(legacy, attempt=2)], opened=opened, closed=closed, heartbeats=heartbeats
+    path.write_text(
+        json.dumps(
+            {
+                "watermarks": {"release-gate.yml": "2026-12-04T08:00:00+00:00|1"},
+                "greens": {"release-gate.yml": "previous-green"},
+                "first_seen": {"release-gate.yml": "2026-12-04T08:00:00+00:00"},
+            }
+        )
     )
     state = load_state(path)
-    assert [entry.red_count for entry in state.entries.values()] == [1], (
-        "the old run is not replayed"
-    )
+    assert state.read_attempts == {}
+    assert state.greens == {}
+    assert state.first_seen == {"release-gate.yml": "2026-12-04T08:00:00+00:00"}
+
+
+@pytest.mark.parametrize("previous_failed_jobs", [("different job",), None])
+def test_rerun_stays_suspected_without_same_job_failure(
+    tmp_path: Path, previous_failed_jobs: tuple[str, ...] | None
+) -> None:
+    when = datetime(2026, 11, 2, 10, tzinfo=UTC)
+    first = replace(_red("release-gate.yml", "a" * 40, when, job="backend"), run_id=701)
+    rerun = replace(first, attempt=2, previous_failed_jobs=previous_failed_jobs)
+    opened: list[Card] = []
+    _watch(tmp_path, [first], opened=opened, closed=[], heartbeats=[])
+    line = _watch(tmp_path, [rerun], opened=opened, closed=[], heartbeats=[])
     assert opened == []
+    assert [entry.state for entry in load_state(tmp_path / STATE_FILE).entries.values()] == [
+        STATE_SUSPECTED
+    ]
+    assert ("run 701 attempt 1: failed jobs unreadable" in line) == (previous_failed_jobs is None)
 
 
 # meiva:note
@@ -1230,31 +1378,25 @@ def test_a_card_without_a_run_id_is_not_asked_about(tmp_path: Path) -> None:
 # meiva:note
 # The boundary is one judgement used twice: the round applies it to a run it has read, and the fetch
 # applies it to a listing row before spending a jobs read and a log download on it (task #6509). This
-# table is the whole rule -- older is read, newer is not, and at the same instant the attempt decides
-# while an unknown attempt means the row counts as read.
+# table checks the exact run ID and rejects an attempt already seen, or superseded.
 def test_the_watermark_boundary_is_the_same_for_a_run_and_a_row() -> None:
-    seen = datetime(2026, 11, 2, 12, tzinfo=UTC)
-    older = datetime(2026, 11, 2, 11, tzinfo=UTC)
-
-    assert already_read(older, 9, seen, 1) is True
-    assert already_read(seen, 1, seen, 1) is True
-    assert already_read(seen, 2, seen, 1) is False, "a newer attempt of the same run is unread"
-    assert already_read(seen, 1, seen, None) is True, "an unknown attempt means already read"
-    assert already_read(datetime(2026, 11, 2, 13, tzinfo=UTC), 1, seen, 9) is False
-    assert already_read(older, 1, None, None) is False, "no watermark yet"
+    seen = {701: 1, 702: 2}
+    assert already_read(701, 1, seen)
+    assert not already_read(701, 2, seen)
+    assert already_read(702, 1, seen)
+    assert not already_read(703, 1, seen)
+    assert not already_read(701, 1, {})
 
 
 # meiva:note
 # The port carries the watermark, or the fetch cannot skip anything: this asserts what the round
 # hands over, and that the first round hands over nothing at all.
 def test_the_round_tells_the_fetch_where_its_watermark_is(tmp_path: Path) -> None:
-    seen: list[tuple[datetime | None, int | None]] = []
+    seen: list[dict[int, int]] = []
     when = datetime(2026, 11, 2, 10, tzinfo=UTC)
 
-    def fetch(
-        _workflow: str, seen_at: datetime | None, seen_attempt: int | None
-    ) -> tuple[RunFacts, ...]:
-        seen.append((seen_at, seen_attempt))
+    def fetch(_workflow: str, read: Mapping[int, int]) -> tuple[RunFacts, ...]:
+        seen.append(dict(read))
         return (replace(_red("release-gate.yml", "a" * 40, when), run_id=701, attempt=2),)
 
     for _round in range(2):
@@ -1271,8 +1413,7 @@ def test_the_round_tells_the_fetch_where_its_watermark_is(tmp_path: Path) -> Non
             notify=None,
         )
 
-    assert seen[0] == (None, None), "the first round has no watermark to offer"
-    assert seen[1] == (when, 2), "the second names the newest (created_at, attempt) it read"
+    assert seen == [{}, {701: 2}]
 
 
 # meiva:note
@@ -1399,7 +1540,7 @@ def test_the_first_suspect_is_announced_once(tmp_path: Path) -> None:
         watch_once(
             state_path=tmp_path / STATE_FILE,
             now=now,
-            fetch=lambda _workflow, _seen_at, _seen_attempt: tuple(runs),
+            fetch=lambda _workflow, _seen: tuple(runs),
             last_start=lambda _workflow: now - timedelta(hours=1),
             open_card=lambda _card: 900,
             close_card=lambda _task, _reason: None,
@@ -1447,7 +1588,7 @@ def test_scheduled_audits_opens_on_first_red_ignores_skipped_cron_and_closes_on_
         return watch_once(
             state_path=tmp_path / STATE_FILE,
             now=now,
-            fetch=lambda _workflow, _seen_at, _seen_attempt: runs,
+            fetch=lambda _workflow, _seen: runs,
             last_start=lambda _workflow: now - timedelta(hours=1),
             open_card=open_card,
             close_card=close_card,
@@ -1519,3 +1660,153 @@ def test_scheduled_audits_opens_on_first_red_ignores_skipped_cron_and_closes_on_
     assert opened == [800]
     assert len(closed) == 1 and closed[0][0] == 800
     assert "fingerprints=0" in line_3
+
+
+def test_a_clock_shift_card_names_its_points_and_no_culprit_range(tmp_path: Path) -> None:
+    opened: list[Card] = []
+    when = datetime(2026, 12, 5, 6, tzinfo=UTC)
+    workflow = "clock-shift.yml"
+    run = RunFacts(
+        workflow,
+        "sha-run",
+        when,
+        "failure",
+        (
+            Failure(
+                "pkg/tests/test_a.py::test_x", FAILURE_CHECK, job="los-angeles-after-midnight (3/8)"
+            ),
+            Failure("pkg/tests/test_a.py::test_x", FAILURE_CHECK, job="utc-after-midnight (3/8)"),
+            Failure("pkg/tests/test_b.py::test_y", FAILURE_CHECK, job="utc-evening (1/8)"),
+        ),
+        job_names=(
+            "los-angeles-after-midnight (3/8)",
+            "utc-after-midnight (3/8)",
+            "utc-evening (1/8)",
+        ),
+        head_title="a commit",
+    )
+    compared: list[tuple[str, str]] = []
+
+    def compare(base: str, head: str) -> tuple[str, ...]:
+        compared.append((base, head))
+        return ("range-commit",)
+
+    _watch(
+        tmp_path,
+        [run],
+        opened=opened,
+        closed=[],
+        heartbeats=[],
+        workflows=(workflow,),
+        starts={workflow: when},
+        compare=compare,
+    )
+
+    by_test = {card.fingerprint.partition("::")[2]: card.body for card in opened}
+    assert set(by_test) == {"pkg/tests/test_a.py::test_x", "pkg/tests/test_b.py::test_y"}
+    first = by_test["pkg/tests/test_a.py::test_x"]
+    assert "los-angeles-after-midnight (3/8), utc-after-midnight (3/8)" in first
+    assert "utc-evening" not in first
+    assert "Candidate commits" not in first
+    assert "not a culprit range" in first
+    assert "range-commit" not in first
+    assert compared == []
+
+
+def _history() -> tuple[RunFacts, ...]:
+    long_ago = datetime(2026, 8, 31, 9, tzinfo=UTC)
+    return (
+        replace(
+            _green("audit-branch-protection.yml", "d" * 40, long_ago + timedelta(days=60)), run_id=4
+        ),
+        replace(
+            _red("audit-branch-protection.yml", "c" * 40, long_ago + timedelta(days=49)), run_id=3
+        ),
+        replace(
+            _green("audit-branch-protection.yml", "b" * 40, long_ago + timedelta(days=30)), run_id=2
+        ),
+        replace(_red("audit-branch-protection.yml", "a" * 40, long_ago), run_id=1),
+    )
+
+
+def _fresh_red(run_id: int, when: datetime) -> RunFacts:
+    return RunFacts(
+        "audit-branch-protection.yml",
+        "e" * 40,
+        when,
+        "failure",
+        (Failure("audit: unnamed failure", FAILURE_CHECK, job="audit"),),
+        run_id=run_id,
+    )
+
+
+def _round_on(
+    tmp_path: Path,
+    runs: Sequence[RunFacts],
+    opened: list[Card],
+    closed: list[int],
+    *,
+    now: datetime = datetime(2026, 12, 4, 17, tzinfo=UTC),
+    unreadable: bool = False,
+) -> str:
+    def fetch(_workflow: str, _seen: Mapping[int, int]) -> tuple[RunFacts, ...]:
+        if unreadable:
+            raise RuntimeError("gh api failed: HTTP 502")
+        return tuple(runs)
+
+    return _watch_once(
+        state_path=tmp_path / STATE_FILE,
+        now=now,
+        fetch=fetch,
+        last_start=lambda _workflow: now - timedelta(hours=1),
+        open_card=lambda card: opened.append(card) or 900 + len(opened),
+        close_card=lambda number, _why: closed.append(number),
+        emit=lambda _payload: None,
+        workflows=("audit-branch-protection.yml",),
+        liveness=(),
+        notify=None,
+    )
+
+
+def test_a_ledger_that_starts_now_records_the_history_older_than_itself_and_judges_none_of_it(
+    tmp_path: Path,
+) -> None:
+    opened: list[Card] = []
+    closed: list[int] = []
+
+    line = _round_on(tmp_path, _history(), opened, closed)
+
+    assert opened == [] and closed == []
+    state = load_state(tmp_path / STATE_FILE)
+    assert not state.entries
+    assert state.started_at == "2026-12-04T17:00:00+00:00"
+    assert state.read_attempts["audit-branch-protection.yml"] == {1: 1, 2: 1, 3: 1, 4: 1}
+    assert "recorded as read, none judged" in line
+
+
+def test_a_red_that_appears_after_the_ledger_started_is_judged_even_on_the_first_read_of_its_stream(
+    tmp_path: Path,
+) -> None:
+    opened: list[Card] = []
+    start = datetime(2026, 12, 4, 17, tzinfo=UTC)
+    _round_on(tmp_path, (), opened, [], now=start, unreadable=False)
+    fresh = _fresh_red(5, start + timedelta(minutes=2))
+
+    _round_on(tmp_path, (), opened, [], now=start + timedelta(minutes=5), unreadable=True)
+    _round_on(tmp_path, (fresh, *_history()), opened, [], now=start + timedelta(minutes=10))
+
+    assert len(opened) == 1
+    assert opened[0].fingerprint.startswith("audit-branch-protection.yml::")
+
+
+def test_a_ledger_written_before_the_start_time_replays_nothing(tmp_path: Path) -> None:
+    (tmp_path / STATE_FILE).write_text(
+        '{"entries": {}, "watermarks": {"audit-branch-protection.yml": "2026-11-01T00:00:00+00:00"}}',
+        encoding="utf-8",
+    )
+    opened: list[Card] = []
+
+    _round_on(tmp_path, _history(), opened, [])
+
+    assert opened == []
+    assert load_state(tmp_path / STATE_FILE).started_at is not None

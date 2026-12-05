@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import sys
 from collections.abc import Callable
@@ -35,6 +36,24 @@ def resolve_clock_at(spec: str, now: Callable[[], datetime]) -> datetime:
     if candidate <= local_now:
         candidate = datetime.combine(local_now.date() + timedelta(days=1), at, tzinfo=zone)
     return candidate.astimezone(UTC)
+
+
+NIGHTLY_POINTS = {
+    "utc-evening": "next:UTC@23:30",
+    "utc-after-midnight": "next:UTC@00:30",
+    "shanghai-evening": "next:Asia/Shanghai@23:30",
+    "shanghai-after-midnight": "next:Asia/Shanghai@00:30",
+    "los-angeles-evening": "next:America/Los_Angeles@23:30",
+    "los-angeles-after-midnight": "next:America/Los_Angeles@00:30",
+}
+
+
+def nightly_instants(now: Callable[[], datetime]) -> dict[str, str]:
+    moment = now()
+    return {
+        name: resolve_clock_at(spec, lambda: moment).isoformat()
+        for name, spec in NIGHTLY_POINTS.items()
+    }
 
 
 def read_baseline(path: Path) -> frozenset[str]:
@@ -111,6 +130,9 @@ def added_entries(base: str, head: str) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["points"]:
+        sys.stdout.write(json.dumps(nightly_instants(lambda: datetime.now(UTC))) + "\n")
+        return 0
     if len(argv) != 3 or argv[0] != "ratchet":
         sys.stdout.write(
             "usage: python -m tests.fixtures.clock_shift ratchet BASE_FILE HEAD_FILE\n"

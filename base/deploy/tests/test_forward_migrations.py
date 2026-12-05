@@ -7,21 +7,33 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from base.cluster import postgres
+from base.cluster.authority import ensure_groups
 from base.cluster.dataplane import pooler
 from base.cluster.dataplane.pg_admin import OwnerAuthority, pg_socket_dir
 from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig
 from base.cluster.dataplane.pg_tools import pg_start_env, pg_tool
+from base.cluster.provision import provision_database
 from base.db.code_version_gate import ProcessDbGate, read_minimum_code_version
 from base.db.pooled_session import restore_pooled_session
-from base.deploy.schema.forward_markers import ConcurrentIndex, ForwardMigration
+from base.deploy.schema.forward_markers import (
+    RUNTIME_PUBLICATION_FEED_INDEX,
+    RUNTIME_PUBLICATION_REFERENCE,
+    RUNTIME_TIMELINE_INDEX,
+    RUNTIME_USAGE_RECEIPTS,
+    ConcurrentIndex,
+    ForwardMigration,
+)
 from base.deploy.schema.migration_history import PRE_RESET_SET, RESET_ANCHOR
 from base.deploy.schema.migrations import (
     BASELINE_NAME,
     MIGRATION_LOCK_KEY,
+    MIGRATIONS_DIR,
+    RUNTIME_EFFECTS_GATEWAY_READ,
     CodeBehindSchema,
     MigrationAuthorityMismatch,
     MigrationError,
@@ -39,6 +51,7 @@ from base.deploy.schema.tests.migration_support import (
 )
 from base.deploy.tests.containers import free_port, native_test_system
 from base.deploy.tests.pgbouncer import SECRET, pgbouncer_in_front
+from base.host.db_authority.model import GATEWAY_GROUP, RUNNER_GROUP, Groups
 from base.host.exit_codes import CODE_BEHIND_MINIMUM_EXIT_CODE
 from base.host.net.resilience import retry_sleep
 
@@ -113,6 +126,114 @@ def authority(throwaway_config: ThrowawayConfig, tmp_path: Path) -> Iterator[Own
     finally:
         _ = postgres.stop(data, retained_children=children, timers=throwaway_config.timers)
         socket.rmdir()
+
+
+@pytest.fixture(params=(False, True), ids=("no-gateway-group", "gateway-group-present"))
+def runtime_timeline_owner(
+    authority: OwnerAuthority, request: pytest.FixtureRequest
+) -> OwnerAuthority:
+    identity = "meiva_test_effects_legacy"
+    if request.param:
+        with psycopg.connect(authority.admin_url, autocommit=True) as admin:
+            _ = admin.execute("CREATE ROLE meiva_gateway NOLOGIN")
+    assert provision_database(identity, base_admin_url=authority.admin_url)
+    owner = replace(authority, database=identity, owner=identity)
+    with PostgresSaver.from_conn_string(owner.conninfo) as saver:
+        saver.setup()
+    return owner
+
+
+@pytest.mark.parametrize("grant_recorded", (False, True), ids=("pending-grant", "historical-stamp"))
+@pytest.mark.parametrize("retry_timeline", (False, True), ids=("next-step", "retry"))
+def test_timeline_forward_can_retry_and_continue_without_ordinary_start(
+    runtime_timeline_owner: OwnerAuthority, grant_recorded: bool, retry_timeline: bool
+) -> None:
+    root = MIGRATIONS_DIR
+    authority = runtime_timeline_owner
+    names = (
+        RUNTIME_TIMELINE_INDEX,
+        RUNTIME_PUBLICATION_REFERENCE,
+        RUNTIME_PUBLICATION_FEED_INDEX,
+        RUNTIME_USAGE_RECEIPTS,
+    )
+    gateway_can_read = (
+        "SELECT has_table_privilege('meiva_gateway', 'public.agent_runtime_effects', 'SELECT')"
+    )
+    with authority.session(autocommit=True) as conn:
+        _ = conn.execute("DROP TABLE IF EXISTS runtime_record_usage_pending")
+        conn.execute("DROP TABLE agent_runtime_usage_receipts")
+        conn.execute("DROP FUNCTION guard_runtime_usage_receipt()")
+        conn.execute("DROP INDEX IF EXISTS agent_publications_visible_by_agent")
+        conn.execute("ALTER TABLE agent_publications DROP COLUMN runtime_source_key")
+        conn.execute(
+            "DROP TABLE agent_runtime_streams, agent_runtime_events, agent_runtime_legacy_aliases, "
+            "agent_runtime_import_proofs, agent_runtime_effect_cursors, agent_runtime_effects CASCADE"
+        )
+        conn.execute(
+            "DELETE FROM schema_migrations WHERE name=ANY(%s)",
+            (
+                [
+                    *names,
+                    RUNTIME_EFFECTS_GATEWAY_READ,
+                    "20261204T125900_runtime-record-usage-pending",
+                ],
+            ),
+        )
+        if grant_recorded:
+            _ = conn.execute(
+                "INSERT INTO schema_migrations (name) VALUES (%s)", (RUNTIME_EFFECTS_GATEWAY_READ,)
+            )
+        apply_pending_migrations(
+            conn, machine_name=lambda: "test-runner", migrations_dir=root, home=root.parent
+        )
+        assert conn.execute("SELECT to_regclass('agent_runtime_streams')").fetchone() == (None,)
+        assert conn.execute("SELECT to_regclass('agent_runtime_usage_receipts')").fetchone() == (
+            None,
+        )
+        assert (RUNTIME_EFFECTS_GATEWAY_READ in applied_migration_names(conn)) is grant_recorded
+        check_schema_version(conn, migrations_dir=root)
+        old_floor = read_minimum_code_version(conn)
+        fleet_checks: list[str] = []
+
+        def require_fleet(marker: ForwardMigration) -> tuple[int, int]:
+            fleet_checks.append(marker.name)
+            return read_minimum_code_version(conn), old_floor + 1
+
+        timeline, *later_expansions = names
+        steps = (timeline, *names) if retry_timeline else names
+        for name in steps:
+            apply_forward_migration(
+                conn,
+                name=name,
+                machine_name=lambda: "test-runner",
+                migrations_dir=root,
+                home=root.parent,
+                authority=authority,
+                require_fleet=require_fleet,
+                pooler_clients=list,
+            )
+        assert fleet_checks == [timeline, *later_expansions]
+        ended: list[int] = []
+        gate = ProcessDbGate(version=lambda: old_floor, process="test", end_process=ended.append)
+        with pytest.raises(RuntimeError, match="Incompatible"):
+            gate.observe_minimum(read_minimum_code_version(conn))
+        assert len(ended) == 1
+        assert RUNTIME_EFFECTS_GATEWAY_READ in applied_migration_names(conn)
+        if not grant_recorded and conn.execute(
+            "SELECT to_regrole('meiva_gateway') IS NOT NULL"
+        ).fetchone() == (True,):
+            assert conn.execute(gateway_can_read).fetchone() == (True,)
+    with psycopg.connect(
+        make_conninfo(authority.admin_url, dbname=authority.database), autocommit=True
+    ) as conn:
+        ensure_groups(
+            conn,
+            owner=authority.owner,
+            database=authority.database,
+            groups=Groups(gateway=GATEWAY_GROUP, runner=RUNNER_GROUP),
+        )
+        assert conn.execute(gateway_can_read).fetchone() == (True,)
+        check_schema_version(conn, migrations_dir=root)
 
 
 def _postgres_ready(url: str) -> bool:

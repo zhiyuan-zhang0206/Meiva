@@ -329,6 +329,16 @@ EVENTS: dict[str, EventSpec] = {
         "a turn's unique record reply was published on block identity despite a text digest mismatch",
         tier="anomaly",
     ),
+    "runtime_harness_switch_failed": telemetry_event(
+        "runtime_harness_switch_failed",
+        "a harness switch command ended with a failed receipt and kept the current harness",
+        tier="anomaly",
+    ),
+    "runtime_harness_switch_gap": telemetry_event(
+        "runtime_harness_switch_gap",
+        "a harness switch preserved the verified history cut and reported an unprocessed range",
+        tier="anomaly",
+    ),
     "harness_live_timeline_failed": telemetry_event(
         "harness_live_timeline_failed",
         "the live read of a harness's CLI record for the running turn failed; the next read tries again",

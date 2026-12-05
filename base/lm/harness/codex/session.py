@@ -211,8 +211,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._start_tree = snapshot(self._probe, self._transport.pid)
         await self._enter_tasks()
         self._started = True
-        resolved_resume = self._resolve_resume(resume)
-        evidence = await asyncio.to_thread(self._known_clone, resolved_resume)
+        resolved_resume = await self._resolve_resume(resume)
+        evidence = await self._known_clone(resolved_resume)
         origin = None if evidence is not None else self._fork_origin(resolved_resume)
         initialized = await self._call(*initialize_request(experimental_api=origin is not None))
         await self._transport.notify(INITIALIZED)
@@ -233,7 +233,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                 turn for turn, item_id in evidence.context.inherited_ids if not item_id
             )
             if resolved_resume is None:
-                resolved_resume = await asyncio.to_thread(self._bind_clone, evidence)
+                resolved_resume = await self._bind_clone(evidence)
                 newly_bound = True
         result = await self._call(
             *open_thread_request(
@@ -253,14 +253,14 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._session_id = opened.session_id
         self._model = opened.model
         # meiva:note
-        # Record the opened thread identity and emit `SessionStarted`.
+        # Announce the opened thread before publishing its registry binding.
         self._emit(
             SessionStarted(
                 session_id=opened.session_id, model=opened.model, cwd=opened.cwd, turn_id=None
             )
         )
         if not newly_bound:
-            self._bind()
+            await self._bind()
         self._opening = None
         for method, params in early:
             self._on_notification(method, params)

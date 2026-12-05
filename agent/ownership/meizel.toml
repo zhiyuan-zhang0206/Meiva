@@ -1,7 +1,7 @@
 exports = ["hosted.py", "inbound.py", "tests"]
 
 [uses]
-"hosted.py" = ["audit_payloads.py", "hosted_receipts.py", "inbound.py", "lifecycle_plan.py", "runtime_stream.py", "transfer_admission.py"]
+"hosted.py" = ["audit_payloads.py", "hosted_lifecycle_preparation.py", "hosted_receipts.py", "inbound.py", "lifecycle_plan.py", "runtime_stream.py", "transfer_admission.py"]
 "hosted_receipts.py" = ["lifecycle_plan.py"]
 "inbound.py" = ["lifecycle_plan.py"]
 "tests" = ["audit_payloads.py", "hosted.py", "lifecycle_plan.py"]
@@ -16,3 +16,4 @@ exports = ["hosted.py", "inbound.py", "tests"]
 "lifecycle_plan.py" = "strict"
 "runtime_stream.py" = { mode = "off", why = "activates the admitted writer stream under the existing PostgreSQL ownership lock" }
 "transfer_admission.py" = { mode = "off", why = "validates the local workspace generation against the launch identity and placement row in the admission transaction" }
+"hosted_lifecycle_preparation.py" = { mode = "off", why = "reads and prepares one claimed lifecycle command before the owner transaction" }

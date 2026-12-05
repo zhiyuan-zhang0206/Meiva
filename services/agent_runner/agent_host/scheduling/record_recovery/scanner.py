@@ -26,6 +26,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     FileBatch,
     ReadBudget,
     SourceCandidate,
+    SourceStamp,
     SourceUnprovenError,
     observed_signature,
     prefix_checkpoint,
@@ -59,6 +60,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.store import (
     HandoffVerifier,
     RecordStore,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.usage_records import (
+    pending_usage_agents,
+)
 
 _DEFERRAL_SUMMARY_SECONDS = 3600.0
 _MAX_TRACKED_DEFERRALS = 4096
@@ -69,6 +73,14 @@ class _DeferralState:
     fingerprint: tuple[object, ...]
     logged_at: float | None
     suppressed: int = 0
+
+
+type FrozenSources = Mapping[Path, SourceStamp | None]
+
+
+def require_frozen_sources(frozen: FrozenSources) -> None:
+    if any(probe(path) != stamp for path, stamp in frozen.items()):
+        raise SourceUnprovenError("the departing record or sidecar changed after the switch cut")
 
 
 class RecordRecovery:
@@ -131,22 +143,47 @@ class RecordRecovery:
 
     async def wake_ids(self, machine: str) -> list[int]:
         bindings = await due_bindings(self.store.pool, machine, self._limit, self._interval_s)
-        if not bindings:
-            return []
         async with self.store.pool.connection() as conn:
+            if not await available(conn):
+                return []
+            pending = await pending_usage_agents(conn, machine, self._limit)
             sources = await sources_for(conn, [binding.binding_id for binding in bindings])
             usage = await unsealed_bindings(conn, [binding.binding_id for binding in bindings])
         grouped = _group_sources(sources)
-        return await asyncio.to_thread(_changed_agents, bindings, grouped, usage)
+        changed = await asyncio.to_thread(_changed_agents, bindings, grouped, usage)
+        return list(dict.fromkeys((*pending, *changed)))
 
-    async def prepare(self, incarnation: RuntimeIncarnation, machine: str) -> list[PreparedSource]:
+    async def prepare(
+        self,
+        incarnation: RuntimeIncarnation,
+        machine: str,
+        *,
+        frozen: FrozenSources | None = None,
+        epoch: int | None = None,
+    ) -> list[PreparedSource]:
         async with self.store.pool.connection() as conn:
             if not await available(conn):
                 return []
             bindings = await bindings_for(conn, incarnation.agent_id, machine)
+            if frozen is not None:
+                lease = incarnation.write_lease
+                bindings = [
+                    item for item in bindings if lease is not None and item.epoch == lease.epoch
+                ]
+            if epoch is not None:
+                bindings = [item for item in bindings if item.epoch == epoch]
             sources = await sources_for(conn, [binding.binding_id for binding in bindings])
             usage = await unsealed_bindings(conn, [binding.binding_id for binding in bindings])
-        return await asyncio.to_thread(self._prepare_all, bindings, _group_sources(sources), usage)
+
+        def prepare_sources() -> list[PreparedSource]:
+            if frozen is not None:
+                require_frozen_sources(frozen)
+            result = self._prepare_all(bindings, _group_sources(sources), usage)
+            if frozen is not None:
+                require_frozen_sources(frozen)
+            return result
+
+        return await asyncio.to_thread(prepare_sources)
 
     def _prepare_all(
         self,
