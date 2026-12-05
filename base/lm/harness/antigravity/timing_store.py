@@ -45,7 +45,7 @@ def timing_path(record: Path) -> Path:
 
 
 def _record_matches(stat: os.stat_result, data: TimingRecord, *, allow_growth: bool) -> bool:
-    if (data.device, data.inode) != (stat.st_dev, stat.st_ino) or stat.st_size < data.size:
+    if data.inode != stat.st_ino or stat.st_size < data.size:
         return False
     if stat.st_size == data.size and stat.st_mtime_ns != data.modified_ns:
         return False

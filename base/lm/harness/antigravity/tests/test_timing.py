@@ -6,7 +6,12 @@ from pathlib import Path
 import pytest
 
 from base.lm.harness.antigravity.timing import duration_ms, timing_key
-from base.lm.harness.antigravity.timing_store import load_timings, store_timings, timing_path
+from base.lm.harness.antigravity.timing_store import (
+    TimingRecord,
+    load_timings,
+    store_timings,
+    timing_path,
+)
 from base.lm.harness.antigravity.trajectory import Trajectory, parse_trajectory
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.window import EntryParser
@@ -360,10 +365,18 @@ def _multi_snapshot(steps: list[tuple[str, str]]) -> Trajectory:
     )
 
 
-def test_append_growth_preserves_prior_verified_timings_and_stable_revision(tmp_path: Path) -> None:
+@pytest.mark.parametrize("remounted", [False, True])
+def test_append_growth_preserves_prior_verified_timings_and_stable_revision(
+    tmp_path: Path, remounted: bool
+) -> None:
     path = tmp_path / "transcript_full.jsonl"
     path.write_bytes(_planner_row(index=0, thought="private thought"))
     store_timings(path, snapshot("16.148s"))
+    if remounted:
+        sidecar = timing_path(path)
+        snapshot_data = TimingRecord.model_validate_json(sidecar.read_bytes())
+        remounted_snapshot = snapshot_data.model_copy(update={"device": path.stat().st_dev + 1})
+        _ = sidecar.write_text(remounted_snapshot.model_dump_json())
     file = AntigravityRecordFile(path)
     rev_before = file.revision()
     assert rev_before != 0
