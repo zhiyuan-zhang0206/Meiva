@@ -337,3 +337,25 @@ jobs:
               print(f"::error title=order-dependent failure (seed {seed})::{shard}: {name}")
           sys.exit(0)
           PY
+
+  report-result:
+    needs: [plan, native, static]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'schedule' || inputs.ref == 'main') &&
+       (contains(needs.*.result, 'failure') ||
+        (needs.plan.result == 'success' && needs.native.result == 'success' && needs.static.result == 'success')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sync-ci-issue
+        with:
+          marker: 'ci-failure: random-order'
+          title: 'Random-order backend run failed'
+          result: ${{ contains(needs.*.result, 'failure') && 'failure' || 'success' }}

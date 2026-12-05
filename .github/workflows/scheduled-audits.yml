@@ -137,3 +137,49 @@ jobs:
             exit "$rc"
           fi
           rm -f "$RUNNER_TEMP/gitleaks.json"
+
+  report-secret-scan-history:
+    needs: [secret-scan-history]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.secret-scan-history.result == 'success' || needs.secret-scan-history.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: report-secret-scan-history
+      queue: max
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sync-ci-issue
+        with:
+          marker: 'ci-failure: secret-scan-history'
+          title: 'Full-history secret scan failed'
+          result: ${{ needs.secret-scan-history.result }}
+
+  report-dependency-audit:
+    needs: [dependency-audit]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.dependency-audit.result == 'success' || needs.dependency-audit.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: report-dependency-audit
+      queue: max
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sync-ci-issue
+        with:
+          marker: 'ci-failure: dependency-audit-error'
+          title: 'Weekly dependency audit could not complete'
+          result: ${{ needs.dependency-audit.result }}

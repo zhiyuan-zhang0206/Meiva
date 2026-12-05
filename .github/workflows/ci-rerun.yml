@@ -5,14 +5,13 @@ on:
     workflows: ["CI", "Release gate"]
     types: [completed]
 
-permissions:
-  actions: write
-  contents: read
-  issues: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   rerun-failed-jobs:
+    permissions:
+      actions: write
+      pull-requests: write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Payload-level prefilter (evaluation #4627 R1): a run whose conclusion /
@@ -123,3 +122,100 @@ jobs:
           gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
             -f body="$marker
           Failed jobs were re-run once. Inspect the current PR head and remaining failures before requesting another action. This workflow does not change merge-queue membership."
+
+  report-main-result:
+    needs: [rerun-failed-jobs]
+    # A successful first attempt can close the issue. A first failure must earn
+    # its retry, or explicitly report that GitHub could not start the retry.
+    if: >-
+      !cancelled() &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.conclusion == 'success' ||
+       contains(fromJSON('["failure","timed_out","action_required","startup_failure"]'),
+                github.event.workflow_run.conclusion)) &&
+      ((github.event.workflow_run.event == 'push' &&
+        startsWith(github.event.workflow_run.path, '.github/workflows/release-gate.yml') &&
+        (github.event.workflow_run.conclusion == 'success' ||
+         github.event.workflow_run.run_attempt > 1 ||
+         needs.rerun-failed-jobs.result == 'failure')) ||
+       (github.event.workflow_run.event == 'schedule' &&
+        (github.event.workflow_run.name == 'CI' ||
+         startsWith(github.event.workflow_run.path, '.github/workflows/release-gate.yml'))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    concurrency:
+      group: report-main-${{ github.event.workflow_run.workflow_id }}-${{ github.event.workflow_run.event }}
+      queue: max
+    steps:
+      - name: Identify the current result of the source check
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_EVENT: ${{ github.event.workflow_run.event }}
+          SOURCE_PATH: ${{ github.event.workflow_run.path }}
+          SOURCE_WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RERUN_JOB: ${{ needs.rerun-failed-jobs.result }}
+        run: |
+          set -euo pipefail
+          case "$SOURCE_EVENT:${SOURCE_PATH%%@*}" in
+            push:.github/workflows/release-gate.yml)
+              marker='ci-failure: release-gate-push'
+              title='Release gate push verification failed'
+              ;;
+            schedule:.github/workflows/release-gate.yml)
+              marker='ci-failure: release-gate-schedule'
+              title='Scheduled release certification failed'
+              ;;
+            schedule:.github/workflows/ci.yml)
+              marker='ci-failure: ci-nightly'
+              title='Nightly CI failed'
+              ;;
+            *) exit 0 ;;
+          esac
+
+          # A delayed completion can arrive after another commit has passed.
+          # Compare against live GitHub state once, under the same writer lock.
+          latest=$(gh api --method GET \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/$SOURCE_WORKFLOW/runs" \
+            -f branch=main -f event="$SOURCE_EVENT" -f status=completed -f per_page=100 |
+            jq -r '[.workflow_runs[] |
+              select(.conclusion | IN("success", "failure", "timed_out", "action_required", "startup_failure"))]
+              | max_by(.run_number) | [.id, .run_attempt, .conclusion] | @tsv')
+          if [[ "$latest" != "$SOURCE_RUN"$'\t'"$SOURCE_ATTEMPT"$'\t'"$CONCLUSION" ]]; then
+            echo "Source result was superseded."
+            exit 0
+          fi
+
+          result=failure
+          detail="GitHub conclusion: $CONCLUSION."
+          if [[ "$CONCLUSION" == success ]]; then
+            result=success
+            detail=''
+          elif [[ "$SOURCE_EVENT" == push && "$SOURCE_ATTEMPT" == 1 && "$RERUN_JOB" == failure ]]; then
+            detail='The first attempt failed and the retry job could not start a new attempt.'
+          fi
+          printf 'marker=%s\ntitle=%s\nresult=%s\ndetail=%s\n' "$marker" "$title" "$result" "$detail" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.check.outputs.result != ''
+        with:
+          # workflow_run uses the listener's default-branch commit.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/sync-ci-issue
+        if: steps.check.outputs.result != ''
+        with:
+          marker: ${{ steps.check.outputs.marker }}
+          title: ${{ steps.check.outputs.title }}
+          result: ${{ steps.check.outputs.result }}
+          detail: ${{ steps.check.outputs.detail }}

@@ -1,0 +1,30 @@
+name: Sync CI failure issue
+description: Open, update, or close the issue for one completed check on main.
+inputs:
+  marker:
+    description: Stable identifier in the first line of the issue body.
+    required: true
+  title:
+    description: Fixed issue title for this check.
+    required: true
+  result:
+    description: The check result (success or failure).
+    required: true
+  detail:
+    description: Optional public detail to show above the run link.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ISSUE_MARKER: ${{ inputs.marker }}
+        ISSUE_TITLE: ${{ inputs.title }}
+        CHECK_RESULT: ${{ inputs.result }}
+        CHECK_DETAIL: ${{ inputs.detail }}
+        SOURCE_RUN_ID: ${{ github.event.workflow_run.id || github.run_id }}
+        SOURCE_RUN_NUMBER: ${{ github.event.workflow_run.run_number || github.run_number }}
+        SOURCE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || github.run_attempt }}
+        SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      run: bash "$GITHUB_ACTION_PATH/sync.sh"

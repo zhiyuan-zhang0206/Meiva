@@ -201,3 +201,23 @@ jobs:
             tmp/clock-*.log
             tmp/clock-shift-failed-*.txt
           if-no-files-found: warn
+
+  report-result:
+    needs: [plan, shard]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (contains(needs.*.result, 'failure') || (needs.plan.result == 'success' && needs.shard.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sync-ci-issue
+        with:
+          marker: 'ci-failure: clock-shift'
+          title: 'Clock-shift backend run failed'
+          result: ${{ contains(needs.*.result, 'failure') && 'failure' || 'success' }}

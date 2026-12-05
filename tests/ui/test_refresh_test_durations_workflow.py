@@ -32,7 +32,7 @@ def test_only_a_daily_schedule_and_dispatch_refresh_the_timings() -> None:
     workflow = _yaml(_WORKFLOW)
     assert workflow[True]["schedule"] == [{"cron": "30 19 * * *"}]
     assert set(workflow[True]) == {"schedule", "workflow_dispatch"}
-    # Reads the cache listing and saves a cache: no write scope, no pull request, no secret.
+    # Cache jobs inherit read-only permissions. The verdict reporter has its own issue scope.
     assert workflow["permissions"] == {"actions": "read", "contents": "read"}
     assert "secrets." not in _WORKFLOW.read_text(encoding="utf-8")
     jobs = workflow["jobs"]
@@ -44,7 +44,12 @@ def test_only_a_daily_schedule_and_dispatch_refresh_the_timings() -> None:
         "verdict",
         "publish",
         "verify",
+        "report-verdict",
     }
+    reporter = jobs["report-verdict"]
+    assert reporter["needs"] == ["verdict"]
+    assert reporter["permissions"] == {"contents": "read", "issues": "write"}
+    assert reporter["continue-on-error"] is True
     assert jobs["plan"]["if"] == "github.ref == 'refs/heads/main'"
     for name in ("measure-static", "measure-backend", "measure-e2e"):
         assert jobs[name]["needs"] == "plan"

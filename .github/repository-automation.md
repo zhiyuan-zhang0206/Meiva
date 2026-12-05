@@ -32,6 +32,23 @@ triage. A push run has no pull request to re-read, so its guards are: first atte
 newest run of its commit, `main` of this repository, and never a `cancelled` run (a queued
 verification that a newer merge superseded ends `cancelled` and must stay cancelled).
 
+The same completion event reports three checks on `main`: push verification
+(after its one automatic rerun), scheduled release certification, and nightly CI.
+If GitHub refuses to start a push retry, the issue explains that the first result
+could not be confirmed. Each check owns an issue and closes it on its next
+successful result. The listener checks GitHub's current run before writing so
+an older completion cannot undo the latest result.
+
+## CI failure issues
+
+The clock-shift matrix, random-order suite, nightly full-suite verdict, and
+scheduled audits also own issues. `actions/sync-ci-issue` uses the job's
+`GITHUB_TOKEN` to keep one issue per check. The issue links to the exact run
+attempt and stores its last observed run and attempt numbers. Each check
+serializes issue writes, and repeated events for the same result leave the
+issue alone. Issues close on a successful run of the same check and reopen
+on recurrence. GitHub repository issue subscriptions deliver notifications.
+
 ## `workflows/cache-warm.yml`
 
 CI runs on pull requests only, and a hosted cache written by a PR run is visible
@@ -101,7 +118,8 @@ pin is behind, and closed on a clean run. The PR-time `dependency audit` job in
 moving one is a dependency upgrade that needs approval. Package acquisition still
 uses its configured transport; only the audit's advisory request selects
 `https://registry.npmjs.org`. A registry/tool error is an incomplete failed run,
-never a clean report or permission to close the tracked issue.
+and has its own failure issue. A completed audit closes the execution failure issue.
+The findings issue closes when the audit is clean.
 
 The canonical uv and pnpm pins live in `base/host/tool_pins.py`; provisioning and
 every `setup-uv` and `pnpm/action-setup` input mirror those versions. The weekly
@@ -123,8 +141,8 @@ Gitleaks exit, both workflows project only redacted location metadata
 (`RuleID`, `Commit`, `Date`, `File`, `StartLine`-`EndLine`, `Fingerprint` —
 never `Secret`, `Match`, or `Message`) from the temporary JSON report to stdout
 and `$GITHUB_STEP_SUMMARY`, delete the temporary file, and exit with Gitleaks'
-status code. `main-red-watch` watches `scheduled-audits.yml` on `main` and
-opens a card on the first red audit run; there is no GitHub marker issue.
+status code. The scan's failure issue links to the run and closes when the
+full-history scan passes.
 
 ## `workflows/audit-branch-protection.yml`
 
@@ -136,10 +154,8 @@ against the canonical required-check contract in
 non-strict update policy, admin enforcement, and active `ci.yml` / `ci-rerun.yml`
 workflows.
 
-Verified drift keeps the run red and creates or updates one marker issue. A
-could-not-verify result stays red without opening an issue, avoiding transient API
-failures becoming false drift reports. The next successful audit comments on and
-closes every open marker issue, making the alert loop self-healing.
+Drift and a failed measurement keep the run red and update the same issue.
+The run log records the audit outcome. The next successful audit closes the issue.
 
 ## Key dependencies
 
