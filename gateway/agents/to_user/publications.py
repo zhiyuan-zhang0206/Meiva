@@ -44,7 +44,7 @@ async def get_messages(
     *,
     pending: bool = False,
     after_id: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int | None, Query(ge=1, le=200)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
     newest: bool = False,
 ) -> UserMessageFeed:
     def read() -> tuple[UserDeliveryMode, int, list[StoredPublication]]:

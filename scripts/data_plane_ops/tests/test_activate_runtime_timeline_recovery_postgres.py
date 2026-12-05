@@ -295,9 +295,9 @@ async def test_activate_external_completes_multi_chunk_prefix_for_large_history(
         home=home,
         environ={"HOME": str(tmp_path)},
         dry_run=False,
-        verify_tail=2,
+        verify_tail=len(rows) - 1,
         new_id=uuid4,
     )
     assert outcome.status is ActivationStatus.ACTIVATED
-    assert outcome.verified_tail == outcome.v1_tail == 2
+    assert outcome.verified_tail == outcome.v1_tail == len(rows) - 1
     assert outcome.events_indexed > 0

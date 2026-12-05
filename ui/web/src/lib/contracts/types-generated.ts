@@ -5390,7 +5390,7 @@ export interface operations {
             query?: {
                 pending?: boolean;
                 after_id?: number;
-                limit?: number | null;
+                limit?: number;
                 newest?: boolean;
             };
             header?: never;

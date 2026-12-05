@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -38,10 +38,13 @@ from base.api_contracts.runtime_event import (
     format_utc_ms,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.history.configuration import request_timeline_read
-from gateway.agents.history.record_timeline import fetch_record_body_batch
+from gateway.agents.history.record_timeline import (
+    RecordBodyCapability,
+    fetch_record_body_batch,
+    probe_record_body_capability,
+)
 from gateway.http.config import gateway_clock, gateway_config, gateway_state
 from gateway.record_activity import agent_is_running
 from ops.cluster.rpc import ClusterOpFailed
@@ -81,26 +84,6 @@ def _chunks(rows: list[reader.EventRow]) -> list[list[reader.EventRow]]:
     return [rows[i : i + MAX_BODY_BATCH] for i in range(0, len(rows), MAX_BODY_BATCH)]
 
 
-def _record_chunks(
-    binding: reader.RecordBinding, rows: list[reader.EventRow]
-) -> Iterator[list[reader.EventRow]]:
-    chunk: list[reader.EventRow] = []
-    end = 0
-    for row in sorted(rows, key=lambda row: row.start_pos or 0, reverse=True):
-        start, stop = row.start_pos, row.end_pos
-        if start is None or stop is None or not binding.floor <= start < stop <= binding.sealed_end:
-            continue
-        high = max(end, stop)
-        if chunk and (len(chunk) >= MAX_BODY_BATCH or high - max(0, start - 1) > MAX_BLOCK_BYTES):
-            yield chunk
-            chunk = []
-            high = stop
-        chunk.append(row)
-        end = high
-    if chunk:
-        yield chunk
-
-
 async def resolve_rows(
     request: Request,
     rows: list[reader.EventRow],
@@ -112,6 +95,8 @@ async def resolve_rows(
 ) -> dict[int, ResolvedTimelineBody]:
     groups, native = _body_groups(rows, bindings)
     resolved: dict[int, ResolvedTimelineBody] = {}
+    capabilities: dict[str, RecordBodyCapability] = {}
+    probe_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
     read_native = _resolve_native if native_reader is None else native_reader
 
     async def resolve_native_chunk(key: _NativeBatchKey, chunk: list[reader.EventRow]) -> None:
@@ -130,8 +115,13 @@ async def resolve_rows(
     async def resolve_external_chunks(
         binding: reader.RecordBinding, group: list[reader.EventRow]
     ) -> None:
-        for chunk in _record_chunks(binding, group):
-            resolved.update(await _resolve_external(request, binding, chunk, mode))
+        machine = binding.machine
+        async with probe_locks[machine]:
+            if machine not in capabilities:
+                capabilities[machine] = await probe_record_body_capability(request, machine)
+            capability = capabilities[machine]
+        for chunk in binding.chunks(group):
+            resolved.update(await _resolve_external(request, binding, chunk, mode, capability))
 
     if not native and not groups:
         return resolved
@@ -190,10 +180,11 @@ async def _resolve_external(
     binding: reader.RecordBinding,
     rows: list[reader.EventRow],
     mode: UserDeliveryMode,
+    capability: RecordBodyCapability,
 ) -> dict[int, ResolvedTimelineBody]:
     try:
         result = await fetch_record_body_batch(
-            request, binding.batch(rows), machine=binding.machine, mode=mode
+            request, binding.batch(rows), machine=binding.machine, mode=mode, capability=capability
         )
     except (ClusterOpFailed, ValueError):
         return {}

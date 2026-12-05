@@ -390,10 +390,10 @@ def test_latest_publications_batches_and_returns_none_for_unavailable_rows(
     assert [content for _, content in latest] == ["msg-5", None, "msg-3", None, "msg-1"]
 
 
-def test_get_user_messages_chunks_over_500_publications_cleanly(
+def test_get_user_messages_chunks_maximum_page_and_probes_runner_once(
     db_conn: psycopg.Connection,
 ) -> None:
-    total = 520
+    total = 200
     aid = seed_agent(db_conn)
     now = datetime.now(UTC)
     with db_conn.transaction():
@@ -411,16 +411,17 @@ def test_get_user_messages_chunks_over_500_publications_cleanly(
         pool = CountingPool(client.app.state.db_pool)
         client.app.state.db_pool = pool
         client.app.state.rpc = runner
-        response = client.get(f"/api/agents/{aid}/user-messages")
+        response = client.get(f"/api/agents/{aid}/user-messages?limit={total}")
     assert response.status_code == 200, response.text
     feed = UserMessageFeed.model_validate(response.json())
     assert len(feed.items) == total
     assert [item.content for item in feed.items] == [f"bulk-{seq}" for seq in range(1, total + 1)]
     assert pool.checkouts == 2
-    assert sorted(runner.batch_sizes) == [8, 128, 128, 128, 128]
+    assert sorted(runner.batch_sizes) == [72, 128]
+    assert runner.status_probes == 1
 
 
-def test_get_user_messages_newest_limit_hydrates_only_bounded_tail(
+def test_get_user_messages_defaults_to_bounded_tail_for_newest(
     db_conn: psycopg.Connection,
 ) -> None:
     total = 250
@@ -442,7 +443,7 @@ def test_get_user_messages_newest_limit_hydrates_only_bounded_tail(
         pool = CountingPool(client.app.state.db_pool)
         client.app.state.db_pool = pool
         client.app.state.rpc = runner
-        response = client.get(f"/api/agents/{aid}/user-messages?newest=true&limit={limit}")
+        response = client.get(f"/api/agents/{aid}/user-messages?newest=true")
     assert response.status_code == 200, response.text
     feed = UserMessageFeed.model_validate(response.json())
     assert len(feed.items) == limit
@@ -467,18 +468,26 @@ def test_sparse_publication_and_timeline_pages_read_recorded_claude_replies(
     path = tmp_path / "long-claude.jsonl"
     padding_row = second.splitlines(keepends=True)[0]
     padding = padding_row * (MAX_BLOCK_BYTES // len(padding_row) + 1)
-    second_start = len(first) + len(padding)
-    _ = path.write_bytes(first + padding + second)
+    second_group = len(first) + len(second) + len(padding)
+    _ = path.write_bytes(first + second + padding + first + second)
+    recordings = (
+        (0, first),
+        (len(first), second),
+        (second_group, first),
+        (second_group + len(first), second),
+    )
 
     aid = seed_agent(db_conn)
     expected: list[str] = []
     with db_conn.transaction():
-        context, binding = _seed_external_stream(db_conn, aid, last_seq=2, harness="claude_code")
+        context, binding = _seed_external_stream(
+            db_conn, aid, last_seq=len(recordings), harness="claude_code"
+        )
         _ = db_conn.execute(
             "UPDATE runtime_source_watermarks SET complete_position=%s WHERE binding_id=%s",
             (path.stat().st_size, binding),
         )
-        for seq, (base, recording) in enumerate(((0, first), (second_start, second)), 1):
+        for seq, (base, recording) in enumerate(recordings, 1):
             start, line, text = _recorded_text_reply(recording)
             expected.append(text)
             key = _insert_external_reply_event(
@@ -520,15 +529,16 @@ def test_sparse_publication_and_timeline_pages_read_recorded_claude_replies(
     )
     with gateway_test_client() as client:
         client.app.state.rpc = runner
-        feed = client.get(f"/api/agents/{aid}/user-messages?newest=true&limit=2")
-        page = client.get(f"/api/agents/{aid}/timeline/v2?after_seq=0&limit=2")
+        feed = client.get(f"/api/agents/{aid}/user-messages?newest=true&limit=4")
+        page = client.get(f"/api/agents/{aid}/timeline/v2?after_seq=0&limit=4")
     assert feed.status_code == 200, feed.text
     assert [item.content for item in UserMessageFeed.model_validate(feed.json()).items] == expected
     assert page.status_code == 200, page.text
     items = page.json()["items"]
-    assert [item["body_state"] for item in items] == ["available", "available"]
+    assert [item["body_state"] for item in items] == ["available"] * len(expected)
     assert [item["body"]["text"] for item in items] == expected
-    assert runner.batch_sizes == [1, 1, 1, 1]
+    assert runner.batch_sizes == [2, 2, 2, 2]
+    assert runner.status_probes == 2
 
 
 def _recorded_text_reply(recording: bytes) -> tuple[int, bytes, str]:

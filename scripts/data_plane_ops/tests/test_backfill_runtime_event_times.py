@@ -14,6 +14,7 @@ from base.agents.runtime_events.model import key_bytes
 from base.api_contracts.runtime_event import RuntimeBodyState, format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db import create_agent
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from scripts.data_plane_ops.backfill_runtime_event_times import backfill_all
 
 
@@ -309,6 +310,7 @@ def _seed_external_fixtures(
         db_conn, harness="codex", machine="macmini", epoch_started_at=epoch_ts, last_seq=4
     )
     binding_online = uuid4()
+    reply_start = MAX_BLOCK_BYTES + 10
     with db_conn.transaction():
         _ = db_conn.execute(
             "INSERT INTO runtime_record_bindings(binding_id,agent_id,epoch,session_id,harness,"
@@ -320,8 +322,8 @@ def _seed_external_fixtures(
             "INSERT INTO runtime_source_watermarks(binding_id,source_kind,source_identity,locator,"
             "record_revision,epoch_start,legacy_settled_cut,handoff_end,start_anchor_digest,"
             "handoff_anchor_digest,complete_position,ordinal,anchor_digest,seal_id) "
-            "VALUES (%s,'record','sess-1','/tmp/sess-1.jsonl','rev1',0,0,0,%s,%s,20,2,%s,%s)",
-            (binding_online, "0" * 64, "0" * 64, "a" * 64, uuid4()),
+            "VALUES (%s,'record','sess-1','/tmp/sess-1.jsonl','rev1',0,0,0,%s,%s,%s,2,%s,%s)",
+            (binding_online, "0" * 64, "0" * 64, reply_start + 10, "a" * 64, uuid4()),
         )
     ext_turn = uuid4()
     _ = _insert_event(
@@ -358,8 +360,8 @@ def _seed_external_fixtures(
         ended_at=None,
         turn_id=ext_turn,
         binding_id=binding_online,
-        start_pos=10,
-        end_pos=20,
+        start_pos=reply_start,
+        end_pos=reply_start + 10,
         block_pos=0,
     )
     _ = _insert_event(
@@ -452,6 +454,7 @@ def _make_fake_external_fetcher(ext_in_key: str, ext_rep_key: str, t0: datetime)
                 )
                 for row in rows
             }
+        assert len(rows) == 1, "Sparse event locators must use separate reads"
         ext_map = {
             2: (
                 ext_in_key,
