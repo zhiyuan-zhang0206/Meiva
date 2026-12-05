@@ -63,6 +63,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     append_batches,
     external_input_turn_id,
     external_timeline_origin,
+    reconcile_record_publications,
     timeline_id,
 )
 from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
@@ -139,11 +140,14 @@ class ExternalDrafts:
         if isinstance(event, (TurnCompleted, TurnFaulted)):
             if self._turn is not None and self._turn.bridge_id == event.turn_id:
                 await self._end_turn(_now_utc(self._clock))
+                await self._reconcile_publications(turn_ended=True)
                 return True
             return False
         force_sync = self._apply_turn_event(event)
         if force_sync is not None and self._tracker is not None:
             await self._tracker.sync_snapshot(self._bus, force=force_sync, clock=self._clock)
+        if isinstance(event, AssistantText):
+            await self._reconcile_publications(turn_ended=False)
         return bool(force_sync)
 
     def _eligible_lease(
@@ -360,7 +364,7 @@ class ExternalDrafts:
             return
         if turn.bridge_id != event.turn_id:
             return
-        if isinstance(event, (ReasoningText, AssistantText)) and event.already_streamed:
+        if isinstance(event, ReasoningText) and event.already_streamed:
             return
         kind: TimelineDraftKind = (
             event.kind
@@ -368,15 +372,33 @@ class ExternalDrafts:
             else ("reasoning" if isinstance(event, ReasoningText) else "reply")
         )
         if event.block is None:
-            self._complete_unkeyed(event, tracker, kind=kind, now=now)
+            if not isinstance(event, AssistantText) or not event.already_streamed:
+                self._complete_unkeyed(event, tracker, kind=kind, now=now)
             return
         block_id = str(timeline_id(turn.origin, event.block))
+        self._complete_keyed(event, tracker, block_id, kind=kind, now=now)
+
+    def _complete_keyed(
+        self,
+        event: ReasoningText | AssistantText | TextBlockCompleted,
+        tracker: LiveBlockTracker,
+        block_id: str,
+        *,
+        kind: TimelineDraftKind,
+        now: datetime,
+    ) -> None:
         if tracker.has_block(block_id, kind):
             _ = tracker.mark_done(block_id, kind, now=now, enqueue=self._enqueue)
-        elif isinstance(event, (ReasoningText, AssistantText)) and event.text:
+        elif (
+            isinstance(event, (ReasoningText, AssistantText))
+            and event.text
+            and not event.already_streamed
+        ):
             _ = tracker.emit(
                 block_id, kind, event.text, replace=True, done=True, now=now, enqueue=self._enqueue
             )
+        if isinstance(event, AssistantText):
+            tracker.confirm_reply(block_id, event.text)
 
     def _complete_unkeyed(
         self,
@@ -506,6 +528,7 @@ class ExternalDrafts:
             return
         if self._turn is not None:
             await self._end_turn(_now_utc(self._clock))
+            await self._reconcile_publications(turn_ended=True)
         if self._tracker is not None:
             await self._tracker.stop_snapshots()
         if self._bus is not None:
@@ -531,6 +554,26 @@ class ExternalDrafts:
             settled = await ingest(tracker.retire_sealed)
             await tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
             return settled and not tracker.has_unsealed_completed()
+
+    async def _reconcile_publications(self, *, turn_ended: bool) -> None:
+        turn = self._turn
+        if turn is None or self._observations is None:
+            return
+        try:
+            await reconcile_record_publications(
+                self._pool,
+                self._incarnation,
+                turn.scope,
+                turn.origin,
+                self._observations,
+                ended_turn=turn.event_id if turn_ended else None,
+            )
+        except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
+            logger.warning(
+                "Runtime publication attribution deferred for agent {}: {}",
+                self._incarnation.agent_id,
+                type(exc).__name__,
+            )
 
     async def _end_turn(self, now: datetime) -> None:
         turn = self._turn

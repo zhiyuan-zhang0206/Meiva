@@ -370,7 +370,7 @@ class StageTimeline(Protocol):
         incarnation: RuntimeIncarnation,
         checkpoint_id: str,
         turn_number: int,
-        load_messages: Callable[[], Awaitable[list[BaseMessage]]],
+        load_messages: Callable[[str], Awaitable[list[BaseMessage]]],
         *,
         final: bool,
         turn_started_at: datetime | None = None,
@@ -688,11 +688,16 @@ class PooledPostgresSaver(HistoryAsyncPostgresSaver):
         if self._stage_timeline is None or incarnation is None or not isinstance(turn, int):
             return TimelineCommit()
 
-        async def load() -> list[BaseMessage]:
+        async def load(requested: str) -> list[BaseMessage]:
             reader = HistoryAsyncPostgresSaver(conn=conn, serde=self.serde)
-            checkpoint = await reader.aget_tuple(config)
+            checkpoint = await reader.aget_tuple(
+                {
+                    **config,
+                    "configurable": {**config.get("configurable", {}), "checkpoint_id": requested},
+                }
+            )
             if checkpoint is None:
-                raise RuntimeError("A native timeline checkpoint is missing in its own transaction")
+                raise RuntimeError(f"Native timeline checkpoint {requested} is missing")
             await areconstruct_delta_messages(reader, checkpoint)
             return as_messages(
                 object_mapping(checkpoint.checkpoint["channel_values"]).get("messages", [])

@@ -138,6 +138,7 @@ class TimelineItem(BaseModel):
 class ResolvedTimelineBody(BodyIdentity):
     body_state: RuntimeBodyState
     item: TimelineItem | None = None
+    measured_duration_ms: int | None = Field(default=None, exclude_if=_omitted_when_none)
 
     @model_validator(mode="after")
     def check_body(self) -> Self:
@@ -153,15 +154,26 @@ class ResolvedTimelineBody(BodyIdentity):
         items: Mapping[str, TimelineItem] | None = None,
     ) -> tuple[Self, ...]:
         found = items or {}
-        return tuple(
-            cls(
-                seq=locator.seq,
-                source_key=locator.source_key,
-                body_state=RuntimeBodyState.AVAILABLE if locator.seq in found else missing,
-                item=found.get(locator.seq),
+        bodies: list[Self] = []
+        for locator in locators:
+            item = found.get(locator.seq)
+            measured_duration_ms = (
+                None
+                if item is None
+                else item.reasoning_ms
+                if item.kind == "agent_reasoning"
+                else item.exec_ms
             )
-            for locator in locators
-        )
+            bodies.append(
+                cls(
+                    seq=locator.seq,
+                    source_key=locator.source_key,
+                    body_state=missing if item is None else RuntimeBodyState.AVAILABLE,
+                    item=item,
+                    measured_duration_ms=measured_duration_ms,
+                )
+            )
+        return tuple(bodies)
 
 
 class ReadingWindow(BaseModel):

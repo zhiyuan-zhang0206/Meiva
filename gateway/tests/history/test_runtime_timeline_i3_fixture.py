@@ -38,11 +38,10 @@ from base.events.live.projection import (
     ReasoningDelta,
     ReasoningStart,
     TimelineHead,
-    TimelineSnapshot,
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from base.native_process.turn_identity import HostedTurnResources, NativeTurn
+from base.native_process.turn_identity import ClaimedInput, HostedTurnResources, NativeTurn
 from gateway.tests.auth.gateway_config import (
     GatewayTestClient,
     gateway_test_client,
@@ -152,18 +151,17 @@ class _Scenario:
         self.drafts(event, self.frames.append)
 
     def input_frame(self, offset: int, *messages: BaseMessage) -> None:
-        items, count = build_timeline_items(
+        items, _ = build_timeline_items(
             [*self.messages, *messages], start=len(self.messages), inputs=TimestampPolicy.off()
         )
-        self.emit(
-            offset,
-            TimelineSnapshot(
-                agent_id=self.agent,
-                claimed_inputs=True,
-                msg_count=count,
-                items=[item.model_dump() for item in items],
-            ).model_dump_json(),
-        )
+        self.clock.step(offset)
+        for item in items:
+            if item.kind != "inbound_chat":
+                continue
+            self.drafts.claim_input(
+                ClaimedInput(item.item_id, item.payload, item.source, item.inbound_id),
+                self.frames.append,
+            )
 
     async def save(self, offset: int, *messages: BaseMessage) -> None:
         self.clock.step(offset)

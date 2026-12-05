@@ -253,6 +253,70 @@ def _verify_to(
     return checked
 
 
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
+_ADMISSION_TAIL_BYTES = 64 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedFileEnd:
+    path: Path
+    stamp: SourceStamp
+    cut: SourceCut
+    tail_digest: str
+    cuts: tuple[tuple[int, SourceCut], ...]
+
+    def matches(self) -> bool:
+        if probe(self.path) != self.stamp:
+            return False
+        with file_snapshot(self.path) as (handle, stamp):
+            return (
+                stamp == self.stamp and _tail_digest(handle, self.cut.position) == self.tail_digest
+            )
+
+
+def _tail_digest(handle: BufferedReader, end: int) -> str:
+    count = min(end, _ADMISSION_TAIL_BYTES)
+    _ = handle.seek(end - count)
+    return sha256(handle.read(count)).hexdigest()
+
+
+def pin_file_end(
+    path: Path,
+    positions: Collection[int],
+    budget: ReadBudget,
+    *,
+    previous: VerifiedFileEnd | None,
+    checkpoint: PrefixCheck | None = None,
+) -> tuple[VerifiedFileEnd, dict[int, SourceCut]]:
+    with file_snapshot(path) as (handle, stamp):
+        end = stamp[2]
+        cuts = {0: ZERO_CUT}
+        if checkpoint is not None and checkpoint.stamp == stamp:
+            cuts[checkpoint.checked.position] = checkpoint.checked
+        if previous is not None and _same_append_only_prefix(previous, path, stamp, handle):
+            cuts.update(previous.cuts)
+        for position in sorted({end, *positions}):
+            if not 0 <= position <= end:
+                raise SourceUnprovenError("the source does not cover the requested cut")
+            if position not in cuts:
+                start = cuts[max(key for key in cuts if key < position)]
+                cuts[position] = _verify_to(handle, start, position, budget, None)
+        proof = VerifiedFileEnd(
+            path, stamp, cuts[end], _tail_digest(handle, end), tuple(cuts.items())
+        )
+    return proof, cuts
+
+
+def _same_append_only_prefix(
+    previous: VerifiedFileEnd, path: Path, stamp: SourceStamp, handle: BufferedReader
+) -> bool:
+    if previous.path != path or previous.stamp[:2] != stamp[:2]:
+        return False
+    if stamp != previous.stamp and stamp[2] <= previous.stamp[2]:
+        return False
+    return _tail_digest(handle, previous.cut.position) == previous.tail_digest
+
+
 def pin_cuts(path: Path, positions: Collection[int], budget: ReadBudget) -> dict[int, SourceCut]:
     cuts: dict[int, SourceCut] = {}
     with file_snapshot(path) as (handle, stamp):

@@ -1,9 +1,10 @@
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from typing import cast
 from uuid import uuid4
 
 import psycopg
+import pytest
 import pytest_asyncio
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
@@ -12,6 +13,7 @@ from redis.asyncio.client import PubSub
 from agent.ownership.hosted import admit_hosted_runtime
 from base.db import Database, create_agent
 from base.db.code_version_gate import ProcessDbGate
+from base.deploy.schema.forward_markers import RUNTIME_STREAM_ADMISSION
 from base.events.live.bus import EventBus
 from base.events.tests.async_pubsub_view import async_messages
 from base.host.boundary.json_values import is_object_dict
@@ -37,6 +39,25 @@ class _PublicationDefectBus:
 # without subclassing `EventBus`.
 def PublicationDefectBus(failure: BaseException) -> EventBus:  # noqa: N802
     return cast(EventBus, _PublicationDefectBus(failure))
+
+
+@pytest.fixture
+def legacy_stream_admission(db_conn: psycopg.Connection) -> Iterator[None]:
+    row = db_conn.execute(
+        "DELETE FROM schema_migrations WHERE name=%s RETURNING applied_at",
+        (RUNTIME_STREAM_ADMISSION,),
+    ).fetchone()
+    db_conn.commit()
+    try:
+        yield
+    finally:
+        db_conn.rollback()
+        if row is not None:
+            _ = db_conn.execute(
+                "INSERT INTO schema_migrations (name, applied_at) VALUES (%s, %s)",
+                (RUNTIME_STREAM_ADMISSION, row[0]),
+            )
+            db_conn.commit()
 
 
 def agent_row(conn: psycopg.Connection) -> int:

@@ -108,15 +108,11 @@ def select_work(
 
 
 def _measured_duration(row: reader.EventRow, body: ResolvedTimelineBody | None) -> timedelta | None:
-    if body is None or body.item is None:
+    if body is None or not (
+        row.kind == "reasoning" or (row.kind == "tool_result" and row.checkpoint_id is not None)
+    ):
         return None
-    item = body.item
-    if row.kind == "reasoning":
-        duration_ms = item.reasoning_ms
-    elif row.kind == "tool_result" and row.checkpoint_id is not None:
-        duration_ms = item.exec_ms
-    else:
-        return None
+    duration_ms = body.measured_duration_ms
     return (
         timedelta(milliseconds=duration_ms)
         if duration_ms is not None and duration_ms >= 0

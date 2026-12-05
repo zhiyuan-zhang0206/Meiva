@@ -141,8 +141,6 @@ async def verify_external_tail(
     verify_tail: int,
     unread: UnreadRows,
 ) -> tuple[int, int]:
-    if prepared.record_path is None:
-        return 0, 0
     rows = await fetch_tail_rows(conn, target.id, context_id, last_seq, verify_tail)
     record_binding = await aquery_one(
         conn,

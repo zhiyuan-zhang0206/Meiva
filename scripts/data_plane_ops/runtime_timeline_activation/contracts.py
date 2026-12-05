@@ -91,13 +91,12 @@ class EpochRow:
 
 @dataclass(frozen=True)
 class ExternalPrepared:
-    no_session: bool
     existing_binding: RecoveryBinding | None
     existing_watermark: SourceWatermark | None
-    session_id: str | None
+    session_id: str
     process_generation: int
     clone_floor_ref: str | None
-    record_path: Path | None
+    record_path: Path
     timing_path: Path | None
     ledger_path: Path | None
     ledger_cut: SourceCut

@@ -194,6 +194,24 @@ def _grant_timeline_runner(conn: Conn, runner: str) -> None:
         "agent_runtime_streams",
         runner,
     )
+    if conn.execute(
+        "SELECT EXISTS (SELECT FROM pg_attribute WHERE "
+        "attrelid='public.agent_runtime_streams'::regclass "
+        "AND attname='native_history_checkpoint_id' AND NOT attisdropped)"
+    ).fetchone() == (True,):
+        _grant(
+            conn,
+            "GRANT INSERT (agent_id, epoch, context_id, active, native_history_checkpoint_id)"
+            " ON {} TO {}",
+            "agent_runtime_streams",
+            runner,
+        )
+        _grant(
+            conn,
+            "GRANT UPDATE (active, native_history_checkpoint_id) ON {} TO {}",
+            "agent_runtime_streams",
+            runner,
+        )
     _grant(
         conn,
         "GRANT UPDATE (last_no, contiguous_acked) ON {} TO {}",

@@ -33,9 +33,12 @@ from base.lm.errors import ErrorClass, classify_error, normalize_provider_transp
 from base.lm.factory import build_chat_model
 from base.lm.usage import UsageOptions, log_usage_from_message
 from base.log import logger
-from gateway.agents.history.timeline import load_current_timeline_items
 from gateway.agents.reply_suggestion.cache import CACHE_ENTRIES, SuggestionCache
-from gateway.agents.reply_suggestion.context import SuggestionContext, read_context
+from gateway.agents.reply_suggestion.context import (
+    SuggestionContext,
+    read_context,
+    read_conversation_items,
+)
 from gateway.agents.reply_suggestion.cooldown import WarningCooldown
 from gateway.agents.reply_suggestion.excerpt import (
     ConversationExcerpt,
@@ -173,7 +176,7 @@ class ReplySuggestionService:
             return _none("agent_not_idle")
         items = await asyncio.to_thread(
             partial(
-                load_current_timeline_items,
+                read_conversation_items,
                 db,
                 agent_id,
                 inputs=rendering,

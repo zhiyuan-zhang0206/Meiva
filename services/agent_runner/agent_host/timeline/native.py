@@ -59,6 +59,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     native_block_id,
     publication_intent,
     timeline_id,
+    timeline_observation,
 )
 from services.agent_runner.agent_host.timeline.usage import seal_native_receipts
 
@@ -187,6 +188,49 @@ def _earliest_message_ts(messages: Sequence[BaseMessage], start: int) -> datetim
 
 
 @dataclass(frozen=True)
+class _AdmissionCheckpoint:
+    checkpoint_id: str | None
+
+
+async def _new_native_publications(
+    conn: AsyncConnection[DictRow],
+    agent: int,
+    scope: TimelineScope,
+    epoch: int,
+    effects: list[EffectIntent],
+    load_messages: Callable[[str], Awaitable[list[BaseMessage]]],
+) -> list[EffectIntent]:
+    if not effects:
+        return effects
+    boundary = await aquery_one(
+        conn,
+        _AdmissionCheckpoint,
+        """
+        SELECT to_jsonb(s)->>'native_history_checkpoint_id' AS checkpoint_id
+        FROM agent_runtime_streams s WHERE s.agent_id=%s
+        """,
+        (agent,),
+    )
+    if boundary is None or boundary.checkpoint_id is None:
+        return effects
+    # meiva:link agent/ownership/README.md
+    messages = await load_messages(boundary.checkpoint_id)
+    historical, _ = project_native_messages(
+        agent,
+        epoch,
+        scope.context_id,
+        scope.context_id,
+        boundary.checkpoint_id,
+        messages,
+        0,
+        scope,
+        emit_publications=False,
+    )
+    old_sources = {event.source_key for event in historical if event.kind == "reply"}
+    return [effect for effect in effects if effect.source_key not in old_sources]
+
+
+@dataclass(frozen=True)
 class NativeTimelineWriter:
     mode: UserDeliveryMode
     now: Callable[[], datetime]
@@ -198,7 +242,7 @@ class NativeTimelineWriter:
         incarnation: RuntimeIncarnation,
         checkpoint_id: str,
         turn_number: int,
-        load_messages: Callable[[], Awaitable[list[BaseMessage]]],
+        load_messages: Callable[[str], Awaitable[list[BaseMessage]]],
         *,
         final: bool,
         turn_started_at: datetime | None = None,
@@ -215,7 +259,7 @@ class NativeTimelineWriter:
                 "Native timeline epoch differs from the lease for agent {}", incarnation.agent_id
             )
             return TimelineCommit()
-        messages = await load_messages()
+        messages = await load_messages(checkpoint_id)
         origin = f"{incarnation.agent_id}/{lease.epoch}/native"
         context = scope.context_id
         previous = await aquery_one(
@@ -267,6 +311,9 @@ class NativeTimelineWriter:
         )
         body_events, effects = await reuse_native_bodies(
             conn, incarnation.agent_id, lease.epoch, context, body_events, effects, at=now
+        )
+        effects = await _new_native_publications(
+            conn, incarnation.agent_id, scope, lease.epoch, effects, load_messages
         )
         events = [
             turn_event(
@@ -385,7 +432,7 @@ def _native_block_times(
     observations: ObservationLedger | None,
     matched: set[BlockIdentity] | None,
 ) -> tuple[datetime, datetime] | None:
-    reading = observations.get(identity) if observations is not None else None
+    reading = timeline_observation(observations, identity)
     if reading is not None and reading.ended_at is not None:
         if timing is not None:
             _ = timing.finish(kind.value, reading.started_at, reading.ended_at, call_key=call_key)
@@ -477,7 +524,12 @@ def _project_native_item(
     )
     intent: EffectIntent | None = None
     if emit_publications and not inherited and kind is RuntimeEventKind.REPLY and message_id:
-        intent = publication_intent(item, key, f"assistant:{message_id}:0.{block}", scope)
+        intent = publication_intent(
+            item,
+            key,
+            f"assistant:{message_id}:0.{block}",
+            scope,
+        )
     return event, intent
 
 

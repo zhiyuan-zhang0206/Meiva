@@ -94,9 +94,7 @@ from services.agent_runner.agent_host.runtime import (
 from services.agent_runner.agent_host.runtime_timeline import active_scope
 from services.agent_runner.agent_host.scheduling.admission import AdmissionAttempts, TurnAdmission
 from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
-from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
-    HostRecordRecovery,
-)
+from services.agent_runner.agent_host.scheduling.record_recovery import host_recovery
 from services.agent_runner.agent_host.scheduling.wake_screening import (
     is_runnable,
     read_stored_config,
@@ -169,7 +167,7 @@ class AgentHost:
         self._runtimes: OrderedDict[int, AgentRuntime] = OrderedDict()
         self._harness_registry = FileSessionRegistry(harness_sessions_dir(home=home))
         self._observations = observations or ObservationLedger(MAX_TIMELINE_OBSERVATIONS)
-        self._record_recovery = HostRecordRecovery(
+        self._record_recovery = host_recovery.HostRecordRecovery(
             self._control_pool,
             bus,
             self._harness_registry,
@@ -195,7 +193,12 @@ class AgentHost:
         self.turn_fingerprints: dict[int, str] = {}
         self.turn_progress = TurnProgress()
         self.admission = TurnAdmission(policy.max_concurrent_turns)
-        self._admission_attempts = AdmissionAttempts(policy.rng, self._control_pool, home=home)
+        self._admission_attempts = AdmissionAttempts(
+            policy.rng,
+            self._control_pool,
+            home=home,
+            prepare_admitted_record=self._record_recovery.prepare_admitted_record,
+        )
         self.stats = HostStats()
         self._resource_service = HostedServiceResources()
 

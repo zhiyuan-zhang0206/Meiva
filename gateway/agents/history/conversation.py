@@ -20,7 +20,7 @@ from gateway.agents.history.timeline import (
     load_current_source,
 )
 from gateway.agents.schemas import PendingInbound, TokenUsageResponse
-from gateway.agents.state import get_pending_messages, token_usage_response
+from gateway.agents.state import get_pending_messages, get_token_usage, token_usage_response
 from gateway.http.config import gateway_state
 from gateway.message_admission.harness import agent_harness
 
@@ -56,14 +56,16 @@ def get_conversation_snapshot(
     """
     with gateway_state(request).db_pool.connection() as conn:
         harness = agent_harness(conn, agent_id)
+    if not include_timeline:
+        return ConversationSnapshotResponse(
+            timeline=TimelineResponse(items=[], msg_count=0, has_more=False),
+            token_usage=get_token_usage(agent_id, request),
+            pending=get_pending_messages(agent_id, request),
+        )
     source = None if harness != "meiva" else load_current_source(request, agent_id)
     messages = () if source is None else source.messages
     return ConversationSnapshotResponse(
-        timeline=(
-            head_timeline(agent_id, request, source)
-            if include_timeline
-            else TimelineResponse(items=[], msg_count=0, has_more=False)
-        ),
+        timeline=head_timeline(agent_id, request, source),
         token_usage=token_usage_response(agent_id, request, messages),
         pending=get_pending_messages(agent_id, request),
     )

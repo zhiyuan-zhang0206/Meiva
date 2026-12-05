@@ -18,7 +18,6 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, Field
 
 from base.agents.epochs.chain import usable_epochs
@@ -30,11 +29,9 @@ from base.agents.history.checkpoint import (
     CheckpointTimelineSource,
     list_compact_boundary_checkpoint_ids,
     load_checkpoint_message_count,
-    load_checkpoint_messages,
     load_checkpoint_timeline_source,
 )
-from base.agents.history.timeline import TimelineItem, build_timeline_items, tail_window
-from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.agents.history.timeline import TimelineItem, tail_window
 from base.api_contracts.agent_contract import reads_timeline_from_record
 from base.api_contracts.reading import ReadingSourceUnavailableError, encode_reading_source
 from base.db import Database, agent_exists
@@ -252,18 +249,6 @@ def _historical_window(
     return [*head, *older_window], older_has_more
 
 
-def load_current_messages(db: Database, agent_id: int) -> list[BaseMessage]:
-    """Load live messages once for timeline and composed snapshot reads.
-
-    Failed storage or reconstruction reads remain unavailable rather than
-    masquerading as a successfully empty conversation.
-    """
-    try:
-        return load_checkpoint_messages(db, agent_id)
-    except CheckpointReadError as exc:
-        raise _read_unavailable(agent_id, exc) from exc
-
-
 def load_current_source(request: Request, agent_id: int) -> CheckpointTimelineSource:
     try:
         return load_checkpoint_timeline_source(
@@ -271,22 +256,6 @@ def load_current_source(request: Request, agent_id: int) -> CheckpointTimelineSo
         )
     except CheckpointReadError as exc:
         raise _read_unavailable(agent_id, exc) from exc
-
-
-def load_current_timeline_items(
-    db: Database,
-    agent_id: int,
-    *,
-    inputs: TimestampPolicy,
-    record_items: Sequence[TimelineItem] = (),
-) -> list[TimelineItem]:
-    with db.connect() as conn:
-        harness = agent_harness(conn, agent_id)
-    if harness != "meiva":
-        return list(record_items)
-    messages = load_current_messages(db, agent_id)
-    items, _ = build_timeline_items(messages, inputs=inputs)
-    return items
 
 
 def _get_agent_harness(request: Request, agent_id: int) -> str:
