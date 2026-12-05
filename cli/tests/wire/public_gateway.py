@@ -21,7 +21,7 @@ from base.host.proc import run_bounded
 WIRE_CREDENTIAL = "cli-wire-fixture"
 _CHILD = Path(__file__).with_name("child_public_commands.py")
 _ROUTES = {
-    "GET": r"/api/(agents|schedules(?:/\d+(?:/(?:logs|runs))?)?)",
+    "GET": r"/api/(agents(?:/\d+/timeline/v2)?|schedules(?:/\d+(?:/(?:logs|runs))?)?)",
     "POST": r"/api/(agents/\d+/(?:messages|restart|resurrect|terminate|release|interrupt|compact|transfer(?:/scheduled-attempt)?)|schedules(?:/\d+/(?:start|stop|restart|enable|disable|cancel|run-now))?)",
     "PATCH": r"/api/agents/\d+/visibility",
     "PUT": r"/api/schedules/\d+",

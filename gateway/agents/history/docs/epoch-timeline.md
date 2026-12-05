@@ -9,3 +9,9 @@ against a record binding and verified byte bounds on the host that owns the
 source. The gateway reports body availability independently of index ordering.
 The frontend pages with the sequence cursor and follows the active context from
 the response. Use `around_seq` to restore a position in an earlier epoch.
+
+Use `epoch=previous` to read the tail of the epoch preceding the active epoch.
+The page contains retained events from that epoch only. Supply `before_seq`
+with the same selector to continue within the epoch using `older_before_seq`.
+The active metadata still describes the current stream. The page is empty
+when the preceding epoch has no retained events.
