@@ -13,7 +13,7 @@ const FORKABLE_EXTERNAL_CAPABILITIES: HarnessCapabilities = {
   can_fork: true,
   can_compact: false,
   can_attach: false,
-  can_restart_while_running: false,
+  can_restart_while_running: true,
   has_context_meter: false,
 };
 
@@ -21,7 +21,7 @@ const ANTIGRAVITY_CAPABILITIES: HarnessCapabilities = {
   can_fork: false,
   can_compact: false,
   can_attach: false,
-  can_restart_while_running: false,
+  can_restart_while_running: true,
   has_context_meter: false,
 };
 

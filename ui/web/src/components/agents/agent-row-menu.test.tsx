@@ -196,7 +196,7 @@ describe("AgentRow right-click context menu", () => {
     },
   );
 
-  it("restarts an external harness only while idle, the gateway's rule for a restart that acts at once", () => {
+  it("keeps Restart available for an idle external harness", () => {
     const idle = render(
       <AgentRow {...baseProps} agent={ag(1, { harness: "codex", status: "idling" })} depth={0} ancestorsIsLast={[]} />,
     );

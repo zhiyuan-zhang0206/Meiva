@@ -5,7 +5,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-import psycopg
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from psycopg_pool import ConnectionPool
@@ -111,31 +110,21 @@ def _resolve_restart_target_harness(
     return target_harness
 
 
-# meiva:note
-# The status a restart needs. The agent's own restart (`at_turn_end`) waits for its turn to end,
-# so a live agent is its only caller; any other restart of a harness switch or an external harness
-# needs the agent idling or terminated, because it acts at once.
 def _verify_restart_preconditions(
-    conn: psycopg.Connection,
-    agent_id: int,
     status: str,
     current_harness: Harness,
     target_harness: Harness,
     *,
     at_turn_end: bool,
 ) -> None:
-    _ = (conn, agent_id)
     if (
         not at_turn_end
-        and (
-            target_harness != current_harness
-            or not harness_capabilities(current_harness).can_restart_while_running
-        )
+        and target_harness != current_harness
         and AgentStatus(status) == AgentStatus.RUNNING
     ):
         raise HTTPException(
             status_code=409,
-            detail=f"Cannot restart a running {current_harness.value} agent",
+            detail=f"Cannot switch a running {current_harness.value} agent to another harness",
         )
 
 
@@ -169,8 +158,6 @@ def _prepare_restart_validation_blocking(
                 detail="llm_model must be explicitly provided in config_overlay when switching harnesses",
             )
         _verify_restart_preconditions(
-            conn,
-            agent_id,
             "idling" if allow_running and status == "running" else status,
             current_harness,
             target_harness,

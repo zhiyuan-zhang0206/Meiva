@@ -5,7 +5,11 @@ from agent.db import ClaimedInbound
 from agent.preparation.inbound import is_human_wake_item
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import recorded_input_key, row_input_key
-from base.agents.messages.inbound import EXTERNAL_DEFERRED, EXTERNAL_STDIN_CONTINUATION
+from base.agents.messages.inbound import (
+    EXTERNAL_DEFERRED,
+    EXTERNAL_RESERVATION_FIELD,
+    EXTERNAL_STDIN_CONTINUATION,
+)
 from base.lm.harness.engine import TurnEngine
 from base.lm.harness.session.evidence.model import (
     ConfirmedOutput,
@@ -30,7 +34,6 @@ from .harness_foreground import (
     split_reconciled_for_halt,
 )
 from .harness_inbox import (
-    RESERVATION_FIELD,
     CommitNotification,
     apply_reconciled,
     claimed_deliverable,
@@ -193,7 +196,7 @@ class DeliveryRecovery:
         ready: list[ClaimedInbound] = []
         unsent: list[Handed] = []
         for row in rows:
-            if (row.payload or {}).get(RESERVATION_FIELD) is True:
+            if (row.payload or {}).get(EXTERNAL_RESERVATION_FIELD) is True:
                 unsent.append(_handed_of(row))
             else:
                 ready.append(row)

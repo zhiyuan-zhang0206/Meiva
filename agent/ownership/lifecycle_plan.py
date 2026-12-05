@@ -157,17 +157,18 @@ def restart_apply(
                 ),
             )
         )
-    note_text = (
-        harness_switch_note(
+    if switches:
+        note_text = harness_switch_note(
             source,
             message,
             agent_id=agent_id,
             from_harness=stored_harness,
             to_harness=transition.target_harness,
         )
-        if switches
-        else restart_accepted_text(source, message)
-    )
+    elif inputs.resume_turn:
+        note_text = restart_resume_note(source, message)
+    else:
+        note_text = restart_accepted_text(source, message)
     if update_note := fast_acknowledgement_note(transition.config_overlay):
         note_text = f"{note_text}\n\n{update_note}" if note_text else update_note
     note = ResumeNote(

@@ -49,6 +49,20 @@ def _seed_harnesses(client: GatewayTestClient, machine: str) -> None:
                     )
                 ],
             ),
+            HarnessAvailability(
+                harness=Harness.ANTIGRAVITY,
+                status="available",
+                reason="signed in",
+                launchable=True,
+                billing=HarnessBilling.SUBSCRIPTION,
+                models=[
+                    HarnessModelOption(
+                        id="gemini-4-hydrogen",
+                        reasoning_effort_options=["low", "high"],
+                        reasoning_effort_default="high",
+                    )
+                ],
+            ),
         ],
     )
 
@@ -261,34 +275,33 @@ def test_compact_refuses_an_external_harness_agent_with_400(
     ).fetchone() == (0,)
 
 
-def test_restart_rejects_external_harness_while_running_and_accepts_while_idling(
+@pytest.mark.parametrize("status", ["running", "idling"])
+@pytest.mark.parametrize(
+    ("harness", "model"),
+    [
+        ("claude_code", "claude-opus-5-5"),
+        ("codex", "gpt-6.1-sol"),
+        ("antigravity", "gemini-4-hydrogen"),
+    ],
+)
+def test_restart_keeps_the_external_harness_and_is_enqueued_in_either_state(
     _local_machine: MachineIdentityReader,
     gateway_local_runner: RunnerOps,
     db_conn: psycopg.Connection,
     unit_home: Path,
+    status: str,
+    harness: str,
+    model: str,
 ) -> None:
     with gateway_test_client(machine=_local_machine) as client:
         _seed_harnesses(client, gateway_local_runner.name)
         agent_id = spawn_via_http(
             client,
-            {
-                "config": {
-                    "harness": "codex",
-                    "llm_model": "gpt-6.1-sol",
-                    "reasoning_effort": "medium",
-                }
-            },
+            {"config": {"harness": harness, "llm_model": model, "reasoning_effort": "high"}},
         ).json()["id"]
-        _set_agent(db_conn, agent_id, machine=gateway_local_runner.name, status="running")
-        running_resp = client.post(
-            f"/api/agents/{agent_id}/restart", json={"message": "switch or restart"}
-        )
-        assert running_resp.status_code == 409
-        assert "Cannot restart a running" in running_resp.json()["detail"]
-
         _ = db_conn.execute(
-            "UPDATE agents_meta SET machine=%s, status='idling', session_index=1 WHERE id=%s",
-            (gateway_local_runner.name, agent_id),
+            "UPDATE agents_meta SET machine=%s, status=%s, session_index=1 WHERE id=%s",
+            (gateway_local_runner.name, status, agent_id),
         )
         _ = db_conn.execute(
             "INSERT INTO agent_shell_ttls (agent_id,session_id,expires_at) "
@@ -296,11 +309,11 @@ def test_restart_rejects_external_harness_while_running_and_accepts_while_idling
             (agent_id,),
         )
         db_conn.commit()
-        idling_resp = client.post(
-            f"/api/agents/{agent_id}/restart", json={"message": "restarting codex"}
+        response = client.post(
+            f"/api/agents/{agent_id}/restart", json={"message": "restart in place"}
         )
-        assert idling_resp.status_code == 200
-        assert idling_resp.json() == {"status": "enqueued"}
+        assert response.status_code == 200, response.text
+        assert response.json() == {"status": "enqueued"}
     assert db_conn.execute(
         "SELECT session_id FROM agent_shell_ttls WHERE agent_id=%s", (agent_id,)
     ).fetchall() == [(0,)]

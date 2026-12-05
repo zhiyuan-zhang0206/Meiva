@@ -391,7 +391,7 @@ class TestRestart:
                 },
             )
             assert resp.status_code == 409
-            assert "Cannot restart a running" in resp.json()["detail"]
+            assert "Cannot switch a running" in resp.json()["detail"]
 
             with db_conn.cursor() as cur:
                 cur.execute("UPDATE agents_meta SET status = 'idling' WHERE id = %s", (agent_id,))
