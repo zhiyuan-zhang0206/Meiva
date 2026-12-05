@@ -7,11 +7,17 @@ from pathlib import Path
 from uuid import uuid4
 
 import psycopg
+import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from base.clock import Timers
 from base.db import create_agent
-from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES, store_timings, timing_path
+from base.lm.harness.antigravity.timing_store import (
+    MAX_SIDECAR_BYTES,
+    TimingRecord,
+    store_timings,
+    timing_path,
+)
 from base.lm.harness.antigravity.trajectory import parse_trajectory
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,
@@ -198,10 +204,12 @@ def _assert_converged_watermarks(
     assert watermarks[TIMING] == timing_path(record).stat().st_size
 
 
+@pytest.mark.parametrize("remounted", [False, True])
 async def test_owner_recovery_converges_parent_and_sidecars_across_prefix_passes_without_warnings(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     tmp_path: Path,
+    remounted: bool,
 ) -> None:
     assert db_conn.info.server_version // 10_000 == 17
     record = tmp_path / "transcript_full.jsonl"
@@ -238,6 +246,11 @@ async def test_owner_recovery_converges_parent_and_sidecars_across_prefix_passes
     )
     assert budget.max_prefix_bytes is not None
     assert record.stat().st_size > budget.max_prefix_bytes
+    if remounted:
+        sidecar = timing_path(record)
+        snapshot_data = TimingRecord.model_validate_json(sidecar.read_bytes())
+        remounted_snapshot = snapshot_data.model_copy(update={"device": record.stat().st_dev + 1})
+        _ = sidecar.write_text(remounted_snapshot.model_dump_json())
 
     with _capture_warnings() as warnings:
         await owner_recovery.recover(owner, _MACHINE)
