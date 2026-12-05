@@ -18,6 +18,7 @@
 "services/agent_runner/agent_host/tests" = ["agent/runtime/native", "agent/turn/hosted.py"]
 "services/agent_runner/agent_host/recovery/tests" = ["agent/turn/hosted.py"]
 "services/agent_runner/agent_host/tests/history/test_runtime_write_lease.py" = ["agent/runtime/turn_stamp.py"]
+"services/agent_runner/agent_host/scheduling/record_recovery/tests/test_external_pending_order_postgres.py" = ["agent/runtime/external/harness_foreground.py"]
 "services/agent_runner/agent_host/tests/history/test_usage_recovery_postgres.py" = ["agent/runtime/external/harness_activity.py"]
 "tests" = [".agents", "agent", "meiva", "meiva_builtins", "base", "cli", "gateway", "ops", "scripts", "services", "ui"]
 [roles]

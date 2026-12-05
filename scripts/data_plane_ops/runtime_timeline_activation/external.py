@@ -553,7 +553,9 @@ async def _project_and_index_external(
         prepared.rows,
         projected,
     )
-    await clear_external_timeline_pending(conn, target.id, projected)
+    await clear_external_timeline_pending(
+        conn, target.id, projected, harness=binding.harness, rows=prepared.rows
+    )
     return events
 
 
