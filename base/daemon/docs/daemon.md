@@ -54,12 +54,13 @@ without treating checkout changes as an unhealthy daemon.
 
 `run_until_shutdown` owns the serving loop of the backup scheduler, memory
 indexer, labeler, events maintenance, TTL reaper, delivery watchdog, heartbeat,
-and schedule manager. SIGTERM queues one cancellation after the current
-callback. A synchronous interrupt during health connection detach can leave
-a closed socket counted open and trap shutdown in the server's wait. Ctrl-C
-also enters the drain. Callers keep their own resource cleanup, exit-code
-policy, and hard exit. The runner stays open so a wedged executor cannot
-delay process exit.
+and schedule manager. SIGTERM and SIGINT share one stop request. The loop
+queues cancellation after the current callback, allowing health connection
+detach to update the server's connection count. Subsequent stop signals
+leave cleanup running. The handlers remain installed through the drain and
+hard exit. An interrupt that escapes loop-managed cleanup reports a failed
+shutdown. Callers keep their resource cleanup and exit-code policy. The
+runner stays open so a wedged executor cannot delay process exit.
 
 `sigterm_requests_exit` delivers the request on the loop. The request callback
 must be idempotent, since more signals can arrive during cleanup. The context

@@ -35,6 +35,7 @@ import sys
 import time
 import urllib.request
 from asyncio.constants import THREAD_JOIN_TIMEOUT
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,6 +54,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _MARKERS_ENV = "DAEMON_SHUTDOWN_TEST_MARKERS"
 _CASE_ENV = "DAEMON_SHUTDOWN_TEST_CASE"
 _DETACH_ENV = "DAEMON_SHUTDOWN_TEST_HEALTH_DETACH"
+_HOLD_CLEANUP_ENV = "DAEMON_SHUTDOWN_TEST_HOLD_CLEANUP"
 
 # The child must exit within this bound of SIGTERM — small enough to separate a
 # bounded exit from a join-stalled one, and far below the stop budget the bound
@@ -194,6 +196,11 @@ def _run_child() -> None:
         finally:
             if health is not None:
                 await stop_health_server(health)
+            if os.environ[_HOLD_CLEANUP_ENV] == "1":
+                release = Path(os.environ[_MARKERS_ENV]).with_suffix(".release")
+                _mark("cleanup-started")
+                while not release.exists():
+                    await asyncio.sleep(0.01)
             _mark("cleanup-ran")
 
     module.run = wedge_run  # the signal path must still reach this task's cleanup
@@ -219,22 +226,25 @@ class _Child:
         return self.log_path.read_text(encoding="utf-8", errors="replace")[-limit:]
 
     def wait_marker(self, name: str, *, timeout_s: float = 90.0) -> None:
+        self.wait_for(lambda: name in self.markers(), what=f"marker {name!r}", timeout_s=timeout_s)
+
+    def wait_for(self, predicate: Callable[[], bool], *, what: str, timeout_s: float) -> None:
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
-            if name in self.markers():
+            if predicate():
                 return
             if self.proc.poll() is not None:
                 pytest.fail(
-                    f"daemon child exited before marker {name!r} "
-                    f"(rc={self.proc.returncode}):\n{self.log_tail()}"
+                    f"daemon child exited before {what} (rc={self.proc.returncode}). "
+                    f"Markers: {self.markers()!r}\n{self.log_tail()}"
                 )
             time.sleep(0.05)
         self.kill()
-        pytest.fail(f"daemon child never wrote marker {name!r}:\n{self.log_tail()}")
+        pytest.fail(f"daemon child never reached {what}:\n{self.log_tail()}")
 
-    def terminate(self) -> None:
+    def terminate(self, stop_signal: signal.Signals = signal.SIGTERM) -> None:
         self.terminated_at = time.monotonic()
-        self.proc.send_signal(signal.SIGTERM)
+        self.proc.send_signal(stop_signal)
 
     def wait_bounded_exit(self, *, what: str) -> float:
         assert self.terminated_at is not None
@@ -244,7 +254,7 @@ class _Child:
             self.kill()
             pytest.fail(
                 f"daemon child did not exit within {_EXIT_BOUND_S + _KILL_SLACK_S:.0f}s of "
-                f"SIGTERM ({what}). "
+                f"a stop signal ({what}). "
                 f"Markers: {self.markers()!r}\nchild log tail:\n{self.log_tail()}"
             )
         elapsed = time.monotonic() - self.terminated_at
@@ -252,7 +262,7 @@ class _Child:
             f"daemon child exited rc={rc} ({what}):\n{self.log_tail()}"
         )
         assert elapsed < _EXIT_BOUND_S, (
-            f"daemon child took {elapsed:.1f}s to exit after SIGTERM ({what}); "
+            f"daemon child took {elapsed:.1f}s to exit after the stop signal ({what}); "
             f"bound expected {_EXIT_BOUND_S:.0f}s"
         )
         return elapsed
@@ -268,7 +278,9 @@ class _Child:
         self.log_file.close()
 
 
-def _spawn_child(tmp_path: Path, slug: str, *, health_detach: bool = False) -> _Child:
+def _spawn_child(
+    tmp_path: Path, slug: str, *, health_detach: bool = False, hold_cleanup: bool = False
+) -> _Child:
     markers_path = tmp_path / "markers.txt"
     log_path = tmp_path / "child.log"
     # The child inherits the suite's provisioned $MEIVA_HOME (machine identity,
@@ -279,6 +291,7 @@ def _spawn_child(tmp_path: Path, slug: str, *, health_detach: bool = False) -> _
     env[_MARKERS_ENV] = str(markers_path)
     env[_CASE_ENV] = slug
     env[_DETACH_ENV] = "1" if health_detach else "0"
+    env[_HOLD_CLEANUP_ENV] = "1" if hold_cleanup else "0"
     log_file = log_path.open("wb")
     proc = subprocess.Popen(
         [sys.executable, "-m", "services.tests.test_daemon_shutdown_bound"],
@@ -331,6 +344,40 @@ def test_sigterm_during_health_detach_reaches_cleanup(
         child.wait_bounded_exit(what=f"{slug} closing a health connection")
         assert child.proc.returncode == 0, child.log_tail()
         assert _CASES[slug].interrupt_line in child.log_tail(), child.log_tail()
+        assert "cleanup-ran" in child.markers(), child.log_tail()
+    finally:
+        child.close()
+
+
+@pytest.mark.parametrize("slug", sorted(_CASES.keys() - {"memory_search"}))
+@pytest.mark.parametrize(
+    ("first", "repeat"),
+    [
+        (signal.SIGTERM, signal.SIGINT),
+        (signal.SIGTERM, signal.SIGTERM),
+        (signal.SIGINT, signal.SIGTERM),
+    ],
+    ids=["term-int", "term-term", "int-term"],
+)
+def test_signal_during_cleanup_does_not_interrupt_it(
+    db_url: str, tmp_path: Path, slug: str, first: signal.Signals, repeat: signal.Signals
+) -> None:
+    child = _spawn_child(tmp_path, slug, hold_cleanup=True)
+    try:
+        child.terminate(first)
+        child.wait_marker("cleanup-started", timeout_s=5.0)
+        receipt = f"received {repeat.name}"
+        before = child.log_tail().count(receipt)
+        child.proc.send_signal(repeat)
+        child.wait_for(
+            lambda: child.log_tail().count(receipt) > before,
+            what=f"receipt of {repeat.name} while cleanup is held",
+            timeout_s=5.0,
+        )
+        assert "cleanup-ran" not in child.markers()
+        child.markers_path.with_suffix(".release").touch()
+        child.wait_bounded_exit(what=f"{slug} cleanup after {repeat.name}")
+        assert child.proc.returncode == 0, child.log_tail()
         assert "cleanup-ran" in child.markers(), child.log_tail()
     finally:
         child.close()
