@@ -4,7 +4,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -445,13 +444,13 @@ def _runner_bootstrap_values(db_url: str, redis_url: str) -> dict[str, str]:
 
 
 def test_expired_mirror_preserves_the_authenticated_supervision_proof(
-    db_url: str, redis_url: str
+    db_url: str, redis_url: str, tmp_path: Path
 ) -> None:
     target = git(repo_root(), "rev-parse", "HEAD")
     selection = ("--only-service", "schedule-manager")
     bearer = "fixture-bearer-meiva-fleet-supervision"
     values = _runner_bootstrap_values(db_url, redis_url)
-    instant = time.time()
+    instant = tmp_path.stat().st_mtime
     fresh = issue_config_mirror(values, bearer=bearer, machine_host="lin.fixture", now=instant)
     expired = issue_config_mirror(
         values, bearer=bearer, machine_host="lin.fixture", now=instant - 90_000
@@ -589,13 +588,15 @@ class _RotatingRunner(NamedTuple):
 
 
 @contextmanager
-def _rotating_runner(db_url: str, redis_url: str, *, bearer: str) -> Generator[_RotatingRunner]:
+def _rotating_runner(
+    db_url: str, redis_url: str, *, bearer: str, tmp_path: Path
+) -> Generator[_RotatingRunner]:
     from starlette.applications import Starlette
     from starlette.requests import Request
     from starlette.responses import JSONResponse
     from starlette.routing import Route
 
-    instant = time.time()
+    instant = tmp_path.stat().st_mtime
     old_env, new_env = _rotated_envelopes(db_url, redis_url, bearer=bearer, instant=instant)
     served = [old_env]
 
@@ -648,11 +649,11 @@ def _refresh_probe(
 
 
 def test_refresh_mirror_adopts_new_gateway_generation_within_freshness_window(
-    db_url: str, redis_url: str
+    db_url: str, redis_url: str, tmp_path: Path
 ) -> None:
     selection = ("--only-service", "schedule-manager")
     bearer = "fixture-bearer-meiva-fleet-mirror-rotate"
-    with _rotating_runner(db_url, redis_url, bearer=bearer) as ctx:
+    with _rotating_runner(db_url, redis_url, bearer=bearer, tmp_path=tmp_path) as ctx:
         home, target = ctx.home, ctx.target
         (home / "run").mkdir(parents=True)
         _ = (home / "run" / "schedule_manager.pid").write_text("1234")
@@ -732,10 +733,10 @@ def test_refresh_mirror_adopts_new_gateway_generation_within_freshness_window(
 
 
 def test_refresh_mirror_preserves_preflight_state_on_selection_mismatch(
-    db_url: str, redis_url: str
+    db_url: str, redis_url: str, tmp_path: Path
 ) -> None:
     bearer = "fixture-bearer-meiva-fleet-selection-mismatch"
-    with _rotating_runner(db_url, redis_url, bearer=bearer) as ctx:
+    with _rotating_runner(db_url, redis_url, bearer=bearer, tmp_path=tmp_path) as ctx:
         prepared = _target_probe(
             ctx.home, "prepare", ctx.target, "--launch-repo", str(ctx.launch_repo), "--all-services"
         )
@@ -752,7 +753,7 @@ def test_refresh_mirror_preserves_preflight_state_on_selection_mismatch(
         assert refreshed.returncode == 0 and "refreshed config" not in refreshed.stdout
         assert (
             read_config_mirror(
-                home=ctx.home, bearer=bearer, machine_host="lin.fixture", now=time.time()
+                home=ctx.home, bearer=bearer, machine_host="lin.fixture", now=ctx.instant + 1
             )
             == ctx.new_env
         )
@@ -769,11 +770,11 @@ def test_refresh_mirror_preserves_preflight_state_on_selection_mismatch(
 
 
 def test_refresh_mirror_rejects_drifted_launch_digest_and_corrupt_expectation(
-    db_url: str, redis_url: str
+    db_url: str, redis_url: str, tmp_path: Path
 ) -> None:
     selection = ("--only-service", "schedule-manager")
     bearer = "fixture-bearer-meiva-fleet-digest-drift"
-    with _rotating_runner(db_url, redis_url, bearer=bearer) as ctx:
+    with _rotating_runner(db_url, redis_url, bearer=bearer, tmp_path=tmp_path) as ctx:
         prepared = _target_probe(
             ctx.home, "prepare", ctx.target, "--launch-repo", str(ctx.launch_repo), *selection
         )

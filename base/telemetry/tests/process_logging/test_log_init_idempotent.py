@@ -143,7 +143,6 @@ def test_a_warning_written_while_the_init_builds_settings_reaches_stderr(
     import os
     import subprocess
     import sys
-    import time
 
     from base.host.env import bootstrap
 
@@ -161,7 +160,7 @@ def test_a_warning_written_while_the_init_builds_settings_reaches_stderr(
             {
                 "v": bootstrap.SNAPSHOT_VERSION,
                 "base_url": gateway,
-                "written_at": time.time() - 10_000,
+                "written_at": (home / ".env").stat().st_mtime - 10_000,
                 "values": {
                     "MEIVA_DB_URL": "postgresql://meiva@127.0.0.1:1/meiva",
                     "MEIVA_REDIS_URL": "redis://127.0.0.1:1/0",

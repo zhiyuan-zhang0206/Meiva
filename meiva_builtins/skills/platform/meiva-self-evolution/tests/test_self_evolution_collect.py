@@ -41,7 +41,9 @@ def collect_mod() -> Any:
 
 
 def _fetch(collect_mod: Any, conn: psycopg.Connection, agent_ids: list[int]) -> Any:
-    now = datetime.now(UTC)
+    row = conn.execute("SELECT now()").fetchone()
+    assert row is not None and isinstance(row[0], datetime)
+    now = row[0]
     return collect_mod._inbounds_by_agent(conn, agent_ids, now - timedelta(days=1), now)
 
 

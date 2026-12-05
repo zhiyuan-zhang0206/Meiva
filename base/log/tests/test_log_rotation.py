@@ -26,8 +26,9 @@ def _message(t: datetime.datetime) -> _Message:
 def test_no_rotation_under_limit_same_day(tmp_path: Path) -> None:
     f = tmp_path / "agent-1.log"
     f.write_text("x" * 1000)
+    created = datetime.datetime.fromtimestamp(f.stat().st_ctime, datetime.UTC)
     with f.open("a") as fh:
-        assert not rotate_by_size_or_day(_message(datetime.datetime.now(datetime.UTC)), fh)
+        assert not rotate_by_size_or_day(_message(created), fh)
 
 
 def test_rotates_when_size_past_ceiling(tmp_path: Path) -> None:
@@ -50,8 +51,9 @@ def test_creation_date_is_re_read_after_rotation(tmp_path: Path) -> None:
     today — a same-day message must NOT rotate again."""
     f = tmp_path / "agent-1.log"
     f.write_text("x")
+    created = datetime.datetime.fromtimestamp(f.stat().st_ctime, datetime.UTC)
     with f.open("a") as fh:
-        assert rotate_by_size_or_day(_message(datetime.datetime.now(datetime.UTC)), fh) is False
+        assert rotate_by_size_or_day(_message(created), fh) is False
 
 
 def test_day_boundary_is_utc_not_message_local_tz(tmp_path: Path) -> None:

@@ -241,8 +241,10 @@ def test_main_keeps_the_window_marker_even_without_a_grafana_credential(tmp_path
     out = _run(tmp_path, "http://127.0.0.1:9", None, "open", "--hours", "2", "--comment", "w")
     assert out.startswith("SILENCE skipped")
     opened_until = datetime.fromisoformat(marker.read_text().strip())
-    assert timedelta(hours=1, minutes=59) < opened_until - datetime.now(UTC) <= timedelta(hours=2)
+    opened_at = datetime.fromtimestamp(marker.stat().st_mtime, UTC)
+    assert timedelta(hours=1, minutes=59) < opened_until - opened_at <= timedelta(hours=2)
 
     _run(tmp_path, "http://127.0.0.1:9", None, "close")
     settled_until = datetime.fromisoformat(marker.read_text().strip())
-    assert settled_until - datetime.now(UTC) <= silence.SETTLE_WINDOW
+    settled_at = datetime.fromtimestamp(marker.stat().st_mtime, UTC)
+    assert timedelta(0) < settled_until - settled_at <= silence.SETTLE_WINDOW

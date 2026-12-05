@@ -221,14 +221,9 @@ def _insert_agent(conn: psycopg.Connection, *, status: str, active_minutes: floa
         assert row is not None
         agent_id = int(row[0])
         cur.execute(
-            "INSERT INTO agents_meta (id, status, last_active_at) VALUES (%s, %s, %s)",
-            (
-                agent_id,
-                status,
-                None
-                if active_minutes is None
-                else datetime.now(UTC) - timedelta(minutes=active_minutes),
-            ),
+            "INSERT INTO agents_meta (id, status, last_active_at) "
+            "VALUES (%s, %s, now() - make_interval(secs => %s))",
+            (agent_id, status, None if active_minutes is None else active_minutes * 60),
         )
     conn.commit()
     return agent_id
