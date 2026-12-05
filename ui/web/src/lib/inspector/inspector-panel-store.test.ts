@@ -59,7 +59,7 @@ const testApi: Api = {
           updated_at: "2026-01-01T00:00:00Z",
         })),
     }),
-  putSetting: (key, value) => {
+  putSetting: vi.fn<Api["putSetting"]>((key, value) => {
     setSettingMock(key, value);
     storedSettings = { ...storedSettings, [key]: value };
     return Promise.resolve({
@@ -67,8 +67,15 @@ const testApi: Api = {
       value,
       updated_at: "2026-01-01T00:00:00Z",
     });
-  },
+  }),
 };
+
+function holdSettingWrite() {
+  let complete!: (saved: Awaited<ReturnType<Api["putSetting"]>>) => void;
+  const pending = new Promise<Awaited<ReturnType<Api["putSetting"]>>>((resolve) => { complete = resolve; });
+  vi.mocked(testApi.putSetting).mockReturnValueOnce(pending);
+  return { pending, complete };
+}
 
 function wrapper({ children }: { children: ReactNode }) {
   return createElement(
@@ -85,6 +92,7 @@ function wrapper({ children }: { children: ReactNode }) {
 beforeEach(() => {
   resizeViewport(BREAKPOINT_LG_PX);
   setSettingMock.mockClear();
+  vi.mocked(testApi.putSetting).mockClear();
   storedSettings = { ...USER_SETTING_DEFAULTS };
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -125,6 +133,43 @@ describe("useInspectorOpen — desktop (≥ lg)", () => {
     act(() => result.current.toggle());
     await waitFor(() => expect(result.current.open).toBe(false));
     expect(setSettingMock).toHaveBeenLastCalledWith("display.inspector_open", false);
+  });
+
+  it("keeps the latest Inspector choice visible while an earlier write is pending", async () => {
+    setSettingValue("display.inspector_open", true);
+    const closing = holdSettingWrite();
+    const { result } = renderHook(() => useInspectorOpen(), { wrapper });
+
+    act(() => result.current.setOpen(false));
+    await waitFor(() => expect(result.current.open).toBe(false));
+    await waitFor(() => expect(testApi.putSetting).toHaveBeenCalledExactlyOnceWith("display.inspector_open", false));
+    act(() => result.current.setOpen(true));
+    await waitFor(() => expect(result.current.open).toBe(true));
+    expect(testApi.putSetting).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      closing.complete({ key: "display.inspector_open", value: false, updated_at: "2026-01-01T00:00:00Z" });
+      await closing.pending;
+    });
+    await waitFor(() => expect(testApi.putSetting).toHaveBeenLastCalledWith("display.inspector_open", true));
+    expect(result.current.open).toBe(true);
+  });
+
+  it("keeps opening Inspector while a settings read returns the previous value", async () => {
+    const opening = holdSettingWrite();
+    const { result } = renderHook(() => useInspectorOpen(), { wrapper });
+    act(() => result.current.setOpen(true));
+    await waitFor(() => expect(result.current.open).toBe(true));
+    await act(async () => { await queryClient.refetchQueries({ queryKey: SETTINGS_QUERY_KEY }); });
+    expect(queryClient.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY)?.["display.inspector_open"]).toBe(false);
+    expect(result.current.open).toBe(true);
+
+    storedSettings["display.inspector_open"] = true;
+    await act(async () => {
+      opening.complete({ key: "display.inspector_open", value: true, updated_at: "2026-01-01T00:00:00Z" });
+      await opening.pending;
+    });
+    await waitFor(() => expect(queryClient.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY)?.["display.inspector_open"]).toBe(true));
+    expect(result.current.open).toBe(true);
   });
 });
 

@@ -34,7 +34,9 @@ the agent whose machine reads a path outside every workspace, normally the same 
 when the address bar browsed up from another agent's workspace.
 
 - **Opening.** Opening a file, from the panel, a conversation message or a link inside another file,
-  pushes an entry. Only a new line range in the same file replaces the entry.
+  pushes an entry. During a pending switch, opening a file from the conversation still on screen
+  selects that conversation and records it in the file's history entry. Only a new line range in
+  the same file within the current conversation replaces the entry.
 - **Browser Back and Forward.** These move between viewed files and back to the document.
 - **Panel controls.** The panel has no Back or Home of its own. Its first tab, the to-user document,
   is home, and selecting a tab is an entry like opening a file.

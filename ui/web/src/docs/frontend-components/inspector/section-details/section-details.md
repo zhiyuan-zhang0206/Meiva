@@ -49,20 +49,16 @@ the truncated name with full trigger/status/machine tooltip, a compact `Cluster`
 badge whenever `owner_agent_id` is null, and either the next fire time (for
 scheduled rows) or the localized status label on the right.
 
-**Configuration.** Rows render every stored configuration entry's value — strings
-pass through, everything else is JSON-stringified. The section is titled
-`Configuration` (renamed from `Configuration overlay`, user 2026-11-08): what it
-lists is the agent's configuration, and the word "overlay" named the storage
-mechanism rather than the fact. `llm_model` is skipped: the
-model is the agent's state, and it reads in Liveness instead (user 2026-10-21). Skill-list keys
+**Configuration.** Harness and Model lead this section, even when there are no
+other configuration entries. Harness comes from the agent summary and Model from
+`config_overlay.llm_model`. Each displays an em dash when unavailable. The remaining
+configuration entries render strings directly and other values as JSON. Skill-list keys
 (`skills_to_inject_into_system_prompt`, `skills_to_expand_at_start`) are stored
 in the runtime's underscore Python projection and render in the canonical dash
 spelling (the same rule as the `# Capabilities` index); `*` stays `*`.
 
-**Liveness.** One merged section whose cells are birth, harness and model, the
-harness, model, machine and status — the cell rules, including
-what a pause or a queued wake renders, are in
-[the Liveness section](liveness.md).
+**Liveness.** Created, Machine and Status describe the agent's lifecycle.
+See [the Liveness section](liveness.md) for their format and sources.
 
 Open questions are rendered once in `SharedContextPanel`'s pinned bottom
 `question-region` ([shared user context](../../../frontend-state/shared-context/shared-context.md)),

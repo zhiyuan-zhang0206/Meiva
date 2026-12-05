@@ -1,12 +1,13 @@
 "use client";
 
 import { ArrowLeft, ScanSearch } from "lucide-react";
-import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
+import { FLEX, FLEX_1, FLEX_COL, ICON_SIZE_CLASS, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { InspectorPanel } from "@/components/inspector/inspector-panel";
+import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { attachNativeTitlebar } from "@/components/app/bridge";
+import { InspectorPanel } from "@/components/inspector/inspector-panel";
 import { FileTree } from "./file-tree";
 import { PanelBar } from "./panel-bar";
 import { PathBar } from "./path-bar";
@@ -33,18 +34,33 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
 }) {
   const t = useTranslations("toUser");
   const tInspector = useTranslations("inspector");
-  const { open: inspecting, toggle: toggleInspector } = useInspectorOpen();
+  const { open: inspectorOpen, setOpen: setInspectorOpen } = useInspectorOpen();
   const ongoing = useOngoing(agentId);
   const activeFile = useWorkspaceFileStore((s) => s.activeFile);
   const maximized = useWorkspaceFileStore((s) => s.maximized) && !mobile;
   const isViewingFile = activeFile !== null && activeFile.agentId === agentId;
+  const inspecting = inspectorOpen && !isViewingFile;
+  const closeInspector = useEffectEvent(() => setInspectorOpen(false));
+  const requestedInspectorClose = useRef(false);
+  useEffect(() => {
+    if (!isViewingFile) {
+      requestedInspectorClose.current = false;
+    } else if (inspectorOpen && !requestedInspectorClose.current) {
+      requestedInspectorClose.current = true;
+      closeInspector();
+    }
+  }, [isViewingFile, inspectorOpen]);
   const showingOngoing = isOngoingTab(activeFile, agentId);
   const shownDocument = showingOngoing ? ongoing : document;
   const documentScroll = useRef<HTMLDivElement>(null);
   const readingPosition = useRef(0);
   const toggleInspection = () => {
-    if (!inspecting) readingPosition.current = documentScroll.current?.scrollTop ?? 0;
-    toggleInspector();
+    if (isViewingFile) {
+      useWorkspaceFileStore.getState().home();
+    } else if (!inspecting) {
+      readingPosition.current = documentScroll.current?.scrollTop ?? 0;
+    }
+    setInspectorOpen(!inspecting);
   };
   useEffect(() => {
     if (!inspecting && documentScroll.current) documentScroll.current.scrollTop = readingPosition.current;
@@ -67,18 +83,17 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
       aria-label={t("title")}
     >
       {mobile && <header ref={attachNativeTitlebar} data-window-leading-header className={cn("h-11 shrink-0 items-center justify-between border-b px-3 text-xs", FLEX)}>
-        <button onClick={onClose} className={cn("items-center gap-2 rounded px-1 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground", FLEX)}>
-          <ArrowLeft className="size-3.5" />{t("backToMessages")}
-        </button>
-        <button
-          type="button"
-          aria-label={tInspector(inspecting ? "closeInspector" : "openInspector")}
+        <SidebarIconButton label={t("backToMessages")} onClick={onClose} className={cn("items-center gap-2", FLEX)}>
+          <ArrowLeft aria-hidden className={ICON_SIZE_CLASS} />{t("backToMessages")}
+        </SidebarIconButton>
+        <SidebarIconButton
+          label={tInspector(inspecting ? "closeInspector" : "openInspector")}
           aria-pressed={inspecting}
           onClick={toggleInspection}
-          className={cn("rounded p-1", inspecting && "bg-foreground/20 text-foreground")}
+          className={inspecting ? "bg-foreground/20 text-foreground" : undefined}
         >
-          <ScanSearch className="size-3.5" />
-        </button>
+          <ScanSearch aria-hidden className={ICON_SIZE_CLASS} />
+        </SidebarIconButton>
       </header>}
       <PanelBar
         agentId={agentId}
@@ -87,6 +102,7 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
         hasOngoing={!ongoing.isError && Boolean(ongoing.data?.content)}
         onInspect={mobile ? undefined : toggleInspection}
         onCollapse={onCollapse}
+        onDismissPreview={mobile ? onClose : onCollapse}
         onOpenSidebar={onOpenSidebar}
       />
       {inspecting || maximized ? null : <PathBar agentId={agentId} documentModifiedAt={shownDocument.data?.modified_at} ongoing={showingOngoing} />}

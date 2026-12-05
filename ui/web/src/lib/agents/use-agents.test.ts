@@ -15,6 +15,8 @@ import { useStore } from "../state/store";
 import type { AgentRow, AgentRoster } from "../contracts/types";
 import { AGENTS_QUERY_KEY, useAgents } from "./use-agents";
 import { AGENT_DETAIL_QUERY_KEY } from "../fold/agents";
+import { useWorkspaceFileHistory } from "../context/workspace-file-history";
+import { useWorkspaceFileStore } from "../context/workspace-file-store";
 
 const api: Api = {
   ...cacheOnlyApi(),
@@ -79,7 +81,12 @@ beforeEach(() => {
   vi.mocked(api.getAgentRoster).mockResolvedValue({ agents: MOCK_AGENTS, ancestors: [] });
   vi.mocked(api.getAgent).mockImplementation((id) => Promise.resolve({ ...row(id), display_to_user: false }));
 });
-afterEach(() => { cleanup(); _qc.clear(); vi.restoreAllMocks(); });
+afterEach(() => {
+  cleanup();
+  useWorkspaceFileStore.setState({ activeFile: null, tabs: {}, recent: [] });
+  _qc.clear();
+  vi.restoreAllMocks();
+});
 
 describe("agent switches ride the browser history", () => {
   it("pushes one entry per switch and restores the earlier agent on a traversal", async () => {
@@ -93,6 +100,41 @@ describe("agent switches ride the browser history", () => {
     });
     await waitFor(() => expect(result.current.activeId).toBe(1));
     expect(browser.actions.pushed).toHaveLength(1);
+  });
+
+  it("opens a file in the conversation still presented during a switch and reloads that conversation", () => {
+    setUrlSearch("?agent_id=1");
+    const mount = (id: number | null) => renderHook(({ presentedId }) => {
+      const agents = useAgents(noop);
+      useWorkspaceFileHistory(presentedId ?? agents.activeId);
+      return agents;
+    }, { initialProps: { presentedId: id }, wrapper });
+    const page = mount(1);
+    act(() => page.result.current.setActiveId(2));
+    const selection = browser.href();
+    expect(new URL(selection).searchParams.get("agent_id")).toBe("2");
+
+    const file = { agentId: 1, path: "/w/notes.md", machineAgentId: 3 };
+    act(() => useWorkspaceFileStore.getState().openFile(file));
+    const preview = browser.href();
+    expect(new URL(preview).searchParams.get("agent_id")).toBe("1");
+    expect(page.result.current.activeId).toBe(1);
+    expect(browser.actions.pushed).toHaveLength(2);
+
+    act(() => browser.traverse(selection));
+    expect(page.result.current.activeId).toBe(2);
+    expect(useWorkspaceFileStore.getState().activeFile).toBeNull();
+    page.rerender({ presentedId: 2 });
+    act(() => browser.traverse(preview));
+    page.rerender({ presentedId: 1 });
+    expect(page.result.current.activeId).toBe(1);
+    expect(useWorkspaceFileStore.getState().activeFile).toEqual(file);
+
+    page.unmount();
+    useStore.getState().setActiveId(null);
+    useWorkspaceFileStore.setState({ activeFile: null, tabs: {}, recent: [] });
+    expect(mount(null).result.current.activeId).toBe(1);
+    expect(useWorkspaceFileStore.getState().activeFile).toEqual(file);
   });
 });
 

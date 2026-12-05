@@ -67,6 +67,9 @@ export function readView(url: URL): ViewTarget | null {
 // The view is replaced in place and written last; an old to-user `file` chain is dropped with it.
 export function withView(href: string, target: ViewTarget | null): string {
   const url = new URL(href);
+  if (target !== null && url.searchParams.get("agent_id") !== String(target.agentId)) {
+    url.searchParams.set("agent_id", String(target.agentId));
+  }
   const kept = url.search
     .replace(/^\?/, "")
     .split("&")

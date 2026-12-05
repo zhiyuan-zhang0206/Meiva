@@ -27,15 +27,17 @@ import { InspectorPanel } from "./inspector-panel";
 beforeEach(setupInspectorTest);
 afterEach(cleanupInspectorTest);
 
-describe("InspectorPanel liveness identity rows", () => {
-  it("names the roster's harness and the model the agent was born on", async () => {
+describe("InspectorPanel configuration identity rows", () => {
+  it("shows Harness and Model under Configuration even without other overrides", async () => {
     getAgentRoster.mockResolvedValue(rosterFixture({ harness: "codex" }));
-    getAgentInspectLive.mockResolvedValue(liveFixture());
+    getAgentInspectLive.mockResolvedValue(liveFixture({ config_overlay: { llm_model: "claude-opus-4-8" } }));
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    const livenessSection = screen.getByText("Liveness").closest("section");
-    expect(await within(livenessSection!).findByText("Codex")).toBeTruthy();
-    expect(within(livenessSection!).getByText("Claude Opus 4.8")).toBeTruthy();
+    const configuration = within((await screen.findByText("Configuration")).closest("section")!);
+    expect(await configuration.findByText("Codex")).toBeTruthy();
+    expect(configuration.getByText("Claude Opus 4.8")).toBeTruthy();
+    const liveness = within(screen.getByText("Liveness").closest("section")!);
+    expect(liveness.queryByText("Harness")).toBeNull();
+    expect(liveness.queryByText("Model")).toBeNull();
   });
 
   it("reads the harness of a hidden agent by ID", async () => {
@@ -43,8 +45,8 @@ describe("InspectorPanel liveness identity rows", () => {
     getAgent.mockResolvedValue({ ...rosterFixture({ harness: "codex" }).agents[0], agent_id: 7, display_to_user: false });
     getAgentInspectLive.mockResolvedValue(liveFixture({ agent_id: 7 }));
     render(<InspectorPanel agentId={7} />);
-    const livenessSection = (await screen.findByText("Liveness")).closest("section")!;
-    expect(await within(livenessSection).findByText("Codex")).toBeTruthy();
+    const configuration = (await screen.findByText("Configuration")).closest("section")!;
+    expect(await within(configuration).findByText("Codex")).toBeTruthy();
     expect(getAgent).toHaveBeenCalledExactlyOnceWith(7, expect.any(AbortSignal));
   });
 
@@ -53,10 +55,9 @@ describe("InspectorPanel liveness identity rows", () => {
     getAgentRoster.mockResolvedValue({ agents: [], ancestors: [] });
     getAgentInspectLive.mockResolvedValue(liveFixture({ config_overlay: { auto_compact_fraction: 0.7 } }));
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    const livenessSection = screen.getByText("Liveness").closest("section");
+    const configuration = within((await screen.findByText("Configuration")).closest("section")!);
     for (const label of ["Harness", "Model"]) {
-      const cell = within(livenessSection!).getByText(label).closest("div");
+      const cell = configuration.getByText(label).closest("div");
       expect(within(cell!).getByText("—")).toBeTruthy();
     }
   });
@@ -110,7 +111,7 @@ describe("InspectorPanel liveness (merged section, Task #1195)", () => {
     expect(within(screen.getByText("Liveness").closest("section")!).getByText(label)).toBeTruthy();
   });
 
-  it("orders the liveness cells creation, harness/model, then machine/status", async () => {
+  it("orders the liveness cells creation, machine, then status", async () => {
     getAgentInspectLive.mockResolvedValue(
       liveFixture({
         liveness_state: "online",
@@ -121,7 +122,7 @@ describe("InspectorPanel liveness (merged section, Task #1195)", () => {
     const section = screen.getByText("Liveness").closest("section");
     expect(section).not.toBeNull();
     const text = section!.textContent;
-    const labels = ["Created", "Harness", "Model", "Machine", "Status"];
+    const labels = ["Created", "Machine", "Status"];
     const idx = labels.map((label) => text.indexOf(label));
     expect(idx.every((i) => i >= 0)).toBe(true);
     expect(idx).toEqual([...idx].sort((a, b) => a - b));

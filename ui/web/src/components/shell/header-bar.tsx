@@ -10,6 +10,7 @@ import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
+import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { AlertsCountPill, useAlertsLabel } from "@/components/notifications/alerts-badge";
 import type { AlertsSignal } from "@/lib/notifications/use-firing-alerts";
 import { cn } from "@/lib/format/utils";
@@ -84,23 +85,23 @@ export function HeaderBar({ label, onUnhide, onOpenSidebar, sidebarCollapsed, on
       )}
     >
       {sidebarCollapsed ? (
-        <button
+        <SidebarIconButton
           data-window-sidebar-restore
           onClick={onToggleSidebar}
-          className="hidden md:inline-flex absolute left-2 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-sidebar-accent shrink-0"
-          aria-label={
+          className="hidden md:inline-flex absolute left-2 top-1/2 -translate-y-1/2"
+          label={
             alerts !== null
               ? `${sidebarT("showSidebar")}, ${alertsLabel(alerts)}`
               : sidebarT("showSidebar")
           }
           aria-pressed={false}
-          data-testid="sidebar-toggle"
+          testid="sidebar-toggle"
         >
           <PanelLeft className={ICON_SIZE_CLASS} />
           {alerts !== null ? (
             <AlertsCountPill signal={alerts} testId="sidebar-toggle-alert-count" />
           ) : null}
-        </button>
+        </SidebarIconButton>
       ) : null}
       {pinnedRight ? (
         // meiva:note
@@ -118,10 +119,10 @@ export function HeaderBar({ label, onUnhide, onOpenSidebar, sidebarCollapsed, on
         className={cn("mx-auto h-full w-full items-center justify-between gap-2", FLEX)}
       >
         <div className={cn("items-center gap-2", FLEX, MIN_W_0, FLEX_1, sidebarCollapsed && "md:pl-8")}>
-          <button
+          <SidebarIconButton
             onClick={onOpenSidebar}
-            className="md:hidden relative p-1 -ml-1 rounded hover:bg-sidebar-accent shrink-0"
-            aria-label={
+            className="md:hidden relative -ml-1"
+            label={
               alerts !== null
                 ? `${t("openSidebar")}, ${alertsLabel(alerts)}`
                 : mobileAttentionState !== "ready"
@@ -143,7 +144,7 @@ export function HeaderBar({ label, onUnhide, onOpenSidebar, sidebarCollapsed, on
                 {attentionCount > 99 ? "99+" : attentionCount}
               </span>
             ) : null}
-          </button>
+          </SidebarIconButton>
           <span className="truncate">{label}</span>
           {onUnhide && (
             <button

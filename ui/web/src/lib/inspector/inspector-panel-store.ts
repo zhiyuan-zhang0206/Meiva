@@ -1,10 +1,13 @@
 "use client";
 
+import { useMutationState } from "@tanstack/react-query";
 import { useCallback } from "react";
 
 import { useBreakpoint } from "../layout/breakpoint";
 import { useStore } from "../state/store";
-import { useUserSettings } from "../state/use-user-settings";
+import { userSettingWriteKey, useUserSettings } from "../state/use-user-settings";
+
+const INSPECTOR_OPEN_SETTING = "display.inspector_open";
 
 export interface InspectorWindowState {
   inspectorHours: number | null;
@@ -19,19 +22,24 @@ export function useInspectorHours(): InspectorWindowState {
 
 export function useInspectorOpen(): { open: boolean; setOpen: (open: boolean) => void; toggle: () => void } {
   const { isLarge } = useBreakpoint();
-  const { settings, setSetting } = useUserSettings();
+  const { settings, setSetting } = useUserSettings({ orderedKey: INSPECTOR_OPEN_SETTING });
+  const pendingChoices = useMutationState({
+    filters: { mutationKey: userSettingWriteKey(INSPECTOR_OPEN_SETTING), status: "pending" },
+    select: ({ state: { variables } }) =>
+      typeof variables === "object" && variables !== null && "value" in variables ? variables.value : undefined,
+  });
   const mobileOpen = useStore((s) => s.mobileInspectorOpen);
   const setMobileOpen = useStore((s) => s.setMobileInspectorOpen);
 
   const open = isLarge
-    ? settings["display.inspector_open"] === true
+    ? (pendingChoices.at(-1) ?? settings[INSPECTOR_OPEN_SETTING]) === true
     : mobileOpen;
 
   const setOpen = useCallback((next: boolean) => {
     if (next === open) return;
     if (!next) useStore.getState().setInspectorFocus(null);
     if (isLarge) {
-      setSetting("display.inspector_open", next);
+      setSetting(INSPECTOR_OPEN_SETTING, next);
     } else {
       setMobileOpen(next);
     }
