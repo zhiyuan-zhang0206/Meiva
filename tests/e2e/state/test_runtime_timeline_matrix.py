@@ -1,24 +1,31 @@
+import os
+import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 
 import psycopg
 import pytest
 from playwright.sync_api import Page, expect
+from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
-from base.api_contracts.runtime_event import RuntimeEventV2, RuntimeReplyBody
+from agent.ownership.hosted import settle_hosted_runtime
+from base.api_contracts.runtime_event import RuntimeEventV2, RuntimeInputBody, RuntimeReplyBody
 from base.config import settings
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.projection import AgentUpdated
+from base.host.proc import run_bounded
 from base.paths import meiva_home
+from base.sessions.tests.poll_until import poll_until
 from services.agent_runner.agent_host.tests.runtime_timeline_fixture import (
     MatrixTurn,
     Runtime,
     in_runtime_loop,
 )
-from tests.e2e._credentials import gateway_get, gateway_put
+from tests.e2e._credentials import current_credentials, gateway_get, gateway_post, gateway_put
+from tests.e2e._ports import GATEWAY_URL
 from tests.e2e.fixture_environment import E2EEnv
 
 _DRAFT_MONITOR = """
@@ -93,7 +100,84 @@ def test_timeline_draft_lost_hint_and_source_rehydration(
         assert reply.block_id == first.block_id
 
 
+@pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
+@pytest.mark.parametrize("ops_proc", ["isolated-provider-home"], indirect=True)
+def test_switch_note_command_reads_the_departing_harness(
+    spawned_agent: int, database_gate: ProcessDbGate, event_bus: EventBus
+) -> None:
+    agent = spawned_agent
+    source = MatrixTurn.prepare(
+        Database.from_settings(gate=database_gate),
+        settings.data_plane.db_url,
+        agent,
+        "codex",
+        meiva_home(),
+    )
+    turn = in_runtime_loop(source.start())
+
+    async def finish_departing_turn() -> None:
+        await turn.confirm()
+        async with AsyncConnectionPool(source.dsn, min_size=0, max_size=2, open=False) as pool:
+            assert await settle_hosted_runtime(pool, turn.owner, bus=event_bus)
+
+    in_runtime_loop(finish_departing_turn())
+    response = gateway_post(
+        f"{GATEWAY_URL}/api/agents/{agent}/restart",
+        json={
+            "message": "Continue on the native harness",
+            "source": "user",
+            "config_overlay": {
+                "harness": "meiva",
+                "llm_model": "deepseek-flash",
+                "reasoning_effort": "max",
+            },
+        },
+    )
+    assert response.is_success, response.text
+
+    command = f"meiva agents timeline {agent} --epoch previous --limit 50"
+
+    def switched() -> tuple[bool, object]:
+        with psycopg.connect(source.dsn) as conn:
+            row = conn.execute(
+                "SELECT a.harness,s.epoch,m.content FROM agents_meta a "
+                "JOIN agent_runtime_streams s ON s.agent_id=a.id "
+                "JOIN inbound_messages m ON m.agent_id=a.id "
+                "WHERE a.id=%s AND m.kind='system_note' AND starts_with(m.content,%s)",
+                (agent, "[Harness switched"),
+            ).fetchone()
+        return bool(row and row[:2] == ("meiva", 1) and command in row[2]), row
+
+    poll_until(switched, what="host commits the switch and queues the CLI command")
+
+    env = {
+        **os.environ,
+        "MEIVA_PROCESS_PROFILE": "gateway",
+        "MEIVA_API_TOKEN": current_credentials().secret,
+    }
+    result = run_bounded(
+        [sys.executable, "-I", "-m", "cli", *command.split()[1:]],
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    page = _ReadPage.model_validate_json(result.stdout)
+    assert page.active_epoch == 1
+    assert {item.epoch for item in page.items} == {0}
+    assert any(
+        isinstance(item.body, RuntimeInputBody) and item.body.text == "Matrix input"
+        for item in page.items
+    )
+    assert any(
+        isinstance(item.body, RuntimeReplyBody) and item.body.text == source.reply
+        for item in page.items
+    )
+
+
 class _ReadPage(BaseModel):
+    active_epoch: int | None
     active_context_id: str | None
     active_turn_id: str | None
     items: list[RuntimeEventV2]

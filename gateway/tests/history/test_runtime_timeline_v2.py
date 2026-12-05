@@ -23,6 +23,7 @@ def test_existing_agent_without_stream_has_empty_v2_page(db_conn: psycopg.Connec
         assert page["active_epoch"] is None
         assert page["active_context_id"] is None
         assert page["older_before_seq"] is None
+        assert client.get(path + "?epoch=previous").json()["items"] == []
         assert client.get(path + "?after_seq=00").status_code == 422
         assert client.get(path + "?after_seq=9223372036854775808").status_code == 422
         assert client.get(path.removesuffix("/v2")).status_code == 404
@@ -69,6 +70,60 @@ def test_active_timeline_scans_hidden_events_and_resets_outside_floor(
         assert visible["items"][0]["body"] == {"type": "history_gap", "reason": "expired"}
         assert visible["items"][0]["started_at"] == "2026-12-04T05:00:00.000Z"
         assert visible["items"][0]["ended_at"] == "2026-12-04T05:00:00.000Z"
+
+
+def test_previous_epoch_pages_only_the_preceding_retained_epoch(
+    db_conn: psycopg.Connection,
+) -> None:
+    agent = seed_agent(db_conn)
+    context = uuid4()
+    with db_conn.transaction():
+        for epoch in (0, 2, 5):
+            _ = db_conn.execute(
+                "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by,ended_at) "
+                "VALUES (%s,%s,'meiva','backfill',CASE WHEN %s=5 THEN NULL ELSE clock_timestamp() END) "
+                "ON CONFLICT (agent_id,seq) DO UPDATE SET ended_at=EXCLUDED.ended_at",
+                (agent, epoch, epoch),
+            )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active,last_seq,retention_floor) "
+            "VALUES (%s,5,%s,true,7,2)",
+            (agent, context),
+        )
+        for seq, epoch in enumerate((0, 2, 2, 2, 2, 5, 5), start=1):
+            key = key_bytes(source_key(agent, "source", str(seq), "gap"))
+            _ = db_conn.execute(
+                "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
+                "semantic_digest,provenance,visible,quote_eligible,fact_code) "
+                "VALUES (%s,%s,%s,%s,'history_gap',%s,%s,'host',true,false,1)",
+                (agent, seq, epoch, context, key, bytes(32)),
+            )
+    path = f"/api/agents/{agent}/timeline/v2"
+    with gateway_test_client() as client:
+        for selectors in (
+            "epoch=unknown",
+            "epoch=previous&after_seq=5",
+            "epoch=previous&around_seq=4",
+        ):
+            assert client.get(f"{path}?{selectors}").status_code == 422
+
+        page = client.get(path + "?epoch=previous&limit=2").json()
+        assert [(item["seq"], item["epoch"]) for item in page["items"]] == [("4", 2), ("5", 2)]
+        assert (page["active_epoch"], page["head_seq"], page["scanned_through"]) == (5, "7", "5")
+        cursor = page["older_before_seq"]
+        assert cursor == "4"
+        older = client.get(f"{path}?epoch=previous&before_seq={cursor}").json()
+        assert [item["seq"] for item in older["items"]] == ["3"]
+        assert older["older_before_seq"] is None
+        assert client.get(path + "?epoch=previous&before_seq=3").json()["items"] == []
+        assert [item["seq"] for item in client.get(path + "?limit=2").json()["items"]] == ["6", "7"]
+
+        with db_conn.transaction():
+            _ = db_conn.execute(
+                "DELETE FROM agent_runtime_events WHERE agent_id=%s AND epoch=2", (agent,)
+            )
+        empty = client.get(path + "?epoch=previous").json()
+        assert empty["items"] == [] and empty["older_before_seq"] is None
 
 
 def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay() -> None:

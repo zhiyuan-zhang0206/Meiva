@@ -313,8 +313,41 @@ def turn_fence(
         return cur.fetchall()
 
 
+@dataclass(frozen=True)
+class EpochExtent:
+    epoch: int
+    first: int
+    last: int
+
+
+def previous_epoch_extent(conn: Connection, agent_id: int, stream: Stream) -> EpochExtent | None:
+    with conn.cursor(row_factory=class_row(EpochExtent)) as cur:
+        _ = cur.execute(
+            """
+            SELECT previous.epoch, bounds.first, bounds.last
+            FROM (
+                SELECT seq AS epoch FROM agent_harness_epochs
+                WHERE agent_id=%s AND seq<%s ORDER BY seq DESC LIMIT 1
+            ) previous
+            CROSS JOIN LATERAL (
+                SELECT min(seq) AS first, max(seq) AS last FROM agent_runtime_events
+                WHERE agent_id=%s AND epoch=previous.epoch AND seq>%s AND seq<=%s
+            ) bounds
+            WHERE bounds.first IS NOT NULL
+            """,
+            (agent_id, stream.epoch, agent_id, stream.retention_floor, stream.last_seq),
+        )
+        return cur.fetchone()
+
+
 def page(
-    conn: Connection, agent_id: int, stream: Stream, *, first: int, last: int
+    conn: Connection,
+    agent_id: int,
+    stream: Stream,
+    *,
+    first: int,
+    last: int,
+    epoch: int | None = None,
 ) -> list[EventRow]:
     with conn.cursor(row_factory=class_row(EventRow)) as cur:
         cur.execute(
@@ -326,6 +359,7 @@ def page(
                    e.started_at, e.ended_at
             FROM agent_runtime_events e
             WHERE e.agent_id=%s AND e.seq BETWEEN %s AND %s AND e.visible
+              AND (%s::integer IS NULL OR e.epoch=%s)
               AND (
                   e.kind NOT IN ('prompt', 'standing_note')
                   OR e.context_id=%s
@@ -338,7 +372,16 @@ def page(
               )
             ORDER BY e.seq
             """,
-            (agent_id, first, last, stream.context_id, stream.context_id, stream.last_seq),
+            (
+                agent_id,
+                first,
+                last,
+                epoch,
+                epoch,
+                stream.context_id,
+                stream.context_id,
+                stream.last_seq,
+            ),
         )
         return cur.fetchall()
 

@@ -124,7 +124,8 @@ async def test_a_switch_is_one_commit_and_is_applied_once(
     assert _notes(db_conn, agent_id) == [
         (
             "[Harness switched from 'meiva' to 'codex' by yourself]\n"
-            "Nothing said before the switch is visible here; this message is the handoff."
+            "Your previous harness's conversation is available on the timeline. "
+            f"To read its recent history, run `meiva agents timeline {agent_id} --epoch previous --limit 50`."
             "\n\nI need a real shell",
             "self",
             "pending",

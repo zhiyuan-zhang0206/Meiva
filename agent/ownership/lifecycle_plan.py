@@ -159,7 +159,11 @@ def restart_apply(
         )
     note_text = (
         harness_switch_note(
-            source, message, from_harness=stored_harness, to_harness=transition.target_harness
+            source,
+            message,
+            agent_id=agent_id,
+            from_harness=stored_harness,
+            to_harness=transition.target_harness,
         )
         if switches
         else restart_accepted_text(source, message)

@@ -66,7 +66,8 @@ def test_a_switch_stores_the_overlay_then_the_harness_and_says_where_the_agent_c
     assert plan.note == ResumeNote(
         content=(
             "[Harness switched from 'meiva' to 'codex' by yourself]\n"
-            "Nothing said before the switch is visible here; this message is the handoff."
+            "Your previous harness's conversation is available on the timeline. "
+            "To read its recent history, run `meiva agents timeline 7 --epoch previous --limit 50`."
             "\n\nneeds a shell"
         ),
         source="self",

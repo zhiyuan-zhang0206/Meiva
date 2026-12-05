@@ -117,6 +117,13 @@ def test_agents_group_help_lists_timeline_and_send() -> None:
     assert "ls / timeline / send / interrupt" in normalized_help
 
 
+def test_timeline_sends_previous_epoch_and_older_cursor(wire: PublicGateway) -> None:
+    seen = wire.respond("GET", {"items": []})
+    assert wire.run("agents", "timeline", "42", "--epoch", "previous", "--before-seq", "8") == 0
+    assert seen["url"].endswith("/api/agents/42/timeline/v2")
+    assert seen["params"] == {"epoch": "previous", "before_seq": "8", "limit": "128"}
+
+
 def test_send_help_documents_external_agent_subject_examples(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

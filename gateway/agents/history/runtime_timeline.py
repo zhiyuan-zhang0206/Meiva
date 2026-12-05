@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -221,6 +221,7 @@ def _resolve_native(request: Request, batch: NativeBodyBatch) -> tuple[ResolvedT
 
 
 class PageSelector(BaseModel):
+    epoch: Literal["previous"] | None = None
     after_seq: Seq | None = None
     through_seq: Seq | None = None
     before_seq: Seq | None = None
@@ -282,16 +283,24 @@ def _snapshot(
                 mode,
             )
         floor, head = stream.retention_floor, stream.last_seq
-        first, last, reset = selector.extent(floor, head)
+        page_floor, page_head = floor, head
+        previous = None
+        if selector.epoch == "previous":
+            previous = reader.previous_epoch_extent(conn, agent_id, stream)
+            page_floor, page_head = (
+                (floor, floor) if previous is None else (previous.first - 1, previous.last)
+            )
+        first, last, reset = selector.extent(page_floor, page_head)
         rows = (
             []
-            if reset or selector.fence_after_seq is not None
+            if reset or first > last or selector.fence_after_seq is not None
             else reader.page(
                 conn,
                 agent_id,
                 stream,
                 first=first,
                 last=last,
+                epoch=None if previous is None else previous.epoch,
             )
         )
         return (
@@ -305,6 +314,7 @@ def _snapshot(
                 rows,
                 mode=mode,
                 reset=reset,
+                page_floor=page_floor,
             ),
             rows,
             reader.record_bindings(conn, rows),
@@ -323,6 +333,7 @@ def _window(
     *,
     mode: UserDeliveryMode,
     reset: bool,
+    page_floor: int,
 ) -> _TimelineWindow:
     floor, head = stream.retention_floor, stream.last_seq
     turn, turn_started_at = reader.turn_state(conn, agent_id, stream)
@@ -345,7 +356,7 @@ def _window(
         active_context_id=str(stream.context_id),
         active_turn_id=None if turn is None else str(turn),
         active_turn_started_at=None if turn_started_at is None else format_utc_ms(turn_started_at),
-        older_before_seq=str(first) if first > floor + 1 and first <= last else None,
+        older_before_seq=str(first) if first > page_floor + 1 and first <= last else None,
         fence=[str(block) if block is not None else None for _, block in fence[:MAX_BODY_BATCH]],
         fence_after_seq=str(fence[MAX_BODY_BATCH - 1][0]) if len(fence) > MAX_BODY_BATCH else None,
         reset_window=reset,
@@ -468,6 +479,7 @@ def _allows_live_drafts(selector: PageSelector, window: _TimelineWindow) -> bool
     return (
         window.active_turn_id is not None
         and not window.reset_window
+        and selector.epoch is None
         and selector.before_seq is None
         and selector.around_seq is None
         and selector.fence_after_seq is None
@@ -503,6 +515,7 @@ async def _attach_active_drafts(
 async def get_runtime_timeline(
     agent_id: int,
     request: Request,
+    epoch: Annotated[Literal["previous"] | None, Query()] = None,
     after_seq: Annotated[Seq | None, Query()] = None,
     through_seq: Annotated[Seq | None, Query()] = None,
     before_seq: Annotated[Seq | None, Query()] = None,
@@ -510,11 +523,13 @@ async def get_runtime_timeline(
     fence_after_seq: Annotated[Seq | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_BODY_BATCH)] = MAX_BODY_BATCH,
 ) -> TimelinePage:
-    if sum(
-        value is not None for value in (after_seq, before_seq, around_seq, fence_after_seq)
-    ) > 1 or (through_seq is not None and after_seq is None):
+    selectors = (after_seq, before_seq or epoch, around_seq, fence_after_seq)
+    if sum(value is not None for value in selectors) > 1 or (
+        through_seq is not None and after_seq is None
+    ):
         raise HTTPException(422, "Timeline selectors are mutually exclusive")
     selector = PageSelector(
+        epoch=epoch,
         after_seq=after_seq,
         through_seq=through_seq,
         before_seq=before_seq,

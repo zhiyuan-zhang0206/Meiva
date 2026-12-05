@@ -86,18 +86,19 @@ def restart_resume_note(source: str, message: str | None = None) -> str:
 
 # meiva:note
 # The one text of a harness switch, whoever asked and wherever it is read: the harness left, the
-# harness now running, who asked, that nothing said before the switch is visible to the new
-# harness, and the restart message, which is the whole handoff.
+# harness now running, who asked, how to read the previous epoch, and the handoff.
 # meiva:link base/agents/epochs/docs/epochs.md
 def harness_switch_note(
     source: str,
     message: str | None,
     *,
+    agent_id: int,
     from_harness: str,
     to_harness: str,
 ) -> str:
     head = (
         f"[Harness switched from '{from_harness}' to '{to_harness}' by {by_who(source)}]\n"
-        "Nothing said before the switch is visible here; this message is the handoff."
+        "Your previous harness's conversation is available on the timeline. "
+        f"To read its recent history, run `meiva agents timeline {agent_id} --epoch previous --limit 50`."
     )
     return f"{head}\n\n{message}" if message else head

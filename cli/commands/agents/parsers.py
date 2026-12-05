@@ -13,6 +13,7 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass
+from typing import Literal
 
 from base.host.boundary.options import options
 
@@ -87,6 +88,7 @@ class _TimelineOptions:
     agent_id: int
     limit: int | None
     before_seq: str | None
+    epoch: Literal["previous"] | None
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,7 @@ def _h_agents_timeline(args: argparse.Namespace) -> int:
         opts.agent_id,
         opts.limit,
         opts.before_seq,
+        epoch=opts.epoch,
     )
 
 
@@ -398,6 +401,7 @@ def _add_timeline_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
         "--limit", type=int, default=None, help="recent runtime events, 1..128 (default: 128)"
     )
     parser.add_argument("--before-seq", help="exclusive sequence cursor for older history")
+    parser.add_argument("--epoch", choices=("previous",), help="read the previous harness epoch")
     parser.set_defaults(func=_h_agents_timeline)
 
 
