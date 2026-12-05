@@ -65,16 +65,18 @@ _SCRIPTED_V2_SSE_JS = """
     for (const h of stream._listeners["message"] || []) { h(message); delivered += 1; }
     return delivered;
   };
+  const targets = (channel) => streams.filter(channel === "global" ? isGlobal : isV2All);
   window.EventSource = ScriptedV2EventSource;
   window.__meivaV2Sse = {
-    ready: () =>
-      streams.some((s) => isV2All(s) && s.readyState === ScriptedV2EventSource.OPEN && !!s.onmessage),
+    ready: (channel = "all") => targets(channel).some((s) =>
+      s.readyState === ScriptedV2EventSource.OPEN &&
+      (!!s.onmessage || (s._listeners["message"] || []).length > 0)
+    ),
     openCount: () => v2OpenCount,
     emit: (ch, events) => {
       const batch = Array.isArray(events) ? events : [events];
       let delivered = 0;
-      const targets = ch === "global" ? streams.filter(isGlobal) : streams.filter(isV2All);
-      for (const s of targets) {
+      for (const s of targets(ch)) {
         if (s.readyState !== ScriptedV2EventSource.OPEN) continue;
         if (s.url.includes("/api/stream")) {
           delivered += deliver(s, { ch, events: batch });
@@ -325,6 +327,9 @@ def open_v2_page(browser: Browser, base_url: str, state: V2BackendState) -> Page
 
 
 def emit_sse(page: Page, ch: str, events: object) -> int:
+    _ = page.wait_for_function(
+        "channel => window.__meivaV2Sse?.ready(channel)", arg=ch, timeout=15_000
+    )
     delivered: int = page.evaluate(
         "([channel, payload]) => window.__meivaV2Sse.emit(channel, payload)",
         [ch, events],
