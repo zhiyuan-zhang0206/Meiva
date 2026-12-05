@@ -18,10 +18,10 @@ def _icon_button_size(button: Locator) -> tuple[float, float, float, float]:
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
 def test_timeline_file_temporarily_replaces_inspector(e2e_env: E2EEnv) -> None:
     file_path = workspace_dir(e2e_env.agent_id, home=resolve_meiva_home()) / "notes.md"
-    file_path.write_text("# Preview fixture\n", encoding="utf-8")
+    _ = file_path.write_text("# Preview fixture\n", encoding="utf-8")
 
     page = e2e_env.page
-    page.goto(e2e_env.agent_url)
+    _ = page.goto(e2e_env.agent_url)
     expect(page.get_by_test_id("sse-ready")).to_be_attached(timeout=10_000)
     page.get_by_test_id("open-inspector").click()
     inspector = page.get_by_test_id("shared-inspector")
