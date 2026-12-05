@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import sys
-import time
 from datetime import UTC, datetime
 
 import loguru
@@ -21,6 +20,8 @@ from base.telemetry.tests.capture.armed_tracing import BillingRuntime, armed_bil
 def priced(tracer: BillingRuntime) -> None:
     catalog = build_model_catalog(home=meiva_home())
     priced_at = datetime(2026, 8, 17, 0, 0, tzinfo=UTC)
+    observed_at = datetime(2026, 8, 17, 0, 0, 1, 234_567, tzinfo=UTC)
+    expected_observed_ns = 1_786_924_801_234_567_000
     expected = quote("deepseek-v4-pro", 1_000, 100, 800, at=priced_at, prices=catalog.prices)
     assert expected is not None
     message = AIMessage(
@@ -35,7 +36,6 @@ def priced(tracer: BillingRuntime) -> None:
     records: list[loguru.Message] = []
     sink = logger.add(records.append)
     try:
-        before_ns = time.time_ns()
         log_llm_usage(
             message,
             agent_id=7,
@@ -43,14 +43,13 @@ def priced(tracer: BillingRuntime) -> None:
             latency_ms=1_234.5,
             priced_at=priced_at,
             catalog=catalog,
-            now=datetime.now(UTC),
+            now=observed_at,
         )
-        after_ns = time.time_ns()
     finally:
         logger.remove(sink)
     [span] = tracer.spans
-    assert span.start_time is not None and span.end_time is not None
-    assert before_ns <= span.start_time + 1_234_500_000 <= after_ns
+    assert span.end_time is not None
+    assert span.start_time == expected_observed_ns - 1_234_500_000
     attributes = span.attributes
     assert attributes is not None
     assert attributes["meiva.billing.vendor"] == "deepseek"
