@@ -1,33 +1,10 @@
 exports = [
     "agent_watch_rule.py",
-    "blind_window.py",
     "keepalive_rule.py",
-    "release_gate_slot.py",
-    "main_red.py",
-    "main_red_issues.py",
-    "workflow_graph.py",
-    "junit.py",
-    "junit_cases.py",
-    "junit_publications.py",
     "runtime_invariant_rule.py",
 ]
 
 [purity]
 "agent_watch_rule.py" = "strict"
-"blind_window.py" = "strict"
 "keepalive_rule.py" = "strict"
-"release_gate_slot.py" = "strict"
-"main_red.py" = "strict"
-"main_red_issues.py" = "strict"
-"workflow_graph.py" = "strict"
-"junit.py" = "strict"
-"junit_cases.py" = "strict"
-"junit_publications.py" = "strict"
 "runtime_invariant_rule.py" = "strict"
-
-[uses]
-"junit.py" = ["junit_cases.py", "junit_publications.py"]
-"main_red.py" = ["junit_cases.py"]
-"main_red_issues.py" = ["main_red.py"]
-"release_gate_slot.py" = ["main_red.py"]
-"blind_window.py" = ["main_red.py"]

@@ -48,19 +48,19 @@ def test_characterization_an_unnamed_schedule_is_labelled_sdk_and_drops_its_metr
 
 
 def test_a_named_schedule_keeps_its_process_across_the_first_sdk_call(tmp_path: Path) -> None:
-    assert _run(tmp_path, "main-red-watch", launched=False) == {
+    assert _run(tmp_path, "runtime-invariant-watch", launched=False) == {
         "at_import": "unknown",
-        "before_sdk": "main-red-watch",
-        "after_sdk": "main-red-watch",
+        "before_sdk": "runtime-invariant-watch",
+        "after_sdk": "runtime-invariant-watch",
         "exported": True,
     }
 
 
 def test_a_launched_schedule_replaces_the_sdk_label_its_import_bound(tmp_path: Path) -> None:
-    assert _run(tmp_path, "main-red-watch", launched=True) == {
+    assert _run(tmp_path, "runtime-invariant-watch", launched=True) == {
         "at_import": "sdk",
-        "before_sdk": "main-red-watch",
-        "after_sdk": "main-red-watch",
+        "before_sdk": "runtime-invariant-watch",
+        "after_sdk": "runtime-invariant-watch",
         "exported": True,
     }
 
@@ -169,7 +169,6 @@ def test_the_emitting_schedules_are_discovered_not_listed() -> None:
         "claude-auth-keepalive-schedule.py",
         "debt-sweep-daily-schedule.py",
         "harness-cli-update-schedule.py",
-        "main-red-watch-schedule.py",
     }
 
 

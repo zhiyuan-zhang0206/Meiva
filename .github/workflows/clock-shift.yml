@@ -13,8 +13,7 @@
 # commit and uses those instants: a merge while the matrix runs, or a queue that crosses a local
 # midnight, cannot mix commits or days inside one run.
 #
-# It is an alarm and nothing else: it runs on no pull request, is not a required check, and
-# `main-red-watch` reads it like the random-order run (a red run is a card on first sight).
+# The nightly result updates a GitHub issue. The workflow runs independently of pull requests.
 # Reproduce a failure locally with the point the job names:
 #
 #   pytest <test id> --clock-at=next:America/Los_Angeles@00:30

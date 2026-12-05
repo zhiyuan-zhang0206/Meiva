@@ -23,7 +23,7 @@ def main(home: Path, process: str | None) -> None:
         provider = MeterProvider(metric_readers=[reader], views=metric_views(after_sdk))
         try:
             provider.get_meter("meiva.telemetry").create_counter(
-                "meiva_main_red_watch_round_rounds_total"
+                "meiva_runtime_invariant_watch_round_rounds_total"
             ).add(1)
             exported = reader.get_metrics_data() is not None
         finally:

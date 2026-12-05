@@ -19,8 +19,7 @@
 # Cluster certification and promotion use the Git refs above. When a client needs packaging,
 # the train publishes both installers and both updater manifests on one `client-v<version>` release.
 #
-# A cron slot GitHub never started is backfilled with `main-typecheck.yml` (`workflow_dispatch`),
-# which runs the full-tree type check and publishes nothing.
+# `main-typecheck.yml` runs the full-tree type check on demand and publishes nothing.
 
 name: Release gate
 run-name: ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' || inputs.verify_only == true) && format('Verify release tree {0}', github.sha) || 'Certify release' }}

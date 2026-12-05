@@ -195,7 +195,7 @@ bootstrap() {
   #   left still shadows it for every other entry point.
   # The program is one line because anything that logs the command it ran (`$*`, an shim, a trace)
   # would otherwise record a fragment per line and read as several commands.
-  prove='import os, sys, schedules.jobs.watch.main_red_watch as m; want = os.path.realpath(os.path.join(sys.argv[1], "schedules/jobs/watch/main_red_watch.py")); got = os.path.realpath(m.__file__); sys.exit(0 if got == want else "schedules imports " + got + " instead of " + want)'
+  prove='import os, sys, schedules.plans.watch.agent_watch_rule as m; want = os.path.realpath(os.path.join(sys.argv[1], "schedules/plans/watch/agent_watch_rule.py")); got = os.path.realpath(m.__file__); sys.exit(0 if got == want else "schedules imports " + got + " instead of " + want)'
   .venv/bin/python -I -c "$prove" "$REPO_ROOT" \
     || die "schedules still imports from outside this worktree — this checkout would run code it no longer holds"
   python3 "$SCRIPT_DIR/host_ops/guard_editable_venv.py" "$REPO_ROOT"
