@@ -116,9 +116,10 @@ confirmed block of the matched turn.
 The named forward marker admits the expanded schema. The existing Host routes
 work with the marker absent. B6 defers the DDL to the explicit forward applier.
 With the expansion present, the production reducer records a retryable refresh
-intent for each new source cut. The Host retries the event-bus announcement
-after commit. Consumers can reconcile the source after reconnection even when the
-hint was lost. Existing graph settlement still owns user reply publication.
+intent for each new source cut. After commit, the Host publishes an
+`AgentUpdated` hint and removes the intent after Redis accepts the publish.
+Retrying after a failed publish or a failed delete can emit the same cache
+invalidation again. Consumers can reconcile the source after reconnection. Existing graph settlement still owns user reply publication.
 
 The B2 write-lease guard can be injected on the same connection. It must use the
 original incarnation and hold the owner lock until commit.

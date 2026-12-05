@@ -406,15 +406,10 @@ CREATE TABLE runtime_record_refresh_intents (
     binding_id UUID NOT NULL,
     source_kind TEXT NOT NULL,
     source_key TEXT NOT NULL,
-    announced_at TIMESTAMPTZ,
     PRIMARY KEY (binding_id, source_kind, source_key),
     FOREIGN KEY (binding_id, source_kind)
         REFERENCES public.runtime_source_watermarks (binding_id, source_kind) ON DELETE CASCADE
 );
-
-CREATE INDEX runtime_record_refresh_intents_pending_idx
-    ON public.runtime_record_refresh_intents (binding_id, source_kind, source_key)
-    WHERE announced_at IS NULL;
 
 DO $$
 BEGIN
@@ -424,7 +419,7 @@ BEGIN
         GRANT SELECT, INSERT ON public.runtime_source_seals, public.runtime_source_facts TO meiva_runner;
         GRANT UPDATE (content_digest) ON public.runtime_source_facts TO meiva_runner;
         GRANT SELECT, INSERT, DELETE ON public.runtime_record_usage_pending TO meiva_runner;
-        GRANT SELECT, INSERT, UPDATE ON public.runtime_record_refresh_intents TO meiva_runner;
+        GRANT SELECT, INSERT, DELETE ON public.runtime_record_refresh_intents TO meiva_runner;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'meiva_gateway') THEN
         GRANT SELECT, INSERT, UPDATE, DELETE ON
@@ -2179,6 +2174,7 @@ INSERT INTO schema_migrations (name) VALUES ('20261123T184513_llm-usage-ledger')
 INSERT INTO schema_migrations (name) VALUES ('20261124T094903_llm-usage-ledger-price-only');
 INSERT INTO schema_migrations (name) VALUES ('20261125T062000_agent-harness-epochs');
 INSERT INTO schema_migrations (name) VALUES ('20261129T225515_runtime-record-bindings');
+INSERT INTO schema_migrations (name) VALUES ('20261205T081400_dequeue-record-refresh-intents');
 INSERT INTO schema_migrations (name) VALUES ('20261130T012445_external-preparation');
 
 -- Keyed-operation receipts never expire into fresh effects (questions, publications' seen cursor,

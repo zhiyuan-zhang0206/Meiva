@@ -156,9 +156,14 @@ def _grant_runtime_tables(conn: Conn, runner: str) -> None:
         for table in (
             "runtime_record_bindings",
             "runtime_source_watermarks",
-            "runtime_record_refresh_intents",
         ):
             _grant(conn, "GRANT SELECT, INSERT, UPDATE ON {} TO {}", table, runner)
+        _grant(
+            conn,
+            "GRANT SELECT, INSERT, DELETE ON {} TO {}",
+            "runtime_record_refresh_intents",
+            runner,
+        )
         for table in ("runtime_source_seals", "runtime_source_facts"):
             _grant(conn, "GRANT SELECT, INSERT ON {} TO {}", table, runner)
         _grant(

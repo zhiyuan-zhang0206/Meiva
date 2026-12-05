@@ -365,7 +365,7 @@ def _assert_recovered_return(
     assert conn.execute(
         "SELECT count(*) FROM runtime_record_refresh_intents WHERE binding_id=%s",
         (binding_id,),
-    ).fetchone() == (2,)
+    ).fetchone() == (0,)
     conn.commit()
 
 
