@@ -163,7 +163,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             raise RuntimeError("session already started")
         if self._closed:
             raise SessionClosedError("session is closed")
-        resume = self._resolve_resume(resume)
+        resume = await self._resolve_resume(resume)
         await self._enter_tasks()
         try:
             _ = await self._open_transport(resume)
@@ -185,15 +185,15 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             retire=partial(self._close_transport, broken=True),
         )
 
-    def _install_transport(
+    async def _install_transport(
         self, generation: int, transport: AgyTransport, session_id: str, prefix: RecordPrefix | None
     ) -> None:
-        self._transport_failed, self._retirement = False, None
-        self._session_id = session_id
+        self._transport_failed, self._retirement, self._session_id = False, None, session_id
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events, startup_prefix=prefix)
-        self._transport, self._model = transport, self.config.model
-        self._emit(SessionStarted(session_id, self._model, str(self.config.cwd)))
-        self._bind()
+        self._model = self.config.model
+        self._emit(SessionStarted(session_id, self.config.model, str(self.config.cwd)))
+        await self._bind()
+        self._transport = transport
         for frame in transport.acp.buffered_events():
             self._handle(transport, frame)
         self._reader = self._spawn(self._read_loop(transport, generation))

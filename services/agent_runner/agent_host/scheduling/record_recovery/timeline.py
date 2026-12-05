@@ -50,6 +50,7 @@ from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_all
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
+from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
@@ -60,6 +61,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     publication_intent,
     timeline_id,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.catalog import StaleSourceError
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     PreparedSource,
@@ -190,11 +192,17 @@ class RecordTimeline:
         scope = await active_scope(conn, incarnation.agent_id, self.mode)
         if scope is None:
             return TimelineSeal()
+        if scope.epoch != binding.epoch:
+            logger.warning(
+                "Record binding for agent {} epoch {} cannot write to stream epoch {}",
+                binding.agent_id,
+                binding.epoch,
+                scope.epoch,
+            )
+            raise StaleSourceError("the runtime stream and active record binding epochs differ")
         rows, projected = await self._project(conn, source, scope)
         origin = external_timeline_origin(binding.epoch, binding.harness, binding.session_id)
-        context = (
-            scope.context_id if scope.epoch == binding.epoch else timeline_id(origin, "context")
-        )
+        context = scope.context_id
         pending_turns = {pending.start: pending.turn_id for pending, _ in source.timeline_pending}
         turns = await record_turn_ids(conn, source, origin, context, projected)
         turns = replace(turns, fixed_positions=pending_turns)
@@ -237,6 +245,8 @@ class RecordTimeline:
             tuple(sorted(settlement.pending)),
             tuple(settlement.file_derived.items()),
             sum(isinstance(event, UntimedRecoveredEvent) for event in events),
+            resolution.digest_mismatches,
+            resolution.unresolved,
         )
 
     async def _resolve_publications(
@@ -294,10 +304,10 @@ class RecordTimeline:
 
 def _verified_inputs(
     projected: Projected, row_digests: Mapping[int | None, str]
-) -> tuple[tuple[int, str, str, str | None], ...]:
+) -> tuple[tuple[int, str, str], ...]:
     return tuple(
-        (offset, key, digest, turn)
-        for offset, key, turn in projected.input_positions
+        (offset, key, digest)
+        for offset, key in projected.input_positions
         if (digest := row_digests.get(offset)) is not None
     )
 
@@ -422,14 +432,14 @@ class _RecordSettlement:
     pending: set[str] = field(default_factory=set)
     file_derived: dict[str, int] = field(default_factory=dict)
     publication_floor: int | None = None
-    unattributed: list[tuple[EffectIntent, int, str, str | None]] = field(default_factory=list)
+    unattributed: list[tuple[EffectIntent, int, str]] = field(default_factory=list)
 
     def configure_publication(self, boundary: RecordPublicationBoundary, floor: int) -> None:
         if boundary.admission:
             self.publication_floor = floor
 
     async def remember_publications(self, conn: AsyncConnection, binding_id: UUID) -> None:
-        for intent, offset, text_digest, provider_turn in self.unattributed:
+        for intent, offset, text_digest in self.unattributed:
             if intent.source_key is not None:
                 await remember_pending_publication(
                     conn,
@@ -438,7 +448,6 @@ class _RecordSettlement:
                     intent.business_key,
                     offset,
                     text_digest,
-                    provider_turn,
                 )
 
     def attribute_reply(
@@ -446,13 +455,12 @@ class _RecordSettlement:
         intent: EffectIntent,
         offset: int,
         text_digest: str | None,
-        provider_turn: str | None,
         publication_start: int | None,
     ) -> bool:
         if self.publication_floor is None:
             return _after_publication_boundary(offset, publication_start)
         if offset >= self.publication_floor and text_digest is not None:
-            self.unattributed.append((intent, offset, text_digest, provider_turn))
+            self.unattributed.append((intent, offset, text_digest))
         return False
 
     def admit(
@@ -467,7 +475,10 @@ class _RecordSettlement:
         if reading is not None and reading.ended_at is not None:
             self.matched.add(identity)
             return True
-        if reading is not None:
+        if reading is not None or (
+            identity.kind in _CONTENT_BLOCK_KINDS
+            and observations.active_upper_bound(identity.turn_id) is not None
+        ):
             self.defer(row, UUID(identity.turn_id))
             return False
         return True
@@ -639,9 +650,7 @@ def _reply_intent(
         return intent if _after_publication_boundary(row.offset, publication_start) else None
     return (
         intent
-        if settlement.attribute_reply(
-            intent, row.offset, text_digest, entry.turn, publication_start
-        )
+        if settlement.attribute_reply(intent, row.offset, text_digest, publication_start)
         else None
     )
 

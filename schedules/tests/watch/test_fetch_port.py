@@ -1,6 +1,5 @@
 # meiva:note
-# The fetch port has two halves in two files: `watch_once` calls `fetch(workflow, seen_at,
-# seen_attempt)` positionally, and the schedule entry composes the port with
+# The fetch port has two halves in two files: `watch_once` calls `fetch(workflow, seen)` positionally, and the schedule entry composes the port with
 # `partial(fetch_runs, run_process=..., scratch=...)`. #8677 put the watermark behind the two effect
 # parameters, so every call raised `TypeError: fetch_runs() got multiple values for argument
 # 'run_process'`, and the first wave carrying it reported four unreadable streams per round
@@ -31,10 +30,8 @@ def _function(path: Path, name: str) -> ast.FunctionDef:
 def test_the_fetch_signature_is_the_ports_shape() -> None:
     fetch_runs = _function(_ENTRY, "fetch_runs")
 
-    assert [arg.arg for arg in fetch_runs.args.args][:3] == ["workflow", "seen_at", "seen_attempt"]
+    assert [arg.arg for arg in fetch_runs.args.args] == ["workflow", "seen"]
     assert [arg.arg for arg in fetch_runs.args.kwonlyargs] == ["run_process", "scratch"]
-    defaults = [ast.unparse(item) for item in fetch_runs.args.defaults]
-    assert defaults == ["None", "None"], "the watermark must default to None for the first round"
 
 
 def test_the_loop_hands_the_watermark_positionally() -> None:
@@ -47,7 +44,7 @@ def test_the_loop_hands_the_watermark_positionally() -> None:
     ]
 
     assert len(calls) == 1
-    assert len(calls[0].args) == 3
+    assert len(calls[0].args) == 2
     assert calls[0].keywords == []
 
 
@@ -164,6 +161,7 @@ def test_the_timed_alarm_workflows_are_watched_and_confirm_on_first_sight() -> N
     assert constants["_MODEL_PRICING"] == "update-model-pricing.yml"
     assert constants["_BRANCH_PROTECTION"] == "audit-branch-protection.yml"
     assert constants["_RANDOM_ORDER"] == "random-order.yml"
+    assert constants["_CLOCK_SHIFT"] == "clock-shift.yml"
 
     def assigned(name: str) -> str:
         return ast.unparse(
@@ -177,7 +175,13 @@ def test_the_timed_alarm_workflows_are_watched_and_confirm_on_first_sight() -> N
 
     alarms = assigned("_ALARM_WORKFLOWS")
     full_suite = assigned("_FULL_SUITE_WORKFLOWS")
-    for name in ("_SCHEDULED_AUDITS", "_MODEL_PRICING", "_BRANCH_PROTECTION", "_RANDOM_ORDER"):
+    for name in (
+        "_SCHEDULED_AUDITS",
+        "_MODEL_PRICING",
+        "_BRANCH_PROTECTION",
+        "_RANDOM_ORDER",
+        "_CLOCK_SHIFT",
+    ):
         assert name in alarms
         assert name not in full_suite
 
@@ -192,10 +196,11 @@ def test_the_timed_alarm_workflows_are_watched_and_confirm_on_first_sight() -> N
         next(kw.value for kw in watch_call.keywords if kw.arg == "workflows")
     )
     liveness_kw = ast.unparse(next(kw.value for kw in watch_call.keywords if kw.arg == "liveness"))
-    for name in ("_MODEL_PRICING", "_BRANCH_PROTECTION", "_RANDOM_ORDER"):
+    for name in ("_MODEL_PRICING", "_BRANCH_PROTECTION", "_RANDOM_ORDER", "_CLOCK_SHIFT"):
         assert name in workflows_kw
     assert "LivenessStream('model-pricing', _MODEL_PRICING, NIGHTLY_STALE_AFTER)" in liveness_kw
     assert "LivenessStream('random-order', _RANDOM_ORDER, NIGHTLY_STALE_AFTER)" in liveness_kw
+    assert "LivenessStream('clock-shift', _CLOCK_SHIFT, NIGHTLY_STALE_AFTER)" in liveness_kw
     assert (
         "LivenessStream('branch-protection-audit', _BRANCH_PROTECTION, WEEKLY_STALE_AFTER)"
         in liveness_kw
@@ -241,3 +246,41 @@ def test_every_workflow_with_a_schedule_trigger_is_read_by_the_watch() -> None:
         "a workflow with a `schedule:` trigger that main-red-watch does not read is a red nobody "
         f"sees: {sorted(timed - watched)}"
     )
+
+
+def _assigned(path: Path, name: str) -> ast.expr:
+    for node in ast.parse(path.read_text()).body:
+        if isinstance(node, ast.Assign) and [
+            t.id for t in node.targets if isinstance(t, ast.Name)
+        ] == [name]:
+            return node.value
+    raise AssertionError(f"{name} not assigned in {path.name}")
+
+
+def test_the_round_runs_every_five_minutes_and_the_manifest_says_so() -> None:
+    import json
+
+    assert ast.literal_eval(_assigned(_ENTRY, "CRON")) == "*/5 * * * *"
+    manifest = json.loads((_ENTRY.parents[2] / "manifest.json").read_text())
+    (watch,) = [job for job in manifest["builtin_schedules"] if job["name"] == "main-red-watch"]
+    assert watch["cron_expr"] == "*/5 * * * *"
+
+
+def test_the_release_gate_stream_reads_main_only_so_pull_request_verifications_stay_out() -> None:
+    narrowed = ast.unparse(_assigned(_ENTRY, "_PR_RUNNING_WORKFLOWS"))
+    assert "_RELEASE_GATE" in narrowed
+
+
+def test_a_card_reaches_the_lead_and_the_cluster_operator_once_each() -> None:
+    notify = ast.unparse(_function(_ENTRY, "_notify_lead"))
+    assert "dict.fromkeys((report_agent, _COPY_AGENT))" in notify
+    assert ast.literal_eval(_assigned(_ENTRY, "_COPY_AGENT")) == 1818
+
+
+def test_the_push_gate_stream_is_gone() -> None:
+    assert "main-push.yml" not in _ENTRY.read_text()
+
+
+def test_the_clock_shift_stream_reads_main_only() -> None:
+    narrowed = ast.unparse(_assigned(_ENTRY, "_PR_RUNNING_WORKFLOWS"))
+    assert "_CLOCK_SHIFT" in narrowed

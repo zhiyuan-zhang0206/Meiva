@@ -36,10 +36,10 @@ __all__ = ["replace_state_slot", "slot_round"]
 # running the gate can publish a release and requires the user's decision. A manual run or a
 # caught-up channel leaves an existing card waiting for scheduled-arrival recovery.
 # meiva:note
-# How often an unreadable slot leg repeats itself on the round line. One note per three rounds --
+# How often an unreadable slot leg repeats itself on the round line. One note per eighteen rounds --
 # ninety minutes at the current cadence -- is often enough that the line never goes quiet while the
 # judgement is not running, and rare enough that it does not become the only thing on the line.
-_UNREADABLE_NOTE_EVERY = 3
+_UNREADABLE_NOTE_EVERY = 18
 
 
 def slot_round(

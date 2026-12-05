@@ -67,7 +67,7 @@ async def test_t1_same_file_return_a_b_a_seals_prior_and_keeps_bodies_available(
         expected_pubs=((0, "Agy epoch 0"),),
     )
 
-    env.switch(agent, Harness.ANTIGRAVITY, Harness.CLAUDE_CODE)
+    await env.apply_switch(agent, Harness.CLAUDE_CODE)
     inc1, emitted1 = await env.run_visible_turn(
         agent, Harness.CLAUDE_CODE, turn_tag="e1", reply_body="Claude epoch 1"
     )
@@ -79,7 +79,7 @@ async def test_t1_same_file_return_a_b_a_seals_prior_and_keeps_bodies_available(
         expected_pubs=((0, "Agy epoch 0"), (1, "Claude epoch 1")),
     )
 
-    env.switch(agent, Harness.CLAUDE_CODE, Harness.ANTIGRAVITY)
+    await env.apply_switch(agent, Harness.ANTIGRAVITY)
     e2_start_row = db_conn.execute(
         "SELECT source_start FROM agent_harness_epochs WHERE agent_id=%s AND seq=2", (agent,)
     ).fetchone()
@@ -150,7 +150,7 @@ async def test_t2_five_epoch_a_b_a_b_a_no_duplicate_sealed_bytes(
     prev_harness: Harness | None = None
     for epoch, harness, body in sequence:
         if prev_harness is not None:
-            env.switch(agent, prev_harness, harness)
+            await env.apply_switch(agent, harness)
         inc, emitted = await env.run_visible_turn(
             agent, harness, turn_tag=f"e{epoch}", reply_body=body
         )
@@ -359,6 +359,7 @@ async def test_t3_incident_405_isomorphic_seals_prior_clears_pending_and_skips_u
     sink = logger.add(warnings_e3.append, level="WARNING", format="{level.name}:{message}")
     sink_info = logger.add(infos_e3.append, level="INFO", format="{level.name}:{message}")
     try:
+        await env.close_legacy_prior(agent, 3)
         inc3, _ = await env.run_visible_turn(
             agent, Harness.CLAUDE_CODE, turn_tag="e3-live", reply_body="Epoch 3 online reply"
         )
@@ -427,6 +428,7 @@ async def test_t3_incident_405_isomorphic_seals_prior_clears_pending_and_skips_u
     assert quiet_warnings == []
 
     env.switch(agent, Harness.CLAUDE_CODE, Harness.ANTIGRAVITY)
+    await env.close_legacy_prior(agent, 4)
     warnings_e4: list[str] = []
     sink4 = logger.add(warnings_e4.append, level="WARNING", format="{message}")
     try:
@@ -654,6 +656,7 @@ async def test_t6_existing_session_unknown_source_start_starts_at_complete_eof(
 
     env.switch(agent, Harness.CLAUDE_CODE, Harness.MEIVA)
     _switch_back_without_source_start(env, db_conn, agent, cl_file, cause)
+    await env.close_legacy_prior(agent, 2)
 
     next_key = insert_claimed_chat(db_conn, agent, "New prompt after partial")
     next_user, next_reply = _encoded_partial_claude_turn(next_key)

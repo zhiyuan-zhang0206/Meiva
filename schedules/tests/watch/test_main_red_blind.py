@@ -8,15 +8,33 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from dataclasses import replace
 from pathlib import Path
 
-from schedules.jobs.watch.main_red_watch import STATE_FILE, load_state, save_state, watch_once
+from schedules.jobs.watch.main_red_watch import STATE_FILE, load_state, save_state
+from schedules.jobs.watch.main_red_watch import watch_once as _watch_once
 from schedules.plans.watch.main_red import Card, RunFacts, STATE_CONFIRMED, Entry
 from schedules.jobs.watch.main_red_watch import SlotLedger, WatchState
 
-_STREAMS = ("release-gate.yml", "main-push.yml", "ci.yml", "refresh-test-durations.yml")
+
+def _primed[**P](run: Callable[P, str]) -> Callable[P, str]:
+    def call(*args: P.args, **kwargs: P.kwargs) -> str:
+        state_path = kwargs["state_path"]
+        assert isinstance(state_path, Path)
+        state = load_state(state_path)
+        if state.started_at is None:
+            save_state(state_path, replace(state, started_at="1970-01-01T00:00:00+00:00"))
+        return run(*args, **kwargs)
+
+    return call
+
+
+watch_once = _primed(_watch_once)
+
+
+_STREAMS = ("release-gate.yml", "scheduled-audits.yml", "ci.yml", "refresh-test-durations.yml")
 _START = datetime(2026, 11, 8, 5, tzinfo=UTC)
 
 
@@ -37,9 +55,7 @@ def _round(
     blind_min_streams: int = 2,
     blind_stream_rounds: int = 6,
 ) -> str:
-    def fetch(
-        workflow: str, _seen_at: datetime | None, _seen_attempt: int | None
-    ) -> tuple[RunFacts, ...]:
+    def fetch(workflow: str, _seen: Mapping[int, int]) -> tuple[RunFacts, ...]:
         if workflow in failing:
             raise RuntimeError(failing[workflow])
         return tuple((runs or {}).get(workflow, ()))
@@ -75,7 +91,7 @@ def test_two_unreadable_streams_open_one_card_and_the_next_readable_round_closes
     _round(
         tmp_path,
         _START,
-        failing={"ci.yml": "boom", "main-push.yml": "HTTP 502"},
+        failing={"ci.yml": "boom", "scheduled-audits.yml": "HTTP 502"},
         opened=opened,
         closed=closed,
         heartbeats=heartbeats,
@@ -87,12 +103,12 @@ def test_two_unreadable_streams_open_one_card_and_the_next_readable_round_closes
     assert card.episode == _START.isoformat()
     assert "2 of 4 streams" in card.title
     assert "`ci.yml` — `RuntimeError: boom`" in card.body
-    assert "`main-push.yml` — `RuntimeError: HTTP 502`" in card.body
+    assert "`scheduled-audits.yml` — `RuntimeError: HTTP 502`" in card.body
     assert "unjudged, not green" in card.body
     assert heartbeats[0]["unreadable"] == 2
     assert heartbeats[0]["stream_errors"] == [
         {"workflow": "ci.yml", "error": "RuntimeError: boom"},
-        {"workflow": "main-push.yml", "error": "RuntimeError: HTTP 502"},
+        {"workflow": "scheduled-audits.yml", "error": "RuntimeError: HTTP 502"},
     ]
 
     _round(
@@ -109,7 +125,7 @@ def test_two_unreadable_streams_open_one_card_and_the_next_readable_round_closes
     reason = closed[0][1]
     assert reason.startswith("blind window 2026-11-08T05:00:00+00:00 -> 2026-11-08T05:30:00+00:00")
     assert "1 round(s)" in reason
-    assert "ci.yml covered" in reason and "main-push.yml covered" in reason
+    assert "ci.yml covered" in reason and "scheduled-audits.yml covered" in reason
 
 
 # meiva:note
@@ -124,14 +140,14 @@ def test_one_unreadable_stream_opens_no_card(tmp_path: Path) -> None:
     line = _round(
         tmp_path,
         _START,
-        failing={"main-push.yml": "HTTP 502"},
+        failing={"scheduled-audits.yml": "HTTP 502"},
         opened=opened,
         closed=closed,
         heartbeats=heartbeats,
     )
 
     assert opened == []
-    assert "stream main-push.yml unreadable" in line
+    assert "stream scheduled-audits.yml unreadable" in line
     assert heartbeats[0]["unreadable"] == 1
     assert load_state(tmp_path / STATE_FILE).blind.issue_number is None
 
@@ -183,7 +199,7 @@ def test_a_third_stream_joining_the_window_opens_no_second_card(tmp_path: Path) 
     _round(
         tmp_path,
         _START,
-        failing={"ci.yml": "boom", "main-push.yml": "HTTP 502"},
+        failing={"ci.yml": "boom", "scheduled-audits.yml": "HTTP 502"},
         opened=opened,
         closed=closed,
         heartbeats=heartbeats,
@@ -191,7 +207,7 @@ def test_a_third_stream_joining_the_window_opens_no_second_card(tmp_path: Path) 
     _round(
         tmp_path,
         _START + timedelta(minutes=30),
-        failing={"ci.yml": "boom", "main-push.yml": "HTTP 502", "release-gate.yml": "404"},
+        failing={"ci.yml": "boom", "scheduled-audits.yml": "HTTP 502", "release-gate.yml": "404"},
         opened=opened,
         closed=closed,
         heartbeats=heartbeats,
@@ -216,7 +232,7 @@ def test_a_window_the_listing_could_not_reach_back_over_is_not_called_covered(
     _round(
         tmp_path,
         _START,
-        failing={"ci.yml": "boom", "main-push.yml": "HTTP 502"},
+        failing={"ci.yml": "boom", "scheduled-audits.yml": "HTTP 502"},
         opened=opened,
         closed=closed,
         heartbeats=heartbeats,
@@ -228,7 +244,9 @@ def test_a_window_the_listing_could_not_reach_back_over_is_not_called_covered(
         opened=opened,
         closed=closed,
         heartbeats=heartbeats,
-        runs={"main-push.yml": (_run("main-push.yml", _START + timedelta(minutes=20)),)},
+        runs={
+            "scheduled-audits.yml": (_run("scheduled-audits.yml", _START + timedelta(minutes=20)),)
+        },
     )
     _round(
         tmp_path,
@@ -241,7 +259,7 @@ def test_a_window_the_listing_could_not_reach_back_over_is_not_called_covered(
 
     assert len(closed) == 1
     reason = closed[0][1]
-    assert "main-push.yml NOT covered" in reason
+    assert "scheduled-audits.yml NOT covered" in reason
     assert "ci.yml covered" in reason
 
 
@@ -302,7 +320,7 @@ def test_a_watch_round_keeps_the_slot_ledger(tmp_path: Path) -> None:
         tmp_path / STATE_FILE,
         WatchState(
             entries={entry.fingerprint: entry},
-            watermarks={},
+            read_attempts={},
             first_seen={},
             slot=SlotLedger(gap_id="gap-1", issue_number=799, unreadable_rounds=2),
         ),
@@ -333,7 +351,7 @@ def test_the_thresholds_are_the_callers(tmp_path: Path) -> None:
     _round(
         tmp_path,
         _START,
-        failing={"ci.yml": "boom", "main-push.yml": "HTTP 502"},
+        failing={"ci.yml": "boom", "scheduled-audits.yml": "HTTP 502"},
         opened=opened,
         closed=closed,
         heartbeats=heartbeats,

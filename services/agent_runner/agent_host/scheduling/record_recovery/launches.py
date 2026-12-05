@@ -3,13 +3,19 @@
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
 from psycopg import AsyncConnection, sql
 
 from agent.ownership.inbound import RuntimeOwnershipLostError
+from base.agents.epochs.model import RecordExtent
+from base.agents.epochs.session_facts import (
+    block_session_resumes,
+    read_session_facts,
+    release_session_resumes,
+    session_is_blocked,
+)
 from base.agents.history.transcript_timeline.record.fork_floor import fork_floor_path
 from base.api_contracts.agent_contract import Harness
 from base.clock import Timers
@@ -19,15 +25,15 @@ from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
-    PriorRange,
     available,
     prior_range,
     timeline_streams_available,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.files import ReadBudget
+from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    ReadBudget,
+    complete_end_position,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
-    EndedLaunchRow,
-    EndedLaunchWakeRow,
     LaunchBindingRow,
     OpenEpochRow,
     UnboundBackoff,
@@ -41,7 +47,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.locators import
     locate_session,
     validate_session_id,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.model import BindingSpec
+from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    BindingSpec,
+    SourceRegistration,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 
 _COLUMNS = """
@@ -73,35 +82,102 @@ class Launches:
     def set_timers(self, timers: Timers) -> None:
         self._backoff.set_timers(timers)
 
-    async def retire_ended_launches(self, incarnation: RuntimeIncarnation, machine: str) -> None:
-        async with self._store.pool.connection() as conn:
-            if not await available(conn):
-                return
-            ended = await aquery_all(
-                conn,
-                EndedLaunchRow,
-                sql.SQL("""
-                SELECT {}, e.source_end
-                FROM runtime_record_bindings b
-                JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
-                WHERE b.agent_id=%s AND b.machine=%s
-                  AND b.state='launch_pending'
-                  AND e.ended_at IS NOT NULL
-                ORDER BY b.epoch, b.binding_id
-                """).format(sql.SQL(_COLUMNS)),
-                (incarnation.agent_id, machine),
-            )
-        for row in ended:
-            if row.source_end is not None and row.source_end > 0:
-                logger.warning(
-                    "ended launch_pending binding for agent {} epoch {} (binding {}) "
-                    "had source_end={}; retiring without record attachment",
-                    row.agent_id,
-                    row.epoch,
-                    row.binding_id,
-                    row.source_end,
+    async def block_resume(
+        self, owner: RuntimeIncarnation, harness: str, *, timeout: float
+    ) -> tuple[str, ...] | None:
+        lease = owner.write_lease
+        if lease is None or lease.epoch is None or lease.harness != harness:
+            return ()
+        record = await asyncio.to_thread(self._registry.load, owner.agent_id, harness=harness)
+        sessions = {lease.session_id, record.session_id if record is not None else None}
+        return await block_session_resumes(
+            self._store.pool,
+            owner,
+            tuple(sorted(session for session in sessions if session is not None)),
+            lock_timeout=timeout,
+        )
+
+    async def release_resume(
+        self, owner: RuntimeIncarnation, sessions: tuple[str, ...], *, timeout: float
+    ) -> None:
+        await release_session_resumes(self._store.pool, owner, sessions, lock_timeout=timeout)
+
+    async def _load_resumable(self, agent_id: int, harness: str) -> SessionRecord | None:
+        stored = await asyncio.to_thread(self._registry.load, agent_id, harness=harness)
+        if stored is not None and await session_is_blocked(
+            self._store.pool, agent_id, harness, stored.session_id
+        ):
+            return None
+        return stored
+
+    async def resolve_switch_session(
+        self, spec: BindingSpec
+    ) -> tuple[BindingSpec, SessionRecord | None]:
+        stored = await self._load_resumable(spec.agent_id, spec.harness)
+        if stored is None:
+            return spec, None
+        if (stored.agent_id, stored.harness) != (spec.agent_id, spec.harness):
+            raise ValueError("switch target registry record belongs to another agent or harness")
+        validate_session_id(stored.session_id)
+        return replace(
+            spec, session_id=stored.session_id, process_generation=stored.generation
+        ), stored
+
+    async def sample_switch_start(
+        self, spec: BindingSpec, record: SessionRecord
+    ) -> tuple[BindingSpec, RecordExtent | None, LocalSessionSources | None]:
+        local = await asyncio.to_thread(
+            locate_session, record, environ=self._environ, meiva_home=self._home
+        )
+        if local is not None:
+            try:
+                end = await asyncio.to_thread(complete_end_position, local.record)
+            except FileNotFoundError:
+                logger.debug("Switch target record has not appeared for agent {}", spec.agent_id)
+            else:
+                ref = None if local.fork_floor_ref is None else str(local.fork_floor_ref)
+                return (
+                    replace(spec, clone_floor_ref=ref),
+                    RecordExtent(record.session_id, end),
+                    local,
                 )
-            await self._store.retire_ended_launch(incarnation, row.spec())
+        async with self._store.pool.connection() as conn:
+            prior = await prior_range(
+                conn,
+                spec.agent_id,
+                spec.machine,
+                f"{spec.harness}:{record.session_id}",
+                "",
+            )
+        extent = None if prior is None else RecordExtent(record.session_id, prior.effective_end)
+        return spec, extent, None
+
+    async def prove_switch_start(
+        self,
+        spec: BindingSpec,
+        record: SessionRecord,
+        extent: RecordExtent,
+        local: LocalSessionSources,
+    ) -> tuple[BindingSpec, tuple[SourceRegistration, ...]]:
+        async with self._store.pool.connection() as conn:
+            prior = await prior_range(
+                conn,
+                spec.agent_id,
+                spec.machine,
+                f"{spec.harness}:{record.session_id}",
+                str(local.record),
+            )
+        registration = await asyncio.to_thread(
+            build_launch_sources_safe,
+            spec,
+            record,
+            local,
+            self._budget,
+            source_start=extent.offset,
+            prior=prior,
+            session_new_in_epoch=False,
+        )
+        return registration if registration is not None else (spec, ())
 
     async def reserve(
         self,
@@ -154,7 +230,7 @@ class Launches:
             self._backoff.record(agent_id, row.seq)
             return
         try:
-            stored = await asyncio.to_thread(self._registry.load, agent_id, harness=row.harness)
+            stored = await self._load_resumable(agent_id, row.harness)
         except (OSError, TypeError, ValueError) as exc:
             log_registry_failure(agent_id, exc)
             self._backoff.record(agent_id, row.seq)
@@ -211,9 +287,7 @@ class Launches:
             None if ref is None else str(ref),
         )
         try:
-            _ = await self._store.register(
-                incarnation, spec, writer_closed=True, seal_open_prior=True
-            )
+            _ = await self._store.register(incarnation, spec, writer_closed=True)
         except (RuntimeOwnershipLostError, StaleIncarnationError):
             raise
         except Exception:
@@ -239,7 +313,7 @@ class Launches:
                 conn,
                 OpenEpochRow,
                 sql.SQL("""
-                SELECT e.seq, e.harness, e.session_id, e.source_start, e.started_at,
+                SELECT e.seq, e.harness, e.session_id, e.source_start,
                        m.fork_source_agent_id IS NOT NULL AS forked,
                        EXISTS (
                            SELECT 1 FROM runtime_record_bindings b
@@ -258,7 +332,7 @@ class Launches:
             conn,
             OpenEpochRow,
             """
-            SELECT e.seq, e.harness, e.session_id, e.source_start, e.started_at,
+            SELECT e.seq, e.harness, e.session_id, e.source_start,
                    m.fork_source_agent_id IS NOT NULL AS forked,
                    EXISTS (
                        SELECT 1 FROM runtime_record_bindings b
@@ -273,28 +347,6 @@ class Launches:
             """,
             (agent_id,),
         )
-
-    def _session_created_in_epoch(
-        self,
-        created_at: str,
-        epoch_started_at: datetime | None,
-        prior: PriorRange | None,
-    ) -> bool:
-        if prior is not None or not created_at or epoch_started_at is None:
-            return False
-        try:
-            normalized = created_at[:-1] + "+00:00" if created_at.endswith("Z") else created_at
-            created = datetime.fromisoformat(normalized)
-        except ValueError:
-            return False
-        if created.tzinfo is None:
-            created = created.replace(tzinfo=UTC)
-        started = (
-            epoch_started_at.replace(tzinfo=UTC)
-            if epoch_started_at.tzinfo is None
-            else epoch_started_at
-        )
-        return created >= started
 
     def _validate_existing_session(
         self, agent_id: int, row: OpenEpochRow, stored: SessionRecord
@@ -350,9 +402,7 @@ class Launches:
             None if ref is None else str(ref),
         )
         try:
-            _ = await self._store.register(
-                incarnation, pending, writer_closed=True, seal_open_prior=True
-            )
+            _ = await self._store.register(incarnation, pending, writer_closed=True)
             await self._store.identify_launch(
                 incarnation, replace(pending, session_id=stored.session_id)
             )
@@ -400,7 +450,8 @@ class Launches:
         main_identity = f"{row.harness}:{stored.session_id}"
         async with self._store.pool.connection() as conn:
             prior = await prior_range(conn, agent_id, machine, main_identity, str(local.record))
-        session_new = self._session_created_in_epoch(stored.created_at, row.started_at, prior)
+            facts = await read_session_facts(conn, agent_id, row.harness, stored.session_id)
+        session_new = prior is None and facts.created_epoch == row.seq
         spec = BindingSpec(
             self._new_id(),
             agent_id,
@@ -428,7 +479,7 @@ class Launches:
         attached, sources = registration
         try:
             _ = await self._store.register(
-                incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
+                incarnation, attached, sources=sources, writer_closed=True
             )
         except (RuntimeOwnershipLostError, StaleIncarnationError):
             raise
@@ -445,7 +496,7 @@ class Launches:
                 conn,
                 LaunchBindingRow,
                 sql.SQL("""
-                SELECT {}, e.source_start
+                SELECT {}, e.source_start, e.switched_by <> 'birth' AS switched
                 FROM runtime_record_bindings b
                 JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
                 WHERE b.agent_id=%s AND b.machine=%s AND b.state='launch_pending'
@@ -458,12 +509,15 @@ class Launches:
         spec = row.spec()
         if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
             return
-        record = await asyncio.to_thread(self._matching_record, spec, warn_mismatch=True)
+        record = await self._match_resumable(spec, switched=row.switched)
         if record is None:
             return
         if spec.session_id is None:
-            spec = replace(spec, session_id=record.session_id)
-            await self._store.identify_launch(incarnation, spec)
+            reserved_generation = spec.process_generation
+            spec = replace(spec, session_id=record.session_id, process_generation=record.generation)
+            await self._store.identify_launch(
+                incarnation, spec, reserved_generation=reserved_generation
+            )
         local = await asyncio.to_thread(self._locate_safe, spec.agent_id, record)
         if local is None or not local.record.is_file():
             return
@@ -489,6 +543,7 @@ class Launches:
                 str(local.record),
                 exclude_binding_id=spec.binding_id,
             )
+            facts = await read_session_facts(conn, spec.agent_id, spec.harness, record.session_id)
         registration = await asyncio.to_thread(
             build_launch_sources_safe,
             spec,
@@ -497,14 +552,14 @@ class Launches:
             self._budget,
             source_start=row.source_start,
             prior=prior,
-            session_new_in_epoch=prior is None,
+            session_new_in_epoch=prior is None and facts.created_epoch == spec.epoch,
         )
         if registration is None:
             return
         attached, sources = registration
         try:
             _ = await self._store.register(
-                incarnation, attached, sources=sources, writer_closed=True, seal_open_prior=True
+                incarnation, attached, sources=sources, writer_closed=True
             )
         except (RuntimeOwnershipLostError, StaleIncarnationError):
             raise
@@ -535,29 +590,8 @@ class Launches:
                 SET next_check_at=statement_timestamp() + %s * interval '1 second'
                 FROM due, agent_harness_epochs e
                 WHERE b.binding_id=due.binding_id AND (e.agent_id,e.seq)=(b.agent_id,b.epoch)
-                RETURNING {}, e.source_start
+                RETURNING {}, e.source_start, e.switched_by <> 'birth' AS switched
                 """).format(sql.SQL(_COLUMNS)),
-                (machine, limit, interval_s),
-            )
-            ended_launches = await aquery_all(
-                conn,
-                EndedLaunchWakeRow,
-                """
-                WITH due AS (
-                    SELECT b.binding_id FROM runtime_record_bindings b
-                    JOIN agents_meta m ON m.id=b.agent_id
-                    JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
-                    WHERE b.machine=%s AND b.state='launch_pending'
-                      AND e.ended_at IS NOT NULL
-                      AND m.machine=b.machine AND m.status IN ('idling','running')
-                      AND b.next_check_at <= statement_timestamp()
-                    ORDER BY b.next_check_at,b.binding_id LIMIT %s
-                    FOR UPDATE OF b SKIP LOCKED
-                )
-                UPDATE runtime_record_bindings b
-                SET next_check_at=statement_timestamp() + %s * interval '1 second'
-                FROM due WHERE b.binding_id=due.binding_id RETURNING b.agent_id
-                """,
                 (machine, limit, interval_s),
             )
             unbound: list[UnboundEpochRow] = []
@@ -588,11 +622,7 @@ class Launches:
                 )
         ready_launches = await asyncio.to_thread(self._ready, due)
         ready_unbound = await asyncio.to_thread(self._ready_unbound, unbound)
-        return list(
-            dict.fromkeys(
-                (*ready_launches, *(row.agent_id for row in ended_launches), *ready_unbound)
-            )
-        )
+        return list(dict.fromkeys((*ready_launches, *ready_unbound)))
 
     def _ready(self, due: list[LaunchBindingRow]) -> list[int]:
         ready: list[int] = []
@@ -600,7 +630,7 @@ class Launches:
             spec = row.spec()
             if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
                 continue
-            record = self._matching_record(spec, warn_mismatch=False)
+            record = self._matching_record(spec, warn_mismatch=False, switched=row.switched)
             if record is not None and (
                 spec.session_id is None or self._locate_ready(spec, record, row.source_start)
             ):
@@ -648,12 +678,24 @@ class Launches:
             log_registry_failure(agent_id, exc)
             return None
 
-    def _matching_record(self, spec: BindingSpec, *, warn_mismatch: bool) -> SessionRecord | None:
+    async def _match_resumable(self, spec: BindingSpec, *, switched: bool) -> SessionRecord | None:
+        record = await asyncio.to_thread(
+            self._matching_record, spec, warn_mismatch=True, switched=switched
+        )
+        if record is not None and await session_is_blocked(
+            self._store.pool, spec.agent_id, spec.harness, record.session_id
+        ):
+            return None
+        return record
+
+    def _matching_record(
+        self, spec: BindingSpec, *, warn_mismatch: bool, switched: bool
+    ) -> SessionRecord | None:
         try:
             record = self._registry.load(spec.agent_id, harness=spec.harness)
             if record is None:
                 return None
-            if matches_launch(record, spec):
+            if matches_launch(record, spec, switched=switched):
                 validate_session_id(record.session_id)
                 return record
             if warn_mismatch:

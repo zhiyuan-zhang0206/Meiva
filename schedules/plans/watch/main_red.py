@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
@@ -29,11 +29,11 @@ __all__ = [
     "FAILURE_INFRA",
     "FAILURE_TEST",
     "FAILURE_UNNAMED",
-    "GATE_CHECK_STEPS",
     "NIGHTLY_STALE_AFTER",
     "STATE_CONFIRMED",
     "STATE_INFRA",
     "STATE_SUSPECTED",
+    "TIME_DEPENDENT_WORKFLOWS",
     "WEEKLY_STALE_AFTER",
     "Card",
     "Entry",
@@ -88,6 +88,13 @@ _FAILED_LINE = re.compile(
     r"\s*FAILED\s+(?P<test_id>[^\s(]+)",
     re.MULTILINE,
 )
+
+_NEW_LINE = re.compile(
+    r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z\s+)?NEW\s+(?P<test_id>\S.*?)\s*$",
+    re.MULTILINE,
+)
+_CLOCK_SHIFT_SECTION = "clock-shift baseline"
+TIME_DEPENDENT_WORKFLOWS = frozenset({"clock-shift.yml"})
 
 # meiva:note
 # pytest's own summary banner. A job that printed it ran the suite, so a summary that names no
@@ -196,6 +203,15 @@ class RunFacts:
     attempt: int = 1
     # meiva:link docs/history/2026-11-15/scheduled-audits-gitleaks-watch.md
     green_jobs: tuple[str, ...] | None = None
+    previous_failed_jobs: tuple[str, ...] | None = None
+
+    @property
+    def position(self) -> tuple[datetime, int]:
+        return self.created_at, self.run_id
+
+    @property
+    def attempt_position(self) -> tuple[datetime, int, int]:
+        return (*self.position, self.attempt)
 
     # meiva:link docs/history/2026-11-15/scheduled-audits-gitleaks-watch.md
     @staticmethod
@@ -277,6 +293,10 @@ class Entry:
     # property rather than another module-level function: `main_red` is at its public surface
     # budget, and the separator has exactly one owner (`fingerprint`).
     @property
+    def last_red_position(self) -> tuple[datetime, int]:
+        return self.last_red_at, self.run_id
+
+    @property
     def workflow(self) -> str:
         return self.fingerprint.partition(_SEPARATOR)[0]
 
@@ -319,17 +339,6 @@ def _infrastructure_marker(log_text: str) -> str | None:
 
 
 # meiva:note
-# The steps of the push gate that are themselves the checks. A gate run cannot report a JUnit
-# failure for `meizel check` — it prints no `FAILED <test>` line — so the step that failed has to
-# name the red, or a real violation would be read as an infra fault and open no card.
-GATE_CHECK_STEPS = frozenset(
-    {
-        "Locality gate (full meizel check)",
-        "Every hook script enters a scratch home before application code",
-    }
-)
-
-# meiva:note
 # The steps of the alarm workflows (`_ALARM_WORKFLOWS`) that are themselves the checks: the two
 # audits of `scheduled-audits.yml`; the two steps of `update-model-pricing.yml` that read the
 # vendors' pages and write the catalog; and the step of `audit-branch-protection.yml` that ends the
@@ -360,9 +369,10 @@ def parse_failures(
     marker = _infrastructure_marker(log_text)
     if marker is not None:
         return (Failure(f"{job_name} runner: {marker}", FAILURE_INFRA, job_name),)
+    failed_line = _NEW_LINE if _CLOCK_SHIFT_SECTION in log_text else _FAILED_LINE
     found = tuple(
         Failure(match.group("test_id").strip(), FAILURE_TEST, job_name)
-        for match in _FAILED_LINE.finditer(log_text)
+        for match in failed_line.finditer(log_text)
     )
     if found:
         return found
@@ -371,8 +381,7 @@ def parse_failures(
     # meiva:link docs/history/2026-11-15/scheduled-audits-gitleaks-watch.md
     for step in failed_steps:
         if step in check_steps:
-            kind = FAILURE_CHECK if step in AUDIT_CHECK_STEPS else FAILURE_TEST
-            return (Failure(f"{job_name} / {step}", kind, job_name),)
+            return (Failure(f"{job_name} / {step}", FAILURE_CHECK, job_name),)
     # meiva:note
     # The run's own JUnit artifact, when the log named nothing (task #6487). The id is built the way
     # the log builds it -- `file::name` -- so one test keeps one fingerprint whichever route named
@@ -432,14 +441,12 @@ def _unique(failures: tuple[Failure, ...]) -> tuple[Failure, ...]:
 # (`covers_full_suite` on the run and on the entry), so a reader can check the card's sentence
 # against the same numbers.
 # meiva:link docs/history/2026-11-15/scheduled-audits-gitleaks-watch.md
-def _green_ran_the_red(run: RunFacts, entry: Entry) -> bool:
-    if run.covers_full_suite and entry.covers_full_suite:
+def _green_ran_the_red(run: RunFacts, workflow: str, job: str, *, covers_full_suite: bool) -> bool:
+    if run.covers_full_suite and covers_full_suite:
         return True
-    if run.workflow != entry.fingerprint.partition(_SEPARATOR)[0]:
+    if run.workflow != workflow:
         return False
-    if run.green_jobs is not None and entry.job:
-        return entry.job in run.green_jobs
-    return True
+    return run.green_jobs is None or not job or job in run.green_jobs
 
 
 def _resolve_green(
@@ -448,12 +455,16 @@ def _resolve_green(
     closes: list[int] = []
     for name, entry in list(plan_entries.items()):
         if entry.state == STATE_INFRA or (
-            preserve_suspects and (entry.state == STATE_SUSPECTED or entry.review_run_id)
+            preserve_suspects
+            and run.head_sha != entry.last_red_sha
+            and (entry.state == STATE_SUSPECTED or entry.review_run_id)
         ):
             continue
-        if run.created_at < entry.last_red_at:
+        if run.position < entry.last_red_position:
             continue
-        if not _green_ran_the_red(run, entry):
+        if not _green_ran_the_red(
+            run, entry.workflow, entry.job, covers_full_suite=entry.covers_full_suite
+        ):
             continue
         if entry.issue_number is not None:
             closes.append(entry.issue_number)
@@ -461,7 +472,13 @@ def _resolve_green(
     return tuple(closes)
 
 
-def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bool = False) -> Plan:
+def apply_run(
+    entries: dict[str, Entry],
+    run: RunFacts,
+    *,
+    preserve_suspects: bool = False,
+    recent_greens: Iterable[RunFacts] = (),
+) -> Plan:
     plan_entries = dict(entries)
     notes: list[str] = []
     confirmed: list[Entry] = []
@@ -470,6 +487,13 @@ def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bo
         for issue_number in closes:
             notes.append(f"green run {run.head_sha} closes issue #{issue_number}")
         return Plan(tuple(plan_entries.items()), (), closes, tuple(notes))
+    superseding_greens = tuple(
+        green
+        for green in recent_greens
+        if run.head_sha
+        and green.head_sha == run.head_sha
+        and green.attempt_position > run.attempt_position
+    )
     for failure in _unique(run.failures):
         if failure.kind == FAILURE_INFRA:
             notes.append(f"infra on {run.head_sha}: {failure.test_id}")
@@ -484,19 +508,29 @@ def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bo
                 f"{failure.job} failed downstream of another red job in {run.head_sha}: folded"
             )
             continue
+        covers_full_suite = run.covers_full_suite and failure.covers_full_suite
+        if any(
+            _green_ran_the_red(
+                green, run.workflow, failure.job, covers_full_suite=covers_full_suite
+            )
+            for green in superseding_greens
+        ):
+            continue
         name = fingerprint(run.workflow, failure.test_id)
         entry = plan_entries.get(name)
+        if entry is not None and run.attempt == 1 and run.run_id and entry.run_id == run.run_id:
+            continue
+        # meiva:note
+        # A rerun is a second strike only when the immediately preceding attempt
+        # failed the same job. The first-attempt rules still distinguish named
+        # test cases from deterministic checks and failures whose logs name no case.
+        confirms = (
+            failure.job in (run.previous_failed_jobs or ())
+            if run.attempt > 1
+            else entry is not None or failure.kind in {FAILURE_UNNAMED, FAILURE_CHECK}
+        )
         if entry is None:
-            # meiva:note
-            # An unnameable red is confirmed on its first sighting: there is nothing to wait for a
-            # second time, because the doubt two strikes answer -- "is this case flaky?" -- does not
-            # exist when the doubt is "can the watch read this log at all". Every other class keeps
-            # the second sighting, which is what stops one bad runner from opening a card.
-            state = (
-                STATE_CONFIRMED
-                if failure.kind in {FAILURE_UNNAMED, FAILURE_CHECK}
-                else STATE_SUSPECTED
-            )
+            state = STATE_CONFIRMED if confirms else STATE_SUSPECTED
             created = Entry(
                 fingerprint=name,
                 state=state,
@@ -508,7 +542,7 @@ def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bo
                 kind=failure.kind,
                 job=failure.job,
                 run_id=run.run_id,
-                covers_full_suite=run.covers_full_suite and failure.covers_full_suite,
+                covers_full_suite=covers_full_suite,
                 artifact_candidates=failure.artifact_candidates,
                 artifact_note=failure.artifact_note,
             )
@@ -522,20 +556,19 @@ def apply_run(entries: dict[str, Entry], run: RunFacts, *, preserve_suspects: bo
         # meiva:note
         # The job and the run move with the red: a later sighting may come from another job of the
         # same fingerprint, and the question asked of a re-run is what the newest evidence named.
-        updated = replace(
-            entry,
-            last_red_sha=run.head_sha,
-            last_red_at=run.created_at,
-            red_count=entry.red_count + 1,
-            job=failure.job,
-            run_id=run.run_id,
-        )
+        updated = replace(entry, red_count=entry.red_count + 1)
+        if run.position >= entry.last_red_position:
+            updated = replace(
+                updated,
+                last_red_sha=run.head_sha,
+                last_red_at=run.created_at,
+                job=failure.job,
+                run_id=run.run_id,
+            )
         # meiva:note
-        # Two red runs confirm, whatever commits they ran on. The round only reads runs newer than
-        # its watermark, so a second sighting is a second run -- the sha test added nothing there,
-        # and it kept a red invisible exactly when `main` stopped moving: an unchanged tree could
-        # red every night and stay `suspected` forever.
-        if entry.state == STATE_SUSPECTED:
+        # Separate first attempts can confirm even on an unchanged tree; the
+        # watch deduplicates their run IDs before applying this plan.
+        if entry.state == STATE_SUSPECTED and confirms:
             updated = replace(updated, state=STATE_CONFIRMED)
             confirmed.append(updated)
             notes.append(f"confirmed {name} after {updated.red_count} red runs")
@@ -571,6 +604,19 @@ def _artifact_line(entry: Entry) -> str:
         return "Artifacts: this run published none that belongs to this job.\n\n"
     named = ", ".join(f"`{name}`" for name in entry.artifact_candidates[:_ARTIFACT_CANDIDATE_LIMIT])
     return f"Candidate artifacts (none matched this job): {named}\n\n"
+
+
+def _commit_section(workflow: str, commits: str) -> str:
+    if workflow in TIME_DEPENDENT_WORKFLOWS:
+        return (
+            "Run commit (evidence of the run only, not a culprit range: a red that depends on the "
+            "clock does not belong to the commits since the last green):\n\n"
+            f"```\n{commits}\n```\n\n"
+        )
+    return (
+        f"Candidate commits ({workflow}, last green to latest red, {_CANDIDATE_LIMIT} lines max):\n\n"
+        f"```\n{commits}\n```\n\n"
+    )
 
 
 def card_body(
@@ -615,8 +661,7 @@ def card_body(
         f"Latest red: `{entry.last_red_sha}` at {entry.last_red_at.isoformat()}\n\n"
         f"Red runs: {entry.red_count}\n\n"
         f"Last green: `{entry.last_green_sha or '-'}`\n\n"
-        f"Candidate commits ({workflow}, last green to latest red, {_CANDIDATE_LIMIT} lines max):\n\n"
-        f"```\n{commits}\n```\n\n"
+        f"{_commit_section(workflow, commits)}"
         f"Class: `{entry.kind}`\n\n"
         f"{closes}"
     )

@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from json import dumps
 from pathlib import Path
 from random import SystemRandom
@@ -11,17 +12,21 @@ from typing import Literal, cast
 from uuid import UUID, uuid4
 
 import psycopg
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
+from agent.db import claim_inbound_batch
 from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from base.agents.epochs.extent import extent_reader_at
+from base.agents.epochs.session_facts import record_session_creation
 from base.agents.epochs.write import SwitchFacts, harness_switch
 from base.agents.history.runtime_locators import (
     RecordBodyBatch,
     RecordBodyLocator,
 )
 from base.agents.history.transcript_timeline.record.harness import wire_id
+from base.agents.incarnation.restart_transition import RestartTransition
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events import reader
 from base.agents.runtime_events.model import EffectKind, wire_key
@@ -46,6 +51,11 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.paths import harness_sessions_dir
 from ops.harness_timeline import read_harness_body_batch
 from ops.rpc_schemas import HarnessTimelineReadRequest
+from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
+from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
+    log_prior_seal_summary,
+    seal_open_prior_bindings,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
     HostRecordRecovery,
 )
@@ -224,7 +234,10 @@ def create_stream_agent(
 
 
 def _body_request_for_binding(
-    agent: int, binding: reader.RecordBinding, group: list[reader.EventRow]
+    agent: int,
+    binding: reader.RecordBinding,
+    group: list[reader.EventRow],
+    mode: UserDeliveryMode,
 ) -> HarnessTimelineReadRequest:
     locators = tuple(
         RecordBodyLocator(
@@ -257,8 +270,8 @@ def _body_request_for_binding(
         agent_id=agent,
         harness=harness,
         limit=len(locators),
-        explicit_visibility=True,
-        delivery_mode="prefix",
+        explicit_visibility=mode is UserDeliveryMode.PREFIX,
+        delivery_mode=mode,
         body_batch=batch,
     )
 
@@ -356,6 +369,57 @@ class SwitchEnv:
                 (agent_id,),
             )
 
+        self.align_legacy_stream(agent_id)
+
+    def align_legacy_stream(self, agent: int) -> None:
+        with self.db_conn.transaction():
+            _ = self.db_conn.execute(
+                "UPDATE agent_runtime_streams s SET epoch=e.seq,context_id=gen_random_uuid() "
+                "FROM agent_harness_epochs e WHERE s.agent_id=%s AND e.agent_id=s.agent_id "
+                "AND e.ended_at IS NULL AND s.epoch <> e.seq",
+                (agent,),
+            )
+
+    async def apply_switch(self, agent: int, target: Harness) -> None:
+        _ = insert(self.db_conn, agent)
+        owner = await admit_hosted_runtime(
+            self.aops_pool, agent, MACHINE, uuid4(), db=self.database, home=self.meiva_home
+        )
+        assert owner is not None
+        with self.db_conn.transaction():
+            _ = self.db_conn.execute(
+                "INSERT INTO inbound_messages(agent_id,content,kind,source,payload) "
+                "VALUES(%s,'test switch','restart','user',%s)",
+                (agent, Jsonb(RestartTransition(target.value, {}).payload())),
+            )
+        _ = await claim_inbound_batch(
+            self.aops_pool, agent, incarnation=owner, deliverable_by_harness=True
+        )
+
+        async def stopped(aid: int) -> None:
+            assert aid == agent
+
+        assert (
+            await apply_lifecycle_command(
+                self.aops_pool,
+                owner,
+                bus=self.event_bus,
+                resume_turn=False,
+                home=self.meiva_home,
+                prepare=partial(
+                    self.recovery.switch_writer.prepare, owner, stopped, 10.0, system_clock().now
+                ),
+            )
+            == "restart"
+        )
+
+    async def close_legacy_prior(self, agent: int, epoch: int) -> None:
+        self.align_legacy_stream(agent)
+        async with self.aops_pool.connection() as conn, conn.transaction():
+            _ = await conn.execute("SET TRANSACTION READ WRITE")
+            summary = await seal_open_prior_bindings(conn, agent, MACHINE, epoch)
+        log_prior_seal_summary(agent, epoch, summary)
+
     async def settle_publications(self, agent_id: int) -> None:
         clock = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS)
         with self.database.pool(min_size=1, max_size=1) as sync_pool:
@@ -386,7 +450,9 @@ class SwitchEnv:
         input_key = insert_claimed_chat(self.db_conn, agent, f"Prompt {turn_tag}")
         stored = self.registry.load(agent, harness=harness.value)
         generation = 1 if stored is None else stored.generation + 1
-        if stored is not None:
+        if stored is None:
+            await record_session_creation(self.aops_pool, incarnation, session_id)
+        else:
             assert stored.session_id == session_id
         now_iso = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS).now().isoformat()
         created_at = now_iso if stored is None or not stored.created_at else stored.created_at
@@ -460,7 +526,9 @@ class SwitchEnv:
         assert await self.recovery.before_turn(incarnation, harness)
         assert await settle_hosted_runtime(self.aops_pool, incarnation, bus=self.event_bus)
 
-    def read_publications_via_prod_reader(self, agent: int) -> list[tuple[int, str]]:
+    def read_publications_via_prod_reader(
+        self, agent: int, mode: UserDeliveryMode = UserDeliveryMode.PREFIX
+    ) -> list[tuple[int, str]]:
         raw_keys = self.db_conn.execute(
             "SELECT runtime_source_key FROM agent_publications WHERE agent_id=%s ORDER BY id",
             (agent,),
@@ -480,7 +548,7 @@ class SwitchEnv:
                 by_binding[event.binding_id].append(event)
             payload_by_seq: dict[int, str] = {}
             for binding_id, group in by_binding.items():
-                req = _body_request_for_binding(agent, bindings[binding_id], group)
+                req = _body_request_for_binding(agent, bindings[binding_id], group, mode)
                 result = read_harness_body_batch(
                     req,
                     pool=sync_pool,

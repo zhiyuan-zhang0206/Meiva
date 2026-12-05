@@ -17,6 +17,7 @@ from agent.graph import build_graph
 from agent.graph.exec.tests.process_inputs import live_parent_facts
 from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
 from agent.ownership.tests.ownership_support import insert_lifecycle_command
+from base.agents.epochs.write import birth_epoch
 from base.agents.inbox.insert import insert_inbound_message
 from base.agents.observation.snapshot import select_one
 from base.agents.recovery.breaker import HALT_REASON_QUOTA_EXHAUSTED
@@ -153,6 +154,9 @@ def _bridge_for(
 async def _pin_cached_bridge(
     host: AgentHost, pool: AsyncConnectionPool[Any], agent_id: int, bridge: HarnessBridge
 ) -> None:
+    async with pool.connection() as conn:
+        statement, params = birth_epoch(agent_id, harness=bridge.harness.value, model=None)
+        _ = await conn.execute(statement + " ON CONFLICT DO NOTHING", params)
     stored = await read_stored_config(pool, agent_id)
     assert stored is not None
     incarnation = await admit_hosted_runtime(
@@ -207,8 +211,6 @@ async def test_startup_failure_persists_sanitized_reason_and_clears_stale_exit(
         db_conn, agent_id, "start worker", "agent:1", bus=event_bus, database=database
     )
     await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(session, agent_id))
-    # meiva:note
-    # Seed a stale exit_code=0 from an earlier session to verify startup crash does not leave it.
     db_conn.execute(
         "UPDATE agents_meta SET harness_exit_code = 0, harness_exit_at = now() WHERE id = %s",
         (agent_id,),

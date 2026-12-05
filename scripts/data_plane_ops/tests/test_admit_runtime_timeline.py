@@ -56,11 +56,8 @@ from services.agent_runner.agent_host.scheduling.admission import (
     AdmissionAttempts,
     ReadAdmissionRecord,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.admitted_record import (
+from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
     prepare_admitted_record,
-)
-from services.agent_runner.agent_host.scheduling.record_recovery.files import (
-    SourceUnprovenError,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
@@ -83,16 +80,8 @@ async def _seal_record(recovery: RecordRecovery, owner: RuntimeIncarnation, mach
 
 
 def _assert_new_publication(db_conn: psycopg.Connection, agent: int, new_offset: int) -> None:
-    publications = db_conn.execute(
-        """
-        SELECT event.start_pos FROM agent_runtime_effects effect
-        JOIN agent_runtime_events event USING (agent_id, source_key)
-        WHERE effect.agent_id=%s AND effect.kind='publication'
-        """,
-        (agent,),
-    ).fetchall()
-    (publication,) = publications
-    assert publication[0] > new_offset
+    (offset,) = _publication_offsets(db_conn, agent)
+    assert offset > new_offset
 
 
 def _assert_activation_deferred(db_conn: psycopg.Connection, agent: int) -> None:
@@ -143,7 +132,14 @@ def _assert_admission_watermark(db_conn: psycopg.Connection, agent: int, cutoff:
     ]
     + [
         ("claude_code", 0, None, mode)
-        for mode in ("newline", "nfc", "block-stop-direct", "terminal-fallback")
+        for mode in (
+            "newline",
+            "nfc",
+            "block-stop-direct",
+            "terminal-fallback",
+            "late-terminal-exact",
+            "late-terminal-fallback",
+        )
     ],
 )
 async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
@@ -307,14 +303,19 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
 
 
 def _assert_attribution_warning(records: LogRecords, agent: int, input_mode: str) -> None:
-    if input_mode == "terminal-fallback":
+    if input_mode in {"terminal-fallback", "late-terminal-fallback"}:
         (warning,) = records.extras(event="runtime_publication_digest_mismatch", level="WARNING")
         assert warning["agent_id"] == agent and warning["count"] == 1
     warnings = records.extras(event="runtime_publication_unattributed", level="WARNING")
-    if not input_mode.startswith("collision-") or "duplicate" in input_mode:
-        if input_mode in {"newline", "nfc", "block-stop-direct", "terminal-fallback"}:
-            assert not warnings
-        return
+    if input_mode in {"newline", "nfc", "block-stop-direct", "terminal-fallback"}:
+        assert not warnings
+    elif input_mode.startswith("late-terminal-") or (
+        input_mode.startswith("collision-") and "duplicate" not in input_mode
+    ):
+        _assert_unattributed_warning(warnings, agent)
+
+
+def _assert_unattributed_warning(warnings: list[dict[str, object]], agent: int) -> None:
     (warning,) = warnings
     assert warning["agent_id"] == agent
     assert warning["reason"] == "missing_evidence"
@@ -427,6 +428,21 @@ async def _assert_observed_reply(
         ),
         session,
     )
+    if input_mode.startswith("late-terminal-"):
+        await _assert_delayed_terminal_reply(
+            db_conn,
+            owner,
+            recovery,
+            observer,
+            machine,
+            path,
+            session,
+            cwd,
+            instant,
+            new_key,
+            input_mode,
+        )
+        return
     if append_old_reply is not None:
         append_old_reply()
     reply = _write_unattributed_reply(path, session, cwd, harness, instant, new_key, input_mode)
@@ -445,15 +461,61 @@ async def _assert_observed_reply(
     )
     await observer.observe(event, session)
     await observer.finish(force=True)
+    assert _publication_offsets(db_conn, agent) == [reply.order.seq]
+    _assert_pending_attribution(
+        db_conn, agent, input_mode, interleaved=append_old_reply is not None
+    )
+
+
+def _publication_offsets(db_conn: psycopg.Connection, agent: int) -> list[int]:
     rows = db_conn.execute(
         "SELECT e.start_pos FROM agent_runtime_effects f JOIN agent_runtime_events e"
         " USING (agent_id,source_key) WHERE f.agent_id=%s AND f.kind='publication'",
         (agent,),
     ).fetchall()
-    assert rows == [(reply.order.seq,)]
-    _assert_pending_attribution(
-        db_conn, agent, input_mode, interleaved=append_old_reply is not None
+    return [row[0] for row in rows]
+
+
+async def _assert_delayed_terminal_reply(
+    db_conn: psycopg.Connection,
+    owner: RuntimeIncarnation,
+    recovery: RecordRecovery,
+    observer: ExternalDrafts,
+    machine: str,
+    path: Path,
+    session: str,
+    cwd: Path,
+    instant: datetime,
+    new_key: str,
+    input_mode: str,
+) -> None:
+    rows = external_turn_rows(
+        "claude_code",
+        session_id=session,
+        cwd=cwd,
+        turn_tag="new",
+        input_key=new_key,
+        prompt="New prompt",
+        reply="New reply",
+        stamp=instant,
     )
+    _add_colliding_reply(rows, "old-first")
+    old_start = path.stat().st_size
+    write_jsonl(path, rows[1:2], append=True)
+    (old_reply,) = _read_replies(path, "claude_code", old_start)
+    text = "New reply" if input_mode == "late-terminal-exact" else "Final provider frame differs"
+    await observer.observe(AssistantText("host-new", text, block=old_reply.block), session)
+    await _seal_record(recovery, owner, machine)
+    await observer.finish(force=True)
+    assert _publication_offsets(db_conn, owner.agent_id) == []
+
+    write_jsonl(path, rows[:1], append=True)
+    await _seal_record(recovery, owner, machine)
+    assert _publication_offsets(db_conn, owner.agent_id) == []
+    new_start = path.stat().st_size
+    write_jsonl(path, rows[2:], append=True)
+    await _seal_record(recovery, owner, machine)
+    assert _publication_offsets(db_conn, owner.agent_id) == [new_start]
 
 
 def _assert_pending_attribution(
@@ -493,7 +555,7 @@ async def _attribute_reply(
     session: str,
     input_mode: str,
 ) -> None:
-    if input_mode.endswith("-direct"):
+    if input_mode.endswith("-direct") or input_mode == "terminal-fallback":
         await _complete_streamed_reply(observer, event, session, input_mode)
     await _seal_record(recovery, owner, machine)
     count = db_conn.execute(
@@ -553,7 +615,7 @@ def _write_unattributed_reply(
         )
         if input_mode.startswith("collision-"):
             _add_colliding_reply(rows, input_mode)
-        write_jsonl(path, rows[1:], append=True)
+        write_jsonl(path, rows if input_mode == "terminal-fallback" else rows[1:], append=True)
     else:
         write_external_turn(
             path,
@@ -567,17 +629,22 @@ def _write_unattributed_reply(
             append=True,
             stamp=instant,
         )
-    file = record_file(harness, path)
-    entries = entry_reader(harness, UnreadRows()).entries(file.rows_forward(start).rows)
-    replies = [entry for entry in entries if isinstance(entry, AgentText)]
+    replies = _read_replies(path, harness, start)
     if input_mode.startswith("collision-"):
         assert len(replies) == 2
         assert replies[0].key != replies[1].key and replies[0].block == replies[1].block
-    else:
-        assert len(replies) == 1
     reply = next(entry for entry in replies if entry.text == record_text)
     assert reply.block is not None
     return reply
+
+
+def _read_replies(path: Path, harness: str, start: int) -> list[AgentText]:
+    rows = record_file(harness, path).rows_forward(start).rows
+    return [
+        entry
+        for entry in entry_reader(harness, UnreadRows()).entries(rows)
+        if isinstance(entry, AgentText)
+    ]
 
 
 def _add_colliding_reply(rows: list[dict[str, object]], input_mode: str) -> None:
@@ -629,19 +696,8 @@ async def test_admit_external_handles_missing_registry_atomically(
     )
     host = uuid4()
     if expects_existing:
-        with pytest.raises(SourceUnprovenError, match="has no registry"):
-            _ = await admission.claim(agent, machine, host, db=database, resident=None)
-        assert active_stream(db_conn, agent) is None
-        assert db_conn.execute(
-            "SELECT status, last_admission_at, write_lease_id FROM agents_meta WHERE id=%s",
-            (agent,),
-        ).fetchone() == ("idling", None, None)
-        assert (
-            db_conn.execute(
-                "SELECT 1 FROM runtime_record_bindings WHERE agent_id=%s", (agent,)
-            ).fetchone()
-            is None
-        )
+        assert await admission.claim(agent, machine, host, db=database, resident=None) is not None
+        _assert_activation_deferred(db_conn, agent)
         return
 
     owner = await admission.claim(agent, machine, host, db=database, resident=None)

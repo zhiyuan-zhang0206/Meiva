@@ -10,6 +10,7 @@ from psycopg import OperationalError
 from agent.ownership.hosted import (
     LifecycleApplyAttempt,
     LifecycleKind,
+    PrepareLifecycle,
     apply_hosted_lifecycle,
 )
 from base.agents.epochs.model import RecordExtentReader
@@ -18,6 +19,7 @@ from base.db.protocols import AsyncPool
 from base.db.transaction import async_write_transaction
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
+from base.events.live.projection import Error
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from ops.cluster_status import ShellCleanup
@@ -131,20 +133,39 @@ async def apply_lifecycle_command(
     home: Path,
     read_extent: RecordExtentReader | None = None,
     attempt: LifecycleApplyAttempt | None = None,
+    prepare: PrepareLifecycle | None = None,
 ) -> LifecycleKind | None:
     attempt = attempt if attempt is not None else LifecycleApplyAttempt()
     try:
         applied = await apply_hosted_lifecycle(
-            pool, incarnation, resume_turn=resume_turn, read_extent=read_extent, attempt=attempt
+            pool,
+            incarnation,
+            resume_turn=resume_turn,
+            read_extent=read_extent,
+            attempt=attempt,
+            prepare=prepare,
         )
     except OperationalError:
         if attempt.command_id is None:
             raise
         applied = await apply_hosted_lifecycle(
-            pool, incarnation, resume_turn=resume_turn, read_extent=read_extent, attempt=attempt
+            pool,
+            incarnation,
+            resume_turn=resume_turn,
+            read_extent=read_extent,
+            attempt=attempt,
+            prepare=prepare,
         )
     attempt.command_id = None
     if applied is None:
+        return None
+    if applied.failure is not None:
+        event = Error(
+            agent_id=applied.agent_id,
+            content=f"Harness switch failed: {applied.failure}",
+            error_class="HarnessSwitchFailed",
+        )
+        _ = await bus.publish_best_effort(event.model_dump_json(), context="failed harness switch")
         return None
     if applied.kind == "terminate":
         await finish_termination(

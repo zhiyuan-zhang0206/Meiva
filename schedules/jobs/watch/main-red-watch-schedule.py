@@ -1,11 +1,12 @@
 # meiva:note
-# The main-red watch: every thirty minutes, read the newest post-merge runs of `main` and turn a
+# The main-red watch: every five minutes, read the newest post-merge runs of `main` and turn a
 # red that no green run explains into one card for the P0 lead.
 #
 # It exists because the queue that used to verify a merged tree is gone (retired 2026-11-01) and
-# `ci.yml` runs on no push to `main`: the six-hourly `release-gate`, the nightly duration refresh
-# and the nightly full run of `ci.yml` are the only evidence that `main` is green, and on
-# 2026-11-01 both scheduled runs of the gate went red without anyone seeing them. A red page is
+# `ci.yml` runs on no push to `main`: the `release-gate` verification of every merge (and its
+# six-hourly cron), the nightly duration refresh and the nightly full run of `ci.yml` are the
+# evidence that `main` is green, and on 2026-11-01 both scheduled runs of the gate went red without
+# anyone seeing them. A red page is
 # not a signal nobody is watching for; it is no signal at all.
 #
 # The decision lives in `schedules/plans/main_red.py` and the effects in
@@ -18,7 +19,7 @@ import subprocess
 import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 
@@ -29,10 +30,10 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.config import settings
 from base.paths.home import resolve_meiva_home
 from schedules.jobs.entry import open_schedule_entry
-from schedules.jobs.watch.api_read import read_api
+from schedules.jobs.watch.api_read import read_api, read_attempt_jobs, read_previous_failed_jobs
 from schedules.jobs.watch.main_red_issues import GithubIssueTracker
 from schedules.jobs.watch.main_red_slot import slot_round
-from schedules.jobs.watch.release_gate_reads import read_scheduled_starts
+from schedules.jobs.watch.release_gate_reads import is_main_run, read_scheduled_starts
 from schedules.jobs.watch.main_red_junit import JunitReader
 from schedules.jobs.watch.main_red_watch import (
     LivenessStream,
@@ -50,7 +51,6 @@ from schedules.plans.watch.main_red import (
     parse_failures,
     AUDIT_CHECK_STEPS,
     Failure,
-    GATE_CHECK_STEPS,
     NIGHTLY_STALE_AFTER,
     RunFacts,
     WEEKLY_STALE_AFTER,
@@ -62,17 +62,18 @@ from schedules.plans.watch.release_gate_slot import RELEASE_GATE_SLOT_CADENCE, S
 
 RunProcess = Callable[..., subprocess.CompletedProcess[str]]
 
-CRON = "*/30 * * * *"
+CRON = "*/5 * * * *"
+_FETCH_PAGE = 30
 _PROCESS_NAME = "main-red-watch"
 _EVENT_NAME = "main_red_watch_round"
 _RELEASE_GATE = "release-gate.yml"
 _NIGHTLY = "refresh-test-durations.yml"
 _CI_NIGHTLY = "ci.yml"
-_MAIN_PUSH = "main-push.yml"
 _SCHEDULED_AUDITS = "scheduled-audits.yml"
 _MODEL_PRICING = "update-model-pricing.yml"
 _BRANCH_PROTECTION = "audit-branch-protection.yml"
 _RANDOM_ORDER = "random-order.yml"
+_CLOCK_SHIFT = "clock-shift.yml"
 # meiva:note
 # The workflows that exist only to raise an alarm: no pull request waits on them and nothing else
 # reads their result, so a red run is already the finding and the watch is its only reader. Every
@@ -81,7 +82,9 @@ _RANDOM_ORDER = "random-order.yml"
 # order run is the one that finds order-dependent tests, which by nature do not fail twice under
 # two seeds. They stay out of `_FULL_SUITE_WORKFLOWS`: a green random-order run must not close a
 # card for a test that fails only in some order, and each card closes on its own job's green.
-_ALARM_WORKFLOWS = frozenset({_SCHEDULED_AUDITS, _MODEL_PRICING, _BRANCH_PROTECTION, _RANDOM_ORDER})
+_ALARM_WORKFLOWS = frozenset(
+    {_SCHEDULED_AUDITS, _MODEL_PRICING, _BRANCH_PROTECTION, _RANDOM_ORDER, _CLOCK_SHIFT}
+)
 # meiva:note
 # The jobs inside a workflow that run part of the tree rather than the population. A failure they
 # report is not full-suite evidence even though the run it arrived in is: `ci.yml`'s nightly verdict
@@ -98,13 +101,14 @@ _PARTIAL_JOBS = frozenset({"data plane (macOS)"})
 # touched - its reds are confirmed and closed against the full-suite runs like everything else.
 _FULL_SUITE_WORKFLOWS = frozenset({_RELEASE_GATE, _NIGHTLY, _CI_NIGHTLY})
 _REPORT_AGENT = 405
+_COPY_AGENT = 1818
 _ENV_REPORT_AGENT = "MEIVA_MAIN_RED_REPORT_AGENT"
 _REPO = "zhiyuan-zhang0206/Meiva"
 # meiva:note
 # `ci.yml` also runs on every pull request, so its runs must be narrowed to the default branch:
 # a red pull-request run is that pull request's business, and reading it here would open cards
 # against `main` for a branch nobody merged.
-_PR_RUNNING_WORKFLOWS = frozenset({_CI_NIGHTLY})
+_PR_RUNNING_WORKFLOWS = frozenset({_CI_NIGHTLY, _RELEASE_GATE, _CLOCK_SHIFT})
 
 
 def _state_path(home: Path) -> Path:
@@ -121,10 +125,26 @@ def _artifacts_path() -> Path:
 
 def _runs_path(workflow: str, page: int) -> str:
     # meiva:note
-    # One place builds the listing path, so the newest run and the run history are narrowed alike:
-    # a liveness read that saw a pull-request run would report the schedule alive while it is dead.
+    # A branch filter reduces the page; _workflow_runs verifies the source of each row.
     branch = "&branch=main" if workflow in _PR_RUNNING_WORKFLOWS else ""
     return f"repos/{_REPO}/actions/workflows/{workflow}/runs?per_page={page}{branch}"
+
+
+def _workflow_runs(
+    workflow: str, page: int, run_process: RunProcess
+) -> tuple[dict[str, object], ...]:
+    import json
+
+    listing: object = json.loads(_api(_runs_path(workflow, page), run_process))
+    rows = listing.get("workflow_runs") if is_object_dict(listing) else None
+    if not is_object_list(rows):
+        raise ValueError(f"{workflow} listing has no workflow_runs array")
+    return tuple(
+        item
+        for item in rows
+        if is_object_dict(item)
+        and (workflow not in _PR_RUNNING_WORKFLOWS or is_main_run(item, _REPO, "main"))
+    )
 
 
 # meiva:note
@@ -323,63 +343,46 @@ def _artifact_case_ids(artifact_id: int, scratch: Path, run_process: RunProcess)
 
 
 # meiva:note
-# `seen_at`/`seen_attempt` are the round's watermark, and they are applied here rather than only on
-# the way out: reading a run costs a jobs listing and one log download per failing job, and a round
-# that paid for runs it had already read would spend the difference every thirty minutes (task
-# #6509). It is also what keeps one broken run from blinding the stream -- a run whose jobs endpoint
-# answers 502 fails only the round that first had to read it, and the rounds after that skip it.
-# meiva:note
-# The signature is the port's, not the callee's: `watch_once` calls `fetch(workflow, seen_at,
-# seen_attempt)` positionally, and the composition binds the two effect parameters by keyword
-# through `partial`. Putting `run_process`/`scratch` in front made every call a TypeError --
-# "multiple values for argument 'run_process'" -- which the round reported as four unreadable
-# streams for six hours on 2026-11-08 (the first wave that carried the watermark, #8677). The
-# two halves were each tested; the binding between them was not.
+# Skip already-read attempts before listing jobs and downloading logs. The fetch
+# port takes the same ledger as the round so both apply exactly the same boundary.
 def fetch_runs(
     workflow: str,
-    seen_at: datetime | None = None,
-    seen_attempt: int | None = None,
+    seen: Mapping[int, int],
     *,
     run_process: RunProcess,
     scratch: Path,
 ) -> tuple[RunFacts, ...]:
-    import json
-
-    listing = json.loads(_api(_runs_path(workflow, 10), run_process))
     definitions: dict[str, str] = {}
     facts: list[RunFacts] = []
-    for item in listing.get("workflow_runs", []):
+    read = partial(_api, run_process=run_process)
+    for item in _workflow_runs(workflow, _FETCH_PAGE, run_process):
         conclusion = item.get("conclusion")
-        if conclusion not in {"success", "failure"}:
+        if not isinstance(conclusion, str) or conclusion not in {"success", "failure"}:
             continue
-        created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
-        # meiva:note
-        # The boundary comes from the same two fields the round compares, through the same judgement
-        # (`already_read`), so a run this skips is exactly a run the round would have skipped after
-        # paying for it.
-        if already_read(created, listing_attempt(item), seen_at, seen_attempt):
+        run_id, attempt = item.get("id"), listing_attempt(item)
+        if type(run_id) is not int or run_id <= 0:
+            raise ValueError(f"{workflow} listing has no valid run ID")
+        if already_read(run_id, attempt, seen):
             continue
+        stamp, sha, url = item.get("created_at"), item.get("head_sha"), item.get("html_url")
+        if not isinstance(stamp, str) or not isinstance(sha, str):
+            raise TypeError(f"run {run_id} has no creation time or commit SHA")
+        created = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
         failures: tuple[Failure, ...] = ()
         job_names: tuple[str, ...] = ()
         downstream: tuple[str, ...] = ()
         green_jobs: tuple[str, ...] | None = None
-        raw_jobs = json.loads(
-            _api(f"repos/{_REPO}/actions/runs/{item['id']}/jobs?per_page=100", run_process)
-        ).get("jobs")
-        jobs = [job for job in raw_jobs if is_object_dict(job)] if is_object_list(raw_jobs) else []
+        previous_failed_jobs: tuple[str, ...] | None = None
+        jobs = read_attempt_jobs(_REPO, run_id, attempt, read)
         if conclusion == "success":
             green_jobs = RunFacts.green_job_names(jobs)
         if conclusion == "failure":
             failed = [job for job in jobs if job.get("conclusion") == "failure"]
             job_names = tuple(name for job in failed if isinstance(name := job.get("name"), str))
+            if attempt > 1:
+                previous_failed_jobs = read_previous_failed_jobs(_REPO, run_id, attempt, read)
             parsed: list[Failure] = []
-            check_steps = (
-                GATE_CHECK_STEPS
-                if workflow == _MAIN_PUSH
-                else AUDIT_CHECK_STEPS
-                if workflow in _ALARM_WORKFLOWS
-                else frozenset[str]()
-            )
+            check_steps = AUDIT_CHECK_STEPS if workflow in _ALARM_WORKFLOWS else frozenset[str]()
             for job in failed:
                 name = job.get("name", "")
                 parsed.extend(
@@ -396,15 +399,14 @@ def fetch_runs(
                     )
                     for failure in _job_failures(
                         job,
-                        run_id=int(item.get("id") or 0),
-                        attempt=listing_attempt(item),
+                        run_id=run_id,
+                        attempt=attempt,
                         check_steps=check_steps,
                         scratch=scratch,
                         run_process=run_process,
                     )
                 )
             failures = tuple(parsed)
-            sha = item.get("head_sha", "")
             if sha not in definitions:
                 definitions[sha] = _workflow_text(workflow, sha, run_process)
             if definitions[sha]:
@@ -412,20 +414,19 @@ def fetch_runs(
         facts.append(
             RunFacts(
                 workflow=workflow,
-                head_sha=item.get("head_sha", ""),
+                head_sha=sha,
                 created_at=created,
                 conclusion=conclusion,
                 failures=failures,
-                html_url=item.get("html_url"),
+                html_url=url if isinstance(url, str) else None,
                 job_names=job_names,
                 downstream_jobs=downstream,
                 covers_full_suite=workflow in _FULL_SUITE_WORKFLOWS,
-                run_id=int(item.get("id") or 0),
-                attempt=listing_attempt(item),
+                run_id=run_id,
+                attempt=attempt,
+                previous_failed_jobs=previous_failed_jobs,
                 green_jobs=green_jobs,
-                head_title=_commit_subject(item.get("head_sha", ""), run_process)
-                if conclusion == "failure"
-                else "",
+                head_title=_commit_subject(sha, run_process) if conclusion == "failure" else "",
             )
         )
     return tuple(facts)
@@ -444,16 +445,9 @@ def latest_attempt_jobs(
 
     run = json.loads(_api(f"repos/{_REPO}/actions/runs/{run_id}", run_process))
     attempt = listing_attempt(run) if is_object_dict(run) else 1
-    payload = json.loads(
-        _api(
-            f"repos/{_REPO}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100",
-            run_process,
-        )
+    return attempt, read_attempt_jobs(
+        _REPO, run_id, attempt, partial(_api, run_process=run_process)
     )
-    jobs = payload.get("jobs") if is_object_dict(payload) else None
-    if not is_object_list(jobs):
-        return attempt, ()
-    return attempt, tuple(job for job in jobs if is_object_dict(job))
 
 
 # meiva:note
@@ -499,13 +493,14 @@ def compare_commits(base: str, head: str, run_process: RunProcess) -> tuple[str,
 
 
 def _last_run_start(workflow: str, run_process: RunProcess) -> datetime | None:
-    import json
-
-    listing = json.loads(_api(_runs_path(workflow, 1), run_process))
-    runs = listing.get("workflow_runs", [])
+    page = _FETCH_PAGE if workflow in _PR_RUNNING_WORKFLOWS else 1
+    runs = _workflow_runs(workflow, page, run_process)
     if not runs:
         return None
-    return datetime.fromisoformat(runs[0]["created_at"].replace("Z", "+00:00"))
+    stamp = runs[0].get("created_at")
+    if not isinstance(stamp, str):
+        raise TypeError(f"{workflow} listing has no creation time")
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
 
 # meiva:note
@@ -559,11 +554,9 @@ def _slot_note(
 # Queued or running workflow activity suppresses a new slot complaint. It does not prove that
 # an existing scheduled-arrival gap recovered; only the scheduled-run reader can establish that.
 def _workflow_busy(workflow: str, run_process: RunProcess) -> bool:
-    import json
-
-    listing = json.loads(_api(_runs_path(workflow, 20), run_process))
     return any(
-        run.get("status") in ("queued", "in_progress") for run in listing.get("workflow_runs", [])
+        run.get("status") in ("queued", "in_progress")
+        for run in _workflow_runs(workflow, 20, run_process)
     )
 
 
@@ -591,10 +584,11 @@ def _uncertified_commits(run_process: RunProcess) -> tuple[int | None, str | Non
 
 # meiva:note
 # The notice the watch owes whoever acts on its alerts: new `main-red` GitHub Issues (with link)
-# and the one-shot first-suspect notice reach the report lead via agent messaging rather than
-# retired task tracker.
+# and the one-shot first-suspect notice reach the report lead, copied to the Cluster Operator, via
+# agent messaging rather than retired task tracker.
 def _notify_lead(text: str, report_agent: int) -> None:
-    meiva.agents.send_message(report_agent, text)
+    for recipient in dict.fromkeys((report_agent, _COPY_AGENT)):
+        meiva.agents.send_message(recipient, text)
 
 
 def watch_round(*, inputs: ScheduleInputs, home: Path, report_agent: int) -> None:
@@ -630,16 +624,17 @@ def watch_round(*, inputs: ScheduleInputs, home: Path, report_agent: int) -> Non
             _RELEASE_GATE,
             _NIGHTLY,
             _CI_NIGHTLY,
-            _MAIN_PUSH,
             _SCHEDULED_AUDITS,
             _MODEL_PRICING,
             _BRANCH_PROTECTION,
             _RANDOM_ORDER,
+            _CLOCK_SHIFT,
         ),
         compare=partial(compare_commits, run_process=run_process),
         attempt_of=partial(latest_attempt_jobs, run_process=run_process),
         blind_min_streams=settings.daemon.main_red_watch_blind_streams,
         blind_stream_rounds=settings.daemon.main_red_watch_blind_stream_rounds,
+        suspect_window=timedelta(hours=settings.daemon.main_red_watch_suspect_window_hours),
         liveness=(
             LivenessStream("nightly", _NIGHTLY, NIGHTLY_STALE_AFTER),
             LivenessStream(
@@ -654,6 +649,7 @@ def watch_round(*, inputs: ScheduleInputs, home: Path, report_agent: int) -> Non
             LivenessStream("scheduled-audits", _SCHEDULED_AUDITS, NIGHTLY_STALE_AFTER),
             LivenessStream("model-pricing", _MODEL_PRICING, NIGHTLY_STALE_AFTER),
             LivenessStream("random-order", _RANDOM_ORDER, NIGHTLY_STALE_AFTER),
+            LivenessStream("clock-shift", _CLOCK_SHIFT, NIGHTLY_STALE_AFTER),
             LivenessStream("branch-protection-audit", _BRANCH_PROTECTION, WEEKLY_STALE_AFTER),
         ),
     )

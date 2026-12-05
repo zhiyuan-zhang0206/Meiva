@@ -25,6 +25,7 @@ from base.api_contracts.runtime_event import (
     RuntimeInputAckBody,
     RuntimeMembershipBody,
     RuntimeProvenance,
+    RuntimeTextBody,
     RuntimeTimingBody,
     format_utc_ms,
 )
@@ -120,6 +121,8 @@ class EventRow:
                 if not (self.fact_code is not None):
                     raise ValueError("Incomplete runtime index state")
                 return RuntimeGapBody(reason=GAP_REASONS[self.fact_code])
+            case "harness_switch":
+                return RuntimeTextBody(text="Switched harness", source="harness_switch")
             case _:
                 return None
 

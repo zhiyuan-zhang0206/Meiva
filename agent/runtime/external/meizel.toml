@@ -1,6 +1,7 @@
 exports = ["harness_activity.py", "harness_foreground.py", "harness_inbox.py", "harness_interrupt.py", "harness_read_sink.py", "harness_render.py", "lost_turn.py", "session.py", "tests", "turn_input.py"]
 
 [uses]
+"harness_read_sink.py" = ["output_evidence.py"]
 "auth_retirement.py" = ["stop.py"]
 "continuations.py" = ["harness_foreground.py", "harness_inbox.py"]
 "harness_foreground.py" = ["harness_render.py"]

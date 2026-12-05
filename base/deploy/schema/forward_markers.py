@@ -178,6 +178,77 @@ RETIRE_LEGACY_AGENT_SETTINGS = "20261201T010000_retire-legacy-agent-settings"
 
 FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
     ForwardMigration(
+        name="20261204T135300_runtime-harness-session-facts",
+        dependencies=frozenset(
+            {RUNTIME_WRITE_LEASE_MARKER, "20261125T062000_agent-harness-epochs"}
+        ),
+        sql_sha256="30628ecef4e43a4c2fe22e1c9576d82ba37e58b82698b59675658f326d3861a0",
+        compatible_release="1857ff97e1c952477e7422ffc4c33d276b4f38a6",
+        verify="""
+            SELECT EXISTS (
+                SELECT FROM pg_constraint
+                WHERE conrelid = to_regclass('public.runtime_harness_session_facts')
+                  AND contype = 'p'
+                  AND pg_get_constraintdef(oid) = 'PRIMARY KEY (agent_id, harness, session_id)'
+            ) AND EXISTS (
+                SELECT FROM pg_index
+                WHERE indrelid = to_regclass('public.runtime_harness_session_facts')
+                  AND indisprimary AND indisvalid
+            ) AND (
+                SELECT array_agg(attname || ':' || format_type(atttypid, atttypmod) ||
+                                 CASE WHEN attnotnull THEN '!' ELSE '' END ORDER BY attnum)
+                FROM pg_attribute
+                WHERE attrelid = to_regclass('public.runtime_harness_session_facts')
+                  AND attnum > 0 AND NOT attisdropped
+                  AND attname <> 'released_at'
+            ) IS NOT DISTINCT FROM ARRAY[
+                'agent_id:bigint!', 'harness:text!', 'session_id:text!',
+                'created_epoch:integer', 'blocked_epoch:integer'
+            ]
+        """,
+    ),
+    ForwardMigration(
+        name="20261204T143800_runtime-harness-resume-release",
+        dependencies=frozenset({"20261204T135300_runtime-harness-session-facts"}),
+        sql_sha256="35da92095f509778a0a4a4da8027af3e106345f2385f5a6518a4cbc1f55840e1",
+        compatible_release="1857ff97e1c952477e7422ffc4c33d276b4f38a6",
+        verify="""
+            SELECT EXISTS (
+                SELECT FROM pg_attribute
+                WHERE attrelid = to_regclass('public.runtime_harness_session_facts')
+                  AND attname = 'released_at' AND atttypid = 'timestamptz'::regtype
+                  AND NOT attnotnull AND NOT atthasdef AND NOT attisdropped
+            )
+        """,
+    ),
+    ForwardMigration(
+        name="20261204T125900_runtime-record-usage-pending",
+        dependencies=frozenset({RUNTIME_USAGE_RECEIPTS, "20261129T225515_runtime-record-bindings"}),
+        sql_sha256="28bb92999490628576d35d696f5ae25def1a26724d5859a3fae5592e26ea725b",
+        compatible_release="1857ff97e1c952477e7422ffc4c33d276b4f38a6",
+        verify="""
+            SELECT EXISTS (
+                SELECT FROM pg_constraint
+                WHERE conrelid = to_regclass('public.runtime_record_usage_pending')
+                  AND contype = 'p'
+                  AND pg_get_constraintdef(oid) = 'PRIMARY KEY (binding_id, seal_id)'
+            ) AND EXISTS (
+                SELECT FROM pg_index
+                WHERE indrelid = to_regclass('public.runtime_record_usage_pending')
+                  AND indisprimary AND indisvalid
+            ) AND (
+                SELECT array_agg(attname || ':' || format_type(atttypid, atttypmod) ||
+                                 CASE WHEN attnotnull THEN '!' ELSE '' END ORDER BY attnum)
+                FROM pg_attribute
+                WHERE attrelid = to_regclass('public.runtime_record_usage_pending')
+                  AND attnum > 0 AND NOT attisdropped
+            ) IS NOT DISTINCT FROM ARRAY[
+                'binding_id:uuid!', 'seal_id:uuid!', 'cut_position:bigint!',
+                'fact_keys:text[]!', 'fact_offsets:bigint[]!', 'fact_digests:text[]!'
+            ]
+        """,
+    ),
+    ForwardMigration(
         name="20261201T000001_retire-lifecycle-interval-trigger",
         dependencies=frozenset(),
         sql_sha256="6e1785179519e557ce26c671a90c9a932e3272c3fc3e9fb9f7bb8fbd8eeff7d2",

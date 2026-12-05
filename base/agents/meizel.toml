@@ -2,8 +2,8 @@ exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "lab
 
 [uses]
 "birth" = ["epochs", "history", "inbox", "incarnation", "labels.py", "model"]
-"epochs" = ["history", "messages"]
-"context" = ["history", "messages", "observation", "sdk"]
+"epochs" = ["history", "incarnation", "messages"]
+"context" = ["epochs", "history", "messages", "observation", "sdk"]
 "history" = ["incarnation", "messages", "model", "sdk"]
 "inbox" = ["incarnation", "messages"]
 "lifecycle.py" = ["incarnation"]

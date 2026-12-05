@@ -1,4 +1,5 @@
 import asyncio
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -7,7 +8,7 @@ from psycopg import AsyncConnection
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.incarnation.write_lease import lock_runtime_writer
-from base.agents.runtime_events.boundaries import dangling_turns
+from base.agents.runtime_events.boundaries import repair_turn_boundaries
 from base.agents.runtime_events.model import (
     MAX_SEAL_EVENTS,
     EffectIntent,
@@ -22,8 +23,14 @@ from base.agents.runtime_events.pending_publication import (
     warn_reply_digest_mismatches,
     warn_unattributed_publications,
 )
+from base.agents.runtime_events.record_publication import record_publication_start
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
-from base.agents.runtime_events.timing import BlockIdentity, BlockObservation, ObservationLedger
+from base.agents.runtime_events.timing import (
+    MAX_TIMELINE_OBSERVATIONS,
+    BlockIdentity,
+    BlockObservation,
+    ObservationLedger,
+)
 from base.api_contracts.runtime_event import RuntimeEventKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_one
@@ -31,6 +38,7 @@ from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
 from base.events.live.bus import EventBus
 from base.events.live.projection import TimelineHead
+from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 type SealTimeline = Callable[
@@ -117,19 +125,11 @@ async def close_dangling_turn(
         return None
     agent = incarnation.agent_id
     async with async_write_transaction(pool) as conn:
+        _ = await lock_runtime_writer(conn, incarnation)
         scope = await active_scope(conn, agent, mode)
         if scope is None or scope.epoch != lease.epoch:
             return None
-        _ = await lock_runtime_writer(conn, incarnation)
-        turns = await dangling_turns(conn, agent_id=agent, include_running=True)
-        if not turns:
-            return None
-        turn = turns[0]
-        if (turn.epoch, turn.context_id) != (scope.epoch, scope.context_id):
-            return None
-        return await append_batches(
-            conn, incarnation, turn.epoch, turn.context_id, (turn.end_event(),), ()
-        )
+        return await repair_turn_boundaries(conn, agent)
 
 
 def timeline_observation(
@@ -209,6 +209,7 @@ async def append_batches[Row](
 @dataclass(frozen=True)
 class _ActiveRecordBinding:
     binding_id: UUID
+    legacy_settled_cut: int
 
 
 async def reconcile_record_publications(
@@ -230,8 +231,9 @@ async def reconcile_record_publications(
             conn,
             _ActiveRecordBinding,
             """
-            SELECT b.binding_id FROM runtime_record_bindings b
-            WHERE b.agent_id=%s AND b.epoch=%s AND b.state='active'
+            SELECT b.binding_id, w.legacy_settled_cut FROM runtime_record_bindings b
+            JOIN runtime_source_watermarks w USING (binding_id)
+            WHERE b.agent_id=%s AND b.epoch=%s AND b.state='active' AND w.source_kind='record'
               AND concat(b.epoch, '/', b.harness, '/', b.session_id)=%s
               AND EXISTS (
                   SELECT 1 FROM runtime_source_facts f
@@ -243,14 +245,54 @@ async def reconcile_record_publications(
         )
         if binding is None:
             return
+        boundary = await record_publication_start(
+            conn, binding.binding_id, binding.legacy_settled_cut, ()
+        )
         resolution = await resolve_pending_publications(
-            conn, binding.binding_id, agent_id, mode, observations, ended_turn=ended_turn
+            conn,
+            binding.binding_id,
+            agent_id,
+            mode,
+            observations,
+            boundary=boundary,
+            ended_turn=ended_turn,
         )
         _ = await append_batches(
             conn, incarnation, scope.epoch, scope.context_id, (), resolution.effects
         )
     warn_reply_digest_mismatches(agent_id, resolution.digest_mismatches)
     warn_unattributed_publications(agent_id, resolution.unresolved, reason="missing_evidence")
+
+
+class PendingTurnEnds:
+    def __init__(self) -> None:
+        self._events: OrderedDict[tuple[int, str], SealEvent] = OrderedDict()
+
+    def remember(self, agent: int, event: SealEvent) -> None:
+        self._events.setdefault((agent, event.source_key), event)
+        if len(self._events) > MAX_TIMELINE_OBSERVATIONS:
+            (evicted_agent, _), evicted = self._events.popitem(last=False)
+            logger.warning(
+                "Could not retain a pending turn end for agent {} turn {}",
+                evicted_agent,
+                evicted.turn_id,
+            )
+
+    async def flush_locked[Row](
+        self, conn: AsyncConnection[Row], owner: RuntimeIncarnation, scope: TimelineScope
+    ) -> tuple[int | None, tuple[SealEvent, ...]]:
+        agent = owner.agent_id
+        pending = tuple(
+            event
+            for (aid, _), event in self._events.items()
+            if aid == agent and event.epoch == scope.epoch
+        )
+        head = await append_batches(conn, owner, scope.epoch, scope.context_id, pending, ())
+        return head, pending
+
+    def committed(self, agent: int, events: Sequence[SealEvent]) -> None:
+        for event in events:
+            self._events.pop((agent, event.source_key), None)
 
 
 class PostCommitHeads:

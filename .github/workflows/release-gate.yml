@@ -3,8 +3,12 @@
 # Scheduled runs certify `main` HEAD when new commits have landed since `channel/latest`, skipping
 # runner-hours when `channel/latest` already points at `main` HEAD. Manual `workflow_dispatch` runs
 # certify `main`, a release candidate ref, or a hotfix branch (`hotfix_of` -> `-hf<N>`).
-# Dispatch with `verify_only=true` to run the matrix on the workflow's exact commit without
-# publishing. Pull requests editing this workflow exercise the same read-only path.
+# Every push to `main` runs the same matrix on the pushed commit as a read-only verification
+# (`Verify release tree <sha>`): it certifies and publishes nothing, so a red merge is found within
+# minutes and a release at the same tree reuses the verdict (`scripts/host_ops/release/evidence.py`)
+# instead of running the matrix again. Dispatch with `verify_only=true` to run the matrix on the
+# workflow's exact commit without publishing. Pull requests editing this workflow exercise the same
+# read-only path.
 #
 # Cluster certification products on success (Git-native):
 #   - immutable annotated tag `vYYYY.MM.DD.HHMMSS` (or `vYYYY.MM.DD.HHMMSS-hf<N>`) carrying a
@@ -19,11 +23,13 @@
 # which runs the full-tree type check and publishes nothing.
 
 name: Release gate
-run-name: ${{ (github.event_name == 'pull_request' || inputs.verify_only == true) && format('Verify release tree {0}', github.sha) || 'Certify release' }}
+run-name: ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' || inputs.verify_only == true) && format('Verify release tree {0}', github.sha) || 'Certify release' }}
 
 on:
   schedule:
     - cron: '17 */6 * * *'
+  push:
+    branches: [main]
   pull_request:
     paths:
       - '.github/workflows/release-gate.yml'
@@ -60,15 +66,16 @@ env:
   MEIVA_REDIS_URL: redis://127.0.0.1:1/0
 
 concurrency:
-  group: ${{ (github.event_name == 'pull_request' || inputs.verify_only == true) && format('verify-release-{0}', github.sha) || 'release-gate' }}
+  group: ${{ github.event_name == 'push' && 'release-verify-main' || ((github.event_name == 'pull_request' || inputs.verify_only == true) && format('verify-release-{0}', github.sha) || 'release-gate') }}
   cancel-in-progress: false
 
 jobs:
   precheck:
     name: Precheck (release train & base)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     outputs:
+      publishes: ${{ steps.kind.outputs.publishes }}
       sha: ${{ steps.target.outputs.sha }}
       source_ref: ${{ steps.target.outputs.source_ref }}
       skip_train: ${{ steps.target.outputs.skip_train }}
@@ -81,8 +88,20 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Classify the run (publishes or only verifies)
+        id: kind
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        run: |
+          if [ "$EVENT_NAME" = schedule ] || { [ "$EVENT_NAME" = workflow_dispatch ] && [ "$VERIFY_ONLY" != true ]; }; then
+            echo "publishes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publishes=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Fetch release and channel tags
-        if: github.event_name != 'pull_request' && inputs.verify_only != true
+        if: steps.kind.outputs.publishes == 'true'
         run: git fetch --tags --force origin
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -94,12 +113,12 @@ jobs:
         id: target
         env:
           EVENT_NAME: ${{ github.event_name }}
-          VERIFY_ONLY: ${{ inputs.verify_only }}
+          PUBLISHES: ${{ steps.kind.outputs.publishes }}
           TARGET_REF: ${{ inputs.target_ref || 'main' }}
           EXPLICIT_VERSION: ${{ inputs.version }}
           HOTFIX_OF: ${{ inputs.hotfix_of }}
         run: |
-          if [ "$VERIFY_ONLY" = true ] || [ "$EVENT_NAME" = pull_request ]; then
+          if [ "$PUBLISHES" != true ]; then
             printf 'sha=%s\nskip_train=false\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           else
             python3 scripts/host_ops/release/certify.py precheck --repo . \
@@ -140,14 +159,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET_SHA: ${{ steps.target.outputs.sha }}
         run: |
+          evidence() {
+            python3 -m scripts.host_ops.release.evidence --repo . \
+              --github-repository "$GITHUB_REPOSITORY" --target "$TARGET_SHA" \
+              --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$@"
+          }
+          # A merge's own verification takes about ten minutes; a release that starts inside that
+          # window waits for it (at most 15 minutes) rather than running the matrix a second time.
+          deadline=$((SECONDS + 900))
+          while pushes="$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/release-gate.yml/runs?branch=main&event=push&per_page=30")"; do
+            pending="$(evidence --pending <<< "$pushes")"
+            [ -n "$pending" ] || break
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::notice::Verification run $pending is still unfinished after 15 minutes."
+              break
+            fi
+            echo "Waiting for verification run $pending of this tree"
+            sleep 30
+          done
+          # One page of 100 holds more than a day of this workflow's runs on `main` (about 50 a day
+          # at the busiest week), so the 24-hour reuse window is never cut short by the listing.
           if ! runs="$(gh api \
-            "repos/$GITHUB_REPOSITORY/actions/workflows/release-gate.yml/runs?branch=main&event=workflow_dispatch&per_page=20")"; then
+            "repos/$GITHUB_REPOSITORY/actions/workflows/release-gate.yml/runs?branch=main&per_page=100")"; then
             echo "::notice::Verification history is unavailable. Running the full suite."
             exit 0
           fi
-          run_id="$(python3 -m scripts.host_ops.release.evidence --repo . \
-            --github-repository "$GITHUB_REPOSITORY" --target "$TARGET_SHA" \
-            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" <<< "$runs")"
+          run_id="$(evidence <<< "$runs")"
           if [ -n "$run_id" ]; then
             echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
             echo "Reusing full verification: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/1"
@@ -604,9 +642,8 @@ jobs:
     needs: [precheck, static-and-structure, backend-static, frontend, backend, e2e, platform-smoke]
     if: >-
       !cancelled() && !failure() &&
-      github.event_name != 'pull_request' &&
-      inputs.verify_only != true &&
       needs.precheck.result == 'success' &&
+      needs.precheck.outputs.publishes == 'true' &&
       needs.precheck.outputs.source_ref != '' &&
       needs.precheck.outputs.skip_train != 'true' &&
       (needs.precheck.outputs.evidence_run != '' ||
@@ -745,11 +782,10 @@ jobs:
 
   publish-client-release:
     name: Publish unified client downloads
-    needs: [certify, release-app, release-android]
+    needs: [precheck, certify, release-app, release-android]
     if: >-
       !cancelled() && !failure() &&
-      github.event_name != 'pull_request' &&
-      inputs.verify_only != true &&
+      needs.precheck.outputs.publishes == 'true' &&
       (needs.release-app.result == 'success' || needs.release-android.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 15

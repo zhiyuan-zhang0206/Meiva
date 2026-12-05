@@ -8,9 +8,11 @@ export interface DisplaySample {
   arrived: number;
 }
 
+const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function graphemeCount(text: string): number {
   let n = 0;
-  for (const _ of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)) n++;
+  for (const _ of SEGMENTER.segment(text)) n++;
   return n;
 }
 
@@ -21,6 +23,7 @@ export function simulateReveal(
   const ctrl = new RevealController("");
   const samples: DisplaySample[] = [];
   let text = "";
+  let arrived = 0;
   let next = 0;
   const commitAt = (arrivals.at(-1)?.tMs ?? 0) + commitDelayMs;
   let committed = false;
@@ -35,9 +38,12 @@ export function simulateReveal(
       committed = true;
       changed = true;
     }
-    if (changed) ctrl.update(text, !committed, t);
+    if (changed) {
+      ctrl.update(text, !committed, t);
+      arrived = graphemeCount(text);
+    }
     ctrl.advance(t);
-    samples.push({ tMs: t, shown: ctrl.shownCount(), arrived: graphemeCount(text) });
+    samples.push({ tMs: t, shown: ctrl.shownCount(), arrived });
     if (committed && ctrl.done) break;
   }
   return samples;
