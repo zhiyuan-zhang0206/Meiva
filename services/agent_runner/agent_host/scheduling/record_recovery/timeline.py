@@ -17,7 +17,8 @@ from base.agents.history.transcript_timeline.record.harness import (
 )
 from base.agents.history.transcript_timeline.record.read import project_confirmed_rows
 from base.agents.history.transcript_timeline.sent import load_sealed_sent_rows, sent_inputs
-from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
+from base.agents.messages.harness_input_key import recorded_input_key
+from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING, InboundKind
 from base.agents.runtime_events.model import (
     EffectIntent,
     IndexedEvent,
@@ -49,6 +50,7 @@ from base.api_contracts.runtime_event import (
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_all
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
+from base.lm.harness.claude.transcript.window import merged_input_wire_ids
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
@@ -238,7 +240,9 @@ class RecordTimeline:
         published_head = await append_batches(
             conn, incarnation, binding.epoch, context, (), resolution.effects
         )
-        await clear_external_timeline_pending(conn, binding.agent_id, projected)
+        await clear_external_timeline_pending(
+            conn, binding.agent_id, projected, harness=binding.harness, rows=rows
+        )
         return TimelineSeal(
             published_head if published_head is not None else head,
             tuple(settlement.matched),
@@ -355,22 +359,48 @@ async def project_record_rows(
 
 
 async def clear_external_timeline_pending(
-    conn: AsyncConnection, agent_id: int, projected: Projected
+    conn: AsyncConnection,
+    agent_id: int,
+    projected: Projected,
+    *,
+    harness: str,
+    rows: Sequence[FileRow],
 ) -> None:
-    inbound_ids = list(
-        dict.fromkeys(
-            entry.item.inbound_id
-            for entry in projected.items
-            if entry.item.kind == "inbound_chat" and entry.item.inbound_id is not None
+    inputs = [
+        (entry.offset, entry.item.inbound_id)
+        for entry in projected.items
+        if entry.item.kind == "inbound_chat" and entry.item.inbound_id is not None
+    ]
+    inbound_ids = {inbound_id for _, inbound_id in inputs}
+    if harness == "claude_code" and inputs:
+        offsets = {offset for offset, _ in inputs}
+        inbound_ids.update(
+            dict.fromkeys(await _merged_claude_inputs(conn, agent_id, rows, offsets))
         )
-    )
     if not inbound_ids:
         return
     _ = await conn.execute(
         "UPDATE inbound_messages SET payload = payload - %s "
         "WHERE agent_id = %s AND id = ANY(%s) AND (payload ? %s)",
-        (EXTERNAL_TIMELINE_PENDING, agent_id, inbound_ids, EXTERNAL_TIMELINE_PENDING),
+        (EXTERNAL_TIMELINE_PENDING, agent_id, list(inbound_ids), EXTERNAL_TIMELINE_PENDING),
     )
+
+
+async def _merged_claude_inputs(
+    conn: AsyncConnection, agent_id: int, rows: Sequence[FileRow], offsets: set[int]
+) -> list[int]:
+    merged = merged_input_wire_ids(row for row in rows if row.offset in offsets)
+    if not merged:
+        return []
+    sent = await load_sealed_sent_rows(
+        conn, agent_id, wanted=merged, wire_id=lambda key: wire_id("claude_code", key)
+    )
+    return [
+        row.id
+        for row in sent.rows
+        if row.kind == InboundKind.CHAT.value
+        and wire_id("claude_code", recorded_input_key(row.id, row.payload)) in merged
+    ]
 
 
 def _parse_ts(raw: object) -> datetime | None:

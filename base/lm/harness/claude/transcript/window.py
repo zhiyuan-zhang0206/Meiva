@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -98,6 +98,18 @@ def input_wire_ids(rows: Sequence[FileRow]) -> dict[str, InputRow]:
         wire = _wire_of(row.row)
         if stamp is not None and wire is not None and is_input_row(row.row):
             wanted[wire] = InputRow(stamp)
+    return wanted
+
+
+def merged_input_wire_ids(rows: Iterable[FileRow]) -> dict[str, InputRow]:
+    wanted: dict[str, InputRow] = {}
+    for row in rows:
+        if row.row.get("type") != "user" or not is_input_row(row.row):
+            continue
+        stamp = stamp_of(row.row.get("timestamp"))
+        merged = row.row.get("mergedSendUuids")
+        if stamp is not None and is_object_list(merged):
+            wanted.update((wire, InputRow(stamp)) for wire in merged if isinstance(wire, str))
     return wanted
 
 
