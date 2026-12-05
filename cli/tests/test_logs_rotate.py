@@ -157,9 +157,11 @@ def test_logs_path_and_size_flags_reach_the_command(
 ) -> None:
     from cli import main as cli_main
 
-    log = _dated_file(tmp_path / "meiva-gateway.out.log", b"", datetime.now(UTC))
-    with log.open("r+b") as stream:
+    log = tmp_path / "meiva-gateway.out.log"
+    with log.open("wb") as stream:
         stream.truncate(9 << 20)
+    now = datetime.now(UTC).timestamp()
+    os.utime(log, (now, now))
 
     kept = cli_main.main(["logs", "rotate", "--dry-run", "--logs-path", str(tmp_path)])
 
