@@ -151,7 +151,8 @@ def _additive(statement: Node) -> bool:
             return _add_columns(node)
         case "IndexStmt":
             return _create_index(node)
-    return False
+        case _:
+            return False
 
 
 def additive_sql(source: str) -> bool:
