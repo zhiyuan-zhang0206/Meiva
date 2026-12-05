@@ -35,6 +35,7 @@ from base.lm.usage.receipt import (
     decode_receipt,
     encode_receipt,
 )
+from base.native_process.os_platform import file_lock
 from base.packages.plugin_providers import build_model_catalog
 from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
 from services.derived.memory_indexer.embeddings.gemini import DIM, MODEL_ID, GeminiEmbeddingProvider
@@ -341,6 +342,26 @@ def test_capacity_and_disk_fallback_emit_recoverable_receipt(tmp_path: Path) -> 
     assert [decode_receipt(payload) for _, payload in store.pending(after=0, limit=2)] == [overflow]
 
 
+def test_contended_spool_logs_a_recoverable_receipt(tmp_path: Path) -> None:
+    store = UsageReceiptStore(tmp_path, "cluster", busy_seconds=0)
+    delivery = UsageReceiptDelivery(store, _ledger(lambda _: True))
+    messages: list[str] = []
+    sink = logger.add(
+        lambda message: messages.append(str(message.record["extra"]["receipt_json"])),
+        filter=lambda record: "receipt_json" in record["extra"],
+    )
+    entry = _entry("locked")
+    try:
+        with file_lock(store.path.with_suffix(".lock"), timeout_s=0):
+            assert delivery.submit(entry) == ReceiptSubmission.FALLBACK_LOGGED
+    finally:
+        logger.remove(sink)
+    assert messages == [encode_receipt(entry).decode()]
+    assert not store.path.exists()
+    store.recover(messages[0].encode())
+    assert store.backlog().pending == 1
+
+
 def test_eight_processes_stage_all_receipts_without_busy_fallback(tmp_path: Path) -> None:
     store = UsageReceiptStore(tmp_path, "cluster")
     child = str(Path(__file__).with_name("receipt_child.py"))
@@ -353,7 +374,7 @@ def test_eight_processes_stage_all_receipts_without_busy_fallback(tmp_path: Path
         ]
         for job in jobs:
             result = job.result()
-            assert result.returncode == 0, result.stderr
+            assert result.returncode == 0, result.stderr.decode()
     assert store.backlog().pending == 800
 
 
