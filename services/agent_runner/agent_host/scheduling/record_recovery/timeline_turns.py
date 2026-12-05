@@ -253,7 +253,7 @@ async def _remember_turn(conn: AsyncConnection, source: PreparedSource, turn: UU
         (
             source.binding.binding_id,
             RECORD,
-            _cut_key_prefix(source, cut.position) + str(turn),
+            record_turn_cut_key(source.binding.harness, cut.position, str(turn)),
             cut.anchor_digest,
             cut.position,
         ),
@@ -273,7 +273,7 @@ async def _preceding_turn(conn: AsyncConnection, source: PreparedSource) -> UUID
             source.binding.binding_id,
             RECORD,
             source.watermark.complete_position,
-            _cut_key_prefix(source, source.watermark.complete_position) + "%",
+            record_turn_cut_key(source.binding.harness, source.watermark.complete_position, "%"),
             source.watermark.anchor_digest,
         ),
     )
@@ -281,8 +281,6 @@ async def _preceding_turn(conn: AsyncConnection, source: PreparedSource) -> UUID
     return row[0] if row is not None and isinstance(row[0], UUID) else None
 
 
-def _cut_key_prefix(source: PreparedSource, position: int) -> str:
-    prefix = (
-        "timeline-verified-turn" if source.binding.harness == "antigravity" else "timeline-turn"
-    )
-    return f"{prefix}:{position}:"
+def record_turn_cut_key(harness: str, position: int, suffix: str) -> str:
+    prefix = "timeline-verified-turn" if harness == "antigravity" else "timeline-turn"
+    return f"{prefix}:{position}:{suffix}"

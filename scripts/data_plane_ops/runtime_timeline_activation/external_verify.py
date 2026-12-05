@@ -17,12 +17,16 @@ from base.agents.history.transcript_timeline.record.read import (
     read_sealed_record_bodies,
     read_window,
 )
-from base.agents.history.transcript_timeline.sent import load_sealed_sent_rows, sent_inputs
+from base.agents.history.transcript_timeline.sent import (
+    RecordInputScope,
+    load_sealed_sent_rows,
+    sent_inputs,
+)
 from base.agents.runtime_events import reader
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import RuntimeEventKind
 from base.db.rows import aquery_one
-from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
-from base.lm.harness.session.transcript.record_file import FileRow, RecordFile, UnreadRows
+from base.lm.harness.session.transcript.record_file import RecordFile, UnreadRows
 from scripts.data_plane_ops.runtime_timeline_activation.contracts import (
     AgentRow,
     ExternalPrepared,
@@ -160,21 +164,21 @@ async def verify_external_tail(
     if record_binding is None:
         raise VerificationError("activated binding is not visible to reader.record_bindings")
 
-    wanted_rows = tuple(
-        FileRow(row.offset, row.end, {**row.row, ROW_KEY: key})
-        if (key := prepared.input_keys.get(row.offset)) is not None
-        else row
-        for row in prepared.rows
-    )
+    scope = RecordInputScope(binding.epoch, binding.harness)
     sent = await load_sealed_sent_rows(
         conn,
         target.id,
-        wanted=input_wire_ids(target.harness, wanted_rows),
+        wanted=input_wire_ids(target.harness, prepared.rows),
         wire_id=lambda key: wire_id(target.harness, key),
+        scope=scope,
     )
-    inputs = sent_inputs(sent.rows)
+    inputs = sent_inputs(sent.rows, scope=scope)
     policy = ReplyPolicy(target.mode == "prefix", target.mode)
-    file = record_file(target.harness, prepared.record_path)
+    file = (
+        RecordFile(prepared.record_path)
+        if target.harness == Harness.ANTIGRAVITY.value
+        else record_file(target.harness, prepared.record_path)
+    )
     v2_pairs = await _resolve_external_v2_pairs(
         file,
         record_binding,

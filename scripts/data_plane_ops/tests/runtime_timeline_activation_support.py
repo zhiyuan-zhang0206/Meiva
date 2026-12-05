@@ -261,6 +261,7 @@ def write_external_turn(
     reply: str,
     append: bool = False,
     stamp: datetime | None = None,
+    explicit_legacy_marker: bool = True,
 ) -> None:
     offset = record_path.stat().st_size if append and record_path.exists() else 0
     rows = external_turn_rows(
@@ -274,7 +275,11 @@ def write_external_turn(
         include_header=not append,
         stamp=stamp,
     )
-    if harness == "antigravity":
+    if harness == "antigravity" and explicit_legacy_marker:
+        rows[0]["content"] = (
+            f"<USER_REQUEST>\n<!-- meiva-input:{text_sha256(input_key)} -->\n{prompt}\n</USER_REQUEST>"
+        )
+    if harness == "antigravity" and not explicit_legacy_marker:
         ledger = inputs_path(record_path)
         record_sent_input(
             ledger,
