@@ -151,6 +151,7 @@ class TestSpawnAgent:
         )
         child_id = spawn_agent(
             spawner=f"agent:{parent_id}",
+            config={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
             config_authority=config_authority,
             model_catalog=model_catalog,
             database_gate=database_gate,
@@ -487,6 +488,7 @@ class TestSpawnerValidation:
         )
         new_id = spawn_agent(
             spawner=f"agent:{parent_id}",
+            config={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
             config_authority=config_authority,
             model_catalog=model_catalog,
             database_gate=database_gate,

@@ -54,6 +54,8 @@ def require_spawn_model(config: Mapping[str, object] | None) -> str:
     if not isinstance(model, str) or not model.strip():
         raise ValueError(
             "config.llm_model must be explicitly provided in spawn request. "
+            'SDK example: config_overlay={"harness": "meiva", "llm_model": "deepseek-flash", '
+            '"reasoning_effort": "max"}. '
             "See meiva/rulings/model/model-and-provider-policy.md in shared memory."
         )
     return model

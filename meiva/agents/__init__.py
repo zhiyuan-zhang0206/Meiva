@@ -121,7 +121,8 @@ def spawn(
     matching the parent's on the same harness may reuse the parent's effort.
     The `harness` key selects the initial runtime loop: "meiva", "claude_code", "codex" or
     "antigravity". It defaults to the parent's harness, or "meiva" for a non-agent caller.
-    An unknown name is refused. `meiva harness status` checks what the local machine can run.
+    The model must be supported by that harness. `meiva harness status` lists what the
+    local machine can run.
     A harness no launcher can start yet is refused with `HarnessNotLaunchable`
     before any row is written, and so is a fork of an agent born on one.
     `fork_from` copies another agent's conversation and keeps its config: the overlay may then
@@ -156,33 +157,20 @@ def spawn(
 
 def _validate_spawn_config_overlay(
     fields: dict[str, object],
-    harness: _agent_contract.Harness | None,
+    declared_harness: _agent_contract.Harness | None,
 ) -> None:
     from base.packages.plugins.config_registration import validate_config_overlay
-    from meiva.sdk_surface import settings as sdk_settings
     from meiva.sdk_surface.installation import installed
 
     installation = installed()
-    effective_harness = harness or _agent_contract.Harness.MEIVA
-    if effective_harness is _agent_contract.Harness.MEIVA:
-        catalog = sdk_settings.model_catalog()
-        models_map = catalog.models
-        decision_models = catalog.decision_models
-        prices = catalog.prices
-    else:
-        models_map = None
-        decision_models = (
-            None
-            if installation is None or installation.catalog is None
-            else installation.catalog.decision_models
-        )
-        prices = None
+    catalog = None if installation is None else installation.catalog
+    native_catalog = catalog if declared_harness is _agent_contract.Harness.MEIVA else None
     validate_config_overlay(
         fields,
         None if installation is None else installation.configs,
-        models=models_map,
-        decision_models=decision_models,
-        prices=prices,
+        models=None if native_catalog is None else native_catalog.models,
+        decision_models=None if catalog is None else catalog.decision_models,
+        prices=None if native_catalog is None else native_catalog.prices,
         home=process_context.current_context().require_meiva_home(),
     )
 

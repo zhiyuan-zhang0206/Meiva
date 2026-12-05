@@ -12,8 +12,7 @@ from base.api_contracts.agent_contract import Harness
 from base.packages.plugins.plugin_errors import InvalidConfigOverlay
 from meiva import agents
 from meiva.gateway_client import use_client
-
-pytestmark = pytest.mark.usefixtures("sdk_model_owner")
+from meiva.tests.fixtures.pin_agent import pin_agent
 
 
 @pytest.fixture
@@ -161,6 +160,20 @@ def test_spawn_accepts_uncatalogued_model_on_external_harness(
     }
 
 
+@pytest.mark.usefixtures("sdk_model_owner")
+def test_spawn_leaves_inherited_external_harness_model_validation_to_gateway(
+    gateway_requests: list[httpx.Request],
+) -> None:
+    pin_agent(7, harness=Harness.ANTIGRAVITY)
+    overlay: dict[str, object] = {"llm_model": "gpt-oss-120b", "reasoning_effort": "medium"}
+
+    assert agents.spawn(config_overlay=overlay) == 42
+
+    [request] = gateway_requests
+    assert _body(request)["spawner"] == "agent:7"
+    assert _body(request)["config"] == overlay
+
+
 def test_fork_without_a_machine_names_none_and_leaves_the_default_to_the_gateway(
     gateway_requests: list[httpx.Request],
 ) -> None:
@@ -181,5 +194,6 @@ def test_fork_without_a_machine_names_none_and_leaves_the_default_to_the_gateway
 def test_fresh_spawn_requires_a_model_before_http(
     no_gateway_http: None, overlay: dict[str, object] | None
 ) -> None:
-    with pytest.raises(ValueError, match="model-and-provider-policy"):
+    with pytest.raises(ValueError, match="model-and-provider-policy") as error:
         agents.spawn(config_overlay=overlay)
+    assert 'config_overlay={"harness": "meiva", "llm_model": "deepseek-flash", ' in str(error.value)
