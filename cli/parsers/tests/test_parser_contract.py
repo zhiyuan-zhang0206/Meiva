@@ -18,6 +18,7 @@ from cli.parsers import build_parser, command_options, parse_args
         ["memory", "search", "text"],
         ["cluster", "destroy", "--stop-mode", "smooth", "--stop-timeout", "300"],
         ["agents", "timeline", "7"],
+        ["agents", "timeline", "7", "--epoch", "previous"],
     ],
 )
 def test_parsing_keeps_defaults_and_bound_handlers(argv: list[str]) -> None:
@@ -54,7 +55,8 @@ def test_options_keep_command_paths_and_fresh_snapshots() -> None:
     assert "--keep-infra" not in options[("meiva", "start")]
     timeline = ("meiva", "agents", "timeline")
     fresh_options = command_options()
-    assert options[timeline] == fresh_options[timeline] == {"--help", "--limit", "--before-seq"}
+    expected_timeline_options = {"--help", "--limit", "--before-seq", "--epoch"}
+    assert options[timeline] == fresh_options[timeline] == expected_timeline_options
     options[timeline].clear()
     assert "--limit" in fresh_options[timeline]
     assert "--limit" in command_options()[timeline]
