@@ -71,6 +71,7 @@ class AssistantText:
     generation: int = 0
     block: str | None = None
     already_streamed: bool = False
+    record_only: bool = False
 
 
 # meiva:note

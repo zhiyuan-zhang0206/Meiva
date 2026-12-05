@@ -42,15 +42,18 @@ from base.paths import harness_sessions_dir
 from scripts.data_plane_ops.tests.runtime_timeline_activation_support import (
     BUDGET,
     admit_before_timeline_activation,
+    assert_reply_survives_observer_restart,
     external_turn_rows,
     insert_done_inbound,
-    noop_reduce,
     provider_record_path,
     publication_offsets,
     read_indexed_payloads,
     seed_legacy_agent,
     write_external_turn,
     write_jsonl,
+)
+from scripts.data_plane_ops.tests.runtime_timeline_activation_support import (
+    seal_record as _seal_record,
 )
 from services.agent_runner.agent_host.daemon import build_checkpointer
 from services.agent_runner.agent_host.runtime_timeline import (
@@ -65,9 +68,6 @@ from services.agent_runner.agent_host.scheduling.admission import (
 from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
     prepare_admitted_record,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.model import (
-    RECORD,
-)
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
@@ -77,12 +77,6 @@ from services.agent_runner.agent_host.timeline.runtime_timeline_effects import (
     publication_settler,
     reconcile_effects,
 )
-
-
-async def _seal_record(recovery: RecordRecovery, owner: RuntimeIncarnation, machine: str) -> None:
-    prepared = await recovery.prepare(owner, machine)
-    source = next(src for src in prepared if src.watermark.source_kind == RECORD)
-    assert await recovery.store.seal(owner, source, uuid4(), reduce=noop_reduce)
 
 
 def _assert_new_publication(db_conn: psycopg.Connection, agent: int, new_offset: int) -> None:
@@ -131,6 +125,7 @@ def _assert_admission_watermark(db_conn: psycopg.Connection, agent: int, cutoff:
             (0, "interleaved", "missing"),
         )
     ]
+    + [("antigravity", 0, None, "prescan")]
     + [
         ("claude_code", 0, None, f"collision-{order}-{route}")
         for order in ("old-first", "old-last", "duplicate")
@@ -421,7 +416,9 @@ async def _assert_observed_reply(
         failed_key = insert_done_inbound(db_conn, agent, "Failed launch input")
         await remember_record_inputs(ctx, agent, [failed_key])
         await observer.finish(force=True)
-    new_key = insert_done_inbound(db_conn, agent, "New prompt")
+    new_key = insert_done_inbound(
+        db_conn, agent, "New prompt", accepted_epoch=0 if harness == "antigravity" else None
+    )
     await remember_record_inputs(ctx, agent, [new_key])
     await observer.observe(
         TurnStarted(
@@ -455,7 +452,12 @@ async def _assert_observed_reply(
     reply = _write_unattributed_reply(path, session, cwd, harness, instant, new_key, input_mode)
     if append_old_reply is not None:
         append_old_reply()
-    event = AssistantText("host-new", _observed_text(input_mode), block=reply.block)
+    event = AssistantText("host-new", _observed_text(input_mode), block=reply.block, generation=1)
+    if input_mode == "prescan":
+        await assert_reply_survives_observer_restart(
+            db_conn, pool, owner, machine, observer, event, session
+        )
+        return
     await _attribute_reply(
         db_conn,
         recovery,
@@ -582,11 +584,9 @@ async def _attribute_reply(
     if input_mode.endswith("-direct"):
         await _complete_streamed_reply(observer, event, session, input_mode)
     await _seal_record(recovery, owner, machine)
-    count = db_conn.execute(
-        "SELECT count(*) FROM agent_runtime_effects WHERE agent_id=%s AND kind='publication'",
-        (owner.agent_id,),
-    ).fetchone()
-    assert count == (int(input_mode.endswith("-direct")),)
+    if input_mode == "missing":
+        await observer.observe(replace(event, record_only=True), session)
+    assert len(publication_offsets(db_conn, owner.agent_id)) == int(input_mode.endswith("-direct"))
     await observer.observe(event, session)
 
 
@@ -633,7 +633,8 @@ def _write_unattributed_reply(
         )
         if input_mode.startswith("collision-"):
             _add_colliding_reply(rows, input_mode)
-        write_jsonl(path, rows[1:], append=True)
+        first = 0 if harness == "antigravity" and input_mode in {"missing", "prescan"} else 1
+        write_jsonl(path, rows[first:], append=True)
     else:
         write_external_turn(
             path,

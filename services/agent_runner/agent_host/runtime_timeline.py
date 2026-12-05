@@ -22,10 +22,14 @@ from base.agents.runtime_events.model import (
     publication_receipt_digest,
 )
 from base.agents.runtime_events.pending_publication import (
+    remember_observed_record_reply,
     resolve_pending_publications,
     warn_unattributed_publications,
 )
-from base.agents.runtime_events.record_publication import record_publication_start
+from base.agents.runtime_events.record_publication import (
+    REQUIRED_RECORD_INPUT,
+    record_publication_start,
+)
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
 from base.agents.runtime_events.timing import (
     MAX_TIMELINE_OBSERVATIONS,
@@ -239,6 +243,16 @@ async def append_batches[Row](
 class _ActiveRecordBinding:
     binding_id: UUID
     legacy_settled_cut: int
+    process_generation: int
+
+
+@dataclass(frozen=True)
+class ObservedRecordReply:
+    block_id: UUID
+    turn_id: UUID
+    offset: int
+    digest: str
+    process_generation: int
 
 
 async def reconcile_record_publications(
@@ -249,6 +263,7 @@ async def reconcile_record_publications(
     observations: ObservationLedger,
     *,
     ended_turn: UUID | None,
+    observed_reply: ObservedRecordReply | None = None,
 ) -> None:
     agent_id = incarnation.agent_id
     mode = UserDeliveryMode(scope.mode)
@@ -260,23 +275,50 @@ async def reconcile_record_publications(
             conn,
             _ActiveRecordBinding,
             """
-            SELECT b.binding_id, w.legacy_settled_cut FROM runtime_record_bindings b
+            SELECT b.binding_id, w.legacy_settled_cut, b.process_generation
+            FROM runtime_record_bindings b
             JOIN runtime_source_watermarks w USING (binding_id)
             WHERE b.agent_id=%s AND b.epoch=%s AND b.state='active' AND w.source_kind='record'
               AND concat(b.epoch, '/', b.harness, '/', b.session_id)=%s
               AND EXISTS (
+                  SELECT 1 FROM agent_runtime_streams s WHERE s.agent_id=b.agent_id
+                  AND s.epoch=b.epoch AND s.context_id=%s AND s.active
+              )
+              AND EXISTS (
                   SELECT 1 FROM runtime_source_facts f
                   WHERE f.binding_id=b.binding_id AND f.source_kind='record'
-                    AND f.fact_key LIKE 'timeline-publication-pending:%%'
+                    AND (f.fact_key LIKE 'timeline-publication-pending:%%'
+                         OR (%s AND f.fact_key=%s))
               )
             """,
-            (agent_id, scope.epoch, origin),
+            (
+                agent_id,
+                scope.epoch,
+                origin,
+                scope.context_id,
+                observed_reply is not None,
+                REQUIRED_RECORD_INPUT,
+            ),
         )
         if binding is None:
             return
         boundary = await record_publication_start(
             conn, binding.binding_id, binding.legacy_settled_cut, ()
         )
+        if (
+            observed_reply is not None
+            and boundary.admission
+            and observed_reply.process_generation == binding.process_generation
+            and observed_reply.offset >= binding.legacy_settled_cut
+        ):
+            _ = await remember_observed_record_reply(
+                conn,
+                binding.binding_id,
+                observed_reply.block_id,
+                str(observed_reply.turn_id),
+                observed_reply.offset,
+                observed_reply.digest,
+            )
         resolution = await resolve_pending_publications(
             conn,
             binding.binding_id,

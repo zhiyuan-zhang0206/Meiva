@@ -159,6 +159,10 @@ automatic continuation. When the record later changes, record recovery stages
 a check of the original attempt in the transaction advancing the source cursor.
 That check stays visible to the cold inbox scanner until the owner can settle
 the attempt or defer it again.
+A submitted claim tagged with a retired harness epoch stays in the inbox as
+delivery history. The successor's wake scan, admission, and foreground recovery
+only use claims they can reconcile in the active epoch. A refundable reservation
+and an older claim without a recorded epoch remain eligible for recovery.
 
 Order after a restart: the recovery input (`control-…`, `context-reset-…`, hook notes, `reconciled-resume-…`) is
 the front of the first batch, then the rows in their original queue order, returned ones included; a pending

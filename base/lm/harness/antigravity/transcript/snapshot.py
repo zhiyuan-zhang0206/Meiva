@@ -21,6 +21,15 @@ def projected_block_key(offsets: Sequence[int], evidence: Evidence | None) -> st
     return planner_block_key(offsets[row], field, ordinal)
 
 
+def planner_reply_offset(block: str) -> int | None:
+    prefix, _, offset = block.partition(":")
+    if prefix == "agy" and offset.isascii() and offset.isdecimal() and len(offset) < 19:
+        value = int(offset)
+        if block == planner_block_key(value, "content"):
+            return value
+    return None
+
+
 async def read_startup_prefix(
     read: PrefixReader, session_id: str, home: Path | None
 ) -> RecordPrefix | None:

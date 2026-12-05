@@ -26,6 +26,7 @@ from base.agents.runtime_events.timing import (
     TIMELINE_DRAIN_SECONDS,
     BlockIdentity,
     ObservationLedger,
+    reply_text_digest,
 )
 from base.api_contracts.runtime_event import TimelineDraftKind
 from base.api_contracts.user_delivery import UserDeliveryMode
@@ -54,6 +55,7 @@ from base.lm.harness import (
     TurnStarted,
 )
 from base.lm.harness import ReasoningDelta as HarnessReasoningDelta
+from base.lm.harness.antigravity.transcript.snapshot import planner_reply_offset
 from base.log import logger
 from base.native_process.runtime_incarnation import (
     RuntimeIncarnation,
@@ -61,6 +63,7 @@ from base.native_process.runtime_incarnation import (
     StaleIncarnationError,
 )
 from services.agent_runner.agent_host.runtime_timeline import (
+    ObservedRecordReply,
     PendingTurnEnds,
     TimelineScope,
     active_scope,
@@ -90,6 +93,8 @@ class _ExternalTurn:
     event_id: UUID
     origin: str
     started_at: datetime
+    process_generation: int
+    bridge_generation: int
 
 
 type LiveRecordIngest = Callable[[Callable[[tuple[BlockIdentity, ...]], None]], Awaitable[bool]]
@@ -151,10 +156,10 @@ class ExternalDrafts:
                 return True
             return False
         force_sync = self._apply_turn_event(event)
+        if isinstance(event, AssistantText) and not event.record_only:
+            await self._reconcile_publications(turn_ended=False, reply=event)
         if force_sync is not None and self._tracker is not None:
             await self._tracker.sync_snapshot(self._bus, force=force_sync, clock=self._clock)
-        if isinstance(event, AssistantText):
-            await self._reconcile_publications(turn_ended=False)
         return bool(force_sync)
 
     def _eligible_lease(
@@ -164,7 +169,18 @@ class ExternalDrafts:
         if lease is not None and lease.harness == "meiva":
             return None
         reason = _ineligible_reason(lease, session_id)
-        if reason is None:
+        if reason is None and lease is not None and session_id is not None:
+            if (
+                lease.harness == "antigravity"
+                and isinstance(event, AssistantText)
+                and (turn := self._turn) is not None
+                and (
+                    event.generation != turn.bridge_generation
+                    or turn.origin
+                    != external_timeline_origin(turn.scope.epoch, lease.harness, session_id)
+                )
+            ):
+                return None
             return lease
         if isinstance(event, TurnStarted):
             logger.warning(
@@ -424,7 +440,7 @@ class ExternalDrafts:
             _ = tracker.emit(
                 block_id, kind, event.text, replace=True, done=True, now=now, enqueue=self._enqueue
             )
-        if isinstance(event, AssistantText):
+        if isinstance(event, AssistantText) and not event.record_only:
             tracker.confirm_reply(block_id, event.text)
 
     def _complete_unkeyed(
@@ -582,10 +598,32 @@ class ExternalDrafts:
             await tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
             return settled and not tracker.has_unsealed_completed()
 
-    async def _reconcile_publications(self, *, turn_ended: bool) -> None:
+    async def _reconcile_publications(
+        self, *, turn_ended: bool, reply: AssistantText | None = None
+    ) -> None:
         turn = self._turn
         if turn is None or self._observations is None:
             return
+        lease = self._incarnation.write_lease
+        witnessed = None
+        if (
+            lease is not None
+            and lease.harness == "antigravity"
+            and self._ended_at is None
+            and reply is not None
+            and reply.turn_id == turn.bridge_id
+            and reply.generation == turn.bridge_generation
+            and reply.block is not None
+            and reply.text.strip()
+            and (offset := planner_reply_offset(reply.block)) is not None
+        ):
+            witnessed = ObservedRecordReply(
+                timeline_id(turn.origin, reply.block),
+                turn.event_id,
+                offset,
+                reply_text_digest(reply.text),
+                turn.process_generation,
+            )
         try:
             await reconcile_record_publications(
                 self._pool,
@@ -594,6 +632,7 @@ class ExternalDrafts:
                 turn.origin,
                 self._observations,
                 ended_turn=turn.event_id if turn_ended else None,
+                observed_reply=witnessed,
             )
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
             logger.warning(
@@ -718,12 +757,17 @@ async def _external_turn(
         conn, agent, scope.epoch, harness, session_id, fallback=event.generation
     )
     turn_id = _live_turn_id(harness, event, origin, generation)
-    return _ExternalTurn(event.turn_id, scope, turn_id, origin, opened_at), TurnAnchor(
-        origin=origin,
-        process_generation=generation,
-        input_keys=event.keys,
-        provider_turn_id=event.provider_turn_id,
-        record_start=event.record_start,
+    return (
+        _ExternalTurn(
+            event.turn_id, scope, turn_id, origin, opened_at, generation, event.generation
+        ),
+        TurnAnchor(
+            origin=origin,
+            process_generation=generation,
+            input_keys=event.keys,
+            provider_turn_id=event.provider_turn_id,
+            record_start=event.record_start,
+        ),
     )
 
 

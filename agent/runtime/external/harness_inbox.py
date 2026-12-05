@@ -37,6 +37,7 @@ from base.agents.messages.inbound import (
     EXTERNAL_TIMELINE_PENDING,
     PASSIVE_INBOUND_KEY,
     InboundKind,
+    external_claim_epoch_matches,
     external_continuation_ready,
     not_passive_inbound,
 )
@@ -161,17 +162,19 @@ async def delivery_recovery_rows(
                 "WHERE agent_id=%(agent)s AND kind = ANY(%(kinds)s) "
                 "AND ((status='claimed' "
                 "AND payload->>'native_claim_lease' IS NULL "
-                "AND (NOT %(direct)s OR %(epoch)s::int IS NULL "
-                "OR payload->>%(attempt_epoch)s::text IS NULL "
-                "OR payload->%(attempt_epoch)s::text = to_jsonb(%(epoch)s::int) "
-                "OR payload->%(reserved)s::text = 'true'::jsonb) "
+                "AND (NOT %(direct)s OR {claim_epoch_matches}) "
                 "AND (%(include_deferred)s OR NOT COALESCE(payload ? %(deferred)s, false) "
                 "OR (%(direct)s AND payload ? %(late_check)s))) "
                 "OR (%(repair)s AND status='done' AND kind='chat' "
                 "  AND payload->%(pending)s::text='true'::jsonb "
                 "  AND payload->%(attempt_epoch)s::text=to_jsonb(%(epoch)s::int))) "
                 "ORDER BY created_at ASC, id ASC"
-            ).format(columns=sql.SQL(_COLUMNS)),
+            ).format(
+                columns=sql.SQL(_COLUMNS),
+                claim_epoch_matches=sql.SQL(
+                    external_claim_epoch_matches("payload", "%(epoch)s::int")
+                ),
+            ),
             {
                 "agent": agent_id,
                 "kinds": delivery_kinds(direct=direct),
@@ -179,7 +182,6 @@ async def delivery_recovery_rows(
                 "direct": direct,
                 "epoch": epoch,
                 "attempt_epoch": EXTERNAL_ATTEMPT_EPOCH,
-                "reserved": EXTERNAL_RESERVATION_FIELD,
                 "deferred": EXTERNAL_DEFERRED,
                 "late_check": EXTERNAL_LATE_RECORD_CHECK,
                 "repair": repair_pickups,

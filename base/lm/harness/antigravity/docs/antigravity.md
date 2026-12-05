@@ -55,6 +55,8 @@ the inbox for requeueing. An earlier, potentially written prompt in the same
 batch still goes through reconciliation. When an exact ACP result ends a
 prompt but its recorded output is still ambiguous at the attribution deadline,
 the turn settles with the already attributed output and uncertain usage.
+Restored foreground text can be displayed from the record. Publication after
+admission requires separate reply evidence or a verified record opening.
 
 ## Interrupt and permission handling
 

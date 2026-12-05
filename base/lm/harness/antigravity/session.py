@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -22,7 +23,6 @@ from base.lm.harness.antigravity.mapping import (
     IdleReplies,
     NativeReply,
     OutputProjection,
-    text_update,
 )
 from base.lm.harness.antigravity.reconciliation.opening import AgyOpening, SessionCleanup
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
@@ -149,14 +149,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         return reconcile_acp_inputs(agy_home(self._home, self._environ), session_id, keys)
 
     def _emit(self, event: BridgeEvent) -> None:
+        if isinstance(event, AssistantText):
+            event = replace(event, generation=self.generation)
+            if self._prompt_turn is not None and event.turn_id == self._prompt_turn.ticket.turn_id:
+                self._background.on_assistant_text(event.turn_id)
         super()._emit(event)
         drop_input(self._home, self._session_id, event)
-        if (
-            isinstance(event, AssistantText)
-            and self._prompt_turn is not None
-            and event.turn_id == self._prompt_turn.ticket.turn_id
-        ):
-            self._background.on_assistant_text(event.turn_id)
 
     def adopt(self, keys: Sequence[str]) -> None:
         super().adopt(keys)
@@ -550,8 +548,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             projection, transcript.rows, self._monotonic, at_poll=allow_unbound
         )
         if reason:
-            for text, block in turn.restore_verified_text(projection, transcript):
-                self._project_update(turn, text_update(text), finished=True, block=block)
+            for event in turn.restore_verified_text(projection, transcript):
+                self._emit(event)
         if allow_unbound and not turn.requires_output_attribution:
             for frame in turn.unbound_frames(projection, include_text=True):
                 self._project_update(turn, frame)

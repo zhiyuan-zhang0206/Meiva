@@ -1,5 +1,6 @@
 import json
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Protocol, cast
@@ -97,9 +98,18 @@ _BRIDGE_TYPES = {
 
 def read_recording(harness: str) -> list[tuple[datetime, lh.BridgeEvent]]:
     events: list[tuple[datetime, lh.BridgeEvent]] = []
+    generations: dict[str, int] = {}
     for line in (RECORDINGS / harness / "bridge.jsonl").read_text().splitlines():
         frame = json.loads(line)
         event = _BRIDGE_TYPES[frame["kind"]].validate_python(frame["event"])
+        if isinstance(event, lh.TurnStarted):
+            generations[event.turn_id] = event.generation
+        if (
+            harness == "antigravity"
+            and isinstance(event, lh.AssistantText)
+            and event.generation == 0
+        ):
+            event = replace(event, generation=generations[event.turn_id])
         events.append((datetime.fromisoformat(frame["observed_at"]), event))
     return events
 

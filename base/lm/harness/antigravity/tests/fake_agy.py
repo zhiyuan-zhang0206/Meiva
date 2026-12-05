@@ -392,7 +392,8 @@ def fresh_prompt(transcript: Path, request: int, command: str) -> None:
         record(transcript, {**planner_row(None), "output_tokens": 0})
     else:
         record(transcript, planner_row("ACTUAL_FRESH", tokens=210))
-        message("ACTUAL_FRESH")
+        if case != "fresh-record-only":
+            message("ACTUAL_FRESH")
     result(request, reason, usage=False)
 
 
