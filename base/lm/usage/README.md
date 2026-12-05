@@ -127,10 +127,11 @@ same service home used to bind the ledger. The producer limits admission to
 4,096 rows of up to 8 KiB, including quarantined rows, and limits the database
 to 32,768 pages. These defaults bound the footprint of a prolonged outage
 while reserving space for a substantial local backlog. Concurrent writers
-share admission through a SQLite write transaction in WAL mode. Each staged
-write can wait up to five seconds for a lock. Three bounded backoff retries
-cover transient `SQLITE_BUSY` and `SQLITE_LOCKED` errors, including concurrent
-spool initialization. Each consumer processes
+share admission through a SQLite write transaction in WAL mode. A per-spool
+file lock serializes checking and enabling WAL mode across processes. It is
+released before the receipt transaction. Each staged write can wait up to five
+seconds for a SQLite lock. Three bounded backoff retries cover transient
+`SQLITE_BUSY` and `SQLITE_LOCKED` errors. Each consumer processes
 at most 16 rows per batch. Submissions wake the local consumer immediately.
 It rescans at least every 30 seconds when idle, which finds receipts from
 other processes even if their producers exited without signalling.

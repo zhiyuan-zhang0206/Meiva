@@ -33,6 +33,7 @@ from base.host.boundary.untyped import object_of
 from base.host.net.resilience import retry_sleep
 from base.lm.catalog import ModelCatalog
 from base.lm.usage import UsageFields, log_usage_fields
+from base.native_process.os_platform import LockTimeoutError, file_lock
 
 _ENTRY = TypeAdapter(UsageLedgerEntry)
 _COUNT = TypeAdapter(tuple[int])
@@ -85,13 +86,21 @@ class UsageReceiptStore:
     @contextmanager
     def _open(self) -> Generator[Connection]:
         with closing(connect(self.path, timeout=self.busy_seconds)) as conn, conn:
-            journal_mode = conn.execute("PRAGMA journal_mode")
-            (mode,) = _JOURNAL_MODE.validate_python(object_of(journal_mode.fetchone), strict=True)
-            if mode != "wal":
-                changed = conn.execute("PRAGMA journal_mode=WAL")
-                (mode,) = _JOURNAL_MODE.validate_python(object_of(changed.fetchone), strict=True)
-                if mode != "wal":
-                    raise OSError("usage receipt spool requires SQLite WAL mode")
+            try:
+                with file_lock(self.path.with_suffix(".init.lock"), timeout_s=self.busy_seconds):
+                    journal_mode = conn.execute("PRAGMA journal_mode")
+                    (mode,) = _JOURNAL_MODE.validate_python(
+                        object_of(journal_mode.fetchone), strict=True
+                    )
+                    if mode != "wal":
+                        changed = conn.execute("PRAGMA journal_mode=WAL")
+                        (mode,) = _JOURNAL_MODE.validate_python(
+                            object_of(changed.fetchone), strict=True
+                        )
+                        if mode != "wal":
+                            raise OSError("usage receipt spool requires SQLite WAL mode")
+            except LockTimeoutError as exc:
+                raise OSError("timed out initializing the usage receipt spool") from exc
             _ = conn.execute("PRAGMA synchronous=FULL")
             _ = conn.execute("PRAGMA max_page_count=32768")
             _ = conn.execute(_SCHEMA)

@@ -587,18 +587,23 @@ def _question_for_current_agent() -> list[dict[str, object]]:
 def test_bottom_rule_gap_is_halved(
     width: int, height: int, playwright_browser: Browser, frontend_target: str
 ) -> None:
-    ctx, page = _open_stubbed(playwright_browser, width, height, frontend_target)
+    ctx, page = _open_scripted_stream(playwright_browser, width, height, frontend_target)
     try:
-        viewport = page.locator(
-            '[data-testid="timeline-surface"] [data-slot="scroll-area-viewport"]'
-        ).first
-        viewport.evaluate("el => { el.scrollTop = el.scrollHeight; }")
-        page.wait_for_timeout(400)
-        expect(page.locator('[data-testid="pending-questions"]')).to_have_count(0)
-        band_box = page.locator('[data-testid="composer-band"]').bounding_box()
-        row_box = page.locator(".timeline-item").last.bounding_box()
-        assert band_box is not None and row_box is not None
-        gap = band_box["y"] - (row_box["y"] + row_box["height"])
+        surface = page.get_by_test_id("timeline-surface")
+        viewport = surface.locator('[data-slot="scroll-area-viewport"]').first
+        row = surface.locator('.timeline-item[data-item-id="1.32"]')
+        expect(row).to_be_visible(timeout=15_000)
+        expect(page.get_by_test_id("pending-questions")).to_have_count(0)
+        page.evaluate("() => document.fonts.ready")
+        gap = viewport.evaluate(
+            """(el) => {
+                if (el.scrollHeight <= el.clientHeight) throw new Error("timeline cannot scroll");
+                el.scrollTo({top: el.scrollHeight, behavior: "instant"});
+                const band = document.querySelector('[data-testid="composer-band"]');
+                const row = el.querySelector('.timeline-item[data-item-id="1.32"]');
+                return band.getBoundingClientRect().top - row.getBoundingClientRect().bottom;
+            }"""
+        )
         assert abs(gap - BOTTOM_RULE_GAP_PX) <= 1, (
             f"gap between the last row and the composer's rule is {gap:.2f}px at {width}px, "
             f"expected {BOTTOM_RULE_GAP_PX}px +-1 (the timeline's pb-6 plus the composer's "

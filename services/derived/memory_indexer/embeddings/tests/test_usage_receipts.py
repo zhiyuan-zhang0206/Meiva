@@ -353,7 +353,7 @@ def test_eight_processes_stage_all_receipts_without_busy_fallback(tmp_path: Path
         ]
         for job in jobs:
             result = job.result()
-            assert result.returncode == 0, result.stderr
+            assert result.returncode == 0, result.stderr.decode()
     assert store.backlog().pending == 800
 
 
