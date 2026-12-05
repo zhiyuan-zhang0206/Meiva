@@ -47,7 +47,6 @@ import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
 import { useApi, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
-import { TimelineHandoff } from "./timeline-handoff";
 
 // meiva:note
 // The home route splits in two: `page.tsx` is the composition root that reads every hook and
@@ -104,7 +103,7 @@ type TimelineViewState = Pick<
   | "retryTimeline"
 > & Partial<Pick<
   UseTimelineResult,
-  "liveCompact" | "prewarming" | "cancelBackgroundOlderLoad" | "sourceFresh" | "activeTurnStartedAt" | "serverClockOffsetMs"
+  "liveCompact" | "cancelBackgroundOlderLoad" | "sourceFresh" | "activeTurnStartedAt" | "serverClockOffsetMs"
 >>;
 
 // meiva:note
@@ -119,6 +118,7 @@ export interface HomePageProps {
   breakpoint: BreakpointView;
   sidebar: SidebarView;
   agents: AgentsView;
+  switchingConversation: boolean;
   inspector: InspectorView;
   settings: SettingsView;
   timeline: TimelineViewState;
@@ -139,6 +139,7 @@ const NO_PUBLICATIONS: readonly UserMessage[] = [];
 export function HomePageView(props: HomePageProps) {
   const {
     agents,
+    switchingConversation,
     AgentSidebar,
     bfcacheId,
     breakpoint,
@@ -237,6 +238,7 @@ export function HomePageView(props: HomePageProps) {
     <HomeContent
         activeId={activeId}
         activeAgent={activeAgent}
+        switchingConversation={switchingConversation}
         onUnhide={activeAgent?.display_to_user === false
           ? () => void setAgentVisibility(activeAgent.agent_id, true)
           : undefined}
@@ -314,6 +316,7 @@ export function HomePageView(props: HomePageProps) {
 interface HomeContentProps {
   activeId: number | null;
   activeAgent: AgentRow | undefined;
+  switchingConversation: boolean;
   onUnhide?: () => void;
   agentsLoading: boolean;
   showError: (msg: string) => void;
@@ -338,6 +341,7 @@ interface HomeContentProps {
 function HomeContent({
   activeId,
   activeAgent,
+  switchingConversation,
   onUnhide,
   agentsLoading,
   showError,
@@ -587,37 +591,31 @@ function HomeContent({
               {timelineText("historyUnmigrated")}
             </p>
           )}
-          <TimelineHandoff
-            agentId={activeId}
-            ready={sourceReady && !timeline.historyUnmigrated}
-            prewarming={isLoading && timeline.prewarming === true}
-          >
-            <TimelineView
-              key={activeId ?? "unselected"}
-              items={displayedItems}
-              compactBuffer={compactBuffer}
-              liveCompact={timeline.liveCompact}
-              threadKey={activeId != null ? String(activeId) : undefined}
-              scrollMemoryKey={`${bfcacheId}:agent:${activeId ?? "unselected"}`}
-              reloadRestore={reloadRestore}
-              streamingCode={streamingCode}
-              turnActive={timelineWorking}
-              activeTurnStartedAt={timeline.activeTurnStartedAt}
-              serverClockOffsetMs={timeline.serverClockOffsetMs}
-              hasMoreOlder={hasMoreOlder}
-              loadingOlder={loadingOlder}
-              readerLoadingOlder={readerLoadingOlder}
-              onLoadOlder={loadOlder}
-              onLoadAround={timeline.loadAround}
-              onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
-              loading={isLoading || (agentsLoading && activeId === null)}
-              maxWidthCss={contentColumnMaxWidth}
-              onOpeningShown={onOpeningShown}
-              reveal={openedQuiet ? NO_UNREAD_REVEAL : seenReveal}
-              onQuote={acceptQuote}
-              bottomOverlayHeight={bottomOverlayHeight}
-            />
-          </TimelineHandoff>
+          <TimelineView
+            key={activeId ?? "unselected"}
+            items={displayedItems}
+            compactBuffer={compactBuffer}
+            liveCompact={timeline.liveCompact}
+            threadKey={activeId != null ? String(activeId) : undefined}
+            scrollMemoryKey={`${bfcacheId}:agent:${activeId ?? "unselected"}`}
+            reloadRestore={reloadRestore}
+            streamingCode={streamingCode}
+            turnActive={timelineWorking}
+            activeTurnStartedAt={timeline.activeTurnStartedAt}
+            serverClockOffsetMs={timeline.serverClockOffsetMs}
+            hasMoreOlder={hasMoreOlder}
+            loadingOlder={loadingOlder}
+            readerLoadingOlder={readerLoadingOlder}
+            onLoadOlder={loadOlder}
+            onLoadAround={timeline.loadAround}
+            onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
+            loading={isLoading || (agentsLoading && activeId === null)}
+            maxWidthCss={contentColumnMaxWidth}
+            onOpeningShown={onOpeningShown}
+            reveal={openedQuiet ? NO_UNREAD_REVEAL : seenReveal}
+            onQuote={acceptQuote}
+            bottomOverlayHeight={bottomOverlayHeight}
+          />
           <HeaderBar
             label={activeLabel}
             onUnhide={onUnhide}
@@ -642,6 +640,7 @@ function HomeContent({
           <div
             ref={dockSlotRef}
             data-testid="composer-dock-slot"
+            inert={switchingConversation}
             className="relative z-20 shrink-0 bg-background"
             style={{ height: COMPOSER_REST_HEIGHT_CSS }}
           >

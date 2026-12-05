@@ -293,28 +293,37 @@ def _wait_background_turn_synced(gateway_url: str, agent_id: int, page: Page, pr
     page.wait_for_timeout(300)
 
 
-def _switch_during_prewarm(page: Page, agent_id: int, *, times_out: bool) -> None:
+def _switch_during_prewarm(page: Page, prior_id: int, agent_id: int, *, times_out: bool) -> None:
     page.evaluate(
         """({ id, timeout }) => {
           const surface = document.querySelector('[data-testid="timeline-surface"]');
           const oldColumn = surface.querySelector('[data-timeline-column]');
-          const state = { hidden: 0, spinner: 0, firstSelection: null, loadingAfterMs: null };
+          const dock = surface.querySelector('[data-testid="composer-dock-slot"]');
+          const state = {
+            hidden: 0, spinner: 0, firstSelection: null, loadingAfterMs: null, mismatch: null,
+          };
           let active = true;
           const sample = () => {
             const col = surface.querySelector('[data-timeline-column]');
             const spinner = surface.querySelector('[data-testid="cold-load-spinner"]');
             if (col && getComputedStyle(col).visibility === 'hidden') state.hidden += 1;
             if (spinner) state.spinner += 1;
+            const title = surface.querySelector('header .truncate')?.textContent;
+            const titleId = title?.match(/^Agent #([0-9]+)/)?.[1];
+            const timelineId = col?.dataset.threadKey;
+            const inspectorId = document.querySelector('[data-testid="shared-inspector"]')?.dataset.agentId;
+            if (!state.mismatch && (!titleId || titleId !== timelineId || titleId !== inspectorId)) {
+              state.mismatch = { titleId, timelineId, inspectorId };
+            }
             if (!state.firstSelection) {
-              const title = surface.querySelector('header .truncate')?.textContent;
               const row = document.querySelector('.agent-row-pill-active button');
               const rowLabel = row?.querySelector('.truncate')?.textContent;
-              if (title === 'Agent #' + id &&
-                  (rowLabel === '#' + id || rowLabel?.startsWith('#' + id + ' ·'))) {
+              if (rowLabel === '#' + id || rowLabel?.startsWith('#' + id + ' ·')) {
                 state.firstSelection = {
                   at: performance.now(),
                   oldVisible: col === oldColumn && getComputedStyle(col).visibility === 'visible',
-                  oldInert: Boolean(oldColumn.closest('[inert]')),
+                  titleId,
+                  composerInert: dock.inert,
                   loading: Boolean(spinner),
                 };
                 if (!timeout) window.__prewarmGate.release();
@@ -327,7 +336,7 @@ def _switch_during_prewarm(page: Page, agent_id: int, *, times_out: bool) -> Non
           const observer = new MutationObserver(sample);
           observer.observe(document.body, {
             subtree: true, childList: true, characterData: true, attributes: true,
-            attributeFilter: ['class', 'style', 'data-testid', 'inert'],
+            attributeFilter: ['class', 'style', 'data-testid', 'data-thread-key', 'data-agent-id', 'inert'],
           });
           const tick = () => {
             if (!active) return;
@@ -348,9 +357,11 @@ def _switch_during_prewarm(page: Page, agent_id: int, *, times_out: bool) -> Non
     _sidebar_row(page, agent_id).click()
     _ = page.wait_for_function("() => window.__prewarmTransition.firstSelection !== null")
     first = cast(
-        dict[str, bool | float], page.evaluate("() => window.__prewarmTransition.firstSelection")
+        dict[str, str | bool | float],
+        page.evaluate("() => window.__prewarmTransition.firstSelection"),
     )
-    assert first["oldVisible"] and first["oldInert"] and not first["loading"], first
+    assert first["titleId"] == str(prior_id), first
+    assert first["oldVisible"] and first["composerInert"] and not first["loading"], first
 
     if times_out:
         expect(page.get_by_test_id("cold-load-ring")).to_be_visible(timeout=5_000)
@@ -363,6 +374,22 @@ def _switch_during_prewarm(page: Page, agent_id: int, *, times_out: bool) -> Non
 
     expect(page.get_by_text("First prompt on A", exact=True)).to_have_count(0)
     expect(page.get_by_test_id("cold-load-ring")).to_have_count(0)
+    expect(page.get_by_test_id("shared-inspector")).to_have_attribute(
+        "data-agent-id", str(agent_id)
+    )
+    expect(page.get_by_test_id("composer-dock-slot")).not_to_have_attribute("inert", "")
+
+
+def _assert_switch_frames(page: Page, *, times_out: bool) -> None:
+    flash_counts = cast(dict[str, int], page.evaluate("() => window.__stopFlashProbe()"))
+    mismatch = cast(
+        dict[str, str] | None, page.evaluate("() => window.__prewarmTransition.mismatch")
+    )
+    assert mismatch is None, f"Conversation ownership differed within a frame: {mismatch}"
+    if not times_out:
+        assert flash_counts == {"hidden": 0, "spinner": 0}, (
+            f"Expected 0 hidden/spinner frames on early V2 A->B->A switch, got {flash_counts}"
+        )
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
@@ -378,6 +405,7 @@ def test_visible_v2_agents_switch_with_zero_http_and_live_background_updates(
     agent_b = cast(dict[str, int], resp.json())["id"]
     _assert_v2_stream_active(agent_a)
     _assert_v2_stream_active(agent_b)
+    page.set_viewport_size({"width": 1440, "height": 900})
 
     _ = page.add_init_script(
         f'(() => {{ const path = "/api/agents/{agent_b}/timeline/v2";'
@@ -421,19 +449,19 @@ def test_visible_v2_agents_switch_with_zero_http_and_live_background_updates(
     page.click('[data-testid="composer-send"]')
     expect(page.get_by_text(REPLY_TEXT, exact=True)).to_be_visible(timeout=45_000)
     _wait_agent_idle(e2e_env.gateway_url, agent_a, page)
+    inspector = page.get_by_test_id("open-inspector")
+    if inspector.get_attribute("aria-pressed") == "false":
+        inspector.click()
+    expect(page.get_by_test_id("shared-inspector")).to_have_attribute("data-agent-id", str(agent_a))
     _ = page.wait_for_function("() => window.__prewarmGate.held")
     stream_urls.clear()
     timeline_urls.clear()
 
-    _switch_during_prewarm(page, agent_b, times_out=prewarm_times_out)
+    _switch_during_prewarm(page, agent_a, agent_b, times_out=prewarm_times_out)
     _sidebar_row(page, agent_a).click()
     expect(page.get_by_text(REPLY_TEXT, exact=True)).to_be_visible(timeout=10_000)
 
-    flash_counts = cast(dict[str, int], page.evaluate("() => window.__stopFlashProbe()"))
-    if not prewarm_times_out:
-        assert flash_counts == {"hidden": 0, "spinner": 0}, (
-            f"Expected 0 hidden/spinner frames on early V2 A->B->A switch, got {flash_counts}"
-        )
+    _assert_switch_frames(page, times_out=prewarm_times_out)
 
     assert timeline_urls == [], (
         f"Expected 0 /timeline/v2 requests on hot switch, got {timeline_urls}"

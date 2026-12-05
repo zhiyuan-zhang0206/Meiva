@@ -35,6 +35,7 @@ import {
   remarkCjkLinkBoundary,
   remarkGfmTablePipes,
 } from "@/lib/markdown/remark-plugins";
+import { PresentedAgentContext } from "@/lib/state/presented-agent";
 import { useStore } from "@/lib/state/store";
 import { cn } from "@/lib/format/utils";
 
@@ -236,15 +237,16 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
 }: ChatMarkdownProps) {
   const [math, setMath] = useState<MarkdownMath | null>(null);
   const mathSource = useMarkdownMath();
-  const activeId = useStore((s) => s.activeId);
+  const presentedId = useContext(PresentedAgentContext);
+  const workspaceAgentId = useStore((s) => presentedId === undefined ? s.activeId : presentedId);
 
   const defaultOpenFile = useCallback(
     (path: string, lineRange?: string) => {
-      if (activeId !== null) {
-        useWorkspaceFileStore.getState().openFile({ agentId: activeId, path, lineRange });
+      if (workspaceAgentId !== null) {
+        useWorkspaceFileStore.getState().openFile({ agentId: workspaceAgentId, path, lineRange });
       }
     },
-    [activeId],
+    [workspaceAgentId],
   );
 
   const effectiveOpenFile = onOpenFile ?? defaultOpenFile;
@@ -253,9 +255,9 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
     () =>
       createDefaultComponents(effectiveOpenFile, (src) => {
         if (resolveImageUrl) return resolveImageUrl(src);
-        return resolveUrl ? src : markdownImageUrl(src, activeId, API_BASE);
+        return resolveUrl ? src : markdownImageUrl(src, workspaceAgentId, API_BASE);
       }),
-    [effectiveOpenFile, resolveImageUrl, resolveUrl, activeId],
+    [effectiveOpenFile, resolveImageUrl, resolveUrl, workspaceAgentId],
   );
 
   const needsMath = hasMathSyntax(content);

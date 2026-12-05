@@ -46,8 +46,8 @@ interface UISlice {
   mobileInspectorOpen: boolean;
   setMobileInspectorOpen: (open: boolean) => void;
 
-  inspectorFocus: InspectorActivitySection | null;
-  setInspectorFocus: (section: UISlice["inspectorFocus"]) => void;
+  inspectorFocus: { agentId: number; section: InspectorActivitySection } | null;
+  setInspectorFocus: (request: UISlice["inspectorFocus"]) => void;
 
   /** Inspector aggregate window. Session-scoped selection for the panel's
    *  cost and activity reads; null = all time. */
@@ -138,7 +138,7 @@ export const useStore = create<Store>()((set) => ({
   setMobileInspectorOpen: (open) => set({ mobileInspectorOpen: open }),
 
   inspectorFocus: null,
-  setInspectorFocus: (section) => set({ inspectorFocus: section }),
+  setInspectorFocus: (request) => set({ inspectorFocus: request }),
 
   inspectorHours: 24,
   setInspectorHours: (hours) => set({ inspectorHours: hours }),
