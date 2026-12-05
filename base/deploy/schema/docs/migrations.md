@@ -147,9 +147,10 @@ in dependency order before deploying the retirement migration:
    and legacy settings.
 
 The retirement migration requires all three markers and settled old lifecycle
-commands. It consumes any remaining fenced inbox rows, preserves the historical
-recovery halt exception as durable state, and narrows the live status contract
-to `running` and `idling`. Historical terminate and resurrect commands remain
+commands. It consumes remaining fenced inbox rows and leaves claimed restarts
+available for the host to finish. Recovery halt state carries forward and keeps
+blocking background wakes. The live status contract narrows to `running` and
+`idling`. Historical terminate and resurrect commands remain
 readable as done rows. The fresh baseline includes all four effects. The legacy
 settings marker verifies the cleared field on a pre-retirement database and the
 absent column on a retired schema. The column drop requires a coordinated

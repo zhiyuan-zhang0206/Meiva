@@ -1,8 +1,8 @@
 # meiva:note
 # One permanent provider rejection, or one external-harness turn halted without an answer (quota
-# exhaustion, a stalled turn), stops background wakes. A fresh chat, an operator restart or explicit
-# operator resurrection may try again after a fix (a quota reset, a top-up); successful model progress
-# clears the durable halt, and releasing the agent (`release_resources`) clears any active recovery
+# exhaustion, a stalled turn), stops background wakes. A fresh operator chat or restart can retry
+# under the recovery gates. Successful model progress clears the durable halt, and releasing the
+# agent (`release_resources`) clears any active recovery
 # halt. No reset time is read from the provider and no timer resumes the agent. No billing batch
 # recovery is provided.
 

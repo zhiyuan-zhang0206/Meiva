@@ -17,7 +17,8 @@ BEGIN
     END IF;
 END $$;
 
--- Preserve the completed external terminate cutoff before removing it from readers.
+-- Preserve the external terminate cutoff for fenced inbounds. A claimed
+-- restart already passed the cutoff and still needs its normal completion.
 WITH cutoffs AS (
     SELECT agent_id, max(id) AS last_terminate
     FROM public.inbound_messages
@@ -32,26 +33,8 @@ SET status = 'done',
         || jsonb_build_object('consumed_without_execution', true)
 FROM cutoffs
 WHERE m.agent_id = cutoffs.agent_id AND m.id < cutoffs.last_terminate
-  AND m.status IN ('pending', 'claimed');
-
--- A completed terminate at or after the halt already exempted it from admission.
--- Preserve cooldowns owned by other recovery paths.
-UPDATE public.agents_meta AS m
-SET permanent_reject_streak = 0,
-    last_permanent_reject_reason = NULL,
-    recovery_halted_at = NULL,
-    wake_suppressed_until = CASE WHEN wake_suppress_reason = 'permanent_provider_reject'
-        THEN NULL ELSE wake_suppressed_until END,
-    wake_suppress_reason = CASE WHEN wake_suppress_reason = 'permanent_provider_reject'
-        THEN NULL ELSE wake_suppress_reason END
-WHERE m.permanent_reject_streak >= 1 AND m.recovery_halted_at IS NOT NULL
-  AND EXISTS (
-      SELECT FROM public.inbound_messages AS t
-      WHERE t.agent_id = m.id AND t.kind = 'terminate' AND t.status = 'done'
-        AND t.payload->'lifecycle_result' IS NULL
-        AND t.payload->>'consumed_without_execution' IS DISTINCT FROM 'true'
-        AND COALESCE(t.claimed_at, t.created_at) >= m.recovery_halted_at
-  );
+  AND m.status IN ('pending', 'claimed')
+  AND NOT (m.kind = 'restart' AND m.status = 'claimed');
 
 DROP TRIGGER agents_meta_cancel_schedules ON public.agents_meta;
 DROP FUNCTION public.cancel_agent_schedules_on_termination();
