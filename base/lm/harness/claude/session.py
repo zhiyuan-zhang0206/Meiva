@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from typing import Protocol, assert_never
 
 import claude_agent_sdk
@@ -53,6 +54,7 @@ from base.lm.harness.claude.mapping import (
 from base.lm.harness.claude.options import option_values
 from base.lm.harness.claude.reconciliation.transcript import claude_home, reconcile_inputs
 from base.lm.harness.claude.settle import RunningTurn, settle_result
+from base.lm.harness.claude.transcript.window import OpeningInputRecord
 from base.lm.harness.delivery import HarnessInput, InputPhase, Reconciliation, validated_batch
 from base.lm.harness.events import (
     AckSignal,
@@ -91,14 +93,7 @@ from base.lm.harness.session import (
 )
 
 # meiva:note
-# One session is one turn engine with three boundaries. Inbound is `deliver()`: every input is
-# written with its own uuid and the CLI's echo of that uuid is the proof the model has it. Turns are
-# observed from echoes and `ResultMessage`s, not from our submissions (see `delivery.py`), so a turn the
-# CLI starts on its own is a turn like any other. Ordinary `submit()` still waits for its turn's
-# result. Outbound is one event stream with one consumer; text deltas are droppable under lag,
-# control events are not. Cancellation is a control message plus an assertion:
-# `interrupt()` reports whether the tool's child processes were actually reaped, and
-# `settled=None` when the CLI pid is unobservable — never a silent pass.
+# Claude supplies turn evidence through live events or a recorded opening input.
 # meiva:link base/lm/harness/claude/docs/claude.md
 CANCEL_POLL_SECONDS = 0.02
 # meiva:note
@@ -174,6 +169,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         # meiva:link base/lm/harness/docs/harness.md
         self._cli_path: str | None = None if sdk is not None else config.cli_path
         self._client: ClaudeClientProtocol | None = None
+        self._resume_candidate: str | None = None
         self._cli_pid: int | None = None
         # meiva:note
         # The tasks the CLI says are running: started and not yet reported terminal.
@@ -202,6 +198,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             evidence = await clone_claude(self._clone_journal(origin), home, origin)
         if evidence is not None and resume is None:
             resume = await self._bind_clone(evidence)
+        self._resume_candidate = resume
         client = self._sdk.ClaudeSDKClient(options=self._build_options(resume))
         await client.connect()
         self._client = client
@@ -274,27 +271,15 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         return self._cli_pid
 
     # meiva:note
-    # Hand a batch to the CLI, in order, each with its own uuid. A successful write is a weak receipt
-    # (`InputReceived`, WEAK): the CLI may still hold the message in its queue, and it reaches the model
-    # at the next tool boundary or, when the turn has no tool left to cross, as a turn of its own after
-    # this one ends. The echo is what says which happened. Nothing is refused: the CLI accepts input
-    # in any state, including after an interrupt, where a queued input revives as a new turn.
+    # A write earns only a weak receipt. The CLI can absorb it at the next tool boundary
+    # or revive it in its own turn, including after an interrupt.
     # meiva:link base/lm/harness/docs/delivery.md
     async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
-        batch = validated_batch(inputs)
-        if self._closed:
-            raise SessionClosedError("session is closed")
-        if self._auth_invalidated:
-            raise SessionClosedError("Claude session authentication failed; start a new session")
-        _ = self._require_client()
-        for entry in batch:
+        for entry in validated_batch(inputs):
             await self._send(entry)
 
     # meiva:note
-    # What an input was written behind: the turn that was open, or the inputs still unsettled when no
-    # turn has opened yet (a write that lands right behind the write that starts a turn). Nothing in
-    # front of it means the input starts the turn itself; anything in front means that if the CLI does
-    # not absorb it, it revives as a turn of its own.
+    # A write behind an unsettled input or an open turn can be absorbed or revived.
     def _send_scope(self) -> str | None:
         if self._open is not None:
             return self._open.turn_id
@@ -305,23 +290,68 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         return "unsettled-inputs" if unsettled else None
 
     async def _send(self, entry: HarnessInput) -> None:
+        sequence = self._turn_seq
+        record = await self._capture_opening_record() if self._send_scope() is None else None
+        if self._closed:
+            raise SessionClosedError("session is closed")
+        if self._auth_invalidated:
+            raise SessionClosedError("Claude session authentication failed; start a new session")
         client = self._require_client()
-        self._ledger = self._ledger.sent(entry.key, scope=self._send_scope())
-        self._uuid_keys[key_uuid(entry.key)] = entry.key
+        scope = self._send_scope()
+        self._ledger = self._ledger.sent(entry.key, scope=scope)
+        wire_id = key_uuid(entry.key)
+        self._uuid_keys[wire_id] = entry.key
         try:
             await client.query(_one_message(user_message(entry)))
         except Exception:
             self._apply(self._ledger.lost(entry.key))
             raise
+        submitted_at = self._monotonic()
         self._apply(self._ledger.received(entry.key, AckSignal.WEAK))
+        if record is not None and scope is None and not self._answering:
+            _ = self._spawn(self._observe_opening_record(record, entry.key, sequence, submitted_at))
+
+    async def _capture_opening_record(self) -> OpeningInputRecord | None:
+        session_id = self._session_id or self._resume_candidate
+        if not session_id or self._answering:
+            return None
+        return await asyncio.to_thread(
+            OpeningInputRecord.capture,
+            self.config.auth.config_dir,
+            self._environ,
+            self.config.cwd,
+            session_id,
+        )
+
+    def _awaiting_opening_record(self, session_id: str, key: str, sequence: int) -> bool:
+        return (
+            self._reader is not None
+            and not self._reader.done()
+            and self._session_id in (None, session_id)
+            and self._turn_seq == sequence
+            and self._open is None
+            and not self._closed
+            and not self._answering
+            and self._ledger.phase(key) is InputPhase.RECEIVED
+        )
+
+    async def _observe_opening_record(
+        self, record: OpeningInputRecord, key: str, sequence: int, submitted_at: float
+    ) -> None:
+        still_waiting = partial(self._awaiting_opening_record, record.session_id, key, sequence)
+        if await record.wait_for(
+            key_uuid(key),
+            self._clock,
+            still_waiting,
+            session_bound=lambda: self._session_id == record.session_id,
+            agent_id=self.agent_id,
+            submitted_at=submitted_at,
+        ):
+            self._accept_input(key)
 
     # meiva:note
-    # The CLI ends the turn's foreground commands itself; the adapter waits for them to be gone and
-    # reports whether they are (`settled`). What it waits for is the turn's tool processes
-    # (`ChildProbe.tool_processes`): the MCP servers and other helpers the CLI starts, even in the
-    # middle of a turn, are not the turn's work and neither wait nor report. A background command is
-    # not the turn's work either: when the CLI announces a task (`TaskStarted`), the tool processes
-    # running at that moment are claimed for it and left out. Nothing is signalled here.
+    # The CLI interrupts its own foreground commands. The adapter waits for those tool processes,
+    # excluding helpers and tools attributed to background tasks, before reporting settlement.
     # meiva:link base/lm/harness/docs/harness.md
     async def interrupt(self, *, turn_id: str | None = None) -> CancelReport:
         if not self._open_turn_named(turn_id):
@@ -482,6 +512,11 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             origin = _origin_kind(message)
             if self._open is None and origin not in (None, "human"):
                 _ = self._open_harness_turn(origin)
+            return
+        self._accept_input(key)
+
+    def _accept_input(self, key: str) -> None:
+        if self._ledger.phase(key) is InputPhase.IN_CONTEXT:
             return
         self._echo_seen = True
         if self._open is None:

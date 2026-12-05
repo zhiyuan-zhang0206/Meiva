@@ -423,6 +423,7 @@ export class RuntimeTimelineStore {
             payload: event.body.text,
             source: event.body.source ?? null,
             inbound_id: event.body.inbound_id ?? null,
+            browser_send_id: event.body.browser_send_id ?? null,
             created_at: event.body.created_at ?? null,
             quote: event.body.quote ?? null,
             images: event.body.images ?? null,

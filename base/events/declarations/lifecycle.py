@@ -31,6 +31,11 @@ class HarnessTimingAmbiguous(TypedDict):
     count: int
 
 
+class ClaudeOpeningInputRecordConfirmed(TypedDict):
+    wire_id: str
+    submit_to_accept_ms: float
+
+
 class AgyAcpStartup(TypedDict):
     resumed: bool
     spawn_ms: float
@@ -210,6 +215,12 @@ EVENTS: dict[str, EventSpec] = {
         "harness's own durable record: in_context settles it, not_found returns it to the queue to "
         "be delivered again, persisted_undelivered leaves it claimed for the harness to deliver",
         tier="noise",
+    ),
+    "claude_opening_input_record_confirmed": telemetry_event(
+        "claude_opening_input_record_confirmed",
+        "a Claude opening input was confirmed by its newly appended transcript row before the "
+        "live echo, with the wire UUID and time from the SDK query returning to the confirmation",
+        payload=ClaudeOpeningInputRecordConfirmed,
     ),
     "harness_reconcile_failed": telemetry_event(
         "harness_reconcile_failed",

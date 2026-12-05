@@ -194,6 +194,7 @@ class NativeDrafts:
             enqueue=enqueue,
             source=item.source,
             inbound_id=item.inbound_id,
+            browser_send_id=item.browser_send_id,
         )
         self._mark_dirty(force=True)
 

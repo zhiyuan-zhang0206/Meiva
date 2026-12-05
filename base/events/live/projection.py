@@ -365,6 +365,10 @@ class TimelineHead(_Base):
     freshness: Literal["fresh", "stale"]
 
 
+def _omit_none(value: object) -> bool:
+    return value is None
+
+
 class TimelineDraft(_Base):
     role: Literal["timeline_draft"] = "timeline_draft"
     agent_id: AgentId
@@ -381,6 +385,7 @@ class TimelineDraft(_Base):
     done: bool | None = None
     source: str | None = None
     inbound_id: int | None = None
+    browser_send_id: str | None = Field(default=None, exclude_if=_omit_none)
     is_error: bool | None = None
 
     @model_validator(mode="after")

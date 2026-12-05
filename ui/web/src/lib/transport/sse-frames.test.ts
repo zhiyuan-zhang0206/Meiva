@@ -101,6 +101,7 @@ describe("timeline signal parsing", () => {
         done: true,
         source: "user",
         inbound_id: 42,
+        browser_send_id: "web-send:fixture",
         is_error: false,
       }),
     ).toEqual({
@@ -119,6 +120,7 @@ describe("timeline signal parsing", () => {
       done: true,
       source: "user",
       inbound_id: 42,
+      browser_send_id: "web-send:fixture",
       is_error: false,
     });
   });

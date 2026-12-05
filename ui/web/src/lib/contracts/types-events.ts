@@ -232,6 +232,7 @@ export interface TimelineDraftEvent extends BaseEvent {
   readonly done?: boolean | null;
   readonly source?: string | null;
   readonly inbound_id?: number | null;
+  readonly browser_send_id?: string | null;
   readonly is_error?: boolean | null;
 }
 

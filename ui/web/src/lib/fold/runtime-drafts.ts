@@ -29,6 +29,7 @@ export interface RuntimeDraftBlock {
   readonly done: boolean;
   readonly source: string | null;
   readonly inboundId: number | null;
+  readonly browserSendId: string | null;
   readonly isError: boolean | null;
 }
 
@@ -77,6 +78,7 @@ export function projectRuntimeDraftItem(
         ...timing,
         source: draft.source ?? "user",
         inbound_id: draft.inboundId,
+        browser_send_id: draft.browserSendId,
         partial: true,
         show_timestamp: false,
       };
@@ -292,6 +294,7 @@ export class RuntimeDraftBook {
         done,
         source: block.source ?? existing?.source ?? null,
         inboundId: block.inbound_id ?? existing?.inboundId ?? null,
+        browserSendId: block.browser_send_id ?? existing?.browserSendId ?? null,
         isError: block.is_error ?? existing?.isError ?? null,
       });
     }
@@ -375,6 +378,7 @@ export class RuntimeDraftBook {
       done,
       source: event.source ?? previous?.source ?? null,
       inboundId: event.inbound_id ?? previous?.inboundId ?? null,
+      browserSendId: event.browser_send_id ?? previous?.browserSendId ?? null,
       isError: event.is_error ?? previous?.isError ?? null,
     });
     return true;

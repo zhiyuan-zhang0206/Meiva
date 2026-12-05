@@ -44,7 +44,7 @@ from base.events.live.bus import EventBus
 from base.native_process.runtime_incarnation import NATIVE_STOP_TARGET, NativeInterruptTarget
 from base.telemetry.audit_events import prepare_event_log, record_audit
 from ops import lifecycle as ops
-from ops.agents import get_agent_status
+from ops.agents import get_agent_status, read_agent_status
 
 
 class ChatDelivery(NamedTuple):
@@ -107,6 +107,7 @@ async def deliver_chat_inbound(
         return ChatDelivery(status, None)
     receipt, content = inbound
     return await _finish_chat_delivery(
+        pool,
         db,
         bus,
         agent_id,
@@ -119,6 +120,7 @@ async def deliver_chat_inbound(
 
 
 async def _finish_chat_delivery(
+    pool: ConnectionPool,
     db: Database,
     bus: EventBus,
     agent_id: int,
@@ -142,10 +144,15 @@ async def _finish_chat_delivery(
             await ops.publish_inbound_arrived(
                 bus, agent_id, receipt.inbound_id, "chat", source, content
             )
-        status = await asyncio.to_thread(get_agent_status, db, agent_id)
+        status = await asyncio.to_thread(_read_delivery_status, pool, agent_id)
     except Exception as exc:
         raise ChatInboundCommittedError(receipt, client_message_id, exc) from exc
     return ChatDelivery(status, receipt.inbound_id)
+
+
+def _read_delivery_status(pool: ConnectionPool, agent_id: int) -> AgentStatus:
+    with pool.connection() as conn:
+        return read_agent_status(conn, agent_id)
 
 
 async def reconcile_chat_delivery(
@@ -161,8 +168,9 @@ async def reconcile_chat_delivery(
 ) -> ChatDelivery | None:
     """Resolve an uncertain send and heal any still-pending delivery tail.
 
-    Receipt lookup is immutable and side-effect free. When the row is still
-    pending, repeating the best-effort wake and live announcement closes the crash interval after COMMIT and before those
+    The target check and receipt lookup share a connection and perform no writes.
+    When the row is still pending, repeating the best-effort wake and live
+    announcement closes the crash interval after COMMIT and before those
     effects. A claimed/done row returns its receipt without reviving stale work.
     """
     receipt = await asyncio.to_thread(
@@ -177,6 +185,7 @@ async def reconcile_chat_delivery(
     if receipt is None:
         return None
     return await _finish_chat_delivery(
+        pool,
         db,
         bus,
         agent_id,
@@ -227,6 +236,7 @@ def _reconcile_blocking(
     payload: dict[str, object] | None,
 ) -> ChatInboundReceipt | None:
     with pool.connection() as conn:
+        _ = read_agent_status(conn, agent_id)
         return reconcile_chat_inbound(
             conn,
             client_message_id=client_message_id,
@@ -295,7 +305,8 @@ async def deliver_interrupt(
         _interrupt_blocking, pool, db, bus, agent_id, message, source, provenance
     )
     if delivery.chat is not None and message is not None:
-        await _finish_chat_delivery(
+        _ = await _finish_chat_delivery(
+            pool,
             db,
             bus,
             agent_id,

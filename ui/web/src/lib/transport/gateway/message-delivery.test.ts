@@ -66,7 +66,7 @@ describe("sendMessage", () => {
     await vi.waitFor(() => expect(gateway.requests).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(10_000);
 
-    await expect(delivery).resolves.toEqual({ status: "running", inbound_id: 77 });
+    await expect(delivery).resolves.toEqual({ status: "running", inbound_id: 77, reconciled: true });
     expect(gateway.requests.map((request) => request.path)).toEqual([
       "/api/agents/3/messages",
       "/api/agents/3/messages/reconcile",
@@ -83,7 +83,7 @@ describe("sendMessage", () => {
     await vi.waitFor(() => expect(rig.responses).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(10_000);
 
-    await expect(delivery).resolves.toEqual({ status: "running", inbound_id: 77 });
+    await expect(delivery).resolves.toEqual({ status: "running", inbound_id: 77, reconciled: true });
     expect(gateway.requests[1].path).toMatch(/\/messages\/reconcile$/);
   });
 
@@ -155,7 +155,7 @@ it("reconciles the exact selected quote snapshot with the same key", async () =>
   const delivery = rig.api.sendMessage(3,"question","quote-key",quote);
   await vi.waitFor(() => expect(gateway.requests).toHaveLength(1));
   await vi.advanceTimersByTimeAsync(10_000);
-  await expect(delivery).resolves.toEqual({status:"running",inbound_id:77});
+  await expect(delivery).resolves.toEqual({status:"running",inbound_id:77,reconciled:true});
   expect(gateway.requests).toHaveLength(2);
   expect(gateway.requests[0].body).toBe(gateway.requests[1].body);
   const payload: unknown = JSON.parse(gateway.requests[0].body);

@@ -311,6 +311,38 @@ async def test_badge_publish_happens_after_commit(
     )
 
 
+async def test_delivery_reads_status_after_live_publication(
+    db_conn: psycopg.Connection,
+    database_gate: ProcessDbGate,
+    redis_url: str,
+) -> None:
+    tid = _seed_agent(db_conn, "idling", machine="runner")
+
+    class PublishingRedis:
+        async def publish(self, _channel: str, _text: str, *, auth_retry: bool) -> int:
+            _ = db_conn.execute("UPDATE agents_meta SET status = 'running' WHERE id = %s", (tid,))
+            db_conn.commit()
+            return 0
+
+    bus = EventBus(
+        EventBusConfig(redis_url=redis_url, events_channel="delivery-test"),
+        rng=seeded_rng(),
+        timers=SYSTEM_TIMERS,
+        open_async_redis=async_redis_factory(PublishingRedis),
+    )
+    with _sync_pool() as pool:
+        delivery = await deliver_chat_inbound(
+            pool,
+            Database.from_settings(gate=database_gate),
+            bus,
+            tid,
+            prepare=lambda _conn: "check response status",
+        )
+
+    assert delivery.status is AgentStatus.RUNNING
+    assert delivery.inbound_id is not None
+
+
 async def test_cancelled_caller_can_reconcile_the_committed_chat(
     db_conn: psycopg.Connection,
     database_gate: ProcessDbGate,

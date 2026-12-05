@@ -18,6 +18,7 @@ from base.agents.messages.quote import RuntimeQuoteEvidence
 from base.agents.runtime_events import reader
 from base.agents.runtime_events.live_drafts import read_live_drafts
 from base.agents.to_user.delivery.store import delivery_mode
+from base.api_contracts.idempotency import browser_send_id
 from base.api_contracts.runtime_event import (
     ActiveDraftBlock,
     OpaqueId,
@@ -382,6 +383,9 @@ def event_body(kind: RuntimeEventKind, item: TimelineItem) -> RuntimeEventBody:
                 created_at=item.created_at,
                 source=item.source,
                 inbound_id=item.inbound_id,
+                browser_send_id=(
+                    browser_send_id(item.browser_send_id) if item.source == "user" else None
+                ),
                 quote=item.quote,
                 images=item.images,
                 image_dimensions=item.image_dimensions,

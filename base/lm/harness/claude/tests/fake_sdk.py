@@ -245,6 +245,8 @@ class FakeClaudeSDKClient:
             else self.options.resume or self._sdk.new_session_id
         )
         self._sdk.stored_sessions.add(reported)
+        if self._sdk.defer_init:
+            return
         self._emit(
             SystemMessage(
                 subtype="init",
@@ -427,9 +429,16 @@ class FakeClaudeSDKClient:
 
 
 class FakeSDK:
-    def __init__(self, scripts: list[list[Any]] | None = None, *, cli_pid: int = 4242) -> None:
+    def __init__(
+        self,
+        scripts: list[list[Any]] | None = None,
+        *,
+        cli_pid: int = 4242,
+        defer_init: bool = False,
+    ) -> None:
         self.scripts: list[list[Any]] = list(scripts or [])
         self.cli_pid = cli_pid
+        self.defer_init = defer_init
         # meiva:note
         # The real SDK terminates its CLI before `disconnect()` returns; a fake that
         # left it alive would make every close test wait out the adapter's settle

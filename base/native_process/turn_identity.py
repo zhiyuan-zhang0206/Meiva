@@ -29,6 +29,7 @@ class ClaimedInput:
     text: str
     source: str | None
     inbound_id: int | None
+    browser_send_id: str | None = None
 
 
 # meiva:note

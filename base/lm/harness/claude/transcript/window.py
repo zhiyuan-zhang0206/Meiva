@@ -1,15 +1,28 @@
 from __future__ import annotations
 
+import asyncio
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from os import fstat
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.reconciliation.transcript import claude_home
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
+from base.lm.harness.delivery import ReconciliationUnavailableError
+from base.lm.harness.session import SessionClock
 from base.lm.harness.session.transcript.entries import Anomaly, AnyEntry, InputRow
-from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows, stamp_of
+from base.lm.harness.session.transcript.record_file import (
+    BLOCK_BYTES,
+    FileRow,
+    Position,
+    UnreadRows,
+    rows_after,
+    stamp_of,
+)
+from base.log import logger
 
 # meiva:note
 # The Claude half of reading a session's timeline at the moment it is asked for: where the main record
@@ -22,6 +35,8 @@ from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows, 
 # meiva:link base/lm/harness/docs/transcript-projection.md
 
 CLI = "Claude Code"
+_OPENING_RECHECK_SECONDS = (0.05, 0.1, 0.2, 0.4, 0.8)
+_OPENING_ANCHOR_BYTES = 64
 
 
 def wire_id(key: str) -> str:
@@ -59,6 +74,93 @@ def transcript_path(claude_home: Path, workspace: Path, session_id: str) -> Path
     if own_dir:
         return own_dir[0]
     return max(matches, key=lambda path: (path.stat().st_mtime_ns, str(path)))
+
+
+@dataclass(frozen=True, slots=True)
+class OpeningInputRecord:
+    session_id: str
+    path: Path
+    file_id: tuple[int, int]
+    offset: int
+    anchor: bytes
+
+    @classmethod
+    def capture(
+        cls, config_dir: Path | None, environ: Mapping[str, str], workspace: Path, session_id: str
+    ) -> OpeningInputRecord | None:
+        try:
+            path = transcript_path(claude_home(config_dir, environ), workspace, session_id)
+            if path is None:
+                return None
+            with path.open("rb") as handle:
+                stat = fstat(handle.fileno())
+                anchor_size = min(stat.st_size, _OPENING_ANCHOR_BYTES)
+                _ = handle.seek(stat.st_size - anchor_size)
+                anchor = handle.read(anchor_size)
+                if len(anchor) != anchor_size or (anchor and not anchor.endswith(b"\n")):
+                    return None
+                return cls(session_id, path, (stat.st_dev, stat.st_ino), stat.st_size, anchor)
+        except (OSError, ReconciliationUnavailableError):
+            return None
+
+    async def wait_for(
+        self,
+        wire_id: str,
+        clock: SessionClock,
+        still_waiting: Callable[[], bool],
+        *,
+        session_bound: Callable[[], bool],
+        agent_id: int | None,
+        submitted_at: float,
+    ) -> bool:
+        for delay in _OPENING_RECHECK_SECONDS:
+            await clock.asleep(delay)
+            if not still_waiting():
+                return False
+            if session_bound() and await asyncio.to_thread(self._proves_opening_input, wire_id):
+                if not still_waiting() or not session_bound():
+                    return False
+                logger.info(
+                    "Claude opening input observed in its transcript before the stream echo",
+                    event="claude_opening_input_record_confirmed",
+                    agent_id=agent_id,
+                    wire_id=wire_id,
+                    submit_to_accept_ms=round((clock.monotonic() - submitted_at) * 1000.0, 3),
+                )
+                return True
+        return False
+
+    def _proves_opening_input(self, wire_id: str) -> bool:
+        try:
+            with self.path.open("rb") as handle:
+                stat = fstat(handle.fileno())
+                if (stat.st_dev, stat.st_ino) != self.file_id or stat.st_size <= self.offset:
+                    return False
+                _ = handle.seek(self.offset - len(self.anchor))
+                if handle.read(len(self.anchor)) != self.anchor:
+                    return False
+                data = handle.read(BLOCK_BYTES)
+        except OSError:
+            return False
+        position = Position(start=0, offset=self.offset, lines=0, sha256="")
+        for entry in rows_after(position, data):
+            row = entry.row
+            if row is None:
+                return False
+            if (
+                row.get("isSidechain") is True
+                or row.get("sessionId", self.session_id) != self.session_id
+            ):
+                continue
+            if row.get("type") in ("assistant", "api-request", "result"):
+                return False
+            if row.get("type") == "user" and row.get("isMeta") is not True:
+                return (
+                    row.get("sessionId") == self.session_id
+                    and row.get("uuid") == wire_id
+                    and is_input_row(row)
+                )
+        return False
 
 
 # meiva:note

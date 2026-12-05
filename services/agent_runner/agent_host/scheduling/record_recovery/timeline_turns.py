@@ -6,6 +6,7 @@ from psycopg import AsyncConnection
 
 from base.agents.history.runtime_locators import source_key
 from base.agents.history.transcript_timeline.project import Projected
+from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.agents.runtime_events.model import key_bytes
 from base.db.rows import aquery_all
 from base.log import logger
@@ -47,9 +48,7 @@ async def record_turn_ids(
     conn: AsyncConnection, source: PreparedSource, origin: str, context: UUID, projected: Projected
 ) -> RecordTurnIds:
     binding = source.binding
-    candidates = _candidate_ids(source, origin, projected)
-    opened = await _opened_candidates(conn, binding.agent_id, context, candidates.values())
-    aliases = {provider: turn for provider, turn in candidates.items() if turn in opened}
+    aliases = await _turn_aliases(conn, source, origin, context, projected)
     preceding = await _preceding_turn(conn, source)
     positions = _turn_positions(projected, aliases)
     missing = {
@@ -75,6 +74,20 @@ async def record_turn_ids(
     return turns
 
 
+async def _turn_aliases(
+    conn: AsyncConnection, source: PreparedSource, origin: str, context: UUID, projected: Projected
+) -> dict[str, UUID]:
+    candidates = _candidate_ids(source, origin, projected)
+    recorded = _recorded_claude_turns(source, projected)
+    unconfirmed = {turn for provider, turn in candidates.items() if provider not in recorded}
+    opened = await _opened_candidates(conn, source.binding.agent_id, context, unconfirmed)
+    return {
+        provider: turn
+        for provider, turn in candidates.items()
+        if provider in recorded or turn in opened
+    }
+
+
 def _candidate_ids(source: PreparedSource, origin: str, projected: Projected) -> dict[str, UUID]:
     binding = source.binding
     if binding.harness == "codex":
@@ -86,6 +99,20 @@ def _candidate_ids(source: PreparedSource, origin: str, projected: Projected) ->
     return {
         turn: external_input_turn_id(origin, binding.process_generation, input_key)
         for turn, input_key in projected.input_turns
+    }
+
+
+def _recorded_claude_turns(source: PreparedSource, projected: Projected) -> set[str]:
+    if source.binding.harness != "claude_code":
+        return set()
+    first_offsets: dict[str, int] = {}
+    for offset, wire in projected.input_positions:
+        _ = first_offsets.setdefault(wire, offset)
+    return {
+        provider
+        for provider, key in projected.input_turns
+        if first_offsets.get(wire_id(source.binding.harness, key), -1)
+        >= source.watermark.handoff_end
     }
 
 

@@ -2,7 +2,6 @@
 
 import type { Quote } from "@/lib/contracts/types";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { useSeenPosition } from "@/lib/context/use-seen-position";
 import { useUserMessages, withUserMessages } from "@/lib/context/use-user-messages";
 import { useTranslations } from "next-intl";
@@ -33,6 +32,7 @@ import { useWorkspaceFileHistory } from "@/lib/context/workspace-file-history";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import type { AgentRow, DeliveredUploadStatus, UserMessage } from "@/lib/contracts/types";
 import { errMsg } from "@/lib/contracts/errors";
+import { noteMessageReceipt } from "@/lib/format/interaction-timing";
 import { cn } from "@/lib/format/utils";
 import type { Harness } from "@/lib/harness/harness";
 import type { AlertsSignal } from "@/lib/notifications/use-firing-alerts";
@@ -362,7 +362,6 @@ function HomeContent({
 }: HomeContentProps) {
   const browser = useBrowser();
   const client = useApi();
-  const queryClient = useQueryClient();
   const wallNow = useWallNow();
   const diagnostics = useStreamHub().transport.diagnostics;
   const t = useTranslations("common");
@@ -389,6 +388,12 @@ function HomeContent({
   const [stageQueue, setStageQueue] = useState<StageQueueBatch | null>(null);
   const [deliveringBatch, setDeliveringBatch] = useState<DeliveredUploadStatus | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [sendingChat, setSendingChat] = useState<{
+    agentId: number;
+    browserSendId: string;
+    content: string;
+    quote?: Quote;
+  } | null>(null);
 
   const uploadHandler = useCallback(
     (files: File[]): Promise<void> => {
@@ -417,11 +422,18 @@ function HomeContent({
     isFetching,
     retryTimeline,
   } = timeline;
-  const pendingMessages = usePendingMessages(activeId, showError);
+  const { messages: pendingMessages, refreshAfterSend } = usePendingMessages(activeId, showError);
   const visiblePendingMessages = useMemo(
     () => withoutTimelineDuplicates(pendingMessages, items),
     [pendingMessages, items],
   );
+  const sendingForSelection = sendingChat?.agentId === activeId ? sendingChat : null;
+  const sendingSeen = sendingForSelection !== null && (
+    pendingMessages.some((item) => item.browser_send_id === sendingForSelection.browserSendId) ||
+    items.some((item) => item.browser_send_id === sendingForSelection.browserSendId)
+  );
+  if (sendingSeen) setSendingChat(null);
+  const visibleSendingChat = sendingSeen ? null : sendingForSelection;
   const activeAgentRunning = isAgentRunning(activeAgent);
   const agentReportsRunning = activeAgent?.status === "running";
   const agentBusy = agentReportsRunning;
@@ -434,9 +446,17 @@ function HomeContent({
       quote?: Quote,
     ): Promise<boolean> => {
       if (activeId == null) return false;
+      const submitMs = wallNow();
+      const sending = { agentId: activeId, browserSendId: clientMessageId, content, quote };
+      setSendingChat(sending);
       try {
-        await client.sendMessage(activeId, content, clientMessageId, quote);
-        void queryClient.invalidateQueries({ queryKey: ["pending", activeId] });
+        const receipt = await client.sendMessage(activeId, content, clientMessageId, quote);
+        const id = receipt.inbound_id;
+        const recovered = Boolean(receipt.duplicate || receipt.reconciled);
+        if (id != null) noteMessageReceipt(submitMs, wallNow(), recovered);
+        refreshAfterSend(id != null && !recovered
+          ? { id, content, quote, browser_send_id: clientMessageId }
+          : undefined);
         retryTimeline();
         return true;
       } catch (e: unknown) {
@@ -446,9 +466,11 @@ function HomeContent({
         }
         showError(`Send failed: ${errMsg(e)}`);
         return false;
+      } finally {
+        setSendingChat((current) => current === sending ? null : current);
       }
     },
-    [activeId, client, queryClient, retryTimeline, showError, t],
+    [activeId, client, refreshAfterSend, retryTimeline, showError, t, wallNow],
   );
 
   const handleUploadError = useCallback(
@@ -650,6 +672,7 @@ function HomeContent({
             >
               <PendingStrip
                 items={visiblePendingMessages}
+                sendingChat={visibleSendingChat}
                 deliveringBatch={deliveringBatch}
                 maxWidthCss={composerMaxWidth}
               />
@@ -671,7 +694,7 @@ function HomeContent({
                   mode={composerMode}
                   emptyConversation={activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError &&
                     !timelineWorking && !hasMoreOlder && displayedItems.length === 0 &&
-                    visiblePendingMessages.length === 0 && pendingQuestions.length === 0}
+                    visiblePendingMessages.length === 0 && visibleSendingChat === null && pendingQuestions.length === 0}
                   onSend={handleSend}
                   onStop={handleStop}
                   stageQueue={stageQueue}

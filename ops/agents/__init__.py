@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import psycopg
+
 from base.api_contracts.agent_contract import AgentNotFound, AgentStatus
 from base.db import Database
 from base.db.rows import query_one
@@ -22,8 +24,13 @@ def get_agent_status(db: Database, agent_id: int) -> AgentStatus:
     Raises:
         AgentNotFound: agent_id does not exist in agents_meta.
     """
-    with db.connect() as conn, conn.cursor() as cur:
-        cur.execute("SELECT status FROM agents_meta WHERE id = %s", (agent_id,))
+    with db.connect() as conn:
+        return read_agent_status(conn, agent_id)
+
+
+def read_agent_status(conn: psycopg.Connection, agent_id: int) -> AgentStatus:
+    with conn.cursor() as cur:
+        _ = cur.execute("SELECT status FROM agents_meta WHERE id = %s", (agent_id,))
         row = cur.fetchone()
     if row is None:
         raise AgentNotFound(f"agent {agent_id} does not exist")

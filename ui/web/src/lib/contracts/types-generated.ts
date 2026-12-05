@@ -2038,6 +2038,7 @@ export interface components {
             done: boolean;
             source?: string | null;
             inbound_id?: number | null;
+            browser_send_id?: string | null;
             is_error?: boolean | null;
         };
         AgentAvailability: {
@@ -3206,6 +3207,7 @@ export interface components {
             created_at?: string | null;
             source?: string | null;
             inbound_id?: number | null;
+            browser_send_id?: string | null;
             quote?: components["schemas"]["Quote"] | null;
             images?: string[] | null;
             image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;

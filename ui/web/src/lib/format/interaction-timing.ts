@@ -24,6 +24,16 @@ export function clearMessageSent(agentId: number): void {
   state.pendingMessageSentAt.delete(agentId);
 }
 
+export function noteMessageReceipt(submitMs: number, receiptMs: number, recovered: boolean): void {
+  const latencyMs = receiptMs - submitMs;
+  if (!Number.isFinite(latencyMs) || latencyMs < 0) return;
+  track("composer-latency", {
+    key: recovered ? "submit-to-recovered-receipt" : "submit-to-durable-receipt",
+    value: Math.round(latencyMs),
+    dedupe: false,
+  });
+}
+
 export function noteTurnStart(agentId: number, turnStartMs: number): void {
   state.onNoteTurnStart?.(agentId);
   const sentAt = state.pendingMessageSentAt.get(agentId);

@@ -186,6 +186,13 @@ def test_same_key_different_agent_fails_closed(
     assert first.status_code == 201, first.text
     assert second.status_code == 409, second.text
 
+    missing = client.post(
+        "/api/agents/-1/messages",
+        json={"content": "same body", "source": "user"},
+        headers=keyed_headers("key-agent-conflict"),
+    )
+    assert missing.status_code == 404, missing.text
+
 
 def test_concurrent_same_key_requests_land_once(
     client: TestClient, db_conn: psycopg.Connection, agent_id: int
