@@ -20,7 +20,6 @@ from typing import TextIO, assert_never
 from base.deploy.lifecycle import status_journal
 from base.deploy.lifecycle.host_exit_message import (
     clear_host_exit_message,
-    consume_host_exit_message,
     write_host_exit_message,
 )
 from base.host.boundary.untyped import object_of
@@ -38,7 +37,7 @@ from cli.commands.lifecycle import root_driver, root_readiness, start
 from cli.commands.lifecycle.root_control.snapshot import root_units
 from cli.commands.lifecycle.start import readiness_preflight
 from cli.commands.lifecycle.stop import do_stop, refuse_hosted_stop
-from cli.commands.lifecycle.stop.execute import StopEnvironment, flush_unconsumed_exit_notes
+from cli.commands.lifecycle.stop.execute import StopEnvironment
 from cli.commands.lifecycle.stop.restart_plan import (
     AGENT_HOST,
     NO_ROOT_REFUSAL,
@@ -440,7 +439,6 @@ def restart_agent_host(
     force: bool,
     timeout: float,
     start_timeout: float,
-    database_factory: OperatorDatabaseFactory | None,
     message: str | None = None,
 ) -> int:
     if force:
@@ -453,9 +451,7 @@ def restart_agent_host(
         f"down {AGENT_HOST}",
     )
     if not force:
-        leftover = consume_host_exit_message(command.home)
-        if leftover and database_factory is not None:
-            flush_unconsumed_exit_notes(command, database_factory, leftover)
+        clear_host_exit_message(command.home)
     print(f"  ✓ {AGENT_HOST} stopped")
     record_lifecycle_request("up", [AGENT_HOST])
     fresh = root_driver.root_client(
@@ -516,7 +512,6 @@ def cmd_restart_agent_host(
                     timeout=timeout,
                     start_timeout=start_timeout,
                     message=message,
-                    database_factory=database_factory,
                 )
         except (RuntimeError, OSError) as exc:
             print(f"  ✗ restart of {AGENT_HOST} incomplete: {exc}", file=sys.stderr)

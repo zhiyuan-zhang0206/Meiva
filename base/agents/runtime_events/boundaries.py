@@ -71,10 +71,16 @@ async def repair_turn_boundaries(
 
 
 async def dangling_turns(
-    conn: AsyncConnectionLike, *, agent_id: int | None = None, include_running: bool = False
+    conn: AsyncConnectionLike,
+    *,
+    agent_id: int | None = None,
+    include_running: bool = False,
+    machine: str | None = None,
 ) -> list[DanglingTurn]:
     status_filter = "" if include_running else "AND a.status <> 'running'"
     agent_filter = "" if agent_id is None else "AND s.agent_id = %s"
+    machine_filter = "" if machine is None else "AND a.machine = %s"
+    params = tuple(value for value in (agent_id, machine) if value is not None)
     async with conn.cursor(row_factory=class_row(DanglingTurn)) as cur:
         _ = await cur.execute(
             f"""
@@ -97,7 +103,7 @@ async def dangling_turns(
               AND e.turn_id = opened.turn_id AND e.seq >= opened.seq
             ORDER BY ended_at DESC NULLS LAST, e.seq DESC LIMIT 1
         ) last_event
-        WHERE s.active {status_filter} {agent_filter}
+        WHERE s.active {status_filter} {agent_filter} {machine_filter}
           AND NOT EXISTS (
             SELECT 1 FROM agent_runtime_events closed
             WHERE closed.agent_id = s.agent_id AND closed.context_id = opened.context_id
@@ -106,7 +112,7 @@ async def dangling_turns(
           )
         ORDER BY s.agent_id, opened.seq
         """,  # noqa: S608
-            () if agent_id is None else (agent_id,),
+            params,
         )
         return await cur.fetchall()
 

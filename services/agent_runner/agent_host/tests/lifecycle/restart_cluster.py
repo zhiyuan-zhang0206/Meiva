@@ -43,7 +43,6 @@ from services.agent_runner.agent_host.dispatcher import TurnScheduler
 from services.agent_runner.agent_host.host import AgentHost
 from services.agent_runner.agent_host.lifecycle.graceful_exit import (
     GracefulExit,
-    write_exit_idle_notes,
     write_exit_restart,
 )
 from services.agent_runner.agent_host.runtime import StallTiming
@@ -243,7 +242,6 @@ class Cluster:
                 else partial(consume_host_exit_message, meiva_home())
             ),
             read_planned=lambda: planned,
-            write_idle_notes=partial(write_exit_idle_notes, self.database, self.machine.name()),
         )
         return Host(host, scheduler, graceful, checkpointer)
 

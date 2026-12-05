@@ -1,4 +1,4 @@
-exports = ["attention", "chat_delivery.py", "compact.py", "harness_notice.py", "insert.py", "passive_lifecycle_note.py", "rows.py", "tests", "wake.py"]
+exports = ["attention", "chat_delivery.py", "compact.py", "harness_notice.py", "insert.py", "rows.py", "tests", "wake.py"]
 
 [uses]
 "attention" = ["insert.py"]
@@ -6,7 +6,7 @@ exports = ["attention", "chat_delivery.py", "compact.py", "harness_notice.py", "
 "control_delivery.py" = ["insert.py"]
 "harness_notice.py" = ["insert.py", "wake.py"]
 "insert.py" = ["wake.py"]
-"tests" = ["chat_delivery.py", "compact.py", "harness_notice.py", "insert.py", "passive_lifecycle_note.py", "wake.py"]
+"tests" = ["chat_delivery.py", "compact.py", "harness_notice.py", "insert.py", "wake.py"]
 
 [purity]
 "__init__.py" = "strict"
