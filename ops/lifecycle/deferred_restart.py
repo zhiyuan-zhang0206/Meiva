@@ -57,7 +57,6 @@ def _validate_native_model(
     agent_id: int,
     overlay: dict[str, object],
     catalog: ModelCatalog,
-    default_model: str,
 ) -> None:
     receipt = normalize_overlay_llm_model(overlay, models=catalog.models)
     if receipt is not None:
@@ -73,7 +72,6 @@ def _validate_native_model(
             agent_id,
             overlay,
             catalog=catalog,
-            default_model=default_model,
         )
 
 
@@ -117,7 +115,6 @@ def defer_restart_blocking(
     db_pool: ConnectionPool,
     *,
     catalog: ModelCatalog,
-    default_model: str,
     home: Path,
     require_quiescent: bool = False,
 ) -> int:
@@ -139,8 +136,8 @@ def defer_restart_blocking(
             raise ValueError(f"agent {agent_id} must be idling before restart")
         _validate_overlay(overlay, target=target, catalog=catalog, home=home)
         source = SELF_SOURCE if body.at_turn_end else body.source
-        if overlay and target == "meiva":
-            _validate_native_model(conn, agent_id, overlay, catalog, default_model)
+        if target == "meiva":
+            _validate_native_model(conn, agent_id, overlay, catalog)
         immediate_native = same_native and not (body.at_turn_end or require_quiescent)
         if not immediate_native:
             _require_restart_slot(conn, agent_id)

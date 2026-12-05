@@ -278,7 +278,7 @@ def _resolve_local_field(key: str, index: dict[str, _LocalConfigField]) -> _Loca
     field = index.get(key)
     if field is None:
         raise ConfigError(
-            f"unknown config key: {key!r} (use the env-var name like MEIVA_MODEL or the field name)"
+            f"unknown config key: {key!r} (use the env-var name like MEIVA_LABELER_MODEL or the field name)"
         )
     return field
 
@@ -357,7 +357,7 @@ def _resolve_field(key: str, index: dict[str, ConfigFieldView]) -> ConfigFieldVi
     field = index.get(key)
     if field is None:
         raise ConfigError(
-            f"unknown config key: {key!r} (use the env-var name like MEIVA_MODEL or the field name)"
+            f"unknown config key: {key!r} (use the env-var name like MEIVA_LABELER_MODEL or the field name)"
         )
     return field
 

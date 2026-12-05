@@ -18,9 +18,8 @@ from langchain_core.messages import AIMessage
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.turn.hosted import native_runtime_factory
 from base.api_contracts.agent_contract import Harness
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.harness import (
@@ -83,9 +82,7 @@ async def test_external_runtime_needs_no_native_model_or_provider_key(
     runtime = await build_runtime(
         71,
         "external-selection",
-        AgentSlices.resolve(
-            {"llm_model": model, "reasoning_effort": effort}, default_reader=defaults()
-        ),
+        fixture_slices({"llm_model": model, "reasoning_effort": effort}, default_reader=defaults()),
         catalog=model_catalog,
         keys=ProviderKeys({}),
         llm_override="",
@@ -127,9 +124,7 @@ async def test_the_runtime_is_built_with_the_agents_overrides(
 ) -> None:
     host, owner = await admitted(ScriptedGraph({}))
     pins = {"reasoning_effort": "low"} if pinned else {}
-    slices = AgentSlices.resolve(
-        {"llm_model": "claude-opus-5-5", **pins}, default_reader=defaults()
-    )
+    slices = fixture_slices({"llm_model": "claude-opus-5-5", **pins}, default_reader=defaults())
 
     runtime = await host._build_runtime(1, "fingerprint", slices, incarnation=owner)
 
@@ -159,7 +154,7 @@ async def test_runtime_build_does_not_repair_a_dangling_history(
             raise AssertionError("startup must not rewrite graph state")
 
     host, owner = await admitted(_RecordingGraph({}))
-    slices = AgentSlices.resolve({}, default_reader=defaults())
+    slices = fixture_slices({}, default_reader=defaults())
 
     await host._build_runtime(1, "fingerprint", slices, incarnation=owner)
 

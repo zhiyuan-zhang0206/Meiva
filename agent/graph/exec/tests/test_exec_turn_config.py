@@ -22,7 +22,7 @@ from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config import settings
 from base.config.agent_pins import resolve_agent_config_pins
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import idle_publisher
@@ -91,8 +91,8 @@ async def test_concurrent_turn_configs_reach_real_children_without_cross_talk(
     _plugin(unit_home)
     code = (
         "import json, os\n"
-        "from meiva.sdk_surface.settings import agent_setting, plugins\n"
-        "print('CONFIG=' + json.dumps([agent_setting('llm_model'), "
+        "from meiva.sdk_surface.settings import agent_model, agent_setting, plugins\n"
+        "print('CONFIG=' + json.dumps([agent_model(), "
         "agent_setting('llm_stream_ttft_timeout_seconds'), "
         "plugins.exec_config_probe.exec_probe_marker, "
         "os.environ.get('MEIVA_AGENT_CONFIG_OVERLAY', 'GONE')]))\n"
@@ -103,7 +103,8 @@ async def test_concurrent_turn_configs_reach_real_children_without_cross_talk(
             AgentState(),
             MeivaContext(
                 meiva_home=resolve_meiva_home(),
-                agent=slices or AgentSlices.resolve(default_reader=defaults()),
+                agent=slices
+                or fixture_slices({"llm_model": "deepseek-flash"}, default_reader=defaults()),
                 db=database,
                 bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
                 clients=snapshot_clients_over(lambda: database),
@@ -131,7 +132,7 @@ async def test_concurrent_turn_configs_reach_real_children_without_cross_talk(
             {"llm_model": model},
             {"llm_model": "deepseek-v4-pro", "llm_stream_ttft_timeout_seconds": timeout},
         )
-        slices = AgentSlices.resolve(
+        slices = fixture_slices(
             pins,
             {"exec_config_probe": {"exec_probe_marker": marker}},
             default_reader=defaults(),
@@ -142,7 +143,7 @@ async def test_concurrent_turn_configs_reach_real_children_without_cross_talk(
         ["deepseek-v4-flash-vision-exp", 7.0, "agent-b", "GONE"],
     ]
     assert await execute(424203) == [
-        settings.lm.llm_model,
+        "deepseek-flash",
         settings.lm.llm_stream_ttft_timeout_seconds,
         "default-marker",
         "GONE",
@@ -212,7 +213,10 @@ async def test_exec_shield_follows_each_turns_own_node_timeout(
     request: pytest.FixtureRequest,
 ) -> None:
     short, long = (
-        AgentSlices.resolve(default_reader=defaults(sandbox__exec_node_timeout_seconds=seconds))
+        fixture_slices(
+            {"llm_model": "deepseek-flash"},
+            default_reader=defaults(sandbox__exec_node_timeout_seconds=seconds),
+        )
         for seconds in (0.6, 30.0)
     )
     contexts = [
@@ -239,12 +243,13 @@ async def test_crop_limits_follow_each_turns_own_settings(
     request: pytest.FixtureRequest,
 ) -> None:
     def crop_after(lines: int) -> AgentSlices:
-        return AgentSlices.resolve(
+        return fixture_slices(
+            {"llm_model": "deepseek-flash"},
             default_reader=defaults(
                 sandbox__exec_output_crop_head_lines=1,
                 sandbox__exec_output_crop_tail_lines=1,
                 sandbox__exec_output_crop_after_lines=lines,
-            )
+            ),
         )
 
     contexts = [

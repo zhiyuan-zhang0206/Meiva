@@ -102,7 +102,6 @@ def group_model(
         agent_id,
         fallback=config.view.lm.hierarchy_model,
         catalog=catalog,
-        default_model=config.view.lm.hierarchy_model,
     )
 
 

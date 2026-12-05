@@ -36,11 +36,10 @@ from agent.graph.exec.node import (
 from agent.graph.exec.tests.cancel_fixture import ai_with_code
 from agent.graph.exec.tests.process_inputs import ProcessCall, ScriptedExecProcess, exec_runtime
 from agent.state import AgentState
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import create_agent
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.tests.live_capture import LiveEvents
-from base.host.env.agent_slices import AgentSlices
 from base.log.tests.log_records import LogRecords
 from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
 from base.native_process.turn_identity import HostedTurnResources
@@ -321,7 +320,7 @@ async def test_exec_node_shield_turns_a_hung_process_into_a_timeout_result(
 
     state = AgentState(messages=[HumanMessage(content="hi"), _TOOL_CALL_AIMESSAGE], halted=False)
     runtime = exec_runtime(
-        agent=AgentSlices.resolve(default_reader=defaults(sandbox__exec_node_timeout_seconds=0.05)),
+        agent=fixture_slices(default_reader=defaults(sandbox__exec_node_timeout_seconds=0.05)),
         database_gate=database_gate,
     )
 
@@ -338,7 +337,7 @@ async def test_exec_node_shield_does_not_fire_when_the_process_is_fast(
 ) -> None:
     state = AgentState(messages=[HumanMessage(content="hi"), _TOOL_CALL_AIMESSAGE], halted=False)
     runtime = exec_runtime(
-        agent=AgentSlices.resolve(
+        agent=fixture_slices(
             default_reader=defaults(
                 sandbox__exec_node_timeout_seconds=10.0, sandbox__exec_timeout_seconds=30.0
             )

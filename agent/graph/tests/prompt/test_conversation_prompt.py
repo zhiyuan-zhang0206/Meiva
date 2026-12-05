@@ -11,7 +11,7 @@ from agent.preparation.prompt.skill_selection import SkillView
 from agent.preparation.prompt.system_prompt import build_system_prompt
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER, REPLY_VISIBILITY_RULE
 from base.api_contracts.agent_contract import Harness
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
@@ -21,7 +21,7 @@ ENVIRON = dict(os.environ)
 
 
 def _slices(**changes: object) -> AgentSlices:
-    return AgentSlices.resolve(default_reader=defaults(**changes))
+    return fixture_slices(default_reader=defaults(**changes))
 
 
 def _inputs(slices: AgentSlices, *, harness: Harness | None = None) -> SectionInputs:

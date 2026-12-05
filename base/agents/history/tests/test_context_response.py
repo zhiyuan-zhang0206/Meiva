@@ -1,78 +1,46 @@
+from contextlib import nullcontext
 from dataclasses import replace
-
-import psycopg
-from psycopg_pool import ConnectionPool
+from types import SimpleNamespace
+from typing import cast
 
 from base.agents.history.context_breakdown import compute_breakdown
-from base.agents.history.context_response import context_breakdown_response, resolve_agent_model
-from base.config import ConfigBoot
+from base.agents.history.context_response import context_breakdown_response, read_agent_model_config
+from base.db.protocols import SyncPool
 from base.lm.catalog import ModelCatalog
 from base.lm.registry import ModelSpec
 
 
-def test_context_response_uses_independent_live_defaults(
-    model_catalog: ModelCatalog, db_conn: psycopg.Connection
+def _pool(row: tuple[object, ...] | None) -> SyncPool:
+    result = SimpleNamespace(fetchone=lambda: row)
+
+    def execute(_sql: str, _params: tuple[object, ...]) -> SimpleNamespace:
+        return result
+
+    connection = SimpleNamespace(execute=execute)
+    return cast(SyncPool, SimpleNamespace(connection=lambda: nullcontext(connection)))
+
+
+def test_context_response_uses_birth_pin_and_reports_an_unknown_window_when_missing(
+    model_catalog: ModelCatalog,
 ) -> None:
-    first, second = ConfigBoot(), ConfigBoot()
-    first.set_field("llm_model", "history-wide-test-model")
-    second.set_field("llm_model", "history-small-test-model")
-    catalog = replace(
-        model_catalog,
-        models={
-            **model_catalog.models,
-            "history-wide-test-model": ModelSpec(provider="test", context_window=1_000_000),
-            "history-small-test-model": ModelSpec(
-                provider="test", spawnable=True, context_window=200_000
-            ),
-        },
+    pinned = _pool(("meiva", None, {"llm_model": "deepseek-flash"}))
+    empty = compute_breakdown([], [])
+    assert read_agent_model_config(pinned, 42, catalog=model_catalog)[0] == "deepseek-flash"
+    assert (
+        context_breakdown_response(pinned, 42, empty, catalog=model_catalog).max_input_tokens
+        == model_catalog.models["deepseek-flash"].context_window
     )
-    with ConnectionPool(db_conn.info.dsn, min_size=1, max_size=2) as pool:
-        empty = compute_breakdown([], [])
+    for row in (None, ("meiva", None, None)):
+        missing = _pool(row)
+        assert read_agent_model_config(missing, 43, catalog=model_catalog)[0] is None
         assert (
-            context_breakdown_response(
-                pool,
-                42,
-                empty,
-                catalog=catalog,
-                default_model=first.view.lm.llm_model,
-            ).max_input_tokens
-            == 1_000_000
-        )
-        assert (
-            context_breakdown_response(
-                pool,
-                42,
-                empty,
-                catalog=catalog,
-                default_model=second.view.lm.llm_model,
-            ).max_input_tokens
-            == 200_000
-        )
-        first.set_field("llm_model", "history-small-test-model")
-        assert (
-            context_breakdown_response(
-                pool,
-                42,
-                empty,
-                catalog=catalog,
-                default_model=first.view.lm.llm_model,
-            ).max_input_tokens
-            == 200_000
-        )
-        assert (
-            resolve_agent_model(pool, 42, catalog=catalog, default_model=second.view.lm.llm_model)
-            == "history-small-test-model"
+            context_breakdown_response(missing, 43, empty, catalog=model_catalog).max_input_tokens
+            == 0
         )
 
 
-def test_overlay_withdrawal_resolves_without_reading_default(
-    model_catalog: ModelCatalog, db_conn: psycopg.Connection
-) -> None:
-    db_conn.execute("INSERT INTO agents (id,label) VALUES (42,'Agent 42')")
-    db_conn.execute(
-        "INSERT INTO agents_meta (id,spawner,status,config_overlay) VALUES (42,'user','idling',jsonb_build_object('llm_model','withdrawn-test-model'))"
-    )
-    db_conn.commit()
+def test_overlay_withdrawal_resolves(model_catalog: ModelCatalog) -> None:
+    pool = _pool(("meiva", {"llm_model": "withdrawn-test-model"}, {"llm_model": "deepseek-flash"}))
     catalog = replace(
         model_catalog,
         models={
@@ -88,52 +56,29 @@ def test_overlay_withdrawal_resolves_without_reading_default(
         },
     )
 
-    with ConnectionPool(db_conn.info.dsn, min_size=1, max_size=2) as pool:
-        assert (
-            resolve_agent_model(pool, 42, catalog=catalog, default_model="deepseek-v4-flash")
-            == "history-small-test-model"
-        )
-        result = context_breakdown_response(
-            pool, 42, compute_breakdown([], []), catalog=catalog, default_model="deepseek-v4-flash"
-        )
+    assert read_agent_model_config(pool, 42, catalog=catalog)[0] == "history-small-test-model"
+    result = context_breakdown_response(pool, 42, compute_breakdown([], []), catalog=catalog)
     assert result.max_input_tokens == 200_000
     assert result.total_input_tokens == 0
 
 
 def test_external_harness_overlay_resolves_catalog_model_and_window(
-    model_catalog: ModelCatalog, db_conn: psycopg.Connection
+    model_catalog: ModelCatalog,
 ) -> None:
     cases = (
-        (101, "claude_code", "claude-fable-5-2[1m]", "claude-fable-5-2", 1_000_000),
-        (102, "antigravity", "gemini-4-carbon-high", "gemini-4-carbon", 1_048_576),
-        (103, "meiva", "claude-fable-5-2[1m]", "claude-fable-5-2[1m]", 0),
-        (104, "antigravity", "gemini-4-neon", "gemini-4-neon", 1_048_576),
-        (105, "antigravity", "gemini-4-neon-high", "gemini-4-neon", 1_048_576),
+        ("claude_code", "claude-fable-5-2[1m]", "claude-fable-5-2", 1_000_000),
+        ("antigravity", "gemini-4-carbon-high", "gemini-4-carbon", 1_048_576),
+        ("meiva", "claude-fable-5-2[1m]", "claude-fable-5-2[1m]", 0),
+        ("antigravity", "gemini-4-neon", "gemini-4-neon", 1_048_576),
+        ("antigravity", "gemini-4-neon-high", "gemini-4-neon", 1_048_576),
     )
-    for agent_id, harness, raw_model, _, _ in cases:
-        db_conn.execute(
-            "INSERT INTO agents (id, label) VALUES (%s, %s)", (agent_id, f"Agent {agent_id}")
+    for harness, raw_model, expected_model, expected_window in cases:
+        pool = _pool((harness, {"llm_model": raw_model}, None))
+        assert read_agent_model_config(pool, 42, catalog=model_catalog)[0] == expected_model
+        breakdown = context_breakdown_response(
+            pool,
+            42,
+            compute_breakdown([], []),
+            catalog=model_catalog,
         )
-        db_conn.execute(
-            "INSERT INTO agents_meta (id, spawner, status, harness, config_overlay) "
-            "VALUES (%s, 'user', 'idling', %s, jsonb_build_object('llm_model', %s::text))",
-            (agent_id, harness, raw_model),
-        )
-    db_conn.commit()
-
-    with ConnectionPool(db_conn.info.dsn, min_size=1, max_size=2) as pool:
-        for agent_id, _, _, expected_model, expected_window in cases:
-            assert (
-                resolve_agent_model(
-                    pool, agent_id, catalog=model_catalog, default_model="claude-sonnet-5"
-                )
-                == expected_model
-            )
-            breakdown = context_breakdown_response(
-                pool,
-                agent_id,
-                compute_breakdown([], []),
-                catalog=model_catalog,
-                default_model="claude-sonnet-5",
-            )
-            assert breakdown.max_input_tokens == expected_window
+        assert breakdown.max_input_tokens == expected_window

@@ -53,11 +53,10 @@ refuses a second `meiva init`.
 `meiva init` already populated `~/.meiva/.env` with database/Redis connection
 strings, the gateway URL, and role toggles. **Edit it directly**
 (do not use `cp .env.example` to overwrite it wholesale — that would clobber these
-derived values). At minimum, add model configuration:
+derived values). At minimum, add the API key for the model you intend to use:
 
 ```ini
-# Pick a model and its API key (choose one)
-MEIVA_MODEL=deepseek-flash
+# Example key for deepseek-flash. Select a model when you spawn an agent.
 DEEPSEEK_API_KEY=sk-your-key-here
 ```
 
@@ -117,7 +116,7 @@ curl -XPOST http://localhost:8000/api/keyed/v1/agents \
   -H "Authorization: Bearer $SECRET" \
   -H 'content-type: application/json' \
   -H "Idempotency-Key: $(uuidgen)" \
-  -d '{"prompt":"Hello, introduce yourself","prompt_source":"user"}'
+  -d '{"prompt":"Hello, introduce yourself","prompt_source":"user","config":{"llm_model":"deepseek-flash","reasoning_effort":"high"}}'
 ```
 
 The agent starts in the background. You can see its reply in the Web UI.

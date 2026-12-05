@@ -39,7 +39,9 @@ def default_boot_is_lite_and_pydantic_settings_free() -> None:
 def eager_escape_boots_full_at_import() -> None:
     import base.config as c
 
-    emit("EAGER", c.boot_state()["mode"], type(c.settings).__name__, c.settings.lm.llm_model)
+    emit(
+        "EAGER", c.boot_state()["mode"], type(c.settings).__name__, c.settings.general.machine_name
+    )
 
 
 def config_fetch_skip_wins_over_eager() -> None:
@@ -68,12 +70,12 @@ def import_config() -> None:
 def overlay_writes_stay_pending_and_never_upgrade() -> None:
     import base.config as c
 
-    c.set_field("llm_model", "overlay-model")
+    c.set_field("machine_name", "overlay-model")
     c.set_field("exec_timeout_seconds", 123.0)
     st = c.boot_state()
     emit(
         "PENDING",
-        c.settings.lm.llm_model,
+        c.settings.general.machine_name,
         c.settings.sandbox.exec_timeout_seconds,
         st["upgrades"],
         st["pending_count"],
@@ -83,13 +85,13 @@ def overlay_writes_stay_pending_and_never_upgrade() -> None:
 def overlay_replays_in_order_on_upgrade() -> None:
     import base.config as c
 
-    c.set_field("llm_model", "replayed")
+    c.set_field("machine_name", "replayed")
     c.set_field("exec_timeout_seconds", 7.5)
     c.ensure_eager()
     st = c.boot_state()
     emit(
         "REPLAY",
-        c.settings.lm.llm_model,
+        c.settings.general.machine_name,
         c.settings.sandbox.exec_timeout_seconds,
         st["mode"],
         st["upgrades"],
@@ -117,9 +119,9 @@ def lite_reads_see_environment_changes_live() -> None:
 
     import base.config as c
 
-    first = c.settings.lm.llm_model
-    os.environ["MEIVA_MODEL"] = "changed-later"
-    second = c.settings.lm.llm_model
+    first = c.settings.general.machine_name
+    os.environ["MEIVA_MACHINE_NAME"] = "changed-later"
+    second = c.settings.general.machine_name
     emit("LIVE", first, second, c.boot_state()["upgrades"])
 
 
@@ -425,7 +427,7 @@ def facade_settings_rebinds_to_the_singleton_after_upgrade() -> None:
     import base.config as c
 
     view = c.settings
-    before = c.settings.lm.llm_model
+    before = c.settings.general.machine_name
     c.ensure_eager()
     singleton = c.settings
     emit(
@@ -433,7 +435,7 @@ def facade_settings_rebinds_to_the_singleton_after_upgrade() -> None:
         type(view).__name__,
         type(singleton).__name__,
         singleton is view,
-        view.lm.llm_model == singleton.lm.llm_model == before,
+        view.general.machine_name == singleton.general.machine_name == before,
     )
 
 
@@ -466,11 +468,11 @@ def forked_child_keeps_full_state() -> None:
 
     import base.config as c
 
-    _ = c.settings.lm.llm_model
+    _ = c.settings.lm.labeler_model
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
-        ok = c.boot_state()["mode"] == "full" and bool(c.settings.lm.llm_model)
+        ok = c.boot_state()["mode"] == "full" and bool(c.settings.lm.labeler_model)
         os.write(w, b"1" if ok else b"0")
         os._exit(0)
     os.close(w)
@@ -482,8 +484,8 @@ def forked_child_keeps_full_state() -> None:
 def bad_non_lite_field_does_not_block_lite_scripts() -> None:
     import base.config as c
 
-    alias = c.field_alias("llm_model")
-    value = c.settings.lm.llm_model
+    alias = c.field_alias("machine_name")
+    value = c.settings.general.machine_name
     st = c.boot_state()
     try:
         _ = c.settings.sandbox.exec_timeout_seconds

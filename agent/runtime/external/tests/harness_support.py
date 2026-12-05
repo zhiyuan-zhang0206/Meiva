@@ -30,13 +30,12 @@ from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import PG_KEEPALIVE_KWARGS, Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
 from base.host.boundary.untyped import object_sequence
-from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import (
     AssistantText,
     BridgeEvent,
@@ -403,9 +402,7 @@ def turn_events(inputs: Sequence[HarnessInput], *tail: BridgeEvent) -> list[Brid
 def with_virtual_clock(
     ctx: MeivaContext, timers: ProbeTimers, *, stall_seconds: float = 900.0
 ) -> MeivaContext:
-    agent = AgentSlices.resolve(
-        {"harness_turn_stall_seconds": stall_seconds}, default_reader=defaults()
-    )
+    agent = fixture_slices({"harness_turn_stall_seconds": stall_seconds}, default_reader=defaults())
     clock = clock_over(timers)
     return replace(ctx, agent=agent, clock_factory=lambda: clock)
 
@@ -450,7 +447,7 @@ def runtime(
         harness_bridge=engine,
         llm=MagicMock(),
         event_publisher=publisher or MagicMock(),
-        agent=AgentSlices.resolve(default_reader=defaults()),
+        agent=fixture_slices(default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),
         commands=CommandCatalog.system(skills=list, home=meiva_home()),
         clock_factory=Clock.from_settings,

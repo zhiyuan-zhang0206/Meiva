@@ -16,12 +16,11 @@ from base.host.env.agent_slices import AgentBrain, AgentSlices, ModelOverrides, 
 
 # meiva:note
 # The agent's pins and the plugin-config view ride the dataclass beside the slices.
-_NOT_SLICES = {"pins", "plugin_pins", "_plugin_view", "_default_reader"}
+_NOT_SLICES = {"_brain", "pins", "plugin_pins", "_plugin_view", "_default_reader"}
 
 
 def _slice_values(slices: AgentSlices) -> dict[str, object]:
     groups = {
-        "brain": slices.brain,
         "prompt": slices.prompt,
         "memory": slices.memory,
         "skill_recall": slices.skill_recall,
@@ -168,8 +167,6 @@ def test_overrides_from_pins_reads_only_the_pins() -> None:
 
 def test_two_owner_defaults_keep_resolved_slices_frozen_and_unsliced_reads_live() -> None:
     first, second = ConfigBoot(), ConfigBoot()
-    first.set_field("llm_model", "first-model")
-    second.set_field("llm_model", "second-model")
     first.set_field("history_dump_keep", 4)
     second.set_field("history_dump_keep", 8)
     first.set_field("exec_timeout_seconds", 101.0)
@@ -189,7 +186,6 @@ def test_two_owner_defaults_keep_resolved_slices_frozen_and_unsliced_reads_live(
         {"exec_timeout_seconds": 25.0, "exec_node_timeout_seconds": 703.0},
         default_reader=one,
     )
-    assert (a.brain.llm_model, b.brain.llm_model) == ("first-model", "second-model")
     assert (a.history_dump.history_dump_keep, b.history_dump.history_dump_keep) == (4, 8)
     assert (a.sandbox.exec_timeout_seconds, b.sandbox.exec_timeout_seconds) == (101.0, 202.0)
     assert pinned.sandbox.exec_timeout_seconds == 25.0
@@ -211,6 +207,7 @@ def test_fully_pinned_reads_never_call_the_default_reader() -> None:
         raise AssertionError(f"unexpected default read: {domain}.{field}")
 
     pins = {name: _pinned_value(name) for name in _slice_fields()}
+    pins["llm_model"] = "pinned-model"
     slices = AgentSlices.resolve(pins, default_reader=unexpected_default)
     assert slices.brain.llm_model == pins["llm_model"]
     assert slices.read("lm", "llm_model") == pins["llm_model"]

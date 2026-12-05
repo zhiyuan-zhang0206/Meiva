@@ -38,7 +38,7 @@ elif mode == "skip_defers_prepare":
     from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL
 
     prepared_before = c.boot_state()["prepared"]
-    value = c.settings.lm.llm_model
+    value = c.settings.lm.labeler_model
     sys.stdout.write(
         f"DEFER {prepared_before} {c.boot_state()['prepared']} {value} "
         f"{os.environ.get('MEIVA_DB_URL') == PLACEHOLDER_DB_URL}\n"

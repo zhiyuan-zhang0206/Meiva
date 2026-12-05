@@ -13,7 +13,7 @@
 # (`LmSettings`, `AgentSettings`, `DataPlaneSettings`, …), each its own
 # `BaseSettings` that populates from the flat `os.environ` through its fields' env
 # aliases. `Settings` aggregates one instance of each; access is nested
-# (`settings.lm.llm_model`). The split is invisible to `.env`: every MEIVA_* alias is
+# (`settings.lm.hierarchy_model`). The split is invisible to `.env`: every MEIVA_* alias is
 # unchanged, so `.env` files, `_enforce_cluster_env_authority`, the bootstrap
 # payload, and the config PUT keep working byte-for-byte.
 # meiva:link base/docs/configuration/configuration.md

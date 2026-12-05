@@ -39,8 +39,8 @@ def _seed_env(home: Path, lines: dict[str, str]) -> None:
 
 class TestEnvRoundtrip:
     def test_write_then_read_alias(self, home: Path) -> None:
-        _write(home, {"llm_model": "m1"}, set())
-        assert _aliases(home)["MEIVA_MODEL"] == "m1"
+        _write(home, {"labeler_model": "m1"}, set())
+        assert _aliases(home)["MEIVA_LABELER_MODEL"] == "m1"
 
     def test_write_fields_pins_env_file_0600(self, home: Path) -> None:
         """.env is the only on-disk copy of a cluster's secrets — a fresh write
@@ -58,15 +58,15 @@ class TestEnvRoundtrip:
         """An old 0644 .env is repaired by the next write (the chmod runs on
         every write, not just file creation)."""
         env = home / ".env"
-        env.write_text("MEIVA_MODEL=m1\n")
+        env.write_text("MEIVA_LABELER_MODEL=m1\n")
         env.chmod(0o644)
-        _write(home, {"llm_model": "m2"}, set())
+        _write(home, {"labeler_model": "m2"}, set())
         assert oct(env.stat().st_mode)[-3:] == "600"
 
     def test_env_set_field_names_reflects_file(self, home: Path) -> None:
-        _write(home, {"llm_model": "m1"}, set())
+        _write(home, {"labeler_model": "m1"}, set())
         names = rt.env_set_field_names(dotenv_file.env_file_path(home))
-        assert "llm_model" in names
+        assert "labeler_model" in names
         assert "ops_concurrency" not in names
 
     def test_bool_stringified_lowercase(self, home: Path) -> None:
@@ -74,11 +74,11 @@ class TestEnvRoundtrip:
         assert _aliases(home)["MEIVA_BROWSER_ENABLED"] == "true"
 
     def test_removal_unsets_only_that_key(self, home: Path) -> None:
-        _write(home, {"llm_model": "m1", "deepseek_api_key": "sk-x"}, set())
+        _write(home, {"labeler_model": "m1", "deepseek_api_key": "sk-x"}, set())
         _write(home, {}, {"deepseek_api_key"})
         aliases = _aliases(home)
         assert "DEEPSEEK_API_KEY" not in aliases
-        assert aliases["MEIVA_MODEL"] == "m1"  # untouched
+        assert aliases["MEIVA_LABELER_MODEL"] == "m1"  # untouched
 
     def test_absent_env_reads_empty(self, home: Path) -> None:
         assert _aliases(home) == {}
@@ -95,7 +95,7 @@ class TestEnvRoundtrip:
 
     def test_write_preserves_unrelated_lines(self, home: Path) -> None:
         _seed_env(home, {"MEIVA_DB_URL": "postgresql://x@127.0.0.1:1/x"})
-        _write(home, {"llm_model": "m1"}, set())
+        _write(home, {"labeler_model": "m1"}, set())
         aliases = _aliases(home)
         assert aliases["MEIVA_DB_URL"] == "postgresql://x@127.0.0.1:1/x"
-        assert aliases["MEIVA_MODEL"] == "m1"
+        assert aliases["MEIVA_LABELER_MODEL"] == "m1"

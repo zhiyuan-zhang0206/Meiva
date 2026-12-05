@@ -41,7 +41,7 @@ from base.agents.tests.langgraph_views import command_update
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database, create_agent
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
@@ -104,7 +104,7 @@ def _runtime(
             ops_pool=ops_pool,
             llm=llm if llm is not None else AsyncMock(),
             event_publisher=MagicMock(),
-            agent=AgentSlices.resolve(pins, default_reader=defaults()),
+            agent=fixture_slices(pins, default_reader=defaults()),
             extensions=extensions,
             db=Database.from_settings(gate=database_gate),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),

@@ -439,25 +439,6 @@ def gateway_data_plane(db_url: str, redis_url: str) -> None:
 
 
 @pytest.fixture
-def cluster_defaults_unset(db_conn: object) -> Iterator[None]:
-    import psycopg
-
-    conn = cast("psycopg.Connection", db_conn)
-    with conn.cursor() as cur:
-        cur.execute("SELECT llm_model FROM cluster_defaults WHERE id = 1")
-        row = cur.fetchone()
-        saved = row[0] if row else None
-        cur.execute("UPDATE cluster_defaults SET llm_model = NULL WHERE id = 1")
-    conn.commit()
-    try:
-        yield
-    finally:
-        with conn.cursor() as cur:
-            cur.execute("UPDATE cluster_defaults SET llm_model = %s WHERE id = 1", (saved,))
-        conn.commit()
-
-
-@pytest.fixture
 def db_url(provisioned_db: str, _clean_db: None) -> str:
     return provisioned_db
 

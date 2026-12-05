@@ -23,7 +23,6 @@ _FROZEN_ALIASES = {
     "redis_url": "MEIVA_REDIS_URL",
     "events_channel": "MEIVA_EVENTS_CHANNEL",
     "cluster_secret": "MEIVA_CLUSTER_SECRET",
-    "llm_model": "MEIVA_MODEL",
     "labeler_model": "MEIVA_LABELER_MODEL",
     "deepseek_api_key": "DEEPSEEK_API_KEY",
     "exec_timeout_seconds": "MEIVA_EXEC_TIMEOUT_SECONDS",
@@ -62,7 +61,12 @@ def test_flat_dump_keys_are_leaf_names_no_domain_nesting(authority: ConfigAuthor
     domain_attrs = {a for a, _label, _m, _cap in config.DOMAIN_MODELS}
     assert not (domain_attrs & set(dump)), "a domain key leaked into the flat dump"
     # spot-check fields from different domains sit at the top level
-    for name in ("db_url", "llm_model", "exec_timeout_seconds", "gateway_port"):
+    for name in (
+        "db_url",
+        "llm_stream_ttft_timeout_seconds",
+        "exec_timeout_seconds",
+        "gateway_port",
+    ):
         assert name in dump
 
 
@@ -86,15 +90,15 @@ def test_bootstrap_payload_keys_are_modeled_or_enabled_plugin_aliases(
 def test_overlay_flat_key_resolves_to_owning_submodel() -> None:
     """The agent-facing per-agent overlay contract is a FLAT field-name key. It must
     resolve to (and set on) the owning sub-model — the flat->nested bridge the
-    `config_overlay={"llm_model": ...}` SDK surface depends on."""
-    assert config.field_domain("llm_model") == "lm"
+    `config_overlay={"llm_stream_ttft_timeout_seconds": ...}` SDK surface depends on."""
+    assert config.field_domain("llm_stream_ttft_timeout_seconds") == "lm"
     assert config.field_domain("db_url") == "data_plane"
     assert config.field_domain("exec_timeout_seconds") == "sandbox"
     # get_field / set_field round-trip on a flat name hits the sub-model
-    original = config.get_field("llm_model")
+    original = config.get_field("llm_stream_ttft_timeout_seconds")
     try:
-        config.set_field("llm_model", "claude-opus-4-7")
-        assert config.settings.lm.llm_model == "claude-opus-4-7"
-        assert config.get_field("llm_model") == "claude-opus-4-7"
+        config.set_field("llm_stream_ttft_timeout_seconds", 31.0)
+        assert config.settings.lm.llm_stream_ttft_timeout_seconds == 31.0
+        assert config.get_field("llm_stream_ttft_timeout_seconds") == 31.0
     finally:
-        config.set_field("llm_model", original)
+        config.set_field("llm_stream_ttft_timeout_seconds", original)

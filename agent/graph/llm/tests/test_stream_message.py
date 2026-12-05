@@ -16,7 +16,7 @@ from agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk, sin
 from agent.graph.llm_stream.stream import stream_message
 from agent.llm.errors import LLMStreamStallTimeoutError, LLMStreamTruncatedError
 from base.agents.observation.turn_progress import TurnProgress
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 
@@ -25,7 +25,7 @@ _GAP_SECONDS = 0.1
 
 
 def _agent() -> AgentSlices:
-    return AgentSlices.resolve(
+    return fixture_slices(
         default_reader=defaults(
             lm__llm_stream_ttft_timeout_seconds=_STAGE_SECONDS,
             lm__llm_stream_inter_chunk_timeout_seconds=_STAGE_SECONDS,

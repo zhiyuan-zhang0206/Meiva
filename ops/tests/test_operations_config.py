@@ -217,7 +217,7 @@ def test_config_write_op_rejects_non_host_field(
 ) -> None:
     """A cluster-scope field is rejected with reason='not a host-scope field'."""
     result = config_write_op(
-        {"llm_model": "something"},
+        {"labeler_model": "something"},
         authority=config_authority,
         local_machine=_MACHINE,
         host=fake_host(),
@@ -225,8 +225,8 @@ def test_config_write_op_rejects_non_host_field(
         now=system_clock().now,
     )
     assert result.applied is False
-    assert result.results["llm_model"].ok is False
-    assert "host-scope" in (result.results["llm_model"].reason or "")
+    assert result.results["labeler_model"].ok is False
+    assert "host-scope" in (result.results["labeler_model"].reason or "")
 
 
 def test_config_write_op_rejects_non_remote_writable(
@@ -611,9 +611,9 @@ def test_config_audit_read_op_returns_this_hosts_newest_records(
     from ops.host_config import record_env_write
 
     env_path = unit_home / ".env"
-    env_path.write_text("MEIVA_MODEL=m\n")
-    record_env_write(env_path, {"MEIVA_MODEL"}, set(), site="one", now=system_clock().now)
-    record_env_write(env_path, {"MEIVA_MODEL"}, set(), site="two", now=system_clock().now)
+    env_path.write_text("MEIVA_LABELER_MODEL=m\n")
+    record_env_write(env_path, {"MEIVA_LABELER_MODEL"}, set(), site="one", now=system_clock().now)
+    record_env_write(env_path, {"MEIVA_LABELER_MODEL"}, set(), site="two", now=system_clock().now)
 
     result = config_audit_read_op(1, local_machine=_MACHINE)
     assert result.machine == "test-machine"

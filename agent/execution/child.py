@@ -454,7 +454,7 @@ def deliver_run_telemetry(result_path: str, payload: ResultPayload, *, clients: 
 # this process reads once at start (clock, homes, generator and bus), none of which crosses the
 # request envelope.
 def _request_context(
-    request: RequestPayload, *, home: Path, config: object, context: MeivaContext
+    request: RequestPayload, *, home: Path, config: object, context: MeivaContext, model: object
 ) -> MeivaContext:
     from base.clock import SYSTEM_TIMERS, Clock
     from base.clock.configuration import clock_config_from_boot
@@ -473,6 +473,7 @@ def _request_context(
         ),
         clock_factory=lambda: Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),
         meiva_home=home,
+        exec_model=model if isinstance(model, str) else None,
         user_home=Path.home(),
         environ=os.environ,
         rng=rng,
@@ -513,8 +514,9 @@ def run_child(
     birth, overlay = pop_overlay_env()
     from meiva.sdk_surface import process_context
 
+    model = (overlay or {}).get("llm_model", (birth or {}).get("llm_model"))
     process_context.bind_context(
-        _request_context(request, home=home, config=config, context=context)
+        _request_context(request, home=home, config=config, context=context, model=model)
     )
 
     framework_overlay_applied = apply_framework_overlay(birth, overlay, config=config, home=home)

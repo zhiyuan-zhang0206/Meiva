@@ -118,7 +118,6 @@ class HostPolicy:
     max_concurrent_turns: int
     provider_keys: ProviderKeys
     cache: HostCachePolicy
-    default_model: str
     llm_override: str
     default_reader: Callable[[str, str], object]
     clock_factory: Callable[[], Clock]
@@ -162,7 +161,7 @@ class HostPolicy:
         plugin_configs: Mapping[str, BaseModel] | None,
     ) -> AgentSlices:
         """Resolve the model at the existing slice boundary, with pins taking precedence."""
-        pinned = pins.get("llm_model", self.default_model)
+        pinned = pins.get("llm_model")
         if not isinstance(pinned, str):
             raise TypeError("the pinned llm_model must be a string")
         brain = AgentBrain(pinned)
@@ -233,7 +232,6 @@ def admit_stored_model(
     catalog: ModelCatalog,
     keys: ProviderKeys,
     llm_override: str,
-    default_model: str,
 ) -> bool:
     """Admit the stored model configuration a hosted wake is about to bind.
 
@@ -242,7 +240,7 @@ def admit_stored_model(
     `build_chat_model` on every wake (the dispatcher drops the task, the pending
     scan re-wakes the still-pending inbound, and the host loops on crash
     tracebacks — incident #2344). The effective model resolves exactly as the
-    turn view does (overlay > birth > cluster default). A wake whose
+    turn view does (overlay > birth). A wake whose
     configuration cannot build is consumed without raising: the durable inbound
     stays pending, and a fixed overlay is served on the next scan.
 
@@ -261,15 +259,13 @@ def admit_stored_model(
     Returns True when the wake may proceed, False when the configuration cannot
     build (the caller returns without a turn).
     """
-    pinned_value = pins.get("llm_model")
-    pinned = pinned_value if isinstance(pinned_value, str) else None
-    model = pinned or default_model
+    model = pins.get("llm_model")
     try:
         # meiva:note
         # A pinned model that is not a string cannot build; it is rejected here like an unknown model,
         # so the wake is consumed instead of raising into the dispatcher (#2344).
-        if pinned_value and pinned is None:
-            raise ValueError("llm_model must be a string")  # noqa: TRY301
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError("llm_model must be a non-empty model id")  # noqa: TRY301
         if Harness(stored.harness) is not Harness.MEIVA and not uses_harness_model_selection(
             stored.birth_config
         ):
@@ -299,8 +295,8 @@ def admit_stored_model(
             )
         return False
     rejected.pop(agent_id, None)
-    if Harness(stored.harness) is Harness.MEIVA and pinned is not None:
-        pinned_model = pinned
+    if Harness(stored.harness) is Harness.MEIVA:
+        pinned_model = model
         resolved_model = resolve_available_model(pinned_model, models=catalog.models)
         if resolved_model != pinned_model:
             pins["llm_model"] = resolved_model

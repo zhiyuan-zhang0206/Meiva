@@ -29,7 +29,6 @@ Owners:
 | `POST /api/cluster/machines/{name}/pause` | natural | control-plane op — sets the pause latch and interrupts active turns on the machine (idempotent: re-pause repeats the sweep) |
 | `POST /api/cluster/machines/{name}/resume` | natural | control-plane op — clears the pause latch (idempotent no-op when not paused) |
 | `PUT /api/config` | natural | full config replace — PUT is idempotent |
-| `PUT /api/config/default-model` | natural | set default model — PUT is idempotent |
 | `POST /api/frontend-telemetry` | one-shot | telemetry ingest — pure INSERT per event; a retry duplicates rows (client never retries) |
 | `POST /grafana/{rest:path}` | one-shot | reverse proxy — semantics follow upstream |
 | `PATCH /grafana/{rest:path}` | one-shot | reverse proxy — semantics follow upstream |

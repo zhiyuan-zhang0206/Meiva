@@ -28,7 +28,7 @@ from agent.preparation.prompt.sdk_scope import CAPABILITY_SURFACES
 from agent.preparation.prompt.skill_selection import SkillView
 from agent.preparation.prompt.system_prompt import sdk_expand_section
 from base.config import FIELD_INFOS, AgentSettings
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.packages.extensions import install_registry
@@ -55,9 +55,12 @@ def _live(disabled: tuple[str, ...] = ()) -> LiveSdk:
     return LiveSdk(SkillView(("*",), (), disabled, ()), (), ())
 
 
-def _slices(expand: list[str], **changes: object) -> AgentSlices:
-    return AgentSlices.resolve(
-        default_reader=defaults(agent__sdk_expand_in_system_prompt=expand, **changes)
+def _slices(
+    expand: list[str], *, llm_model: str = "deepseek-flash", **changes: object
+) -> AgentSlices:
+    return fixture_slices(
+        {"llm_model": llm_model},
+        default_reader=defaults(agent__sdk_expand_in_system_prompt=expand, **changes),
     )
 
 
@@ -283,7 +286,7 @@ def test_section_hides_attach_for_text_only_model(model_catalog: ModelCatalog) -
     """A text-only model's expanded SDK reference carries no attach contract —
     the member is unavailable to it (user ruling 2026-08-28)."""
     text = sdk_expand_section(
-        SectionInputs(_slices(["*"], lm__llm_model="deepseek-v4-pro"), model_catalog, _live())
+        SectionInputs(_slices(["*"], llm_model="deepseek-v4-pro"), model_catalog, _live())
     )
 
     assert "## meiva.self" in text
@@ -294,7 +297,7 @@ def test_section_keeps_attach_for_media_capable_model(model_catalog: ModelCatalo
     """A media-capable model's expanded SDK reference keeps the attach
     contract unchanged (user ruling 2026-08-28)."""
     text = sdk_expand_section(
-        SectionInputs(_slices(["*"], lm__llm_model="claude-sonnet-5"), model_catalog, _live())
+        SectionInputs(_slices(["*"], llm_model="claude-sonnet-5"), model_catalog, _live())
     )
 
     assert "## meiva.self" in text

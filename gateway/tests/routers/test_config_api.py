@@ -131,15 +131,15 @@ def test_config_fields_expose_scope() -> None:
         resp = client.get("/api/config")
     assert resp.status_code == 200
     fields = {f["name"]: f for f in resp.json()["fields"]}
-    assert fields["llm_model"]["label"] == "Agent model"
-    assert fields["llm_model"]["description"]
+    assert fields["labeler_model"]["label"] == "Conversation title model"
+    assert fields["labeler_model"]["description"]
     assert (
         fields["agent_host_memory_max_mb"]["help_text"]
         == "Set 0 to disable the agent host memory limit."
     )
-    assert fields["llm_model"]["help_text"] is None
+    assert fields["labeler_model"]["help_text"] is None
     assert fields["db_url"]["scope"] == "cluster-pinned"
-    assert fields["llm_model"]["scope"] == "cluster-default"
+    assert fields["labeler_model"]["scope"] == "cluster-pinned"
     assert fields["machine_name"]["scope"] == "host"
     assert fields["sdk_disable"]["scope"] == "agent"
 
@@ -147,16 +147,14 @@ def test_config_fields_expose_scope() -> None:
 def test_config_fields_expose_capability() -> None:
     """Each config field in GET /api/config carries its owning capability — the
     top-level config-panel section, independent of scope (a cluster-scoped field
-    like db_url is still gateway-owned). llm_model is common: the cluster-wide
-    spawn default is read by the gateway (spawn pre-select / default-model) AND
-    frozen into agents at spawn — owned by neither capability alone."""
+    like db_url is still gateway-owned)."""
     with gateway_test_client() as client:
         resp = client.get("/api/config")
     assert resp.status_code == 200
     fields = {f["name"]: f for f in resp.json()["fields"]}
     assert fields["db_url"]["capability"] == "gateway"
     assert fields["gateway_port"]["capability"] == "gateway"
-    assert fields["llm_model"]["capability"] == "common"
+    assert fields["labeler_model"]["capability"] == "gateway"
     assert fields["ops_concurrency"]["capability"] == "agent-runner"
     assert fields["timezone"]["capability"] == "common"
 
@@ -191,7 +189,7 @@ def test_enum_field_exposes_type_and_choices() -> None:
     assert enum_field["field_type"] == "enum"
     assert enum_field["choices"] == ["once_per_compaction", "every_time"]
     # A scalar field carries no choices.
-    assert fields["llm_model"]["choices"] is None
+    assert fields["labeler_model"]["choices"] is None
 
 
 def test_get_self_host_fields_carry_capability_hint() -> None:
@@ -214,8 +212,8 @@ def test_get_self_host_fields_carry_capability_hint() -> None:
     assert be["reason"] is None
 
     # A cluster field has no per-host capability hint.
-    assert fields["llm_model"]["can_enable"] is None
-    assert fields["llm_model"]["reason"] is None
+    assert fields["labeler_model"]["can_enable"] is None
+    assert fields["labeler_model"]["reason"] is None
     # A host field with no read-time gate (free-text / numbers) also has null.
     assert fields["ops_concurrency"]["can_enable"] is None
 
@@ -282,8 +280,8 @@ def test_get_remote_machine_composes_host_from_dispatch(
     assert fields["browser_enabled"]["can_enable"] is True
     assert fields["ops_concurrency"]["current_value"] == 16
     # cluster fields reflect local metadata (the gateway's own)
-    assert fields["llm_model"]["scope"] == "cluster-default"
-    assert fields["llm_model"]["can_enable"] is None
+    assert fields["labeler_model"]["scope"] == "cluster-pinned"
+    assert fields["labeler_model"]["can_enable"] is None
     # raw_overrides == the remote host overrides (not the local merged set)
     assert body["raw_overrides"] == {"browser_enabled": True, "ops_concurrency": 16}
 
@@ -383,7 +381,7 @@ def test_put_self_returns_write_result_and_routes_scopes(clean_overrides: Path) 
     with gateway_test_client() as client:
         resp = client.put(
             "/api/config",
-            json={"llm_model": "put-cluster", "ops_concurrency": 4},
+            json={"labeler_model": "put-cluster", "ops_concurrency": 4},
         )
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -391,15 +389,18 @@ def test_put_self_returns_write_result_and_routes_scopes(clean_overrides: Path) 
     # ops_concurrency (host) is the per-field result; cluster fields don't
     # appear (they can't fail a capability check).
     assert body["results"]["ops_concurrency"]["ok"] is True
-    # restart_required = union of cluster llm_model ("agent") + host
+    # restart_required = union of cluster labeler_model ("gateway") + host
     # ops_concurrency ("ops"), sorted.
-    assert body["restart_required"] == ["agent", "ops"]
+    assert body["restart_required"] == ["gateway", "ops"]
 
-    # Both landed in this gateway's .env (the single store): cluster llm_model +
+    # Both landed in this gateway's .env (the single store): cluster labeler_model +
     # host ops_concurrency.
-    assert runtime_config.env_set_field_names(unit_env_path()) == {"llm_model", "ops_concurrency"}
+    assert runtime_config.env_set_field_names(unit_env_path()) == {
+        "labeler_model",
+        "ops_concurrency",
+    }
     aliases = unit_env_aliases()
-    assert aliases["MEIVA_MODEL"] == "put-cluster"
+    assert aliases["MEIVA_LABELER_MODEL"] == "put-cluster"
     assert aliases["MEIVA_OPS_CONCURRENCY"] == "4"
 
 
@@ -482,31 +483,31 @@ def test_put_sentinel_preserves_secret(clean_overrides: Path) -> None:
     with gateway_test_client() as client:
         resp = client.put(
             "/api/config",
-            json={"deepseek_api_key": CONFIG_UNCHANGED_SENTINEL, "llm_model": "m2"},
+            json={"deepseek_api_key": CONFIG_UNCHANGED_SENTINEL, "labeler_model": "m2"},
         )
     assert resp.status_code == 200, resp.text
     aliases = unit_env_aliases()
     assert aliases["DEEPSEEK_API_KEY"] == "sk-REAL-SECRET"  # untouched
-    assert aliases["MEIVA_MODEL"] == "m2"
+    assert aliases["MEIVA_LABELER_MODEL"] == "m2"
 
 
 def test_put_absent_key_preserves_secret(clean_overrides: Path) -> None:
     """Reducer semantics: a PUT that does NOT mention a secret leaves it in place.
 
     This is the exact incident that once wiped a cluster's keys — a single-field
-    PUT (here just llm_model) must not drop the DEEPSEEK/OPENAI keys it never
+    PUT (here just labeler_model) must not drop the DEEPSEEK/OPENAI keys it never
     named. Under the old full-replace, any managed key absent from the body was
     unset; under merge semantics an absent key is untouched."""
     runtime_config.write_fields(
         {"deepseek_api_key": "sk-REAL-SECRET", "openai_api_key": "sk-OPENAI"}, set()
     )
     with gateway_test_client() as client:
-        resp = client.put("/api/config", json={"llm_model": "m2"})
+        resp = client.put("/api/config", json={"labeler_model": "m2"})
     assert resp.status_code == 200, resp.text
     aliases = unit_env_aliases()
     assert aliases["DEEPSEEK_API_KEY"] == "sk-REAL-SECRET"  # untouched (absent from body)
     assert aliases["OPENAI_API_KEY"] == "sk-OPENAI"  # untouched (absent from body)
-    assert aliases["MEIVA_MODEL"] == "m2"
+    assert aliases["MEIVA_LABELER_MODEL"] == "m2"
 
 
 def test_put_replaces_one_secret_leaves_others(clean_overrides: Path) -> None:
@@ -524,7 +525,7 @@ def test_put_replaces_one_secret_leaves_others(clean_overrides: Path) -> None:
         {
             "deepseek_api_key": "sk-OLD-DEEPSEEK",
             "openai_api_key": "sk-OPENAI",
-            "llm_model": "m1",
+            "labeler_model": "m1",
         },
         set(),
     )
@@ -534,26 +535,26 @@ def test_put_replaces_one_secret_leaves_others(clean_overrides: Path) -> None:
             json={
                 "deepseek_api_key": "sk-NEW-DEEPSEEK",  # the replaced key
                 "openai_api_key": CONFIG_UNCHANGED_SENTINEL,  # untouched secret
-                "llm_model": "m1",  # untouched non-secret (idempotent)
+                "labeler_model": "m1",  # untouched non-secret (idempotent)
             },
         )
     assert resp.status_code == 200, resp.text
     aliases = unit_env_aliases()
     assert aliases["DEEPSEEK_API_KEY"] == "sk-NEW-DEEPSEEK"  # rewritten
     assert aliases["OPENAI_API_KEY"] == "sk-OPENAI"  # untouched (sentinel)
-    assert aliases["MEIVA_MODEL"] == "m1"
+    assert aliases["MEIVA_LABELER_MODEL"] == "m1"
 
 
 def test_put_null_unsets_cluster_field(clean_overrides: Path) -> None:
     """Reducer semantics: a cluster field mapped to null is unset (reverted to its
     default); other set fields are untouched. Deletion is explicit, never by
     omission."""
-    runtime_config.write_fields({"llm_model": "m1", "deepseek_api_key": "sk-X"}, set())
+    runtime_config.write_fields({"labeler_model": "m1", "deepseek_api_key": "sk-X"}, set())
     with gateway_test_client() as client:
-        resp = client.put("/api/config", json={"llm_model": None})
+        resp = client.put("/api/config", json={"labeler_model": None})
     assert resp.status_code == 200, resp.text
     aliases = unit_env_aliases()
-    assert "MEIVA_MODEL" not in aliases  # explicitly unset
+    assert "MEIVA_LABELER_MODEL" not in aliases  # explicitly unset
     assert aliases["DEEPSEEK_API_KEY"] == "sk-X"  # untouched
 
 
@@ -563,11 +564,11 @@ def test_put_host_failure_leaves_cluster_unwritten(clean_overrides: Path) -> Non
     with gateway_test_client() as client:
         resp = client.put(
             "/api/config",
-            json={"llm_model": "should-not-persist", "ops_concurrency": 65},
+            json={"labeler_model": "should-not-persist", "ops_concurrency": 65},
         )
     assert resp.status_code == 200, resp.text
     assert resp.json()["applied"] is False
-    assert "MEIVA_MODEL" not in unit_env_aliases()
+    assert "MEIVA_LABELER_MODEL" not in unit_env_aliases()
 
 
 def test_put_rejects_bad_scalar(
@@ -613,9 +614,9 @@ def test_put_nonsensitive_field_can_hold_literal_sentinel(clean_overrides: Path)
     from base.config import CONFIG_UNCHANGED_SENTINEL
 
     with gateway_test_client() as client:
-        resp = client.put("/api/config", json={"llm_model": CONFIG_UNCHANGED_SENTINEL})
+        resp = client.put("/api/config", json={"labeler_model": CONFIG_UNCHANGED_SENTINEL})
     assert resp.status_code == 200, resp.text
-    assert unit_env_aliases()["MEIVA_MODEL"] == CONFIG_UNCHANGED_SENTINEL
+    assert unit_env_aliases()["MEIVA_LABELER_MODEL"] == CONFIG_UNCHANGED_SENTINEL
 
 
 def test_put_self_edits_writable_host_capability_field(clean_overrides: Path) -> None:

@@ -122,7 +122,6 @@ async def test_real_chunk_provider_receipt_survives_success_and_failure(
     config.set_field("understanding_enabled", False)
     config.set_field("understanding_group_corrections", 0)
     config.set_field("hierarchy_model", "deepseek-flash")
-    config.set_field("llm_model", "deepseek-flash")
     config.set_field("timezone", "UTC")
     text = '<group first="1" last="4">a real summary</group>' if kind == "done" else "no groups"
     status, reply = (

@@ -34,10 +34,6 @@ start at the band's own text edge under a lighter separator, and each family is 
 and its prices. Switching a provider off hides its native API models and leaves
 the per-model switches non-editable; each model keeps its state.
 
-The published default uses the same database/config resolution as a new
-agent's birth stamp. Saving the cluster default invalidates both default-model
-and model-catalog queries, including the otherwise indefinitely cached picker.
-
 Rates below USD 1 use up to four significant digits, with at least two decimal
 places, so nonzero cache prices such as USD 0.003 never display as USD 0.00.
 The price tooltip labels input/cache-read/output, explains that the displayed

@@ -44,13 +44,12 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.json_values import is_object_list
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.log.tests.log_records import LogRecords
 from base.packages.plugin_providers import build_model_catalog
@@ -215,7 +214,7 @@ async def test_compact_contract_reaches_request_without_resident_self(
 
     system_prompt = build_system_prompt(
         EMPTY,
-        AgentSlices.resolve(
+        fixture_slices(
             default_reader=defaults(agent__sdk_expand_in_system_prompt=["shell", "files", "agents"])
         ),
         agent_id=1,
@@ -229,7 +228,7 @@ async def test_compact_contract_reaches_request_without_resident_self(
     await generate_summary(
         [head, HumanMessage(content="Keep my work")],
         llm,
-        AgentSlices.resolve(
+        fixture_slices(
             default_reader=defaults(agent__sdk_expand_in_system_prompt=["shell", "files", "agents"])
         ),
         agent_id=228,
@@ -356,7 +355,7 @@ async def test_compact_summary_emits_compact_done(
         ops_pool=aops_pool,
         llm=AsyncMock(),
         event_publisher=live_events.publisher,
-        agent=AgentSlices.resolve(default_reader=defaults()),
+        agent=fixture_slices(default_reader=defaults()),
         db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),

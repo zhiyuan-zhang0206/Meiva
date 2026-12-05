@@ -1,14 +1,14 @@
 ### Secrets reference
 
 `.env.example` is grouped the same way. Fill the model provider key(s) your
-`MEIVA_MODEL` needs, plus the capability keys for the features you want — a missing
+your selected agent model needs, plus the capability keys for the features you want — a missing
 capability key does not block start, it just makes that one feature raise when an
 agent reaches for it.
 
 | Key | Enables | Needed when |
 |---|---|---|
-| `DEEPSEEK_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | the chat model | `MEIVA_MODEL` (or a per-agent override) uses that provider — `deepseek-*` / `claude-*` / `gpt-*` |
-| `GLM_API_KEY` / `MIMO_API_KEY` / `MOONSHOT_API_KEY` / `XAI_API_KEY` / `DASHSCOPE_API_KEY` | the chat model | `MEIVA_MODEL` (or a per-agent override) uses that provider — `glm-*` / `mimo-*` / `kimi-*` / `grok-*` / `qwen*` |
+| `DEEPSEEK_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | the chat model | the agent's selected model uses that provider — `deepseek-*` / `claude-*` / `gpt-*` |
+| `GLM_API_KEY` / `MIMO_API_KEY` / `MOONSHOT_API_KEY` / `XAI_API_KEY` / `DASHSCOPE_API_KEY` | the chat model | the agent's selected model uses that provider — `glm-*` / `mimo-*` / `kimi-*` / `grok-*` / `qwen*` |
 | `GEMINI_API_KEY` | any gemini-* model, including one configured for `meiva.understand` (`MEIVA_UNDERSTAND_{PDF,AUDIO,VIDEO}_MODEL`) | whenever a gemini-* model is configured for an agent or an understand type |
 | `BRAVE_API_KEY` | `meiva.web.search` | you want web search |
 | `JINA_API_KEY` | `meiva.web.fetch` (higher rate limit) | optional — empty = anonymous tier |

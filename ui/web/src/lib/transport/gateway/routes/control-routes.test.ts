@@ -9,9 +9,8 @@ describe("config routes", () => {
     expect(configPath("runner-1")).toBe("/api/config?machine=runner-1");
   });
 
-  it("getResolvedConfig appends ?model= only when a model is given", () => {
+  it("getResolvedConfig encodes the selected model", () => {
     expect(resolvedConfigPath("claude-opus-5")).toBe("/api/config/resolved?model=claude-opus-5");
-    expect(resolvedConfigPath()).toBe("/api/config/resolved");
   });
 
   it("escapes names that are not path-safe", () => {

@@ -60,11 +60,6 @@ def _spawn_agent(
     return agent_id
 
 
-@pytest.fixture(autouse=True)
-def _unset(cluster_defaults_unset: None) -> None:
-    """Every test here starts from "no cluster choice" (see the shared fixture)."""
-
-
 def _birth_config(conn: psycopg.Connection, agent_id: int) -> dict[str, object] | None:
     with conn.cursor() as cur:
         cur.execute("SELECT birth_config FROM agents_meta WHERE id = %s", (agent_id,))

@@ -365,7 +365,7 @@ def _current_help_profile() -> _ModelHelpProfile:
 
     try:
         catalog = sdk_settings.model_catalog()
-        model_setting: str | None = sdk_settings.agent_setting("llm_model")
+        model_setting: str | None = sdk_settings.agent_model()
     except RuntimeError:
         catalog = None
         model_setting = None

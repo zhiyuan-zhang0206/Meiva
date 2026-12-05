@@ -23,6 +23,9 @@ anyone can use on a live cluster.
 
 ## Decision
 
+The agent model default described here is historical. Agent model selection now
+comes from an explicit spawn request or the agent's stored configuration.
+
 Every `per_agent` field declares `lifecycle: "frozen" | "live"` in its field
 metadata, and the registry refuses to load a per-agent field that omits it. There
 is no default: the choice is a semantic ruling (identity material or operational
@@ -101,10 +104,10 @@ the single source for what a process runs with.
   mean "change the model for everyone" is no longer one edit.
 - The one-time backfill stamps the CODE defaults of its authoring day, because a
   migration is pure SQL and cannot read a unit's `.env`. A cluster that pins a
-  frozen field in `.env` — most plausibly `MEIVA_MODEL` — must hand-correct its live
+  frozen field in `.env` must hand-correct its live
   agents' stamps after upgrading, or they are frozen onto the code default rather
   than onto what they were actually running.
-- `GET /api/models`'s `default` still mirrors `settings.lm.llm_model` and does not
+- `GET /api/models`'s `default` still mirrored the then-current setting and does not
   consult `cluster_defaults`. It is a spawn-picker pre-select hint, and the
   narrow-endpoint boundary was kept deliberately; the two can report different
   models on a cluster that has set the row. Worth reconciling later.

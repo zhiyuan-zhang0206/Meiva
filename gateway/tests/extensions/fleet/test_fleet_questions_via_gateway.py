@@ -9,7 +9,6 @@ import pytest
 
 from base.agents.observation.snapshot import select_one
 from base.cluster.machine import MachineIdentityReader
-from base.config import settings
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 from meiva import ui
@@ -88,7 +87,6 @@ def test_sdk_question_keeps_number_order_in_snapshot(
         db_conn,
         agent_id,
         catalog=build_model_catalog(home=meiva_home()),
-        default_model=settings.lm.llm_model,
     )
     assert snapshot is not None
     question = snapshot.questions_awaiting_response[0].question

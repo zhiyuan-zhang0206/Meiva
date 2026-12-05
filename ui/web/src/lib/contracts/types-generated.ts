@@ -6149,8 +6149,8 @@ export interface operations {
     };
     get_resolved_config_api_config_resolved_get: {
         parameters: {
-            query?: {
-                model?: string | null;
+            query: {
+                model: string;
             };
             header?: never;
             path?: never;

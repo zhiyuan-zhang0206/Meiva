@@ -13,8 +13,7 @@ from agent.graph.llm.tests.llm_support import ScriptedModel, StubHandler, end_tu
 from agent.graph.llm_stream.deadlines import StreamBounds
 from agent.graph.llm_stream.stream import consume_stream_with_stall_timeout
 from agent.llm import execute_code
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 
 _BOUNDS = StreamBounds(ttft_seconds=10.0, inter_chunk_seconds=10.0, total_seconds=None)
@@ -62,7 +61,7 @@ async def test_stream_llm_stamps_latency_and_decode_window(model_catalog: ModelC
         [],
         chunks=[],
         handler=handler,
-        agent=AgentSlices.resolve(default_reader=defaults()),
+        agent=fixture_slices(default_reader=defaults()),
         catalog=model_catalog,
         monotonic=time.monotonic,
     )
@@ -88,7 +87,7 @@ async def test_stream_preserves_prefix_and_does_not_recover_cache_403(
             [SystemMessage(content="stable head"), HumanMessage(content="conversation")],
             chunks=chunks,
             handler=StubHandler(),
-            agent=AgentSlices.resolve(default_reader=defaults()),
+            agent=fixture_slices(default_reader=defaults()),
             catalog=model_catalog,
             monotonic=time.monotonic,
         )
@@ -108,7 +107,7 @@ async def test_stream_binds_the_agent_tool_and_sends_the_complete_prefix(
         [SystemMessage(content="stable head"), HumanMessage(content="conversation")],
         chunks=chunks,
         handler=StubHandler(),
-        agent=AgentSlices.resolve(default_reader=defaults()),
+        agent=fixture_slices(default_reader=defaults()),
         catalog=model_catalog,
         monotonic=time.monotonic,
     )

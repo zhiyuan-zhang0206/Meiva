@@ -30,7 +30,7 @@ from base.agents.context import MeivaContext
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
@@ -47,7 +47,7 @@ from base.paths import meiva_home, resolve_meiva_home
 def pinned_slices(
     pins: Mapping[str, object] | None = None, *, timestamps_enabled: bool | None = None
 ) -> AgentSlices:
-    return AgentSlices.resolve(
+    return fixture_slices(
         pins,
         default_reader=(
             defaults()

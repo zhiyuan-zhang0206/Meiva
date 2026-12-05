@@ -24,7 +24,6 @@ def _counts(conn: psycopg.Connection) -> tuple[int, ...]:
 
 def test_actual_birth_model_effort_failure_rolls_back_every_effect(
     db_conn: psycopg.Connection,
-    cluster_defaults_unset: None,
     *,
     config_authority: ConfigAuthority,
     machine_identity: MachineIdentityReader,

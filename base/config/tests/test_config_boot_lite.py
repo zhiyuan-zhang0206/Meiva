@@ -35,6 +35,8 @@ _PINMAP: dict[str, object] = {
     "system_prompt_extra": [],
 }
 
+_SETTINGS_PINS = tuple(name for name in _PINMAP if name != "llm_model")
+
 # Names a boot-lite process may have imported under `base.config`.
 _LITE_CONFIG_MODULES = {
     "base.config",
@@ -135,8 +137,9 @@ def test_exec_child_closure_stays_lite_with_real_pin_map(
     code = (
         "import json, sys\n"
         "import base.config as c\n"
-        "from meiva.sdk_surface.settings import agent_setting\n"
-        f"pins = {{name: agent_setting(name) for name in {tuple(_PINMAP)!r}}}\n"
+        "from meiva.sdk_surface.settings import agent_model, agent_setting\n"
+        f"pins = {{name: agent_setting(name) for name in {_SETTINGS_PINS!r}}}\n"
+        "pins['llm_model'] = agent_model()\n"
         "st = c.boot_state()\n"
         "cfgmods = sorted(m for m in sys.modules if m.startswith('base.config'))\n"
         "print('CANARY ' + json.dumps({'mode': st['mode'], 'upgrades': st['upgrades'],\n"
@@ -475,7 +478,7 @@ def test_bad_non_lite_field_does_not_block_lite_scripts(tmp_path: Path) -> None:
         env={"MEIVA_HOME": str(tmp_path)},
     )
     assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.startswith("SCRIPT MEIVA_MODEL "), proc.stdout
+    assert proc.stdout.startswith("SCRIPT MEIVA_MACHINE_NAME "), proc.stdout
     assert proc.stdout.rstrip().endswith(" 0 yes"), proc.stdout
 
 

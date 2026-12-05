@@ -248,10 +248,6 @@ async def create_and_launch_agent(
     the parsed request) is what a replay must match.
     """
 
-    raw_model = authority.service_field_value("llm_model")
-    if not isinstance(raw_model, str):
-        raise TypeError("llm_model must be a string")
-    default_model = raw_model
     display_to_user = (
         default_display_to_user if body.display_to_user is None else body.display_to_user
     )
@@ -270,7 +266,6 @@ async def create_and_launch_agent(
             bus,
             existing,
             catalog=catalog,
-            default_model=default_model,
             clock=clock,
             rpc=rpc,
         )
@@ -367,7 +362,6 @@ async def create_and_launch_agent(
             bus,
             committed,
             catalog=catalog,
-            default_model=default_model,
             clock=clock,
             rpc=rpc,
         )
@@ -388,10 +382,10 @@ async def create_and_launch_agent(
     # equal to new_id in production; the runner answers for the launch). A
     # withdrawal settlement travels as the spawner's receipt (task #4306).
     spawned = await _dispatch_committed_launch(
-        pool, db, bus, target, launch, catalog=catalog, default_model=default_model, rpc=rpc
+        pool, db, bus, target, launch, catalog=catalog, rpc=rpc
     )
     return await _accepted_launch_receipt(
-        pool, spawned, model_receipt, catalog=catalog, default_model=default_model, clock=clock
+        pool, spawned, model_receipt, catalog=catalog, clock=clock
     )
 
 
@@ -402,7 +396,6 @@ async def recover_launch(
     existing: CreationReceipt,
     *,
     catalog: ModelCatalog,
-    default_model: str,
     clock: Clock,
     rpc: RpcClient,
 ) -> SpawnedAgent:
@@ -421,12 +414,9 @@ async def recover_launch(
             birth_config=existing.birth_config,
         ),
         catalog=catalog,
-        default_model=default_model,
         rpc=rpc,
     )
-    return await _accepted_launch_receipt(
-        pool, spawned, None, catalog=catalog, default_model=default_model, clock=clock
-    )
+    return await _accepted_launch_receipt(pool, spawned, None, catalog=catalog, clock=clock)
 
 
 async def announce_creation_prompt(
@@ -550,7 +540,6 @@ async def _accepted_launch_receipt(
     normalization: tuple[str, str] | None,
     *,
     catalog: ModelCatalog,
-    default_model: str,
     clock: Clock,
 ) -> SpawnedAgent:
     observed = await asyncio.to_thread(
@@ -558,7 +547,6 @@ async def _accepted_launch_receipt(
         pool,
         spawned.id,
         catalog=catalog,
-        default_model=default_model,
         clock=clock,
     )
     return launch_state.accepted_launch(spawned, observed, normalization)
@@ -608,7 +596,6 @@ def _read_launch_state(
     agent_id: int,
     *,
     catalog: ModelCatalog,
-    default_model: str,
 ) -> launch_state.LaunchState:
     with pool.connection() as conn:
         row = query_one(
@@ -617,9 +604,7 @@ def _read_launch_state(
             "SELECT status, last_admission_at, last_launch_attempt_id FROM agents_meta WHERE id=%s",
             (agent_id,),
         )
-        snapshot = snapshot_module.select_one(
-            conn, agent_id, catalog=catalog, default_model=default_model
-        )
+        snapshot = snapshot_module.select_one(conn, agent_id, catalog=catalog)
     if row is None or snapshot is None:
         return launch_state.launch_state(None, None, None, None)
     return launch_state.launch_state(
@@ -635,7 +620,6 @@ async def _dispatch_committed_launch(
     launch: LaunchAgentRequest,
     *,
     catalog: ModelCatalog,
-    default_model: str,
     rpc: RpcClient,
 ) -> SpawnedAgent:
     attempt_id = launch.launch_attempt_id
@@ -653,7 +637,6 @@ async def _dispatch_committed_launch(
                 pool,
                 launch.agent_id,
                 catalog=catalog,
-                default_model=default_model,
             )
         except Exception as persistence_exc:
             # The retry endpoint re-reads status/attempt once Postgres returns.
@@ -694,14 +677,11 @@ def creation_availability(
     agent_id: int,
     *,
     catalog: ModelCatalog,
-    default_model: str,
     clock: Clock,
 ) -> AgentAvailability:
     try:
         with pool.connection() as conn:
-            snap = snapshot_module.select_one(
-                conn, agent_id, catalog=catalog, default_model=default_model
-            )
+            snap = snapshot_module.select_one(conn, agent_id, catalog=catalog)
     except Exception as exc:
         logger.warning(
             "created agent {} receipt read failed ({}): {}",

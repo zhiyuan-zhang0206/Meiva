@@ -101,15 +101,14 @@ def test_a_model_the_catalog_does_not_know_is_still_refused(tmp_path: Path) -> N
         )
 
 
-def test_every_default_model_in_the_repo_is_priced() -> None:
+def test_labeler_and_hierarchy_models_are_priced() -> None:
     # meiva:note
-    # The cluster default, the labeler and the hierarchy model are named by config, not by a
+    # The labeler and hierarchy models are named by config, not by a
     # spawn request, so a missing price there cannot be refused at an overlay — it would show
     # up only as zero-cost usage. This is the CI-side half of the same door.
     archive = load_archive()
     settings = LmSettings()
     named = {
-        "llm_model": settings.llm_model,
         "labeler_model": settings.labeler_model,
         "hierarchy_model": settings.hierarchy_model,
     }

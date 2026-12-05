@@ -79,7 +79,6 @@ class TestRealRoster:
 
     def test_identity_material_is_frozen(self) -> None:
         assert base_config.frozen_field_names() == {
-            "llm_model",
             "reasoning_effort",
             "claude_thinking_budget_tokens",
             "skills_to_inject_into_system_prompt",

@@ -23,11 +23,11 @@ from base.agents.tests.units import spawn_agent
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
+from base.config.tests.configuration import fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.packages.plugins.extensions import ExtensionRegistry
 from services.agent_runner.agent_host import settlement
@@ -86,7 +86,7 @@ async def test_compaction_abort_leaves_no_corpse_marker_and_still_reports(
         bus=event_bus,
         db=database,
         catalog=model_catalog,
-        agent=AgentSlices.resolve(default_reader=configured_policy().default_reader),
+        agent=fixture_slices(default_reader=configured_policy().default_reader),
         clock_factory=configured_policy().clock_factory,
         original_incarnation=incarnation,
     )

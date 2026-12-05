@@ -259,7 +259,6 @@ class AgentHost:
                 catalog=self._catalog,
                 keys=self._policy.provider_keys,
                 llm_override=self._policy.llm_override,
-                default_model=self._policy.default_model,
             ):
                 return
             incarnation = await self._claim_runtime(agent_id, stored.fingerprint)

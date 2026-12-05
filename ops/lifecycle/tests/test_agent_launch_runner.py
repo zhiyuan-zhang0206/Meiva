@@ -35,6 +35,7 @@ async def test_launch_wakes_only_when_birth_has_pending_input(
     config_authority: ConfigAuthority,
     machine_identity: MachineIdentityReader,
 ) -> None:
+    config: dict[str, object] = {"llm_model": "deepseek-flash", "reasoning_effort": "max"}
     agent_id, birth_config, inbound_id, attempt = create_agent_row(
         database,
         event_bus,
@@ -43,10 +44,10 @@ async def test_launch_wakes_only_when_birth_has_pending_input(
         prompt_source="user" if prompt is not None else None,
         catalog=build_model_catalog(home=meiva_home()),
         authority=config_authority,
-        config={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
+        config=config,
     )
     body = LaunchAgentRequest(
-        agent_id=agent_id, launch_attempt_id=attempt, birth_config=birth_config
+        agent_id=agent_id, launch_attempt_id=attempt, config=config, birth_config=birth_config
     )
     pool: ConnectionPool = ConnectionPool(settings.data_plane.db_url, min_size=1, max_size=1)
     with (

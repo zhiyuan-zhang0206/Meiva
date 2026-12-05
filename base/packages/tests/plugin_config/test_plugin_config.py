@@ -648,8 +648,8 @@ def test_apply_config_overlay_framework_scope_only_mutates_settings(
     owner, other = ConfigBoot(), ConfigBoot()
     owner.read_process_environment()
     other.read_process_environment()
-    owner.set_field("llm_model", "before")
-    other.set_field("llm_model", "other")
+    owner.set_field("skills_to_expand_at_start", [])
+    other.set_field("skills_to_expand_at_start", [])
     assert (
         get_plugin_config(
             "overlay_test",
@@ -663,12 +663,14 @@ def test_apply_config_overlay_framework_scope_only_mutates_settings(
     )
 
     for field, value in plan_config_overlay(
-        {"llm_model": "claude-opus-5", "marker": ".hg"}, isolated_registry, home=unit_home
+        {"skills_to_expand_at_start": ["example"], "marker": ".hg"},
+        isolated_registry,
+        home=unit_home,
     ).framework_fields:
         owner.set_field(field, value)
 
-    assert owner.get_field("llm_model") == "claude-opus-5"
-    assert other.get_field("llm_model") == "other"
+    assert owner.get_field("skills_to_expand_at_start") == ["example"]
+    assert other.get_field("skills_to_expand_at_start") == []
     assert (
         get_plugin_config(
             "overlay_test",
@@ -688,7 +690,7 @@ def test_apply_config_overlay_plugin_scope_only_mutates_plugin_configs(
     """scope='plugin' applies only plugin half; framework Settings untouched."""
 
     _setup_overlayable_plugin(isolated_registry)
-    original_model = settings.lm.llm_model
+    original_model = settings.lm.labeler_model
 
     isolated_registry.update(
         plan_config_overlay(
@@ -696,7 +698,7 @@ def test_apply_config_overlay_plugin_scope_only_mutates_plugin_configs(
         ).plugin_configs
     )
 
-    assert settings.lm.llm_model == original_model  # framework untouched
+    assert settings.lm.labeler_model == original_model  # framework untouched
     assert (
         get_plugin_config(
             "overlay_test",
@@ -782,11 +784,11 @@ def test_retired_google_cache_overlay_is_rejected(
 
 def test_framework_overlay_targets_its_explicit_owner() -> None:
     first, second = ConfigBoot(), ConfigBoot()
-    first.set_field("llm_model", "first")
-    second.set_field("llm_model", "second")
+    first.set_field("exec_timeout_seconds", 23.0)
+    second.set_field("exec_timeout_seconds", 17.0)
     for field, value in plan_config_overlay(
-        {"llm_model": "updated"}, home=meiva_home()
+        {"exec_timeout_seconds": 101.0}, home=meiva_home()
     ).framework_fields:
         first.set_field(field, value)
-    assert first.get_field("llm_model") == "updated"
-    assert second.get_field("llm_model") == "second"
+    assert first.get_field("exec_timeout_seconds") == 101.0
+    assert second.get_field("exec_timeout_seconds") == 17.0

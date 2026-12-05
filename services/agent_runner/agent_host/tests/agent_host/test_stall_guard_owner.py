@@ -19,8 +19,7 @@ from agent.runtime.native_faults import HostRestartRequiredError
 from agent.turn.hosted import HOSTED_GRAPH_HOOKS, native_runtime_factory
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.native_process.turn_identity import HostedServiceResources
 from services.agent_runner.agent_host.runtime import StallTiming
 
@@ -226,7 +225,7 @@ async def test_native_submission_and_reconcile_replay_keep_one_reader_and_one_in
     ctx = MeivaContext(
         identity=AgentIdentity(7, True),
         hosted_resources=scope,
-        agent=AgentSlices.resolve(default_reader=defaults()),
+        agent=fixture_slices(default_reader=defaults()),
     )
     session = native_runtime_factory(cast(Any, object()), cast(Any, _Graph(invoke))).session(
         7, ctx, TIMING
