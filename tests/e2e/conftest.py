@@ -3,8 +3,8 @@
 #
 # Fixture dependency:
 # - e2e_env (function): depends on spawned_agent + playwright_page + frontend_proc
-# - spawned_agent (function): depends on gateway_proc + truncated_db
-# - gateway_proc (function): depends on scenario_env (env must be set first)
+# - spawned_agent (function): depends on ops_proc + agent_host_proc
+# - gateway_proc (function): depends on truncated_db + scenario_env before starting DB consumers
 # - package-scoped: e2e_process_env / e2e_db / playwright_runtime / playwright_browser —
 #   package, not session, because `e2e_process_env` mutates process-global env and its
 #   restore must fire when pytest leaves this directory rather than at end-of-session,
@@ -472,7 +472,7 @@ def scenario_env(e2e_process_env: None, request: pytest.FixtureRequest) -> Itera
 
 
 @pytest.fixture
-def gateway_proc(scenario_env: None) -> Iterator[str]:
+def gateway_proc(truncated_db: None, scenario_env: None) -> Iterator[str]:
     """gateway uvicorn (kernel-assigned port, see `_ports.py`)——inherits current os.environ (including MEIVA_LLM_OVERRIDE).
 
     function-scoped rather than session: each test restarts gateway to pick up new scenario env.
@@ -550,7 +550,7 @@ def gateway_proc(scenario_env: None) -> Iterator[str]:
 
 @pytest.fixture
 def truncated_db(e2e_db: None) -> Iterator[None]:
-    """Before each test, clear all business tables in e2e DB (FK order)."""
+    """Clear E2E tables before starting the gateway and its dependent services."""
     with psycopg.connect(settings.data_plane.db_url) as conn:
         # TRUNCATE without RESTART IDENTITY: ids grow monotonically from the
         # session-level `apply_e2e_seq_offset` PID base and are never reused
@@ -685,7 +685,7 @@ def ops_proc(
 
 
 @pytest.fixture
-def spawned_agent(ops_proc: None, agent_host_proc: object, truncated_db: None) -> Iterator[int]:
+def spawned_agent(ops_proc: None, agent_host_proc: object) -> Iterator[int]:
     """Allocate an idle agent via the gateway; the host runs it when work arrives."""
     resp = post_spawn(GATEWAY_URL, {"spawner": "user"}, timeout=30.0)
     resp.raise_for_status()
