@@ -369,11 +369,12 @@ status spans are not substituted for native reasoning duration: real observation
 
 Timing is provisional until a snapshot observes the completed step. A missing, corrupt or replaced
 sidecar leaves the original conversation readable and its timing unknown. When the transcript grows
-by appending new rows (`stat.st_size > data.size` on the same `(device, inode)`), readers retain
+by appending new rows at the same path and inode, readers retain
 previously verified measurements for offsets `< data.size` and invalidate only entries whose
-identity fingerprint collides with a row in the appended tail; same-size rewrites, truncations, and
-inode replacements still invalidate the sidecar. A source revision refresh publishes only reasoning
-items at their original IDs; it never replays replies, inputs, tool execution or delivery. The UI
+identity fingerprint collides with a row in the appended tail. Same-size rewrites, truncations, and
+inode replacements still invalidate the sidecar. The stored device number is informational because
+a remount can change it while the transcript retains its inode. A source revision refresh publishes
+only reasoning items at their original IDs; it never replays replies, inputs, tool execution or delivery. The UI
 shows plain Worked while any work measurement is absent. Invalid present terminal durations and
 corrupt sidecars use existing cluster warning events. Invalid duration diagnostics follow the
 collector's existing native-facts and record watermark change gate; historical sidecar parse
