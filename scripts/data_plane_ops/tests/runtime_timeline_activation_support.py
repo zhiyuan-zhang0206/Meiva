@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 from langchain_core.messages import HumanMessage
@@ -16,12 +17,15 @@ from base.agents.history.transcript_timeline.items import ReplyPolicy, format_to
 from base.agents.history.transcript_timeline.record.harness import record_file, wire_id
 from base.agents.history.transcript_timeline.record.read import read_sealed_record_bodies
 from base.agents.history.transcript_timeline.sent import load_sent_rows, sent_inputs
-from base.agents.messages.harness_input_key import row_input_key
+from base.agents.messages.harness_input_key import EXTERNAL_ACCEPTED_INPUTS, row_input_key
 from base.agents.messages.kwargs import MeivaMsgType, NoteTag
 from base.agents.runtime_events.reader import active_stream, page, record_bindings
+from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import format_utc_ms
+from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db import Database, create_agent
+from base.lm.harness import AssistantText
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,
     record_bound_inputs,
@@ -38,6 +42,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     PreparedSource,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
+from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
+from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
+from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts
 
 STAMP = datetime(2026, 12, 1, 10, 0, tzinfo=UTC).isoformat()
 _STAMP_MS = 1796119200000
@@ -91,7 +99,9 @@ def write_jsonl(path: Path, rows: list[dict[str, object]], *, append: bool = Fal
             _ = handle.write((json.dumps(row) + "\n").encode())
 
 
-def insert_done_inbound(db_conn: psycopg.Connection, agent_id: int, content: str) -> str:
+def insert_done_inbound(
+    db_conn: psycopg.Connection, agent_id: int, content: str, *, accepted_epoch: int | None = None
+) -> str:
     with db_conn.transaction():
         row = db_conn.execute(
             "INSERT INTO inbound_messages (agent_id, content, source, status, created_at, claimed_at) "
@@ -99,7 +109,15 @@ def insert_done_inbound(db_conn: psycopg.Connection, agent_id: int, content: str
             (agent_id, content, STAMP, STAMP),
         ).fetchone()
     assert row is not None and isinstance(row[0], int)
-    return row_input_key(row[0], None)
+    key = row_input_key(row[0], None)
+    if accepted_epoch is not None:
+        _ = db_conn.execute(
+            "UPDATE inbound_messages SET payload=jsonb_build_object(%s::text,"
+            " jsonb_build_object(%s::text, %s::int)) WHERE id=%s",
+            (EXTERNAL_ACCEPTED_INPUTS, key, accepted_epoch, row[0]),
+        )
+        db_conn.commit()
+    return key
 
 
 def provider_record_path(tmp_path: Path, harness: str, session_id: str, cwd: Path) -> Path:
@@ -227,6 +245,56 @@ async def noop_reduce(
     return ()
 
 
+async def seal_record(recovery: RecordRecovery, owner: RuntimeIncarnation, machine: str) -> None:
+    prepared = await recovery.prepare(owner, machine)
+    source = next(src for src in prepared if src.watermark.source_kind == RECORD)
+    assert await recovery.store.seal(owner, source, uuid4(), reduce=noop_reduce)
+
+
+async def assert_reply_survives_observer_restart(
+    db_conn: psycopg.Connection,
+    pool: AsyncConnectionPool,
+    owner: RuntimeIncarnation,
+    machine: str,
+    observer: ExternalDrafts,
+    reply: AssistantText,
+    session: str,
+) -> None:
+    agent = owner.agent_id
+    await observer.observe(replace(reply, record_only=True), session)
+    await observer.observe(replace(reply, generation=reply.generation + 1), session)
+    await observer.observe(reply, str(uuid4()))
+    assert _observed_reply_count(db_conn, agent) == 0
+    await observer.observe(reply, session)
+    await observer.observe(reply, session)
+    assert _observed_reply_count(db_conn, agent) == 1
+    assert not publication_offsets(db_conn, agent)
+
+    recovered = ObservationLedger(128)
+    recovery = RecordRecovery(
+        RecordStore(
+            pool,
+            produce_timeline=RecordTimeline(UserDeliveryMode.NAIVE, UnreadRows(), recovered),
+            observations=recovered,
+        ),
+        budget=BUDGET,
+        scan_limit=10,
+        check_interval_s=0,
+    )
+    await seal_record(recovery, owner, machine)
+    assert len(publication_offsets(db_conn, agent)) == 1
+
+
+def _observed_reply_count(conn: psycopg.Connection, agent: int) -> int:
+    count = conn.execute(
+        "SELECT count(*) FROM runtime_source_facts JOIN runtime_record_bindings USING(binding_id)"
+        " WHERE agent_id=%s AND fact_key LIKE 'timeline-reply-observation:%%'",
+        (agent,),
+    ).fetchone()
+    assert count is not None
+    return int(count[0])
+
+
 def system_note(msg_id: str, text: str, tag: NoteTag) -> HumanMessage:
     return HumanMessage(
         id=msg_id,
@@ -261,6 +329,7 @@ def write_external_turn(
     reply: str,
     append: bool = False,
     stamp: datetime | None = None,
+    explicit_legacy_marker: bool = True,
 ) -> None:
     offset = record_path.stat().st_size if append and record_path.exists() else 0
     rows = external_turn_rows(
@@ -274,7 +343,11 @@ def write_external_turn(
         include_header=not append,
         stamp=stamp,
     )
-    if harness == "antigravity":
+    if harness == "antigravity" and explicit_legacy_marker:
+        rows[0]["content"] = (
+            f"<USER_REQUEST>\n<!-- meiva-input:{text_sha256(input_key)} -->\n{prompt}\n</USER_REQUEST>"
+        )
+    if harness == "antigravity" and not explicit_legacy_marker:
         ledger = inputs_path(record_path)
         record_sent_input(
             ledger,

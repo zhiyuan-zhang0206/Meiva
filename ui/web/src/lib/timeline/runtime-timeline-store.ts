@@ -89,6 +89,17 @@ export interface RuntimeTimelineSnapshot {
   readonly hasMoreOlder: boolean;
 }
 
+function visibleConfirmedItems(rows: { event: Event; item: BackendTimelineItem }[]) {
+  const displayed = new Set<number>();
+  return rows.filter(({ item }) => {
+    const id = item.inbound_id;
+    if (item.kind !== "inbound_chat" || id === null) return true;
+    if (displayed.has(id)) return false;
+    displayed.add(id);
+    return true;
+  });
+}
+
 export const EMPTY_RUNTIME_SNAPSHOT: RuntimeTimelineSnapshot = {
   items: [],
   compactBuffer: null,
@@ -341,9 +352,7 @@ export class RuntimeTimelineStore {
       if (contextChanged) this.buffer = null;
       return;
     }
-    const previousItems = Array.from(this.confirmed.values())
-      .sort((a, b) => compareSeq(a.event.seq, b.event.seq))
-      .map(({ item }) => item);
+    const previousItems = this.orderedConfirmed().map(({ item }) => item);
     const retainedIds = new Set(page.items.map((event) => event.source_key));
     this.compactEpoch += 1;
     this.buffer = captureRuntimeCompactTransition(
@@ -416,21 +425,23 @@ export class RuntimeTimelineStore {
     if (mappedKind === undefined) return null;
     if (event.body_state === "available" && event.body) {
       switch (event.body.type) {
-        case "input":
+        case "input": {
+          const input = event.body;
           return {
             ...base,
             kind: "inbound_chat",
-            payload: event.body.text,
-            source: event.body.source ?? null,
-            inbound_id: event.body.inbound_id ?? null,
-            browser_send_id: event.body.browser_send_id ?? null,
-            created_at: event.body.created_at ?? null,
-            quote: event.body.quote ?? null,
-            images: event.body.images ?? null,
-            image_dimensions: event.body.image_dimensions ?? null,
-            files: event.body.files ?? null,
+            payload: input.text,
+            source: input.source ?? null,
+            inbound_id: input.inbound_id ?? null,
+            browser_send_id: input.browser_send_id ?? null,
+            created_at: input.created_at ?? null,
+            quote: input.quote ?? null,
+            images: input.images ?? null,
+            image_dimensions: input.image_dimensions ?? null,
+            files: input.files ?? null,
             show_timestamp: true,
           };
+        }
         case "reply":
           return {
             ...base,
@@ -518,10 +529,14 @@ export class RuntimeTimelineStore {
     };
   }
 
-  private publish(): void {
-    const sortedConfirmed = Array.from(this.confirmed.values()).sort((a, b) =>
-      compareSeq(a.event.seq, b.event.seq),
+  private orderedConfirmed() {
+    return visibleConfirmedItems(
+      Array.from(this.confirmed.values()).sort((a, b) => compareSeq(a.event.seq, b.event.seq)),
     );
+  }
+
+  private publish(): void {
+    const sortedConfirmed = this.orderedConfirmed();
     if (this.errorMarkers.length === 0) {
       this.rendered = sortedConfirmed.map(({ item }) => item);
     } else {

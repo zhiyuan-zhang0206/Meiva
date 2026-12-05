@@ -33,22 +33,30 @@ separator and stripped, and the image count; a host that dies right after the
 write has still recorded it. The CLI writes a `USER_INPUT` row whose request
 holds the same joined text, so the earliest row at or after `min_offset` that
 no other input has taken and whose whole request text hashes to the same digest
-(an image-only input also compares its `media` count) is the row of that input.
-Equal texts sent in a row take their rows one to one in file order. The match
-is by digest of the whole text and never by a part of it. Each new match is
-appended as a `bound` line (`offset`, `key`). An input the session rejects or loses without a row to show for it is retired by a `dropped` line (written only while it is still unbound), so it never keeps its place ahead of a later input of the same text. Only inputs sent within the last 4 MiB of the transcript are matched, and a reader looks at the record for a binding only when a `USER_INPUT` row in the block it is reading could be the row of an unbound input. A reader that finds a `sent` line
-with no `bound` line (a host that died in between) resolves it the same way, so
-the result is the same whoever reads. Rows written before this ledger opened
-with an HTML comment holding a digest of the input key; they are still read for
-the key they name and are never taken by a new input. A matching user chunk or
-a `USER_INPUT` row bound to the input confirms delivery. The latest
-non-cancelled prompt result also confirms that prompt. Recovery reads the
-transcript with the shared record reader and can still consult the private
-message queue for inputs written before this migration. An input absent from
-both records has an unknown outcome if a write may have started. A failed
-dispatch that never reached the write hands its specific input keys back to the
-inbox for requeueing. An earlier, potentially written prompt in the same batch
-still goes through reconciliation.
+(an image-only input also compares its `media` count) is a projection candidate
+for that input. Equal texts sent in a row take their rows one to one in file
+order. Each projection association is appended as a `bound` line
+(`offset`, `key`). When the session rejects or loses an unbound input, a
+`dropped` line retires its place ahead of later identical text. Matches are
+limited to inputs sent within the last 4 MiB of the transcript. The reader
+consults the ledger when a `USER_INPUT` row could match an unbound input.
+A reader that finds a `sent` line
+with no `bound` line (a host that died in between) resolves it the same way for
+display. A sidecar `bound` line carries the input key and byte offset. The
+associated text is a projection hint. A non-cancelled result confirms its
+original ACP prompt request, and the latest result governs the foreground
+turn boundary. Untagged user chunks can refresh projection. An older
+`USER_INPUT` row with an explicit HTML comment containing the input-key
+digest carries delivery evidence. Recovery checks those markers in the
+transcript and checks exact keys and delivery in the native message queue.
+An input without delivery evidence has an unknown outcome if a write may have
+started. A failed dispatch that never reached the write hands its keys back to
+the inbox for requeueing. An earlier, potentially written prompt in the same
+batch still goes through reconciliation. When an exact ACP result ends a
+prompt but its recorded output is still ambiguous at the attribution deadline,
+the turn settles with the already attributed output and uncertain usage.
+Restored foreground text can be displayed from the record. Publication after
+admission requires separate reply evidence or a verified record opening.
 
 ## Interrupt and permission handling
 

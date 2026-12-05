@@ -29,16 +29,37 @@ key (a requeue clears the mark). An interrupt request still pending when
 an invocation starts was aimed at a turn that has ended; the invocation settles it before it subscribes, so it
 cannot cut short the turn that answers the interrupt's message.
 
-The pending strip shows an external chat while it is claimed and awaiting provider acceptance.
-A direct handoff to an active V2 timeline also marks the chat before sending it. When the provider
-reports the input in its context (ACK 2, `InputInContext`), `commit_handed` moves the row to done.
-The marker keeps an accepted chat in the strip until the record writer projects the input. The
-writer clears the marker whether projection happens before or after ACK 2. When a projected
-Claude Code input lists other sends folded into it, the writer also clears the matching inbox
-rows for those sends. The first acknowledgement (`InputReceived`) records transport acceptance
-only. A turn ending settles nothing. ACK 2, a refusal (`InputRejected`) or a loss (`InputLost`)
-settles the handoff. A refused or lost row returns to `pending` with no claim time, so it keeps its original
-position and is handed over again before anything newer, with the same key and in the same order. That
+When the provider reports the input in its context (ACK 2, `InputInContext`),
+`commit_handed` settles the exact
+claimed cohort. Each member uses the same `ClaimAttempt` shape as Native
+checkpoint settlement, with the row id and original claim time. Hosted
+External acceptance additionally matches the submitted key and epoch. The
+current writer's lease guards the transaction. The foreground searches its
+active epoch for submitted attempts. A previous epoch's record stays with its
+own binding. A stale attempt cannot settle part of a cohort. Replaying an acceptance for a settled hosted attempt returns
+its existing association without another write. `external_accepted_inputs`
+records the accepted key and epoch in the existing inbox payload. A legacy
+continuation without a claim time can settle only a row that predates this
+payload field.
+
+A hosted chat leaves the pending strip when the writer selects its claim
+for dispatch. Reserving a head batch is reversible and leaves its chats
+pending. The dispatch transaction indexes each selected chat by original inbox
+id, toggles its pickup marker and publishes a timeline head after commit.
+The body, quote and attachments still come from the inbox. The storage
+receipt uses the existing inbound-reference slot. Gateway returns it as
+an ordinary input, and the receipt carries no provider delivery authority. A refusal can
+return this claim to the internal queue, while the chat retains its original
+timeline row and preparation receipt. Startup can repair an older authorized
+claim whose legacy timeline-pending marker remains.
+
+Provider delivery is separate. A Claude Code user record can supply exact keys
+for both its main UUID and merged sends. Antigravity can accept an original
+numbered response or verifiable native evidence. `InputReceived` records
+transport delivery and a turn ending settles nothing. A hosted loss
+(`InputLost`) calls for reconciliation. A refused input (`InputRejected`)
+returns to the queue with no claim time. The next hosted wire key includes
+the prior submission watermark, so a late receipt names its original send. That
 requeue is also a run boundary: the current invocation waits for its foreground turn to end and for a short
 backoff, then exits without reserving the row again. `ExternalTurnResult.pending_inputs` retains synthetic inputs that rode with
 the row. The next `run_external_turn` invocation makes the next delivery attempt, so a harness that refuses input
@@ -82,16 +103,16 @@ reports it as unavailable and the foreground continues. Restart can also interru
 ## Inputs handed over and never acknowledged
 
 A failure, an interrupt, a host abort or a restart can leave rows `claimed` that the harness never reported as in
-its context. Such a row is delivered again only when the harness's own durable record (Claude's transcript,
-Codex's rollout, Antigravity's message-queue files) shows it is not there, and nothing is guessed when the record
-cannot tell. Re-delivering a row the record already holds would not be a harmless duplicate: Claude Code drops a
+its context. The caller reads the harness's durable record: Claude's transcript, Codex's
+rollout or Antigravity's message queue. For hosted calls, ambiguous or absent
+evidence preserves the original unresolved attempt. Re-delivering a row the record already holds would not be a harmless duplicate: Claude Code drops a
 user message whose uuid its session already holds, after echoing it (see [halted turns](#halted-turns) below). `bridge.reconcile(keys)` reads the record once and answers, per
 input, `IN_CONTEXT`, `PERSISTED_UNDELIVERED`, `NOT_FOUND` or `UNKNOWN`. The standalone Graph compatibility
 path interprets those answers as follows:
 
 | Record says | The row |
 |---|---|
-| `IN_CONTEXT` | `done`, like an ACK 2 (`commit_reconciled`) |
+| `IN_CONTEXT` | `done`, like an ACK 2 (`commit_handed`) |
 | `NOT_FOUND` | back to `pending` at its original position, delivered again in order |
 | `PERSISTED_UNDELIVERED` (Antigravity's queue holds it) | stays `claimed`; the session adopts it and the harness's later facts settle it |
 | `UNKNOWN` (Antigravity: no matching receipt) | consumed as unconfirmed, never sent again |
@@ -138,6 +159,10 @@ automatic continuation. When the record later changes, record recovery stages
 a check of the original attempt in the transaction advancing the source cursor.
 That check stays visible to the cold inbox scanner until the owner can settle
 the attempt or defer it again.
+A submitted claim tagged with a retired harness epoch stays in the inbox as
+delivery history. The successor's wake scan, admission, and foreground recovery
+only use claims they can reconcile in the active epoch. A refundable reservation
+and an older claim without a recorded epoch remain eligible for recovery.
 
 Order after a restart: the recovery input (`control-…`, `context-reset-…`, hook notes, `reconciled-resume-…`) is
 the front of the first batch, then the rows in their original queue order, returned ones included; a pending
@@ -239,7 +264,7 @@ records. An unverifiable or oversized segment remains indeterminate.
 
 All external harnesses read their timelines directly from the CLI's record
 ([harness turn](harness-turn.md#record-read-timeline-external-harnesses)). Settling an inbox row only updates
-`inbound_messages` (`commit_handed`, `commit_reconciled`); no database timeline rows are written. Synthetic
+`inbound_messages` (`commit_handed`); no database timeline rows are written. Synthetic
 inputs that no inbox row names (a context reset, a recovery note, a visibility correction) are sent to the CLI
 without appearing as standalone user rows on the timeline.
 

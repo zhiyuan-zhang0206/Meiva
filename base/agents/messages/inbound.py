@@ -73,8 +73,25 @@ EXTERNAL_ATTEMPT_EPOCH = "external_attempt_epoch"
 EXTERNAL_DEFERRED = "harness_reconcile_deferred"
 EXTERNAL_LATE_RECORD_CHECK = "external_late_record_check"
 EXTERNAL_TIMELINE_PENDING = "external_timeline_pending"
+EXTERNAL_TIMELINE_PICKUP = "external_timeline_pickup"
 EXTERNAL_STDIN_CONTINUATION = "external_stdin_continuation"
 EXTERNAL_CONTINUATION_WORK = "external_stdin_continuation_work"
+
+
+def external_claim_epoch_matches(payload: LiteralString, epoch: LiteralString) -> LiteralString:
+    return (
+        f"({payload}->>'{EXTERNAL_ATTEMPT_EPOCH}' IS NULL "
+        f"OR {payload}->'{EXTERNAL_RESERVATION_FIELD}' = 'true'::jsonb "
+        f"OR {payload}->'{EXTERNAL_ATTEMPT_EPOCH}' = to_jsonb({epoch}))"
+    )
+
+
+def external_claim_matches_active_epoch(alias: LiteralString) -> LiteralString:
+    return external_claim_epoch_matches(
+        f"{alias}.payload",
+        f"(SELECT e.seq FROM agent_harness_epochs e WHERE e.agent_id={alias}.agent_id "  # noqa: S608
+        "AND e.ended_at IS NULL)",
+    )
 
 
 def external_continuation_ready(alias: LiteralString) -> LiteralString:

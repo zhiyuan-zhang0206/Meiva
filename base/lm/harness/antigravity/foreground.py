@@ -17,6 +17,7 @@ from base.lm.harness.antigravity.mapping import (
     planner_rows,
     planner_step_usage,
     planner_tokens,
+    text_update,
 )
 from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT
 from base.lm.harness.antigravity.transcript.input_store import received_keys
@@ -664,7 +665,7 @@ class PromptTurn:
         if reason is None or self.projection_ready(projection, rows):
             return reason
         if self.requires_output_attribution:
-            if monotonic() < self.stop_deadline or not self._latest_marker_recorded(rows):
+            if monotonic() < self.stop_deadline:
                 return None
         elif not at_poll:
             return None
@@ -700,7 +701,7 @@ class PromptTurn:
 
     def restore_verified_text(
         self, projection: OutputProjection, transcript: TranscriptSnapshot
-    ) -> Iterator[tuple[str, str | None]]:
+    ) -> Iterator[BridgeEvent]:
         if self.verified_steps is None:
             return
         steps = (
@@ -713,7 +714,12 @@ class PromptTurn:
             if evidence not in projection.seen:
                 self._restored_text = True
                 projection.seen.add(evidence)
-                yield text, projected_block_key(transcript.offsets[projection.offset :], evidence)
+                block = projected_block_key(transcript.offsets[projection.offset :], evidence)
+                for event in self.project_text(text_update(text), finished=True, block=block):
+                    if isinstance(event, AssistantText):
+                        yield replace(event, record_only=True)
+                    else:
+                        yield event
 
     def complete(
         self,

@@ -104,7 +104,6 @@ class ExternalPrepared:
     end_cut: SourceCut
     end_stamp: SourceStamp | None
     rows: tuple[FileRow, ...]
-    input_keys: dict[int, str]
 
 
 _SELECT_AGENT_WITH_TRANSFER_SQL = """

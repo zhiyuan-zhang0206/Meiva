@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
 from uuid import UUID, uuid4
@@ -12,17 +12,17 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import admit_record_writer
-from agent.runtime.external.harness_foreground import Handed
+from agent.runtime.external.harness_foreground import Handed, merge_handed
 from agent.runtime.external.harness_inbox import (
-    commit_handed,
-    commit_reconciled,
     defer_reconciliation,
-    mark_input_group,
     reserve_head_batch,
 )
+from agent.runtime.external.submission import commit_handed, mark_input_group
 from base.agents.context import MeivaContext
+from base.agents.history.transcript_timeline.sent import RecordInputScope
 from base.agents.inbox.rows import list_pending_inbounds
 from base.agents.incarnation.write_lease import lock_runtime_writer
+from base.agents.messages.harness_input_key import EXTERNAL_ACCEPTED_INPUTS, INPUT_KEY_FIELD
 from base.agents.runtime_events.boundaries import turn_event
 from base.agents.runtime_events.model import TurnAnchor
 from base.agents.runtime_events.reader import active_stream, page, turn_state
@@ -30,12 +30,14 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db import create_agent
 from base.db.transaction import async_write_transaction
+from base.lm.harness.antigravity.transcript.input_store import ROW_KEY, text_sha256
 from base.lm.harness.claude.delivery import key_uuid
-from base.lm.harness.session.transcript.record_file import UnreadRows
+from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import (
     active_scope,
     append_batches,
+    external_input_pickup_event,
     external_input_turn_id,
     external_timeline_origin,
     timeline_id,
@@ -56,7 +58,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
-from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
+from services.agent_runner.agent_host.scheduling.record_recovery.timeline import (
+    RecordTimeline,
+    project_record_rows,
+)
 
 _RECORDINGS = (
     Path(__file__).resolve().parents[6] / "tests/fixtures/runtime_timeline/recorded/claude_code"
@@ -77,7 +82,7 @@ async def test_claude_input_leaves_pending_after_ack_and_record_seal(
     sealed_first: bool,
     merged: bool,
 ) -> None:
-    agent_id = _create_claude_agent(db_conn)
+    agent_id = _create_external_agent(db_conn)
     owner = await admit_record_writer(aops_pool, agent_id, _MACHINE, uuid4(), home=tmp_path)
     assert owner is not None
     ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner, harness=Harness.CLAUDE_CODE)
@@ -86,19 +91,18 @@ async def test_claude_input_leaves_pending_after_ack_and_record_seal(
     reserved = await reserve_head_batch(ctx, agent_id, direct=True)
     assert {row.id for row in reserved} == {primary, *peers}
     _ = await mark_input_group(ctx, agent_id, [primary], _PRIMARY, direct=True)
-    handed = [Handed(_PRIMARY, primary)]
+    claims = {row.id: Handed.from_claim(row) for row in reserved}
+    handed = [replace(claims[primary], key=_PRIMARY)]
     if peers:
         _ = await mark_input_group(ctx, agent_id, peers, _MERGED, direct=True)
-        handed.append(Handed(_MERGED, peers[0], carried=tuple(peers[1:])))
+        batch = merge_handed([(claims[row_id], False) for row_id in peers])
+        handed.append(replace(batch, key=_MERGED))
         assert set(await defer_reconciliation(ctx, agent_id, handed)) == {primary, *peers}
 
     recovery = await _recovery(aops_pool, ctx, record)
 
     async def acknowledge() -> None:
-        if merged:
-            await commit_reconciled(ctx, agent_id, handed, direct=True)
-        else:
-            await commit_handed(ctx, agent_id, handed, direct=True)
+        assert await commit_handed(ctx, agent_id, handed, direct=True) == {primary, *peers}
 
     if sealed_first:
         await recovery.recover(owner, _MACHINE)
@@ -116,6 +120,93 @@ async def test_claude_input_leaves_pending_after_ack_and_record_seal(
         "SELECT status FROM inbound_messages WHERE id=ANY(%s)", ([primary, *peers],)
     ).fetchall()
     assert states == [("done",)] * (1 + len(peers))
+
+
+@pytest.mark.parametrize("context_changed", [False, True])
+async def test_claude_seal_keeps_one_picked_up_input(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+    context_changed: bool,
+) -> None:
+    agent = _create_external_agent(db_conn)
+    owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
+    assert owner is not None
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner, harness=Harness.CLAUDE_CODE)
+    record = tmp_path / "claude.jsonl"
+    (inbound,) = _stage_record_inputs(db_conn, agent, record, merged=False)
+    _ = await reserve_head_batch(ctx, agent, direct=True)
+    _ = await mark_input_group(ctx, agent, [inbound], _PRIMARY, direct=True)
+    async with async_write_transaction(aops_pool) as conn:
+        _ = await lock_runtime_writer(conn, owner)
+        scope = await active_scope(conn, agent, UserDeliveryMode.PREFIX)
+        assert scope is not None
+        pickup = external_input_pickup_event(agent, scope, inbound, datetime.now(UTC))
+        _ = await append_batches(conn, owner, scope.epoch, scope.context_id, (pickup,), ())
+        if context_changed:
+            _ = await conn.execute(
+                "UPDATE agent_runtime_streams SET context_id=%s WHERE agent_id=%s", (uuid4(), agent)
+            )
+    recovery = await _recovery(aops_pool, ctx, record)
+    await recovery.recover(owner, _MACHINE)
+    events = db_conn.execute(
+        "SELECT kind,fact_ref FROM agent_runtime_events WHERE agent_id=%s "
+        "AND kind IN ('input','input_ack')",
+        (agent,),
+    ).fetchall()
+    assert events == [("input_ack", inbound)]
+
+
+async def test_antigravity_sidecar_never_owns_a_canonical_input(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
+) -> None:
+    agent = _create_external_agent(db_conn)
+    stamp = "2026-12-05T14:10:05Z"
+    ids: list[int] = []
+    for key in ("older-verified", "newer-verified", "legacy-raw"):
+        payload: dict[str, object] = {INPUT_KEY_FIELD: key}
+        if key != "legacy-raw":
+            payload[EXTERNAL_ACCEPTED_INPUTS] = {key: 0}
+        row = db_conn.execute(
+            "INSERT INTO inbound_messages (agent_id,kind,source,content,status,created_at,claimed_at,payload) "
+            "VALUES (%s,'chat','user','identical','done',%s,%s,%s::jsonb) RETURNING id",
+            (agent, stamp, stamp, json.dumps(payload)),
+        ).fetchone()
+        assert row is not None and isinstance(row[0], int)
+        ids.append(row[0])
+    db_conn.commit()
+    legacy_marker = f"<!-- meiva-input:{text_sha256('legacy-raw')} -->"
+    fields: dict[str, object] = {"type": "USER_INPUT", "status": "DONE", "created_at": stamp}
+    raw = (
+        FileRow(0, 100, {**fields, "content": "<USER_REQUEST>identical</USER_REQUEST>"}),
+        FileRow(
+            100,
+            200,
+            {**fields, "content": "<USER_REQUEST>identical</USER_REQUEST>", ROW_KEY: "legacy-raw"},
+        ),
+        FileRow(
+            200,
+            300,
+            {**fields, "content": f"<USER_REQUEST>{legacy_marker}\nidentical</USER_REQUEST>"},
+        ),
+        FileRow(300, 400, {**fields, "type": "PLANNER_RESPONSE", "content": "provider output"}),
+    )
+    async with aops_pool.connection() as conn:
+        result = await project_record_rows(
+            conn,
+            agent,
+            "antigravity",
+            raw,
+            input_keys={0: "older-verified", 100: "newer-verified", 200: "newer-verified"},
+            mode="naive",
+            unread=UnreadRows(),
+            input_scope=RecordInputScope(0, "antigravity"),
+        )
+    assert [(row.offset, row.item.inbound_id) for row in result.items if row.item.inbound_id] == [
+        (200, ids[2])
+    ]
+    assert any(item.item.payload == "provider output" for item in result.items)
+    assert [key for _, key in result.input_turns] == ["legacy-raw"]
 
 
 @dataclass(frozen=True)
@@ -203,7 +294,7 @@ async def _host_boundary(
 async def test_confirmed_claude_turn_identity_survives_a_late_host_boundary(
     db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path, order: str
 ) -> None:
-    agent = _create_claude_agent(db_conn)
+    agent = _create_external_agent(db_conn)
     owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
     assert owner is not None
     ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner, harness=Harness.CLAUDE_CODE)
@@ -296,7 +387,7 @@ def _assert_second_turn(
 async def test_claude_handoff_excludes_a_hidden_legacy_open_and_keeps_new_turns_distinct(
     db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
 ) -> None:
-    agent = _create_claude_agent(db_conn)
+    agent = _create_external_agent(db_conn)
     owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
     assert owner is not None
     ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner, harness=Harness.CLAUDE_CODE)
@@ -347,16 +438,18 @@ async def test_claude_handoff_excludes_a_hidden_legacy_open_and_keeps_new_turns_
     ]
 
 
-def _create_claude_agent(conn: psycopg.Connection) -> int:
+def _create_external_agent(
+    conn: psycopg.Connection, *, harness: Harness = Harness.CLAUDE_CODE
+) -> int:
     agent_id = create_agent(conn)
     _ = conn.execute(
-        "INSERT INTO agents_meta (id,status,machine,harness) VALUES (%s,'idling',%s,'claude_code')",
-        (agent_id, _MACHINE),
+        "INSERT INTO agents_meta (id,status,machine,harness) VALUES (%s,'idling',%s,%s)",
+        (agent_id, _MACHINE, harness.value),
     )
     _ = conn.execute(
         "INSERT INTO agent_harness_epochs (agent_id,seq,harness,switched_by) "
-        "VALUES (%s,0,'claude_code','birth')",
-        (agent_id,),
+        "VALUES (%s,0,%s,'birth')",
+        (agent_id, harness.value),
     )
     _ = conn.execute(
         "INSERT INTO agent_runtime_streams (agent_id,epoch,context_id,active) "

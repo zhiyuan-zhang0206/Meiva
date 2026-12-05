@@ -1,17 +1,106 @@
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 from psycopg import AsyncConnection
 
 from base.agents.history.runtime_locators import source_key
-from base.agents.history.transcript_timeline.project import Projected
-from base.agents.history.transcript_timeline.record.harness import wire_id
+from base.agents.history.transcript_timeline.project import Projected, ProjectedItem
+from base.agents.history.transcript_timeline.record.harness import input_wire_ids, wire_id
 from base.agents.runtime_events.model import key_bytes
-from base.db.rows import aquery_all
+from base.agents.runtime_events.timing import (
+    BlockIdentity,
+    BlockObservation,
+    ObservationLedger,
+    reply_text_digest,
+)
+from base.api_contracts.runtime_event import RuntimeEventKind
+from base.db.rows import IdRow, aquery_all
+from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
+from base.lm.harness.session.transcript.record_file import FileRow
 from base.log import logger
-from services.agent_runner.agent_host.runtime_timeline import external_input_turn_id, timeline_id
+from services.agent_runner.agent_host.runtime_timeline import (
+    external_input_pickup_key,
+    external_input_turn_id,
+    timeline_id,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.model import RECORD, PreparedSource
+
+
+async def without_indexed_pickups(
+    conn: AsyncConnection, agent_id: int, projected: Projected
+) -> Projected:
+    inbound_ids = {
+        entry.item.inbound_id
+        for entry in projected.items
+        if entry.item.kind == "inbound_chat" and entry.item.inbound_id is not None
+    }
+    if not inbound_ids:
+        return projected
+    rows = await aquery_all(
+        conn,
+        IdRow,
+        """
+        SELECT DISTINCT e.fact_ref AS id FROM agent_runtime_events e
+        JOIN agent_runtime_streams s ON s.agent_id=e.agent_id
+        WHERE e.agent_id=%s AND e.visible AND e.seq>s.retention_floor
+          AND e.kind='input_ack' AND e.block_id IS NOT NULL AND e.source_key=ANY(%s)
+        """,
+        (
+            agent_id,
+            [
+                key_bytes(external_input_pickup_key(agent_id, inbound_id))
+                for inbound_id in inbound_ids
+            ],
+        ),
+    )
+    if not rows:
+        return projected
+    picked_up = {row.id for row in rows}
+    return replace(
+        projected,
+        items=tuple(entry for entry in projected.items if entry.item.inbound_id not in picked_up),
+    )
+
+
+def match_unassigned_block(
+    observations: ObservationLedger | None,
+    agent: int,
+    kind: RuntimeEventKind,
+    block: UUID,
+    entry: ProjectedItem,
+) -> tuple[BlockIdentity, BlockObservation] | None:
+    if observations is None:
+        return None
+    if kind is RuntimeEventKind.REPLY:
+        return observations.match_reply(agent, str(block), None, reply_text_digest(entry.text))
+    return observations.match_record_block(agent, kind.value, str(block))
+
+
+def record_input_locators(
+    harness: str,
+    rows: Sequence[FileRow],
+    projected: Projected,
+    row_digests: Mapping[int | None, str],
+) -> tuple[tuple[int, str, str], ...]:
+    verified = _agy_native_openings(rows, projected) if harness == "antigravity" else None
+    return tuple(
+        (offset, key, digest)
+        for offset, key in projected.input_positions
+        if (verified is None or (offset, key) in verified)
+        and (digest := row_digests.get(offset)) is not None
+    )
+
+
+def _agy_native_openings(rows: Sequence[FileRow], projected: Projected) -> set[tuple[int, str]]:
+    joined = {wire_id("antigravity", key) for _, key in projected.input_turns}
+    return {
+        (row.offset, wire)
+        for row in rows
+        if ROW_KEY not in row.row
+        for wire in input_wire_ids("antigravity", (row,))
+        if wire in joined
+    }
 
 
 @dataclass(frozen=True)
@@ -21,12 +110,15 @@ class RecordTurnIds:
     positions: tuple[tuple[int, UUID], ...] = ()
     preceding: UUID | None = None
     fixed_positions: dict[int, UUID] = field(default_factory=dict)
+    implicit_continuation_only: bool = False
 
     def id_for(self, provider_turn: str | None, offset: int) -> UUID | None:
         if (fixed := self.fixed_positions.get(offset)) is not None:
             return fixed
         if provider_turn is not None and (exact := self.input_turns.get(provider_turn)) is not None:
             return exact
+        if self.implicit_continuation_only:
+            return self.preceding if provider_turn == "implicit" else None
         return next(
             (turn for position, turn in reversed(self.positions) if position <= offset),
             self.preceding,
@@ -50,6 +142,8 @@ async def record_turn_ids(
     binding = source.binding
     aliases = await _turn_aliases(conn, source, origin, context, projected)
     preceding = await _preceding_turn(conn, source)
+    if binding.harness == "antigravity":
+        return await _record_agy_turn(conn, source, origin, projected, aliases, preceding)
     positions = _turn_positions(projected, aliases)
     missing = {
         entry.turn
@@ -71,6 +165,24 @@ async def record_turn_ids(
     latest = turns.id_for(provider, source.batch.cut.position)
     if latest is not None:
         await _remember_turn(conn, source, latest)
+    return turns
+
+
+async def _record_agy_turn(
+    conn: AsyncConnection,
+    source: PreparedSource,
+    origin: str,
+    projected: Projected,
+    aliases: dict[str, UUID],
+    preceding: UUID | None,
+) -> RecordTurnIds:
+    # meiva:link base/lm/harness/docs/transcript-projection.md
+    if projected.input_positions:
+        preceding = None
+    turns = RecordTurnIds(origin, aliases, preceding=preceding, implicit_continuation_only=True)
+    active = projected.active_turn or ("implicit" if not projected.input_positions else None)
+    if (current := turns.id_for(active, source.batch.cut.position)) is not None:
+        await _remember_turn(conn, source, current)
     return turns
 
 
@@ -181,7 +293,7 @@ async def _remember_turn(conn: AsyncConnection, source: PreparedSource, turn: UU
         (
             source.binding.binding_id,
             RECORD,
-            _cut_key_prefix(cut.position) + str(turn),
+            record_turn_cut_key(source.binding.harness, cut.position, str(turn)),
             cut.anchor_digest,
             cut.position,
         ),
@@ -201,7 +313,7 @@ async def _preceding_turn(conn: AsyncConnection, source: PreparedSource) -> UUID
             source.binding.binding_id,
             RECORD,
             source.watermark.complete_position,
-            _cut_key_prefix(source.watermark.complete_position) + "%",
+            record_turn_cut_key(source.binding.harness, source.watermark.complete_position, "%"),
             source.watermark.anchor_digest,
         ),
     )
@@ -209,5 +321,6 @@ async def _preceding_turn(conn: AsyncConnection, source: PreparedSource) -> UUID
     return row[0] if row is not None and isinstance(row[0], UUID) else None
 
 
-def _cut_key_prefix(position: int) -> str:
-    return f"timeline-turn:{position}:"
+def record_turn_cut_key(harness: str, position: int, suffix: str) -> str:
+    prefix = "timeline-verified-turn" if harness == "antigravity" else "timeline-turn"
+    return f"{prefix}:{position}:{suffix}"

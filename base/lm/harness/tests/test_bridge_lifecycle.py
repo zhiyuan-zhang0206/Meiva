@@ -22,6 +22,7 @@ from base.lm.harness import (
     HarnessTurnFaultedError,
 )
 from base.lm.harness.base_session import SessionBinding
+from base.lm.harness.cancel import CancelReport, ProcessObservation
 from base.lm.harness.claude import BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.tests.fake_sdk import (
@@ -40,12 +41,67 @@ from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.registration import RegistrationStore, SecureRandom
 from base.lm.harness.tests.bridge_support import run_turn
+from base.lm.harness.tests.test_bridge import FakeSession, make_bridge
+from base.native_process.runtime_incarnation import StopTarget
 
 
 async def until(predicate: Callable[[], bool]) -> None:
     async with asyncio.timeout(2):
         while not predicate():
             await asyncio.sleep(0)
+
+
+class _StopSession(FakeSession):
+    latest_turn_id: str = "stop-turn"
+    reported_turn_id: str = "stop-turn"
+
+    async def interrupt(self, *, turn_id: str | None = None) -> CancelReport:
+        assert turn_id == self.latest_turn_id
+        return CancelReport(
+            turn_id=self.reported_turn_id,
+            interrupt_ms=1.0,
+            settled=False,
+            observed=(),
+            remaining=(ProcessObservation(pid=42, command=""),),
+            waited_ms=2.0,
+            cli_pid=None,
+            cli_alive=True,
+        )
+
+
+@pytest.mark.parametrize("replacement", ["generation", "session", "turn"])
+async def test_late_stop_residue_cannot_retire_another_target(replacement: str) -> None:
+    session = _StopSession()
+    bridge = make_bridge(session)
+    _ = await bridge.ensure()
+    try:
+        old = StopTarget(session.generation, session.session_id, session.latest_turn_id)
+        assert await bridge.interrupt_target(old) is not None
+        if replacement == "generation":
+            session.generation += 1
+        elif replacement == "session":
+            session.session_id = "session-2"
+        else:
+            session.latest_turn_id = "next-turn"
+        await bridge.retire_stop_target(old, "late tool cleanup")
+        assert not session.closed
+        current = StopTarget(session.generation, session.session_id, session.latest_turn_id)
+        await bridge.retire_stop_target(current, "current tool cleanup")
+        assert session.close_reason == "current tool cleanup"
+    finally:
+        await bridge.close()
+
+
+async def test_stop_does_not_return_a_report_for_another_turn() -> None:
+    session = _StopSession()
+    session.reported_turn_id = "different-turn"
+    bridge = make_bridge(session)
+    _ = await bridge.ensure()
+    try:
+        target = StopTarget(session.generation, session.session_id, session.latest_turn_id)
+        assert await bridge.interrupt_target(target) is None
+    finally:
+        await bridge.close()
 
 
 def handoff(tmp_path: Path) -> Handoff:

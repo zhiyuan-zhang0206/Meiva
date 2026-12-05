@@ -37,7 +37,7 @@ input (their key gives the row's `uuid`) and what each of them shows; `read.py` 
 the end of the file or before an item, with a bounded look-back for the call of a tool result and for the start of a turn. A notice can carry the ID of an earlier spawn without extending the page to include that call. An explicit inclusive anchor first reads the complete row at its byte offset, then applies that same window projection and look-back. A coordinate inside a line, an incomplete line or a row beyond the existing byte budget yields no anchor. Compressed records still make one archive decompression pass with bounded held memory. An anchored window is at the active tail when its row ends at `RecordFile.complete_record_end()`, the full record's last newline-terminated row boundary. Partial bytes after that boundary do not settle pending calls. A compressed reader tracks this full-stream boundary independently of `complete_end()`, which describes its retained window, so an older anchor remains historical even after its buffer stops growing.
 The same `RecordProjector` over only the bytes appended since the last read is the live view
 ([harness turn](../../../../agent/graph/docs/harness-turn.md#record-read-timeline-external-harnesses)); the two give the same items.
-Antigravity reads the main full transcript in file order, with the same bounded reader. Its input attribution is by the id the adapter's input ledger binds to the row (`meiva-inputs.jsonl`, [adapter contract](../antigravity/docs/antigravity.md)), like the other two CLIs; a row no ledger line names is not ours and shows as unmatched. Repeated step indices never establish identity. Background handoffs and missing results leave closed call displays.
+Antigravity reads the main full transcript in file order. The adapter ledger (`meiva-inputs.jsonl`, [adapter contract](../antigravity/docs/antigravity.md)) supplies preview candidates. Canonical timeline seals use an explicit native input marker when present. When the runner picks up a chat input, Timeline V2 reads the original inbox content from its durable pickup, including after reconnect and reload. The same source key supports quoting. ACP receipts separately establish provider acceptance. Repeated step indices and equal text leave the record input unassigned. Independently identified live blocks can still attach to their turn. Recovery can preserve readable replies and their source locators while publication waits for attribution evidence. Background handoffs and missing results leave closed call displays.
 
 ## The two pieces
 
@@ -96,10 +96,11 @@ surrogates) before it is parsed. Nothing is stored: the position of a read lives
   an `Interrupt` entry carrying an order at the last position it read.
 - **Turn end for Antigravity**, and the exact end of a Claude turn (no end row; the result frame can arrive
   before the last row). Owned by the stream plus the record's closing entry, when the CLI writes one.
-- **Which inbound message an Antigravity ordinary turn answers.** The adapter's input ledger binds each input
-  key to the row it became (by the digest of the request's whole text, from the last row boundary before the input was
-  sent), and the wire id is `sha256` of that key, matched like the ids of the other CLIs. A row the ledger does not name
-  (not ours) is never matched by its text and is shown as unmatched.
+- **Which inbound message an Antigravity ordinary turn answers.** An exact ACP
+  receipt proves the inbox acceptance. A legacy native marker can also identify
+  the specific record row. The adapter ledger's text digest and pre-send file
+  boundary propose a preview association and cannot place accepted input within
+  the canonical record. Anonymous record input remains unmatched.
 - **Errors that kill the process.** No record shows them.
 - **Image bytes**, which the record keeps inline (Claude, Codex) or as a path (Antigravity); the projection
   takes images from the table of what we sent.
@@ -157,8 +158,9 @@ plus a read chunk. Active tool calls check for a subsequent complete line.
 Both compressed and decompressed streams have a 16 MiB budget, aligned with
 the existing plain record quote cap. A clip at the cap is a budget refusal.
 
-Antigravity quotes of agent entries use the source row directly. Inbound
-quotes load at most 256 KiB of ledger data plus a one-byte overflow probe,
+Timeline V2 can quote an Antigravity chat the runner picked up using its
+sealed pickup and original inbox body. The older record quote reader uses the
+record row directly for agent entries. Its inbound quotes load at most 256 KiB of ledger data plus a one-byte overflow probe,
 then use at most the existing 4 MiB reconciliation region and 4,096 matching
 comparisons for a still-unbound input. The ledger cap is a normal record
 block and the comparison cap prevents a dense batch of repeated inputs from

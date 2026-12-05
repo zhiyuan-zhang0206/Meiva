@@ -209,6 +209,11 @@ EVENTS: dict[str, EventSpec] = {
         "harness's record",
         tier="anomaly",
     ),
+    "external_acceptance_claim_changed": telemetry_event(
+        "external_acceptance_claim_changed",
+        "an external harness acknowledgement no longer names the complete current claim cohort",
+        tier="noise",
+    ),
     "harness_input_reconciled": telemetry_event(
         "harness_input_reconciled",
         "an input handed to an external harness and never acknowledged was judged against the "

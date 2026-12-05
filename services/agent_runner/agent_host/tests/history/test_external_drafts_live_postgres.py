@@ -34,12 +34,7 @@ from base.lm.harness import (
     Usage,
 )
 from base.lm.harness import ReasoningDelta as HarnessReasoningDelta
-from base.lm.harness.antigravity.transcript.input_store import (
-    inputs_path,
-    record_bound_inputs,
-    record_sent_input,
-    text_sha256,
-)
+from base.lm.harness.antigravity.transcript.input_store import text_sha256
 from base.lm.harness.session.transcript.record_file import UnreadRows
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import (
@@ -233,7 +228,10 @@ def _write_harness_turn_record(
                 "type": "USER_INPUT",
                 "status": "DONE",
                 "created_at": _STAMP,
-                "content": input_text,
+                "content": (
+                    f"<USER_REQUEST>\n<!-- meiva-input:{text_sha256(input_key)} -->\n"
+                    f"{input_text}\n</USER_REQUEST>"
+                ),
             }
         )
         + "\n"
@@ -250,16 +248,6 @@ def _write_harness_turn_record(
         + "\n"
     )
     _ = record_file.write_text(header + user_row + reply_row, encoding="utf-8")
-    offset = len(header.encode("utf-8"))
-    ledger = inputs_path(record_file)
-    record_sent_input(
-        ledger,
-        key=input_key,
-        min_offset=offset,
-        text_sha256=text_sha256(input_text),
-        image_count=0,
-    )
-    record_bound_inputs(ledger, {offset: input_key})
     return f"agy:{len((header + user_row).encode('utf-8'))}"
 
 

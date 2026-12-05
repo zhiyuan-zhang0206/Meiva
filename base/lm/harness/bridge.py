@@ -10,6 +10,7 @@ from pathlib import Path
 
 from base.api_contracts.agent_contract import Harness, ResumeState, SubmissionBatch
 from base.lm.harness.base_session import SessionClock
+from base.lm.harness.cancel import CancelReport
 from base.lm.harness.delivery import HarnessInput, Reconciliation, ReconciliationUnavailableError
 from base.lm.harness.engine import (
     BackgroundWaitReporting,
@@ -23,6 +24,7 @@ from base.lm.harness.engine import (
     ForegroundStallProof,
     ForegroundStallReporting,
     HarnessSession,
+    LatestTurnReporting,
     SilenceFloorReporting,
     TimingRefreshing,
 )
@@ -68,6 +70,7 @@ from base.lm.harness.session.failure import (
     HarnessSetupError,
 )
 from base.log import logger
+from base.native_process.runtime_incarnation import StopTarget
 
 
 class HarnessBridge:
@@ -615,11 +618,20 @@ class HarnessBridge:
             return None
         return await session.interrupt(turn_id=None)
 
-    async def interrupt_target(self, turn_id: str, generation: int) -> object:
+    async def interrupt_target(self, target: StopTarget) -> CancelReport | None:
         session = self._session
-        if session is None or session.generation != generation:
+        turn_id = target.turn
+        if session is None or not isinstance(turn_id, str):
             return None
-        return await session.interrupt(turn_id=turn_id)
+        generation, session_id = session.generation, session.session_id
+        if not target.matches_owner(generation, session_id):
+            return None
+        report = await session.interrupt(turn_id=turn_id)
+        if isinstance(report, CancelReport) and target.matches_turn(
+            StopTarget(generation, session_id, report.turn_id)
+        ):
+            return report
+        return None
 
     # meiva:note
     # The host's "there is new inbound for this agent" wake, carried to a graph invocation that is
@@ -643,6 +655,13 @@ class HarnessBridge:
     async def retire(self, reason: str) -> None:
         session = self._session
         if session is not None:
+            await self._retire(session, reason)
+
+    async def retire_stop_target(self, target: StopTarget, reason: str) -> None:
+        session = self._session
+        if isinstance(session, LatestTurnReporting) and target.matches_turn(
+            StopTarget(session.generation, session.session_id, session.latest_turn_id)
+        ):
             await self._retire(session, reason)
 
     async def close(self, *, reason: str = "closed") -> None:
