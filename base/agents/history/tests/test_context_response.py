@@ -12,7 +12,11 @@ from base.lm.registry import ModelSpec
 
 def _pool(row: tuple[object, ...] | None) -> SyncPool:
     result = SimpleNamespace(fetchone=lambda: row)
-    connection = SimpleNamespace(execute=lambda _sql, _params: result)
+
+    def execute(_sql: str, _params: tuple[object, ...]) -> SimpleNamespace:
+        return result
+
+    connection = SimpleNamespace(execute=execute)
     return cast(SyncPool, SimpleNamespace(connection=lambda: nullcontext(connection)))
 
 

@@ -48,9 +48,11 @@ def _slices(*, llm_model: str = "deepseek-flash", **changes: object) -> AgentSli
     return fixture_slices({"llm_model": llm_model}, default_reader=defaults(**changes))
 
 
-def _inputs(**changes: object) -> SectionInputs:
+def _inputs(*, llm_model: str = "deepseek-flash", **changes: object) -> SectionInputs:
     live = LiveSdk(SkillView(("*",), (), (), ()), (), ())
-    return SectionInputs(_slices(**changes), build_model_catalog(home=meiva_home()), live)
+    return SectionInputs(
+        _slices(llm_model=llm_model, **changes), build_model_catalog(home=meiva_home()), live
+    )
 
 
 @pytest.mark.parametrize(
