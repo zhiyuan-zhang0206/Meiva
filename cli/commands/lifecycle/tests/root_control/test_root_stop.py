@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 
@@ -183,16 +184,27 @@ def test_tiered_stop_drains_agent_host_first_then_stops_slow_siblings_in_paralle
     short_tmp: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     siblings = ("gateway", "browser-mcp", "ops")
-    exit_barrier = Barrier(len(siblings), timeout=5.0)
+    host_requested = Event()
+    allow_host_exit = Event()
+    other_requested = Event()
+    sibling_exits = Barrier(len(siblings), timeout=5.0)
     rows = [
-        UnitRow("agent-host", stop_tier=0),
-        *(UnitRow(unit_id, stop_tier=1, exit_barrier=exit_barrier) for unit_id in siblings),
-        UnitRow("browser", stop_tier=2),
-        UnitRow("pty-sessions", stop_tier=1),
+        UnitRow(
+            "agent-host", stop_tier=0, stop_requested=host_requested, allow_exit=allow_host_exit
+        ),
+        *(
+            UnitRow(
+                unit_id, stop_tier=1, exit_barrier=sibling_exits, stop_requested=other_requested
+            )
+            for unit_id in siblings
+        ),
+        UnitRow("browser", stop_tier=2, stop_requested=other_requested),
+        UnitRow("pty-sessions", stop_tier=1, stop_requested=other_requested),
     ]
 
-    with scripted_root(short_tmp, rows) as root:
-        driver.stop_root_service_tree(
+    with scripted_root(short_tmp, rows) as root, ThreadPoolExecutor(max_workers=1) as pool:
+        stopping = pool.submit(
+            driver.stop_root_service_tree,
             preserve=frozenset({"pty-sessions"}),
             timeout_s=10.0,
             force=False,
@@ -204,6 +216,14 @@ def test_tiered_stop_drains_agent_host_first_then_stops_slow_siblings_in_paralle
             environ=os.environ,
             pid=_PID,
         )
+        try:
+            assert host_requested.wait(timeout=5.0), "agent-host did not start draining"
+            assert not other_requested.wait(timeout=0.5), (
+                "another unit received a stop request while agent-host was held draining"
+            )
+        finally:
+            allow_host_exit.set()
+        stopping.result(timeout=10.0)
 
     names = [name for name, _ in root.events]
     assert names[:2] == ["down agent-host", "exited agent-host"]
