@@ -28,6 +28,7 @@ __all__ = [
     "group_members",
     "login_roles",
     "memberships",
+    "migration_ledger_writers",
     "require_admin",
     "role_facts",
     "transitive_members",
@@ -128,3 +129,16 @@ def transitive_members(conn: Conn, roles: Iterable[str]) -> tuple[str, ...]:
 
 def group_members(conn: Conn, groups: Groups) -> tuple[str, ...]:
     return transitive_members(conn, (groups.gateway, groups.runner))
+
+
+def migration_ledger_writers(conn: Conn, roles: Iterable[str]) -> tuple[str, ...]:
+    rows = query_all(
+        conn,
+        _RolnameRow,
+        "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s) AND ("
+        " has_any_column_privilege(oid, 'public.schema_migrations', 'INSERT,UPDATE,REFERENCES')"
+        " OR has_table_privilege(oid, 'public.schema_migrations',"
+        " 'DELETE,TRUNCATE,TRIGGER,MAINTAIN,SELECT WITH GRANT OPTION')) ORDER BY rolname",
+        (sorted(set(roles)),),
+    )
+    return tuple(row.rolname for row in rows)

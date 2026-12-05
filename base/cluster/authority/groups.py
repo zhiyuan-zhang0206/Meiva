@@ -10,6 +10,7 @@ from psycopg.errors import Diagnostic
 
 from base.cluster.authority.catalog import (
     Conn,
+    group_members,
     memberships,
     require_admin,
     role_facts,
@@ -243,6 +244,12 @@ def apply_group_grants(conn: Conn, *, owner: str, database: str, groups: Groups)
         _grant_common(conn, database, groups)
         _grant_gateway(conn, owner, groups.gateway)
         _grant_runner(conn, owner, groups.runner)
+        _ = conn.execute("REVOKE ALL ON public.schema_migrations FROM PUBLIC")
+        consumers = {groups.gateway, groups.runner, *group_members(conn, groups)} - {owner}
+        for role in sorted(consumers):
+            _grant(conn, "REVOKE ALL ON public.schema_migrations FROM {}", role)
+        for group in (groups.gateway, groups.runner):
+            _grant(conn, "GRANT SELECT ON public.schema_migrations TO {}", group)
 
 
 def ensure_groups(conn: Conn, *, owner: str, database: str, groups: Groups) -> None:
