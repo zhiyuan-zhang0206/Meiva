@@ -497,7 +497,7 @@
   "base/cluster/tests/test_fixed_ports.py": 1,
   "base/cluster/tests/test_frontend_build.py": 1,
   "base/cluster/tests/test_machine.py": 20,
-  "base/cluster/tests/test_machines.py": 7,
+  "base/cluster/tests/test_machines.py": 6,
   "base/cluster/tests/test_port_preflight.py": 5,
   "base/cluster/tests/test_postgres_admission.py": 6,
   "base/cluster/tests/test_require_closed.py": 5,

@@ -160,8 +160,6 @@ def test_mark_stopping_records_the_window_the_operator_declared(
 ) -> None:
     machine_setup(name="test-window", role="agent-runner", home="~/.meiva")
     machine_setup.register(machines_test_db(database_gate=database_gate), url=None)
-    before = datetime.now(UTC)
-
     machines.mark_stopping(
         machines_test_db(database_gate=database_gate),
         "test-window",
@@ -172,11 +170,10 @@ def test_mark_stopping_records_the_window_the_operator_declared(
 
     until, reason = _read_window("test-window")
     assert until is not None
-    # meiva:note
-    # A window is computed by the database clock; the lower bound allows the test's round trip.
-    assert before + timedelta(minutes=45) <= until <= datetime.now(UTC) + timedelta(minutes=45)
+    stopped_at = _read_stopped_at("test-window")
+    assert stopped_at is not None
+    assert until == stopped_at + timedelta(minutes=45)
     assert reason == "pgbouncer maintenance"
-    assert _read_stopped_at("test-window") is not None
 
 
 # meiva:note
