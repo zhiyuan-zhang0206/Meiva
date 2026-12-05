@@ -116,7 +116,7 @@ def test_an_untracked_nohup_job_does_not_block_shell_session_closure(
     shell = support.shell_process(name)
     marker = unit_home / "nohup.pid"
     type_line(name, f"nohup sleep 300 > /dev/null 2>&1 & echo $! > {marker}")
-    member = jobs.wait_for_file(marker, "the nohup job")
+    member = jobs.wait_for_pid(marker, "the nohup job")
     try:
         assert wait_for_job(shell, ["sleep", "300"]).pid == member
         wait_for_foreground(shell)
@@ -137,7 +137,7 @@ def test_an_escaped_child_holding_the_slave_does_not_block_master_teardown(unit_
     name = "meiva-agent-987-shell-escaped-slave"
     marker = unit_home / "escaped.pid"
     shell = jobs.create(name, unit_home, jobs.setsid_child(marker, escape=True))
-    child = jobs.wait_for_file(marker, "the escaped worker")
+    child = jobs.wait_for_pid(marker, "the escaped worker")
     assert wait_for(lambda: psutil.Process(child).ppid() != shell.pid)
     assert wait_for(lambda: support.screen(name).rstrip().endswith(("$", "#")))
     try:
