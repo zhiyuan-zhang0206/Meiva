@@ -35,7 +35,8 @@ All roles carry `agent_id: int`. The extra fields below are the payload.
 | `exec_output` | subprocess done (incl. cancelled partial); upsert on the same `item_id` | `item_id`, `content` |
 | `token_usage` | one LLM call finished (usage_metadata at end of stream) | `input_tokens`, `output_tokens`, `reasoning_tokens` |
 | `llm_done` | LLM stream wraps up (UI reloads the timeline over the partial) | — |
-| `timeline_snapshot` | server-authoritative item list; wins over streamed partials on merge | `items`, `msg_count` |
+| `timeline_head` | committed V2 sequence advanced | `head_seq`, `freshness` |
+| `timeline_draft` | active turn block changed | epoch, context, turn, block and delta sequence |
 
 Live `item_id` is `f"{msg_idx}.{block_idx}"` — the stable key that lets the
 streaming frontend and the current server timeline segment compute the *same*

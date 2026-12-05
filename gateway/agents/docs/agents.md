@@ -14,17 +14,7 @@ switches freshly from its own authority's unit file, preserving the field defaul
 
 ## Component owners
 
-History reads fail visibly when checkpoint storage or delta reconstruction is
-unavailable: `/timeline` and its `/conversation-snapshot` consumer return 503,
-rather than an empty successful conversation. `/timeline/retained` starts at
-the newest retained compact boundary, or an exact `checkpoint_id`; its
-`before` cursor uses the existing historical item identity. It returns
-`boundary_checkpoint_id`, `items` and `has_more`, without a live message count.
-This is an explicit retained-history view, never a replacement for the agent's
-live execution state. It does not read the live head, resume the agent, delete
-history, or repair storage. Genuine empty agents and terminal pages remain
-successful empty reads; failed retained reads return 503 and renderer bugs
-propagate. Configured compact-history depth still bounds accessible segments.
+The V2 timeline reads indexed events and resolves each body from its source. A known agent without an active stream receives a valid empty page with null active context and epoch. The browser explains that the earlier history was not migrated. An unknown agent returns 404. Source and storage failures remain explicit. `conversation-snapshot` serves pending inputs and token usage.
 
 - [Agent Router Surfaces](agents-router/agents-router.md) — lifecycle, list, state and per-agent read surfaces.
 - [Guarded Agent Creation](guarded-creation.md) — keyed creation and original birth acceptance.

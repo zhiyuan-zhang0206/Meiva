@@ -1,8 +1,7 @@
 # meiva:note
-# The llm node's streaming request: live fan-out over the shared stall rules. The deadlines and the chunk consumer are `agent/graph/llm_stream/stream.py`; this shell adds the turn's keepalive heartbeat and stamps latency and decode timing.
+# The llm node's streaming request: live fan-out over the shared stall rules. The deadlines and the chunk consumer are `agent/graph/llm_stream/stream.py`; this shell stamps latency and decode timing.
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -27,29 +26,18 @@ async def consume_llm(
 ) -> tuple[float | None, float | None]:
     """Stream once under owned deadlines; any failure propagates to the node."""
     try:
-        async with asyncio.TaskGroup() as tasks:
-            heartbeat = tasks.create_task(_publish_keepalives(handler))
-            try:
-                return await consume_stream_with_stall_timeout(
-                    bound_llm.astream(messages).__aiter__(),  # type: ignore[attr-defined]
-                    chunks=chunks,
-                    on_chunk=handler.process_chunk,
-                    bounds=stream_bounds(agent, catalog),
-                )
-            finally:
-                heartbeat.cancel()
+        return await consume_stream_with_stall_timeout(
+            bound_llm.astream(messages).__aiter__(),  # type: ignore[attr-defined]
+            chunks=chunks,
+            on_chunk=handler.process_chunk,
+            bounds=stream_bounds(agent, catalog),
+        )
     # meiva:note
-    # Keep a single provider failure typed for the node retry classifier; real sibling failures stay grouped.
+    # Keep a single provider failure typed for the node retry classifier; multiple provider failures stay grouped.
     except ExceptionGroup as group:
         if len(group.exceptions) == 1:
             raise group.exceptions[0] from None
         raise
-
-
-async def _publish_keepalives(handler: RedisStreamHandler) -> None:
-    while True:
-        handler.keepalive()
-        await asyncio.sleep(0.5)
 
 
 async def stream_llm(

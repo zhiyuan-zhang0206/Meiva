@@ -462,7 +462,6 @@ export function runtimeTimelinePoolConfig(
   };
 }
 
-export type TimelineRouteKind = "v2" | "legacy";
 
 export interface PrewarmRosterAgent {
   readonly agent_id: AgentRow["agent_id"];
@@ -470,10 +469,7 @@ export interface PrewarmRosterAgent {
   readonly last_active_at: AgentRow["last_active_at"];
 }
 
-export interface PrewarmRouteHooks {
-  readonly onRouteDiscovered?: (agentId: number, route: TimelineRouteKind) => void;
-  readonly getCachedRoute?: (agentId: number) => TimelineRouteKind | undefined;
-}
+
 
 function parseIsoMs(value: string | null | undefined): number {
   if (!value) return 0;

@@ -6,8 +6,8 @@ import { useTranslations } from "next-intl";
 import type { BackendTimelineItem, Quote } from "@/lib/contracts/types";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { findOldestTimelineCursor, isReattachedTimelineContext, parseItemIdParts, standingHeadNoteIds } from "@/lib/timeline/timeline";
-import type { OlderLoadOrigin } from "@/lib/timeline/use-timeline";
-import { useTimelineStore, type LiveCompact } from "@/lib/timeline/timeline-store";
+import type { OlderLoadOrigin } from "@/lib/timeline/timeline-view";
+import type { LiveCompact } from "@/lib/timeline/live-compact";
 import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { BAR_CLEAR_TOP_PADDING_CLASS, FLEX_1, MIN_H_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
@@ -72,7 +72,6 @@ interface Props {
   turnActive?: boolean;
   activeTurnStartedAt?: string | null;
   serverClockOffsetMs?: number;
-  runtimeCoordinates?: boolean;
   onLoadAround?: (seq: string) => void;
 
   hasMoreOlder?: boolean;
@@ -87,7 +86,6 @@ interface Props {
   readerLoadingOlder?: boolean;
   onLoadOlder?: (origin: OlderLoadOrigin) => void;
   onCancelBackgroundLoadOlder?: () => boolean;
-  retainedItemsMax?: number;
 
   loading?: boolean;
   maxWidthCss?: string;
@@ -114,14 +112,12 @@ export const TimelineView = memo(function TimelineView({
   turnActive = false,
   activeTurnStartedAt = null,
   serverClockOffsetMs = 0,
-  runtimeCoordinates = false,
   onLoadAround,
   hasMoreOlder = false,
   loadingOlder = false,
   readerLoadingOlder = false,
   onLoadOlder,
   onCancelBackgroundLoadOlder,
-  retainedItemsMax = 250,
   loading = false,
   maxWidthCss,
   reveal = DECIDED_NO_REVEAL,
@@ -242,7 +238,6 @@ export const TimelineView = memo(function TimelineView({
     return fill.pages < COLD_FILL_MAX_PAGES || inFlight;
   }, [canonicalItems, controls, hasMoreOlder, loading, loadingOlder, onLoadOlder]);
   const openingShown = useRef(false);
-  const currentEpoch = useTimelineStore((s) => s.currentEpoch);
   const placement = usePlacement({
     threadKey,
     entryKey: scrollMemoryKey,
@@ -252,7 +247,7 @@ export const TimelineView = memo(function TimelineView({
     loading,
     hasMoreOlder,
     loadingOlder,
-    currentEpoch: runtimeCoordinates ? null : currentEpoch,
+    currentEpoch: null,
     onLoadOlder,
     onLoadAround,
     onCancelBackgroundLoadOlder,
@@ -261,19 +256,7 @@ export const TimelineView = memo(function TimelineView({
     anchor: controls,
     filling,
   });
-  // meiva:note
-  // Only a following reader releases the oldest rows (the retention rule in the paging doc): the
-  // tail stays where it is while rows leave above it. Not during the arrow's ride, whose end would
-  // move under it; the ride's arrival trims.
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
-  const trimWhileFollowing = useCallback(() => {
-    if (controls.current()?.kind !== "tail" || controls.riding()) return;
-    const store = useTimelineStore.getState();
-    if (store.activeThreadId === null || String(store.activeThreadId) !== threadKey) return;
-    if (store.compactBuffer || store.items.length <= retainedItemsMax) return;
-    store.trimOldestWhileFollowing(retainedItemsMax);
-  }, [controls, retainedItemsMax, threadKey]);
-  handlers.current = { onChange: placement.onAnchorChange, onUnresolved: placement.onUnresolved, onFree: placement.onFree, onRideEnd: trimWhileFollowing };
+  handlers.current = { onChange: placement.onAnchorChange, onUnresolved: placement.onUnresolved, onFree: placement.onFree, onRideEnd: () => undefined };
   const { visible, scopeValue: imageScope } = useTimelineInitialImageGate(threadKey, placement.visible);
   // meiva:note
   // The writer applies after placement has seen this commit's rows and before the window measures it.
@@ -302,9 +285,6 @@ export const TimelineView = memo(function TimelineView({
     pin: placement.pin,
   });
 
-  useLayoutEffect(() => {
-    if (visible) trimWhileFollowing();
-  });
 
   // meiva:note
   // History paging: the reader's pull or keyboard control, and a cold fill for a short first page.

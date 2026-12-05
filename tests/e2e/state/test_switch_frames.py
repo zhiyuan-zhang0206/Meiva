@@ -18,6 +18,7 @@ import pytest
 from playwright.sync_api import Page, Route, expect
 
 from tests.e2e._credentials import gateway_post
+from tests.e2e._timeline import fixture_item_key, fixture_timeline_page
 from tests.e2e.fixture_environment import E2EEnv
 from tests.fixtures.gateway_config import post_spawn
 
@@ -115,32 +116,21 @@ def _stub_conversation(page: Page, agent: int) -> set[str]:
         }
         for index in range(101, 141)
     ]
-    tail = {"items": messages, "msg_count": len(messages), "has_more": False}
+    tail = fixture_timeline_page(messages, agent_id=agent)
     feed: dict[str, object] = {"mode": "prefix", "seen_id": 0, "items": []}
 
-    def slow_snapshot(route: Route) -> None:
-        # meiva:note
-        # The authority read stays in flight long enough to tell an immediate return from a waiting one.
+    def timeline(route: Route) -> None:
         time.sleep(_AUTHORITY_DELAY_S)
-        response = route.fetch()
-        body = cast(dict[str, object], response.json())
-        body["timeline"] = tail
-        route.fulfill(response=response, json=body)
+        body: dict[str, object] = (
+            {**tail, "items": []} if "after_seq=" in route.request.url else tail
+        )
+        route.fulfill(json=body)
 
-    _ = page.route(
-        re.compile(rf"/api/agents/{agent}/timeline/v2(?:\?|$)"),
-        lambda route: route.fulfill(
-            json={"route": "legacy", "legacy_route": f"/api/agents/{agent}/timeline"}
-        ),
-    )
-    _ = page.route(
-        re.compile(rf"/api/agents/{agent}/timeline(?:\?|$)"), lambda route: route.fulfill(json=tail)
-    )
-    _ = page.route(f"**/api/agents/{agent}/conversation-snapshot", slow_snapshot)
+    _ = page.route(re.compile(rf"/api/agents/{agent}/timeline/v2(?:\?|$)"), timeline)
     _ = page.route(
         re.compile(rf"/api/agents/{agent}/user-messages\?"), lambda route: route.fulfill(json=feed)
     )
-    return {str(message["item_id"]) for message in messages}
+    return {fixture_item_key(str(message["item_id"])) for message in messages}
 
 
 def _frames(page: Page) -> list[Frame]:

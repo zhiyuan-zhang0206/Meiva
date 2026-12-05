@@ -268,7 +268,7 @@ async def test_finish_flushes_remaining_code_and_publishes_llm_done(live_events:
     # block, so the first tool call's code block_idx=0, buf dict key aligns with 0.
     handler._args_bufs[0] = '{"code":"x"}'
 
-    handler.finish(0.0)
+    handler.finish()
 
     _flush(handler)
     events = await typed_events(live_events)
@@ -279,33 +279,15 @@ async def test_finish_flushes_remaining_code_and_publishes_llm_done(live_events:
     ]
 
 
-# meiva:note
-# Wrote-code-for-X-seconds is the first code fragment to the last one, measured off the arrival
-# times the caller passes.
-async def test_code_ms_runs_from_the_first_fragment_to_the_last_one(live_events: LiveEvents):
-    pub = live_events.publisher
-    handler = RedisStreamHandler(pub, agent_id=42, msg_idx=MSG_IDX, turn_progress=TurnProgress())
-
-    _process(handler, _tool_args_chunk('{"code":"a'), 100.0)
-    _process(handler, _tool_args_chunk("b"), 102.5)
-
-    assert handler.code_ms_by_block == {0: 2500}
-
-
-# meiva:note
-# The code remainder finish() flushes reaches the frontend at the flush, not when the last chunk
-# arrived: the shell passes the flush time and the block's last stamp follows it.
-async def test_finish_stamps_the_code_remainder_it_flushes_with_the_flush_time(
-    live_events: LiveEvents,
-):
-    pub = live_events.publisher
-    handler = RedisStreamHandler(pub, agent_id=42, msg_idx=MSG_IDX, turn_progress=TurnProgress())
-
+async def test_finish_flushes_the_code_remainder(live_events: LiveEvents):
+    handler = RedisStreamHandler(
+        live_events.publisher, agent_id=42, msg_idx=MSG_IDX, turn_progress=TurnProgress()
+    )
     _process(handler, _tool_args_chunk('{"code":"a'), 100.0)
     handler._args_bufs[0] = '{"code":"ab"}'
-    handler.finish(104.5)
-
-    assert handler.code_ms_by_block == {0: 4500}
+    handler.finish()
+    events = await typed_events(live_events)
+    assert "".join(event.content for event in events if isinstance(event, CodeDelta)) == "ab"
 
 
 # meiva:note
@@ -319,7 +301,7 @@ async def test_finish_leaves_thinking_durations_at_the_chunk_arrival_times(
 
     _process(handler, _thinking_chunk("a"), 100.0)
     _process(handler, _thinking_chunk("b"), 101.0)
-    handler.finish(109.0)
+    handler.finish()
 
     assert handler.reasoning_ms_by_block == {0: 1000}
 
@@ -330,7 +312,7 @@ async def test_finish_publishes_llm_done_even_when_no_code(live_events: LiveEven
     handler = RedisStreamHandler(pub, agent_id=42, msg_idx=MSG_IDX, turn_progress=TurnProgress())
 
     _process(handler, _text_chunk("just chatting"))
-    handler.finish(0.0)
+    handler.finish()
 
     _flush(handler)
     events = await typed_events(live_events)
@@ -560,7 +542,6 @@ async def test_reset_restores_fresh_stream_state_for_retry(live_events: LiveEven
 
     # timing accumulators must not double-count across attempts
     assert h1.reasoning_ms_by_block == {}
-    assert h1.code_ms_by_block != {}
 
 
 async def test_without_reset_streaming_duplicates_content(live_events: LiveEvents):

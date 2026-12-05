@@ -8,8 +8,9 @@ import pytest
 
 from base.api_contracts.agent_contract import AgentStatus
 from base.config import settings
-from tests.e2e._credentials import gateway_get, gateway_post
+from tests.e2e._credentials import gateway_post
 from tests.e2e._db import wait_for_status
+from tests.e2e._timeline import read_timeline
 from tests.e2e.fakes.scenarios.fork_identity import FORK_OK, FORK_PROMPT
 from tests.e2e.fixture_environment import E2EEnv
 from tests.fixtures.gateway_config import post_spawn
@@ -53,9 +54,7 @@ def test_fork_delivers_identity_marker_and_prompt(e2e_env: E2EEnv) -> None:
 
         deadline = time.monotonic() + 90.0
         while True:
-            items = gateway_get(
-                f"{e2e_env.gateway_url}/api/agents/{forked_id}/timeline?limit=1000", timeout=90.0
-            ).json()["items"]
+            items = read_timeline(e2e_env.gateway_url, forked_id, limit=1000, timeout=90.0)
             replies = [it["payload"] for it in items if it["kind"] == "agent_chat"]
             if FORK_OK in replies or time.monotonic() > deadline:
                 break

@@ -15,9 +15,7 @@ policy reader. They read their exemptions from tables in `meizel.policy.toml`, a
 The structure gate checks meizel's resolved imports and Python AST. Claim
 execution constructs `ReadTimelineSink` and uses its public notification
 methods. Completed-record settlement uses record location helpers. Quote
-admission consumes canonical source identities and calls
-`validate_legacy_quote` only at its terminal legacy cursor fallback. The
-legacy cursor module owns the display-based lookup.
+admission verifies canonical source identities in its own package.
 
 Gateway and claim request paths stage external accounting through service-owned
 receipts. The direct native provider emitters and the receipt delivery worker

@@ -12,17 +12,20 @@ from gateway.tests.events.test_questions_endpoint import seed_agent
 pytestmark = pytest.mark.usefixtures("gateway_data_plane")
 
 
-def test_timeline_route_negotiates_old_schema_and_unpublished_stream(
-    db_conn: psycopg.Connection,
-) -> None:
+def test_existing_agent_without_stream_has_empty_v2_page(db_conn: psycopg.Connection) -> None:
     agent = seed_agent(db_conn)
-    path = f"/api/agents/{agent}/timeline"
+    path = f"/api/agents/{agent}/timeline/v2"
     with gateway_test_client() as client:
-        old = client.get(path).json()
-        assert client.get(path + "/v2").json() == {"route": "legacy", "legacy_route": path}
-        assert client.get(path + "/v2?after_seq=00").status_code == 422
-        assert client.get(path + "/v2?after_seq=9223372036854775808").status_code == 422
-        assert client.get(path).json() == old
+        response = client.get(path)
+        assert response.status_code == 200
+        page = response.json()
+        assert page["items"] == []
+        assert page["active_epoch"] is None
+        assert page["active_context_id"] is None
+        assert page["older_before_seq"] is None
+        assert client.get(path + "?after_seq=00").status_code == 422
+        assert client.get(path + "?after_seq=9223372036854775808").status_code == 422
+        assert client.get(path.removesuffix("/v2")).status_code == 404
         assert client.get(f"/api/agents/{agent + 1000}/timeline/v2").status_code == 404
 
 
@@ -66,30 +69,6 @@ def test_active_timeline_scans_hidden_events_and_resets_outside_floor(
         assert visible["items"][0]["body"] == {"type": "history_gap", "reason": "expired"}
         assert visible["items"][0]["started_at"] == "2026-12-04T05:00:00.000Z"
         assert visible["items"][0]["ended_at"] == "2026-12-04T05:00:00.000Z"
-
-
-def test_old_schema_without_the_index_keeps_the_legacy_route(db_conn: psycopg.Connection) -> None:
-    from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
-
-    agent = seed_agent(db_conn)
-    path = f"/api/agents/{agent}/timeline"
-    with db_conn.transaction():
-        _ = db_conn.execute(
-            "DELETE FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
-        )
-        _ = db_conn.execute("ALTER TABLE agent_runtime_streams RENAME TO fixture_runtime_streams")
-    try:
-        with gateway_test_client() as client:
-            assert client.get(path + "/v2").json() == {"route": "legacy", "legacy_route": path}
-            assert client.get(path).is_success
-    finally:
-        with db_conn.transaction():
-            _ = db_conn.execute(
-                "ALTER TABLE fixture_runtime_streams RENAME TO agent_runtime_streams"
-            )
-            _ = db_conn.execute(
-                "INSERT INTO schema_migrations(name) VALUES (%s)", (RUNTIME_TIMELINE_INDEX,)
-            )
 
 
 def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay() -> None:
@@ -164,7 +143,6 @@ def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay()
             user_facing=False,
             source_message_id="msg-42",
             source_block_idx=1,
-            model_call_ms=320,
             activity_pending=True,
         ),
     )
@@ -182,9 +160,8 @@ def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay()
             item_id="2.0",
             kind="agent_reasoning",
             payload="Think",
-            reasoning_ms=420,
+            measured_duration_ms=420,
             reasoning_tokens=128,
-            model_call_ms=900,
         ),
     )
     assert reasoning == RuntimeReasoningBody(text="Think", reasoning_tokens=128)
@@ -196,8 +173,6 @@ def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay()
             kind="agent_code",
             source="Bash",
             payload="echo hi",
-            code_elapsed_ms=150,
-            model_call_ms=900,
             activity_pending=True,
             sdk_calls=[SdkCall(method="Bash", count=1)],
         ),
@@ -211,7 +186,7 @@ def test_event_body_projects_all_five_metadata_groups_without_rendered_overlay()
 
     tool_result = event_body(
         RuntimeEventKind.TOOL_RESULT,
-        TimelineItem(item_id="3.0", kind="code_output", payload="hi\n", exec_ms=85),
+        TimelineItem(item_id="3.0", kind="code_output", payload="hi\n", measured_duration_ms=85),
     )
     assert tool_result == RuntimeToolResultBody(text="hi\n")
 

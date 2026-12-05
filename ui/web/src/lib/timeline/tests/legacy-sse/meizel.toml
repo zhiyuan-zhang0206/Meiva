@@ -1,3 +1,0 @@
-[purity]
-"timeline-store-batch.test.ts" = "strict"
-"timeline-store-sse.test.ts" = "strict"

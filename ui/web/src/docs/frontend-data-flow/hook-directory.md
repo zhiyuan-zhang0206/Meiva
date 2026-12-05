@@ -3,11 +3,10 @@
 | hook | data |
 |---|---|
 | `useAgents` | Bounded roster with ancestor closure, selected-agent detail by ID, and agent actions |
-| `useTimeline` | selected timeline tail + live SSE fold, with abortable older-history paging; the retained window (30min) seeds a switch back and the shared composed reconcile refreshes it; see [State management](../frontend-state/frontend-state.md) |
+| `useRuntimeTimeline` | Selected V2 event stream, live drafts, and older pages by sequence |
 | `useTokenUsage` | selected context occupancy (abortable cold read + SSE token_usage; a retained snapshot seeds a switch back and the shared composed reconcile refreshes it) |
-| `useCompactHistoryRetention` | consumes the store's compact-replace edge (`compactReplaceSeq`): automatically walks every available older page above the new compact summary (`unlimited` retention until `has_more = false`) through the scroll-up fetch path; reports terminal settlement to the compact display buffer and invalidates stale page owners on a new transition epoch (task #3698; user ruling 2026-11-01) |
 | `usePendingMessages` | selected pending inbound queue with abortable reads and bounded queue-event hint repair (the open gap belongs to the shared composed reconcile); the page hides items already visible in the timeline (an external-harness chat still pending while the timeline carries it, #3683) |
-| `useAgentReconcile` (`lib/agent-reconcile.ts`) | the conversation trio's one composed re-attach read (`GET /api/agents/{id}/conversation-snapshot`), shared by `useTimeline`/`useTokenUsage`/`usePendingMessages`: joins reads in flight (write last), trails a hint that arrives during a read, drops a snapshot superseded by a newer write, aborts with the last reader, and falls back to three per-domain invalidations on failure (task #3900) |
+| `useAgentReconcile` | Refreshes pending inbounds and token usage from `GET /api/agents/{id}/conversation-snapshot` on reattach |
 
 Message POSTs are bounded across both headers and body consumption. A timeout,
 transport loss, 429, or 5xx is an ambiguous outcome: the client looks up the

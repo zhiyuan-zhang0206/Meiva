@@ -50,7 +50,6 @@ row retention are described in [Timeline history paging](history-paging.md).
 
 Long histories mount only the viewport plus one viewport of buffer on each side: [Timeline bounded window](bounded-window.md).
 
-After a compact, `useCompactHistoryRetention` automatically walks all available older pages above the new summary serially (`unlimited` retention, user ruling 2026-11-01). The store edge and retention hook live in [Selected Timeline State](../../frontend-state/timeline-cache.md).
 
 ## Deep collapse & Unified TurnBlock
 

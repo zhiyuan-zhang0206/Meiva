@@ -15,9 +15,6 @@ _EXTERNAL_DRIVER = "services/agent_runner/agent_host/lifecycle/external_driver.p
 _EXTERNAL_EXECUTION = (_EXTERNAL, _CONTROL, "agent/preparation/", _EXTERNAL_DRIVER)
 _FOREGROUND = (_CLAIM, _EXTERNAL)
 _ADMISSION = "gateway/message_admission/"
-_QUOTE_SOURCE = _ADMISSION + "quote_source.py"
-_LEGACY_QUOTE = _ADMISSION + "legacy_quote.py"
-_LEGACY_VALIDATOR = "validate_legacy_quote"
 _HISTORY = "base/agents/history/"
 _TRANSCRIPT = _HISTORY + "transcript_timeline/"
 _SINK = _EXTERNAL + "harness_read_sink.py"
@@ -26,7 +23,7 @@ _LEDGER = "base/db/usage_ledger.py"
 
 _TIMELINE = frozenset({_HISTORY + "timeline.py", _HISTORY + "timeline_item.py"})
 _RECORD_LOCATION = frozenset({"record_location", "session_file", "unreadable_file"})
-_PROJECTION_EVENTS = frozenset({"TimelineSnapshot", "InboundCommitted"})
+_PROJECTION_EVENTS = frozenset({"InboundCommitted"})
 
 
 _NATIVE_SETTLEMENT = "agent/db/native_settlement.py"
@@ -59,10 +56,6 @@ def _claim_projection(fact: Fact) -> bool:
 
 
 def _admission_projection(fact: Fact) -> bool:
-    if fact.dst == _LEGACY_QUOTE:
-        return fact.src != _QUOTE_SOURCE or fact.names != (_LEGACY_VALIDATOR,)
-    if fact.src == _LEGACY_QUOTE and fact.dst in _TIMELINE:
-        return False
     if fact.dst == _TRANSCRIPT + "__init__.py":
         return fact.names != ("record_quote_coordinates",)
     return (
@@ -107,9 +100,7 @@ def _repair(fact: Fact) -> str | None:
         return repair
     if (fact.src.startswith(_FOREGROUND) or fact.dst == _SINK) and _claim_projection(fact):
         return "keep timeline projection in the notification-only ReadTimelineSink"
-    if (fact.src.startswith(_ADMISSION) or fact.dst == _LEGACY_QUOTE) and _admission_projection(
-        fact
-    ):
+    if fact.src.startswith(_ADMISSION) and _admission_projection(fact):
         return "verify quote membership through the canonical source identity contracts in quote_source.py"
     if fact.dst == _LEDGER and {"insert_usage", "usage_writer"}.intersection(fact.names):
         return "keep ledger inserts in base/db/usage_ledger.py and submit usage receipts on request paths"
@@ -274,29 +265,6 @@ def _sink_lines(tree: ast.Module) -> set[int]:
     }
 
 
-def _legacy_quote_lines(tree: ast.Module) -> set[int]:
-    nodes = tuple(ast.walk(tree))
-    aliases = _names_from(nodes, "gateway.message_admission.legacy_quote", _LEGACY_VALIDATOR)
-    aliases |= _names_from(nodes, "legacy_quote", _LEGACY_VALIDATOR)
-    allowed = {
-        id(stmt.value.value.func)
-        for node in tree.body
-        if isinstance(node, ast.AsyncFunctionDef)
-        and node.name == "validate_quote_source"
-        and isinstance(stmt := node.body[-1], ast.Expr)
-        and isinstance(stmt.value, ast.Await)
-        and isinstance(stmt.value.value, ast.Call)
-    }
-    return {
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Name)
-        and isinstance(node.ctx, ast.Load)
-        and node.id in aliases
-        and id(node) not in allowed
-    }
-
-
 def access_errors(rel: str, tree: ast.Module) -> list[str]:
     if lint_common.is_test_path(rel):
         return []
@@ -304,11 +272,6 @@ def access_errors(rel: str, tree: ast.Module) -> list[str]:
         return [
             f"{rel}:{line}: use only the public notification methods of ReadTimelineSink."
             for line in sorted(_sink_lines(tree))
-        ]
-    if rel == _QUOTE_SOURCE:
-        return [
-            f"{rel}:{line}: call validate_legacy_quote only at the legacy cursor fallback."
-            for line in sorted(_legacy_quote_lines(tree))
         ]
     return []
 

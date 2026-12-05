@@ -335,6 +335,14 @@ class ActiveDraftBlock(BaseModel):
         return self
 
 
+class RuntimeSourceIdentity(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    message_id: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    inbound_id: int | None = Field(default=None, exclude_if=_omitted_when_none)
+    block_idx: int | None = Field(default=None, exclude_if=_omitted_when_none)
+
+
 class RuntimeEventV2(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -362,6 +370,9 @@ class RuntimeEventV2(BaseModel):
     )
     body_state: RuntimeBodyState
     body: RuntimeEventBody | None = None
+    source_identity: RuntimeSourceIdentity | None = Field(
+        default=None, exclude_if=_omitted_when_none
+    )
 
     @model_validator(mode="after")
     def validate_body(self) -> Self:

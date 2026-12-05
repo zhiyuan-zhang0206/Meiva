@@ -97,13 +97,13 @@ that grows its own padding would fail here instead of drifting silently.
 `test_a_streaming_turn_leaves_the_bottom_rule_still` and
 `test_a_grown_composer_holds_the_sidebar_rule_while_the_turn_streams` drive the
 turn themselves: `open_page(..., scripted_sse=True)` installs a driver-fed
-EventSource, and the suite emits `timeline_snapshot`, then `chat_start` plus 24
-`chat_delta` chunks through `window.__meivaSse.emit`, asserting each event
+EventSource. The fixture serves a V2 timeline page, then the suite emits 24
+`timeline_draft` chunks through `window.__meivaSse.emit`, asserting each event
 reached exactly one handler. "After 24 chunks" is therefore a fact about the
 events fed — no sleep, no animation-frame count, and no waiting on a real turn.
 Two cases; only the second can fail:
 
-- Both rules are measured at rest and after the chunks: the 0.5 s `llm_keepalive`
+- Both rules are measured at rest and after the chunks: the scripted stream cadence
   beats re-render this surface twice a second, and the floor must not move.
 - A 10-line draft has already grown the composer band, and the sidebar rule must
   hold its resting y through the draft and through every chunk while the band
@@ -122,8 +122,8 @@ breakpoint hides has no box and is skipped; glyphs inside content (the pending
 strip's clock, the send button's filled stop square) keep their own optical
 size and are out of scope.
 
-`test_harness_switch_block.py` drives the same stubbed page with a paged `GET /timeline`
-(`open_page(timeline_pages=...)` answers by the `before` cursor): a head window of the
+`test_harness_switch_block.py` drives the same stubbed page with a paged `GET /timeline/v2`
+(`open_page(timeline_pages=...)` answers by the `before_seq` cursor): a head window of the
 current epoch and three older pages that cross meiva, claude_code and codex epochs (one
 epoch's content is absent, as when the gateway skips an unreadable record). It pages the history in by scrolling up and asserts the rows
 land in epoch order, each `e<seq>.sw` row sits inside a work block, and no row raises

@@ -97,11 +97,8 @@ Additional isolated probes expose cases absent from that baseline:
 
 Code locations:
 
-- [History request ownership](../ui/web/src/lib/timeline/use-timeline.ts),
-  especially the epoch checks and early aborted returns in `loadOlderSegment`.
-- [Compact display replacement](../ui/web/src/lib/timeline/timeline-store-events.ts)
-  and [store cleanup](../ui/web/src/lib/timeline/timeline-store.ts).
-- [Budget-driven cleanup](../ui/web/src/lib/timeline/use-compact-history-retention.ts).
+- [History request ownership](../ui/web/src/lib/timeline/runtime-timeline-pool.ts).
+- [Runtime timeline store](../ui/web/src/lib/timeline/runtime-timeline-store.ts).
 - [Unbounded conversation reads](../ui/web/src/lib/transport/api.ts).
 - [Cached and broadcast open states](../ui/web/src/lib/transport/stream/sse-share.ts).
 

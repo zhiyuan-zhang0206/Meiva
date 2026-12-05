@@ -2,10 +2,9 @@
 // timeline.tsx component test — ItemView per-kind render + envelope split + system_marker dispatch + LifecycleChip + UnknownMarkerChip + InterruptedNotice + CopyButton. The test DOM lays nothing out, so the scroll tests below run on the `timelineLayout` model (view/timeline-test-mock.tsx). ChatMarkdown / PythonCode / ScrollArea are mocked as stubs to reduce noise and avoid the runtime complexity of react-markdown / Prism / base-ui.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/timeline-view.md
 
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, historyWheel, makeItem, pullOlderAtTop, render, settingsState, timelineLayout } from "./view/timeline-test-mock";
 
@@ -184,7 +183,6 @@ describe("bounded timeline history (#4702)", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    useTimelineStore.getState().switchThread(null, [], false);
   });
 
   it("fills a short cold viewport but layout echoes never walk more than two pages", () => {
@@ -226,50 +224,6 @@ describe("bounded timeline history (#4702)", () => {
     expect(layout.scrollHeight()).toBeGreaterThan(600);
     for (let i = 0; i < 10; i++) layout.resize();
     expect(loadOlder).not.toHaveBeenCalled();
-  });
-
-  it("trims many fetched pages and streamed rows while following, preserving older paging", () => {
-    const rows = (first: number, last: number) => Array.from(
-      { length: last - first + 1 },
-      (_, i) => makeItem({ item_id: `${first + i}.0`, kind: "agent_chat", payload: `row ${first + i}` }),
-    );
-    useTimelineStore.getState().switchThread(42, rows(251, 300), true);
-    function SelectedTimeline() {
-      const items = useTimelineStore((s) => s.items);
-      return <TimelineView threadKey="42" items={items} retainedItemsMax={250} />;
-    }
-    const { container } = render(<SelectedTimeline />);
-    for (let page = 4; page >= 0; page--) {
-      act(() => useTimelineStore.getState().prependOlder(rows(page * 50 + 1, page * 50 + 50), true));
-    }
-    act(() => useTimelineStore.setState((s) => ({ items: [...s.items, ...rows(301, 350)] })));
-    const state = useTimelineStore.getState();
-    expect(state.items).toHaveLength(250);
-    expect(state.hasMoreOlder).toBe(true);
-    expect(state.items.at(-1)?.item_id).toBe("350.0");
-    expect(container.querySelectorAll(".timeline-item").length).toBeLessThanOrEqual(250);
-  });
-
-  it("keeps a parked reader's history until they return to the bottom", () => {
-    const layout = timelineLayout();
-    const rows = (first: number, last: number) => Array.from(
-      { length: last - first + 1 },
-      (_, i) => makeItem({ item_id: `${first + i}.0`, kind: "agent_chat", payload: `row ${first + i}` }),
-    );
-    useTimelineStore.getState().switchThread(42, rows(201, 210), true);
-    function SelectedTimeline() {
-      const items = useTimelineStore((s) => s.items);
-      return <TimelineView threadKey="42" items={items} retainedItemsMax={200} />;
-    }
-    const { container } = render(<SelectedTimeline />);
-    expect(layout.top()).toBe(layout.naturalEnd());
-    layout.scrollTo(100);
-    act(() => useTimelineStore.getState().prependOlder(rows(1, 200), true));
-    expect(useTimelineStore.getState().items).toHaveLength(210);
-    expect(container.querySelectorAll(".timeline-item").length).toBeLessThan(80);
-    expect(container.querySelector("[data-timeline-spacer]")).not.toBeNull();
-    layout.scrollTo(layout.max());
-    expect(useTimelineStore.getState().items).toHaveLength(200);
   });
 
   it("loads one page per upward gesture and ignores compensation and momentum after the page lands", () => {

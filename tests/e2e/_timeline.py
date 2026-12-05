@@ -9,10 +9,15 @@
 
 from __future__ import annotations
 
+from base64 import urlsafe_b64encode
+from collections.abc import Mapping, Sequence
+from hashlib import sha256
 from typing import Any
 
 from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+from tests.e2e._credentials import gateway_get
 
 # meiva:note
 # Budgets measured from `sse-ready` to the newest row: 0.8-1.3 s on an idle
@@ -23,6 +28,180 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 # meiva:link ui/web/src/docs/frontend-components/timeline-view/bounded-window.md
 PREMISE_TIMEOUT_MS = 10_000
 PIN_TIMEOUT_MS = 5_000
+
+_VIEW_KINDS = {
+    "input": "inbound_chat",
+    "reply": "agent_chat",
+    "reasoning": "agent_reasoning",
+    "tool_call": "agent_code",
+    "tool_result": "code_output",
+    "attachment": "attach",
+    "prompt": "system_prompt",
+    "system_return": "system_marker",
+    "standing_note": "system_marker",
+    "harness_switch": "system_marker",
+}
+
+
+def read_timeline(
+    gateway_url: str,
+    agent_id: int,
+    *,
+    limit: int = 1_000,
+    timeout: float = 90.0,
+) -> list[dict[str, Any]]:
+    url = f"{gateway_url}/api/agents/{agent_id}/timeline/v2"
+    pages: list[list[dict[str, Any]]] = []
+    before: str | None = None
+    remaining = limit
+    while remaining > 0:
+        params: dict[str, str | int] = {"limit": min(remaining, 128)}
+        if before is not None:
+            params["before_seq"] = before
+        response = gateway_get(url, params=params, timeout=timeout)
+        response.raise_for_status()
+        page = response.json()
+        events = page["items"]
+        pages.append(events)
+        remaining -= len(events)
+        older = page["older_before_seq"]
+        if older is None:
+            break
+        assert before is None or int(older) < int(before)
+        before = older
+    return [
+        item
+        for events in reversed(pages)
+        for event in events
+        if (item := _project_timeline_item(event)) is not None
+    ]
+
+
+def _project_timeline_item(event: dict[str, Any]) -> dict[str, Any] | None:
+    body = event.get("body")
+    if not body or "text" not in body:
+        return None
+    event_kind = event["kind"]
+    if event_kind == "compact":
+        kind = (
+            "inbound_compact_request"
+            if body["compact_kind"] == "request"
+            else "inbound_compact_summary"
+        )
+    else:
+        kind = _VIEW_KINDS.get(event_kind)
+    if kind is None:
+        return None
+    return {
+        **body,
+        "kind": kind,
+        "payload": body["text"],
+        "item_id": event["source_key"],
+        "reading_locator": f"runtime:v2:{event['seq']}",
+        "source": body.get("source")
+        or ("harness_switch" if event_kind == "harness_switch" else None),
+        "started_at": event.get("started_at"),
+        "ended_at": event.get("ended_at"),
+    }
+
+
+_FIXTURE_KINDS = {value: key for key, value in _VIEW_KINDS.items()} | {
+    "system_marker": "system_return",
+    "inbound_compact_request": "compact",
+    "inbound_compact_summary": "compact",
+}
+_FIXTURE_NOW = "2026-08-07T00:01:00.000Z"
+
+
+def fixture_item_key(item_id: str) -> str:
+    return urlsafe_b64encode(sha256(item_id.encode()).digest()).decode().rstrip("=")
+
+
+def _fixture_event(item: Mapping[str, object], seq: int, agent_id: int) -> dict[str, object]:
+    view_kind = str(item["kind"])
+    kind = _FIXTURE_KINDS[view_kind]
+    if item.get("source") == "harness_switch":
+        kind = "harness_switch"
+    body_type = "text" if kind in ("prompt", "system_return", "harness_switch") else kind
+    body = {
+        key: item[key]
+        for key in (
+            "source",
+            "created_at",
+            "inbound_id",
+            "images",
+            "show_timestamp",
+            "publication_key",
+            "quote",
+        )
+        if key in item
+    }
+    body.update(type=body_type, text=item["payload"])
+    if kind == "reply":
+        body["user_facing"] = item.get("user_facing", True)
+    if kind == "compact":
+        body["compact_kind"] = "request" if view_kind.endswith("request") else "summary"
+    source_identity = {
+        key: item[source]
+        for key, source in (
+            ("message_id", "source_message_id"),
+            ("inbound_id", "source_inbound_id"),
+            ("block_idx", "source_block_idx"),
+        )
+        if item.get(source) is not None
+    }
+    return {
+        "schema_version": 2,
+        "agent_id": agent_id,
+        "seq": str(seq),
+        "epoch": 0,
+        "context_id": "fixture",
+        "kind": kind,
+        "source_key": fixture_item_key(str(item["item_id"])),
+        "turn_id": None,
+        "block_id": None,
+        "provenance": "native",
+        "started_at": item.get("started_at"),
+        "ended_at": item.get("ended_at"),
+        "body_state": "available",
+        "body": body,
+        **({"source_identity": source_identity} if source_identity else {}),
+    }
+
+
+def fixture_timeline_page(
+    items: Sequence[Mapping[str, object]],
+    *,
+    agent_id: int = 1,
+    first: int = 1,
+    head: int | None = None,
+    has_more: bool = False,
+    active_turn: bool = False,
+    unmigrated: bool = False,
+) -> dict[str, object]:
+    head = first + len(items) - 1 if head is None else head
+    return {
+        "head_seq": str(head),
+        "retention_floor": "0",
+        "scanned_through": str(head),
+        "active_epoch": None if unmigrated else 0,
+        "active_context_id": None if unmigrated else "fixture",
+        "active_turn_id": "fixture-turn" if active_turn else None,
+        "active_turn_started_at": _FIXTURE_NOW if active_turn else None,
+        "older_before_seq": str(first) if has_more else None,
+        "fence": [],
+        "fence_after_seq": None,
+        "quote_eligible": [
+            str(seq)
+            for seq, item in enumerate(items, first)
+            if item.get("source_message_id") is not None
+        ],
+        "items": [_fixture_event(item, seq, agent_id) for seq, item in enumerate(items, first)],
+        "active_drafts": [],
+        "server_now": _FIXTURE_NOW,
+        "delivery_mode": "naive",
+    }
+
 
 _PROBE_JS = """(itemId) => {
   const viewport = document.querySelector('[role=log]')?.closest('[data-slot=scroll-area-viewport]');

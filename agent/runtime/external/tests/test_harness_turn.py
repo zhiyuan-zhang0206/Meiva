@@ -28,7 +28,6 @@ from agent.runtime.external.tests.harness_support import (
     runtime,
     scalar,
     scalar_int,
-    timeline_items,
     turn_events,
     wait_until,
     with_virtual_clock,
@@ -302,7 +301,7 @@ async def test_tool_activity_is_visible_before_completion_and_survives_abort(
     assert [item.payload for item in result] == ["ls", "README"]
 
 
-async def test_intra_turn_events_project_to_live_sse_and_committed_messages(
+async def test_intra_turn_tools_and_reply_project_from_the_record(
     live_events: LiveEvents,
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
@@ -329,21 +328,17 @@ async def test_intra_turn_events_project_to_live_sse_and_committed_messages(
     assert result.pending_inputs == []
     events = await live_events.object_events()
     assert events[-1]["role"] == "llm_done"
-    latest = timeline_items(events)
-    assert [(item["kind"], item["payload"]) for item in latest.values()] == [
+    async with aops_pool.connection() as conn:
+        stored = await read_recorded_items(conn, agent_id)
+    assert [(item.kind, item.payload) for item in stored] == [
         ("agent_code", "ls -la"),
         ("code_output", "README.md"),
         ("agent_chat", "all done"),
     ]
-    async with aops_pool.connection() as conn:
-        stored = await read_recorded_items(conn, agent_id)
-    assert {item.item_id: item.payload for item in stored} == {
-        key: item["payload"] for key, item in latest.items()
-    }
 
 
 async def test_consecutive_assistant_text_blocks_project_to_distinct_ai_messages(
-    live_events: LiveEvents, db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, harness_runtime: RuntimeFixture
 ) -> None:
     agent_id = agent_row(db_conn)
     engine = FakeEngine(
@@ -358,18 +353,18 @@ async def test_consecutive_assistant_text_blocks_project_to_distinct_ai_messages
         ),
     )
     result = await run_turn(
-        harness_runtime(engine, publisher=live_events.publisher, agent_id=agent_id),
+        harness_runtime(engine, agent_id=agent_id),
         agent_id,
         harness_inputs=({"key": "inbound-7", "prompt": "two steps"},),
     )
     assert result.pending_inputs == []
-    events = await live_events.object_events()
-    latest = timeline_items(events)
-    assert [(item["payload"], item["user_facing"]) for item in latest.values()] == [
+    async with aops_pool.connection() as conn:
+        stored = await read_recorded_items(conn, agent_id)
+    assert [(item.payload, item.user_facing) for item in stored] == [
         ("First message", False),
         ("Second message", True),
     ]
-    assert len(set(latest)) == 2
+    assert len({item.item_id for item in stored}) == 2
 
 
 def test_format_tool_use_renders_patch_diffs_and_paths() -> None:
@@ -483,7 +478,7 @@ async def test_unpriced_multi_step_turn_warns_once_while_recording_every_step(
 
 
 async def test_harness_turn_projects_recorded_reasoning_tools_and_reply(
-    live_events: LiveEvents, db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, harness_runtime: RuntimeFixture
 ) -> None:
     agent_id = agent_row(db_conn)
     engine = FakeEngine(
@@ -500,14 +495,14 @@ async def test_harness_turn_projects_recorded_reasoning_tools_and_reply(
         )
     )
     result = await run_turn(
-        harness_runtime(engine, publisher=live_events.publisher, agent_id=agent_id),
+        harness_runtime(engine, agent_id=agent_id),
         agent_id,
         harness_inputs=({"key": "inbound-9", "prompt": "run it"},),
     )
     assert result.pending_inputs == []
-    events = await live_events.object_events()
-    latest = timeline_items(events)
-    assert [(item["kind"], item["payload"]) for item in latest.values()] == [
+    async with aops_pool.connection() as conn:
+        stored = await read_recorded_items(conn, agent_id)
+    assert [(item.kind, item.payload) for item in stored] == [
         ("agent_reasoning", "Planning tool call"),
         ("agent_code", "echo ok"),
         ("code_output", "ok"),

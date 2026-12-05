@@ -106,8 +106,6 @@ async def _finalize_turn_observability(
 ) -> None:
     kw = read_meiva_kwargs(final_msg)
     kw["meiva_created_at"] = now.isoformat()
-    if handler.llm_latency_ms is not None:
-        kw["meiva_model_call_ms"] = round(handler.llm_latency_ms)
     kw["meiva_explicit_visibility"] = handler.delivery_mode == "prefix"
     if handler.delivery_mode is not None:
         kw["meiva_user_delivery_mode"] = handler.delivery_mode.value
@@ -117,11 +115,6 @@ async def _finalize_turn_observability(
     if reasoning_ms_by_block:
         kw["meiva_reasoning_ms_by_block"] = {
             str(block_idx): ms for block_idx, ms in reasoning_ms_by_block.items()
-        }
-    code_ms_by_block = handler.code_ms_by_block
-    if code_ms_by_block:
-        kw["meiva_code_ms_by_block"] = {
-            str(block_idx): ms for block_idx, ms in code_ms_by_block.items()
         }
     block_ended_at = handler.block_ended_at
     if block_ended_at:
@@ -264,13 +257,9 @@ async def llm_attempt(
     async with node_lifecycle(
         "llm",
         messages=state.messages,
-        event_publisher=event_publisher,
         agent_id=agent_id,
         turn_progress=runtime.context.turn_progress,
         stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
-        timeline_inputs=runtime.context.timestamp_policy(),
-        timeline_limit=runtime.context.require_agent().read("display", "timeline_default_limit"),
-        epoch_slice=runtime.context.native_epoch_slice,
         native_turn=runtime.context.native_turn,
         context_version=state.compact.version,
     ):

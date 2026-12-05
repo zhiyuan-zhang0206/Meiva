@@ -17,7 +17,6 @@ from agent.graph.claim.tests.claim_support import (
     make_runtime,
     thread_config,
 )
-from agent.graph.claim.tests.cursor_fixture import fresh_snapshot_cursor as fresh_snapshot_cursor
 from agent.graph.hooks.compact import compose_summary_message
 from agent.state import AgentState, CompactState
 from agent.tests.claim.claim_status_support import (

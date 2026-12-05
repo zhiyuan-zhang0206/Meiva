@@ -3,7 +3,6 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import { formatAbsolute, formatRelative } from "@/lib/format/time";
 import { AGENT_DETAIL_QUERY_KEY } from "@/lib/fold/agents";
 import {
@@ -17,6 +16,7 @@ import {
   render,
   rosterFixture,
   setupInspectorTest,
+  setTokenUsage,
 } from "./inspector-test-mock";
 
 
@@ -132,15 +132,11 @@ describe("InspectorPanel Context section", () => {
   beforeEach(() => {
     getAgentRoster.mockResolvedValue(rosterFixture({ harness: "meiva" }));
   });
-  afterEach(() => {
-    act(() => { useTimelineStore.getState().applyTokenUsage(0, 0, 0, 0, 0); });
-  });
 
   it("shows occupancy plus the soft and hard limits on one row", async () => {
-    act(() => {
-      useTimelineStore.getState().applyTokenUsage(109_600, 0, 1_000_000, 374_000, 512_000);
-    });
-    render(<InspectorPanel agentId={1} />);
+    const qc = createInspectorQueryClient();
+    setTokenUsage(qc, 109_600, 1_000_000, 374_000, 512_000);
+    render(<InspectorPanel agentId={1} />, qc);
     await waitFor(() => expect(screen.getByText("Context")).toBeTruthy());
     const used = screen.getByTestId("inspector-context-used");
     const limits = screen.getByTestId("inspector-context-limits");
@@ -150,10 +146,9 @@ describe("InspectorPanel Context section", () => {
   });
 
   it("opens the shared breakdown as a floating panel under the gauge", async () => {
-    act(() => {
-      useTimelineStore.getState().applyTokenUsage(109_600, 0, 1_000_000, 374_000, 512_000);
-    });
-    render(<InspectorPanel agentId={1} />);
+    const qc = createInspectorQueryClient();
+    setTokenUsage(qc, 109_600, 1_000_000, 374_000, 512_000);
+    render(<InspectorPanel agentId={1} />, qc);
     const trigger = await screen.findByTestId("context-meter-button");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(trigger);
@@ -165,10 +160,9 @@ describe("InspectorPanel Context section", () => {
 
   it.each(["claude_code", "codex"] as const)("does not present the Meiva mirror as %s context", async (harness) => {
     getAgentRoster.mockResolvedValue(rosterFixture({ harness }));
-    act(() => {
-      useTimelineStore.getState().applyTokenUsage(109_600, 0, 1_000_000, 374_000, 512_000);
-    });
-    render(<InspectorPanel agentId={1} />);
+    const qc = createInspectorQueryClient();
+    setTokenUsage(qc, 109_600, 1_000_000, 374_000, 512_000);
+    render(<InspectorPanel agentId={1} />, qc);
     await screen.findByText(harness === "codex" ? "Codex" : "Claude Code");
     expect(screen.queryByText("Context")).toBeNull();
     expect(screen.queryByTestId("context-meter-button")).toBeNull();
@@ -178,9 +172,7 @@ describe("InspectorPanel Context section", () => {
     getAgentRoster.mockResolvedValue({ agents: [], ancestors: [] });
     const qc = createInspectorQueryClient();
     qc.setQueryData([...AGENT_DETAIL_QUERY_KEY, 1], rosterFixture({ harness: "meiva" }).agents[0]);
-    act(() => {
-      useTimelineStore.getState().applyTokenUsage(109_600, 0, 1_000_000, 374_000, 512_000);
-    });
+    setTokenUsage(qc, 109_600, 1_000_000, 374_000, 512_000);
     render(<InspectorPanel agentId={1} />, qc);
     expect(await screen.findByTestId("inspector-context-used")).toBeTruthy();
   });
@@ -194,9 +186,7 @@ describe("InspectorPanel Context section", () => {
       useQuery({ queryKey: key, queryFn: ({ signal }) => getAgent(1, signal) });
       return null;
     }
-    act(() => {
-      useTimelineStore.getState().applyTokenUsage(109_600, 0, 1_000_000, 374_000, 512_000);
-    });
+    setTokenUsage(qc, 109_600, 1_000_000, 374_000, 512_000);
     const view = renderWithBrowser(<QueryClientProvider client={qc}><DetailOwner /></QueryClientProvider>);
     await waitFor(() => expect(qc.getQueryState(key)?.status).toBe("success"));
     view.rerender(<QueryClientProvider client={qc}><DetailOwner /><InspectorPanel agentId={1} /></QueryClientProvider>);
@@ -208,10 +198,9 @@ describe("InspectorPanel Context section", () => {
   });
 
   it("keeps the breakdown trigger visible when the model ceiling is unknown", async () => {
-    act(() => {
-      useTimelineStore.getState().applyTokenUsage(2_900, 0, 0, 0, 0);
-    });
-    render(<InspectorPanel agentId={1} />);
+    const qc = createInspectorQueryClient();
+    setTokenUsage(qc, 2_900, 0, 0, 0);
+    render(<InspectorPanel agentId={1} />, qc);
     const trigger = await screen.findByTestId("context-meter-button");
     expect(trigger.textContent).toContain("Context: 2.9k tokens");
     fireEvent.click(trigger);

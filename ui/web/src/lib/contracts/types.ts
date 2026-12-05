@@ -8,7 +8,6 @@
 // pick up the new schema (re-export names here are stable). The
 // pre-commit hook enforces codegen ↔ schema sync; drift fails the commit.
 
-import type { TimelineResponse } from "./types-events";
 import type { components } from "./types-generated";
 
 export {
@@ -41,13 +40,10 @@ export {
   type ReasoningDeltaEvent,
   type ReasoningStartEvent,
   type RuntimeTimelinePage,
-  type RuntimeTimelineResponse,
   type TimelineSignal,
   type TimelineDraftEvent,
   type TimelineDraftKind,
   type SystemEvent,
-  type TimelineResponse,
-  type TimelineSnapshotEvent,
   type ToUserChangedEvent,
   type TokenUsageEvent,
 } from "./types-events";
@@ -214,7 +210,6 @@ export const inspectLiveQueryKey = (agentId: number) =>
 // (agent-reconcile.ts). Sections are the same frontend types the standalone
 // readers consume; the gateway composes its standalone payloads server-side.
 export interface ConversationSnapshotResponse {
-  readonly timeline: TimelineResponse;
   readonly token_usage: TokenUsageResponse;
   readonly pending: PendingInbound[];
 }

@@ -7,11 +7,11 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.e2e._ports import FRONTEND_URL
+from tests.e2e._timeline import fixture_timeline_page
 from tests.e2e.visual.stubbed_home import (
     OVERRIDE_BASE_URL,
     new_context,
     open_page,
-    timeline_snapshot,
 )
 
 WORKING_ROW = '[data-testid="pending-live-activity-window"]'
@@ -33,7 +33,8 @@ _EARLIER_WORK = {
     "show_timestamp": True,
     "source": "agent",
     "created_at": "2026-08-07T00:00:05Z",
-    "reasoning_ms": 2000,
+    "started_at": "2026-08-07T00:00:03.000Z",
+    "ended_at": "2026-08-07T00:00:05.000Z",
 }
 _QUEUED_PROMPT = {
     "item_id": "1.3",
@@ -77,14 +78,21 @@ def _emit(page: Page, *events: Mapping[str, object]) -> None:
 
 def _open_with(browser: Browser, base_url: str, items: Sequence[Mapping[str, object]]) -> Page:
     ctx = new_context(browser, 1280)
-    page = open_page(ctx, base_url, "/", stub_api=True, scripted_sse=True)
+    page = open_page(
+        ctx,
+        base_url,
+        "/",
+        stub_api=True,
+        scripted_sse=True,
+        timeline_items=items,
+        agent_running=True,
+    )
 
     def pending(route: Route) -> None:
         route.fulfill(status=200, content_type="application/json", body=json.dumps([_PENDING_ROW]))
 
     page.route("**/api/agents/1/pending", pending)
     page.wait_for_function("() => window.__meivaSse && window.__meivaSse.ready()", timeout=15_000)
-    _emit(page, timeline_snapshot(items))
     return page
 
 
@@ -103,7 +111,22 @@ def test_a_queued_message_presents_no_work_until_it_is_on_the_timeline(
         expect(page.locator(WORKING_ROW)).to_have_count(0)
         for title in page.locator(TURN_TITLE).all_inner_texts():
             assert "Working" not in title, title
-        _emit(page, timeline_snapshot([*earlier, _QUEUED_PROMPT]))
+        head = len(earlier) + 1
+        page.route(
+            "**/api/agents/1/timeline/v2?**",
+            lambda route: route.fulfill(
+                json=fixture_timeline_page(
+                    [_QUEUED_PROMPT],
+                    first=head,
+                    head=head,
+                    active_turn=True,
+                )
+            ),
+        )
+        _emit(
+            page,
+            {"role": "timeline_head", "agent_id": 1, "head_seq": str(head), "freshness": "fresh"},
+        )
         expect(page.locator(WORKING_ROW)).to_have_count(1, timeout=5_000)
     finally:
         page.context.close()

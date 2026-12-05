@@ -52,14 +52,14 @@ per origin: [Merged realtime stream](merged-stream.md).
 | Provider / hook | Endpoint | Content | Subscribers |
 |---|---|---|---|
 | `EventStreamProvider` / `useEventStream` | `/api/system` | **Global broadcast**: cross-agent low-frequency lifecycle (spawn/update/label, page open/close, question changes) | **Fold owner** invalidates `["agents","roster"]`, active directory queries, agent details, questions, and workspace panels. An `agent_updated` event also invalidates the affected agent’s live Inspector query; reconnect repair is scoped, coalesced, and guaranteed after each gap |
-| `AgentEventStreamProvider` / `useAgentEventStream` | `/api/system/all?agents=<active>` | **Active-agent throttled stream**: only the selected agent plus `agent_id=0` system events, batched (`data: [{...}]`), throttled ≤10 push/s | `useTimeline`, `useTokenUsage`, `usePendingMessages` |
+| `AgentEventStreamProvider` / `useAgentEventStream` | `/api/system/all?agents=<active>` | **Active-agent throttled stream**: only the selected agent plus `agent_id=0` system events, batched (`data: [{...}]`), throttled ≤10 push/s | `useRuntimeTimelinePoolStream` (activity), `useTokenUsage`, `usePendingMessages` |
 
 The detail stream exists only while at least one authenticated, visible page has
 a selected agent. Clearing the last selection closes it; union changes replace it.
-No inactive or previously visited agent remains subscribed. Hidden pages do not replace SSE
-with polling. Reopening refreshes the selected timeline, token usage, and
-pending messages with one composed reconcile read (`/conversation-snapshot`,
-agent-reconcile.ts) and repairs the global read models. Alerts have no stream: the
+Hidden pages release their subscriptions. On reconnect the runtime timeline
+pool catches up through `/timeline/v2`, and the shared conversation reconcile
+(`/conversation-snapshot`, agent-reconcile.ts) refreshes token usage and pending
+messages. The global connection repairs its own read models. Alerts have no stream: the
 badge polls `/api/alerts/firing` every 30s.
 Multiple hooks share each page's subscription, and disposed connections discard late
 callbacks. `withCredentials` carries the session cookie through gateway auth.

@@ -1,14 +1,13 @@
 # Quote admission
 
-Chat and keyed upload admission validate a quote against a stored source in the
-destination agent's current harness epoch. Both routes persist the selected text
-as user-supplied context. The selected text and author are supplied by the client,
-so the lookup establishes source membership and item identity. It does not
-compare browser-rendered text with the stored Markdown.
+Chat and keyed upload admission resolve V2 quotes by source key and optional
+sequence in the destination agent's runtime stream. The gateway verifies the
+selection against the resolved body and persists the excerpt with its source
+identity.
 
-Native quotes with a stable message or inbox ID and block number resolve against
+Incoming drafts with a stable native message or inbox ID resolve against
 committed checkpoint messages, including retained compact boundaries. The native
-block coordinates come from the same source parser the renderer uses. The
+block coordinates use the same source parser as rendering. Drafts without a block number select block zero. The
 current harness epoch uses the same effective timestamps as the timeline,
 including the nearest earlier stamped message. An unstamped prefix carries
 no evidence of membership in a later epoch. The timeline cursor and its configured history depth
@@ -24,11 +23,7 @@ Display paging, rendering policy and intra-row display order have no role in
 resolving a canonical quote. The [record admission budget](../../base/lm/harness/docs/transcript-projection.md#exact-quote-source-reads)
 bounds compressed replay and input ledger reads.
 
-Requests with only legacy cursor coordinates still use the original path and
-respect its existing history view and anchor checks. Old runners can continue
-serving that path during a rolling upgrade. A canonical request on an older or
-unreachable runner returns 503 and can be retried on a compatible runner. A
-budget refusal returns 503 when the read cannot prove membership. A
-different agent or session, an absent entry or block, and a still-running source
-return 422. The HTTP quote schema and the persisted snapshot shape are shared
-across versions.
+A positional item ID alone returns 422. Previously saved quote excerpts
+remain readable. An unavailable agent host or an exhausted source read budget
+returns 503. A foreign source, an absent source block or a running reply
+returns 422.

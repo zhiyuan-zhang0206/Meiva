@@ -7,23 +7,12 @@ from collections.abc import AsyncGenerator, Sequence
 
 from langchain_core.messages import BaseMessage
 
-from base.agents.epochs.native_slice import NativeEpochSlice, apply_native_slice
-from base.agents.history.timeline import build_timeline_items, tail_window
-from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.observation.turn_progress import TurnProgress
-from base.events.live.projection import TimelineSnapshot
-from base.events.live.publisher import AgentEventPublisher
 from base.log import logger
 from base.native_process.turn_identity import NativeTurn
 
-from ._plan import StallConfig, WindowMode, window_mode
+from ._plan import StallConfig
 from ._stall import stall_guard
-
-# meiva:note
-# Per-agent count of the messages the last published timeline snapshot covered. It is process
-# state: one host serves many agents, so it outlives any one node and is keyed by agent id.
-# meiva:link agent/graph/docs/node-lifecycle.md
-SNAPSHOT_CURSOR: dict[int, int] = {}
 
 _NODE_EXIT_AGGREGATE: dict[int, list[dict[str, str | float]]] = {}
 
@@ -64,8 +53,7 @@ def _accumulate_node_exit(
 
 
 # meiva:note
-# Wraps one graph node with its enter and exit records and the enter timeline snapshot. `stall`
-# arms the diagnostic probe around the body and `timeline_limit` bounds a full-window snapshot.
+# Wraps one graph node with its enter and exit records and the stall probe.
 # Normal and cancelled exits buffer per agent until the turn boundary flush; an exception exit
 # logs at once, inside the `except`, so the record carries the live traceback.
 # meiva:link agent/graph/docs/node-lifecycle.md
@@ -74,15 +62,9 @@ async def node_lifecycle(
     node_name: str,
     *,
     messages: Sequence[BaseMessage],
-    event_publisher: AgentEventPublisher,
     agent_id: int,
     turn_progress: TurnProgress,
     stall: StallConfig,
-    timeline_inputs: TimestampPolicy,
-    timeline_limit: int,
-    full_window: bool = False,
-    publish_timeline: bool = True,
-    epoch_slice: NativeEpochSlice | None = None,
     native_turn: NativeTurn | None = None,
     context_version: int = 0,
 ) -> AsyncGenerator[None]:
@@ -90,41 +72,12 @@ async def node_lifecycle(
         native_turn.context_version = context_version
     turn_progress.mark(agent_id)
     with stall_guard(node_name, stall):
-        if publish_timeline:
-            cursor = SNAPSHOT_CURSOR.get(agent_id, 0)
-            mode = window_mode(message_count=len(messages), cursor=cursor, full_window=full_window)
-            if mode is WindowMode.FULL:
-                items, msg_count = build_timeline_items(
-                    messages,
-                    inputs=timeline_inputs,
-                )
-                window, _ = tail_window(apply_native_slice(items, epoch_slice), timeline_limit)
-            else:
-                window, msg_count = build_timeline_items(
-                    messages,
-                    start=cursor,
-                    inputs=timeline_inputs,
-                )
-            # meiva:note
-            # An empty window publishes nothing and leaves the cursor, so a render that produced
-            # nothing is retried by the next enter instead of being counted as covered.
-            if window:
-                event_publisher.emit(
-                    TimelineSnapshot(
-                        agent_id=agent_id,
-                        items=[it.model_dump() for it in window],
-                        msg_count=msg_count,
-                    ).model_dump_json()
-                )
-                SNAPSHOT_CURSOR[agent_id] = len(messages)
-        else:
-            msg_count = len(messages)
         t0 = time.monotonic()
         logger.info(
             "[node enter {node}] msgs={msg_count}",
             event="node_enter",
             node=node_name,
-            msg_count=msg_count,
+            msg_count=len(messages),
         )
         try:
             yield

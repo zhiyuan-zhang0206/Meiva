@@ -94,7 +94,7 @@ def test_timeline_draft_lost_hint_and_source_rehydration(
 
 
 class _ReadPage(BaseModel):
-    route: str
+    active_context_id: str | None
     active_turn_id: str | None
     items: list[RuntimeEventV2]
 
@@ -103,7 +103,7 @@ def _read_page(history: str) -> _ReadPage:
     response = gateway_get(history)
     _ = response.raise_for_status()
     payload = _ReadPage.model_validate_json(response.content)
-    assert payload.route == "v2"
+    assert payload.active_context_id is not None
     return payload
 
 

@@ -17,9 +17,8 @@ import { useContext, useEffect, useState } from "react";
 import { Spinner } from "@/components/ui/spinner";
 import { formatDuration } from "@/lib/format/item-summary";
 import { FLEX } from "@/lib/layout/layout";
-import { useTimelineStore } from "@/lib/timeline/timeline-store";
 import { useWallNow } from "@/lib/transport/transport-context";
-import type { LiveCompact } from "@/lib/timeline/timeline-store";
+import type { LiveCompact } from "@/lib/timeline/live-compact";
 import { cn } from "@/lib/format/utils";
 import { ServerClockOffset, useNow } from "./reasoning-clock";
 
@@ -47,10 +46,7 @@ function useDeadlinePassed(deadline: number | null): boolean {
 }
 
 export function CompactingBlock({ compact }: { compact?: LiveCompact | null } = {}) {
-  const storeLive = useTimelineStore((s) => s.liveCompact);
-  const live = compact === undefined ? storeLive : compact;
-  if (live === null) return null;
-  return <CompactingBlockBody compact={live} />;
+  return compact ? <CompactingBlockBody compact={compact} /> : null;
 }
 
 function CompactingBlockBody({ compact }: { compact: LiveCompact }) {

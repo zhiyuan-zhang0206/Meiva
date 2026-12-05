@@ -12,7 +12,7 @@ import type { AgentInspectStatistics } from "@/lib/contracts/types";
 import { formatTokens } from "@/lib/format/format-number";
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
-import { useTimelineStore } from "@/lib/timeline/timeline-store";
+import { useTokenUsageSnapshot } from "@/lib/inspector/use-token-usage";
 
 // meiva:note
 // `labelKey` carries the translator's own key type: a window whose label key is missing fails at
@@ -48,10 +48,7 @@ export function InspectReadError({ message, retryLabel, pending, onRetry }: {
 export function ContextSection({ agentId, hasContextMeter }: { agentId: number; hasContextMeter?: boolean }) {
   const t = useTranslations("inspector");
   const [breakdownOpen, setBreakdownOpen] = useState(false);
-  const contextTokens = useTimelineStore((s) => s.tokenUsage);
-  const maxContextTokens = useTimelineStore((s) => s.maxContextTokens);
-  const softCompactTokens = useTimelineStore((s) => s.softCompactTokens);
-  const hardCompactTokens = useTimelineStore((s) => s.hardCompactTokens);
+  const { contextTokens, maxContextTokens, softCompactTokens, hardCompactTokens } = useTokenUsageSnapshot(agentId);
   if (!hasContextMeter || contextTokens <= 0) return null;
   const hasWindow = maxContextTokens > 0;
   const percent = hasWindow

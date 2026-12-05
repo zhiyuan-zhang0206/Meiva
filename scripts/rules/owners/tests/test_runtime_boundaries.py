@@ -129,7 +129,6 @@ def test_forbidden_dependencies_point_to_the_replacement(
             _HISTORY + "transcript_timeline/__init__.py",
             ("record_quote_coordinates",),
         ),
-        (_ADMISSION + "legacy_quote.py", _HISTORY + "timeline.py", ("build_timeline_items",)),
         (
             _ADMISSION + "quote_source.py",
             _HISTORY + "native_source.py",
@@ -369,36 +368,6 @@ def test_claim_can_send_public_sink_notifications() -> None:
             _EXTERNAL + "harness_read_sink.py", ast.parse("self._overlay.retire_all()")
         )
         == []
-    )
-
-
-@pytest.mark.parametrize("names", [(), ("build_timeline_items",), ("display_item_count",)])
-def test_quote_cannot_import_legacy_display(names: tuple[str, ...]) -> None:
-    fact = Fact(
-        _ADMISSION + "quote_source.py",
-        _ADMISSION + "legacy_quote.py",
-        1,
-        FactKind.IMPORT,
-        names,
-    )
-    assert runtime_boundaries.import_errors([fact])
-
-
-def test_legacy_validator_is_only_available_at_the_fallback() -> None:
-    path = _ADMISSION + "quote_source.py"
-    fact = Fact(
-        path, _ADMISSION + "legacy_quote.py", 1, FactKind.IMPORT, ("validate_legacy_quote",)
-    )
-    assert runtime_boundaries.import_errors([fact]) == []
-    entry = "from gateway.message_admission.legacy_quote import validate_legacy_quote as validate\n"
-    assert (
-        runtime_boundaries.access_errors(
-            path, ast.parse(entry + "async def validate_quote_source():\n    await validate()")
-        )
-        == []
-    )
-    assert runtime_boundaries.access_errors(
-        path, ast.parse(entry + "async def _contains_native_source():\n    await validate()")
     )
 
 

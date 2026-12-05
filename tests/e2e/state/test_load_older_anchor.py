@@ -7,7 +7,7 @@ from typing import TypedDict, cast
 import pytest
 from playwright.sync_api import Page, Route
 
-from tests.e2e._credentials import gateway_get
+from tests.e2e._timeline import read_timeline
 from tests.e2e.fixture_environment import E2EEnv
 
 _SAMPLER_JS = """
@@ -145,10 +145,7 @@ def _wait_landing(
         if n > before_n:
             return n
         page.wait_for_timeout(200)
-    rest_items = gateway_get(
-        f"{gateway_url}/api/agents/{agent_id}/timeline?limit=1000",
-        timeout=30.0,
-    ).json()["items"]
+    rest_items = read_timeline(gateway_url, agent_id, limit=1000, timeout=30.0)
     samples = page.evaluate("window.__tl.samples")
     raise AssertionError(
         f"round {round_no}: the older window never landed: "
@@ -193,10 +190,7 @@ def _run_rounds(
                 break
             page.wait_for_timeout(200)
         if n <= before_n:
-            rest = gateway_get(
-                f"{gateway_url}/api/agents/{agent_id}/timeline?limit=1000",
-                timeout=30.0,
-            ).json()["items"]
+            rest = read_timeline(gateway_url, agent_id, limit=1000, timeout=30.0)
             if before_n < len(rest):
                 raise AssertionError(
                     f"round {round_no}: a released pull did not load more history; "
@@ -295,9 +289,7 @@ def test_load_older_preserves_reading_position(e2e_env: E2EEnv) -> None:
         else:
             route.continue_()
 
-    page.route(
-        re.compile(r"/api/agents/\d+/timeline(?:/v2)?\?.*before(?:_seq)?="), pause_first_page
-    )
+    page.route(re.compile(r"/api/agents/\d+/timeline/v2\?.*before_seq="), pause_first_page)
 
     page.goto(e2e_env.agent_url)
     page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=10_000)
@@ -306,10 +298,7 @@ def test_load_older_preserves_reading_position(e2e_env: E2EEnv) -> None:
     page.click('[data-testid="composer-send"]')
     deadline = time.monotonic() + 120.0
     while True:
-        items = gateway_get(
-            f"{e2e_env.gateway_url}/api/agents/{agent_id}/timeline?limit=1000",
-            timeout=90.0,
-        ).json()["items"]
+        items = read_timeline(e2e_env.gateway_url, agent_id, limit=1000, timeout=90.0)
         if (
             any(
                 it["kind"] == "agent_chat"

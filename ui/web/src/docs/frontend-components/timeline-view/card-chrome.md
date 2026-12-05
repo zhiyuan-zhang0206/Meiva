@@ -67,7 +67,3 @@ under every message for good (user 2026-10-22 — the always-visible band was th
 bug). A mouse press does not take that path.
 
 Parent: [Timeline View](timeline-view.md).
-
-### Silent model keepalives (`llm_keepalive`)
-
-An empty `llm_keepalive` creates a transient `agent_reasoning` item (`llmWaiting: true`, empty payload) for its message position when no real block exists. It classifies as secondary (`runs.classifyItem`) so it folds inside the active `TurnBlock` rather than breaking out into a standalone block, renders with the reasoning card's live `"Thinking for {duration}"` clock presentation (`ThinkingSummary`), and suppresses an empty body wrapper when expanded (`TimelineRow`). Repeated heartbeats keep the same item reference and never append text; real content, terminal events and committed snapshots replace or remove it.

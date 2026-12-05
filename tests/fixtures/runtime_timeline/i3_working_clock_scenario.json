@@ -8,7 +8,6 @@
   "turn_ended_at": "2026-12-04T05:00:18.000Z",
   "pages": {
     "initial_empty_block": {
-      "route": "v2",
       "head_seq": "2",
       "retention_floor": "0",
       "scanned_through": "2",
@@ -60,6 +59,11 @@
             "created_at": "2026-12-04T05:00:00.000Z",
             "source": "user",
             "inbound_id": 1001
+          },
+          "source_identity": {
+            "message_id": "i3-inbound-1001",
+            "inbound_id": 1001,
+            "block_idx": 0
           }
         }
       ],
@@ -81,7 +85,6 @@
       "server_now": "2026-12-04T05:00:01.000Z"
     },
     "mid_reasoning": {
-      "route": "v2",
       "head_seq": "2",
       "retention_floor": "0",
       "scanned_through": "2",
@@ -133,6 +136,11 @@
             "created_at": "2026-12-04T05:00:00.000Z",
             "source": "user",
             "inbound_id": 1001
+          },
+          "source_identity": {
+            "message_id": "i3-inbound-1001",
+            "inbound_id": 1001,
+            "block_idx": 0
           }
         }
       ],
@@ -164,7 +172,6 @@
       "server_now": "2026-12-04T05:00:03.000Z"
     },
     "after_tool_result": {
-      "route": "v2",
       "head_seq": "2",
       "retention_floor": "0",
       "scanned_through": "2",
@@ -216,6 +223,11 @@
             "created_at": "2026-12-04T05:00:00.000Z",
             "source": "user",
             "inbound_id": 1001
+          },
+          "source_identity": {
+            "message_id": "i3-inbound-1001",
+            "inbound_id": 1001,
+            "block_idx": 0
           }
         }
       ],
@@ -267,7 +279,6 @@
       "server_now": "2026-12-04T05:00:08.000Z"
     },
     "after_visible_reply_empty_next_block": {
-      "route": "v2",
       "head_seq": "6",
       "retention_floor": "0",
       "scanned_through": "6",
@@ -328,6 +339,11 @@
             "created_at": "2026-12-04T05:00:00.000Z",
             "source": "user",
             "inbound_id": 1001
+          },
+          "source_identity": {
+            "message_id": "i3-inbound-1001",
+            "inbound_id": 1001,
+            "block_idx": 0
           }
         },
         {
@@ -347,6 +363,10 @@
           "body": {
             "type": "reasoning",
             "text": "Checking service health first."
+          },
+          "source_identity": {
+            "message_id": "i3-check",
+            "block_idx": 0
           }
         },
         {
@@ -366,6 +386,10 @@
           "body": {
             "type": "tool_call",
             "text": "meiva status --json"
+          },
+          "source_identity": {
+            "message_id": "i3-check",
+            "block_idx": 1
           }
         },
         {
@@ -385,6 +409,10 @@
           "body": {
             "type": "tool_result",
             "text": "all 5 runners healthy"
+          },
+          "source_identity": {
+            "message_id": "i3-result",
+            "block_idx": 0
           }
         },
         {
@@ -406,6 +434,10 @@
             "text": "Initial health check passed; running verification next.",
             "user_facing": true,
             "publication_key": "assistant:i3-reply-1:0.0"
+          },
+          "source_identity": {
+            "message_id": "i3-reply-1",
+            "block_idx": 0
           }
         }
       ],
@@ -427,7 +459,6 @@
       "server_now": "2026-12-04T05:00:11.000Z"
     },
     "continuing_after_visible_reply": {
-      "route": "v2",
       "head_seq": "6",
       "retention_floor": "0",
       "scanned_through": "6",
@@ -488,6 +519,11 @@
             "created_at": "2026-12-04T05:00:00.000Z",
             "source": "user",
             "inbound_id": 1001
+          },
+          "source_identity": {
+            "message_id": "i3-inbound-1001",
+            "inbound_id": 1001,
+            "block_idx": 0
           }
         },
         {
@@ -507,6 +543,10 @@
           "body": {
             "type": "reasoning",
             "text": "Checking service health first."
+          },
+          "source_identity": {
+            "message_id": "i3-check",
+            "block_idx": 0
           }
         },
         {
@@ -526,6 +566,10 @@
           "body": {
             "type": "tool_call",
             "text": "meiva status --json"
+          },
+          "source_identity": {
+            "message_id": "i3-check",
+            "block_idx": 1
           }
         },
         {
@@ -545,6 +589,10 @@
           "body": {
             "type": "tool_result",
             "text": "all 5 runners healthy"
+          },
+          "source_identity": {
+            "message_id": "i3-result",
+            "block_idx": 0
           }
         },
         {
@@ -566,6 +614,10 @@
             "text": "Initial health check passed; running verification next.",
             "user_facing": true,
             "publication_key": "assistant:i3-reply-1:0.0"
+          },
+          "source_identity": {
+            "message_id": "i3-reply-1",
+            "block_idx": 0
           }
         }
       ],
@@ -597,7 +649,6 @@
       "server_now": "2026-12-04T05:00:12.000Z"
     },
     "mid_turn_steered_input": {
-      "route": "v2",
       "head_seq": "8",
       "retention_floor": "0",
       "scanned_through": "8",
@@ -661,6 +712,11 @@
             "created_at": "2026-12-04T05:00:00.000Z",
             "source": "user",
             "inbound_id": 1001
+          },
+          "source_identity": {
+            "message_id": "i3-inbound-1001",
+            "inbound_id": 1001,
+            "block_idx": 0
           }
         },
         {
@@ -680,6 +736,10 @@
           "body": {
             "type": "reasoning",
             "text": "Checking service health first."
+          },
+          "source_identity": {
+            "message_id": "i3-check",
+            "block_idx": 0
           }
         },
         {
@@ -699,6 +759,10 @@
           "body": {
             "type": "tool_call",
             "text": "meiva status --json"
+          },
+          "source_identity": {
+            "message_id": "i3-check",
+            "block_idx": 1
           }
         },
         {
@@ -718,6 +782,10 @@
           "body": {
             "type": "tool_result",
             "text": "all 5 runners healthy"
+          },
+          "source_identity": {
+            "message_id": "i3-result",
+            "block_idx": 0
           }
         },
         {
@@ -739,6 +807,10 @@
             "text": "Initial health check passed; running verification next.",
             "user_facing": true,
             "publication_key": "assistant:i3-reply-1:0.0"
+          },
+          "source_identity": {
+            "message_id": "i3-reply-1",
+            "block_idx": 0
           }
         },
         {
@@ -758,6 +830,10 @@
           "body": {
             "type": "reasoning",
             "text": "Continuing verification after visible reply."
+          },
+          "source_identity": {
+            "message_id": "i3-reason-2",
+            "block_idx": 0
           }
         },
         {
@@ -780,6 +856,11 @@
             "created_at": "2026-12-04T05:00:14.000Z",
             "source": "user",
             "inbound_id": 1002
+          },
+          "source_identity": {
+            "message_id": "i3-inbound-1002",
+            "inbound_id": 1002,
+            "block_idx": 0
           }
         }
       ],
@@ -823,7 +904,6 @@
       "server_now": "2026-12-04T05:00:16.000Z"
     },
     "turn_ended_settled": {
-      "route": "v2",
       "head_seq": "10",
       "retention_floor": "0",
       "scanned_through": "10",
@@ -882,6 +962,11 @@
             "created_at": "2026-12-04T05:00:00.000Z",
             "source": "user",
             "inbound_id": 1001
+          },
+          "source_identity": {
+            "message_id": "i3-inbound-1001",
+            "inbound_id": 1001,
+            "block_idx": 0
           }
         },
         {
@@ -901,6 +986,10 @@
           "body": {
             "type": "reasoning",
             "text": "Checking service health first."
+          },
+          "source_identity": {
+            "message_id": "i3-check",
+            "block_idx": 0
           }
         },
         {
@@ -920,6 +1009,10 @@
           "body": {
             "type": "tool_call",
             "text": "meiva status --json"
+          },
+          "source_identity": {
+            "message_id": "i3-check",
+            "block_idx": 1
           }
         },
         {
@@ -939,6 +1032,10 @@
           "body": {
             "type": "tool_result",
             "text": "all 5 runners healthy"
+          },
+          "source_identity": {
+            "message_id": "i3-result",
+            "block_idx": 0
           }
         },
         {
@@ -960,6 +1057,10 @@
             "text": "Initial health check passed; running verification next.",
             "user_facing": true,
             "publication_key": "assistant:i3-reply-1:0.0"
+          },
+          "source_identity": {
+            "message_id": "i3-reply-1",
+            "block_idx": 0
           }
         },
         {
@@ -979,6 +1080,10 @@
           "body": {
             "type": "reasoning",
             "text": "Continuing verification after visible reply."
+          },
+          "source_identity": {
+            "message_id": "i3-reason-2",
+            "block_idx": 0
           }
         },
         {
@@ -1001,6 +1106,11 @@
             "created_at": "2026-12-04T05:00:14.000Z",
             "source": "user",
             "inbound_id": 1002
+          },
+          "source_identity": {
+            "message_id": "i3-inbound-1002",
+            "inbound_id": 1002,
+            "block_idx": 0
           }
         },
         {
@@ -1022,6 +1132,10 @@
             "text": "Verification complete and disk usage is nominal.",
             "user_facing": true,
             "publication_key": "assistant:i3-reply-2:0.0"
+          },
+          "source_identity": {
+            "message_id": "i3-reply-2",
+            "block_idx": 0
           }
         },
         {

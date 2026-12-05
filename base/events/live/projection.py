@@ -41,9 +41,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    SerializerFunctionWrapHandler,
     TypeAdapter,
-    model_serializer,
     model_validator,
 )
 
@@ -57,7 +55,6 @@ from base.api_contracts.runtime_event import (
     Timestamp,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
 # One SSE event per window: the agent-side publisher coalesces deltas / chunks
@@ -345,14 +342,6 @@ class TokenUsage(_Base):
 
 
 # meiva:note
-# Empty, live-view-only model liveness, including requests with no visible reasoning summary.
-# msg_idx locates an ephemeral waiting card; no content, token or reasoning timing is inferred.
-class LLMKeepalive(_Base):
-    role: Literal["llm_keepalive"] = "llm_keepalive"
-    msg_idx: int = Field(ge=0)
-    content: Literal[""] = ""
-
-
 class LLMDone(_Base):
     """LLM streaming completed — published by
     `RedisStreamHandler.finish()`.
@@ -367,64 +356,6 @@ class LLMDone(_Base):
     """
 
     role: Literal["llm_done"] = "llm_done"
-
-
-def _omit_unclaimed(claimed: object) -> bool:
-    return not claimed
-
-
-class TimelineSnapshot(_Base):
-    """Timeline snapshot, published by the agent at each graph node
-    **enter** (`agent.graph.node_log.node_lifecycle`), rendered from the
-    node's in-memory state.messages. The gateway forwards it unchanged; the
-    frontend merges it via mergeSnapshotWithStreaming.
-
-    Snapshots are INCREMENTAL: `items` carries only the messages committed
-    since the agent's last published snapshot (a per-process cursor), so the
-    render cost is O(new commits) and the per-enter anchors DB query is gone.
-    Full-window snapshots (the tail window of the whole history) are
-    published on the first enter after process start, after a compaction
-    shrink, and as the claim node's turn-end fallback. The frontend does not
-    need to tell the two shapes apart on the wire: both merge by item_id
-    (snapshot ids replace prev; everything else in prev is kept).
-
-    No system-prompt special-casing: full-window snapshots carry the ~128KB
-    item (0.0) when the tail window contains it (guaranteed at spawn — the
-    history is short); incremental snapshots never contain it (message 0 is
-    below the cursor). The frontend's id-replace merge keeps a single copy
-    either way; the cold-load GET /timeline endpoint re-attaches 0.0 for
-    long conversations where tail-windowing drops it.
-
-    Rendering from in-memory state (not a checkpoint re-read) is what makes
-    this race-free: LangGraph commits checkpoints asynchronously, so a re-read
-    can miss the just-claimed inbound, whereas in-memory state.messages
-    reflects the reducer the instant it applies.
-
-    `msg_count` = `len(state.messages)` at publish time — ALWAYS the full
-    length, never the window/incremental length (hard invariant). The
-    frontend distinguishes future / committed for partial items
-    `item_id = "{msg_idx}.{block_idx}"`:
-    - partial.msg_idx == msg_count -> single future position
-      (LLM/exec is streaming the next message), keep;
-    - other partials not in the snapshot -> stale (old high msg_idx after
-      compact / error-interrupted generation), drop — the frontend's narrow
-      partial-cleaning rule.
-    """
-
-    role: Literal["timeline_snapshot"] = "timeline_snapshot"
-    items: list[dict[str, object]]  # list of TimelineItem.model_dump()
-    msg_count: int
-    claimed_inputs: bool = Field(default=False, exclude_if=_omit_unclaimed)
-    retires: list[str] = Field(default_factory=list)
-
-    @model_serializer(mode="wrap")
-    def _omit_empty_retires(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
-        data = object_of(handler, self)
-        if not is_object_dict(data):
-            raise TypeError("a model serializer returned a non-object")
-        if not self.retires:
-            del data["retires"]
-        return data
 
 
 class TimelineHead(_Base):
@@ -600,9 +531,7 @@ Event = Annotated[
     | OngoingChanged
     | WorkspacePanelsResync
     | TokenUsage
-    | LLMKeepalive
     | LLMDone
-    | TimelineSnapshot
     | TimelineHead
     | TimelineDraft
     | AgentSpawned
@@ -641,9 +570,7 @@ ROLE_CLASSES: tuple[tuple[type[Event], bool], ...] = (
     (OngoingChanged, True),
     (WorkspacePanelsResync, True),
     (TokenUsage, False),
-    (LLMKeepalive, False),
     (LLMDone, False),
-    (TimelineSnapshot, False),
     (TimelineHead, False),
     (TimelineDraft, False),
     (AgentSpawned, True),
@@ -690,7 +617,7 @@ SYSTEM_ROLES: frozenset[str] = frozenset(_role_of(cls) for cls, _ in ROLE_CLASSE
 # label), the question feed (question
 # asked / resolved), and cluster-update takeover. The high-frequency
 # per-turn roles (chat_delta / code_delta / reasoning_delta /
-# exec_output_chunk / timeline_snapshot / token_usage / ...) are deliberately
+# exec_output_chunk / token_usage / ...) are deliberately
 # excluded — they go only to the per-agent /api/agents/{id}/system stream of
 # the agent currently being observed, so N open clients x M running agents do
 # not fan every token slice out N*M-fold. GLOBAL_ROLES is a strict subset of

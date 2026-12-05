@@ -42,7 +42,6 @@ from gateway.http.config import (
     gateway_state,
     state_as,
 )
-from gateway.message_admission.legacy_quote import validate_legacy_quote
 from ops.agents import get_agent_status
 from ops.cluster.rpc import ClusterOpFailed, ClusterOpUnreachable
 from ops.rpc_schemas import (
@@ -80,9 +79,7 @@ def _admission_context(request: Request, agent_id: int) -> _AdmissionContext:
 def _contains_native_source(
     messages: list[BaseMessage], quote: Quote, epoch: NativeEpochSlice | None
 ) -> bool:
-    block = quote.source_block_idx
-    if block is None:
-        return False
+    block = 0 if quote.source_block_idx is None else quote.source_block_idx
     times = native_source_times(messages) if epoch is not None else {}
     stamps = dict(zip(times, effective_native_stamps(list(times.values())), strict=True))
     for index, message in enumerate(messages):
@@ -200,10 +197,8 @@ async def validate_quote_source(request: Request, agent_id: int, quote: Quote | 
     if quote.source_agent_id != agent_id:
         raise HTTPException(422, "Quotes must come from the current conversation")
     context = await asyncio.to_thread(_admission_context, request, agent_id)
-    if (
-        context.harness == "meiva"
-        and quote.source_block_idx is not None
-        and (quote.source_message_id is not None or quote.source_inbound_id is not None)
+    if context.harness == "meiva" and (
+        quote.source_message_id is not None or quote.source_inbound_id is not None
     ):
         try:
             exists = await asyncio.to_thread(
@@ -221,9 +216,7 @@ async def validate_quote_source(request: Request, agent_id: int, quote: Quote | 
     ):
         await _validate_record_identity(request, agent_id, quote, identity, context)
         return
-    await validate_legacy_quote(
-        request, agent_id, quote, harness=context.harness, machine=context.machine
-    )
+    raise HTTPException(422, "Quote source requires a stable identity")
 
 
 type ResolveRuntimeQuote = Callable[
