@@ -85,7 +85,7 @@ function renderPanelView({ mobile = false, onClose = vi.fn() }: {
 }
 
 beforeEach(() => {
-  useWorkspaceFileStore.getState().closeFile();
+  useWorkspaceFileStore.setState({ activeFile: null, tabs: {} });
   window.history.replaceState(null, "", "/?agent_id=7");
   qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS, "display.inspector_open": false });
@@ -201,6 +201,28 @@ it("renders WorkspaceFileView when activeFile is set for this agent", async () =
     expect(screen.getByTestId("workspace-file-view")).toBeTruthy();
     expect(screen.getByTestId("workspace-code-content")).toBeTruthy();
   });
+});
+
+it.each([false, true])("shows the active file and restores the Inspector preference (%s)", async (inspectorOpen) => {
+  snapshot.inspectorOpen = inspectorOpen;
+  renderPanelView();
+  const file = { agentId: 7, path: "notes.md" };
+  const secondFile = { agentId: 7, path: "details.md" };
+
+  act(() => useWorkspaceFileStore.getState().openFile(file));
+  expect(await screen.findByTestId("workspace-file-view")).toBeTruthy();
+  expect(screen.queryByTestId("shared-inspector")).toBeNull();
+  expect(screen.getByRole("button", { name: "Open inspector" }).getAttribute("aria-pressed")).toBe("false");
+  expect(snapshot.inspectorOpen).toBe(inspectorOpen);
+  expect(transport.putSetting).not.toHaveBeenCalled();
+
+  act(() => useWorkspaceFileStore.getState().openFile(secondFile));
+  fireEvent.click(screen.getByRole("button", { name: "Close details.md" }));
+  expect(screen.getByRole("tab", { name: "notes.md", selected: true })).toBeTruthy();
+  expect(screen.queryByTestId("shared-inspector")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Close notes.md" }));
+  expect(Boolean(screen.queryByTestId("shared-inspector"))).toBe(inspectorOpen);
 });
 
 it("swaps the body under a bar that stays, instead of laying a sheet over it", async () => {

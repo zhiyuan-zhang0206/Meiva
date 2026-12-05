@@ -20,5 +20,11 @@ the top bar. The document component stays mounted to retain reference navigation
 The narrow document toolbar carries the document's own controls; the
 mode switch stays in the top bar beside Back.
 
+The selected conversation's active file takes over the column on both desktop
+and mobile. This leaves the Inspector preference intact, so closing the last
+active file or returning to Shared context restores the prior mode. Switching
+between files keeps the file view visible. Explicitly opening Inspector while
+viewing a file returns selection to Shared context and retains the file tab.
+
 The reading area, its title bar and the separate composer question queue are described in
 [shared user context](../shared-context.md).

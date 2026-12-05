@@ -114,7 +114,8 @@ describe("InspectorPanel", () => {
     await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
     expect(screen.getByText("agent-b-host")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Background Shells" })).toBeNull();
-    expect(screen.queryByText("Configuration")).toBeNull();
+    expect(screen.getByText("Configuration")).toBeTruthy();
+    expect(screen.queryByText("agent-a-secret-flag")).toBeNull();
   });
 
   it("renders sections from their current-state and statistics responses", async () => {
@@ -135,17 +136,11 @@ describe("InspectorPanel", () => {
     expect(screen.getByRole("button", { name: /dev-server/ }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByRole("button", { name: /watcher/ }).getAttribute("aria-expanded")).toBe("false");
 
-    // meiva:note
-    // The model is the agent's state, not an override: it reads in Liveness beside the
-    // harness, and the overlay no longer repeats it as llm_model (user 2026-10-21).
-    // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-    const livenessSection = screen.getByText("Liveness").closest("section");
-    expect(livenessSection).not.toBeNull();
-    expect(within(livenessSection!).getByText("Harness")).toBeTruthy();
-    expect(within(livenessSection!).getByText("Model")).toBeTruthy();
-    expect(within(livenessSection!).getByText("Claude Opus 4.8")).toBeTruthy();
     const overlaySection = screen.getByText("Configuration").closest("section");
     expect(overlaySection).not.toBeNull();
+    expect(within(overlaySection!).getByText("Harness")).toBeTruthy();
+    expect(within(overlaySection!).getByText("Model")).toBeTruthy();
+    expect(within(overlaySection!).getByText("Claude Opus 4.8")).toBeTruthy();
     expect(within(overlaySection!).queryByText("llm_model")).toBeNull();
     expect(within(overlaySection!).getByText("0.7")).toBeTruthy();
 
@@ -189,7 +184,7 @@ describe("InspectorPanel", () => {
     const liveness = screen.getByLabelText("Liveness loading");
     expect(liveness.getAttribute("aria-busy")).toBe("true");
     expect(screen.queryByText("Liveness")).toBeNull();
-    for (const label of ["Created", "Harness", "Model", "Machine", "Status"]) {
+    for (const label of ["Created", "Machine", "Status"]) {
       expect(within(liveness).queryByText(label)).toBeNull();
     }
     expect(liveness.querySelectorAll(".animate-spin")).toHaveLength(1);

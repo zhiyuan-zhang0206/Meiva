@@ -83,6 +83,10 @@ reads as part of the timeline. The home page passes the collapsed right panel's
 reopen control through `pinnedRight`. Both slots are desktop-only (`md:`),
 matching the rail behaviour they mirror.
 
+The left and right sidebar chrome share `SidebarIconButton` and
+`ICON_SIZE_CLASS`. The icon buttons have a 28 px hit area and a 16 px glyph
+in both sidebar states.
+
 The collapsed rail's restore control and a collapsed right panel's reopen control are pinned to HeaderBar's own edges, never to the centred conversation column.
 
 The restore control carries the firing-alert count (or the grey "?" of an unreachable

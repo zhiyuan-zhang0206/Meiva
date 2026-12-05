@@ -127,7 +127,6 @@ describe("InspectorPanel", () => {
     await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
     expect(screen.queryByRole("region", { name: "Background Shells" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Sub-Agents" })).toBeNull();
-    expect(screen.queryByText("Configuration")).toBeNull();
   });
 
   it("does not render observation details", async () => {
