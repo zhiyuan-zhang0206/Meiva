@@ -20,6 +20,7 @@ export interface UseTimelineResult {
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
   isLoading: boolean;
   sourceReady: boolean;
+  prewarming: boolean;
   historyUnmigrated?: boolean;
   sourceFresh?: boolean;
   error: Error | null;

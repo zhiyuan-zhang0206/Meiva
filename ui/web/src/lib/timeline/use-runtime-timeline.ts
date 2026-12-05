@@ -234,6 +234,7 @@ export function useRuntimeTimeline(
     activeTurnStartedAt: view.activeTurnStartedAt,
     serverClockOffsetMs: view.serverClockOffsetMs,
     sourceReady: ready,
+    prewarming: pool.isPrewarming(agentId),
     historyUnmigrated: view.historyUnmigrated,
     sourceFresh: view.fresh && isVisible,
     isLoading: !ready && error === null,

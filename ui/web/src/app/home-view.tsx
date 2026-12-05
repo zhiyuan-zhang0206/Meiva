@@ -47,6 +47,7 @@ import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
 import { useApi, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
+import { TimelineHandoff } from "./timeline-handoff";
 
 // meiva:note
 // The home route splits in two: `page.tsx` is the composition root that reads every hook and
@@ -103,7 +104,7 @@ type TimelineViewState = Pick<
   | "retryTimeline"
 > & Partial<Pick<
   UseTimelineResult,
-  "liveCompact" | "cancelBackgroundOlderLoad" | "sourceFresh" | "activeTurnStartedAt" | "serverClockOffsetMs"
+  "liveCompact" | "prewarming" | "cancelBackgroundOlderLoad" | "sourceFresh" | "activeTurnStartedAt" | "serverClockOffsetMs"
 >>;
 
 // meiva:note
@@ -586,31 +587,37 @@ function HomeContent({
               {timelineText("historyUnmigrated")}
             </p>
           )}
-          <TimelineView
-            key={activeId ?? "unselected"}
-            items={displayedItems}
-            compactBuffer={compactBuffer}
-            liveCompact={timeline.liveCompact}
-            threadKey={activeId != null ? String(activeId) : undefined}
-            scrollMemoryKey={`${bfcacheId}:agent:${activeId ?? "unselected"}`}
-            reloadRestore={reloadRestore}
-            streamingCode={streamingCode}
-            turnActive={timelineWorking}
-            activeTurnStartedAt={timeline.activeTurnStartedAt}
-            serverClockOffsetMs={timeline.serverClockOffsetMs}
-            hasMoreOlder={hasMoreOlder}
-            loadingOlder={loadingOlder}
-            readerLoadingOlder={readerLoadingOlder}
-            onLoadOlder={loadOlder}
-            onLoadAround={timeline.loadAround}
-            onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
-            loading={isLoading || (agentsLoading && activeId === null)}
-            maxWidthCss={contentColumnMaxWidth}
-            onOpeningShown={onOpeningShown}
-            reveal={openedQuiet ? NO_UNREAD_REVEAL : seenReveal}
-            onQuote={acceptQuote}
-            bottomOverlayHeight={bottomOverlayHeight}
-          />
+          <TimelineHandoff
+            agentId={activeId}
+            ready={sourceReady && !timeline.historyUnmigrated}
+            prewarming={isLoading && timeline.prewarming === true}
+          >
+            <TimelineView
+              key={activeId ?? "unselected"}
+              items={displayedItems}
+              compactBuffer={compactBuffer}
+              liveCompact={timeline.liveCompact}
+              threadKey={activeId != null ? String(activeId) : undefined}
+              scrollMemoryKey={`${bfcacheId}:agent:${activeId ?? "unselected"}`}
+              reloadRestore={reloadRestore}
+              streamingCode={streamingCode}
+              turnActive={timelineWorking}
+              activeTurnStartedAt={timeline.activeTurnStartedAt}
+              serverClockOffsetMs={timeline.serverClockOffsetMs}
+              hasMoreOlder={hasMoreOlder}
+              loadingOlder={loadingOlder}
+              readerLoadingOlder={readerLoadingOlder}
+              onLoadOlder={loadOlder}
+              onLoadAround={timeline.loadAround}
+              onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
+              loading={isLoading || (agentsLoading && activeId === null)}
+              maxWidthCss={contentColumnMaxWidth}
+              onOpeningShown={onOpeningShown}
+              reveal={openedQuiet ? NO_UNREAD_REVEAL : seenReveal}
+              onQuote={acceptQuote}
+              bottomOverlayHeight={bottomOverlayHeight}
+            />
+          </TimelineHandoff>
           <HeaderBar
             label={activeLabel}
             onUnhide={onUnhide}

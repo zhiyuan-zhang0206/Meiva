@@ -8,7 +8,7 @@ from typing import Any, cast
 import httpx
 import psycopg
 import pytest
-from playwright.sync_api import Page, Response, Route, expect
+from playwright.sync_api import Page, Route, expect
 
 from base.api_contracts.agent_contract import AgentStatus
 from base.config import settings
@@ -16,7 +16,11 @@ from base.db import Database
 from base.sessions.tests.poll_until import poll_until
 from tests.e2e._credentials import gateway_get, gateway_post
 from tests.e2e._db import enqueue_compact_history_fixture, wait_for_status
-from tests.e2e._timeline import fixture_timeline_page, read_timeline
+from tests.e2e._timeline import (
+    fixture_timeline_page,
+    observe_browser_timeline_reads,
+    read_timeline,
+)
 from tests.e2e.fakes.scenarios.parked_compact import (
     POST_COMPACT_NARRATION,
     REPLY_1,
@@ -187,6 +191,7 @@ def test_switch_back_after_parked_compact_shows_post_compact_state(
     try:
         _wait_idle_intent(agent_b)
 
+        observe_browser_timeline_reads(page)
         page.goto(e2e_env.agent_url)
         page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=10_000)
 
@@ -260,26 +265,32 @@ def _wait_for_parked_compact_sync(
     page: Page, gateway_url: str, agent: int, database: Database
 ) -> None:
     path = f"/api/agents/{agent}/timeline/v2"
-    scanned = 0
+    enqueue_compact_history_fixture(agent, database=database)
+    _wait_kind(gateway_url, agent, "inbound_compact_request")
+    wait_for_status(agent, AgentStatus.IDLING.value)
+    head = "0"
 
-    def capture(response: Response) -> None:
-        nonlocal scanned
-        if response.ok and f"{path}?after_seq=" in response.url:
-            payload = cast(dict[str, str], response.json())
-            scanned = max(scanned, int(payload["scanned_through"]))
+    def narration_published() -> tuple[bool, object]:
+        nonlocal head
+        response = gateway_get(f"{gateway_url}{path}", timeout=5)
+        _ = response.raise_for_status()
+        tail = cast(dict[str, object], response.json())
+        head = str(tail["head_seq"])
+        items = cast(list[dict[str, object]], tail["items"])
+        has_narration = any(
+            isinstance(body := item.get("body"), dict)
+            and cast(dict[str, object], body).get("text") == POST_COMPACT_NARRATION
+            for item in items
+        )
+        return has_narration, head
 
-    page.on("response", capture)
-    try:
-        enqueue_compact_history_fixture(agent, database=database)
-        _wait_kind(gateway_url, agent, "inbound_compact_request")
-        wait_for_status(agent, AgentStatus.IDLING.value)
-        tail = cast(dict[str, str], gateway_get(f"{gateway_url}{path}", timeout=5).json())
-        head = int(tail["head_seq"])
-
-        def caught_up() -> tuple[bool, object]:
-            page.wait_for_timeout(100)
-            return scanned >= head, (scanned, head)
-
-        poll_until(caught_up, timeout=45, interval=0.1, what="the parked timeline to catch up")
-    finally:
-        page.remove_listener("response", capture)
+    poll_until(narration_published, timeout=45, interval=0.1, what="the post-compact narration")
+    _ = page.wait_for_function(
+        "([agent, head]) => {"
+        "  const entry = window.__e2eTimelineReads[agent];"
+        "  return entry?.pending === 0 && entry.scannedAfterCompact !== null"
+        "    && BigInt(entry.scannedAfterCompact) >= BigInt(head);"
+        "}",
+        arg=[agent, head],
+        timeout=45_000,
+    )

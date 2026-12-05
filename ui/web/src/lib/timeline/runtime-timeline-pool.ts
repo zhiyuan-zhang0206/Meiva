@@ -101,6 +101,9 @@ export class RuntimeTimelinePool {
     const entry = this.entries.get(agentId);
     return entry?.store.snapshot().ready ?? false;
   }
+  isPrewarming(agentId: number | null): boolean {
+    return agentId !== null && this.prewarmControllers.has(agentId);
+  }
   readonly getConnectionState = (): ConnectionState => this.connectionState;
   readonly subscribeConnection = (listener: () => void): (() => void) => {
     this.connectionListeners.add(listener);
