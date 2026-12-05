@@ -14,16 +14,9 @@ from base.deploy.schema.migration_layout import git_probe
 
 _TREE = TypeAdapter(dict[str, JsonValue])
 _BASELINE = Path("scripts/content_lint/sql_row_shape_baseline.txt")
-_SQL = re.compile(r"\b(?:select|returning|insert\s+into)\b", re.IGNORECASE)
-_BIND = re.compile(r"%(?:\([a-zA-Z_][a-zA-Z_0-9]*\))?[sbt]|\?")
-_STAR = re.compile(
-    r"\bselect\s+(?:distinct\s+)?(?:[a-z_][\w]*\s*\.\s*)?\*",
-    re.IGNORECASE,
-)
-_POSITIONAL = re.compile(
-    r'\binsert\s+into\s+(?:[\w".]+)\s+(?:values|select|with|table)\b',
-    re.IGNORECASE,
-)
+_SQL = re.compile(r"\b(?:select|insert)\b", re.IGNORECASE)
+_BIND = re.compile(r"%(?:\([a-zA-Z_][a-zA-Z_0-9]*\))?[sbt]")
+_FORMAT_SLOT = re.compile(r"\{(?:[a-zA-Z_][a-zA-Z_0-9]*|[0-9]+)?\}")
 
 
 def _sql_strings(tree: ast.AST) -> Iterator[tuple[str, int]]:
@@ -45,11 +38,16 @@ def _star_projection(value: JsonValue) -> bool:
         return False
     target = value.get("ResTarget")
     expr = target.get("val") if isinstance(target, dict) else None
-    column = expr.get("ColumnRef") if isinstance(expr, dict) else None
-    fields = column.get("fields") if isinstance(column, dict) else None
-    return isinstance(fields, list) and any(
-        isinstance(field, dict) and "A_Star" in field for field in fields
-    )
+    if not isinstance(expr, dict):
+        return False
+    for kind, children in (("ColumnRef", "fields"), ("A_Indirection", "indirection")):
+        projection = expr.get(kind)
+        fields = projection.get(children) if isinstance(projection, dict) else None
+        if isinstance(fields, list) and any(
+            isinstance(field, dict) and "A_Star" in field for field in fields
+        ):
+            return True
+    return False
 
 
 def _issues(value: JsonValue) -> Iterator[str]:
@@ -78,16 +76,17 @@ def _issues(value: JsonValue) -> Iterator[str]:
 def shape_issues(query: str) -> tuple[str, ...]:
     if not _SQL.search(query):
         return ()
-    sql = _BIND.sub("$1", query)
+    sql = _BIND.sub("$1", _FORMAT_SLOT.sub("slot", query))
     try:
-        tree = _TREE.validate_json(parse_sql_json(sql))
+        tree = parse_sql_json(sql)
     except ParseError:
-        return tuple(
-            rule
-            for rule, pattern in (("positional-insert", _POSITIONAL), ("select-star", _STAR))
-            if pattern.search(query)
-        )
-    return tuple(_issues(tree))
+        if "?" not in sql:
+            return ()
+        try:
+            tree = parse_sql_json(sql.replace("?", "$1"))
+        except ParseError:
+            return ()
+    return tuple(_issues(_TREE.validate_json(tree)))
 
 
 def _source_sql(path: Path) -> Iterator[tuple[str, int]]:

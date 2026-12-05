@@ -43,11 +43,17 @@ def test_rollback_proofs_refuse_sql_outside_the_allowlist(sql: str) -> None:
     ("sql", "violations"),
     [
         ("INSERT INTO public.events VALUES (%s)", ("positional-insert",)),
+        ("INSERT /* comment */ INTO events VALUES (1)", ("positional-insert",)),
+        ("INSERT INTO events /* comment */ VALUES (%(id)s)", ("positional-insert",)),
+        ("INSERT INTO {} VALUES (%s)", ("positional-insert",)),
         ('INSERT INTO public."events" AS e SELECT 1', ("positional-insert",)),
         ("WITH items AS (SELECT 1) INSERT INTO events (id) SELECT 1", ()),
         ("INSERT INTO events DEFAULT VALUES", ()),
         ("SELECT count(*) FROM events", ()),
         ("SELECT id, e.* FROM events e", ("select-star",)),
+        ("SELECT (e).* FROM events e WHERE id = %s", ("select-star",)),
+        ("SELECT (e).id FROM events e", ()),
+        ("SELECT e.* FROM events e WHERE e.meta ? 'key'", ("select-star",)),
         (
             "WITH RECURSIVE c AS (SELECT * FROM events UNION ALL SELECT e.* FROM events e) "
             "SELECT id FROM c",
