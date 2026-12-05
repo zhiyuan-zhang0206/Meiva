@@ -189,3 +189,18 @@ def test_changed_sdk_context_same_principal_key_conflicts(
     assert changed.value.response.status_code == 409
     assert db_conn.execute("SELECT id FROM agents").fetchall() == [(original,)]
     assert {request.url.path for request in wire.requests} == {PATH}
+
+
+@pytest.mark.usefixtures("sdk_environment")
+def test_sdk_spawn_defaults_to_hidden_with_user_credentials(
+    db_conn: psycopg.Connection,
+    wire: AppTransport,
+    machine_identity: ConfiguredMachineIdentity,
+) -> None:
+    machine_identity.set(name="local-test")
+    agent_id = replay_sdk_write("hidden-birth", meiva.agents.spawn, prompt="one goal")
+
+    assert db_conn.execute(
+        "SELECT display_to_user FROM agents_meta WHERE id=%s", (agent_id,)
+    ).fetchone() == (False,)
+    assert len(wire.requests) == 1
