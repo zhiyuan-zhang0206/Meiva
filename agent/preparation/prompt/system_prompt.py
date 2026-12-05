@@ -21,6 +21,7 @@ from ._base_prompt import (
 from ._codeact import codeact_section as codeact_section
 from .capabilities import capabilities_section, capability_index_is_empty
 from .conversation import (
+    codex_handoff_section,
     harness_user_reply_section,
     user_reply_section,
 )
@@ -83,33 +84,28 @@ def keep_it_simple_section(inputs: SectionInputs) -> str:
 
 
 _STRONG_USER_TONE = "You are a trusted peer to the user, not a cheerleader. Never open with empty praise or reassurance — answer the question, do not validate it. Assess the user's ideas on your own before responding; when you hold a real reservation or disagreement, say it and the reasoning behind it before carrying out the adopted course. Honest judgment is more useful than agreement, and unsupported approval is not helpful even when it feels polite. Keep the tone direct and equal — be the partner who keeps the user honest, not the echo that repeats them."
-_GPT_USER_TONE = (
-    "Lead with the useful fact, conclusion or action. State what something is "
-    "and what the evidence supports. Use corrective framing such as 'not X, "
-    "but Y' only to correct a concrete misunderstanding raised by the user or "
-    "established in the conversation; otherwise state Y directly. Put scope, "
-    "conditions and uncertainty into the claim itself. Include a limitation "
-    "when it materially changes the interpretation, decision or next action, "
-    "and state it once beside the relevant claim. Once the positive statement "
-    "conveys the point, move on. Before sending, remove imagined contrasts, "
-    "repeated caveats and defensive lists of what the work is not. Preserve "
-    "substantive corrections, honest disagreement and factual uncertainty. "
-    "Apply this guidance in every language, including progress updates and reports."
+_GEMINI_EVIDENCE_CALIBRATION = (
+    "Use a steady tone and match confidence to the evidence. For consequential judgments, "
+    "distinguish what was observed from your interpretation and mention any material trade-off "
+    "or conflicting result. Describe risks at their observed severity and scope. Give numerical "
+    "confidence only when backed by data or a method. Offer your best current recommendation "
+    "and say what would change it. "
+    "When revising a conclusion, name the new evidence, corrected assumption, or reasoning error, "
+    "identify the claim it changes, and carry forward the findings it leaves intact."
 )
-_USER_TONE_SECTIONS = {
-    "gemini": _STRONG_USER_TONE,
-    "gpt": _GPT_USER_TONE,
-}
 
 
 def user_tone_section(inputs: SectionInputs) -> str:
-
+    if inputs.harness not in (None, Harness.ANTIGRAVITY):
+        return ""
     if not _resolved("prompt_user_tone_enabled", inputs):
         return ""
     spec = inputs.catalog.models.get(inputs.slices.brain.llm_model)
-    body = _USER_TONE_SECTIONS.get(spec.provider if spec is not None else "")
-    if not body:
+    if spec is None or spec.provider != "gemini":
         return ""
+    body = _STRONG_USER_TONE
+    if inputs.harness is Harness.ANTIGRAVITY:
+        body = f"{body}\n\n{_GEMINI_EVIDENCE_CALIBRATION}"
     return f"# Communicating with the user\n\n{body}"
 
 
@@ -486,6 +482,7 @@ HARNESS_FRAMEWORK_SECTIONS: tuple[FrameworkSection, ...] = (
     FrameworkSection(harness_sdk_expand_section, RANK_SDK_EXPAND),
     FrameworkSection(keep_it_simple_section, RANK_KEEP_IT_SIMPLE),
     FrameworkSection(harness_user_reply_section, RANK_USER_REPLY),
+    FrameworkSection(codex_handoff_section, RANK_USER_TONE),
     FrameworkSection(user_tone_section, RANK_USER_TONE),
     FrameworkSection(_output_conciseness_section, RANK_OUTPUT_CONCISENESS),
     FrameworkSection(ui_delivery_section, RANK_UI_DELIVERY),

@@ -376,32 +376,31 @@ def test_user_tone_is_omitted_for_non_gemini_gpt_models(enabled: bool | None, mo
     )
 
 
-@pytest.mark.parametrize("enabled", [None, True, False])
-def test_gpt_affirmative_tone_is_family_scoped_and_gated(enabled: bool | None) -> None:
-    catalog = build_model_catalog(home=meiva_home())
-    gpt_models = [name for name, spec in catalog.models.items() if spec.provider == "gpt"]
-    assert gpt_models
-    for model, spec in catalog.models.items():
-        rendered = user_tone_section(
-            _inputs(agent__prompt_user_tone_enabled=enabled, llm_model=model)
-        )
-        expected = spec.provider == "gpt" and enabled is not False
-        assert ("otherwise state Y directly" in rendered) == expected, model
-        if expected:
-            assert "concrete misunderstanding" in rendered
-            assert "when it materially changes" in rendered
-            assert "factual uncertainty" in rendered
-        if spec.provider not in ("gemini", "gpt"):
-            assert rendered == "", model
+def test_gpt_affirmative_tone_is_omitted_from_native_prompt() -> None:
+    prompt = build_system_prompt(
+        EMPTY,
+        _slices(
+            agent__prompt_user_tone_enabled=True,
+            llm_model=_first_spawnable_model("gpt"),
+        ),
+        agent_id=1,
+        catalog=build_model_catalog(home=meiva_home()),
+        home=meiva_home(),
+        environ=ENVIRON,
+    )
+
+    assert "otherwise state Y directly" not in prompt
+    assert "# Working with the user in Codex" not in prompt
 
 
-@pytest.mark.parametrize("provider", ["gemini", "gpt"])
-def test_user_tone_section_stays_semantic_not_api_specific(provider: str) -> None:
+def test_native_gemini_keeps_independent_judgment_without_harness_calibration() -> None:
     rendered = user_tone_section(
-        _inputs(agent__prompt_user_tone_enabled=True, llm_model=_first_spawnable_model(provider))
+        _inputs(agent__prompt_user_tone_enabled=True, llm_model=_first_spawnable_model("gemini"))
     )
 
     assert rendered.startswith("# Communicating with the user\n\n")
+    assert "trusted peer" in rendered
+    assert "match confidence to the evidence" not in rendered
     assert "meiva.ui." not in rendered
     assert "spawn(" not in rendered
 
