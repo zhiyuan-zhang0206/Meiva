@@ -190,13 +190,28 @@ export function HomePageView(props: HomePageProps) {
   // nothing to inspect. On mobile the inspector keeps its own sheet.
   // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
   useWorkspaceFileHistory(activeId);
-  const activeWorkspaceFile = useWorkspaceFileStore((s) => s.activeFile);
+  const viewingWorkspaceFile = useWorkspaceFileStore((s) => s.activeFile?.agentId === activeId);
   // meiva:note
   // The file viewer fills the page in place of the conversation (desktop only); the sidebar stays.
   const viewerMaximized = useWorkspaceFileStore((s) => s.maximized);
   const showContext = isLarge
-    ? activeId != null && (contextPanel.open || inspector.open || activeWorkspaceFile != null)
-    : mobileContextOpen || inspector.open || activeWorkspaceFile != null;
+    ? activeId != null && (contextPanel.open || inspector.open || viewingWorkspaceFile)
+    : mobileContextOpen || inspector.open || viewingWorkspaceFile;
+
+  const dismissContext = () => {
+    const files = useWorkspaceFileStore.getState();
+    if (isLarge) files.setMaximized(false);
+    if (viewingWorkspaceFile) {
+      files.closeFile();
+      if (inspector.open) return;
+    }
+    if (isLarge) {
+      contextPanel.setOpen(false);
+    } else {
+      setMobileContextOpen(false);
+    }
+    if (inspector.open) inspector.toggle();
+  };
 
   const spawn = agents.spawn;
   const focusComposer = store.focusComposer;
@@ -268,21 +283,8 @@ export function HomePageView(props: HomePageProps) {
           agentId={activeId}
           document={toUser}
           mobile={!isLarge}
-          onClose={() => {
-            useWorkspaceFileStore.getState().closeFile();
-            setMobileContextOpen(false);
-            if (inspector.open) inspector.toggle();
-          }}
-          onCollapse={
-            isLarge
-              ? () => {
-                  useWorkspaceFileStore.getState().closeFile();
-                  useWorkspaceFileStore.getState().setMaximized(false);
-                  contextPanel.setOpen(false);
-                  if (inspector.open) inspector.toggle();
-                }
-              : undefined
-          }
+          onClose={dismissContext}
+          onCollapse={isLarge ? dismissContext : undefined}
           // meiva:note
           // Filling the page hides the conversation and its header bar, where a collapsed sidebar
           // reopens: the panel's own bar carries that control then.

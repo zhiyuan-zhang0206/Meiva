@@ -40,6 +40,12 @@ def test_timeline_file_temporarily_replaces_inspector(e2e_env: E2EEnv) -> None:
     assert _icon_button_size(close_file) == left_size
     assert _icon_button_size(collapse) == left_size
     assert _icon_button_size(page.get_by_test_id("open-inspector")) == left_size
+
+    collapse.click()
+    expect(preview).to_have_count(0)
+    expect(inspector).to_be_visible()
+    page.get_by_role("link", name="Read the fixture").click()
+    expect(preview).to_be_visible()
     close_file.click()
     expect(inspector).to_be_visible()
     assert _icon_button_size(page.get_by_test_id("open-inspector")) == left_size

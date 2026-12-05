@@ -143,7 +143,7 @@ export function useAgents(showError: (msg: string) => void) {
     }
     const push = !traversal.current && previous != null && id != null && previous !== id;
     traversal.current = false;
-    if (url.href === location.href && !push) return;
+    if (url.href === location.href) return;
     const rawState: unknown = navigation.state();
     const state: Record<string, unknown> =
       typeof rawState === "object" && rawState !== null && !Array.isArray(rawState)

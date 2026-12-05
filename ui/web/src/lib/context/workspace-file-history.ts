@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
+import { useStore } from "@/lib/state/store";
 
 import { PUSHED_ENTRY, readView, withView } from "./reference-url";
 import { useWorkspaceFileStore } from "./workspace-file-store";
@@ -31,8 +32,10 @@ export function useWorkspaceFileHistory(activeId: number | null): void {
           const where = navigation.location();
           if (where === null) return;
           const url = withView(where.href, target);
-          if (mode === "push") navigation.push(url, { ...asRecord(navigation.state()), [PUSHED_ENTRY]: true });
+          const switchesConversation = target !== null && new URL(where.href).searchParams.get("agent_id") !== String(target.agentId);
+          if (mode === "push" || switchesConversation) navigation.push(url, { ...asRecord(navigation.state()), [PUSHED_ENTRY]: true });
           else navigation.replace(url, navigation.state());
+          if (target !== null) useStore.getState().setActiveId(target.agentId);
         },
         back() {
           if (Reflect.get(asRecord(navigation.state()), PUSHED_ENTRY) !== true) return false;
@@ -51,13 +54,16 @@ export function useWorkspaceFileHistory(activeId: number | null): void {
   // meiva:note
   // Only a switch between two agents closes the file: the first selection on load (null to the
   // address's agent) keeps the file a shared link opened. The last agent seen is remembered across a
-  // passing null, so a switch through "no agent" still closes it.
+  // passing null, so a switch through "no agent" still closes it. A traversal can restore the
+  // incoming agent's file before its conversation is presented.
   const previous = useRef(activeId);
   useEffect(() => {
     if (activeId === null) return;
     const before = previous.current;
     previous.current = activeId;
     if (before === null || before === activeId) return;
-    useWorkspaceFileStore.setState({ activeFile: null });
+    if (useWorkspaceFileStore.getState().activeFile?.agentId !== activeId) {
+      useWorkspaceFileStore.getState().restore(null);
+    }
   }, [activeId]);
 }
