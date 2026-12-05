@@ -16,7 +16,7 @@ from base.agents.runtime_events.record_publication import require_record_input
 from base.api_contracts.agent_contract import Harness
 from base.clock import Timers
 from base.db.protocols import AsyncConnectionLike, AsyncPool
-from base.deploy.schema.forward_markers import RUNTIME_STREAM_ADMISSION
+from base.deploy.schema.forward_markers import RUNTIME_STREAM_ADMISSION, RUNTIME_TIMELINE_INDEX
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.record_file import RecordReadBudgetError
 from base.log import logger
@@ -647,9 +647,10 @@ def prepare_admitted_record(
     async def sample() -> PreparedRecordActivation | None:
         async with pool.connection() as conn:
             marker = await conn.execute(
-                "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_STREAM_ADMISSION,)
+                "SELECT name FROM schema_migrations WHERE name IN (%s, %s)",
+                (RUNTIME_STREAM_ADMISSION, RUNTIME_TIMELINE_INDEX),
             )
-            if await marker.fetchone() is None:
+            if len(await marker.fetchall()) != 2:
                 return None
             candidate = await _read_candidate(conn, agent_id, machine)
             if candidate is None:
