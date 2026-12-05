@@ -13,6 +13,7 @@ from psycopg_pool import AsyncConnectionPool
 from agent.ownership.tests.ownership_support import admit_owner, agent_row
 from agent.runtime.external.tests.harness_support import (
     FakeEngine,
+    PauseAfterReservationPool,
     RuntimeFixture,
     completed,
     in_a_turn,
@@ -182,6 +183,51 @@ async def test_antigravity_protocol_restart_wakes_with_a_continuation(
             (agent,),
         ).fetchall()
     ] == [("chat", "done"), ("restart", "done"), ("system_note", "done")]
+
+
+async def test_restart_supersedes_continuation_reserved_before_submission(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    harness_runtime: RuntimeFixture,
+) -> None:
+    agent = _external_agent(db_conn)
+    previous = insert_row(
+        db_conn,
+        agent,
+        "system_note",
+        "user",
+        "previous continuation",
+        json.dumps({"note_tag": "lifecycle_restart", "restart_continuation": True}),
+    )
+    chat = insert_row(db_conn, agent, "chat", "user", "keep this queued chat")
+    paused_pool = PauseAfterReservationPool(aops_pool, previous)
+    prior_bridge = FakeEngine()
+    ctx = replace(harness_runtime(prior_bridge, agent_id=agent), ops_pool=paused_pool)
+    async with asyncio.timeout(30), asyncio.TaskGroup() as tasks:
+        _ = tasks.create_task(_drive(ctx, agent, aops_pool, database_gate))
+        _ = await paused_pool.reserved.wait()
+        assert row_status(db_conn, previous) == "claimed"
+        restart = insert_row(
+            db_conn,
+            agent,
+            "restart",
+            "user",
+            "latest continuation",
+            json.dumps(RestartTransition("antigravity", {}).payload()),
+        )
+        paused_pool.proceed.set()
+
+    assert prior_bridge.delivered == []
+    assert row_status(db_conn, restart) == "done"
+    assert row_status(db_conn, previous) == "done"
+    assert row_status(db_conn, chat) == "pending"
+    successor = FakeEngine()
+    _ = await _drive(harness_runtime(successor, agent_id=agent), agent, aops_pool, database_gate)
+    [[delivered]] = successor.delivered
+    assert "while your turn was unfinished: latest continuation" in delivered.text
+    assert "previous continuation" not in delivered.text
+    assert "keep this queued chat" in delivered.text
 
 
 @pytest.mark.parametrize("refused_first", [False, True])

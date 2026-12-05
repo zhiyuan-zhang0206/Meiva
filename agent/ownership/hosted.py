@@ -34,7 +34,7 @@ from agent.ownership.hosted_receipts import (
 from agent.ownership.inbound import (
     LegacyClaims,
     close_admitted_native_inbounds,
-    has_pending_restart_continuation,
+    has_unsent_restart_continuation,
     queue_restart_note,
 )
 from agent.ownership.lifecycle_plan import (
@@ -98,7 +98,7 @@ async def _should_continue_restart(
 ) -> bool:
     if command.transition is not None and command.transition.target_harness != stored_harness:
         return False
-    return resume_turn or await has_pending_restart_continuation(conn, agent_id)
+    return resume_turn or await has_unsent_restart_continuation(conn, agent_id)
 
 
 async def _apply_restart_command(

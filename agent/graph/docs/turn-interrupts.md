@@ -103,9 +103,11 @@ one pending `system_note` (`lifecycle_restart`, the restart's own source) from
 the restart row's `content`), that running code was terminated with its result in
 the matching tool message, that shell sessions may not have survived. Nothing else is
 asserted, because the writer does not know it. If another in-place restart arrives
-before the continuation is claimed, the new command carries forward that unfinished
-turn under the same owner lock. Its note replaces the older unclaimed continuation
-with the latest explanation. A harness-switch handoff keeps its own delivery.
+before the continuation is submitted, the new command carries forward that unfinished
+turn under the same owner lock. Its note replaces an older pending or reserved-before-send
+continuation with the latest explanation. A harness-switch handoff keeps its own
+delivery. An input already handed to an external harness follows provider receipt and
+reconciliation rules.
 Once the apply has committed, the host
 wakes the agent through its own scheduler (`AgentHost.bind_wake`), so the next turn
 starts when this one ends; a host that is exiting refuses the wake, and the pending scan

@@ -16,7 +16,7 @@ from base.agents.incarnation.lifecycle_commands import (
     CONSUME_LEGACY_NATIVE_CLAIMS,
 )
 from base.agents.incarnation.write_lease import lock_owner, lock_runtime_writer
-from base.agents.messages.inbound import not_passive_inbound
+from base.agents.messages.inbound import EXTERNAL_RESERVATION_FIELD, not_passive_inbound
 from base.agents.messages.kwargs import NoteTag
 from base.db.protocols import AsyncConnectionLike
 from base.deploy.lifecycle.host_exit_message import HOST_RESTART_SOURCE
@@ -63,23 +63,29 @@ async def close_admitted_native_inbounds(
         )
 
 
-_UNCLAIMED_RESTART_CONTINUATIONS: LiteralString = (
+_UNSENT_RESTART_CONTINUATIONS: LiteralString = (
     "m.agent_id=%s AND m.kind='system_note' AND m.payload->>'note_tag'=%s "
-    "AND m.status='pending' AND m.claimed_at IS NULL "
+    "AND ((m.status='pending' AND m.claimed_at IS NULL) OR "
+    "(m.status='claimed' AND m.payload->%s='true'::jsonb)) "
     "AND (m.payload->'restart_continuation'='true'::jsonb OR "
     "(m.source=%s AND NOT (m.payload ? 'restart_continuation')))"
 )
 
 
 # meiva:link agent/graph/docs/turn-interrupts.md
-async def has_pending_restart_continuation(conn: AsyncConnectionLike, agent_id: int) -> bool:
+async def has_unsent_restart_continuation(conn: AsyncConnectionLike, agent_id: int) -> bool:
     cursor = await conn.execute(
         "SELECT 1 FROM inbound_messages m WHERE "  # noqa: S608
-        + _UNCLAIMED_RESTART_CONTINUATIONS
+        + _UNSENT_RESTART_CONTINUATIONS
         + " AND "
         + not_passive_inbound("m")
         + " LIMIT 1",
-        (agent_id, NoteTag.LIFECYCLE_RESTART.value, HOST_RESTART_SOURCE),
+        (
+            agent_id,
+            NoteTag.LIFECYCLE_RESTART.value,
+            EXTERNAL_RESERVATION_FIELD,
+            HOST_RESTART_SOURCE,
+        ),
     )
     return await cursor.fetchone() is not None
 
@@ -93,8 +99,14 @@ async def queue_restart_note(
             "UPDATE inbound_messages m SET status='done', "  # noqa: S608
             "payload=payload || jsonb_build_object('consumed_without_execution',true, "
             "'discard_reason', CASE WHEN source=%s THEN 'superseded_host_restart' "
-            "ELSE 'superseded_restart_continuation' END) WHERE " + _UNCLAIMED_RESTART_CONTINUATIONS,
-            (HOST_RESTART_SOURCE, agent_id, note.note_tag, HOST_RESTART_SOURCE),
+            "ELSE 'superseded_restart_continuation' END) WHERE " + _UNSENT_RESTART_CONTINUATIONS,
+            (
+                HOST_RESTART_SOURCE,
+                agent_id,
+                note.note_tag,
+                EXTERNAL_RESERVATION_FIELD,
+                HOST_RESTART_SOURCE,
+            ),
         )
     _ = await conn.execute(
         "INSERT INTO inbound_messages(agent_id,content,kind,source,payload) "

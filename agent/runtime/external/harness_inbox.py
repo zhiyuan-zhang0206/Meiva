@@ -1,8 +1,8 @@
 # meiva:note
 # The inbox side of external-harness delivery: reserve the head batch, settle it, give it back. One
-# state expresses "handed to the harness, not settled": `status='claimed'`, for every deliverable kind.
-# A row leaves it only through the harness's own facts: in the context (done), or refused or lost (back
-# to `pending` at its original queue position).
+# state expresses outstanding delivery: `status='claimed'`, for every deliverable kind.
+# A hosted reservation is refundable before submission. After submission, the provider's facts
+# settle it: in context (done), or refused or lost (back to `pending` at its original queue position).
 # meiva:link agent/graph/docs/harness-turn.md
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from base.agents.messages.inbound import (
     EXTERNAL_DEFERRED,
     EXTERNAL_INBOUND_KINDS,
     EXTERNAL_LATE_RECORD_CHECK,
+    EXTERNAL_RESERVATION_FIELD,
     EXTERNAL_TIMELINE_PENDING,
     PASSIVE_INBOUND_KEY,
     InboundKind,
@@ -51,7 +52,6 @@ from base.lm.harness import ReconciliationUnavailableError
 from base.lm.harness.engine import TurnEngine
 from base.log import logger
 
-RESERVATION_FIELD = "external_reserved_before_send"
 INPUT_WATERMARK_FIELD = "external_input_watermark"
 
 
@@ -119,13 +119,17 @@ async def restart_owed(ctx: MeivaContext, agent_id: int) -> bool:
     if pool is None:
         return False
     async with pool.connection() as conn:
-        row = await (
-            await conn.execute(
-                "SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE agent_id=%s "
-                "AND kind='restart' AND status IN ('pending','claimed'))",
-                (agent_id,),
-            )
-        ).fetchone()
+        return await _restart_queued(conn, agent_id)
+
+
+async def _restart_queued(conn: AsyncConnectionLike, agent_id: int) -> bool:
+    row = await (
+        await conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE agent_id=%s "
+            "AND kind='restart' AND status IN ('pending','claimed'))",
+            (agent_id,),
+        )
+    ).fetchone()
     return row is not None and row[0] is True
 
 
@@ -216,7 +220,7 @@ async def reserve_head_batch(
                 "agent": agent_id,
                 "kinds": delivery_kinds(direct=direct),
                 "direct": direct,
-                "reserved": RESERVATION_FIELD,
+                "reserved": EXTERNAL_RESERVATION_FIELD,
             },
         )
         rows = await cursor.fetchall()
@@ -350,7 +354,7 @@ async def requeue_handed(ctx: MeivaContext, agent_id: int, handed: Sequence[Hand
             "WHERE agent_id=%s AND id=ANY(%s) AND kind=ANY(%s) AND status='claimed'",
             (
                 INPUT_KEY_FIELD,
-                RESERVATION_FIELD,
+                EXTERNAL_RESERVATION_FIELD,
                 EXTERNAL_DEFERRED,
                 EXTERNAL_LATE_RECORD_CHECK,
                 EXTERNAL_TIMELINE_PENDING,
@@ -428,22 +432,31 @@ async def settle_halted_turn(
 async def remember_record_inputs(ctx: MeivaContext, agent_id: int, keys: Sequence[str]) -> None:
     pool = ctx.ops_pool
     incarnation = ctx.original_incarnation
-    lease = incarnation.write_lease if incarnation is not None else None
-    if pool is None or lease is None or lease.harness == "meiva" or lease.epoch is None or not keys:
+    if pool is None or incarnation is None or incarnation.write_lease is None or not keys:
         return
     async with async_write_transaction(pool) as conn:
-        marker = await conn.execute(
-            "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_STREAM_ADMISSION,)
-        )
-        if await marker.fetchone() is None:
-            return
         await lock_inbound_owner(conn, agent_id, incarnation=incarnation)
+        await _remember_record_inputs_locked(conn, ctx, agent_id, keys)
+
+
+async def _remember_record_inputs_locked(
+    conn: AsyncConnectionLike, ctx: MeivaContext, agent_id: int, keys: Sequence[str]
+) -> None:
+    incarnation = ctx.original_incarnation
+    lease = incarnation.write_lease if incarnation is not None else None
+    if lease is None or lease.harness == "meiva" or lease.epoch is None:
+        return
+    marker = await conn.execute(
+        "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_STREAM_ADMISSION,)
+    )
+    if await marker.fetchone() is not None:
         await record_submitted_input_keys(conn, agent_id, lease, keys)
 
 
+# meiva:link agent/graph/docs/harness-foreground.md
 async def mark_input_group(
     ctx: MeivaContext, agent_id: int, row_ids: Sequence[int], key: str, *, direct: bool = False
-) -> int:
+) -> int | None:
     pool = ctx.ops_pool
     if pool is None or not row_ids:
         return 0
@@ -451,6 +464,8 @@ async def mark_input_group(
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
         watermark = 0
         if direct:
+            if await _restart_queued(conn, agent_id):
+                return None
             # meiva:link agent/graph/docs/harness-foreground.md
             row = await (await conn.execute("SELECT pg_current_xact_id()::text::bigint")).fetchone()
             if row is None or not isinstance(row[0], int):
@@ -467,7 +482,7 @@ async def mark_input_group(
             "ELSE '{}'::jsonb END "
             "WHERE agent_id=%s AND id=ANY(%s) AND status='claimed'",
             (
-                RESERVATION_FIELD,
+                EXTERNAL_RESERVATION_FIELD,
                 INPUT_KEY_FIELD,
                 key,
                 direct,
@@ -484,6 +499,8 @@ async def mark_input_group(
         )
         if updated.rowcount != len(row_ids):
             raise RuntimeError(f"input group claim changed for agent {agent_id}")
+        if direct:
+            await _remember_record_inputs_locked(conn, ctx, agent_id, [key])
     return watermark
 
 

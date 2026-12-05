@@ -34,9 +34,7 @@ from agent.runtime.external.harness_inbox import (
     commit_handed,
     defer_reconciliation,
     harness_reply_correction,
-    mark_input_group,
     recovery_notes_first,
-    remember_record_inputs,
     requeue_handed,
     reserve_head_batch,
     settle_halted_turn,
@@ -51,11 +49,12 @@ from agent.runtime.external.harness_interrupt import (
 from agent.runtime.external.harness_prompt import compaction_note, prepare_prompt, render_wake
 from agent.runtime.external.recovery import DeliveryRecovery, HaltedAttempt, RecoveryEvidence
 from agent.runtime.external.reply_watermarks import ReplyWatermarks
+from agent.runtime.external.submission import authorize_wake_input, submit_harness_inputs
 from agent.runtime.external.turn_input import ForegroundInput
 from agent.runtime.turn_stamp import persist_last_active
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import row_input_key
-from base.api_contracts.agent_contract import ResumeState, SubmissionBatch
+from base.api_contracts.agent_contract import ResumeState
 from base.events.live.projection import LLMDone
 from base.events.live.publisher import AgentEventPublisher
 from base.lm.harness import (
@@ -194,10 +193,6 @@ class ForegroundRun:
                 or (not self.fg.turns and (self._turn_ended or not self._turn_inputs))
             )
         )
-
-    @property
-    def _answered_watermark(self) -> int:
-        return self._reply_watermarks.answered
 
     def stop_foreground(self) -> str | None:
         self._stop_requested = True
@@ -530,7 +525,7 @@ class ForegroundRun:
         if (
             not foreground.can_wait_on_background
             or self._settling
-            or self._answered_watermark != accepted
+            or self._reply_watermarks.answered != accepted
         ):
             return None
         budget = max(0.0, self._stall_seconds - self._stall_silence())
@@ -640,16 +635,20 @@ class ForegroundRun:
         self.fg = self.fg.hand(tuple(handed))
         self._last_heard = self._clock.monotonic()
 
-    async def _submit(self, inputs: Sequence[HarnessInput], *, compaction_note: str = "") -> None:
-        bridge = self._bridge
+    async def _submit(
+        self, inputs: Sequence[HarnessInput], *, compaction_note: str = "", recorded: bool = False
+    ) -> None:
         if self._stop_requested:
             raise HarnessNotDeliveredError("a durable interrupt has stopped new submissions")
-        await remember_record_inputs(self._ctx, self._agent_id, [item.key for item in inputs])
-        if self._direct and isinstance(bridge, RuntimeSession):
-            batch = SubmissionBatch(tuple(inputs), self._accepted_watermark)
-            await bridge.submit(batch, compaction_note=compaction_note)
-        else:
-            await bridge.deliver(inputs, compaction_note=compaction_note)
+        await submit_harness_inputs(
+            self._ctx,
+            self._agent_id,
+            self._bridge,
+            inputs,
+            watermark=self._accepted_watermark if self._direct else None,
+            compaction_note=compaction_note,
+            recorded=recorded,
+        )
 
     async def _deliver_ready(self) -> bool:
         if self._stop_requested or asyncio.get_running_loop().time() < self._backoff_until:
@@ -693,17 +692,6 @@ class ForegroundRun:
             raise
         return await self._deliver_plan(rows, plan)
 
-    async def _accept_plan(self, plan: WakePlan) -> None:
-        if self._direct:
-            for entry in plan.handed:
-                watermark = await mark_input_group(
-                    self._ctx, self._agent_id, entry.row_ids, entry.key, direct=True
-                )
-                self._reply_watermarks.submitted[entry.key] = watermark
-                self._accepted_watermark = max(self._accepted_watermark, watermark)
-        elif (group := plan.group) is not None:
-            _ = await mark_input_group(self._ctx, self._agent_id, group.row_ids, group.key)
-
     async def _deliver_plan(self, rows: Sequence[ClaimedInbound], plan: WakePlan) -> bool:
         handed, inputs = plan.handed, list(plan.inputs)
         self._prompts.update(plan.prompts)
@@ -732,7 +720,15 @@ class ForegroundRun:
             inputs[0] = await prepare_prompt(
                 self._ctx, self._agent_id, rows, inputs[0], compacted=self._bridge.context_compacted
             )
-        await self._accept_plan(plan)
+        watermark = await authorize_wake_input(self._ctx, self._agent_id, plan, direct=self._direct)
+        if watermark is None:
+            _ = self.stop_foreground()
+            await requeue_handed(self._ctx, self._agent_id, handed)
+            self._restore_folded(handed)
+            return False
+        if self._direct:
+            self._reply_watermarks.submitted[handed[0].key] = watermark
+            self._accepted_watermark = max(self._accepted_watermark, watermark)
         await self._deliver_inputs(handed, inputs, compaction_note=compact)
         return True
 
@@ -744,7 +740,11 @@ class ForegroundRun:
             partial(self._projector.sink.note_input_keys, [item.key for item in inputs])
         )
         try:
-            await self._submit(inputs, compaction_note=compaction_note)
+            await self._submit(
+                inputs,
+                compaction_note=compaction_note,
+                recorded=self._direct and bool(handed[0].row_ids),
+            )
         except HarnessNotDeliveredError as exc:
             await self._take_back(handed, exc.keys)
             if isinstance(self._bridge, HarnessBridge) and self._bridge.auth_retirement_pending:
