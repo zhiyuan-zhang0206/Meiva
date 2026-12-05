@@ -1,10 +1,10 @@
 # meiva:note
 # Route service stop signals through cleanup, then leave without thread joins.
 #
-# Normal stop requests SIGTERM, which becomes KeyboardInterrupt, matching the
-# daemon's existing asyncio.run()/finally cleanup. Normal stop waits for actual
-# completion and reports an incomplete stop on timeout; only an explicit force
-# request interrupts the remaining resources.
+# Normal stop requests SIGTERM. Loop-managed sidecars schedule cancellation after
+# the current callback. Older entry points still use KeyboardInterrupt unwind.
+# Normal stop waits for actual completion and reports an incomplete stop on
+# timeout; only an explicit force request interrupts the remaining resources.
 #
 # Launchers exec into the daemon before direct SIGTERM delivery. SIGINT keeps
 # Python's existing handler.
@@ -28,7 +28,7 @@ import asyncio
 import contextlib
 import signal
 import types
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Coroutine, Generator
 
 from base.log import logger
 
@@ -85,14 +85,6 @@ def install_graceful_shutdown(label: str) -> None:
     signal.signal(signal.SIGTERM, _handler)
 
 
-# meiva:note
-# A daemon with a bounded exit of its own takes SIGTERM over for the block: `request`
-# runs as a loop callback, never inside a signal frame, so it may schedule work, and it
-# must be idempotent because a second SIGTERM calls it again. Before the block and after
-# it the KeyboardInterrupt route of `install_graceful_shutdown` applies, except that a
-# SIGTERM received inside leaves the signal ignored: a retry cannot abort the exit the
-# first one started.
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md
 @contextlib.contextmanager
 def sigterm_requests_exit(label: str, request: Callable[[], None]) -> Generator[None]:
     loop = asyncio.get_running_loop()
@@ -111,3 +103,50 @@ def sigterm_requests_exit(label: str, request: Callable[[], None]) -> Generator[
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
         signal.signal(signal.SIGTERM, signal.SIG_IGN if received else previous)
+
+
+def run_until_shutdown(
+    label: str,
+    body: Coroutine[object, object, None],
+    *,
+    on_interrupt: Callable[[], None],
+) -> list[Exception]:
+    """Run a sidecar and drain its loop on stop, leaving the runner open for the hard exit."""
+    runner = asyncio.Runner()
+    interrupt: KeyboardInterrupt | None = None
+    try:
+        stopped = runner.run(_serve_until_sigterm(label, body, on_interrupt))
+    except KeyboardInterrupt as caught:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        on_interrupt()
+        interrupt = caught
+        stopped = True
+    return cancel_and_drain(runner, interrupted_by=interrupt) if stopped else []
+
+
+async def _serve_until_sigterm(
+    label: str,
+    body: Coroutine[object, object, None],
+    on_interrupt: Callable[[], None],
+) -> bool:
+    serving = asyncio.current_task()
+    if serving is None:
+        raise RuntimeError("the daemon must run in an asyncio task")
+    requested = False
+
+    def request() -> None:
+        nonlocal requested
+        if requested:
+            return
+        requested = True
+        on_interrupt()
+        if not serving.cancelling():
+            serving.cancel()
+
+    with sigterm_requests_exit(label, request):
+        try:
+            await body
+        except asyncio.CancelledError:
+            if not requested or serving.uncancel() > 0:
+                raise
+    return requested

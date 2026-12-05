@@ -52,8 +52,16 @@ advances after the loaded image is captured to prove health responses retain the
 process image, including an explicit unknown image; probes report that evidence
 without treating checkout changes as an unhealthy daemon.
 
-The labeler handles SIGTERM on the serving event loop. Cancellation is queued
-after the current callback, so closing a health connection can complete its
-server bookkeeping. A synchronous interrupt during that callback can leave
-the connection counted open even after its socket closes, trapping the
-daemon in the server's shutdown wait.
+`run_until_shutdown` owns the serving loop of the backup scheduler, memory
+indexer, labeler, events maintenance, TTL reaper, delivery watchdog, heartbeat,
+and schedule manager. SIGTERM queues one cancellation after the current
+callback. A synchronous interrupt during health connection detach can leave
+a closed socket counted open and trap shutdown in the server's wait. Ctrl-C
+also enters the drain. Callers keep their own resource cleanup, exit-code
+policy, and hard exit. The runner stays open so a wedged executor cannot
+delay process exit.
+
+`sigterm_requests_exit` delivers the request on the loop. The request callback
+must be idempotent, since more signals can arrive during cleanup. The context
+restores the preceding handler on normal return and ignores later SIGTERM once
+it has received a stop signal.

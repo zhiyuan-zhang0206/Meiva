@@ -1,6 +1,6 @@
 # meiva:note
-# Real child-process regressions: nine daemons exit within a small bound of
-# SIGTERM even with a default-executor job in flight.
+# Real child-process regressions: sidecars exit within the SIGTERM bound when
+# an executor job is wedged or a health connection is being detached.
 #
 # 2026-09-18 (task #3940): a daemon's smooth stop SIGTERM'd it while a routine
 # multi-minute ``asyncio.to_thread`` scan was in flight.
@@ -21,8 +21,9 @@
 # never finishes (that daemon's in-flight check / reconcile / scan, which is what
 # holds the loop's executor at SIGTERM) plus a cancellable main task whose
 # ``finally`` records that the explicit drain ran. The parent asserts the bounded
-# exit and the cleanup marker, with its own kill deadline so the old unbounded
-# shape fails the test instead of hanging the suite.
+# exit and the cleanup marker, with its own kill deadline so a blocked
+# shutdown fails the test instead of hanging the suite. The health variant
+# also sends SIGTERM at detach while a real health server is closing a socket.
 
 from __future__ import annotations
 
@@ -32,19 +33,26 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.request
 from asyncio.constants import THREAD_JOIN_TIMEOUT
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import IO, Any
+from typing import IO, Any, cast
 
 import pytest
+
+from base.daemon.health import start_health_server, stop_health_server
+from base.host.tests.daemon_shutdown_child import send_sigterm_on_health_detach
+from base.native_process.loaded_commit import LoadedCommit
+from base.paths import meiva_home
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _MARKERS_ENV = "DAEMON_SHUTDOWN_TEST_MARKERS"
 _CASE_ENV = "DAEMON_SHUTDOWN_TEST_CASE"
+_DETACH_ENV = "DAEMON_SHUTDOWN_TEST_HEALTH_DETACH"
 
 # The child must exit within this bound of SIGTERM — small enough to separate a
 # bounded exit from a join-stalled one, and far below the stop budget the bound
@@ -72,6 +80,18 @@ class _DaemonCase:
 
 
 _CASES: dict[str, _DaemonCase] = {
+    "pg_backup": _DaemonCase(
+        module="services.backup.scheduler.daemon",
+        interrupt_line="[pg-backup] interrupted, shutting down",
+    ),
+    "labeler": _DaemonCase(
+        module="services.derived.labeler.daemon",
+        interrupt_line="[labeler] interrupted, shutting down",
+    ),
+    "delivery_watchdog": _DaemonCase(
+        module="services.wake.delivery_watchdog.daemon",
+        interrupt_line="[delivery] interrupted, shutting down",
+    ),
     "memory_indexer": _DaemonCase(
         module="services.derived.memory_indexer.daemon",
         interrupt_line="[indexer] received interrupt, shutting down",
@@ -107,6 +127,18 @@ def _mark(name: str) -> None:
 
 def _daemon_module(slug: str) -> ModuleType:
     """The daemon module of one case; every branch is a static import."""
+    if slug == "pg_backup":
+        from services.backup.scheduler import daemon as pg_backup
+
+        return pg_backup
+    if slug == "labeler":
+        from services.derived.labeler import daemon as labeler
+
+        return labeler
+    if slug == "delivery_watchdog":
+        from services.wake.delivery_watchdog import daemon as delivery_watchdog
+
+        return delivery_watchdog
     if slug == "memory_indexer":
         from services.derived.memory_indexer import daemon as memory_indexer
 
@@ -141,6 +173,15 @@ def _run_child() -> None:
     assert module.__name__ == case.module
 
     async def wedge_run(*_args: object, **_kwargs: object) -> None:
+        health = None
+        if os.environ[_DETACH_ENV] == "1":
+            health = await start_health_server(
+                "shutdown-test", 0, home=meiva_home(), image=LoadedCommit.capture()
+            )
+            assert health.sockets
+            address = cast(tuple[str, int], health.sockets[0].getsockname())
+            send_sigterm_on_health_detach()
+            _mark(f"health-port:{address[1]}")
         try:
             # The shape under test: a default-executor job that never finishes
             # (the in-flight check / scan / reconcile), so closing the loop can
@@ -151,6 +192,8 @@ def _run_child() -> None:
             while True:
                 await asyncio.sleep(0.1)
         finally:
+            if health is not None:
+                await stop_health_server(health)
             _mark("cleanup-ran")
 
     module.run = wedge_run  # the signal path must still reach this task's cleanup
@@ -201,7 +244,7 @@ class _Child:
             self.kill()
             pytest.fail(
                 f"daemon child did not exit within {_EXIT_BOUND_S + _KILL_SLACK_S:.0f}s of "
-                f"SIGTERM ({what}) — teardown is joining the executor again. "
+                f"SIGTERM ({what}). "
                 f"Markers: {self.markers()!r}\nchild log tail:\n{self.log_tail()}"
             )
         elapsed = time.monotonic() - self.terminated_at
@@ -225,7 +268,7 @@ class _Child:
         self.log_file.close()
 
 
-def _spawn_child(tmp_path: Path, slug: str) -> _Child:
+def _spawn_child(tmp_path: Path, slug: str, *, health_detach: bool = False) -> _Child:
     markers_path = tmp_path / "markers.txt"
     log_path = tmp_path / "child.log"
     # The child inherits the suite's provisioned $MEIVA_HOME (machine identity,
@@ -235,6 +278,7 @@ def _spawn_child(tmp_path: Path, slug: str) -> _Child:
     env = os.environ.copy()
     env[_MARKERS_ENV] = str(markers_path)
     env[_CASE_ENV] = slug
+    env[_DETACH_ENV] = "1" if health_detach else "0"
     log_file = log_path.open("wb")
     proc = subprocess.Popen(
         [sys.executable, "-m", "services.tests.test_daemon_shutdown_bound"],
@@ -248,7 +292,9 @@ def _spawn_child(tmp_path: Path, slug: str) -> _Child:
     return child
 
 
-@pytest.mark.parametrize("slug", sorted(_CASES))
+@pytest.mark.parametrize(
+    "slug", sorted(_CASES.keys() - {"pg_backup", "labeler", "delivery_watchdog"})
+)
 def test_sigterm_bounded_exit_with_wedged_executor(db_url: str, tmp_path: Path, slug: str) -> None:
     """SIGTERM exits within the bound while a wedged executor job is in flight."""
     # meiva:note
@@ -264,6 +310,28 @@ def test_sigterm_bounded_exit_with_wedged_executor(db_url: str, tmp_path: Path, 
         assert "cleanup-ran" in child.markers(), (
             "the cancellation drain did not reach run()'s cleanup"
         )
+    finally:
+        child.close()
+
+
+@pytest.mark.parametrize("slug", sorted(_CASES.keys() - {"memory_search"}))
+def test_sigterm_during_health_detach_reaches_cleanup(
+    db_url: str, tmp_path: Path, slug: str
+) -> None:
+    child = _spawn_child(tmp_path, slug, health_detach=True)
+    try:
+        port = next(
+            line.split(":")[1]
+            for line in child.markers().splitlines()
+            if line.startswith("health-port:")
+        )
+        child.terminated_at = time.monotonic()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as health:
+            assert health.status == 200
+        child.wait_bounded_exit(what=f"{slug} closing a health connection")
+        assert child.proc.returncode == 0, child.log_tail()
+        assert _CASES[slug].interrupt_line in child.log_tail(), child.log_tail()
+        assert "cleanup-ran" in child.markers(), child.log_tail()
     finally:
         child.close()
 
