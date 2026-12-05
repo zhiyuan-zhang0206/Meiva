@@ -8,7 +8,7 @@ from base.agents.epochs.write import birth_epoch
 from base.agents.incarnation.write_lease import LockedOwner, read_write_lease
 from base.api_contracts.agent_contract import Harness
 from base.db.protocols import AsyncConnectionLike
-from base.deploy.schema.forward_markers import RUNTIME_STREAM_ADMISSION
+from base.deploy.schema.forward_markers import RUNTIME_STREAM_ADMISSION, RUNTIME_TIMELINE_INDEX
 from base.native_process.runtime_incarnation import RuntimeWriteLease
 
 
@@ -46,9 +46,10 @@ async def _activate_admitted_stream(
     prepared_record: PreparedRecordActivation | None,
 ) -> RuntimeWriteLease:
     marker = await conn.execute(
-        "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_STREAM_ADMISSION,)
+        "SELECT name FROM schema_migrations WHERE name IN (%s, %s)",
+        (RUNTIME_STREAM_ADMISSION, RUNTIME_TIMELINE_INDEX),
     )
-    if await marker.fetchone() is None:
+    if len(await marker.fetchall()) != 2:
         return lease
     stream = await conn.execute(
         "SELECT 1 FROM agent_runtime_streams WHERE agent_id=%s AND active", (agent_id,)

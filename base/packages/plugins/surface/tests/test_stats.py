@@ -34,7 +34,15 @@ def stat_pool(db_url: str, *, database_gate: ProcessDbGate) -> Iterator[Connecti
         p.close()
 
 
+def _db_now(database: Database) -> datetime:
+    with database.connect() as conn:
+        row = conn.execute("SELECT clock_timestamp()").fetchone()
+    assert row is not None and isinstance(row[0], datetime)
+    return row[0]
+
+
 def test_upsert_and_read_round_trip(stat_pool: ConnectionPool, database: Database) -> None:
+    before = _db_now(database)
     stats.upsert(
         database,
         plugin="codex_usage",
@@ -56,7 +64,7 @@ def test_upsert_and_read_round_trip(stat_pool: ConnectionPool, database: Databas
     )
     assert row.updated_by == "macmini"
     assert row.updated_at.tzinfo is not None
-    assert abs((datetime.now(UTC) - row.updated_at).total_seconds()) < 60
+    assert before <= row.updated_at <= _db_now(database)
 
 
 def test_last_write_wins_on_the_card_key(stat_pool: ConnectionPool, database: Database) -> None:
@@ -84,17 +92,19 @@ def test_refresh_stamp_false_keeps_the_age_of_the_value(
     assert (row.value, row.detail, row.status) == ("1%", "stale", "warn")
     assert row.updated_at == datetime(2026, 1, 1, tzinfo=UTC)
 
+    before = _db_now(database)
     stats.upsert(database, plugin="p", id="c", value="2%", status="ok")
     (row,) = stats.read_all(stat_pool)
-    assert abs((datetime.now(UTC) - row.updated_at).total_seconds()) < 60
+    assert before <= row.updated_at <= _db_now(database)
 
 
 def test_refresh_stamp_false_on_a_new_row_still_stamps_it(
     stat_pool: ConnectionPool, database: Database
 ) -> None:
+    before = _db_now(database)
     stats.upsert(database, plugin="p", id="new", value="1%", refresh_stamp=False)
     (row,) = stats.read_all(stat_pool)
-    assert abs((datetime.now(UTC) - row.updated_at).total_seconds()) < 60
+    assert before <= row.updated_at <= _db_now(database)
 
 
 def test_read_all_orders_by_plugin_then_id(stat_pool: ConnectionPool, database: Database) -> None:

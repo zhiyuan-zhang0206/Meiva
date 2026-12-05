@@ -12,7 +12,7 @@ from gateway.schedules.triggers import message_script, prepare
 _NOW = datetime(2026, 11, 17, 0, 0, tzinfo=UTC)
 
 
-def test_every_prepares_next_slot_and_owner_cancel_default() -> None:
+def test_every_prepares_next_slot() -> None:
     body = ScheduleCreate(
         name="periodic",
         trigger_kind="every",
@@ -25,7 +25,6 @@ def test_every_prepares_next_slot_and_owner_cancel_default() -> None:
 
     assert prepared.next_launch_at == _NOW + timedelta(seconds=90)
     assert prepared.timezone == "Asia/Shanghai"
-    assert prepared.on_owner_terminate == "cancel"
 
 
 def test_cron_uses_declared_timezone() -> None:
@@ -40,7 +39,6 @@ def test_cron_uses_declared_timezone() -> None:
     prepared = prepare(body, cluster_timezone="UTC", now=_NOW)
 
     assert prepared.next_launch_at == datetime(2026, 11, 17, 16, 0, tzinfo=UTC)
-    assert prepared.on_owner_terminate == "keep"
 
 
 def test_missed_at_keeps_past_slot_for_one_recovery_fire() -> None:

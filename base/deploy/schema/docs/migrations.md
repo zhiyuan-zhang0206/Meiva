@@ -83,10 +83,19 @@ Every long-running process with schema startup admission (gateway / agent-host /
 | Condition | Exception | Meaning |
 |---|---|---|
 | DB applied < code required | `SchemaVersionMismatch` | the normal "migration not run yet" |
-| DB has unknown applied migration names | `CodeBehindSchema` | this host missed a rollout — local **code** is stale |
+| DB has unknown applied migration names without a rollback-safety proof | `CodeBehindSchema` | this host missed a rollout — local **code** is stale |
 
 `CodeBehindSchema` refuses startup. No watchdog or automatic updater repairs the
 code/schema mismatch; the operator must establish a compatible image and schema.
+
+The startup check, migration planner and fleet preflight accept an unknown
+expansion when its ledger row has boolean `rollback_safe = true`. A ledger
+without that field has the original strict behavior. Known migrations and reset
+inventory still follow their original requirements. The raw ledger retains the
+expansion's name for a later upgrade. Startup, migration planning and fleet
+preflight read the ledger and minimum code version in one read-only,
+repeatable-read transaction. This version reads proofs and leaves their creation
+to the migration writer.
 
 Startup schema connections dial through `base.db.connect_url()`, whose
 transport posture includes a 5s `connect_timeout`, so dropped packets raise a
@@ -150,7 +159,7 @@ expansion commits the table, pending grant, and both markers together. This
 leaves the database ready for a retry or the next forward step. A historical
 grant stamp from a run without a gateway group remains valid. The normal
 authority convergence reconciles its permissions once that role and the table
-both exist. An unrecognized marker
+both exist. An unrecognized marker without a rollback-safety proof
 blocks startup and apply. A historical reset deletes only names from its frozen,
 complete history under its anchor. Forward markers and their still-required
 dependencies survive.

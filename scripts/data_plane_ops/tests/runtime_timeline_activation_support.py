@@ -289,6 +289,15 @@ def write_external_turn(
     write_jsonl(record_path, rows, append=append)
 
 
+def publication_offsets(db_conn: psycopg.Connection, agent: int) -> list[int]:
+    rows = db_conn.execute(
+        "SELECT e.start_pos FROM agent_runtime_effects f JOIN agent_runtime_events e"
+        " USING (agent_id,source_key) WHERE f.agent_id=%s AND f.kind='publication'",
+        (agent,),
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
 def read_indexed_payloads(
     db_conn: psycopg.Connection,
     agent_id: int,

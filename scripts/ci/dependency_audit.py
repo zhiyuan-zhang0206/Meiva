@@ -34,8 +34,6 @@ from base.host.boundary.json_values import is_object_dict, is_object_list  # noq
 from base.host.boundary.options import options  # noqa: E402
 from base.host.boundary.untyped import object_of  # noqa: E402
 
-MARKER = "<!-- weekly-dependency-audit -->"
-_TITLE = "Weekly dependency audit: findings need attention"
 _UV_PIN = ("uv", "base/host/tool_pins.py", r'^UV_VERSION = "([^"]+)"')
 _PNPM_PIN = ("pnpm", "base/host/tool_pins.py", r'^PNPM_VERSION = "([^"]+)"')
 _SEVERITY_RANK = {"critical": 4, "high": 3, "moderate": 2, "low": 1, "unknown": 0}
@@ -93,7 +91,7 @@ def _version_key(version: str) -> tuple[int, ...]:
 @dataclass(frozen=True)
 class Options:
     out: Path
-    sync_issue: str | None
+    github_output: Path | None
 
 
 def _fetch_json(url: str, *, open_url: UrlOpener) -> object:
@@ -524,8 +522,6 @@ def is_actionable(vulnerabilities: list[Vulnerability], binaries: list[Binary]) 
 
 def render(vulnerabilities: list[Vulnerability], binaries: list[Binary]) -> str:
     lines = [
-        MARKER,
-        "",
         "Weekly dependency audit (`scripts/ci/dependency_audit.py`). No pin was changed.",
         "",
     ]
@@ -603,75 +599,15 @@ def _system_open(
 
 
 # meiva:note
-# The one tracked issue is located by its marker among non-pull-request issues, updated while the run is actionable, opened when missing, and closed with a comment when clean.
-# meiva:link scripts/ci/docs/dependency-audit.md
-def sync_issue(repo: str, body: str, *, actionable: bool, gh: Callable[[list[str]], str]) -> str:
-    marked = f'select((.body // "") | contains("{MARKER}"))'
-    listing = gh(
-        [
-            "api",
-            "--method",
-            "GET",
-            f"repos/{repo}/issues",
-            "-f",
-            "state=open",
-            "-f",
-            "per_page=100",
-            "--paginate",
-            "--jq",
-            f'.[] | select(has("pull_request") | not) | {marked} | .number',
-        ]
-    )
-    open_issues = listing.split()
-    if actionable:
-        if open_issues:
-            gh(
-                [
-                    "api",
-                    "--method",
-                    "PATCH",
-                    f"repos/{repo}/issues/{open_issues[0]}",
-                    "-f",
-                    f"body={body}",
-                ]
-            )
-            return f"updated #{open_issues[0]}"
-        created = gh(["issue", "create", "--repo", repo, "--title", _TITLE, "--body", body])
-        return f"opened {created.strip()}"
-    for number in open_issues:
-        gh(
-            [
-                "api",
-                "--method",
-                "POST",
-                f"repos/{repo}/issues/{number}/comments",
-                "-f",
-                "body=The weekly audit came back clean: no actionable findings.",
-            ]
-        )
-        gh(
-            [
-                "api",
-                "--method",
-                "PATCH",
-                f"repos/{repo}/issues/{number}",
-                "-f",
-                "state=closed",
-                "-f",
-                "state_reason=completed",
-            ]
-        )
-    return f"closed {len(open_issues)} issue(s)"
-
-
-# meiva:note
 # A run renders the marker-prefixed three-section report from the audit tools and the canonical pins, and runs `uv audit` with the uv version pinned in base/host/tool_pins.py.
 # meiva:link scripts/ci/docs/dependency-audit.md
 def main(argv: list[str], *, run: AuditProcess, open_url: UrlOpener) -> int:
     parser = argparse.ArgumentParser(description="Weekly dependency audit report")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument(
-        "--sync-issue", metavar="OWNER/REPO", help="update the tracked issue in this repo"
+        "--github-output",
+        type=Path,
+        help="append the audit findings result to a GitHub Actions output file",
     )
     args = options(parser.parse_args(argv), Options)
 
@@ -709,8 +645,10 @@ def main(argv: list[str], *, run: AuditProcess, open_url: UrlOpener) -> int:
     print(
         f"actionable={actionable} vulnerabilities={len(vulnerabilities)} behind={sum(b.behind for b in binaries)}"
     )
-    if args.sync_issue:
-        print(sync_issue(args.sync_issue, report, actionable=actionable, gh=partial(_gh, run=run)))
+    if args.github_output is not None:
+        result = "failure" if actionable else "success"
+        with args.github_output.open("a") as output:
+            output.write(f"findings={result}\n")
     return 0
 
 

@@ -139,17 +139,15 @@ Unicode to NFC, line endings to LF, and surrounding whitespace. The host hashes
 the final full reply. A streaming block stop closes the draft's timing and
 leaves publication attribution to the final reply. Sealing and later evidence
 use the same resolver, which consumes an observation once. Repeated
-rows with the same identity and text digest record a duplicate receipt. A row
-with a different digest still requires separate attribution. A submitted input
-key found in the source establishes a publication boundary, and an explicit
-provider turn identifier can tie an earlier reply to that input.
+rows with the same identity and text digest record a duplicate receipt. A live
+turn waits for the completed host text, including when only streaming fragments
+are available. Recovery without host observations may use a matched submitted
+input key to authorize publication after that input. A conflicting host digest
+persists across scans and requires a matching observation to resolve the row.
 
 Recovery indexes visible replies whose ownership is unresolved and records each
 publication candidate in the same transaction. Later evidence can register its
 publication effect using the existing event's source key. The publication
-worker reconciles that effect through the normal durable idempotency key. At
-turn end an unmatched host observation can be consumed when exactly one
-unpublished row in its binding has the same block identity. The fallback
-publishes that row and records a digest mismatch warning. Still unresolved
-rows contribute a separate warning with their count and byte range. The stored report flag deduplicates warnings and lets a
-later observation still resolve the candidate.
+worker reconciles that effect through the normal durable idempotency key.
+Turn end reports unresolved rows by agent, count, and byte range. The stored
+report flag deduplicates warnings while later evidence can still resolve a row.

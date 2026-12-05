@@ -106,20 +106,16 @@ async def fetch_record_window(
     return await settle_record_activity(request, agent_id, window)
 
 
-async def fetch_record_body_batch(
-    request: Request,
-    batch: RecordBodyBatch,
-    *,
-    machine: str,
-    mode: UserDeliveryMode,
-) -> RecordBodyBatchResult | None:
+type RecordBodyCapability = frozenset[int] | RuntimeBodyState
+
+
+async def probe_record_body_capability(request: Request, machine: str) -> RecordBodyCapability:
     # meiva:link base/agents/history/docs/range-read-contracts.md
     state = gateway_state(request)
-    rpc = gateway_rpc(request)
     timeout = gateway_config(request).timeline_read_timeout_seconds
     try:
         async with asyncio.timeout(timeout):
-            capability = await rpc.dispatch_to_machine(
+            capability = await gateway_rpc(request).dispatch_to_machine(
                 state.db,
                 target_machine=machine,
                 kind="status_probe",
@@ -127,11 +123,36 @@ async def fetch_record_body_batch(
                 timeout_s=timeout,
                 retries=0,
             )
-            versions = capability.get(RECORD_BODY_CAPABILITY)
-            if not is_object_list(versions) or not any(
-                type(version) is int and version == batch.wire_version for version in versions
-            ):
-                return None
+    except TimeoutError:
+        return RuntimeBodyState.TIMEOUT
+    except ClusterOpUnreachable:
+        return RuntimeBodyState.OFFLINE
+    except ClusterOpFailed:
+        return RuntimeBodyState.REVISION_PENDING
+    versions = capability.get(RECORD_BODY_CAPABILITY)
+    if not is_object_list(versions):
+        return frozenset()
+    return frozenset(version for version in versions if type(version) is int)
+
+
+async def fetch_record_body_batch(
+    request: Request,
+    batch: RecordBodyBatch,
+    *,
+    machine: str,
+    mode: UserDeliveryMode,
+    capability: RecordBodyCapability | None = None,
+) -> RecordBodyBatchResult | None:
+    if capability is None:
+        capability = await probe_record_body_capability(request, machine)
+    if isinstance(capability, RuntimeBodyState):
+        return RecordBodyBatchResult.from_batch(batch, capability)
+    if batch.wire_version not in capability:
+        return None
+    state = gateway_state(request)
+    timeout = gateway_config(request).timeline_read_timeout_seconds
+    try:
+        async with asyncio.timeout(timeout):
             payload = HarnessTimelineReadRequest(
                 agent_id=batch.agent_id,
                 harness=batch.harness,
@@ -140,7 +161,7 @@ async def fetch_record_body_batch(
                 delivery_mode=mode.value,
                 body_batch=batch,
             )
-            raw = await rpc.dispatch_to_machine(
+            raw = await gateway_rpc(request).dispatch_to_machine(
                 state.db,
                 target_machine=machine,
                 kind="harness_timeline_read",

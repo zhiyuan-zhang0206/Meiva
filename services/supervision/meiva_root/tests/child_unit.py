@@ -78,7 +78,9 @@ def _closes_slowly(ready: str, close_s: str) -> None:
     time.sleep(60)
 
 
-def _closes_recording(ready: str, events: str, label: str, close_s: str) -> None:
+def _closes_recording(
+    ready: str, events: str, label: str, close_s: str, release: str | None = None
+) -> None:
     events_path = pathlib.Path(events)
 
     def record(line: str) -> None:
@@ -88,7 +90,10 @@ def _closes_recording(ready: str, events: str, label: str, close_s: str) -> None
 
     def close(*_: object) -> None:
         record(f"term {label}")
-        time.sleep(float(close_s))
+        if release is None:
+            time.sleep(float(close_s))
+        else:
+            _wait_for_file(release)
         record(f"exit {label}")
         sys.exit(0)
 

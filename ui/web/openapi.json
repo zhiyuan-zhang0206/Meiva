@@ -1025,7 +1025,7 @@
     "/api/agents/{agent_id}/release": {
       "post": {
         "summary": "Post Agent Release",
-        "description": "Reclaim a live agent's runtime, shells and cancel-on-owner-exit schedules.",
+        "description": "Reclaim a live agent's runtime and shells and cancel its unfinished schedules.",
         "operationId": "post_agent_release_api_agents__agent_id__release_post",
         "parameters": [
           {
@@ -2482,16 +2482,10 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "maximum": 200,
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ],
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 100,
               "title": "Limit"
             }
           },
@@ -15179,21 +15173,6 @@
             "title": "Timeout Seconds",
             "default": 600
           },
-          "on_owner_terminate": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "cancel",
-                  "keep"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "On Owner Terminate"
-          },
           "command": {
             "type": "string",
             "title": "Command",
@@ -15249,6 +15228,7 @@
             "title": "Created By Agent Id"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "name",
@@ -15485,14 +15465,6 @@
             "type": "integer",
             "title": "Timeout Seconds"
           },
-          "on_owner_terminate": {
-            "type": "string",
-            "enum": [
-              "cancel",
-              "keep"
-            ],
-            "title": "On Owner Terminate"
-          },
           "next_launch_at": {
             "anyOf": [
               {
@@ -15543,7 +15515,6 @@
           "trigger_kind",
           "timezone",
           "timeout_seconds",
-          "on_owner_terminate",
           "placement_status"
         ],
         "title": "ScheduleSummary"
@@ -15638,23 +15609,9 @@
               }
             ],
             "title": "Timeout Seconds"
-          },
-          "on_owner_terminate": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "cancel",
-                  "keep"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "On Owner Terminate"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "title": "ScheduleUpdate"
       },
@@ -15799,14 +15756,6 @@
             "type": "integer",
             "title": "Timeout Seconds"
           },
-          "on_owner_terminate": {
-            "type": "string",
-            "enum": [
-              "cancel",
-              "keep"
-            ],
-            "title": "On Owner Terminate"
-          },
           "next_launch_at": {
             "anyOf": [
               {
@@ -15861,7 +15810,6 @@
           "trigger_kind",
           "timezone",
           "timeout_seconds",
-          "on_owner_terminate",
           "placement_status",
           "script"
         ],
@@ -17648,6 +17596,18 @@
           "seen": {
             "type": "boolean",
             "title": "Seen"
+          },
+          "body_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "temporarily_unavailable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body State"
           }
         },
         "additionalProperties": false,

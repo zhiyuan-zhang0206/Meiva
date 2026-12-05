@@ -41,7 +41,11 @@ from base.api_contracts.runtime_event import (
 from base.api_contracts.user_delivery import UserDeliveryMode
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.history.configuration import request_timeline_read
-from gateway.agents.history.record_timeline import fetch_record_body_batch
+from gateway.agents.history.record_timeline import (
+    RecordBodyCapability,
+    fetch_record_body_batch,
+    probe_record_body_capability,
+)
 from gateway.http.config import gateway_clock, gateway_config, gateway_state
 from gateway.record_activity import agent_is_running
 from ops.cluster.rpc import ClusterOpFailed
@@ -86,6 +90,8 @@ async def resolve_rows(
 ) -> dict[int, ResolvedTimelineBody]:
     groups, native = _body_groups(rows, bindings)
     resolved: dict[int, ResolvedTimelineBody] = {}
+    capabilities: dict[str, RecordBodyCapability] = {}
+    probe_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
     read_native = _resolve_native if native_reader is None else native_reader
 
     async def resolve_native_chunk(key: _NativeBatchKey, chunk: list[reader.EventRow]) -> None:
@@ -101,10 +107,16 @@ async def resolve_rows(
         bodies = await asyncio.to_thread(read_native, request, batch)
         resolved.update((int(body.seq), body) for body in bodies)
 
-    async def resolve_external_chunk(
-        binding: reader.RecordBinding, chunk: list[reader.EventRow]
+    async def resolve_external_chunks(
+        binding: reader.RecordBinding, group: list[reader.EventRow]
     ) -> None:
-        resolved.update(await _resolve_external(request, binding, chunk, mode))
+        machine = binding.machine
+        async with probe_locks[machine]:
+            if machine not in capabilities:
+                capabilities[machine] = await probe_record_body_capability(request, machine)
+            capability = capabilities[machine]
+        for chunk in binding.chunks(group):
+            resolved.update(await _resolve_external(request, binding, chunk, mode, capability))
 
     if not native and not groups:
         return resolved
@@ -117,9 +129,7 @@ async def resolve_rows(
                 for chunk in _chunks(group)
             ]
             tasks.extend(
-                resolve_external_chunk(bindings[key], chunk)
-                for key, group in groups.items()
-                for chunk in _chunks(group)
+                resolve_external_chunks(bindings[key], group) for key, group in groups.items()
             )
             _ = await asyncio.gather(*tasks)
     except TimeoutError:
@@ -165,10 +175,11 @@ async def _resolve_external(
     binding: reader.RecordBinding,
     rows: list[reader.EventRow],
     mode: UserDeliveryMode,
+    capability: RecordBodyCapability,
 ) -> dict[int, ResolvedTimelineBody]:
     try:
         result = await fetch_record_body_batch(
-            request, binding.batch(rows), machine=binding.machine, mode=mode
+            request, binding.batch(rows), machine=binding.machine, mode=mode, capability=capability
         )
     except (ClusterOpFailed, ValueError):
         return {}

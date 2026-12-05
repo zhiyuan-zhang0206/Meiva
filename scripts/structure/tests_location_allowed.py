@@ -284,6 +284,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "runs the shell of .github/workflows/attribution-gate.yml against a mock GitHub API, including the committed .github/PULL_REQUEST_TEMPLATE.md as a pull request body",
     ),
+    "tests/harness/test_ci_issue_workflow.py": (
+        "contract",
+        "runs the CI result and issue lifecycle shell against a local GitHub fake",
+    ),
     "tests/harness/test_ci_rerun_workflow.py": (
         "contract",
         "runs the shell of .github/workflows/ci-rerun.yml against a mock GitHub API",

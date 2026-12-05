@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -9,6 +9,7 @@ from psycopg import Connection
 from psycopg.rows import class_row, tuple_row
 
 from base.agents.history.runtime_locators import (
+    MAX_BODY_BATCH,
     NativeBodyBatch,
     NativeBodyLocator,
     RecordBodyBatch,
@@ -32,6 +33,7 @@ from base.api_contracts.runtime_event import (
 )
 from base.db.transaction import AsyncConnectionSource
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 
 
 @dataclass(frozen=True)
@@ -174,6 +176,25 @@ class RecordBinding:
     floor: int
     sealed_end: int
     seal_anchor: str
+
+    def chunks(self, rows: Sequence[EventRow]) -> Iterator[list[EventRow]]:
+        chunk: list[EventRow] = []
+        end = 0
+        for row in sorted(rows, key=lambda row: row.start_pos or 0, reverse=True):
+            start, stop = row.start_pos, row.end_pos
+            if start is None or stop is None or not self.floor <= start < stop <= self.sealed_end:
+                continue
+            high = max(end, stop)
+            if chunk and (
+                len(chunk) >= MAX_BODY_BATCH or high - max(0, start - 1) > MAX_BLOCK_BYTES
+            ):
+                yield chunk
+                chunk = []
+                high = stop
+            chunk.append(row)
+            end = high
+        if chunk:
+            yield chunk
 
     def batch(self, rows: list[EventRow]) -> RecordBodyBatch:
         return RecordBodyBatch.model_validate(

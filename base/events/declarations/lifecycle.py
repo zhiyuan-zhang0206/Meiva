@@ -324,11 +324,6 @@ EVENTS: dict[str, EventSpec] = {
         "visible runtime reply rows held for missing or ambiguous publication attribution",
         tier="anomaly",
     ),
-    "runtime_publication_digest_mismatch": telemetry_event(
-        "runtime_publication_digest_mismatch",
-        "a turn's unique record reply was published on block identity despite a text digest mismatch",
-        tier="anomaly",
-    ),
     "runtime_harness_switch_failed": telemetry_event(
         "runtime_harness_switch_failed",
         "a harness switch command ended with a failed receipt and kept the current harness",

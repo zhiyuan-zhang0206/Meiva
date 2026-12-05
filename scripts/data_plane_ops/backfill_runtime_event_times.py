@@ -263,7 +263,7 @@ async def _resolve_selected_bodies(
 
     for binding_id, group in external_groups.items():
         binding = bindings[binding_id]
-        for chunk in _chunks(group):
+        for chunk in binding.chunks(group):
             if external_fetcher is None:
                 fallback = RecordBodyBatchResult.from_batch(
                     binding.batch(chunk), RuntimeBodyState.OFFLINE

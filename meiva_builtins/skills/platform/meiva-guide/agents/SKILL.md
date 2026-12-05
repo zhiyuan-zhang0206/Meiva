@@ -34,8 +34,7 @@ report the result and end the turn.
   agent can make it visible again.
 - `release` — a CLI-only operator recovery command (`meiva agents release <id> [--hide]
   [--message TEXT] [--source SOURCE]`). It stops the current turn, closes the
-  resident harness and owned shells, and cancels schedules with the owner-exit
-  cancellation policy. The agent becomes idle with its history and workspace.
+  resident harness and owned shells, and cancels its unfinished schedules. The agent becomes idle with its history and workspace.
   A later message can start a new turn. The optional message is read on that turn.
 - `transfer` (CLI only: `meiva agents transfer <id> --to <machine> --operation-key KEY --message "..."`
   or `--no-message`) — move an idle native agent and its
@@ -210,8 +209,8 @@ exit after each round. Create and control them through `meiva.schedules`, the
 `meiva schedules` CLI, or the frontend `/control/schedules` page.
 
 Load `meiva.skills.meiva_guide.schedules` for trigger selection, owner lifecycle,
-local state and verification. Agent-owned work cancels on an operator release
-by default. Choose `on_owner_terminate="keep"` when it must continue independently.
+local state and verification. Releasing an agent cancels its unfinished schedules.
+Use a system schedule when the work must continue independently.
 
 ## Config adjustment (modifying system configuration)
 
