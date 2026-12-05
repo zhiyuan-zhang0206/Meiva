@@ -3443,7 +3443,7 @@
   "services/backup/tests/test_dump_plan.py": 8,
   "services/backup/tests/test_restore_drill.py": 19,
   "services/backup/tests/test_schedule.py": 8,
-  "services/derived/labeler/daemon.py": 16,
+  "services/derived/labeler/daemon.py": 14,
   "services/derived/labeler/label_rules.py": 10,
   "services/derived/labeler/labeler.py": 5,
   "services/derived/labeler/tests/db_faults.py": 1,
