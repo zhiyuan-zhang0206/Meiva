@@ -63,12 +63,13 @@ and the CLI reports its end on its own:
 
 ## Claude-specific invariants
 
-- **Inputs carry a uuid; the CLI's echo is the acknowledgement.** Every input is sent as a user
+- **Inputs carry a uuid.** Every input is sent as a user
   message with a uuid derived from its key (`delivery.key_uuid`), and the session starts the CLI with
-  `--replay-user-messages`. The write is a weak receipt (`InputReceived`, WEAK); the echo of our uuid
-  is `InputInContext`. An unlabelled or human result before the first echo fails the session when
+  `--replay-user-messages`. The write is a weak receipt (`InputReceived`, WEAK). The echo of our uuid
+  or the verified record of an opening input is `InputInContext`. An unlabelled or human result
+  before any confirmation fails the session when
   an input is in flight. A result with its own non-human origin can arrive first on resume, for
-  example when the CLI reports a stopped background task. The input stays pending until its echo.
+  example when the CLI reports a stopped background task.
   Where the model gets the input depends on the CLI:
   at the next tool boundary (the echo arrives mid-turn and joins that turn) or, when the turn has no
   tool left to cross, about a second after that turn's result, as a turn of its own (the echo arrives
@@ -76,9 +77,21 @@ and the CLI reports its end on its own:
   happens to an input queued when `interrupt()` ran. Observed on CLI 2.1.301 (the SDK's pinned binary;
   the machine's `claude --version` can be older). The background-task answer below was recorded
   later, on CLI 2.1.322 (`tests/fixtures/background_bash.json`).
-- **Turns are observed, not submitted.** A turn opens at the first echo of our uuid, at an echo that
-  names an origin (`task-notification`, a timer word), or at the first content with no turn open; a
-  `ResultMessage` ends it. Echoes that are not ours (`[Request interrupted by user]`) are ignored.
+- **Turns open on provider evidence.** Claude 2.1.322 can write the opening user row
+  before it starts the model request, then hold the replay echo until the model sends its
+  first stream event. For an idle submission with an existing transcript, the session
+  remembers the file identity and end before writing the prompt. On resume it uses the
+  requested session ID for this snapshot and waits for Claude to confirm the same ID.
+  It checks one bounded
+  window of new bytes at 50, 150, 350, 750 and 1,550 ms after the write, stopping as soon
+  as the stream settles the input or the session starts another turn. The first complete
+  top-level user row must belong to that session and match the submitted UUID. This admits
+  the ordinary input turn once, and a later echo does not reopen it. A fresh transcript,
+  a file that changed identity, an opening row outside the 256 KiB read window, or an
+  input submitted during an open turn still relies on the stream.
+  A turn may also open at an echo that names an origin (`task-notification`, a timer word)
+  or at the first content received with no turn open. A `ResultMessage` ends it.
+  Echoes that are not ours (`[Request interrupted by user]`) are ignored.
   Each turn is reported once under its own id; there is no alias completion.
   Causes of a CLI-started turn: `BACKGROUND_TASK` (a task notification preceded it or its origin is
   `task-notification`), `SCHEDULED_WAKE` (an origin naming cron, schedule, timer, wake, loop or

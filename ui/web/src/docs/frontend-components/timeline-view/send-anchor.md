@@ -23,7 +23,7 @@ duration grows with the distance without bound (user ruling 2026-11-20):
 
 The composer occupies a fixed resting-height band below the timeline. When the
 draft grows past one line (multi-line text, quotes, attachments, upload hints)
-or pending user messages appear in `PendingStrip` above the composer, the dock
+or sending and pending user messages appear in `PendingStrip` above the composer, the dock
 rises upward over the timeline's bottom edge without shrinking the timeline
 viewport or pushing messages upward (user ruling 2026-11-22).
 

@@ -108,7 +108,7 @@ function draft(
   overrides: Partial<
     Pick<
       TimelineDraftEvent,
-      "block_id" | "kind" | "op" | "done" | "source" | "inbound_id" | "is_error" | "started_at" | "ended_at"
+      "block_id" | "kind" | "op" | "done" | "source" | "inbound_id" | "browser_send_id" | "is_error" | "started_at" | "ended_at"
     >
   > = {},
 ): TimelineDraftEvent {
@@ -543,6 +543,7 @@ describe("RuntimeTimelineStore", () => {
         done: true,
         source: "user",
         inbound_id: 501,
+        browser_send_id: "web-send:fixture",
         started_at: serverAt(50),
         ended_at: serverAt(50),
       }),
@@ -592,7 +593,7 @@ describe("RuntimeTimelineStore", () => {
 
     store.draft(draft("1", "All 40 steps done", { block_id: "live_reply", kind: "reply", done: true, started_at: serverAt(9_000), ended_at: serverAt(9_100) }));
     expect(store.items()).toHaveLength(122);
-    expect(store.items()[0]).toMatchObject({ kind: "inbound_chat", inbound_id: 501, source: "user" });
+    expect(store.items()[0]).toMatchObject({ kind: "inbound_chat", inbound_id: 501, source: "user", browser_send_id: "web-send:fixture" });
     expect(store.items()[2]).toMatchObject({
       kind: "agent_code",
       payload: "cmd-1",

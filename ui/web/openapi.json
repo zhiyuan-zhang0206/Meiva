@@ -7055,6 +7055,17 @@
             ],
             "title": "Inbound Id"
           },
+          "browser_send_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser Send Id"
+          },
           "is_error": {
             "anyOf": [
               {
@@ -14670,6 +14681,17 @@
               }
             ],
             "title": "Inbound Id"
+          },
+          "browser_send_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser Send Id"
           },
           "quote": {
             "anyOf": [

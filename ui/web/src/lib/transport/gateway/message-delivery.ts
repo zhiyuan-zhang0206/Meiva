@@ -8,6 +8,8 @@ import {
 } from "./plans";
 import type { Http } from "./http";
 
+type MessageReceipt = AgentMessageEnqueued & { reconciled?: true };
+
 export function sendMessageWithReconciliation(
   http: Http,
   agentId: number,
@@ -15,22 +17,24 @@ export function sendMessageWithReconciliation(
   clientMessageId: string,
   quote?: Quote,
   reconcileFirst = false,
-): Promise<AgentMessageEnqueued> {
+): Promise<MessageReceipt> {
   const path = `/api/agents/${agentId}/messages`;
   const init = messageInit(content, clientMessageId, quote);
-  const runStep = (step: DeliveryStep): Promise<AgentMessageEnqueued> => {
+  const runStep = (step: DeliveryStep): Promise<MessageReceipt> => {
     const { action } = step;
     switch (action.kind) {
       case "post":
       case "reconcile": {
         const target = action.kind === "post" ? path : `${path}/reconcile`;
         return http.jsonTimed<AgentMessageEnqueued>(target, init, action.timeoutMs).then(
-          (enqueued): Promise<AgentMessageEnqueued> => {
+          (enqueued): Promise<MessageReceipt> => {
             const next = nextDeliveryStep(step.state, { kind: "succeeded" });
-            if (next.action.kind === "done") return Promise.resolve(enqueued);
+            if (next.action.kind === "done") {
+              return Promise.resolve(action.kind === "reconcile" ? { ...enqueued, reconciled: true } : enqueued);
+            }
             return runStep(next);
           },
-          (error: unknown): Promise<AgentMessageEnqueued> =>
+          (error: unknown): Promise<MessageReceipt> =>
             runStep(nextDeliveryStep(step.state, { kind: "failed", error })),
         );
       }

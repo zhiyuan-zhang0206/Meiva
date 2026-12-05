@@ -291,7 +291,7 @@ export function Composer({
         sendingAgentId,
         content,
         fileIds,
-        client.newOperationKey,
+        fileIds.length === 0 ? () => `web-send:${client.newOperationKey()}` : client.newOperationKey,
         sendingQuote ?? undefined,
       );
       activeAttempt = attempt;

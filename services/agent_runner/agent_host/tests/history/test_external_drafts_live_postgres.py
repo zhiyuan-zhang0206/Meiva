@@ -8,12 +8,14 @@ from uuid import uuid4
 import psycopg
 import pytest
 from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.agents.messages.harness_input_key import row_input_key
+from base.agents.messages.inbound import BROWSER_SEND_ID_KEY
 from base.agents.runtime_events.live_drafts import RuntimeDraftSnapshot, read_live_drafts
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import system_clock
@@ -110,12 +112,15 @@ def _insert_claimed_inbound(
     content: str,
     *,
     source: str = "user",
+    browser_send_id: str | None = None,
 ) -> tuple[int, str]:
+    payload = Jsonb({BROWSER_SEND_ID_KEY: browser_send_id}) if browser_send_id else None
     with db_conn.transaction():
         row = db_conn.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source, status, created_at, claimed_at) "
-            "VALUES (%s, %s, 'chat', %s, 'claimed', %s, %s) RETURNING id",
-            (agent_id, content, source, _STAMP, _STAMP),
+            "INSERT INTO inbound_messages "
+            "(agent_id, content, kind, source, status, created_at, claimed_at, payload) "
+            "VALUES (%s, %s, 'chat', %s, 'claimed', %s, %s, %s) RETURNING id",
+            (agent_id, content, source, _STAMP, _STAMP, payload),
         ).fetchone()
     assert row is not None and isinstance(row[0], int)
     return row[0], row_input_key(row[0], None)
@@ -391,7 +396,10 @@ async def test_external_drafts_null_epoch_session_id_all_harnesses_and_record_re
     assert owner.write_lease is not None
     assert owner.write_lease.session_id is None
 
-    inbound_id, input_key = _insert_claimed_inbound(db_conn, agent, f"Hello {harness}")
+    send_id = "web-send:12472d5b-4ba3-4f7c-bfea-9df9f203ff95"
+    inbound_id, input_key = _insert_claimed_inbound(
+        db_conn, agent, f"Hello {harness}", browser_send_id=send_id
+    )
     provider_turn = f"prov-{harness}-1"
     reply_text = f"Confirmed {harness} reply"
     store, reply_block = await _register_turn_record(
@@ -435,7 +443,11 @@ async def test_external_drafts_null_epoch_session_id_all_harnesses_and_record_re
     assert len(hint_snapshots) == 1
     first_snap = hint_snapshots[0]
     assert first_snap is not None
-    assert [(b.kind, b.inbound_id) for b in first_snap.blocks] == [("input", inbound_id)]
+    assert [(b.kind, b.inbound_id, b.browser_send_id) for b in first_snap.blocks] == [
+        ("input", inbound_id, send_id)
+    ]
+    first_drafts = [TimelineDraft.model_validate_json(raw) for raw in emitted]
+    assert [draft.browser_send_id for draft in _drafts_by_kind(first_drafts, "input")] == [send_id]
 
     await _stream_full_turn(
         observer,

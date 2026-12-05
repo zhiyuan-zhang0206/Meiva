@@ -10,7 +10,9 @@ import { FLEX, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
 import type { DeliveredUploadStatus, PendingInbound, Quote } from "@/lib/contracts/types";
 import { cn, formatFileSize } from "@/lib/format/utils";
 
-export function userPending(items: readonly PendingInbound[]): PendingInbound[] {
+type PendingMessage = Omit<PendingInbound, "created_at">;
+
+export function userPending(items: readonly PendingMessage[]): PendingMessage[] {
   return items.filter((it) => it.sender === "user" || Boolean(it.files?.length));
 }
 
@@ -53,10 +55,12 @@ function PendingRow({
 
 export function PendingStrip({
   items,
+  sendingChat = null,
   deliveringBatch = null,
   maxWidthCss,
 }: {
-  items: PendingInbound[];
+  items: PendingMessage[];
+  sendingChat?: { content: string; quote?: Quote } | null;
   deliveringBatch?: DeliveredUploadStatus | null;
   maxWidthCss?: string;
 }) {
@@ -64,7 +68,7 @@ export function PendingStrip({
   const queued = userPending(items);
   const showDelivering = deliveringBatch?.state === "pending";
   const totalCount = queued.length + (showDelivering ? 1 : 0);
-  if (totalCount === 0) return null;
+  if (totalCount === 0 && sendingChat === null) return null;
   // meiva:note
   // The strip floats in the blank space between the last row and the composer (the timeline's
   // footer), on an opaque surface so rows scrolled beneath it stay hidden. One queued message fits
@@ -79,7 +83,7 @@ export function PendingStrip({
       <div className="border-t border-border py-1">
         <div className={cn("items-center gap-1.5 font-medium", FLEX)}>
           <Clock className="size-3 shrink-0" />
-          {t("pending", { count: totalCount })}
+          {totalCount > 0 ? t("pending", { count: totalCount }) : <span role="status">{t("sending")}</span>}
         </div>
         <ScrollArea className="mt-0.5" viewportClassName="max-h-36">
         <ul className="space-y-1.5">
@@ -152,6 +156,12 @@ export function PendingStrip({
               </PendingRow>
             );
           })}
+          {sendingChat !== null ? (
+            <PendingRow testId="pending-sending-chat" quote={sendingChat.quote}>
+              {totalCount > 0 ? <span role="status" className="shrink-0">{t("sending")}</span> : null}
+              <span className="truncate">{sendingChat.content}</span>
+            </PendingRow>
+          ) : null}
         </ul>
         </ScrollArea>
       </div>

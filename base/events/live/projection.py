@@ -381,6 +381,7 @@ class TimelineDraft(_Base):
     done: bool | None = None
     source: str | None = None
     inbound_id: int | None = None
+    browser_send_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     is_error: bool | None = None
 
     @model_validator(mode="after")

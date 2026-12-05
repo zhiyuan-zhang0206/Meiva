@@ -1,23 +1,9 @@
-// usePendingMessages — the queue of chat inbounds the agent has not
-// claimed yet (status='pending'), shown as a compact strip above the
-// composer.
-//
-// Source of truth is the server: GET /api/agents/{id}/pending returns only
-// status='pending' rows. We never hold a hand-rolled local list — instead
-// we refetch on the SSE events that change the queue (a new inbound was
-// enqueued, or the agent started a turn / committed, which claims the
-// pending batch). Because the GET filters status='pending' server-side, a
-// claimed/committed message simply drops out on the next refetch. This
-// deliberately avoids client-side add/remove/dedup bookkeeping (the class
-// of races that makes optimistic timeline updates fragile).
-//
 // meiva:note
-// One gap is presentation-only: an external-harness chat stays in the server's
-// list (status 'pending', or 'claimed' while the harness holds it) until the
-// provider confirms it, and the timeline can already carry the same inbound
-// when the two reads land at different moments (task #3683) — the message would
-// render in both surfaces. `withoutTimelineDuplicates` drops those twins at the
-// render site; the server list stays authoritative.
+// The queue read is authoritative. A fresh POST receipt seeds its cache before
+// the next read so the sender sees the queued input without waiting for another
+// round trip. The post-receipt refresh replaces an older in-flight queue read.
+// The timeline can show the same inbound before the pending read catches up,
+// especially for an external harness. The timeline copy wins.
 
 "use client";
 
@@ -29,7 +15,7 @@ import { useAgentReconcile } from "./agent-reconcile";
 import { useAgentReadRepair } from "./use-agent-read-repair";
 import { CONVERSATION_RETENTION_MS } from "../layout/switch-budget";
 import { isEventForThread } from "../fold";
-import type { PendingInbound, SystemEvent } from "../contracts/types";
+import type { PendingInbound, Quote, SystemEvent } from "../contracts/types";
 import type { ConnectionEvent } from "../transport/useEventStream";
 import { useAgentEventStream } from "../transport/useEventStream";
 
@@ -59,10 +45,19 @@ const TURN_START_ROLES: readonly SystemEvent["role"][] = Object.freeze([
 // leaves the server's pending list only once the provider confirms it, so the strip could show a
 // message the timeline already carries when the reads land at different moments. The conversation
 // wins.
+type PendingMessage = Omit<PendingInbound, "created_at">;
+
+interface QueuedChat {
+  id: number;
+  content: string;
+  browser_send_id: string;
+  quote?: Quote;
+}
+
 export function withoutTimelineDuplicates(
-  pending: readonly PendingInbound[],
+  pending: readonly PendingMessage[],
   timelineItems: readonly { readonly inbound_id: number | null }[],
-): PendingInbound[] {
+): PendingMessage[] {
   const inTimeline = new Set<number>();
   for (const item of timelineItems) {
     if (item.inbound_id !== null) inTimeline.add(item.inbound_id);
@@ -73,14 +68,14 @@ export function withoutTimelineDuplicates(
 export function usePendingMessages(
   agentId: number | null,
   showError: (msg: string) => void,
-): PendingInbound[] {
+) {
   const api = useApi();
   const queryClient = useQueryClient();
   const { isVisible, requestRepair } = useAgentReadRepair("pending", agentId);
   const { requestReconcile } = useAgentReconcile(agentId);
   const seenParseErrors = useRef<Set<string>>(new Set());
 
-  const query = useQuery({
+  const query = useQuery<PendingMessage[]>({
     queryKey: ["pending", agentId] as const,
     queryFn: ({ signal }) => {
       if (agentId === null) throw new Error("A pending read requires an agent");
@@ -96,6 +91,18 @@ export function usePendingMessages(
     gcTime: CONVERSATION_RETENTION_MS,
     refetchOnMount: false,
   });
+
+  const refreshAfterSend = useCallback((chat?: QueuedChat) => {
+    if (agentId === null) return;
+    const queryKey = ["pending", agentId] as const;
+    if (chat !== undefined) {
+      queryClient.setQueryData<PendingMessage[]>(queryKey, (current = []) => {
+        if (current.some((item) => item.id === chat.id)) return current;
+        return [...current, { ...chat, source: "user", sender: "user", images: null }];
+      });
+    }
+    void queryClient.invalidateQueries({ queryKey, exact: true });
+  }, [agentId, queryClient]);
 
   const onEvent = useCallback(
     (ev: SystemEvent) => {
@@ -114,7 +121,7 @@ export function usePendingMessages(
       }
       if (
         ev.role === "agent_updated" &&
-        (queryClient.getQueryData<PendingInbound[]>(["pending", agentId])?.length ?? 0) > 0
+        (queryClient.getQueryData<PendingMessage[]>(["pending", agentId])?.length ?? 0) > 0
       ) {
         requestRepair(false);
       }
@@ -149,5 +156,5 @@ export function usePendingMessages(
 
   useAgentEventStream(onEvent, onConnectionEvent);
 
-  return query.data ?? [];
+  return { messages: query.data ?? [], refreshAfterSend };
 }

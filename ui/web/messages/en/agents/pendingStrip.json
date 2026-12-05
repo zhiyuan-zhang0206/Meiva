@@ -1,5 +1,6 @@
 {
   "pending": "{count} pending",
+  "sending": "Sending…",
   "imageAlt": "pending image",
   "delivering": "Delivering {count} file(s)…",
   "quoteSource": "↳ Quoted {author}:"

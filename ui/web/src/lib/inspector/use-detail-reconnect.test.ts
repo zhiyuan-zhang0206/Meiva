@@ -77,7 +77,7 @@ function composedSnapshot(value: number): ConversationSnapshotResponse {
 
 function useRead(domain: Domain, id: number | null) {
   const token = useTokenUsage(domain === "token-usage" ? id : null, showError);
-  const pending = usePendingMessages(domain === "pending" ? id : null, showError);
+  const { messages: pending } = usePendingMessages(domain === "pending" ? id : null, showError);
   return domain === "token-usage" ? token.contextTokens : Number(pending[0]?.content ?? 0);
 }
 
