@@ -504,6 +504,68 @@ async def test_repeated_host_restarts_keep_the_latest_undelivered_resume_note(
 
 
 @pytest.mark.parametrize(
+    ("harness", "second_source"), [("claude_code", "user"), ("codex", "agent:42")]
+)
+async def test_repeated_external_restart_preserves_one_unclaimed_continuation(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    harness: str,
+    second_source: str,
+) -> None:
+    from psycopg.types.json import Jsonb
+
+    from agent.ownership.hosted import apply_hosted_lifecycle
+    from base.agents.incarnation.restart_transition import RestartTransition
+
+    agent_id = _agent(db_conn)
+    _ = db_conn.execute("UPDATE agents_meta SET harness=%s WHERE id=%s", (harness, agent_id))
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages(agent_id,content,kind,source,status,claimed_at,payload) "
+        "VALUES (%s,'previously claimed','system_note','user','claimed',now(),%s), "
+        "(%s,'handoff','system_note','system:restart','pending',NULL,%s)",
+        (
+            agent_id,
+            Jsonb({"note_tag": "lifecycle_restart", "restart_continuation": True}),
+            agent_id,
+            Jsonb({"note_tag": "lifecycle_restart", "restart_continuation": False}),
+        ),
+    )
+    db_conn.commit()
+    transition = Jsonb(RestartTransition(harness, {}).payload())
+    for source, reason, interrupted in (
+        ("user", "first restart", True),
+        (second_source, "second restart", False),
+    ):
+        incarnation = await admit_hosted_runtime(
+            aops_pool, agent_id, "host-test", uuid4(), db=database
+        )
+        assert incarnation is not None
+        _ = db_conn.execute(
+            "INSERT INTO inbound_messages(agent_id,content,kind,source,status,payload) "
+            "VALUES (%s,%s,'restart',%s,'claimed',%s)",
+            (agent_id, reason, source, transition),
+        )
+        db_conn.commit()
+        applied = await apply_hosted_lifecycle(aops_pool, incarnation, resume_turn=interrupted)
+        assert applied is not None and applied.kind == "restart"
+
+    rows = db_conn.execute(
+        "SELECT status, source, claimed_at, content, payload->>'consumed_without_execution' "
+        "FROM inbound_messages WHERE agent_id=%s AND kind='system_note' ORDER BY id",
+        (agent_id,),
+    ).fetchall()
+    claimed, handoff, older, latest = rows
+    assert (claimed[0], claimed[2] is not None, claimed[4]) == ("claimed", True, None)
+    assert handoff == ("pending", "system:restart", None, "handoff", None)
+    assert older[:3] == ("done", "user", None)
+    assert older[4] == "true"
+    assert latest[:3] == ("pending", second_source, None)
+    assert "while your turn was unfinished: second restart" in latest[3]
+    assert latest[4] is None
+
+
+@pytest.mark.parametrize(
     ("source", "operator"),
     [
         ("user", True),

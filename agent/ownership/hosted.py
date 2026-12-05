@@ -31,7 +31,12 @@ from agent.ownership.hosted_receipts import (
     record_lifecycle_failure,
     record_lifecycle_receipt,
 )
-from agent.ownership.inbound import LegacyClaims, close_admitted_native_inbounds, queue_restart_note
+from agent.ownership.inbound import (
+    LegacyClaims,
+    close_admitted_native_inbounds,
+    has_pending_restart_continuation,
+    queue_restart_note,
+)
 from agent.ownership.lifecycle_plan import (
     AppliedLifecycle as AppliedLifecycle,
 )
@@ -83,6 +88,19 @@ from base.telemetry import Event, emit_prepared
 from base.telemetry.audit_events import prepare_event_log, record_audit_async
 
 
+async def _should_continue_restart(
+    conn: AsyncConnectionLike,
+    agent_id: int,
+    command: LifecycleCommand,
+    stored_harness: str,
+    *,
+    resume_turn: bool,
+) -> bool:
+    if command.transition is not None and command.transition.target_harness != stored_harness:
+        return False
+    return resume_turn or await has_pending_restart_continuation(conn, agent_id)
+
+
 async def _apply_restart_command(
     conn: AsyncConnectionLike,
     incarnation: RuntimeIncarnation,
@@ -97,12 +115,15 @@ async def _apply_restart_command(
         is_operator_recovery_source,
     )
 
+    continuing_turn = await _should_continue_restart(
+        conn, incarnation.agent_id, command, stored_harness, resume_turn=resume_turn
+    )
     plan = restart_apply(
         incarnation.agent_id,
         RestartInputs(
             source=command.source,
             message=command.content or None,
-            resume_turn=resume_turn,
+            resume_turn=resume_turn or continuing_turn,
             transition=command.transition,
         ),
         stored_harness=stored_harness,
@@ -139,7 +160,7 @@ async def _apply_restart_command(
     )
     if plan.note is not None:
         await queue_restart_note(
-            conn, incarnation.agent_id, plan.note, continuing_turn=command.transition is None
+            conn, incarnation.agent_id, plan.note, continuing_turn=continuing_turn
         )
     if plan.switches_harness and command.transition is not None:
         return HarnessSwitch(stored_harness, command.transition.target_harness)

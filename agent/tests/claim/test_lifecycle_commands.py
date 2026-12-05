@@ -196,7 +196,11 @@ async def test_apply_restart_queues_one_continuation_note_for_an_unfinished_turn
 
     assert _status(db_conn, command) == "done"
     [(note_source, status, content, payload)] = _notes(db_conn, agent_id)
-    assert (note_source, status, payload) == (source, "pending", {"note_tag": "lifecycle_restart"})
+    assert (note_source, status, payload) == (
+        source,
+        "pending",
+        {"note_tag": "lifecycle_restart", "restart_continuation": True},
+    )
     assert content.startswith(f"Restart was accepted from {who} while your turn was unfinished.")
     assert "meiva.shell.sessions" in content
 
