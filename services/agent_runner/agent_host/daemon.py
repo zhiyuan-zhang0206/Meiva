@@ -62,7 +62,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.execution.parent_facts import ParentFacts
 from agent.llm import execute_code
-from agent.ownership.hosted import settle_running_rows_at_start
+from agent.ownership.boot_recovery import recover_interrupted_turns_at_start
 from base.agents.context.clients import ClientSet
 from base.api_contracts.usage import ScheduledUsageReceipt
 from base.clock import Clock
@@ -372,7 +372,9 @@ async def serve_host_lifecycle(
         await beat_tasks.__aenter__()
         beat = beat_tasks.create_task(beat_coro, name="host-ownership-heartbeat")
         settled = await settle_coro
-        logger.info("hosted boot settle: settled {n} stale running row(s)", n=len(settled))
+        logger.info(
+            "hosted boot settle: reconciled {n} agent(s) with interrupted work", n=len(settled)
+        )
         health = await open_health
         logger.info("hosted agent-runner started", event="host_started")
         try:
@@ -587,7 +589,7 @@ async def run(
                 bus,
                 read_alert_seconds=lambda: config.view.daemon.host_admission_wait_alert_seconds,
             ),
-            settle_coro=settle_running_rows_at_start(control_pool, local_machine),
+            settle_coro=recover_interrupted_turns_at_start(control_pool, local_machine),
             open_health=start_health_server(
                 "agent_host",
                 endpoint.health_port,

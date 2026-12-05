@@ -95,8 +95,15 @@ that wake, so the next host's pending scan
 which is where the continuation note waits; the agent continues from its
 checkpoint with that note as the input that starts the next model step. The scan
 also discovers Meiva takeover rows with unapplied handoffs or plugin deltas,
-including sessions retired by an upgrade without a pending inbound. Nothing
-new is written at boot.
+including sessions retired by an upgrade without a pending inbound.
+
+If the previous host exited before it could queue a continuation, startup uses
+its local `running` rows and any owned, still-open turn in the current runtime
+timeline. It settles the stale rows, closes open boundaries and queues a
+continuation note under the same agent row lock and transaction. The note
+supersedes older unclaimed host restart notes and asks the agent to continue
+from its last durable checkpoint. An explicit release or termination takes
+precedence. Idle agents with no open turn receive no note.
 
 ## A harness session that dies during the exit
 
@@ -128,10 +135,9 @@ as before.
 
 A turn still running at the deadline is logged as `host_exit_drain_timeout`
 (ERROR: agent, last turn activity, restart inbound) and falls to the cancel
-path. Its restart stays pending for the next host, which takes it as an idle
-agent's: the step that was cut short is lost and the turn is not resumed, as in
-a crash. (A turn the exit crashed is the exception above: the crash stamp makes the
-next host resume it.) An agent left without a restart, by a failed write or one the deadline
+path. Any written restart stays pending for the next host. Startup can also
+queue a continuation when the persisted row or timeline shows an unfinished
+turn. An agent left without a restart, by a failed write or one the deadline
 cut off, is named in `host_exit_restart_failed`; its turn is still waited for.
 
 The drain must outlast what its own restart sets in motion: the grace, the

@@ -215,10 +215,11 @@ service supervision cannot reinterpret a planned stop as an unexpected crash.
 The ordinary root boot unit owns replacement applications. Data-plane and persistent shell-session
 custody are separate and must be reconciled explicitly.
 
-Host startup settles its machine's `running` rows to `idling`
-(`agent.ownership.hosted.settle_running_rows_at_start`; one host per machine) and
-the next admission takes each agent under the new boot. Starting does not
-replay arbitrary external effects.
+Host startup settles its machine's `running` rows to `idling` and queues a
+continuation note for interrupted turns in the same transaction
+(`agent.ownership.boot_recovery.recover_interrupted_turns_at_start`; one host per machine).
+The next admission takes each agent under the new boot and continues from
+durable state.
 
 For a drill that intentionally stops the message plane, keep its progress and
 recovery access outside that plane. Record the captured operation, process

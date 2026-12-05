@@ -5,12 +5,12 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
+from agent.ownership.boot_recovery import recover_interrupted_turns_at_start
 from agent.ownership.hosted import (
     AdmissionRefusal,
     admit_hosted_runtime,
     explain_admission_refusal,
     settle_hosted_runtime,
-    settle_running_rows_at_start,
     stamp_turn_fatal,
 )
 from agent.ownership.tests.ownership_support import BusTap, insert
@@ -265,7 +265,7 @@ async def test_settle_never_touches_the_corpse_marker(
     assert _marker(db_conn, agent_id) is None
 
 
-async def test_settle_running_rows_at_start_idles_only_this_machines_running_rows(
+async def test_boot_recovery_idles_only_this_machines_running_rows(
     db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
 ) -> None:
     mine, other_owner, elsewhere, parked = (_agent(db_conn) for _ in range(4))
@@ -278,7 +278,7 @@ async def test_settle_running_rows_at_start_idles_only_this_machines_running_row
     db_conn.execute("UPDATE agents_meta SET machine='other-host' WHERE id=%s", (elsewhere,))
     db_conn.commit()
 
-    assert sorted(await settle_running_rows_at_start(aops_pool, "host-test")) == sorted(
+    assert sorted(await recover_interrupted_turns_at_start(aops_pool, "host-test")) == sorted(
         [mine, other_owner]
     )
     statuses = dict(

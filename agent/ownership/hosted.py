@@ -12,7 +12,6 @@ from uuid import UUID
 from loguru import logger
 from psycopg import OperationalError
 from psycopg.errors import LockNotAvailable
-from psycopg.rows import class_row
 
 from agent.ownership.audit_payloads import (
     admitted_payload,
@@ -70,12 +69,9 @@ from base.agents.incarnation.write_lease import (
     matches_runtime_writer,
     read_write_lease,
 )
-from base.agents.runtime_events.boundaries import repair_turn_boundaries
 from base.api_contracts.agent_contract import AgentStatus
 from base.db.protocols import AsyncConnectionLike, AsyncPool, DatabaseLike
-from base.db.rows import IdRow
-from base.db.transaction import AsyncConnectionSource, async_write_transaction
-from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
+from base.db.transaction import async_write_transaction
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
 from base.lm.harness import sanitize_error_text
@@ -753,35 +749,3 @@ async def settle_and_stamp_turn(
             legacy_claims=legacy_claims,
         )
     return TurnSettlement(stamp=stamp, settled=settled)
-
-
-# meiva:note
-# Host start: this machine's `running` rows belong to a host that no longer exists
-# (one host per machine and home), so each becomes idling. The next wake admits
-# it under the new boot. This is the only place a stale row is settled.
-async def settle_running_rows_at_start(pool: AsyncConnectionSource, machine: str) -> list[int]:
-    async with (
-        async_write_transaction(pool) as conn,
-        conn.cursor(row_factory=class_row(IdRow)) as cur,
-    ):
-        await cur.execute(
-            "UPDATE agents_meta SET status = 'idling' "
-            "WHERE status = 'running' AND machine = %s RETURNING id",
-            (machine,),
-        )
-        settled = [row.id for row in await cur.fetchall()]
-        if settled:
-            schema = await conn.execute(
-                "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_TIMELINE_INDEX,)
-            )
-            if await schema.fetchone() is not None:
-                for agent in settled:
-                    _ = await repair_turn_boundaries(conn, agent)
-    if settled:
-        logger.info(
-            "hosted start: settled {n} running row(s) {ids}",
-            event="host_stale_running_settled",
-            n=len(settled),
-            ids=settled,
-        )
-    return settled
