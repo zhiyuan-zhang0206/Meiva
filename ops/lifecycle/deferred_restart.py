@@ -134,7 +134,7 @@ def defer_restart_blocking(
         state = AgentStatus(row.status)
         target = row.harness if requested is None else requested.value
         same_native = row.harness == target == "meiva"
-        needs_idle = require_quiescent or (not body.at_turn_end and not same_native)
+        needs_idle = require_quiescent or (not body.at_turn_end and target != row.harness)
         if needs_idle and state is AgentStatus.RUNNING:
             raise ValueError(f"agent {agent_id} must be idling before restart")
         _validate_overlay(overlay, target=target, catalog=catalog, home=home)

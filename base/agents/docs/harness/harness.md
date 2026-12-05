@@ -56,7 +56,8 @@ Harness is a property of the agent initialized at birth and switchable on restar
 - The birth transaction settles the initial value
   (`base/agents/birth/transaction.py` calls `resolve_birth_harness` before it
   writes the row).
-- On restart, an agent in `idling` or `terminated` status may switch harness via
+- An operator restart that keeps the same harness can interrupt a running turn.
+  The agent wakes automatically with a continuation note. An idling agent may switch harness via
   `POST /api/agents/{id}/restart` with `config_overlay={"harness": "..."}` and a
   mandatory `message`. The update trigger that once made the column immutable was retired to
   enable controlled operator and agent transitions. A running agent switches itself with
