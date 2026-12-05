@@ -21,6 +21,7 @@ import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { useTokenUsage } from "@/lib/inspector/use-token-usage";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
 import { alertsSignal, useFiringAlerts } from "@/lib/notifications/use-firing-alerts";
+import { PresentedAgentContext } from "@/lib/state/presented-agent";
 import { useStore } from "@/lib/state/store";
 import { useUserSettings } from "@/lib/state/use-user-settings";
 import {
@@ -51,15 +52,17 @@ export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
   const agent = useAgent(agentId).data;
   const pinnedHiddenId = agent?.display_to_user === false ? agentId : null;
   return (
-    <AgentEventStreamProvider timeline visible pinnedAgentId={pinnedHiddenId}>
+    <AgentEventStreamProvider timeline visible pinnedAgentId={pinnedHiddenId} presentedAgentId={agentId}>
       <ViewportAnomalyDiagnostic />
-      <FocusReporter />
-      <HomePageWiring
-        bfcacheId={bfcacheId}
-        agentId={agentId}
-        agent={agent}
-        switchingConversation={agentId !== selectedId}
-      />
+      <FocusReporter presentedAgentId={agentId} />
+      <PresentedAgentContext value={agentId}>
+        <HomePageWiring
+          bfcacheId={bfcacheId}
+          agentId={agentId}
+          agent={agent}
+          switchingConversation={agentId !== selectedId}
+        />
+      </PresentedAgentContext>
     </AgentEventStreamProvider>
   );
 }

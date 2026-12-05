@@ -1,3 +1,6 @@
+import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
+import { PresentedAgentContext } from "@/lib/state/presented-agent";
+import { useStore } from "@/lib/state/store";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -43,6 +46,22 @@ describe("ChatMarkdown", () => {
     const images = container.querySelectorAll("img");
     expect(images[0].getAttribute("src")).toContain("/api/agents/7632/files/raw?path=accent%2Fimage.png");
     expect(images[1].getAttribute("src")).toContain("/api/agents/7/files/raw?path=plot.png");
+  });
+  it("resolves relative images and files for the presented conversation", () => {
+    useStore.setState({ activeId: 2 });
+    try {
+      const { container } = renderMarkdown(
+        <PresentedAgentContext value={1}>
+          <ChatMarkdown content={"![plot](plot.png)\n[Readme](docs/readme.md)"} />
+        </PresentedAgentContext>,
+      );
+      expect(container.querySelector("img")?.getAttribute("src")).toContain("/api/agents/1/files/raw?path=plot.png");
+      fireEvent.click(screen.getByRole("link", { name: "Readme" }));
+      expect(useWorkspaceFileStore.getState().activeFile).toMatchObject({ agentId: 1, path: "docs/readme.md" });
+    } finally {
+      useStore.setState({ activeId: null });
+      useWorkspaceFileStore.setState({ activeFile: null, tabs: {}, recent: [] });
+    }
   });
   it("leaves an explicit document resolver in control of image references", () => {
     const { container } = renderMarkdown(<ChatMarkdown content="![resolved](plot.png)" resolveUrl={() => "/api/agents/1/to-user/resource?file=plot.png"} />);

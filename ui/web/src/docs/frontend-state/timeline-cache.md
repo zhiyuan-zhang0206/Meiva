@@ -10,7 +10,10 @@ is temporarily inactive. It switches as a unit when the target is ready, or
 after 300 ms with the target's normal loading state. The short deadline
 keeps the existing conversation visible through quick prewarms and bounds
 the wait for longer ones. Switching to an inactive stream displays the
-server's empty page and its history notice.
+server's empty page and its history notice. Attention reports, active-agent
+events, and relative Markdown resources follow the presented conversation.
+Inspector activity requests carry the selected agent ID and wait for that
+agent's Inspector.
 
 `TimelineHead` triggers incremental reads through `after_seq`. Live
 `TimelineDraft` events apply within the active epoch, context, and turn.

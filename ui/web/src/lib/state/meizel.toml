@@ -1,4 +1,4 @@
-exports = ["question-drafts-plan.ts", "sse-merge.ts", "store.ts", "use-user-settings.ts", "user-settings-test-mock.ts"]
+exports = ["presented-agent.ts", "question-drafts-plan.ts", "sse-merge.ts", "store.ts", "use-user-settings.ts", "user-settings-test-mock.ts"]
 
 [uses]
 "sse-merge.test.ts" = ["sse-merge.ts", "use-user-settings.ts"]

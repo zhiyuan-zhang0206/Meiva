@@ -93,7 +93,7 @@ export function AgentSidebar(props: Props) {
   const onInspect: NonNullable<DesktopProps["onInspect"]> = (id, section) => {
     handleSelect(id);
     void queryClient.invalidateQueries({ queryKey: inspectLiveQueryKey(id) });
-    useStore.getState().setInspectorFocus(section);
+    useStore.getState().setInspectorFocus({ agentId: id, section });
     setInspectorOpen(true);
   };
   const handleRename = (id: number, label: string) => {
