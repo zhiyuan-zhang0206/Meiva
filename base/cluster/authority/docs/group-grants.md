@@ -34,6 +34,9 @@ persistent-shell creation, updates on renewal, and deletes after a definitive
 local close during terminal agent cleanup. That DELETE is table-scoped; the
 runner still has no blanket deletion authority.
 
+Gateway and Runner have only SELECT on `schema_migrations`. Convergence removes
+existing write grants so the schema owner alone can maintain the ledger.
+
 Default privileges cover future owner-created objects; rerunning convergence
 covers existing objects. Missing matrix tables fail loudly. Group validation
 refuses LOGIN, elevated attributes, settings, ownership and foreign memberships;

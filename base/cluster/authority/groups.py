@@ -243,6 +243,10 @@ def apply_group_grants(conn: Conn, *, owner: str, database: str, groups: Groups)
         _grant_common(conn, database, groups)
         _grant_gateway(conn, owner, groups.gateway)
         _grant_runner(conn, owner, groups.runner)
+        conn.execute("REVOKE ALL ON public.schema_migrations FROM PUBLIC")
+        for group in (groups.gateway, groups.runner):
+            _grant(conn, "REVOKE ALL ON public.schema_migrations FROM {}", group)
+            _grant(conn, "GRANT SELECT ON public.schema_migrations TO {}", group)
 
 
 def ensure_groups(conn: Conn, *, owner: str, database: str, groups: Groups) -> None:

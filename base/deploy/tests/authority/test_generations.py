@@ -144,6 +144,7 @@ def test_gateway_group_holds_the_full_dml_surface(authority_postgres: AuthorityC
     restricted = {table: {"UPDATE", "DELETE"} for table in groups_module.GATEWAY_APPEND_ONLY_TABLES}
     restricted.update(
         {
+            "schema_migrations": {"INSERT", "UPDATE", "DELETE"},
             "agent_runtime_events": {"INSERT", "UPDATE", "DELETE"},
             "agent_runtime_streams": {"UPDATE", "DELETE"},
             "agent_runtime_legacy_aliases": required["table"],
@@ -183,6 +184,36 @@ def test_both_groups_append_event_tables_but_cannot_rewrite_them(
         rows = conn.execute(_PRIVILEGE_MATRIX, {"login": login, "group": group}).fetchall()
     held = {row[2] for row in rows if row[:2] == ("table", table) and row[3]}
     assert held == {"SELECT", "INSERT"}
+
+
+def test_convergence_keeps_the_migration_ledger_read_only(
+    authority_postgres: AuthorityCluster,
+) -> None:
+    cluster = authority_postgres
+    with cluster.admin() as conn:
+        conn.execute("ALTER TABLE public.schema_migrations ADD COLUMN proof_probe boolean")
+        conn.execute("GRANT INSERT, UPDATE, DELETE ON public.schema_migrations TO meiva_gateway")
+        conn.execute("GRANT UPDATE (proof_probe) ON public.schema_migrations TO meiva_runner")
+        ensure_groups(conn, owner=cluster.owner, database=cluster.database, groups=cluster.groups)
+        for role in (cluster.groups.gateway, cluster.groups.runner):
+            rows = conn.execute(
+                "SELECT priv FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE',"
+                " 'REFERENCES','TRIGGER','MAINTAIN']) AS p(priv)"
+                " WHERE has_table_privilege(%s, 'public.schema_migrations', priv)",
+                (role,),
+            ).fetchall()
+            assert rows == [("SELECT",)]
+            assert conn.execute(
+                "SELECT has_any_column_privilege(%s, 'public.schema_migrations',"
+                " 'INSERT, UPDATE, REFERENCES')",
+                (role,),
+            ).fetchone() == (False,)
+
+    for cls in ("gateway", "runner"):
+        with cluster.connect_class(cls) as conn:
+            assert conn.execute(
+                "SELECT count(proof_probe) FROM public.schema_migrations"
+            ).fetchone() == (0,)
 
 
 @pytest.mark.parametrize("cls", ["gateway", "runner"])
