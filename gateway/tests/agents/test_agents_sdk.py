@@ -36,6 +36,8 @@ from meiva.agents import AgentNotFound, ForkSourceEmpty
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva.tests.fixtures.replay_sdk_write import replay_sdk_write
 
+_TEST_SPAWN_CONFIG: dict[str, object] = {"llm_model": "deepseek-flash", "reasoning_effort": "max"}
+
 
 def _agent_spawner(db: psycopg.Connection, agent_id: int) -> str:
     with db.cursor() as cur:
@@ -64,12 +66,14 @@ class TestSpawn:
         first = replay_sdk_write(
             "public-create-a",
             meiva.agents.spawn,
+            config_overlay=_TEST_SPAWN_CONFIG,
             prompt="one goal",
         )
         assert (
             replay_sdk_write(
                 "public-create-a",
                 meiva.agents.spawn,
+                config_overlay=_TEST_SPAWN_CONFIG,
                 prompt="one goal",
             )
             == first
@@ -81,6 +85,7 @@ class TestSpawn:
             replay_sdk_write(
                 "public-create-b",
                 meiva.agents.spawn,
+                config_overlay=_TEST_SPAWN_CONFIG,
                 prompt="one goal",
             )
             != first
@@ -89,6 +94,7 @@ class TestSpawn:
             replay_sdk_write(
                 "public-create-a",
                 meiva.agents.spawn,
+                config_overlay=_TEST_SPAWN_CONFIG,
                 prompt="different",
             )
 
@@ -109,7 +115,7 @@ class TestSpawn:
             )
         )  # self identity
 
-        child_id = meiva.agents.spawn()
+        child_id = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
 
         assert _agent_spawner(db_conn, child_id) == f"agent:{meiva.self.AGENT_ID}"
         assert inbound_rows(db_conn, child_id) == []
@@ -132,6 +138,7 @@ class TestSpawn:
         )  # self identity
 
         child_id = meiva.agents.spawn(
+            config_overlay=_TEST_SPAWN_CONFIG,
             prompt="\u53bb\u67e5 X",
         )
 
@@ -147,7 +154,7 @@ class TestSpawn:
         machine_identity: MachineIdentityReader,
     ) -> None:
         """When machine omitted, SDK defaults to local machine (meiva.self.MACHINE_SPEC), gateway receives explicit target, no longer falls back to gateway's own machine."""
-        child_id = meiva.agents.spawn()
+        child_id = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
 
         assert agent_machine(db_conn, child_id) == machine_identity.name()
 
@@ -157,6 +164,7 @@ class TestSpawn:
         """Explicit machine passthrough unchanged, not overridden by local default."""
         with runner_ops(db_conn, "other-host", {"spawn-launch": launched}) as runner:
             child_id = meiva.agents.spawn(
+                config_overlay=_TEST_SPAWN_CONFIG,
                 machine="other-host",
             )
 
@@ -180,6 +188,7 @@ class TestSpawn:
         expected: str,
     ) -> None:
         child_id = meiva.agents.spawn(
+            config_overlay=_TEST_SPAWN_CONFIG,
             prompt=prompt,  # pyright: ignore[reportArgumentType]
         )
 
@@ -207,6 +216,7 @@ class TestSpawn:
         silently joined (user ruling 2026-08-28)."""
         with gateway_wire() as requests, pytest.raises(TypeError, match="prompt must be a string"):
             meiva.agents.spawn(
+                config_overlay=_TEST_SPAWN_CONFIG,
                 prompt=prompt,  # pyright: ignore[reportArgumentType]
             )
         assert requests == []
@@ -230,7 +240,7 @@ class TestSpawnFork:
                 local_machine=machine_identity,
             )
         )  # self identity
-        source = meiva.agents.spawn()
+        source = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
         # construct chain a < b < c (lex order corresponds to time order)
         with db_conn.cursor() as cur:
             for ckpt, parent in [("ck-a", None), ("ck-b", "ck-a"), ("ck-c", "ck-b")]:
@@ -275,7 +285,9 @@ class TestSpawnFork:
                 local_machine=machine_identity,
             )
         )  # self identity
-        empty_source = meiva.agents.spawn()  # spawn without checkpoint
+        empty_source = meiva.agents.spawn(
+            config_overlay=_TEST_SPAWN_CONFIG
+        )  # spawn without checkpoint
         _ = db_conn  # truncate side-effect via fixture
 
         with pytest.raises(ForkSourceEmpty, match="has no checkpoint"):
@@ -301,7 +313,7 @@ class TestSpawnFork:
                 local_machine=machine_identity,
             )
         )  # self identity
-        source = meiva.agents.spawn()
+        source = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
         # give source a checkpoint
         with db_conn.cursor() as cur:
             cur.execute(
@@ -329,7 +341,7 @@ class TestSendMessage:
         self, db_conn: psycopg.Connection, self_agent: int
     ) -> None:
         """send_message purely INSERT inbound — no status check, no wait, no SendResult return."""
-        peer_id = meiva.agents.spawn()
+        peer_id = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
 
         result = meiva.agents.send_message(peer_id, "you got mail")
         assert result is None
@@ -342,7 +354,7 @@ class TestSendMessage:
         self, db_conn: psycopg.Connection, self_agent: int
     ) -> None:
         """send_message to a hidden idling agent inserts inbound without altering visibility."""
-        peer_id = meiva.agents.spawn()
+        peer_id = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
 
         result = meiva.agents.send_message(peer_id, "still works")
         assert result is None
@@ -357,7 +369,7 @@ class TestSendMessage:
         self, db_conn: psycopg.Connection, self_agent: int
     ) -> None:
         """send_message only INSERT inbound, doesn't modify agents.status."""
-        peer_id = meiva.agents.spawn()
+        peer_id = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
         before = db_conn.execute(
             "SELECT status FROM agents_meta WHERE id = %s", (peer_id,)
         ).fetchone()
@@ -390,7 +402,7 @@ class TestSendMessage:
         content: object,
         expected: str,
     ) -> None:
-        peer_id = meiva.agents.spawn()
+        peer_id = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
 
         meiva.agents.send_message(peer_id, content)  # pyright: ignore[reportArgumentType]
 
@@ -443,7 +455,7 @@ class TestSendMessage:
     ) -> None:
         """End-to-end: the trailing-comma tuple lands as the string it wraps,
         never as a JSON array (which the gateway would reject 422)."""
-        peer_id = meiva.agents.spawn()
+        peer_id = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
 
         # Runtime value of `("you got " "mail",)`: implicit concatenation plus
         # trailing comma — the exact LLM shape that 422'd before (2026-08-28).
@@ -492,8 +504,11 @@ def test_birth_and_fork_defaults(
     human_birth = spawn_via_http(sdk_via_gateway)
     assert human_birth.status_code == 201, human_birth.text
     assert _visible(sdk_via_gateway, human_birth.json()["id"])
-    hidden = meiva.agents.spawn()
-    visible = meiva.agents.spawn(display_to_user=True)
+    hidden = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
+    visible = meiva.agents.spawn(
+        config_overlay=_TEST_SPAWN_CONFIG,
+        display_to_user=True,
+    )
     assert not _visible(sdk_via_gateway, hidden)
     assert _visible(sdk_via_gateway, visible)
 
@@ -530,7 +545,7 @@ def test_only_human_contact_promotes_once(
     sdk_via_gateway: TestClient,
     self_agent: int,
 ) -> None:
-    child = meiva.agents.spawn()
+    child = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
     meiva.agents.send_message(child, "Peer chat")
     external = sdk_via_gateway.post(
         f"/api/agents/{child}/messages",
@@ -563,7 +578,7 @@ def test_human_interrupt_promotes(
     self_agent: int,
     message: str | None,
 ) -> None:
-    child = meiva.agents.spawn()
+    child = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
     assert (
         sdk_via_gateway.patch(
             f"/api/agents/{child}/visibility", json={"display_to_user": True}
@@ -593,7 +608,7 @@ def test_server_provenance_and_transaction_rollback(
     sdk_via_gateway: TestClient,
     self_agent: int,
 ) -> None:
-    child = meiva.agents.spawn()
+    child = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
     _ = db_conn.execute("SELECT 1")
     machine_receipt, _ = insert_chat_inbound_in_transaction(
         db_conn,
@@ -636,7 +651,7 @@ def test_human_chat_promotes_a_hidden_idling_agent(
     sdk_via_gateway: TestClient,
     self_agent: int,
 ) -> None:
-    child = meiva.agents.spawn()
+    child = meiva.agents.spawn(config_overlay=_TEST_SPAWN_CONFIG)
     assert not _visible(sdk_via_gateway, child)
     response = sdk_via_gateway.post(
         f"/api/agents/{child}/messages", json={"content": "Read after resuming", "source": "user"}
@@ -653,7 +668,14 @@ def test_hidden_pages_preserve_cursor_and_search(
     sdk_via_gateway: TestClient,
     self_agent: int,
 ) -> None:
-    ids = [meiva.agents.spawn(label="archived worker", display_to_user=(i == 5)) for i in range(6)]
+    ids = [
+        meiva.agents.spawn(
+            config_overlay=_TEST_SPAWN_CONFIG,
+            label="archived worker",
+            display_to_user=(i == 5),
+        )
+        for i in range(6)
+    ]
     db_conn.execute("UPDATE agents SET label = 'unrelated' WHERE id = %s", (ids[2],))
     db_conn.commit()
 

@@ -100,23 +100,18 @@ def test_normal_birth_pin_keeps_list_and_detail_capabilities_consistent(
             assert response.status_code == 200, response.text
             assert response.json()["agents"][0]["supports_vision"] is True
 
-        child = spawn_via_http(
+        refused = spawn_via_http(
             client,
             {
-                "prompt": "inherit parent model",
+                "prompt": "require explicit model",
                 "prompt_source": "user",
                 "spawner": f"agent:{agent_id}",
             },
+            raw=True,
         )
-        assert child.status_code == 201, child.text
-        child_id = child.json()["id"]
-        child_pins = db_conn.execute(
-            "SELECT config_overlay ->> 'llm_model', birth_config ->> 'llm_model' FROM agents_meta WHERE id=%s",
-            (child_id,),
-        ).fetchone()
-        assert child_pins == (None, "claude-sonnet-5")
-        child_detail = client.get(f"/api/agents/{child_id}")
-        assert child_detail.status_code == 200 and child_detail.json()["supports_vision"] is True
+        assert refused.status_code == 422, refused.text
+        assert "model-and-provider-policy" in refused.text
+        assert db_conn.execute("SELECT id FROM agents_meta").fetchall() == [(agent_id,)]
 
 
 def test_existing_agent_projection_survives_provider_failure(

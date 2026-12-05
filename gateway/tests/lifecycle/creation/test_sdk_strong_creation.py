@@ -166,7 +166,7 @@ def test_bearer_and_cookie_share_principal_but_revocation_blocks_replay(
     assert db_conn.execute("SELECT count(*) FROM agents").fetchone() == (1,)
 
 
-@pytest.mark.usefixtures("sdk_environment")
+@pytest.mark.usefixtures("sdk_environment", "sdk_model_owner")
 def test_changed_sdk_context_same_principal_key_conflicts(
     client: TestClient,
     db_conn: psycopg.Connection,
@@ -177,6 +177,7 @@ def test_changed_sdk_context_same_principal_key_conflicts(
     original = replay_sdk_write(
         "context",
         meiva.agents.spawn,
+        config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
         prompt="same raw inputs",
     )
     machine_identity.set(name="another-machine")
@@ -184,6 +185,7 @@ def test_changed_sdk_context_same_principal_key_conflicts(
         replay_sdk_write(
             "context",
             meiva.agents.spawn,
+            config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
             prompt="same raw inputs",
         )
     assert changed.value.response.status_code == 409
@@ -191,14 +193,19 @@ def test_changed_sdk_context_same_principal_key_conflicts(
     assert {request.url.path for request in wire.requests} == {PATH}
 
 
-@pytest.mark.usefixtures("sdk_environment")
+@pytest.mark.usefixtures("sdk_environment", "sdk_model_owner")
 def test_sdk_spawn_defaults_to_hidden_with_user_credentials(
     db_conn: psycopg.Connection,
     wire: AppTransport,
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:
     machine_identity.set(name="local-test")
-    agent_id = replay_sdk_write("hidden-birth", meiva.agents.spawn, prompt="one goal")
+    agent_id = replay_sdk_write(
+        "hidden-birth",
+        meiva.agents.spawn,
+        config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
+        prompt="one goal",
+    )
 
     assert db_conn.execute(
         "SELECT display_to_user FROM agents_meta WHERE id=%s", (agent_id,)

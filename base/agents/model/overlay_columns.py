@@ -4,7 +4,7 @@ from typing import NamedTuple
 from base.api_contracts.agent_contract import Harness
 from base.packages.plugins.plugin_errors import InvalidConfigOverlay
 
-__all__ = ["COLUMN_OVERLAY_KEYS", "OverlayColumns", "split_overlay_columns"]
+__all__ = ["COLUMN_OVERLAY_KEYS", "OverlayColumns", "require_spawn_model", "split_overlay_columns"]
 
 
 # meiva:note
@@ -47,3 +47,13 @@ def split_overlay_columns(overlay: Mapping[str, object] | None) -> OverlayColumn
         raise InvalidConfigOverlay(
             f"overlay key 'harness' value {raw!r} is not a harness; legal values: {legal}"
         ) from None
+
+
+def require_spawn_model(config: Mapping[str, object] | None) -> str:
+    model = config.get("llm_model") if config else None
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError(
+            "config.llm_model must be explicitly provided in spawn request. "
+            "See meiva/rulings/model/model-and-provider-policy.md in shared memory."
+        )
+    return model

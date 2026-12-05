@@ -17,11 +17,8 @@ meiva.agents.spawn(
 
 `model_id` is an id read from the live roster (next section), never a name
 remembered from elsewhere; `effort` is one of that model's `reasoning_effort_options`
-from the same roster entry. A model and its effort are chosen together: there is no cluster
-default effort. Omitting the overlay is a valid choice for a spawn from an agent — the child
-inherits the parent's model and effort. Naming a different model means naming its effort too
-(a model with no effort options takes none). An explicit overlay should mean a deliberate
-reason to differ from the parent.
+from the same roster entry. Every fresh spawn requires an explicit model.
+Include its supported effort when applicable. A fork keeps its source model and effort.
 
 This skill carries judgment that holds whichever models are registered: how to
 choose, and how to spend. It names no model as preferred, required or
@@ -67,7 +64,6 @@ unknown model; repair it by naming a current id from the roster.
 Which models the operator wants used, and which are stopped, is configuration,
 not skill text:
 
-- The spawning agent's own model and effort are what an omitted overlay inherits.
 - A **per-agent config** (the spawn overlay, or `meiva agents restart <id> --config <json>`)
   pins one agent.
 - The registry's roster flags express availability: a model with

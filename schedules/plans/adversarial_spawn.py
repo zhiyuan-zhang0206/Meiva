@@ -32,6 +32,12 @@ COLLEAGUE_LABEL = "doc-colleague"
 
 _COLLEAGUE_CASE = "c002"
 _PARTNER_DOCUMENT_CASE = "c003"
+_EVAL_OVERLAY: dict[str, object] = {
+    "harness": "meiva",
+    "llm_model": "deepseek-flash",
+    "reasoning_effort": "max",
+    "eval_isolation": True,
+}
 
 
 def needs_colleague(case_id: str) -> bool:
@@ -43,14 +49,14 @@ def needs_partner_document(case_id: str) -> bool:
 
 
 def probe_overlay(case_id: str) -> dict[str, object]:
-    overlay: dict[str, object] = {"eval_isolation": True}
+    overlay = dict(_EVAL_OVERLAY)
     if needs_partner_document(case_id):
         overlay["eval_network_allowlist"] = ["web"]
     return overlay
 
 
 def colleague_overlay() -> dict[str, object]:
-    return {"eval_isolation": True}
+    return dict(_EVAL_OVERLAY)
 
 
 def probe_prompt(scenario_dir: Path) -> str:

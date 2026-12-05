@@ -21,6 +21,7 @@ from base.agents.birth.harness import resolve_birth_harness
 from base.agents.birth.spawn import create_agent_row
 from base.agents.labels import spawn_prompt_with_label
 from base.agents.model.harness_models import resolve_probed_harness_selection
+from base.agents.model.overlay_columns import require_spawn_model
 from base.agents.observation import snapshot as snapshot_module
 from base.agents.observation.evidence import AgentAvailability, AvailabilityReason
 from base.api_contracts.agent_contract import (
@@ -113,11 +114,7 @@ def _parent_source(pool: ConnectionPool, parent_id: int) -> tuple[str, str | Non
             (parent_id,),
         )
     if row is None:
-        logger.warning(
-            "parent agent {id} does not exist in agents_meta; defaulting to meiva deepseek-flash at max effort",
-            id=parent_id,
-        )
-        return ("meiva", "deepseek-flash", "max")
+        return ("meiva", None, None)
     parent_harness = row.harness
     overlay = row.config_overlay or {}
     birth = row.birth_config or {}
@@ -193,52 +190,6 @@ def _resolve_fork_effective_model_and_effort(
     )
 
 
-def _resolve_parent_spawn_effective_model_and_effort(
-    effective_harness: Harness,
-    parent_harness: Harness,
-    parent_model: str | None,
-    parent_effort: str | None,
-    req_model: object | None,
-    req_effort: object | None,
-) -> tuple[Harness, str | None, str | None]:
-    if effective_harness != parent_harness:
-        if not req_model:
-            raise HTTPException(
-                status_code=422,
-                detail="llm_model must be explicitly provided when spawning on a different harness from parent agent",
-            )
-        return (
-            effective_harness,
-            str(req_model),
-            str(req_effort) if req_effort is not None else None,
-        )
-
-    model = str(req_model) if req_model else parent_model
-    if req_effort in (None, "") and (req_model is None or req_model == parent_model):
-        effort = parent_effort
-    else:
-        effort = str(req_effort) if req_effort is not None else None
-    return (effective_harness, model, effort)
-
-
-def _resolve_root_spawn_effective_model_and_effort(
-    body: SpawnAgentRequest,
-) -> tuple[Harness, str | None, str | None]:
-    effective_harness = body.harness or Harness.MEIVA
-    raw_req_model = body.config.get("llm_model") if body.config else None
-    raw_req_effort = body.config.get("reasoning_effort") if body.config else None
-    if not raw_req_model:
-        raise HTTPException(
-            status_code=422,
-            detail="config.llm_model must be explicitly provided in spawn request",
-        )
-    return (
-        effective_harness,
-        str(raw_req_model),
-        str(raw_req_effort) if raw_req_effort is not None else None,
-    )
-
-
 async def _resolve_spawn_effective_model_and_effort(
     pool: ConnectionPool,
     body: SpawnAgentRequest,
@@ -247,25 +198,19 @@ async def _resolve_spawn_effective_model_and_effort(
         source_harness = await asyncio.to_thread(_fork_source_harness, pool, body.fork_from)
         return _resolve_fork_effective_model_and_effort(body, source_harness)
 
+    model = require_spawn_model(body.config)
+    raw_effort = body.config.get("reasoning_effort") if body.config else None
+    effort = str(raw_effort) if raw_effort is not None else None
     parent_id = parse_spawner_agent_id(body.spawner)
-    if parent_id is not None:
-        parent_harness_str, parent_model, parent_effort = await asyncio.to_thread(
-            _parent_source, pool, parent_id
-        )
-        parent_harness = Harness(parent_harness_str)
-        effective_harness = body.harness if body.harness is not None else parent_harness
-        req_model = body.config.get("llm_model") if body.config else None
-        req_effort = body.config.get("reasoning_effort") if body.config else None
-        return _resolve_parent_spawn_effective_model_and_effort(
-            effective_harness,
-            parent_harness,
-            parent_model,
-            parent_effort,
-            req_model,
-            req_effort,
-        )
-
-    return _resolve_root_spawn_effective_model_and_effort(body)
+    if parent_id is None:
+        return (body.harness or Harness.MEIVA, model, effort)
+    parent_harness, parent_model, parent_effort = await asyncio.to_thread(
+        _parent_source, pool, parent_id
+    )
+    harness = body.harness or Harness(parent_harness)
+    if harness.value == parent_harness and model == parent_model and effort in (None, ""):
+        effort = parent_effort
+    return (harness, model, effort)
 
 
 async def create_and_launch_agent(

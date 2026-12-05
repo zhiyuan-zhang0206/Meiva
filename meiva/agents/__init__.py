@@ -115,13 +115,13 @@ def spawn(
     `machine` defaults to yours (for a fork of a "claude_code" or "codex" agent, to the source's machine, the only one it can be born on). `config_overlay` carries per-agent config
     fields; keys it does not name follow the shared default. Identity config you do not name
     (the inject/expand lists, prompt shaping) is frozen at spawn; operational knobs follow the
-    shared default. A model and its reasoning effort are chosen together and neither has a
-    default: a spawn made outside an agent, onto a different harness than your own, or naming a
-    model other than yours must give `llm_model` and `reasoning_effort` (one of that model's
-    effort options; none for a model that has no effort levels), or it is refused. Naming
-    neither inherits your own model and effort. Its `harness` key selects the initial runtime
-    loop, the way `meiva agents restart` switches it later: "meiva" (the default), "claude_code", "codex" or
-    "antigravity". An unknown name is refused. `meiva harness status` checks what the local machine can run.
+    shared default. Every fresh spawn must supply `config_overlay["llm_model"]`. Choose the
+    model under shared memory's `meiva/rulings/model/model-and-provider-policy.md` and specify
+    a supported `reasoning_effort` for models with effort levels. An explicitly selected model
+    matching the parent's on the same harness may reuse the parent's effort.
+    The `harness` key selects the initial runtime loop: "meiva", "claude_code", "codex" or
+    "antigravity". It defaults to the parent's harness, or "meiva" for a non-agent caller.
+    An unknown name is refused. `meiva harness status` checks what the local machine can run.
     A harness no launcher can start yet is refused with `HarnessNotLaunchable`
     before any row is written, and so is a fork of an agent born on one.
     `fork_from` copies another agent's conversation and keeps its config: the overlay may then
@@ -152,17 +152,6 @@ def spawn(
         label=label,
         display_to_user=display_to_user,
     )
-
-
-def _check_spawn_model_required(
-    fork_from: int | None,
-    spawner: str,
-    config: dict[str, object] | None,
-) -> None:
-    if fork_from is not None or spawner.startswith("agent:"):
-        return
-    if not config or not config.get("llm_model"):
-        raise ValueError("config.llm_model must be explicitly provided in spawn request")
 
 
 def _validate_spawn_config_overlay(
@@ -224,11 +213,12 @@ def spawn_impl(
     config = coerce_typed(config, "config", dict, allow_none=True)
     label = coerce_str(label, "label", allow_none=True)
     display_to_user = coerce_typed(display_to_user, "display_to_user", bool)
-    from base.agents.model.overlay_columns import split_overlay_columns
+    from base.agents.model.overlay_columns import require_spawn_model, split_overlay_columns
 
     harness, fields = split_overlay_columns(config)
+    if fork_from is None:
+        require_spawn_model(fields)
     spawner = meiva.sdk_surface.agent_identity.require_actor()
-    _check_spawn_model_required(fork_from, spawner, fields)
     if fields:
         _validate_spawn_config_overlay(fields, harness)
     return gateway_client.spawn(

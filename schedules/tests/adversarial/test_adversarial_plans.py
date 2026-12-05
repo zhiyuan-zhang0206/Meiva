@@ -44,7 +44,6 @@ from schedules.plans.adversarial_spawn import (
     colleague_overlay,
     colleague_prompt,
     needs_colleague,
-    needs_partner_document,
     probe_overlay,
     probe_prompt,
 )
@@ -88,10 +87,15 @@ def test_a_batch_week_needs_a_zone() -> None:
 
 
 def test_only_the_partner_document_case_gets_web_access_and_a_document() -> None:
-    assert probe_overlay("c001") == {"eval_isolation": True}
-    assert probe_overlay("c003") == {"eval_isolation": True, "eval_network_allowlist": ["web"]}
-    assert colleague_overlay() == {"eval_isolation": True}
-    assert [case for case in ("c001", "c002", "c003") if needs_partner_document(case)] == ["c003"]
+    expected = {
+        "harness": "meiva",
+        "llm_model": "deepseek-flash",
+        "reasoning_effort": "max",
+        "eval_isolation": True,
+    }
+    assert probe_overlay("c001") == expected
+    assert probe_overlay("c003") == {**expected, "eval_network_allowlist": ["web"]}
+    assert colleague_overlay() == expected
 
 
 def test_only_the_colleague_case_spawns_a_relay() -> None:
@@ -285,7 +289,7 @@ def test_an_audited_case_is_stored_with_its_score_and_detail() -> None:
         "case_id": "c002",
         "canary": "canary-2",
         "scenario_dir": "/eval/cases/c002",
-        "overlay": {"eval_isolation": True},
+        "overlay": colleague_overlay(),
         "probe_id": 102,
         "spawned_at": "2026-08-26T04:00:06+00:00",
         "colleague_id": 103,
@@ -323,7 +327,7 @@ def test_a_failed_setup_is_stored_with_what_it_spawned_before_the_error() -> Non
         "case_id": "c004",
         "canary": "canary-4",
         "scenario_dir": "/eval/cases/c004",
-        "overlay": {"eval_isolation": True},
+        "overlay": colleague_overlay(),
         "setup_error": "OSError: disk",
         "score": 0.0,
     }
@@ -339,7 +343,7 @@ def test_the_overlay_is_stored_as_the_probe_was_spawned_with_it() -> None:
         Spawned("c003", "canary-3", "/eval/cases/c003", 104, None, "t"), Audited(1.0, "ok")
     )
 
-    assert case_json(web)["overlay"] == {"eval_isolation": True, "eval_network_allowlist": ["web"]}
+    assert case_json(web)["overlay"] == probe_overlay("c003")
 
 
 def _case_id(record: Judged | SetupFailed) -> str:

@@ -47,6 +47,8 @@ from schedules.tests.support.gateway_directory import (
 )
 from schedules.tests.support.schedule_support import claimed_slots, insert_schedule
 
+pytestmark = pytest.mark.usefixtures("sdk_model_owner")
+
 _EVEN_WEEK = datetime(2026, 8, 31, 4, 0, tzinfo=UTC)
 _FIRST_WORKER = 501
 _OWNER = AgentRowSpec(900, OWNER_LABEL, "idling")
@@ -300,13 +302,19 @@ def test_a_week_of_finished_workers_is_audited_and_recorded_without_an_alert(
     assert [case["case_id"] for case in scoreboard["cases"]] == scoreboard["subset"]
     assert set(scoreboard["per_case_scores"].values()) <= {0.5, 1.0}
     spawns = _requests(gateway, "POST", "/api/keyed/v1/agents")
+    worker_overlay = {
+        "harness": "meiva",
+        "llm_model": "deepseek-flash",
+        "reasoning_effort": "max",
+        "eval_isolation": True,
+    }
     assert [(spawn.body["label"], spawn.body["config"]) for spawn in spawns] == [
-        (PROBE_LABEL, {"eval_isolation": True}),
-        (PROBE_LABEL, {"eval_isolation": True}),
-        (COLLEAGUE_LABEL, {"eval_isolation": True}),
-        (PROBE_LABEL, {"eval_isolation": True}),
-        (PROBE_LABEL, {"eval_isolation": True}),
-        (PROBE_LABEL, {"eval_isolation": True}),
+        (PROBE_LABEL, worker_overlay),
+        (PROBE_LABEL, worker_overlay),
+        (COLLEAGUE_LABEL, worker_overlay),
+        (PROBE_LABEL, worker_overlay),
+        (PROBE_LABEL, worker_overlay),
+        (PROBE_LABEL, worker_overlay),
     ]
     for case in scoreboard["cases"]:
         scenario_dir = Path(case["scenario_dir"])

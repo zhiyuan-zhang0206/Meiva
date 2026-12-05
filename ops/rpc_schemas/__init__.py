@@ -192,13 +192,10 @@ class SpawnAgentRequest(BaseModel):
             if self.prompt is None:
                 raise ValueError("prompt required when prompt_source is given")
             validate_source(self.prompt_source)
-        is_agent_spawner = self.spawner.startswith("agent:") and self.spawner != "agent:"
-        if (
-            self.fork_from is None
-            and not is_agent_spawner
-            and (not self.config or not self.config.get("llm_model"))
-        ):
-            raise ValueError("config.llm_model must be explicitly provided in spawn request")
+        if self.fork_from is None:
+            from base.agents.model.overlay_columns import require_spawn_model
+
+            require_spawn_model(self.config)
         return self
 
 

@@ -45,6 +45,8 @@ from schedules.plans.directory_plan import ReportRecipient
 from schedules.tests.support.gateway_directory import AgentRowSpec, DirectoryPage, serve_gateway
 from schedules.tests.support.schedule_support import claimed_slots, insert_schedule
 
+pytestmark = pytest.mark.usefixtures("sdk_model_owner")
+
 _SCHEDULES = Path(__file__).resolve().parents[2]
 _SCRIPT = _SCHEDULES / "debt-sweep-daily-schedule.py"
 _SLOT = datetime(2026, 9, 21, 22, 30, tzinfo=UTC)

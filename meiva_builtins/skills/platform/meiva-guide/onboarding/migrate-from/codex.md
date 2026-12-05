@@ -22,7 +22,7 @@ one-shot `codex exec` runs, cloud tasks, and a GitHub Action. It reads
 | MCP (`[mcp_servers]` in config.toml) | Same MCP standard; `meiva mcp` per machine | |
 | Skills (`SKILL.md`) | Same standard — `meiva skill install <git-url-or-path>` | |
 | Project trust (`[projects."<abs>"] trust_level`) | N/A — agents run under your platform account; no per-project trust prompts | |
-| Cloud tasks (`codex --cloud`) | Multi-machine cluster: `meiva.agents.spawn(..., machine="<name>")` | |
+| Cloud tasks (`codex --cloud`) | Multi-machine cluster: `meiva.agents.spawn(..., machine="<name>", config_overlay=...)` | |
 | GitHub Action | No equivalent shipped — Meiva's automation path is declarative schedules; CI stays CI, agents do the agentic work | |
 | `codex login` | Platform auth — no per-agent ChatGPT/API login | |
 

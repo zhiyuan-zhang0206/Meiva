@@ -131,6 +131,11 @@ def run(handoff: Path, tasks: list[dict[str, str]]) -> dict:
         _save(state_path, state)
         envelope = {"task_id": task_id, "input_hash": digest, "result": {}}
         peer_id = meiva.agents.spawn(
+            config_overlay={
+                "harness": "meiva",
+                "llm_model": "deepseek-flash",
+                "reasoning_effort": "max",
+            },
             prompt=(
                 f"{prompt}\n\nWrite your result atomically to {path}: write a temporary file "
                 "and replace the target when complete. Use this JSON envelope, filling result "

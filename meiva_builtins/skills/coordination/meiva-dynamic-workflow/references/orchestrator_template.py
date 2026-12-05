@@ -63,6 +63,11 @@ for task in SUB_TASKS:
     Path(task["handoff_path"]).unlink(missing_ok=True)
 
     wid = meiva.agents.spawn(
+        config_overlay={
+            "harness": "meiva",
+            "llm_model": "deepseek-flash",
+            "reasoning_effort": "max",
+        },
         prompt=task["prompt"].format(handoff_file=task["handoff_path"]),
     )
     worker_ids[task["id"]] = wid
