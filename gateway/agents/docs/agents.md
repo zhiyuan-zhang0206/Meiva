@@ -7,8 +7,8 @@ agent host; an HTTP acceptance does not prove that execution completed.
 
 Directory, launch receipts, history rendering and understanding requests retain narrow
 readers from their gateway
-lifespan's `ConfigBoot`. Window limits, retained depth, model defaults and clock
-policy are read at the original operation boundaries; another lifespan's overlay
+lifespan's `ConfigBoot`. Window limits, retained depth and clock policy are read
+at the original operation boundaries; another lifespan's overlay
 cannot alter them. A gateway profile without the agent domain reads understanding
 switches freshly from its own authority's unit file, preserving the field defaults.
 

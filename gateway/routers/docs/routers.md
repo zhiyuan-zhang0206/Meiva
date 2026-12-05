@@ -31,7 +31,7 @@ OKF viewer. Fleet graph keeps its route-local query.
 ### Cluster & configuration
 - **cluster** (`/api/cluster/*`) — cluster status, multi-machine roster, admin events, and maintenance control (admin contracts: [Ops Surfaces (cluster admin + stats dashboard)](../../cluster/docs/ops-surfaces.md))
 - **bootstrap** (`/api/bootstrap`) — agent-runner registration handshake (returns cluster config; `MEIVA_DB_URL` is the credential-free endpoint, never a login, and the human secret is never served; admits a unit's machine API token)
-- **configuration** (`/api/config*`) — [runtime config and the default model](../configuration/README.md)
+- **configuration** (`/api/config*`) — [runtime config and model-specific settings](../configuration/README.md)
 - **settings** (`/api/settings`) — frontend user preference KV store (`user_settings` table)
 - **frontend_telemetry** (`POST /api/frontend-telemetry`) — user-modeling telemetry ingest: validates a batch of tracked frontend interactions (page/element/session_id/key/value, no free text) and emits one `frontend_interaction` event per accepted interaction into the unified stream (per-session rate-limit backstop)
 - **inventory** (`/api/inventory`) — cross-machine plugin + MCP enable/disable panel

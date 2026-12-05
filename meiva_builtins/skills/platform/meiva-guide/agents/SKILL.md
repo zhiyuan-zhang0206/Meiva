@@ -150,9 +150,9 @@ meiva schedules cancel <schedule_id>
 ```
 
 `get` reports `harness`, effective `llm_model`, `reasoning_effort`, and the stored
-`config_overlay`. Effective model and effort include birth pins and model defaults;
-the overlay is the explicit override map. Model projections can be unknown when
-the catalog is unavailable. The startup identity header carries the current harness,
+`config_overlay`. The effective model comes from the overlay or birth pin, and the
+selected model's tuning can supply an unset effort. The model projection can be
+unknown when the stored pin or catalog is unavailable. The startup identity header carries the current harness,
 model and non-empty reasoning effort too. No new Python SDK query is needed.
 Use `inbox` to read lifecycle notices and `schedules ls` to inspect pending attempts;
 keep the returned schedule ID so you can cancel an attempt before it fires.
@@ -266,8 +266,8 @@ meiva.agents.spawn(
 )
 ```
 
-Per-agent config is snapshotted into the agent row at spawn; a later
-cluster-default change does not affect agents already spawned.
+The agent's model selection is stored on its row at spawn. Live settings
+without per-agent overrides continue to follow cluster configuration.
 
 To change an agent's config after spawn, run
 `meiva agents restart <id> --message "<reason>" --config <json>`.

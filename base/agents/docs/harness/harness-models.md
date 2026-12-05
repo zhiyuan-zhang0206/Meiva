@@ -60,11 +60,11 @@ after thread resume; Antigravity resolves `<model>-<effort>`
 authentication and do not construct a native chat model or require its provider
 API key.
 
-New external births stamp `harness_model_selection: 1` in `birth_config` along
-with the probed default `llm_model` and `reasoning_effort` when not overridden.
-Only version `1` opts those pins into CLI execution; older rows without the
-stamp retain the adapter/CLI's original defaults on resume, and unknown
-selection versions fail explicitly.
+New external births validate the requested `llm_model` and applicable effort
+against the target harness probe. The birth stamps `harness_model_selection: 1`
+to opt the stored pins into CLI execution. Older rows without that stamp
+retain the adapter's original CLI selection on resume. Unknown selection
+versions fail explicitly.
 
 For usage billing and non-`meiva` context-window reads (`token-usage`,
 `context-breakdown`), `resolve_harness_catalog_model` preserves exact catalog

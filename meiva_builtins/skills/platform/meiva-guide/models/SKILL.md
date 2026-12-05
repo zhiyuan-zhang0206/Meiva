@@ -154,10 +154,9 @@ or Antigravity reads images and files with its CLI's own read tools.)
 
 - Don't hand an open-ended judgment task to any model and trust the output
   unverified — pair breadth with a cross-checking wave.
-- Don't scatter hardcoded model names where the cluster default would do —
-  an explicit overlay should mean a deliberate choice.
-- Don't trust a model name from an old spawn, an old chat, or a stale doc —
-  enumerate first (`GET /api/models` or the registry).
-- Don't write model policy (preferred, required or stopped models) into a
-  skill; it belongs to the cluster default, the per-agent config and the
-  registry's roster flags.
+- Select a model explicitly for each fresh spawn and store the choice in
+  the agent's overlay.
+- Verify model IDs from old spawns, chats or docs against the live roster
+  (`GET /api/models` or the registry).
+- Keep model policy in per-agent configuration and the registry's roster
+  flags.

@@ -86,25 +86,15 @@ A healthy catalog retains the existing capability policy: registered model
 metadata, then plugin-prefix vision, then text-only when no prefix matches.
 This read does not impose spawn admission or credential checks on historical rows.
 
-`supports_vision` is required and nullable on both wire projections. With an
-unavailable catalog it is null, not false, and no default model is guessed or
-read. Stored map structure and model-pin types are checked before this branch;
-database failures and lifecycle/observation enum validation still propagate.
-Unknown capability does not change agent status, ownership evidence, pagination,
-or the live roster's ancestor closure. A missing agent is still missing.
+`supports_vision` is required and nullable on both wire projections. An
+unavailable catalog leaves it and the resolved model and effort fields null.
+Stored map structure and model-pin types are checked before catalog resolution.
+Database failures and lifecycle/observation enum validation still propagate.
 
-Agent cards and snapshots share overlay > birth > live model resolution. A missing
-catalog makes only the resolved model fields null — `supports_vision`, and the card's
-`llm_model` / `reasoning_effort`; it cannot hide malformed stored model pins, database
-errors or invalid agent enums.
-
-Cards also report the two facts a reader needs before opening the inspector:
-`llm_model` (the pin, else the caller's default, settled one hop past a registered
-withdrawal) and `reasoning_effort` (the pin, else that model's own tuned default, read
-through `registry.resolve_setting` — an unset effort is a value, never a blank).
-Both are required and nullable, both come from the same pins the capability
-projection uses, and a harness-provided model id the catalog does not know keeps
-its pinned effort and reports it under its own name.
+Cards report `llm_model` from the same pins the capability projection uses.
+`reasoning_effort` comes from the stored pin or the selected model's tuned
+value through `registry.resolve_setting`. Both fields are required and nullable.
+An unregistered harness model keeps its own ID and pinned effort.
 
 Database read failure in `agent_model_target` retains its separate historical
 contract: it logs the error and returns the caller's explicit fallback. That

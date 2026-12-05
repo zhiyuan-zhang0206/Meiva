@@ -9,9 +9,10 @@ parent's effort. Reasoning effort has no cluster default. `reasoning_effort`
 remains a Settings field only as the per-agent pin (`scope="agent"`, read-only
 in the cluster settings).
 
-`model_config.py` validates the final agent configuration: spawn overlays over
-current birth defaults (or a fork's inherited stamp), and restart edits over
-the stored overlay and birth stamp. Ordinary, guarded and self restart check
+`model_config.py` validates the agent configuration assembled for birth or
+restart. Fresh spawns use the requested model. A fork can inherit the source
+configuration. Restart edits take precedence over the stored overlay and birth
+stamp. Ordinary, guarded and self restart check
 model/effort changes under the row lock before persisting configuration or a
 restart command. Config edits skip credential checks; launch validates keys
 against its saved birth configuration. The birth transaction rechecks its
@@ -22,10 +23,9 @@ or `harness`. It merges the proposed overlay over the stored overlay and birth
 stamp while holding the metadata row lock; when switching onto an external
 harness, prior-harness model and effort pins do not carry over unless explicitly
 named in the overlay, and selection resolves against the machine's live probed
-`ProbedHarnessModel` list. Legacy native rows without a pinned model use the
-caller's explicit current default; pinned rows retain their model. Unsupported
-model/effort combinations raise `InvalidModelConfig` before configuration or
-restart writes. Guarded receipt replay precedes validation.
+`ProbedHarnessModel` list. A restart of a row without a model pin requires an
+explicit `llm_model` to repair it. Missing model pins and unsupported model/effort
+combinations raise `InvalidModelConfig` before configuration or restart writes. Guarded receipt replay precedes validation.
 
 `validate_model_config` checks native catalog membership and exact effort on
 `Harness.MEIVA`, while admitting non-blank string `llm_model` and string/empty
@@ -43,7 +43,7 @@ Gateway admission retains its 422 refusal before forwarding; runner
 membership and provider validation retain typed `InvalidModelConfig` 400 errors
 before entering the write transaction. Guarded native receipt replay precedes
 fresh validation, preserving the original accepted command. SDK and native
-acceptance pass catalog, override and current-default inputs explicitly.
+acceptance pass the catalog and override inputs explicitly.
 
 Tuning resolution receives explicit values from its caller. A display caller in
 a profile without the owning settings domain supplies no explicit value and
