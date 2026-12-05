@@ -58,8 +58,7 @@ WITH columns(relation, expected) AS (
             'content_digest:text!', 'source_offset:bigint!'
         ]),
         ('public.runtime_record_refresh_intents', ARRAY[
-            'binding_id:uuid!', 'source_kind:text!', 'source_key:text!',
-            'announced_at:timestamp with time zone'
+            'binding_id:uuid!', 'source_kind:text!', 'source_key:text!'
         ])
 ), indexes(index_name, definition) AS (
     VALUES
@@ -85,10 +84,7 @@ WITH columns(relation, expected) AS (
          'USING btree (binding_id, source_kind, fact_key)'),
         ('runtime_record_refresh_intents_pkey',
          'CREATE UNIQUE INDEX runtime_record_refresh_intents_pkey ON public.runtime_record_refresh_intents '
-         'USING btree (binding_id, source_kind, source_key)'),
-        ('runtime_record_refresh_intents_pending_idx',
-         'CREATE INDEX runtime_record_refresh_intents_pending_idx ON public.runtime_record_refresh_intents '
-         'USING btree (binding_id, source_kind, source_key) WHERE (announced_at IS NULL)')
+         'USING btree (binding_id, source_kind, source_key)')
 )
 SELECT NOT EXISTS (
     SELECT FROM columns c

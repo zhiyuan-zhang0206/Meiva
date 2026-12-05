@@ -99,7 +99,7 @@ async def announce_refreshes(
             SELECT b.agent_id,i.binding_id,i.source_kind,i.source_key
             FROM runtime_record_refresh_intents i
             JOIN runtime_record_bindings b USING (binding_id)
-            WHERE b.machine=%s AND i.announced_at IS NULL
+            WHERE b.machine=%s
             ORDER BY i.binding_id, i.source_kind, i.source_key LIMIT %s
             """,
             (machine, limit),
@@ -111,9 +111,8 @@ async def announce_refreshes(
             async with async_write_transaction(pool) as conn:
                 _ = await conn.execute(
                     """
-                    UPDATE runtime_record_refresh_intents SET announced_at=clock_timestamp()
+                    DELETE FROM runtime_record_refresh_intents
                     WHERE binding_id=%s AND source_kind=%s AND source_key=%s
-                      AND announced_at IS NULL
                     """,
                     (entry.binding_id, entry.source_kind, entry.source_key),
                 )
