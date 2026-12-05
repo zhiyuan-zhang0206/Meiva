@@ -90,8 +90,8 @@ def _create_plugin_schedule(
         "INSERT INTO schedules "
         "(name, description, script, command, enabled, status, machine, owner_plugin, "
         "secret_env_vars, trigger_kind, cron_expr, interval_seconds, timezone, timeout_seconds, "
-        "on_owner_terminate, next_launch_at) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'keep', %s) "
+        "next_launch_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
         "RETURNING id",
         (
             spec.name,
@@ -218,7 +218,7 @@ def _update_plugin_schedule(
         "UPDATE schedules SET machine = %s, description = %s, script = %s, command = %s, "
         "secret_env_vars = %s, trigger_kind = %s, run_at = NULL, cron_expr = %s, "
         "interval_seconds = %s, timezone = %s, timeout_seconds = %s, "
-        "on_owner_terminate = 'keep', status = %s, last_error = NULL, next_launch_at = %s, "
+        "status = %s, last_error = NULL, next_launch_at = %s, "
         "updated_at = %s, desired_revision = desired_revision + 1, launch_count = 0, "
         "launch_generation = CASE WHEN %s THEN NULL ELSE launch_generation END "
         "WHERE id = %s",

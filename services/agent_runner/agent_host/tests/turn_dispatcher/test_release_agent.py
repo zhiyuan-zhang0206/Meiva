@@ -35,10 +35,10 @@ def _seed(db_conn: psycopg.Connection) -> tuple[int, int]:
     _ = db_conn.execute("UPDATE agents_meta SET session_index = 1 WHERE id = %s", (target,))
     _ = db_conn.execute(
         "INSERT INTO schedules (name, script, command, machine, owner_agent_id, "
-        "trigger_kind, interval_seconds, on_owner_terminate) "
-        "VALUES ('cancel', '', 'pass', 'claim-test', %s, 'every', 60, 'cancel'), "
-        "('keep', '', 'pass', 'claim-test', %s, 'every', 60, 'keep')",
-        (target, target),
+        "trigger_kind, interval_seconds) "
+        "VALUES ('owned', '', 'pass', 'claim-test', %s, 'every', 60), "
+        "('system', '', 'pass', 'claim-test', NULL, 'every', 60)",
+        (target,),
     )
     db_conn.commit()
     return target, existing_chat
@@ -50,9 +50,10 @@ def _check_retained_state(db_conn: psycopg.Connection, target: int, existing_cha
         (target,),
     ).fetchone() == ("idling", False, None)
     assert db_conn.execute(
-        "SELECT name, enabled, status FROM schedules WHERE owner_agent_id = %s ORDER BY name",
+        "SELECT name, enabled, status FROM schedules WHERE owner_agent_id = %s OR name = 'system' "
+        "ORDER BY name",
         (target,),
-    ).fetchall() == [("cancel", False, "cancelled"), ("keep", True, "stopped")]
+    ).fetchall() == [("owned", False, "cancelled"), ("system", True, "stopped")]
     assert db_conn.execute(
         "SELECT content, source, payload->>'passive' FROM inbound_messages "
         "WHERE agent_id = %s AND kind = 'system_note'",

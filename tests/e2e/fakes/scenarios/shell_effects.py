@@ -153,7 +153,7 @@ from pathlib import Path
 fire_at = datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=30)
 wid = meiva.schedules.at(
     fire_at, message="TERMINATED-WATCHER-MUST-NOT-FIRE",
-    name="e2e-terminate", on_owner_terminate="cancel",
+    name="e2e-terminate",
 )
 Path({str(root / "termination-watcher")!r}).write_text(
     f"{{wid.id}}\\n{{fire_at.timestamp()}}\\n"

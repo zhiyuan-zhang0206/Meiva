@@ -36,7 +36,6 @@ def _row(**changes: object) -> dict[str, object]:
         "interval_seconds": 60,
         "timezone": "Asia/Shanghai",
         "timeout_seconds": 600,
-        "on_owner_terminate": "cancel",
         "next_launch_at": "2026-11-17T00:01:00Z",
     }
     row.update(changes)

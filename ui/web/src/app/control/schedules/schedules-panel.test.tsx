@@ -32,7 +32,6 @@ const SCHEDULE: ScheduleSummary = {
   cron_expr: null,
   timezone: "UTC",
   timeout_seconds: 600,
-  on_owner_terminate: "keep",
   next_launch_at: "2026-06-29T10:00:00Z",
 };
 

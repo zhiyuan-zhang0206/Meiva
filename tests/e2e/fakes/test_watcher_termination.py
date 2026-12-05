@@ -33,7 +33,6 @@ async def test_termination_scenario_arms_one_owner_coupled_future_schedule(
     assert keywords == {
         "message": "TERMINATED-WATCHER-MUST-NOT-FIRE",
         "name": "e2e-terminate",
-        "on_owner_terminate": "cancel",
     }
     # meiva:note
     # Schedule ownership defaults to this agent; the persisted handle must be the

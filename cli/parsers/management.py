@@ -205,7 +205,6 @@ def _add_create_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     parser.add_argument("--target-agent-id", type=int, default=None)
     parser.add_argument("--timezone", default=None, help="IANA timezone; defaults to cluster zone")
     parser.add_argument("--timeout-seconds", type=int, default=600)
-    parser.add_argument("--on-owner-terminate", choices=("cancel", "keep"), default=None)
     parser.add_argument(
         "--machine", default=None, help="host machine (default: owner machine, else gateway)"
     )

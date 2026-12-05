@@ -28,7 +28,7 @@ OWNER_COL = "s.owner_agent_id"
 CREATED_BY_COL = "s.created_by_agent_id"
 TRIGGER_COLS = (
     "s.trigger_kind, s.run_at, s.cron_expr, s.interval_seconds, s.timezone, "
-    "s.timeout_seconds, s.on_owner_terminate, s.next_launch_at"
+    "s.timeout_seconds, s.next_launch_at"
 )
 PLACEMENT_COLS = (
     "m.name IS NOT NULL AS machine_registered, m.paused_at, m.pause_reason, "
@@ -59,7 +59,7 @@ MACHINE_PLACEMENT_QUERY = sql.SQL(
 SCHEDULE_STORE_COLS = (
     "id, name, description, command, enabled, status, last_error, created_at, updated_at, "
     "machine, owner_plugin, script, owner_agent_id, trigger_kind, run_at, cron_expr, "
-    "interval_seconds, timezone, timeout_seconds, on_owner_terminate, next_launch_at"
+    "interval_seconds, timezone, timeout_seconds, next_launch_at"
 )
 
 
@@ -135,7 +135,6 @@ def summary(
         interval_seconds=row.interval_seconds,
         timezone=row.timezone,
         timeout_seconds=row.timeout_seconds,
-        on_owner_terminate=row.on_owner_terminate,
         next_launch_at=row.next_launch_at,
         placement_status=placement.status,
         placement_reason=placement.reason,
@@ -169,7 +168,6 @@ def view(
         interval_seconds=projected.interval_seconds,
         timezone=projected.timezone,
         timeout_seconds=projected.timeout_seconds,
-        on_owner_terminate=projected.on_owner_terminate,
         next_launch_at=projected.next_launch_at,
         placement_status=projected.placement_status,
         placement_reason=projected.placement_reason,

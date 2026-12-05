@@ -34,7 +34,6 @@ UPDATABLE = (
     "machine",
     "owner_agent_id",
     "timeout_seconds",
-    "on_owner_terminate",
 )
 
 # meiva:note
@@ -69,7 +68,7 @@ class ControlPlan:
 
 # meiva:note
 # The requested fields that differ from the stored row (name, description, script, command,
-# enabled, placement, and lifecycle fields).
+# enabled, placement, and owner fields).
 def changed_fields(previous: ScheduleStoreRow, fields: Mapping[str, object]) -> dict[str, object]:
     current: dict[str, object] = {
         "name": previous.name,
@@ -80,7 +79,6 @@ def changed_fields(previous: ScheduleStoreRow, fields: Mapping[str, object]) -> 
         "machine": previous.machine,
         "owner_agent_id": previous.owner_agent_id,
         "timeout_seconds": previous.timeout_seconds,
-        "on_owner_terminate": previous.on_owner_terminate,
     }
     return {col: fields[col] for col in UPDATABLE if col in fields and fields[col] != current[col]}
 

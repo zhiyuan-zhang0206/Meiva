@@ -52,7 +52,7 @@ router = APIRouter()
 
 @router.post(
     "/api/agents/{agent_id}/release",
-    description="Reclaim a live agent's runtime, shells and cancel-on-owner-exit schedules.",
+    description="Reclaim a live agent's runtime and shells and cancel its unfinished schedules.",
 )
 async def post_agent_release(
     agent_id: int,

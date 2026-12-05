@@ -46,7 +46,6 @@ def _row(
         interval_seconds=60,
         timezone="UTC",
         timeout_seconds=600,
-        on_owner_terminate="keep",
         next_launch_at=None,
     )
 

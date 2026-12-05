@@ -349,7 +349,8 @@ def test_a_gateways_data_plane_step_that_fails_ends_the_preparation_with_its_cod
 # 2026-11-11: a gateway whose root survived the update (`--keep-shell-sessions`) found a live root
 # and refused the migrations the new code carries, so the whole production update stopped. With no
 # database-using service running (the stop took them down), the live start applies the pending
-# migrations through the cold path's own step. The pooler completion that follows has its own tests.
+# migrations through the cold path's own step. Restore the old schedule policy column
+# so the pending drop has its real input. The pooler completion has its own tests.
 def test_a_live_root_start_applies_the_pending_migrations_when_no_database_service_runs(
     start_run: StartRun,
     db_conn: psycopg.Connection,
@@ -358,7 +359,13 @@ def test_a_live_root_start_applies_the_pending_migrations_when_no_database_servi
 ) -> None:
     run = start_run
     cold, _spans = _cold(run)
-    forgotten = forget_newest_required_migration(db_conn)
+    pending = "20261205T041400_drop-schedule-owner-terminate"
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "ALTER TABLE schedules ADD COLUMN on_owner_terminate TEXT NOT NULL DEFAULT 'cancel' "
+            "CHECK (on_owner_terminate IN ('cancel', 'keep'))"
+        )
+        _ = db_conn.execute("DELETE FROM schema_migrations WHERE name = %s", (pending,))
     try:
         assert live_schema_behind(db_url), "the database lacks a migration the checkout carries"
 
@@ -371,11 +378,19 @@ def test_a_live_root_start_applies_the_pending_migrations_when_no_database_servi
         )
 
         assert rc == 0
-        assert f"applied 1 migration(s): ['{forgotten}']" in capsys.readouterr().out
+        assert f"applied 1 migration(s): ['{pending}']" in capsys.readouterr().out
         assert not live_schema_behind(db_url)
+        assert (
+            db_conn.execute(
+                "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+                "AND table_name = 'schedules' AND column_name = 'on_owner_terminate'"
+            ).fetchone()
+            is None
+        )
     finally:
-        db_conn.execute(
-            "INSERT INTO schema_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING", (forgotten,)
+        _ = db_conn.execute("ALTER TABLE schedules DROP COLUMN IF EXISTS on_owner_terminate")
+        _ = db_conn.execute(
+            "INSERT INTO schema_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING", (pending,)
         )
         db_conn.commit()
 

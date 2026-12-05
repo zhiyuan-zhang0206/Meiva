@@ -171,7 +171,6 @@ def cmd_schedules_create(
     owner_agent_id: int | None,
     timezone: str | None,
     timeout_seconds: int,
-    on_owner_terminate: str | None,
     machine: str | None = None,
     disabled: bool = False,
     idempotency_key: str,
@@ -199,7 +198,6 @@ def cmd_schedules_create(
         ("target_agent_id", target_agent_id),
         ("owner_agent_id", owner_agent_id),
         ("timezone", timezone),
-        ("on_owner_terminate", on_owner_terminate),
     ):
         if value is not None:
             body[key] = value
@@ -626,7 +624,6 @@ class _CreateOptions:
     owner_agent_id: int | None
     timezone: str | None
     timeout_seconds: int
-    on_owner_terminate: str | None
 
 
 @dataclass(frozen=True)
@@ -695,7 +692,6 @@ def h_schedules_create(args: argparse.Namespace) -> int:
         owner_agent_id=opts.owner_agent_id,
         timezone=opts.timezone,
         timeout_seconds=opts.timeout_seconds,
-        on_owner_terminate=opts.on_owner_terminate,
         machine=opts.machine,
         disabled=opts.disabled,
         idempotency_key=runtime_of(args).new_id(),

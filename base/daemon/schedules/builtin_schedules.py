@@ -279,9 +279,9 @@ def _create_schedule(
         IdRow,
         "INSERT INTO schedules "
         "(name, description, script, command, enabled, status, machine, trigger_kind, "
-        "cron_expr, interval_seconds, timezone, timeout_seconds, on_owner_terminate, "
+        "cron_expr, interval_seconds, timezone, timeout_seconds, "
         "next_launch_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-        "'keep', %s) RETURNING id",
+        "%s) RETURNING id",
         (
             name,
             sched.description,
@@ -325,7 +325,7 @@ def _resync_schedule(
     conn.execute(
         "UPDATE schedules SET script = %s, command = %s, trigger_kind = %s, run_at = NULL, "
         "cron_expr = %s, interval_seconds = %s, timezone = %s, timeout_seconds = %s, "
-        "on_owner_terminate = 'keep', desired_revision = desired_revision + 1, launch_count = 0, "
+        "desired_revision = desired_revision + 1, launch_count = 0, "
         "launch_generation = NULL, status = %s, last_error = NULL, next_launch_at = %s, "
         "updated_at = %s WHERE id = %s",
         (

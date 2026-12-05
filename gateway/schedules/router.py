@@ -268,7 +268,6 @@ def _reconstruct_created_row(
         interval_seconds=body.interval_seconds,
         timezone=prepared.timezone,
         timeout_seconds=body.timeout_seconds,
-        on_owner_terminate=prepared.on_owner_terminate,
         next_launch_at=prepared.next_launch_at,
         created_by_agent_id=body.created_by_agent_id,
     )
@@ -345,10 +344,10 @@ def _create_blocking(
                 "INSERT INTO schedules "
                 "(name, description, script, command, enabled, status, machine, owner_agent_id, "
                 "created_by_agent_id, trigger_kind, run_at, cron_expr, interval_seconds, "
-                "timezone, timeout_seconds, on_owner_terminate, next_launch_at, created_at, "
+                "timezone, timeout_seconds, next_launch_at, created_at, "
                 "updated_at) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-                "%s, %s) "
+                "%s) "
                 "RETURNING id",
                 (
                     body.name,
@@ -366,7 +365,6 @@ def _create_blocking(
                     body.interval_seconds,
                     prepared.timezone,
                     body.timeout_seconds,
-                    prepared.on_owner_terminate,
                     prepared.next_launch_at,
                     now,
                     now,
@@ -479,8 +477,6 @@ async def update_schedule(request: Request, schedule_id: int, body: ScheduleUpda
             gateway_state(request).db_pool,
             owner_agent_id,
         )
-    if isinstance(owner_agent_id, int) and "on_owner_terminate" not in fields:
-        fields["on_owner_terminate"] = "cancel"
     row, _changed = await asyncio.to_thread(
         update_blocking,
         gateway_state(request).db_pool,
