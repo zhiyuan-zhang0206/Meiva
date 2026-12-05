@@ -330,13 +330,16 @@ def insert_row(
     source: str,
     content: str,
     payload: str | None = None,
+    *,
+    commit: bool = True,
 ) -> int:
     row = db.execute(
         "INSERT INTO inbound_messages (agent_id, content, kind, source, payload) "
         "VALUES (%s, %s, %s, %s, %s::jsonb) RETURNING id",
         (agent_id, content, kind, source, payload),
     ).fetchone()
-    db.commit()
+    if commit:
+        db.commit()
     return scalar_int(row)
 
 

@@ -572,18 +572,20 @@ async def test_an_interrupts_note_and_message_are_delivered_in_order_ahead_of_it
             TurnStarted("t1", TurnOrigin.INPUT, (input_key(first),), 1),
             InputInContext(input_key(first), "t1", 1),
         )
-        note = insert_row(
-            db_conn,
-            agent_id,
-            "system_note",
-            "agent:7",
-            note_text,
-            payload='{"note_tag": "lifecycle_interrupt"}',
-        )
-        message = insert_row(db_conn, agent_id, "chat", "agent:7", "do Y instead")
-        control = insert_row(db_conn, agent_id, "interrupt", "agent:7", "")
+        with db_conn.transaction():
+            note = insert_row(
+                db_conn,
+                agent_id,
+                "system_note",
+                "agent:7",
+                note_text,
+                payload='{"note_tag": "lifecycle_interrupt"}',
+                commit=False,
+            )
+            message = insert_row(db_conn, agent_id, "chat", "agent:7", "do Y instead", commit=False)
+            control = insert_row(db_conn, agent_id, "interrupt", "agent:7", "", commit=False)
         engine.notify_inbound()
-        await wait_until(lambda: len(engine.delivered) == 2, "the note and message are delivered")
+        await engine.wait_deliveries(2)
         await wait_until(lambda: engine.interrupts == 1, "the control row interrupts")
         engine.emit(
             completed("t1", "", interrupted=True),
