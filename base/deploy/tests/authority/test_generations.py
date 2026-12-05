@@ -7,7 +7,7 @@ import random
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, LiteralString
 
 import psycopg
 import pytest
@@ -214,6 +214,32 @@ def test_convergence_keeps_the_migration_ledger_read_only(
             assert conn.execute(
                 "SELECT count(proof_probe) FROM public.schema_migrations"
             ).fetchone() == (0,)
+
+
+@pytest.mark.parametrize(
+    ("role", "privilege"),
+    [
+        ("meiva_g0_gateway", "UPDATE (proof_probe)"),
+        ("meiva_g0_runner", "INSERT (proof_probe)"),
+        ("meiva_gateway", "TRIGGER"),
+        ("meiva_runner", "REFERENCES (proof_probe)"),
+    ],
+)
+def test_startup_refuses_ledger_writes_until_convergence_removes_them(
+    authority_postgres: AuthorityCluster, role: str, privilege: LiteralString
+) -> None:
+    cluster = authority_postgres
+    with cluster.admin() as conn:
+        conn.execute("ALTER TABLE public.schema_migrations ADD COLUMN proof_probe boolean")
+        conn.execute(
+            sql.SQL("GRANT {} ON public.schema_migrations TO {}").format(
+                sql.SQL(privilege), sql.Identifier(role)
+            )
+        )
+        with pytest.raises(CatalogRefusedError, match=rf"{role}.*SELECT.*schema_migrations"):
+            check_invariant(conn, cluster.home, database=cluster.database)
+        ensure_groups(conn, owner=cluster.owner, database=cluster.database, groups=cluster.groups)
+        assert check_invariant(conn, cluster.home, database=cluster.database) is not None
 
 
 @pytest.mark.parametrize("cls", ["gateway", "runner"])

@@ -3,6 +3,7 @@
 # meiva:link base/cluster/authority/docs/group-grants.md
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import LiteralString
 
 from psycopg import sql
@@ -10,6 +11,7 @@ from psycopg.errors import Diagnostic
 
 from base.cluster.authority.catalog import (
     Conn,
+    group_members,
     memberships,
     require_admin,
     role_facts,
@@ -64,6 +66,17 @@ _RUNNER_TABLE_GRANTS: tuple[tuple[LiteralString, tuple[str, ...]], ...] = (
 def group_violations(conn: Conn, groups: Groups) -> list[str]:
     names = (groups.gateway, groups.runner)
     return check_group_facts(names, role_facts(conn, names), memberships(conn, names))
+
+
+def migration_ledger_violations(conn: Conn, roles: Iterable[str]) -> list[str]:
+    rows = conn.execute(
+        "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s) AND ("
+        " has_any_column_privilege(oid, 'public.schema_migrations', 'INSERT,UPDATE,REFERENCES')"
+        " OR has_table_privilege(oid, 'public.schema_migrations',"
+        " 'DELETE,TRUNCATE,TRIGGER,MAINTAIN,SELECT WITH GRANT OPTION')) ORDER BY rolname",
+        (sorted(set(roles)),),
+    ).fetchall()
+    return [f"{role} has privileges beyond SELECT on public.schema_migrations" for (role,) in rows]
 
 
 def _create_missing(conn: Conn, groups: Groups) -> None:
@@ -244,8 +257,9 @@ def apply_group_grants(conn: Conn, *, owner: str, database: str, groups: Groups)
         _grant_gateway(conn, owner, groups.gateway)
         _grant_runner(conn, owner, groups.runner)
         conn.execute("REVOKE ALL ON public.schema_migrations FROM PUBLIC")
+        for role in (groups.gateway, groups.runner, *group_members(conn, groups)):
+            _grant(conn, "REVOKE ALL ON public.schema_migrations FROM {}", role)
         for group in (groups.gateway, groups.runner):
-            _grant(conn, "REVOKE ALL ON public.schema_migrations FROM {}", group)
             _grant(conn, "GRANT SELECT ON public.schema_migrations TO {}", group)
 
 
