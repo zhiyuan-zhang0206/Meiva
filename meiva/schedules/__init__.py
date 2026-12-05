@@ -48,7 +48,6 @@ class Schedule(BaseModel):
     interval_seconds: int | None
     timezone: str
     timeout_seconds: int
-    on_owner_terminate: Literal["cancel", "keep"]
     next_launch_at: datetime | None
 
 
@@ -75,7 +74,6 @@ def _create(
     interval_seconds: int | None,
     timezone: str | None,
     timeout_seconds: int,
-    on_owner_terminate: Literal["cancel", "keep"] | None,
     description: str | None,
     enabled: bool,
     machine: str | None,
@@ -101,7 +99,6 @@ def _create(
         "cron_expr": cron_expr,
         "interval_seconds": interval_seconds,
         "timezone": timezone,
-        "on_owner_terminate": on_owner_terminate,
         "description": description,
         "machine": machine,
         "owner_agent_id": owner,
@@ -120,7 +117,6 @@ def at(
     target_agent_id: int | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
-    on_owner_terminate: Literal["cancel", "keep"] | None = None,
     description: str | None = None,
     enabled: bool = True,
     machine: str | None = None,
@@ -146,7 +142,6 @@ def at(
         interval_seconds=None,
         timezone=timezone,
         timeout_seconds=timeout_seconds,
-        on_owner_terminate=on_owner_terminate,
         description=description,
         enabled=enabled,
         machine=machine,
@@ -163,7 +158,6 @@ def cron(
     target_agent_id: int | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
-    on_owner_terminate: Literal["cancel", "keep"] | None = None,
     description: str | None = None,
     enabled: bool = True,
     machine: str | None = None,
@@ -187,7 +181,6 @@ def cron(
         interval_seconds=None,
         timezone=timezone,
         timeout_seconds=timeout_seconds,
-        on_owner_terminate=on_owner_terminate,
         description=description,
         enabled=enabled,
         machine=machine,
@@ -204,7 +197,6 @@ def every(
     target_agent_id: int | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
-    on_owner_terminate: Literal["cancel", "keep"] | None = None,
     description: str | None = None,
     enabled: bool = True,
     machine: str | None = None,
@@ -230,7 +222,6 @@ def every(
         interval_seconds=interval_seconds,
         timezone=timezone,
         timeout_seconds=timeout_seconds,
-        on_owner_terminate=on_owner_terminate,
         description=description,
         enabled=enabled,
         machine=machine,

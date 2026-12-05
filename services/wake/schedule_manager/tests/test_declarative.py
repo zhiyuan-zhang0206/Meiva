@@ -80,10 +80,10 @@ def _schedule(
     row = db_conn.execute(
         "INSERT INTO schedules "
         "(name, script, command, enabled, status, machine, owner_agent_id, trigger_kind, "
-        "run_at, cron_expr, interval_seconds, timezone, timeout_seconds, on_owner_terminate, "
+        "run_at, cron_expr, interval_seconds, timezone, timeout_seconds, "
         "next_launch_at) "
         "VALUES (%s, %s, 'python run.py', true, 'scheduled', 'gateway', %s, %s, %s, %s, %s, "
-        "'UTC', %s, %s, %s) RETURNING id",
+        "'UTC', %s, %s) RETURNING id",
         (
             name,
             script,
@@ -93,7 +93,6 @@ def _schedule(
             cron_expr,
             interval_seconds,
             timeout_seconds,
-            "cancel" if owner_agent_id is not None else "keep",
             now - timedelta(seconds=1),
         ),
     ).fetchone()
@@ -506,7 +505,7 @@ def test_workspace_locality_is_explicit_for_system_and_owned_schedules(tmp_path:
     )
 
 
-def test_owner_termination_cancels_only_cancel_policy(
+def test_owner_termination_cancels_only_owned_schedules(
     db_conn: psycopg.Connection,
 ) -> None:
     now = datetime.now(UTC)
@@ -514,11 +513,7 @@ def test_owner_termination_cancels_only_cancel_policy(
     cancelled = _schedule(
         db_conn, name="cancel-with-owner", now=now, script="pass\n", owner_agent_id=owner
     )
-    kept = _schedule(db_conn, name="keep-with-owner", now=now, script="pass\n")
-    db_conn.execute(
-        "UPDATE schedules SET owner_agent_id = %s, on_owner_terminate = 'keep' WHERE id = %s",
-        (owner, kept),
-    )
+    kept = _schedule(db_conn, name="system-schedule", now=now, script="pass\n")
     db_conn.execute(
         "UPDATE agents_meta SET status = 'terminated', termination_source = 'user' WHERE id = %s",
         (owner,),

@@ -327,7 +327,6 @@ def test_owner_release_cancels_at_schedule_before_it_can_fire(
     before = schedule.json()
     assert before["owner_agent_id"] == agent
     assert before["trigger_kind"] == "at" and before["enabled"]
-    assert before["on_owner_terminate"] == "cancel"
 
     gateway_post(f"{GATEWAY_URL}/api/agents/{agent}/release", timeout=10.0).raise_for_status()
     wait_for_status(agent, "idling")

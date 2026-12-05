@@ -43,16 +43,14 @@ def test_create_accepts_owner_and_defaults_to_its_machine(
     assert response.status_code == 201, response.text
     assert response.json()["owner_agent_id"] == owner
     assert response.json()["machine"] == "owner-machine"
-    assert response.json()["on_owner_terminate"] == "cancel"
 
 
-def test_system_schedule_defaults_to_keep(db_conn: psycopg.Connection) -> None:
+def test_system_schedule_has_no_owner(db_conn: psycopg.Connection) -> None:
     with schedule_client() as client:
         response = _post(client, "system")
 
     assert response.status_code == 201, response.text
     assert response.json()["owner_agent_id"] is None
-    assert response.json()["on_owner_terminate"] == "keep"
 
 
 def test_update_owner_moves_schedule_to_owner_machine(db_conn: psycopg.Connection) -> None:
@@ -64,7 +62,6 @@ def test_update_owner_moves_schedule_to_owner_machine(db_conn: psycopg.Connectio
     assert response.status_code == 200, response.text
     assert response.json()["owner_agent_id"] == owner
     assert response.json()["machine"] == "new-owner-machine"
-    assert response.json()["on_owner_terminate"] == "cancel"
 
 
 def test_missing_owner_is_rejected(db_conn: psycopg.Connection) -> None:
@@ -118,8 +115,7 @@ def test_cluster_schedule_records_creator_and_preserves_cluster_placement(
         assert (
             cluster_resp.json()["owner_agent_id"],
             cluster_resp.json()["created_by_agent_id"],
-            cluster_resp.json()["on_owner_terminate"],
-        ) == (None, creator, "keep")
+        ) == (None, creator)
         assert cluster_resp.json()["machine"] != "creator-machine"
 
         listed = {row["id"]: row for row in client.get("/api/schedules").json()}

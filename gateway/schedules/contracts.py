@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from gateway.schemas.placement import PlacementStatus
 
@@ -52,7 +52,6 @@ class ScheduleSummary(BaseModel):
     interval_seconds: int | None = None
     timezone: str
     timeout_seconds: int
-    on_owner_terminate: Literal["cancel", "keep"]
     next_launch_at: datetime | None = None
     placement_status: PlacementStatus
     placement_reason: str | None = None
@@ -63,6 +62,8 @@ class ScheduleView(ScheduleSummary):
 
 
 class ScheduleCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str
     trigger_kind: DeclarativeTriggerKind
     script: str | None = None
@@ -73,7 +74,6 @@ class ScheduleCreate(BaseModel):
     interval_seconds: int | None = Field(default=None, ge=30)
     timezone: str | None = None
     timeout_seconds: int = Field(default=600, gt=0)
-    on_owner_terminate: Literal["cancel", "keep"] | None = None
     command: str = DEFAULT_COMMAND
     description: str | None = None
     enabled: bool = True
@@ -109,6 +109,8 @@ def _validate_trigger_shape(body: ScheduleCreate) -> None:
 
 
 class ScheduleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = None
     script: str | None = None
     command: str | None = None
@@ -117,7 +119,6 @@ class ScheduleUpdate(BaseModel):
     machine: str | None = None
     owner_agent_id: int | None = None
     timeout_seconds: int | None = Field(default=None, gt=0)
-    on_owner_terminate: Literal["cancel", "keep"] | None = None
 
 
 class ScheduleRunView(BaseModel):

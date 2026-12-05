@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from base.daemon.schedules.watcher import next_fire, validate_cron, validate_timezone
 from gateway.schedules.contracts import ScheduleCreate
-from gateway.schedules.rows import ControlRow, OwnerTermination
+from gateway.schedules.rows import ControlRow
 
 
 @dataclass(frozen=True)
@@ -16,7 +16,6 @@ class PreparedSchedule:
     script: str
     timezone: str
     next_launch_at: datetime | None
-    on_owner_terminate: OwnerTermination
 
 
 # meiva:note
@@ -52,8 +51,6 @@ def prepare(body: ScheduleCreate, *, cluster_timezone: str, now: datetime) -> Pr
         script=script,
         timezone=timezone,
         next_launch_at=next_launch_at,
-        on_owner_terminate=body.on_owner_terminate
-        or ("cancel" if body.owner_agent_id is not None else "keep"),
     )
 
 

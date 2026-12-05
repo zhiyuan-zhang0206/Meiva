@@ -24,7 +24,6 @@ __all__ = [
 ]
 
 type TriggerKind = Literal["at", "cron", "every"]
-type OwnerTermination = Literal["cancel", "keep"]
 
 
 # meiva:note
@@ -69,7 +68,6 @@ class ScheduleSummaryRow:
     interval_seconds: int | None
     timezone: str
     timeout_seconds: int
-    on_owner_terminate: OwnerTermination
     next_launch_at: datetime | None
     created_by_agent_id: int | None
 
@@ -107,7 +105,6 @@ class ScheduleFullRow(NamedTuple):
     interval_seconds: int | None
     timezone: str
     timeout_seconds: int
-    on_owner_terminate: OwnerTermination
     next_launch_at: datetime | None
     created_by_agent_id: int | None = None
 
@@ -135,7 +132,6 @@ class ScheduleStoreRow:
     interval_seconds: int | None
     timezone: str
     timeout_seconds: int
-    on_owner_terminate: OwnerTermination
     next_launch_at: datetime | None
 
 

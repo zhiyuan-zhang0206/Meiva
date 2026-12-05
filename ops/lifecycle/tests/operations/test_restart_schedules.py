@@ -12,15 +12,13 @@ from ops import lifecycle
 from ops.rpc_schemas import RestartAgentRequest
 
 
-def _schedule(
-    conn: psycopg.Connection, owner: int, policy: str = "cancel", suffix: str = ""
-) -> int:
+def _schedule(conn: psycopg.Connection, owner: int) -> int:
     row = conn.execute(
         "INSERT INTO schedules (name, script, command, machine, owner_agent_id, "
-        "trigger_kind, interval_seconds, enabled, status, next_launch_at, on_owner_terminate) "
+        "trigger_kind, interval_seconds, enabled, status, next_launch_at) "
         "SELECT %s, 'pass', 'python run.py', machine, id, 'every', 60, true, "
-        "'scheduled', now() + interval '1 hour', %s FROM agents_meta WHERE id=%s RETURNING id",
-        (f"owned-{policy}{suffix}", policy, owner),
+        "'scheduled', now() + interval '1 hour' FROM agents_meta WHERE id=%s RETURNING id",
+        ("owned-schedule", owner),
     ).fetchone()
     assert row is not None
     conn.commit()
