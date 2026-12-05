@@ -130,7 +130,7 @@ def _store_history(agent_id: int) -> str:
 
 @contextmanager
 def _client(**fields: Any) -> Generator[GatewayTestClient, None, None]:
-    fields = {"llm_model": _MODEL, "understanding_chunk_ratio": _CHUNK_RATIO, **fields}
+    fields = {"hierarchy_model": _MODEL, "understanding_chunk_ratio": _CHUNK_RATIO, **fields}
     with gateway_test_client(catalog=_catalog(), fields=fields) as client:
         yield client
 
@@ -504,14 +504,14 @@ def test_each_gateway_reads_its_own_config() -> None:
         {
             "timeline_default_limit": 11,
             "message_timestamps": False,
-            "llm_model": "first-model",
+            "hierarchy_model": "first-model",
         }
     )
     second = gateway_test_config(
         {
             "timeline_default_limit": 29,
             "message_timestamps": True,
-            "llm_model": "second-model",
+            "hierarchy_model": "second-model",
         }
     )
     authority = ConfigAuthority(
@@ -529,6 +529,6 @@ def test_each_gateway_reads_its_own_config() -> None:
         timeline_read(second, _clock(second)).rendering.timestamps_enabled,
     ) == (False, True)
     assert (
-        understanding_read(first, authority, _clock(first)).default_model,
-        understanding_read(second, authority, _clock(second)).default_model,
+        understanding_read(first, authority, _clock(first)).hierarchy_model,
+        understanding_read(second, authority, _clock(second)).hierarchy_model,
     ) == ("first-model", "second-model")

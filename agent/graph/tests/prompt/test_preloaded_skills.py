@@ -27,8 +27,7 @@ from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.packages.extensions import install_registry
 from base.packages.extensions.install_registry import InstalledPackage
 from base.packages.skills.tree import Skill, identifier
@@ -257,7 +256,7 @@ def _clock() -> Clock:
 def _context(**pins: object) -> MeivaContext:
     return MeivaContext(
         meiva_home=meiva_home(),
-        agent=AgentSlices.resolve(pins, default_reader=defaults()),
+        agent=fixture_slices(pins, default_reader=defaults()),
         clock_factory=_clock,
         environ=ENVIRON,
     )

@@ -48,7 +48,6 @@ def understanding_read(
     return UnderstandingRead(
         rendering=timeline_rendering(config, clock),
         hierarchy_model=config.models.hierarchy_model,
-        default_model=config.models.llm_model,
         chunk_ratio=understanding_chunk_ratio(
             domain_value=domain.chunk_ratio,
             env_aliases=aliases,

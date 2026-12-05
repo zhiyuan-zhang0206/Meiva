@@ -60,7 +60,6 @@ async def test_external_restart_preserves_schedules(
         RestartAgentRequest(source="user", message="restart", config_overlay=overlay),
         db_pool,
         catalog=model_catalog,
-        default_model="deepseek-flash",
         home=unit_home,
     )
 

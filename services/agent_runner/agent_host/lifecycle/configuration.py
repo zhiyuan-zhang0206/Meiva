@@ -103,7 +103,6 @@ def host_policy(
             external_harness_idle_ttl_seconds=daemon.host_external_harness_idle_ttl_seconds,
             size=daemon.host_agent_cache_size,
         ),
-        default_model=config.view.lm.llm_model,
         llm_override=config.view.lm.llm_override,
         default_reader=lambda domain, field: _view_field(config.view, domain, field),
         clock_factory=lambda: Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),

@@ -11,8 +11,7 @@ from agent.graph.llm._stream import consume_llm
 from agent.graph.llm.tests.llm_support import ScriptedModel, StubHandler
 from agent.graph.llm_stream.deadlines import StreamBounds
 from agent.graph.llm_stream.stream import consume_stream_with_stall_timeout
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.lm.errors import is_retryable_provider_error
 
@@ -53,7 +52,7 @@ async def test_builtin_timeout_does_not_borrow_owned_stall_authority(
         scripts=[[error] if timeout_origin == "stream_model" else [AIMessageChunk(content="x")]]
     )
     handler = StubHandler(fail_with=error if timeout_origin == "stream_callback" else None)
-    agent = AgentSlices.resolve(
+    agent = fixture_slices(
         default_reader=defaults(
             lm__llm_stream_ttft_timeout_seconds=5.0, lm__llm_stream_inter_chunk_timeout_seconds=5.0
         )
@@ -79,7 +78,7 @@ async def test_external_cancellation_stays_external_inside_owned_model_deadline(
             [],
             chunks=chunks,
             handler=StubHandler(),
-            agent=AgentSlices.resolve(
+            agent=fixture_slices(
                 default_reader=defaults(
                     lm__llm_stream_ttft_timeout_seconds=10,
                     lm__llm_stream_inter_chunk_timeout_seconds=10,

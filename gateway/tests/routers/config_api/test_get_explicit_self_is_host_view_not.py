@@ -43,7 +43,7 @@ def test_get_explicit_self_is_host_view_not_cluster(
 def test_put_remote_rejects_cluster_key(clean_overrides: Path, db_conn: psycopg.Connection) -> None:
     register_machine(db_conn, REMOTE, url="http://remote.invalid:8000")
     with gateway_test_client() as client:
-        resp = client.put(f"/api/config?machine={REMOTE}", json={"llm_model": "x"})
+        resp = client.put(f"/api/config?machine={REMOTE}", json={"labeler_model": "x"})
     assert resp.status_code == 400, resp.text
     assert "machine-independent" in resp.json()["detail"]
 
@@ -162,7 +162,7 @@ def test_request_actor_reads_only_middleware_state() -> None:
 
 def test_put_records_write_audit_with_value_diff(clean_overrides: Path) -> None:
     with gateway_test_client() as client:
-        resp = client.put("/api/config", json={"llm_model": "audit-model-1"})
+        resp = client.put("/api/config", json={"labeler_model": "audit-model-1"})
     assert resp.status_code == 200, resp.text
     records = [
         json.loads(line) for line in (clean_overrides / ".env.audit.jsonl").read_text().splitlines()
@@ -170,7 +170,7 @@ def test_put_records_write_audit_with_value_diff(clean_overrides: Path) -> None:
     latest = records[-1]
     entries = cast("list[dict[str, object]]", latest["changed"])
     changed = {str(entry["alias"]): entry for entry in entries}
-    assert changed["MEIVA_MODEL"]["new"] == "audit-model-1"
+    assert changed["MEIVA_LABELER_MODEL"]["new"] == "audit-model-1"
     assert "actor" in latest
 
 
@@ -182,22 +182,22 @@ def test_get_config_audit_last_is_bounded() -> None:
 
 def _record_two_writes() -> None:
     env_path = unit_env_path()
-    env_path.write_text("MEIVA_MODEL=audit-one\n")
+    env_path.write_text("MEIVA_LABELER_MODEL=audit-one\n")
     record_env_write(
         env_path,
-        {"MEIVA_MODEL"},
+        {"MEIVA_LABELER_MODEL"},
         set(),
         site="test-one",
         now=system_clock().now,
-        changes=[{"alias": "MEIVA_MODEL", "old": "old", "new": "audit-one"}],
+        changes=[{"alias": "MEIVA_LABELER_MODEL", "old": "old", "new": "audit-one"}],
     )
     record_env_write(
         env_path,
-        {"MEIVA_MODEL"},
+        {"MEIVA_LABELER_MODEL"},
         set(),
         site="test-two",
         now=system_clock().now,
-        changes=[{"alias": "MEIVA_MODEL", "old": "audit-one", "new": "audit-two"}],
+        changes=[{"alias": "MEIVA_LABELER_MODEL", "old": "audit-one", "new": "audit-two"}],
     )
 
 
@@ -214,14 +214,14 @@ def test_get_config_audit_reads_own_records(
     clean_overrides: Path, *, machine_identity: MachineIdentityReader
 ) -> None:
     env_path = unit_env_path()
-    env_path.write_text("MEIVA_MODEL=audit-self\n")
+    env_path.write_text("MEIVA_LABELER_MODEL=audit-self\n")
     record_env_write(
         env_path,
-        {"MEIVA_MODEL"},
+        {"MEIVA_LABELER_MODEL"},
         set(),
         site="test-self",
         now=system_clock().now,
-        changes=[{"alias": "MEIVA_MODEL", "old": "old", "new": "audit-self"}],
+        changes=[{"alias": "MEIVA_LABELER_MODEL", "old": "old", "new": "audit-self"}],
     )
 
     with gateway_test_client(machine=machine_identity) as client:
@@ -232,7 +232,7 @@ def test_get_config_audit_reads_own_records(
     assert records[-1]["site"] == "test-self"
     assert records[-1]["machine"] == machine_identity.name()
     changed = records[-1]["changed"]
-    assert changed[0]["alias"] == "MEIVA_MODEL"
+    assert changed[0]["alias"] == "MEIVA_LABELER_MODEL"
     assert changed[0]["new"] == "audit-self"
 
 

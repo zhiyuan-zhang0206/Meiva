@@ -16,10 +16,9 @@ from agent.graph.recall.skill_recall import recall_skills
 from agent.messages import InboundTimes, inbound_message
 from agent.preparation.prompt.capabilities import RecallCandidate
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_slices import AgentSlices
 from base.lm.provider_api import (
     Decision,
     DecisionBinding,
@@ -91,7 +90,7 @@ async def test_default_provider_parallel_batches_over_128_skills_and_bills_each_
             )
         ],
         candidates,
-        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        agent=fixture_slices({}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=600373,
@@ -154,7 +153,7 @@ async def test_default_provider_token_capacity_safely_skips_recall_without_http(
             )
         ],
         [RecallCandidate(f"skill{n}", "Synthetic skill", f"skill{n}") for n in range(count)],
-        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        agent=fixture_slices({}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=600373,
@@ -237,7 +236,7 @@ async def test_parallel_batches_run_concurrently_in_fixed_order_and_merge_scores
             )
         ],
         candidates,
-        agent=AgentSlices.resolve({"skill_recall_max": 2}, default_reader=defaults()),
+        agent=fixture_slices({"skill_recall_max": 2}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=600373,
@@ -305,7 +304,7 @@ async def test_a_failing_batch_cancels_siblings_and_skips_cleanly(
             )
         ],
         candidates,
-        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        agent=fixture_slices({}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=600373,
@@ -366,7 +365,7 @@ async def test_multi_batch_over_max_request_tokens_makes_zero_http_and_returns_n
             )
         ],
         candidates,
-        agent=AgentSlices.resolve({}, default_reader=defaults()),
+        agent=fixture_slices({}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=600373,
@@ -436,7 +435,7 @@ async def test_external_cancellation_propagates_and_cancels_all_parallel_batches
                 )
             ],
             candidates,
-            agent=AgentSlices.resolve({}, default_reader=defaults()),
+            agent=fixture_slices({}, default_reader=defaults()),
             catalog=catalog,
             keys=inert_keys(catalog),
             agent_id=600373,
@@ -508,7 +507,7 @@ async def test_concurrent_decision_error_does_not_mask_runtime_error_and_preserv
                 )
             ],
             candidates,
-            agent=AgentSlices.resolve({}, default_reader=defaults()),
+            agent=fixture_slices({}, default_reader=defaults()),
             catalog=catalog,
             keys=inert_keys(catalog),
             agent_id=600373,

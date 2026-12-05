@@ -1,16 +1,11 @@
 # Agent context response
 
-`context_response.py` owns the shared response schema and context budget
-projection used by the gateway. Its callers supply a model
-catalog and a required `default_model` value; the module holds no configuration
-owner. Model lookup reads the agent's overlay first and uses the value only
-when the overlay has no model. Each caller reads the current default once per
-unit of work, and each operation resolves withdrawal through the catalog before
-judging capabilities or budgets.
+`context_response.py` owns the gateway's shared context budget projection.
+It reads the agent's harness, overlay and birth configuration together.
+The overlay takes precedence over the birth configuration. The catalog resolves
+withdrawn IDs and maps external harness selectors to their registered models.
 
 The response retains the request's token categories and recursive prompt
-sections. Budget resolution combines the effective model window with the
-agent's existing tuning overrides; an unknown window remains a warning and
-zero display thresholds. This overlay-only lookup is unchanged; snapshot birth
-pin behavior is described in
-[Agent observation evidence](../../observation/README.md).
+sections. Budget resolution combines the model's context window with the
+tuning pins read from the same row. The display reports zero thresholds when
+the agent's model or its context window is unknown.

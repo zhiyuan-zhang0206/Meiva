@@ -35,18 +35,13 @@ def _as_mapping(value: object) -> Mapping[str, object]:
     return value if _is_str_mapping(value) else {}
 
 
-def _resolve_and_check_model(
-    pins: Mapping[str, object], catalog: ModelCatalog, default_model: str | None = None
-) -> str:
+def _resolve_and_check_model(pins: Mapping[str, object], catalog: ModelCatalog) -> str:
     raw_model = pins.get("llm_model")
-    effective_model = (
-        raw_model if isinstance(raw_model, str) and raw_model else (default_model or "")
-    )
-    if not effective_model:
+    if not isinstance(raw_model, str) or not raw_model.strip():
         raise InvalidModelConfig(
             "no model configured — pass config.llm_model in the restart request"
         )
-    effective_model = resolve_available_model(effective_model, models=catalog.models)
+    effective_model = resolve_available_model(raw_model, models=catalog.models)
     if effective_model in catalog.decision_models:
         raise InvalidModelConfig(
             f"{effective_model!r} is a decision model, not a chat model — it cannot be used as an agent "
@@ -104,7 +99,7 @@ def _validate_external_restart_pins(
     raw_model = pins.get("llm_model")
     if raw_model is not None and not isinstance(raw_model, str):
         raise InvalidModelConfig("llm_model must be a string")
-    candidate = raw_model if isinstance(raw_model, str) and raw_model else None
+    candidate = raw_model if isinstance(raw_model, str) and raw_model.strip() else None
     if candidate is None:
         raise InvalidModelConfig("no model configured — pass config.llm_model in config_overlay")
     _reject_decision_model_id(candidate, catalog)
@@ -125,7 +120,6 @@ def validate_restart_model_config_pins(
     pins: Mapping[str, object],
     *,
     catalog: ModelCatalog,
-    default_model: str | None = None,
     target: RestartHarnessTarget | None = None,
     require_effort: bool = False,
 ) -> tuple[str, str | None] | None:
@@ -144,7 +138,7 @@ def validate_restart_model_config_pins(
         )
     effective_harness = Harness.MEIVA
 
-    effective_model = _resolve_and_check_model(pins, catalog, default_model)
+    effective_model = _resolve_and_check_model(pins, catalog)
     spec = catalog.models[effective_model]
     _validate_model_effort_and_harness(
         spec, effective_model, effective_harness, effort_str, require_effort=require_effort
@@ -176,11 +170,8 @@ def validate_restart_model_config(
     overlay: Mapping[str, object],
     *,
     catalog: ModelCatalog,
-    default_model: str | None = None,
     target: RestartHarnessTarget | None = None,
 ) -> tuple[str, str | None] | None:
-    if not {"llm_model", "reasoning_effort", "harness"}.intersection(overlay):
-        return None
     cur.execute(
         "SELECT config_overlay,birth_config,harness FROM agents_meta WHERE id=%s FOR UPDATE",
         (agent_id,),
@@ -191,6 +182,16 @@ def validate_restart_model_config(
     current_harness = coerce_harness(row[2])
     effective_harness = _resolve_target_harness(target, overlay, row[2])
     stored_pins = {**_as_mapping(row[1]), **_as_mapping(row[0])}
+    if (
+        not {"llm_model", "reasoning_effort", "harness"}.intersection(overlay)
+        and effective_harness is current_harness
+    ):
+        model = stored_pins.get("llm_model")
+        if not isinstance(model, str) or not model.strip():
+            raise InvalidModelConfig(
+                "no model configured — pass config.llm_model in config_overlay"
+            )
+        return None
     if effective_harness != current_harness:
         if not overlay.get("llm_model"):
             raise InvalidModelConfig(
@@ -215,7 +216,6 @@ def validate_restart_model_config(
     return validate_restart_model_config_pins(
         effective_pins,
         catalog=catalog,
-        default_model=default_model,
         target=resolved_target,
         require_effort=require_effort,
     )

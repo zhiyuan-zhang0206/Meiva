@@ -24,11 +24,10 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config import settings
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home
@@ -92,7 +91,7 @@ async def test_host_trace_reads_final_messages_after_nstep_flush(
                         replace(
                             MeivaContext(
                                 ops_pool=aops_pool,
-                                agent=AgentSlices.resolve(default_reader=defaults()),
+                                agent=fixture_slices(default_reader=defaults()),
                                 db=Database.from_settings(gate=database_gate),
                                 bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
                                 catalog=model_catalog,

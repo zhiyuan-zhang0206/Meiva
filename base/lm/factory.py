@@ -184,7 +184,7 @@ def provider_key_map(*, catalog: ModelCatalog) -> dict[str, tuple[str, str]]:
 # Validate the selected model and its explicit effort.
 #
 # Resolves the effective model from ``config.llm_model`` first, falling back
-# to ``model`` (the cluster default), then checks:
+# to the caller-supplied ``model``, then checks:
 # 1. The model name is a spawnable model of the catalog.
 # 2. An explicit effort is one of the selected model's declared options.
 #
@@ -192,7 +192,7 @@ def provider_key_map(*, catalog: ModelCatalog) -> dict[str, tuple[str, str]]:
 # need them.
 #
 # Args:
-#     model: fallback model name (cluster default). Ignored when
+#     model: explicit model argument. Ignored when
 #         ``config["llm_model"]`` is set.
 #     config: per-agent config overlay, may contain ``llm_model``.
 #
@@ -210,7 +210,7 @@ def validate_model_config(
     harness: Harness = Harness.MEIVA,
     require_effort: bool = False,
 ) -> str:
-    # Resolve effective model: per-agent overlay wins over cluster default.
+    # Resolve effective model: per-agent configuration wins over the model argument.
     effective_model: str | None = None
     if config is not None:
         m = config.get("llm_model")
@@ -218,18 +218,10 @@ def validate_model_config(
             effective_model = m
     if effective_model is None and model is not None:
         effective_model = model
-    if effective_model is None:
-        raise ValueError(
-            "no model configured — set llm_model in cluster config or pass "
-            "config.llm_model in the spawn request"
-        )
+    if effective_model is None or not effective_model.strip():
+        raise ValueError("no model configured — provide an explicit llm_model")
 
     if harness is not Harness.MEIVA:
-        if not effective_model.strip():
-            raise ValueError(
-                "no model configured — set llm_model in cluster config or pass "
-                "config.llm_model in the spawn request"
-            )
         _reject_decision_model(effective_model, catalog=catalog)
         if config is not None:
             effort = config.get("reasoning_effort")

@@ -35,7 +35,6 @@ def lm_wiring(catalog: ModelCatalog) -> LmWiring:
 
 def consumer_config() -> ConfigBoot:
     config = snapshot_process_config()
-    config.set_field("llm_model", "deepseek-flash")
     config.set_field("hierarchy_model", "deepseek-flash")
     return config
 

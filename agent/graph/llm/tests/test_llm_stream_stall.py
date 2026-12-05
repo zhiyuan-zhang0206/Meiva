@@ -25,9 +25,8 @@ from agent.graph.llm_stream.deadlines import StreamBounds
 from agent.graph.llm_stream.stream import consume_stream_with_stall_timeout, stream_bounds
 from agent.llm.errors import LLMStreamStallTimeoutError
 from agent.state import AgentState
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db.code_version_gate import ProcessDbGate
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}
@@ -103,7 +102,7 @@ async def test_total_timeout_ends_the_original_request_while_chunks_keep_arrivin
             [],
             chunks=chunks,
             handler=StubHandler(),
-            agent=AgentSlices.resolve(
+            agent=fixture_slices(
                 default_reader=defaults(
                     lm__llm_stream_total_timeout_seconds=0.12,
                     lm__llm_stream_ttft_timeout_seconds=10.0,
@@ -157,9 +156,9 @@ def test_an_agents_stream_bound_is_the_one_the_stream_runs_under(
     setting: str, model_catalog: ModelCatalog
 ) -> None:
     pinned = stream_bounds(
-        AgentSlices.resolve({setting: 4.25}, default_reader=defaults()), model_catalog
+        fixture_slices({setting: 4.25}, default_reader=defaults()), model_catalog
     )
-    unpinned = stream_bounds(AgentSlices.resolve(default_reader=defaults()), model_catalog)
+    unpinned = stream_bounds(fixture_slices(default_reader=defaults()), model_catalog)
 
     pinned_values, unpinned_values = asdict(pinned), asdict(unpinned)
     assert pinned_values[_STREAM_BOUNDS[setting]] == 4.25

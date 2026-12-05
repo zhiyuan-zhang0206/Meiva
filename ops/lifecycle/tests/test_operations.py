@@ -297,7 +297,6 @@ async def test_scheduled_native_restart_losing_claim_race_preserves_running_turn
             RestartAgentRequest(source="user", message="scheduled race"),
             db_pool,
             catalog=model_catalog,
-            default_model="deepseek-flash",
             home=agent_host.host.home,
             require_quiescent=True,
         )

@@ -31,7 +31,7 @@ from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
 from base.config.service_read import ConfigAuthority
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database, create_agent
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
@@ -39,7 +39,6 @@ from base.events.live.publisher import AgentEventPublisher
 from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping, object_of
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
 from base.native_process.turn_identity import HostedTurnResources
@@ -78,7 +77,7 @@ def _runtime(
             llm=cast(BaseChatModel, model),
             rng=seeded_rng(),
             event_publisher=event_publisher,
-            agent=AgentSlices.resolve(
+            agent=fixture_slices(
                 {"auto_compact_fraction": 1e-6, "compact_reminder_fraction": 1e-6},
                 default_reader=defaults(),
             ),

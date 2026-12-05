@@ -11,7 +11,7 @@ reaching agents as the `lifecycle: live` contract promises. Pin values stay raw:
 happened before they reached agents_meta, and reading the stored value must not silently coerce
 it a second time.
 
-Scope: framework `Settings` fields only. Plugin-scope config has the same problem and its own
+Scope: the stored model selection and framework `Settings` fields. Plugin-scope config has the same problem and its own
 resolution (`base/packages/plugins/config_view.py`).
 
 Enforcement: `scripts/lint/turn_scoped_config.py` forbids reading a `per_agent` field through the
@@ -61,7 +61,7 @@ def resolve_agent_config_pins(
 ) -> dict[str, object]:
     """Merge an agent's two stored config maps into the flat pin map.
 
-    birth_config first, config_overlay on top. Only framework `Settings` fields are kept:
+    birth_config first, config_overlay on top. Keep the model selection and framework `Settings` fields.
     plugin-scope overlay keys (dotted `plugin.field` or plugin-owned flat keys)
     are not pinnable through this view yet and are dropped here — the hosted
     host applies them via the plugin path separately.
@@ -77,6 +77,6 @@ def resolve_agent_config_pins(
         if not source:
             continue
         for key, value in source.items():
-            if key in fields:
+            if key == "llm_model" or key in fields:
                 pins[key] = value
     return pins

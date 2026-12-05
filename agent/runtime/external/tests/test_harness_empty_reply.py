@@ -18,8 +18,7 @@ from agent.runtime.external.tests.harness_support import (
     run_turn,
 )
 from agent.runtime.external.tests.harness_support import harness_runtime as harness_runtime
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.harness import AssistantText, BridgeEvent, HarnessInput, ReasoningText
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 
@@ -95,7 +94,7 @@ async def test_human_wake_repeated_empty_reply_fails_loudly_instead_of_silent_id
     base = harness_runtime(engine, agent_id=agent_id)
     ctx = replace(
         base,
-        agent=AgentSlices.resolve({"user_delivery_mode": delivery_mode}, default_reader=defaults()),
+        agent=fixture_slices({"user_delivery_mode": delivery_mode}, default_reader=defaults()),
     )
     with pytest.raises(FatalLLMStreamError, match="Empty assistant reply"):
         _ = await run_turn(ctx, agent_id)

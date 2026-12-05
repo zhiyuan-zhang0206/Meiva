@@ -28,11 +28,10 @@ from base.agents.model.birth_config import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.preparation import HookCallPlan, HookPayload
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import create_agent
 from base.db.transaction import async_write_transaction
 from base.deploy.schema.forward_markers import EXTERNAL_PREPARATION_MARKER
-from base.host.env.agent_slices import AgentSlices
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.packages.plugins.loading import FaceMode
@@ -96,7 +95,7 @@ def _setup(
     workspace_dir(agent_id, home=home).mkdir(parents=True, exist_ok=True)
     registry = import_faces(home=home, mode=FaceMode.EXTERNAL).registry
     return agent_id, MeivaContext(
-        agent=AgentSlices.resolve(
+        agent=fixture_slices(
             {"passive_memory_recall_enabled": True, "to_user_soft_limit_words": 1},
             default_reader=defaults(),
         ),

@@ -10,8 +10,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from agent.graph.hooks import compact
 from agent.graph.hooks.tests.scripted_model import ScriptedModel
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
@@ -40,7 +39,7 @@ async def test_compaction_programming_error_stops_once_without_history_change(
             messages,
             llm,
             content_count=1,
-            slices=AgentSlices.resolve(default_reader=defaults()),
+            slices=fixture_slices(default_reader=defaults()),
             agent_id=228,
             catalog=model_catalog,
             now=lambda: datetime(2026, 8, 17, tzinfo=UTC),
@@ -61,7 +60,7 @@ async def test_compaction_keeps_explicit_empty_and_short_summary_recovery(
         BaseChatModel,
         ScriptedModel(AIMessage(content=first_summary), AIMessage(content=expected)),
     )
-    slices = AgentSlices.resolve(default_reader=defaults())
+    slices = fixture_slices(default_reader=defaults())
 
     result = await compact.auto_compact_summary(
         messages,

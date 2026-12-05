@@ -78,10 +78,10 @@ the agent's label, while `meiva agents get` prints the `recovery halted` diagnos
 
 ## Agent capability projection
 
-Model projections take an explicit `default_model` value from their caller.
-Cards and snapshots resolve overlay pins over birth pins, using the caller's
-current default only when neither map pins a model. They share
-`snapshot.agent_supports_vision`, including registered withdrawal resolution.
+Cards and snapshots resolve model pins from the stored overlay over the birth
+configuration. A missing model leaves the model and vision fields unknown.
+Both views use `snapshot.agent_supports_vision` to resolve registered replacements
+for withdrawn models.
 A healthy catalog retains the existing capability policy: registered model
 metadata, then plugin-prefix vision, then text-only when no prefix matches.
 This read does not impose spawn admission or credential checks on historical rows.

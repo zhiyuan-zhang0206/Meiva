@@ -21,11 +21,10 @@ from agent.turn.hosted import native_runtime_factory
 from base.agents.context import MeivaContext
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.packages.composer_commands import CommandCatalog
@@ -133,7 +132,7 @@ async def test_hosted_applies_only_after_continuation_returns(
                 replace(
                     MeivaContext(
                         ops_pool=aops_pool,
-                        agent=AgentSlices.resolve(default_reader=defaults()),
+                        agent=fixture_slices(default_reader=defaults()),
                         db=Database.from_settings(gate=database_gate),
                         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
                         catalog=model_catalog,
@@ -238,7 +237,7 @@ async def test_hosted_restart_crash_leaves_no_half_applied_command(
                     replace(
                         MeivaContext(
                             ops_pool=aops_pool,
-                            agent=AgentSlices.resolve(default_reader=defaults()),
+                            agent=fixture_slices(default_reader=defaults()),
                             db=Database.from_settings(gate=database_gate),
                             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
                             catalog=model_catalog,
@@ -261,7 +260,7 @@ async def test_hosted_restart_crash_leaves_no_half_applied_command(
                 replace(
                     MeivaContext(
                         ops_pool=aops_pool,
-                        agent=AgentSlices.resolve(default_reader=defaults()),
+                        agent=fixture_slices(default_reader=defaults()),
                         db=Database.from_settings(gate=database_gate),
                         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
                         catalog=model_catalog,

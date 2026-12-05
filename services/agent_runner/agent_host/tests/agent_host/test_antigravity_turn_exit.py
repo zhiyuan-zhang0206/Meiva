@@ -27,8 +27,7 @@ from agent.turn.runloop import handle_fatal_llm_error
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import clock_over
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.harness import (
     HarnessBridge,
     HarnessClosedError,
@@ -80,7 +79,7 @@ async def _reactive_turn(
         controller_pid=roots.controller_pid,
     )
     base = runtime(None, agent_id=agent_id)
-    agent = AgentSlices.resolve(
+    agent = fixture_slices(
         {"harness_turn_stall_seconds": 900.0},
         default_reader=defaults(general__message_timestamps=False),
     )

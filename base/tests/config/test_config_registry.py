@@ -124,7 +124,7 @@ def test_capability_assignment_is_pinned_for_load_bearing_fields(
     resolution) fails loudly here. Covers: domain default (gateway_port -> gateway
     with no override), the mixed-domain override (ops_concurrency /
     host_max_concurrent_turns -> agent-runner though their domain defaults to
-    gateway), agent-runtime config (llm_model -> agent-runner), the data plane
+    gateway), agent-runtime config (exec_timeout_seconds -> agent-runner), the data plane
     (db_url -> gateway), and cluster-wide policy / host identity (timezone,
     machine_host -> common)."""
     from base.config import get_config_metadata
@@ -133,10 +133,6 @@ def test_capability_assignment_is_pinned_for_load_bearing_fields(
     expected = {
         "gateway_port": "gateway",  # gateway domain default, no override
         "db_url": "gateway",  # cluster-pinned data-plane field, still gateway-owned
-        "llm_model": "common",  # cluster-wide spawn default — read by the gateway
-        # (spawn pre-select / default-model endpoint) AND frozen into agents at
-        # spawn; moved from agent-runner on 2026-08-06 so it survives the
-        # gateway profile pop (P0: MEIVA_MODEL popped broke spawn defaults).
         "exec_timeout_seconds": "agent-runner",
         "ops_concurrency": "agent-runner",  # services domain (default gateway) override
         "host_max_concurrent_turns": "agent-runner",  # daemon domain (default gateway) override
@@ -204,7 +200,7 @@ def test_bootstrap_fields_derived_from_scope() -> None:
     assert set(BOOTSTRAP_FIELDS) == derived
     # cluster identity + a behavior knob both present (the intended delta);
     # host / agent fields excluded.
-    assert {"db_url", "llm_model", "exec_timeout_seconds"} <= set(BOOTSTRAP_FIELDS)
+    assert {"db_url", "labeler_model", "exec_timeout_seconds"} <= set(BOOTSTRAP_FIELDS)
     assert not ({"db_admin_password", "redis_admin_password"} & set(BOOTSTRAP_FIELDS))
     assert not ({"machine_name", "gateway_pidfile", "sdk_disable"} & set(BOOTSTRAP_FIELDS))
 

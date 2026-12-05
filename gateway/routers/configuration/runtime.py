@@ -422,13 +422,12 @@ async def get_config_audit(
     "/api/config/resolved",
     description='Resolve every per-model-defaultable setting for one model — read-only.\n\nAnswers "what will an agent on this model actually run with, and which layer\ndecided that": shared default < per-model default (both code, in\n`base/lm/registry.py`) < explicit `.env` value. `explain_setting` does the\nlayering — the same function the runtime resolves through, so this view\ncannot drift from the value an agent gets.\n\nThe explicit layer is each field\'s `current_value` from the config metadata,\ni.e. read fresh from `.env` rather than the gateway\'s boot-time settings —\nmatching what the config panel shows and what the next agent process boots\nwith (every tunable here is `restart_required="agent"`).\n\nMachine-independent by construction: every tunable is cluster-scope, so\nthere is no `?machine=` here. The per-agent overlay — the one layer above\nexplicit — is per process and invisible from the cluster; `per_agent` marks\nwhich fields a spawn/restart overlay may still override.',
 )
-def get_resolved_config(request: Request, model: str | None = None) -> ResolvedConfigView:
+def get_resolved_config(request: Request, model: str = Query(min_length=1)) -> ResolvedConfigView:
 
     from base.config import per_agent_field_names
     from base.lm.registry import explain_setting, tuning_field_names
 
     catalog = require_model_catalog(request)
-    target = model or gateway_config(request).models.llm_model
     metas = {
         m.name: m
         for m in panel_metadata(
@@ -442,7 +441,7 @@ def get_resolved_config(request: Request, model: str | None = None) -> ResolvedC
     for name in tuning_field_names():
         meta = metas[name]
         resolved = explain_setting(
-            name, model=target, explicit=meta.current_value, models=catalog.models
+            name, model=model, explicit=meta.current_value, models=catalog.models
         )
         fields.append(
             ResolvedFieldView(
@@ -463,7 +462,7 @@ def get_resolved_config(request: Request, model: str | None = None) -> ResolvedC
             )
         )
 
-    return ResolvedConfigView(model=target, registered=target in catalog.models, fields=fields)
+    return ResolvedConfigView(model=model, registered=model in catalog.models, fields=fields)
 
 
 def _refuse(failure: HttpFailure | None) -> None:

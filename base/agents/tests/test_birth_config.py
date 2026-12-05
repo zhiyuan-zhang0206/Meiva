@@ -33,7 +33,7 @@ class TestResolveBirthConfig:
         )
         assert "llm_model" not in stamped
         # Every other frozen field is still stamped.
-        assert set(stamped) == frozen_field_names() - {"llm_model"}
+        assert set(stamped) == frozen_field_names()
         assert not set(stamped) & live_field_names()
 
     def test_inherited_model_is_stamped(self, config_authority: ConfigAuthority) -> None:
@@ -42,7 +42,7 @@ class TestResolveBirthConfig:
             authority=config_authority,
         )
         assert stamped["llm_model"] == "claude-sonnet-5"
-        assert set(stamped) == frozen_field_names()
+        assert set(stamped) == frozen_field_names() | {"llm_model"}
 
     def test_a_live_field_in_the_overlay_changes_nothing(
         self, config_authority: ConfigAuthority
@@ -52,7 +52,7 @@ class TestResolveBirthConfig:
             authority=config_authority,
         )
         assert "llm_model" not in stamped
-        assert set(stamped) == frozen_field_names() - {"llm_model"}
+        assert set(stamped) == frozen_field_names()
 
     def test_none_is_stamped_not_dropped(self, config_authority: ConfigAuthority) -> None:
         """For a per-model-defaultable field, None is the "the cluster expressed no
@@ -70,7 +70,7 @@ class TestForkInheritance:
     def test_parent_stamp_is_carried_over_verbatim(self, config_authority: ConfigAuthority) -> None:
         """A fork is the same identity continuing — it must not silently re-resolve
         its brain against today's defaults."""
-        parent = dict.fromkeys(frozen_field_names(), "PARENT")
+        parent = dict.fromkeys(frozen_field_names() | {"llm_model"}, "PARENT")
         assert resolve_birth_config(inherited=parent, authority=config_authority) == parent
 
     def test_a_frozen_field_the_parent_predates_is_resolved_fresh(
@@ -81,7 +81,7 @@ class TestForkInheritance:
         partial = {"llm_model": "claude-sonnet-5"}
         stamped = resolve_birth_config(inherited=partial, authority=config_authority)
         assert stamped["llm_model"] == "claude-sonnet-5"
-        assert set(stamped) == frozen_field_names()
+        assert set(stamped) == frozen_field_names() | {"llm_model"}
 
     def test_the_forks_own_overlay_still_outranks_the_inherited_stamp(
         self, config_authority: ConfigAuthority

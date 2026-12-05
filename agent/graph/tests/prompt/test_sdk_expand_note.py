@@ -9,8 +9,7 @@ from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.kwargs import NoteTag
 from base.clock import Clock
-from base.config.tests.configuration import defaults
-from base.host.env.agent_slices import AgentSlices
+from base.config.tests.configuration import defaults, fixture_slices
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 
@@ -18,7 +17,7 @@ from base.paths import meiva_home
 def _context(expand: list[str], *, disable: list[str] | None = None) -> MeivaContext:
     return MeivaContext(
         identity=AgentIdentity(agent_id=7, owns_loop=True),
-        agent=AgentSlices.resolve(
+        agent=fixture_slices(
             {
                 "sdk_expand_in_system_prompt": expand,
                 "sdk_disable": disable or [],

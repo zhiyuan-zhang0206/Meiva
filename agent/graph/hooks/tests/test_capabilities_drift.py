@@ -35,7 +35,7 @@ from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import NoteTag
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
@@ -52,7 +52,7 @@ _CONFIG: RunnableConfig = {"configurable": {"thread_id": "1042"}}
 
 
 def _slices(pins: Mapping[str, object] | None = None) -> AgentSlices:
-    return AgentSlices.resolve(
+    return fixture_slices(
         {"skills_to_inject_into_system_prompt": ["*"], **(pins or {})},
         default_reader=defaults(),
     )

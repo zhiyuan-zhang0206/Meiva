@@ -73,7 +73,6 @@ def test_text_delivery_and_history_survive_provider_failure(
 @pytest.mark.usefixtures("gateway_local_runner")
 def test_normal_birth_pin_keeps_list_and_detail_capabilities_consistent(
     db_conn: psycopg.Connection,
-    cluster_defaults_unset: None,
     *,
     machine_identity: MachineIdentityReader,
 ) -> None:
@@ -141,7 +140,7 @@ def test_model_requests_report_unavailable(
     client, agent_id = failed_provider_agent
     for path in (
         "/api/models",
-        "/api/config/resolved",
+        "/api/config/resolved?model=deepseek-flash",
         f"/api/agents/{agent_id}/token-usage",
         f"/api/agents/{agent_id}/context-breakdown",
     ):

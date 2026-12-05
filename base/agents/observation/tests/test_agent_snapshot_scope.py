@@ -8,7 +8,6 @@ from psycopg import sql
 
 from base.agents.observation import snapshot
 from base.agents.observation.roster import AgentCard, list_directory, live_sql, select_roster
-from base.config import ConfigBoot, settings
 from base.db import Database
 from base.db.tests.fakes import fake_database
 from base.db.tests.row_fakes import FakeConnection
@@ -47,13 +46,13 @@ def test_live_roster_preserves_ancestor_closure_without_history_growth(
             (4, "agent:2", "idling", True),
         ],
     )
-    before = select_roster(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
+    before = select_roster(db_conn, catalog=model_catalog)
     assert [a.agent_id for a in before.agents] == [1, 3, 4]
     assert [a.model_dump() for a in before.ancestors] == [
         {"agent_id": 2, "spawner": "agent:1", "fork_source_agent_id": None}
     ]
     seed(db_conn, [(i, "user", "idling", False) for i in range(100, 10_100)])
-    after = select_roster(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
+    after = select_roster(db_conn, catalog=model_catalog)
     before_payload = before.model_dump(mode="json")
     after_payload = after.model_dump(mode="json")
     for payload in (before_payload, after_payload):
@@ -79,7 +78,7 @@ def test_ancestor_closure_follows_fork_source_and_deduplicates_cycles(
         cur.execute(
             "UPDATE agents_meta SET fork_source_agent_id=1, fork_source_checkpoint_id='ckpt' WHERE id IN (3,4)"
         )
-    roster = select_roster(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
+    roster = select_roster(db_conn, catalog=model_catalog)
     assert [a.agent_id for a in roster.ancestors] == [1, 2]
     assert all(a.fork_source_agent_id == 1 for a in roster.agents)
 
@@ -96,22 +95,18 @@ def test_expanded_visibility_keeps_hidden_rows_addressable(
         ],
     )
 
-    roster = select_roster(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
+    roster = select_roster(db_conn, catalog=model_catalog)
     assert [card.agent_id for card in roster.agents] == [2]
     assert [ancestor.agent_id for ancestor in roster.ancestors] == [1]
-    page = list_directory(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
+    page = list_directory(db_conn, catalog=model_catalog)
     assert {card.agent_id: (card.status, card.display_to_user) for card in page.agents} == {
         1: ("idling", False),
         2: ("running", True),
         3: ("idling", False),
     }
-    hidden = list_directory(
-        db_conn, display_to_user=False, catalog=model_catalog, default_model=settings.lm.llm_model
-    )
+    hidden = list_directory(db_conn, display_to_user=False, catalog=model_catalog)
     assert [card.agent_id for card in hidden.agents] == [3, 1]
-    detail = snapshot.select_one(
-        db_conn, 1, catalog=model_catalog, default_model=settings.lm.llm_model
-    )
+    detail = snapshot.select_one(db_conn, 1, catalog=model_catalog)
     assert detail is not None
     assert (detail.status, detail.display_to_user) == ("idling", False)
 
@@ -125,7 +120,6 @@ def test_directory_is_bounded_searchable_and_cursor_ordered(
         display_to_user=False,
         limit=3,
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     second = list_directory(
         db_conn,
@@ -133,7 +127,6 @@ def test_directory_is_bounded_searchable_and_cursor_ordered(
         before_id=first.next_cursor,
         limit=3,
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     third = list_directory(
         db_conn,
@@ -141,7 +134,6 @@ def test_directory_is_bounded_searchable_and_cursor_ordered(
         before_id=second.next_cursor,
         limit=3,
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     assert [a.agent_id for a in first.agents] == [7, 6, 5]
     assert [a.agent_id for a in second.agents] == [4, 3, 2]
@@ -153,7 +145,6 @@ def test_directory_is_bounded_searchable_and_cursor_ordered(
             db_conn,
             query="#3",
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
         ).agents
     ] == [3]
     assert [
@@ -162,10 +153,9 @@ def test_directory_is_bounded_searchable_and_cursor_ordered(
             db_conn,
             query="Agent 2",
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
         ).agents
     ] == [2]
-    live = list_directory(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
+    live = list_directory(db_conn, catalog=model_catalog)
     assert [card.agent_id for card in live.agents] == list(range(7, 0, -1))
     assert {(card.status, card.display_to_user) for card in live.agents} == {("idling", False)}
 
@@ -179,9 +169,7 @@ def test_question_body_cannot_expand_roster_card(
             "INSERT INTO agent_questions (agent_id,title,content,question) VALUES (1,'question',%s,'{\"type\":\"text\"}')",
             ("x" * 1_000_000,),
         )
-    card = select_roster(
-        db_conn, catalog=model_catalog, default_model=settings.lm.llm_model
-    ).agents[0]
+    card = select_roster(db_conn, catalog=model_catalog).agents[0]
     assert card.has_pending_question is True
     assert "questions_awaiting_response" not in AgentCard.model_fields
     assert len(card.model_dump_json()) < 1500
@@ -199,12 +187,7 @@ def test_roster_distinguishes_pending_questions_from_resolved_questions(
             (2,'Resolved question','{"type":"text"}',now(),'dismissed')
         """
     )
-    cards = {
-        card.agent_id: card
-        for card in select_roster(
-            db_conn, catalog=model_catalog, default_model=settings.lm.llm_model
-        ).agents
-    }
+    cards = {card.agent_id: card for card in select_roster(db_conn, catalog=model_catalog).agents}
     assert cards[1].has_pending_question is True
     assert cards[2].has_pending_question is False
 
@@ -218,7 +201,6 @@ def test_invalid_directory_limit_fails(
             db_conn,
             limit=limit,
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
         )
 
 
@@ -232,7 +214,6 @@ def test_arbitrary_search_text_cannot_overflow_an_id(
             db_conn,
             query=query,
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
         ).agents
         == []
     )
@@ -245,7 +226,7 @@ def test_arbitrary_external_spawner_does_not_break_the_roster(
     model_catalog: ModelCatalog, db_conn: psycopg.Connection, spawner: str
 ) -> None:
     seed(db_conn, [(1, spawner, "idling")])
-    roster = select_roster(db_conn, catalog=model_catalog, default_model=settings.lm.llm_model)
+    roster = select_roster(db_conn, catalog=model_catalog)
     assert roster.agents[0].spawner == spawner
     assert roster.ancestors == []
 
@@ -259,7 +240,6 @@ def test_directory_rejects_invalid_cursor(
             db_conn,
             before_id=before_id,
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
         )
 
 
@@ -319,7 +299,6 @@ def test_effective_model_overlay_wins(model_catalog: ModelCatalog) -> None:
             42,
             fallback="fallback-x",
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
         )[0]
         == "deepseek-v4-pro"
     )
@@ -337,13 +316,12 @@ def test_effective_model_is_the_birth_stamp_when_there_is_no_overlay(
             42,
             fallback="fallback-x",
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
         )[0]
         == "deepseek-v4-pro"
     )
 
 
-def test_effective_model_defaults_to_the_fleet_model_without_an_overlay(
+def test_effective_model_uses_the_summary_model_without_a_pin(
     model_catalog: ModelCatalog,
 ) -> None:
     db, _ = _install_conn(({}, {}))
@@ -353,13 +331,12 @@ def test_effective_model_defaults_to_the_fleet_model_without_an_overlay(
             42,
             fallback="fallback-x",
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
         )[0]
-        == settings.lm.llm_model
+        == "fallback-x"
     )
 
 
-def test_effective_model_defaults_to_the_fleet_model_when_the_row_vanished(
+def test_effective_model_uses_the_summary_model_when_the_row_vanished(
     model_catalog: ModelCatalog,
 ) -> None:
     db, _ = _install_conn(None)
@@ -369,9 +346,8 @@ def test_effective_model_defaults_to_the_fleet_model_when_the_row_vanished(
             42,
             fallback="fallback-x",
             catalog=model_catalog,
-            default_model=settings.lm.llm_model,
         )[0]
-        == settings.lm.llm_model
+        == "fallback-x"
     )
 
 
@@ -386,7 +362,6 @@ def test_effective_model_read_failure_returns_the_callers_fallback(
         42,
         fallback="fallback-x",
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     assert model == "fallback-x"
     assert overrides == ModelOverrides.from_pins(None)
@@ -401,7 +376,6 @@ def test_model_target_carries_the_agents_tuning_pins(model_catalog: ModelCatalog
         42,
         fallback="fallback-x",
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     assert model == "deepseek-v4-pro"
     assert overrides.reasoning_effort == "max"
@@ -417,7 +391,6 @@ def test_model_target_without_pins_leaves_every_tuning_field_to_the_cluster_defa
         42,
         fallback="fallback-x",
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     assert overrides == ModelOverrides.from_pins(None)
 
@@ -429,7 +402,7 @@ def test_model_target_without_pins_leaves_every_tuning_field_to_the_cluster_defa
         ({}, {"llm_model": "deepseek-v4-pro"}),
     ],
 )
-def test_model_pins_beat_the_cluster_default(
+def test_model_pins_beat_the_summary_model(
     model_catalog: ModelCatalog, overlay: dict[str, str], birth: dict[str, str]
 ) -> None:
     db, _ = _install_conn((overlay, birth))
@@ -439,39 +412,15 @@ def test_model_pins_beat_the_cluster_default(
             42,
             fallback="fallback-x",
             catalog=model_catalog,
-            default_model="deepseek-v4-flash",
         )[0]
         == "deepseek-v4-pro"
     )
 
 
-def test_model_defaults_follow_independent_live_config_owners(model_catalog: ModelCatalog) -> None:
-    first, second = ConfigBoot(), ConfigBoot()
-    first.set_field("llm_model", "deepseek-v4-pro")
-    second.set_field("llm_model", "deepseek-v4-flash")
-    db, _ = _install_conn(({}, {}))
-
-    def read(owner: ConfigBoot) -> str:
-        return snapshot.agent_model_target(
-            db,
-            42,
-            fallback="fallback-x",
-            catalog=model_catalog,
-            default_model=owner.view.lm.llm_model,
-        )[0]
-
-    assert read(first) == "deepseek-v4-pro"
-    assert read(second) == "deepseek-v4-flash"
-    first.set_field("llm_model", "deepseek-v4-flash")
-    second.set_field("llm_model", "deepseek-v4-pro")
-    assert read(first) == "deepseek-v4-flash"
-    assert read(second) == "deepseek-v4-pro"
-
-
 # meiva:note
 # The card carries the model and effort the agent's own calls run with, because a reader judging
-# a row's behaviour needs them without opening the inspector: the pin when it has one, the model's
-# own default when it does not, and the harness-settled selection of a subscription harness agent
+# a row's behaviour needs them without opening the inspector. This includes the harness-settled
+# selection of a subscription harness agent
 # (which stores what its launch probe resolved).
 def test_roster_cards_report_the_effective_model_and_effort(
     model_catalog: ModelCatalog, db_conn: psycopg.Connection
@@ -485,37 +434,28 @@ def test_roster_cards_report_the_effective_model_and_effort(
         "UPDATE agents_meta SET birth_config = "
         "jsonb_build_object('llm_model', 'harness-only-id', 'reasoning_effort', 'high') WHERE id=3"
     )
-    cards = {
-        card.agent_id: card
-        for card in select_roster(
-            db_conn, catalog=model_catalog, default_model="deepseek-flash"
-        ).agents
-    }
-    assert (cards[1].llm_model, cards[1].reasoning_effort) == (
-        "deepseek-flash",
-        model_catalog.models["deepseek-flash"].tuning.reasoning_effort,
-    )
+    cards = {card.agent_id: card for card in select_roster(db_conn, catalog=model_catalog).agents}
+    assert (cards[1].llm_model, cards[1].reasoning_effort) == (None, None)
     assert (cards[2].llm_model, cards[2].reasoning_effort) == ("claude-opus-5", "low")
     assert (cards[3].llm_model, cards[3].reasoning_effort) == ("harness-only-id", "high")
 
 
 @pytest.mark.parametrize("directory", [False, True])
-def test_roster_applies_the_given_default_to_each_unpinned_row(
+def test_roster_leaves_vision_unknown_for_unpinned_rows(
     model_catalog: ModelCatalog, db_conn: psycopg.Connection, directory: bool
 ) -> None:
     seed(db_conn, [(1, "user", "idling"), (2, "user", "idling"), (3, "user", "idling")])
     db_conn.execute(
         "UPDATE agents_meta SET config_overlay = jsonb_build_object('llm_model', 'unknown-model') WHERE id=2"
     )
-    default = "claude-future-fixture"
     if directory:
-        cards = list_directory(db_conn, catalog=model_catalog, default_model=default).agents
+        cards = list_directory(db_conn, catalog=model_catalog).agents
     else:
-        cards = select_roster(db_conn, catalog=model_catalog, default_model=default).agents
-    assert {card.agent_id: card.supports_vision for card in cards} == {1: True, 2: False, 3: True}
+        cards = select_roster(db_conn, catalog=model_catalog).agents
+    assert {card.agent_id: card.supports_vision for card in cards} == {1: None, 2: False, 3: None}
 
 
-def test_snapshot_birth_pin_beats_the_default_and_a_missing_row_is_none(
+def test_snapshot_shows_a_birth_pin_and_a_missing_row_is_none(
     model_catalog: ModelCatalog, db_conn: psycopg.Connection
 ) -> None:
     seed(db_conn, [(1, "user", "idling")])
@@ -523,10 +463,9 @@ def test_snapshot_birth_pin_beats_the_default_and_a_missing_row_is_none(
         "UPDATE agents_meta SET birth_config = jsonb_build_object('llm_model', 'deepseek-v4-pro') WHERE id=1"
     )
 
-    default = "deepseek-v4-flash"
-    pinned = snapshot.select_one(db_conn, 1, catalog=model_catalog, default_model=default)
-    assert pinned is not None
-    assert snapshot.select_one(db_conn, 2, catalog=model_catalog, default_model=default) is None
+    pinned = snapshot.select_one(db_conn, 1, catalog=model_catalog)
+    assert pinned is not None and pinned.llm_model == "deepseek-v4-pro"
+    assert snapshot.select_one(db_conn, 2, catalog=model_catalog) is None
 
 
 def test_has_unread_user_messages_means_a_delivery_past_the_agents_seen_cursor(
@@ -546,16 +485,12 @@ def test_has_unread_user_messages_means_a_delivery_past_the_agents_seen_cursor(
         )
 
     def unread() -> dict[int, bool]:
-        cards = select_roster(
-            db_conn, catalog=model_catalog, default_model=settings.lm.llm_model
-        ).agents
+        cards = select_roster(db_conn, catalog=model_catalog).agents
         return {card.agent_id: card.has_unread_user_messages for card in cards}
 
     assert unread() == {1: True, 2: True, 3: False}
     snapshots = {
-        agent_id: snapshot.select_one(
-            db_conn, agent_id, catalog=model_catalog, default_model=settings.lm.llm_model
-        )
+        agent_id: snapshot.select_one(db_conn, agent_id, catalog=model_catalog)
         for agent_id in (1, 2, 3)
     }
     assert {
@@ -579,9 +514,7 @@ def test_directory_projects_breaker_without_changing_status(
         "UPDATE agents_meta SET permanent_reject_streak=1, "
         "last_permanent_reject_reason='turn_stalled' WHERE id=1"
     )
-    (card,) = list_directory(
-        db_conn, catalog=model_catalog, default_model=settings.lm.llm_model
-    ).agents
+    (card,) = list_directory(db_conn, catalog=model_catalog).agents
     assert (card.status, card.permanent_reject_streak, card.last_permanent_reject_reason) == (
         "idling",
         1,

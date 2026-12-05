@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from datetime import datetime
 
 import psycopg
@@ -20,6 +19,7 @@ from base.agents.history.context_breakdown import latest_request_breakdown
 from base.agents.history.context_response import (
     ContextBreakdownResponse,
     context_breakdown_response,
+    read_agent_model_config,
 )
 from base.agents.inbox.attention.model import AttentionPolicy
 from base.agents.inbox.attention.store import remind_if_due
@@ -30,8 +30,6 @@ from base.agents.messages.inbound import BROWSER_SEND_ID_KEY, InboundKind, paylo
 from base.agents.messages.inbound_images import inbound_image_urls, inbound_upload_files
 from base.agents.messages.inbound_provenance import InboundProvenance, is_human_message
 from base.agents.messages.quote import QuoteV2, payload_quote
-from base.agents.model.harness_models import resolve_harness_catalog_model
-from base.agents.model.model_overrides import agent_overrides
 from base.api_contracts.agent_contract import harness_capabilities
 from base.config.service_read import ConfigAuthority
 from base.daemon.schedules.completion_notices import (
@@ -40,8 +38,6 @@ from base.daemon.schedules.completion_notices import (
     delivery_required_for_agent,
 )
 from base.db import agent_exists
-from base.db.rows import query_one
-from base.host.boundary.json_values import is_object_dict
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.inbound_provenance import request_inbound_provenance
 from gateway.agents.schemas import (
@@ -55,7 +51,7 @@ from gateway.agents.schemas import (
 )
 from gateway.agents.system_note import system_note_blocking as system_note_blocking
 from gateway.http.config import gateway_clock, gateway_config, gateway_state
-from gateway.http.model_catalog import request_default_model, require_model_catalog
+from gateway.http.model_catalog import require_model_catalog
 from gateway.message_admission.harness import agent_harness
 from gateway.message_admission.quote_source import resolve_runtime_quote, validate_quote_source
 from ops import lifecycle as _ops
@@ -72,15 +68,6 @@ _MAX_MESSAGE_CONTENT_BYTES = 1_048_576
 
 def _message_content_size_bytes(content: str) -> int:
     return len(content.encode("utf-8"))
-
-
-# meiva:note
-# The harness and stored config maps of an agent; `harness` is NULL on rows born before the column existed.
-@dataclass(frozen=True)
-class _AgentConfigRow:
-    harness: str | None
-    config_overlay: object
-    birth_config: object
 
 
 def scoped_message_key(request: Request, key: str) -> str:
@@ -488,44 +475,22 @@ def get_token_usage(agent_id: int, request: Request) -> TokenUsageResponse:
     return token_usage_response(agent_id, request, messages)
 
 
-# meiva:note
-# The model an agent's config overlay pins, or None when it pins none.
-def _pinned_model(config_overlay: dict[str, object] | None) -> str | None:
-    pinned = config_overlay.get("llm_model") if config_overlay else None
-    if not pinned:
-        return None
-    if not isinstance(pinned, str):
-        raise TypeError("config_overlay llm_model must be a string")
-    return pinned
-
-
 def _token_usage_thresholds(agent_id: int, request: Request) -> tuple[int, int, int]:
     from base.lm.context_budget import UnknownModelWindowError, resolve_context_budget
 
     catalog = require_model_catalog(request)
     try:
-        with gateway_state(request).db_pool.connection() as conn:
-            row = query_one(
-                conn,
-                _AgentConfigRow,
-                "SELECT harness, config_overlay, birth_config FROM agents_meta WHERE id = %s",
-                (agent_id,),
-            )
-        overlay = row.config_overlay if row and is_object_dict(row.config_overlay) else None
-        birth = row.birth_config if row and is_object_dict(row.birth_config) else None
-        model = _pinned_model(overlay) or gateway_config(request).models.llm_model
-        if model and row is not None and (row.harness or "meiva") != "meiva":
-            model = resolve_harness_catalog_model(model, catalog.models)
-        if not model:
-            return 0, 0, 0
-        budget = resolve_context_budget(
-            model, catalog=catalog, overrides=agent_overrides(overlay or None, birth)
+        model, overrides = read_agent_model_config(
+            gateway_state(request).db_pool, agent_id, catalog=catalog
         )
+        if model is None:
+            return 0, 0, 0
+        budget = resolve_context_budget(model, catalog=catalog, overrides=overrides)
         return budget.max_context_tokens, budget.soft_compact_tokens, budget.hard_compact_tokens
     except UnknownModelWindowError as exc:
         _log.warning("token-usage: %s", exc)
     except Exception as exc:
-        _log.warning("token-usage: config_overlay read failed for agent %s: %r", agent_id, exc)
+        _log.warning("token-usage: agent model read failed for agent %s: %r", agent_id, exc)
     return 0, 0, 0
 
 
@@ -585,5 +550,4 @@ def get_context_breakdown(agent_id: int, request: Request) -> ContextBreakdownRe
         agent_id,
         latest_request_breakdown(messages),
         catalog=require_model_catalog(request),
-        default_model=request_default_model(request),
     )

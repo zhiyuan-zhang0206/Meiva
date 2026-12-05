@@ -100,7 +100,7 @@ async def test_exec_node_checkpoints_child_attachment(
     # The real exec child rejects attach for a text-only model (user ruling
     # 2026-08-28) — boot it with a media-capable model via the per-agent
     # config map the exec path re-emits into the child env (a bare home's
-    # env-authority pass drops an inherited MEIVA_MODEL).
+    # env-authority pass drops inherited agent configuration).
     image = tmp_path / "render.png"
     image.write_bytes(b"png")
     code = f"import meiva\nmeiva.self.attach({str(image)!r}, label='render result')"
@@ -145,7 +145,7 @@ async def test_exec_node_compact_path_drops_notes_and_findings(
     # The real exec child rejects attach for a text-only model (user ruling
     # 2026-08-28) — boot it with a media-capable model via the per-agent
     # config map the exec path re-emits into the child env (a bare home's
-    # env-authority pass drops an inherited MEIVA_MODEL).
+    # env-authority pass drops inherited agent configuration).
     image = tmp_path / "render.png"
     image.write_bytes(b"png")
     code = (

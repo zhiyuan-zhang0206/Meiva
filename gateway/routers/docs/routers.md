@@ -13,7 +13,7 @@ OKF viewer. Fleet graph keeps its route-local query.
 | `gateway/events/` | `router` (events), `agent_events`, `computer_traces`, `metrics`, `system` |
 | `gateway/cluster/` | `router` (cluster), `machine_pause`, `bootstrap`, `status` |
 | `gateway/extensions/` | `inventory`, `skills`, `ui_contributions` |
-| `gateway/routers/configuration/` | `runtime`, `default_model` |
+| `gateway/routers/configuration/` | `runtime` |
 | `gateway/alerts/`, `gateway/http/auth/`, `gateway/mcp_server/`, `gateway/schedules/`, `gateway/inspect/` | `router` |
 
 ## Router categories

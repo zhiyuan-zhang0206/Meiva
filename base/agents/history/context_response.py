@@ -24,47 +24,49 @@ from base.agents.history.context_breakdown import (
     RequestBreakdown,
 )
 from base.agents.model.harness_models import resolve_harness_catalog_model
-from base.agents.model.model_overrides import read_agent_overrides
+from base.agents.model.model_overrides import agent_overrides
 from base.db.protocols import SyncPool
-from base.host.boundary.json_values import is_object_dict
+from base.host.env.agent_slices import ModelOverrides
 from base.lm.catalog import ModelCatalog
 from base.lm.context_budget import UnknownModelWindowError, resolve_context_budget
 from base.lm.registry import resolve_available_model
 
 
 # meiva:note
-# The `harness` and `config_overlay` columns of an agent's `agents_meta` row, validated from the selected tuple.
-class _OverlayRow(NamedTuple):
+# The harness and the two stored model configuration maps read in one query.
+class _ModelConfigRow(NamedTuple):
     harness: str | None
-    config_overlay: object
+    config_overlay: dict[str, object] | None
+    birth_config: dict[str, object] | None
 
 
-_OVERLAY_ROW = TypeAdapter(_OverlayRow)
+_MODEL_CONFIG_ROW = TypeAdapter(_ModelConfigRow)
 
 
-def resolve_agent_model(
+def read_agent_model_config(
     pool: SyncPool,
     agent_id: int,
     *,
     catalog: ModelCatalog,
-    default_model: str,
-) -> str:
-    """The agent's effective LLM model: its per-agent overlay, else the cluster default
-    (the caller's live default), resolved through any withdrawal fallback so callers judge the model
-    that will actually run. Capability gates (image input) must use this resolved id, never the raw
-    configured one."""
+) -> tuple[str | None, ModelOverrides]:
+    """Read the model and its tuning pins from the same version of the agent's row."""
     with pool.connection() as conn:
         row = conn.execute(
-            "SELECT harness, config_overlay FROM agents_meta WHERE id = %s", (agent_id,)
+            "SELECT harness, config_overlay, birth_config FROM agents_meta WHERE id = %s",
+            (agent_id,),
         ).fetchone()
-    parsed = None if row is None else _OVERLAY_ROW.validate_python(row)
-    overlay = None if parsed is None else parsed.config_overlay
-    model = overlay.get("llm_model") if is_object_dict(overlay) else None
-    if model is not None and not isinstance(model, str):
-        raise TypeError(f"config_overlay.llm_model of agent {agent_id} is not a string")
-    if model is not None and parsed is not None and (parsed.harness or "meiva") != "meiva":
+    if row is None:
+        return None, ModelOverrides.from_pins(None)
+    parsed = _MODEL_CONFIG_ROW.validate_python(row)
+    overrides = agent_overrides(parsed.config_overlay, parsed.birth_config)
+    model = (parsed.config_overlay or {}).get(
+        "llm_model", (parsed.birth_config or {}).get("llm_model")
+    )
+    if not isinstance(model, str) or not model.strip():
+        return None, overrides
+    if (parsed.harness or "meiva") != "meiva":
         model = resolve_harness_catalog_model(model, catalog.models)
-    return resolve_available_model(model or default_model, models=catalog.models)
+    return resolve_available_model(model, models=catalog.models), overrides
 
 
 def context_breakdown_response(
@@ -73,18 +75,17 @@ def context_breakdown_response(
     breakdown: RequestBreakdown,
     *,
     catalog: ModelCatalog,
-    default_model: str,
 ) -> ContextBreakdownResponse:
     """`breakdown` (one LLM request's input) with the agent's resolved window and compaction
     thresholds; the thresholds are 0 when the agent's model has no known window."""
-    model = resolve_agent_model(pool, agent_id, catalog=catalog, default_model=default_model)
-    overrides = read_agent_overrides(pool, agent_id)
+    model, overrides = read_agent_model_config(pool, agent_id, catalog=catalog)
     max_input_tokens = soft_compact_tokens = hard_compact_tokens = 0
     try:
-        budget = resolve_context_budget(model, overrides, catalog=catalog)
-        max_input_tokens = budget.max_context_tokens
-        soft_compact_tokens = budget.soft_compact_tokens
-        hard_compact_tokens = budget.hard_compact_tokens
+        if model is not None:
+            budget = resolve_context_budget(model, overrides, catalog=catalog)
+            max_input_tokens = budget.max_context_tokens
+            soft_compact_tokens = budget.soft_compact_tokens
+            hard_compact_tokens = budget.hard_compact_tokens
     except UnknownModelWindowError as exc:
         logger.warning("context-breakdown: {}", exc)
 

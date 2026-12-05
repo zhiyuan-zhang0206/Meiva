@@ -1,10 +1,12 @@
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import fields
 from typing import Any
 
+from pydantic import BaseModel
+
 from base.config import ConfigBoot, field_domain, field_names, get_field, settings
-from base.host.env.agent_slices import ModelOverrides
+from base.host.env.agent_slices import AgentSlices, ModelOverrides
 
 
 # meiva:note
@@ -63,3 +65,18 @@ def model_overrides(**changes: Any) -> ModelOverrides:
     if unknown:
         raise TypeError(f"not ModelOverrides fields: {unknown}")
     return ModelOverrides.from_pins({**pins, **changes})
+
+
+def fixture_slices(
+    pins: Mapping[str, object] | None = None,
+    plugin_pins: Mapping[str, Mapping[str, object]] | None = None,
+    *,
+    default_reader: Callable[[str, str], object],
+    plugin_configs: Mapping[str, BaseModel] | None = None,
+) -> AgentSlices:
+    return AgentSlices.resolve(
+        {"llm_model": "deepseek-flash", **(pins or {})},
+        plugin_pins,
+        default_reader=default_reader,
+        plugin_configs=plugin_configs,
+    )

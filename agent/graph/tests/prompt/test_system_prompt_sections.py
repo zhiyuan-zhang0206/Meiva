@@ -28,7 +28,7 @@ from agent.preparation.prompt.system_prompt import (
     ui_delivery_section,
     user_tone_section,
 )
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.log.tests.log_records import LogRecords
@@ -44,8 +44,8 @@ from base.paths import meiva_home
 ENVIRON = dict(os.environ)
 
 
-def _slices(**changes: object) -> AgentSlices:
-    return AgentSlices.resolve(default_reader=defaults(**changes))
+def _slices(*, llm_model: str = "deepseek-flash", **changes: object) -> AgentSlices:
+    return fixture_slices({"llm_model": llm_model}, default_reader=defaults(**changes))
 
 
 def _inputs(**changes: object) -> SectionInputs:
@@ -343,7 +343,7 @@ def test_user_tone_section_gating(enabled: bool, expect_section: bool) -> None:
     gemini_id = _first_spawnable_model("gemini")
 
     rendered = user_tone_section(
-        _inputs(agent__prompt_user_tone_enabled=enabled, lm__llm_model=gemini_id)
+        _inputs(agent__prompt_user_tone_enabled=enabled, llm_model=gemini_id)
     )
 
     if expect_section:
@@ -359,9 +359,7 @@ def test_user_tone_uses_strong_gemini_variant() -> None:
     id out of the model catalog."""
     gemini_id = _first_spawnable_model("gemini")
 
-    rendered = user_tone_section(
-        _inputs(agent__prompt_user_tone_enabled=None, lm__llm_model=gemini_id)
-    )
+    rendered = user_tone_section(_inputs(agent__prompt_user_tone_enabled=None, llm_model=gemini_id))
 
     assert rendered.startswith("# Communicating with the user\n\n")
     assert "trusted peer" in rendered
@@ -372,8 +370,7 @@ def test_user_tone_uses_strong_gemini_variant() -> None:
 @pytest.mark.parametrize("model", ["claude-sonnet-5", "deepseek-v4-pro", "unknown-model-v1"])
 def test_user_tone_is_omitted_for_non_gemini_gpt_models(enabled: bool | None, model: str) -> None:
     assert (
-        user_tone_section(_inputs(agent__prompt_user_tone_enabled=enabled, lm__llm_model=model))
-        == ""
+        user_tone_section(_inputs(agent__prompt_user_tone_enabled=enabled, llm_model=model)) == ""
     )
 
 
@@ -384,7 +381,7 @@ def test_gpt_affirmative_tone_is_family_scoped_and_gated(enabled: bool | None) -
     assert gpt_models
     for model, spec in catalog.models.items():
         rendered = user_tone_section(
-            _inputs(agent__prompt_user_tone_enabled=enabled, lm__llm_model=model)
+            _inputs(agent__prompt_user_tone_enabled=enabled, llm_model=model)
         )
         expected = spec.provider == "gpt" and enabled is not False
         assert ("otherwise state Y directly" in rendered) == expected, model
@@ -399,9 +396,7 @@ def test_gpt_affirmative_tone_is_family_scoped_and_gated(enabled: bool | None) -
 @pytest.mark.parametrize("provider", ["gemini", "gpt"])
 def test_user_tone_section_stays_semantic_not_api_specific(provider: str) -> None:
     rendered = user_tone_section(
-        _inputs(
-            agent__prompt_user_tone_enabled=True, lm__llm_model=_first_spawnable_model(provider)
-        )
+        _inputs(agent__prompt_user_tone_enabled=True, llm_model=_first_spawnable_model(provider))
     )
 
     assert rendered.startswith("# Communicating with the user\n\n")
@@ -423,7 +418,7 @@ def test_user_tone_section_is_present_in_the_full_prompt_when_enabled(
 
     prompt = build_system_prompt(
         EMPTY,
-        _slices(agent__prompt_user_tone_enabled=enabled, lm__llm_model=gemini_id),
+        _slices(agent__prompt_user_tone_enabled=enabled, llm_model=gemini_id),
         agent_id=1,
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
@@ -437,7 +432,7 @@ def test_user_tone_section_is_present_in_the_full_prompt_when_enabled(
 def test_user_tone_section_is_absent_in_full_prompt_for_other_families(model: str) -> None:
     prompt = build_system_prompt(
         EMPTY,
-        _slices(agent__prompt_user_tone_enabled=True, lm__llm_model=model),
+        _slices(agent__prompt_user_tone_enabled=True, llm_model=model),
         agent_id=1,
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
@@ -455,7 +450,7 @@ def test_knowledge_cutoff_appears_for_known_model():
     build_system_prompt() appends a 'Knowledge cutoff: YYYY-MM' line."""
     prompt = build_system_prompt(
         EMPTY,
-        _slices(lm__llm_model="claude-sonnet-5"),
+        _slices(llm_model="claude-sonnet-5"),
         agent_id=1,
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
@@ -469,7 +464,7 @@ def test_knowledge_cutoff_absent_for_unknown_model():
     appended — the prompt just omits it rather than crashing."""
     prompt = build_system_prompt(
         EMPTY,
-        _slices(lm__llm_model="unknown-model-v1"),
+        _slices(llm_model="unknown-model-v1"),
         agent_id=1,
         catalog=build_model_catalog(home=meiva_home()),
         home=meiva_home(),
@@ -643,7 +638,7 @@ def test_section_ordering_places_memory_after_keep_it_simple_and_capabilities_la
             ),
         )
     )
-    slices = _slices(lm__llm_model="claude-sonnet-5")
+    slices = _slices(llm_model="claude-sonnet-5")
     catalog = build_model_catalog(home=meiva_home())
     if builder == "native":
         prompt = build_system_prompt(

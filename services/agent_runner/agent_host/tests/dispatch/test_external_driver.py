@@ -38,7 +38,7 @@ from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db.code_version_gate import ProcessDbGate
 from base.host.env.agent_slices import AgentSlices
 from base.lm.harness import (
@@ -402,7 +402,7 @@ async def test_drive_external_sets_handoff_on_cold_session_and_refreshes_disk_wh
 
         updated_ctx = replace(
             ctx,
-            agent=AgentSlices.resolve({"fast_acknowledgement": True}, default_reader=defaults()),
+            agent=fixture_slices({"fast_acknowledgement": True}, default_reader=defaults()),
         )
         _ = insert_row(db_conn, agent_id, "chat", "user", "second warm message")
         async with asyncio.timeout(30):

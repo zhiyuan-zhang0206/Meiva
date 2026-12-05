@@ -27,12 +27,11 @@ from base.agents.tests.units import spawn_agent
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import LiveEvents
-from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 
 
@@ -345,7 +344,7 @@ async def test_claim_lifecycle_marker_drops_timestamp_when_disabled(
         context=replace(
             runtime.context,
             original_incarnation=owner,
-            agent=AgentSlices.resolve({"message_timestamps": False}, default_reader=defaults()),
+            agent=fixture_slices({"message_timestamps": False}, default_reader=defaults()),
         )
     )
 

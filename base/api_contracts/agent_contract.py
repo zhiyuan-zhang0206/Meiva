@@ -37,11 +37,6 @@ class AgentStatus(StrEnum):
     IDLING = "idling"
 
 
-class DefaultModelSource(StrEnum):
-    CLUSTER = "cluster"
-    CONFIG = "config"
-
-
 class LivenessState(StrEnum):
     """Observed reachability, separate from agent lifecycle intent."""
 
@@ -526,7 +521,7 @@ class AgentLaunchFailed(MeivaAgentError):  # noqa: N818
 
 
 class InvalidModelConfig(MeivaAgentError):  # noqa: N818 — state description, same style as AgentNotFound
-    """The model config (llm_model) in the spawn request or cluster defaults
+    """The model config (llm_model) in the spawn request or stored agent configuration
     is invalid — model name unknown or its provider's API key is not configured.
 
     Set the required key in ~/.meiva/.env or override llm_model in the spawn

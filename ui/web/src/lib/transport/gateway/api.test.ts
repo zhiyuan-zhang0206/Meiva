@@ -134,7 +134,6 @@ describe("read endpoints reach their gateway route", () => {
     ["getConfig", "/api/config", (a) => a.getConfig()],
     ["getConfig for a machine", "/api/config?machine=runner-1", (a) => a.getConfig("runner-1")],
     ["getResolvedConfig for a model", "/api/config/resolved?model=claude-opus-5", (a) => a.getResolvedConfig("claude-opus-5")],
-    ["getResolvedConfig without a model", "/api/config/resolved", (a) => a.getResolvedConfig()],
     ["getMachines", "/api/cluster/machines", (a) => a.getMachines()],
     ["getSystemStatus", "/api/status", (a) => a.getSystemStatus()],
   ];

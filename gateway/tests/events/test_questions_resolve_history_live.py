@@ -5,7 +5,6 @@ import psycopg
 import pytest
 
 from base.agents.observation.snapshot import select_one
-from base.config import settings
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 from gateway.tests.auth.gateway_config import gateway_test_client
@@ -68,7 +67,6 @@ def test_resolve_cross_agent_path_409(
         db_conn,
         a,
         catalog=model_catalog,
-        default_model=settings.lm.llm_model,
     )
     assert snap is not None
     assert [n.id for n in snap.questions_awaiting_response] == [nid]

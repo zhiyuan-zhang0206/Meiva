@@ -47,14 +47,17 @@ async def launch_agent_op(
     harness = await asyncio.to_thread(
         validate_launch_row, db_pool, body, local_machine=local_machine
     )
+    pins = resolve_agent_config_pins(body.config, body.birth_config)
+    model = pins.get("llm_model")
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("no model configured — provide an explicit llm_model")
     if harness is Harness.MEIVA or uses_harness_model_selection(body.birth_config):
         keys = await asyncio.to_thread(process_provider_keys, catalog, environ=environ)
         validate_model_launch(
             catalog=catalog,
             keys=keys,
             llm_override=authority.service_field_value("llm_override"),
-            model=authority.service_field_value("llm_model"),
-            config=resolve_agent_config_pins(body.config, body.birth_config),
+            config=pins,
             harness=harness,
         )
     if await asyncio.to_thread(_has_pending_launch_input, db_pool, body.agent_id):

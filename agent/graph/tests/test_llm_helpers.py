@@ -34,7 +34,6 @@ from base.agents.context import MeivaContext
 from base.agents.tests.langgraph_views import command_update
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config import settings
 from base.config.tests.configuration import defaults
 from base.db import Database, create_agent
 from base.db.code_version_gate import ProcessDbGate
@@ -189,7 +188,9 @@ def make_runtime(
         ops_pool=ops_pool,
         llm=llm,
         event_publisher=event_publisher if event_publisher is not None else sink_publisher(),
-        agent=AgentSlices.resolve(pins, default_reader=defaults()),
+        agent=AgentSlices.resolve(
+            {"llm_model": "deepseek-flash", **(pins or {})}, default_reader=defaults()
+        ),
         db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
@@ -638,7 +639,7 @@ async def test_llm_node_permanent_provider_error_fails_fast_with_structured_fiel
     assert classify_logs[0]["fatal"] is True
     # Every provider failure records an explicit billing verdict.
     assert classify_logs[0]["billing"] is False
-    assert classify_logs[0]["model"] == settings.lm.llm_model
+    assert classify_logs[0]["model"] == "deepseek-flash"
 
 
 # ────────────────────────────────────────────────────────────

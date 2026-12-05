@@ -223,7 +223,7 @@ async def test_startup_failure_persists_sanitized_reason_and_clears_stale_exit(
     finally:
         await host.aclose()
 
-    snap = select_one(db_conn, agent_id, catalog=None, default_model="deepseek-v4-flash")
+    snap = select_one(db_conn, agent_id, catalog=None)
     assert snap is not None
     assert (snap.status.value, snap.harness_exit_code) == ("idling", None)
     assert snap.last_turn_fatal_at is not None
@@ -348,7 +348,7 @@ async def test_stream_fault_closes_child_keeps_exit_and_clears_on_recovery(
         await asyncio.sleep(0.05)
 
         assert failing_session.closed
-        snap = select_one(db_conn, agent_id, catalog=None, default_model="deepseek-v4-flash")
+        snap = select_one(db_conn, agent_id, catalog=None)
         assert snap is not None
         assert (snap.status.value, snap.harness_exit_code) == ("idling", 1)
         assert snap.last_turn_fatal_reason is not None
@@ -366,7 +366,7 @@ async def test_stream_fault_closes_child_keeps_exit_and_clears_on_recovery(
         )
         await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(healthy_session, agent_id))
         await asyncio.wait_for(host.run_turn(agent_id), 15)
-        after_ok = select_one(db_conn, agent_id, catalog=None, default_model="deepseek-v4-flash")
+        after_ok = select_one(db_conn, agent_id, catalog=None)
         assert after_ok is not None
         assert (after_ok.last_turn_fatal_at, after_ok.last_turn_fatal_reason) == (None, None)
     finally:
@@ -411,7 +411,7 @@ async def test_stream_crash_records_exit_code_immediately(
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 15)
         await asyncio.sleep(0.05)
-        snap = select_one(db_conn, agent_id, catalog=None, default_model="deepseek-v4-flash")
+        snap = select_one(db_conn, agent_id, catalog=None)
         assert snap is not None
         assert snap.harness_exit_code == 7
         assert snap.last_turn_fatal_at is not None

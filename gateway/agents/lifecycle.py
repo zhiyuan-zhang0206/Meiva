@@ -29,7 +29,6 @@ from base.lm.catalog import ModelCatalog
 from gateway.agents.inbound_provenance import request_inbound_provenance
 from gateway.agents.launch.forward import forward_to_home_machine
 from gateway.http.config import (
-    gateway_config,
     gateway_ensure_harnesses,
     gateway_rpc,
     gateway_state,
@@ -220,7 +219,6 @@ def _validate_restart_model_blocking(
     body: RestartAgentRequest,
     *,
     catalog: ModelCatalog,
-    default_model: str,
     current_harness: Harness,
     target_harness: Harness,
     probed_models: Sequence[ProbedHarnessModel] | None,
@@ -240,7 +238,6 @@ def _validate_restart_model_blocking(
                 else body.config_overlay or {}
             ),
             catalog=catalog,
-            default_model=default_model,
             target=RestartHarnessTarget(
                 harness=target_harness,
                 probed_models=probed_models,
@@ -315,7 +312,6 @@ async def _restart_request(
         agent_id,
         body,
         catalog=catalog,
-        default_model=gateway_config(request).models.llm_model,
         current_harness=current_harness,
         target_harness=target_harness,
         probed_models=probed_models,

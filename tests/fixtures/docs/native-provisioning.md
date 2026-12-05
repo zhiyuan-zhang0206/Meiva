@@ -23,8 +23,7 @@ including timeline projections, must be listed. The optional list covers
 backend-created tables such as `memory_embeddings`. Cleanup truncates those
 public tables whenever they exist, including when a test creates one after
 session provisioning. The audit covers both lists and owns the singleton and
-infrastructure exemptions. `cluster_defaults_unset` snapshots and restores
-the seeded default instead of truncating it.
+infrastructure exemptions.
 
 Before database cleanup, the telemetry barrier drains both its queued and held
 batch. Quiescing reads each sink through `loaded_attribute`: `sys.modules.get`

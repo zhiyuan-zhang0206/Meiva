@@ -19,9 +19,9 @@ def test_agent_views_preserve_the_stored_harness(
             "INSERT INTO agents_meta (id, status, harness) VALUES (41, 'idling', %s)",
             (harness.value,),
         )
-    detail = select_one(db_conn, 41, catalog=None, default_model="deepseek-v4-flash")
-    roster = select_roster(db_conn, catalog=None, default_model="deepseek-v4-flash")
-    directory = list_directory(db_conn, catalog=None, default_model="deepseek-v4-flash")
+    detail = select_one(db_conn, 41, catalog=None)
+    roster = select_roster(db_conn, catalog=None)
+    directory = list_directory(db_conn, catalog=None)
     assert detail is not None
     for view in (detail, roster.agents[0], directory.agents[0]):
         assert view.harness is harness
@@ -47,7 +47,7 @@ def test_snapshot_reports_harness_exit_and_last_turn_fatal_reason(
             "VALUES (42, 'idling', FALSE, 'claude_code', 1, now(), now(), "
             "'FatalLLMStreamError: proxy connect refused')"
         )
-    detail = select_one(db_conn, 42, catalog=None, default_model="deepseek-v4-flash")
+    detail = select_one(db_conn, 42, catalog=None)
     assert detail is not None
     assert detail.harness_exit_code == 1
     assert detail.harness_exit_at is not None
@@ -63,7 +63,7 @@ def test_snapshot_reports_the_recovery_halt(db_conn: psycopg.Connection) -> None
             "(id, status, harness, permanent_reject_streak, last_permanent_reject_reason) "
             "VALUES (43, 'idling', 'claude_code', 1, 'quota_exhausted')"
         )
-    detail = select_one(db_conn, 43, catalog=None, default_model="deepseek-v4-flash")
+    detail = select_one(db_conn, 43, catalog=None)
     assert detail is not None
     assert (detail.permanent_reject_streak, detail.last_permanent_reject_reason) == (
         1,

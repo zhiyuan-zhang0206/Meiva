@@ -23,14 +23,13 @@ from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
+from base.config.tests.configuration import defaults, fixture_slices
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
 from base.host.boundary.fields import str_field
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.env.agent_slices import AgentSlices
 from base.packages.composer_commands import CommandCatalog
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY, ExtensionRegistry
@@ -144,7 +143,7 @@ def make_runtime(
         ops_pool=ops_pool,
         llm=llm if llm is not None else make_fake_llm(),
         event_publisher=event_publisher if event_publisher is not None else MagicMock(),
-        agent=AgentSlices.resolve(
+        agent=fixture_slices(
             default_reader=(
                 defaults()
                 if timestamps_enabled is None

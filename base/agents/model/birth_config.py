@@ -28,7 +28,8 @@ def resolve_birth_config(
     stamped: dict[str, object] = dict(inherited or {})
     overlay_keys = set(overlay or {})
     pending = [n for n in frozen_field_names() if n not in overlay_keys and n not in stamped]
-    if "llm_model" in pending:
+    model = (overlay or {}).get("llm_model", stamped.get("llm_model"))
+    if not isinstance(model, str) or not model.strip():
         raise ValueError("no model configured — llm_model must be explicitly provided or inherited")
     if not pending:
         return stamped

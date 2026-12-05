@@ -245,7 +245,6 @@ def _card[CardT: AgentCard](
     data: dict[str, object],
     *,
     catalog: ModelCatalog | None,
-    default_model: str | None = None,
     now: datetime,
 ) -> CardT:
     facts = _CardFacts.model_validate(data)
@@ -258,13 +257,11 @@ def _card[CardT: AgentCard](
         facts.config_overlay,
         facts.birth_config,
         catalog=catalog,
-        default_model=default_model,
     )
     card_data["llm_model"], card_data["reasoning_effort"] = agent_model_and_effort(
         facts.config_overlay,
         facts.birth_config,
         catalog=catalog,
-        default_model=default_model,
     )
     card_data["observation"] = observation(facts.machine_probe_at)
     card_data["availability"] = availability(
@@ -281,7 +278,6 @@ def select_roster(
     conn: psycopg.Connection,
     *,
     catalog: ModelCatalog | None,
-    default_model: str | None = None,
     activity: RuntimeActivityCounts | None = None,
 ) -> AgentRoster:
     """Read live cards and their ancestor closure from the same database snapshot."""
@@ -292,7 +288,7 @@ def select_roster(
         raise RuntimeError("roster aggregate did not return a row")
     return AgentRoster(
         agents=[
-            _card(AgentCard, data, catalog=catalog, default_model=default_model, now=now)
+            _card(AgentCard, data, catalog=catalog, now=now)
             for data in _CARD_LIST_JSON.validate_python(row.cards)
         ],
         ancestors=_LINEAGE_LIST_JSON.validate_python(row.links),
@@ -315,7 +311,6 @@ def list_directory(
     before_id: int | None = None,
     limit: int = 100,
     display_to_user: bool | None = None,
-    default_model: str | None = None,
     activity: RuntimeActivityCounts | None = None,
 ) -> AgentDirectoryPage:
     """Read one bounded page; search matches a label substring or exact numeric ID."""
@@ -368,7 +363,6 @@ def list_directory(
             AgentDirectoryCard,
             _CARD_JSON.validate_python(row.card),
             catalog=catalog,
-            default_model=default_model,
             now=now,
         )
         for row in rows[:limit]
