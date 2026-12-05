@@ -106,8 +106,8 @@ longer than a few paragraphs, write it to a file and point to its path.
    and, when that model has effort options, its `reasoning_effort` in the overlay; the
    previous harness's model and effort never carry over. Changing `llm_model` on the same
    harness likewise requires naming `reasoning_effort` (a model without effort options takes none).
-4. **Handoff in the message**: The restart `message` reaches the new harness in its first note. Put what
-   it needs to continue in it: the goal and current
+4. **Handoff in the message**: The new harness receives the restart `message` in its first note.
+   Put what it needs to continue in it: the goal and current
    state, what is done and what is next, open decisions and pitfalls, and where things are
    (repo paths, branches, worktrees, ids of agents you wait on). When that is more than a
    few paragraphs, write a handoff file in the agent's workspace (`HANDOFF.md`: workspace
@@ -115,8 +115,8 @@ longer than a few paragraphs, write it to a file and point to its path.
    optionally a git bundle or archive when switching machines) and make the message a short
    summary plus its absolute path, for example
    `"Switching to codex. Goal: finish the migration PR. State: tests green, review pending. Read /home/me/.meiva/workspaces/42/HANDOFF.md before anything else."`
-   The new harness can use the same files, memory, agents and schedules. Its
-   first note gives the timeline command for retrieving past conversation.
+   The new harness has the files, memory, agents and schedules you had, not your conversation.
+   A switch without a handoff starts cold.
 5. **Session records are kept**: Switching back to a harness resumes the session that
    harness had before. It continues its own earlier conversation and sees none of what
    happened on other harnesses in between, so a return trip needs a handoff too.
