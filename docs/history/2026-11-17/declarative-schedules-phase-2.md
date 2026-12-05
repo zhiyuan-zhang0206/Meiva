@@ -23,8 +23,8 @@ which the resident and single-round forms execute together.
 ## Stateful rounds
 
 The database-stall and QA watches persist their full streak/window state between
-processes. Main-red and agent-watch move their state into their schedule
-workspace, copying the former `$MEIVA_HOME/run/` file on first use. Weekly
+processes. Agent-watch moves its state into its schedule workspace, copying the
+former `$MEIVA_HOME/run/` file on first use. Weekly
 self-evolution persists its Tuesday-to-Friday follow-up arm. `meiva_usage`
 persists consecutive provider rate limits and a `not_before` time, allowing its
 fixed `every` trigger to retain exponential backoff without a sleeping process.

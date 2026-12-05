@@ -527,11 +527,11 @@ def test_the_sdk_label_yields_to_a_real_name_and_never_the_reverse(unit_home: Pa
 
     assert (
         telemetry.bind_identity_if_unbound(
-            now=system_clock().now, process="main-red-watch", home=unit_home
+            now=system_clock().now, process="runtime-invariant-watch", home=unit_home
         )
         is True
     )
-    assert telemetry.process_name() == "main-red-watch"
+    assert telemetry.process_name() == "runtime-invariant-watch"
     assert (
         telemetry.bind_identity_if_unbound(now=system_clock().now, process="sdk", home=unit_home)
         is False
@@ -540,7 +540,7 @@ def test_the_sdk_label_yields_to_a_real_name_and_never_the_reverse(unit_home: Pa
         telemetry.bind_identity_if_unbound(now=system_clock().now, process="other", home=unit_home)
         is False
     )
-    assert telemetry.process_name() == "main-red-watch"
+    assert telemetry.process_name() == "runtime-invariant-watch"
 
 
 def test_bind_identity_if_unbound_and_init_cli_process_propagate_deployed_sha(

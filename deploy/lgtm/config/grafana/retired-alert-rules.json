@@ -85,6 +85,7 @@
   "meiva-ops-impersonation-seal-stuck",
   "meiva-ops-inspect-metrics-gap",
   "meiva-ops-lifecycle-pointer-stuck",
+  "meiva-ops-main-red-watch-silent",
   "meiva-ops-maintenance-hold-overdue",
   "meiva-ops-pitr-storage-growth",
   "meiva-ops-root-diagnostic-brew-pin",

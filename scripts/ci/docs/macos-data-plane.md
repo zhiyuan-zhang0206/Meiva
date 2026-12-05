@@ -39,23 +39,10 @@ requires workflow files to sit directly in that directory, and the cap allows no
 per-directory exemption. A twenty-first file is not available; the nightly verdict is
 the trigger this job wanted anyway.
 
-## How a red becomes a card
+## Failure reporting
 
-`main-red-watch` reads `ci.yml` already
-(`schedules/jobs/watch/main-red-watch-schedule.py`), so this job's red is a card for
-the P0 lead like any other failure in the run. One thing differs, and it is the
-reason this job needed a mechanism:
-
-- **A Linux green never retires its card.** `ci.yml` is a full-suite workflow, so its
-  green closes the reds it is evidence about — but a Linux run never collected these
-  tests. The failure carries that fact (`Failure.covers_full_suite`, set from
-  `_PARTIAL_JOBS` in the schedule entry, keyed on this job's name), and the entry it
-  opens keeps it, so only a later run that collects the tests retires the card.
-  Renaming the job moves that entry with it.
-
-A red still needs two sightings, and the pair is two nightly verdicts — a day apart.
-`gh workflow run ci.yml --ref main` is how a reader asks for the second run early;
-its full suite publishes nothing.
+The nightly CI issue links to the run that failed. The next successful nightly
+closes the issue. The nightly suite includes the macOS data-plane job.
 
 ## Provisioning
 

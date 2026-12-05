@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
 import yaml
 
 from scripts.audit.analysis import app_provided_checks, expected_checks
@@ -105,6 +107,35 @@ def test_always_reporting_gates_front_the_path_filtered_suites() -> None:
         assert _eval_gate_if(str(job["if"]), event_name="pull_request", draft=False) is True
         assert _eval_gate_if(str(job["if"]), event_name="workflow_dispatch", draft=None) is True
         assert _eval_gate_if(str(job["if"]), event_name="schedule", draft=None) is True
+
+
+@pytest.mark.parametrize(
+    ("classify", "suite", "expected"),
+    [
+        ("success", "success", 0),
+        ("success", "skipped", 0),
+        ("success", "failure", 1),
+        ("success", "cancelled", 1),
+        ("failure", "skipped", 1),
+    ],
+)
+def test_e2e_gate_passes_only_a_successful_classification_and_green_or_skipped_suite(
+    classify: str,
+    suite: str,
+    expected: int,
+) -> None:
+    path = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    script = workflow["jobs"]["e2e-gate"]["steps"][0]["run"]
+    result = subprocess.run(  # noqa: S603 — the checked-in flag-only gate script
+        ["bash", "-c", script],
+        env={"CLASSIFY": classify, "SUITE": suite},
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert result.returncode == expected, result.stderr
 
 
 def test_ci_pull_request_trigger_includes_ready_for_review() -> None:

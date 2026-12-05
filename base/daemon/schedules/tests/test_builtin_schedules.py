@@ -31,7 +31,6 @@ class TestLoadManifest:
         assert {name: s.klass for name, s in by_name.items()} == {
             "c9-daily-report": "product",
             "debt-sweep-daily": "product",
-            "main-red-watch": "product",
             "runtime-invariant-watch": "product",
             "adversarial-eval-weekly": "product",
             "self-evolution-weekly": "product",
@@ -57,7 +56,6 @@ class TestLoadManifest:
             "harness-cli-update",
             "claude-auth-keepalive",
             "attention-report",
-            "main-red-watch",
             "runtime-invariant-watch",
         }
 

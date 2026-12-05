@@ -115,7 +115,7 @@ def fresh_schedule_entry(
 # when the script is run by hand). Inputs from a runner are borrowed as they are; a hand run
 # opens process logging and owns a fresh entry for the image this process loaded.
 #
-# `process` is the schedule's telemetry process (`main-red-watch`, `agent-watch`, ...), bound here
+# `process` is the schedule's telemetry process (`runtime-invariant-watch`, `agent-watch`, ...), bound here
 # ahead of the first event the process writes. Left to the SDK, the process is labelled `sdk`, and
 # `sdk` is a loss-only process: the OTLP `MeterProvider` is then built once with a view that drops
 # every metric, and the later `init_gateway_process(name)` renames the logs but cannot rebuild it.
