@@ -92,9 +92,10 @@ The startup check, migration planner and fleet preflight accept an unknown
 expansion when its ledger row has boolean `rollback_safe = true`. A ledger
 without that field has the original strict behavior. Known migrations and reset
 inventory still follow their original requirements. The raw ledger retains the
-expansion's name for a later upgrade, and the minimum code version still applies
-to the process. This version reads proofs and leaves their creation to the
-migration writer.
+expansion's name for a later upgrade. Startup, migration planning and fleet
+preflight read the ledger and minimum code version in one read-only,
+repeatable-read transaction. This version reads proofs and leaves their creation
+to the migration writer.
 
 Startup schema connections dial through `base.db.connect_url()`, whose
 transport posture includes a 5s `connect_timeout`, so dropped packets raise a

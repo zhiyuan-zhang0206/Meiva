@@ -72,6 +72,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import psycopg
+from psycopg.pq import TransactionStatus
 
 from base.cluster.dataplane.pg_admin import OwnerAuthority
 from base.cluster.machine import MachineNameMissing
@@ -242,6 +243,14 @@ def check_schema_version(
         )
 
 
+@contextlib.contextmanager
+def schema_admission_snapshot(conn: psycopg.Connection) -> Generator[None]:
+    """Read ledger proofs, forward predicates and the writer floor in one snapshot."""
+    with conn.transaction():
+        _ = conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        yield
+
+
 def assert_schema_current(db_url: str, *, gate: ProcessDbGate | None = None) -> None:
     """Convenience function — for long-running daemon startup
     entries: open a short-lived connection and run
@@ -268,8 +277,7 @@ def assert_schema_current(db_url: str, *, gate: ProcessDbGate | None = None) -> 
     `respawn_and_verify` reports it down and respawns another one that wedges
     identically. Bounded at 5s, boot raises the socket error instead.
     """
-    with connect_url(db_url, autocommit=True) as conn, conn.transaction():
-        _ = conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    with connect_url(db_url, autocommit=True) as conn, schema_admission_snapshot(conn):
         check_schema_version(conn, migrations_dir=MIGRATIONS_DIR)
         if gate is not None:
             gate.observe_minimum(read_minimum_code_version(conn))
@@ -395,11 +403,15 @@ def _plan_pending_migrations(
         if name not in markers
     ]
     names = {BASELINE_NAME} | {name for name, _ in files}
-    applied = _applicable_migration_names(conn, names, markers)
-    required = _required_ordinary_migrations(names, applied)
-    if gate is not None:
-        gate.observe_minimum(read_minimum_code_version(conn))
-    squash = _reset_candidates(conn, applied, required, markers)
+    idle = conn.info.transaction_status == TransactionStatus.IDLE
+    if not idle and gate is not None:
+        raise MigrationLayoutError("Gated migration planning requires an idle connection")
+    with schema_admission_snapshot(conn) if idle else contextlib.nullcontext():
+        applied = _applicable_migration_names(conn, names, markers)
+        required = _required_ordinary_migrations(names, applied)
+        if gate is not None:
+            gate.observe_minimum(read_minimum_code_version(conn))
+        squash = _reset_candidates(conn, applied, required, markers)
     unapplied = required - applied
     pending = [(name, path) for name, path in files if name in unapplied]
     return unapplied, pending, squash
@@ -435,8 +447,6 @@ def apply_pending_migrations(
         MigrationLayoutError: layout broken.
         MigrationAuthorityMismatch: this checkout does not own the cluster.
     """
-    # Fast path + authority check before taking the session lock so no-op
-    # runners and unauthorized callers behind PgBouncer never acquire it.
     _, pending, squash = _plan_pending_migrations(
         conn, migrations_dir=migrations_dir, manifest=manifest, gate=gate
     )
