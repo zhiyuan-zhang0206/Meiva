@@ -2281,6 +2281,23 @@
             }
           },
           {
+            "name": "epoch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "previous",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Epoch"
+            }
+          },
+          {
             "name": "after_seq",
             "in": "query",
             "required": false,

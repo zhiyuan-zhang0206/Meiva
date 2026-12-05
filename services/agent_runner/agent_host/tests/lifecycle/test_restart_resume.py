@@ -495,7 +495,8 @@ async def test_a_harness_switch_the_agent_asks_for_waits_for_its_turn_to_end(
     [note] = [n for n in cluster.inbound(agent_id, "system_note") if n.status == "pending"]
     assert note.content == (
         "[Harness switched from 'meiva' to 'codex' by yourself]\n"
-        "Nothing said before the switch is visible here; this message is the handoff."
+        "Your previous harness's conversation is available on the timeline. "
+        f"To read its recent history, run `meiva agents timeline {agent_id} --epoch previous --limit 50`."
         "\n\nI need a real shell"
     )
     assert note.source == "self"

@@ -5124,6 +5124,7 @@ export interface operations {
     get_runtime_timeline_api_agents__agent_id__timeline_v2_get: {
         parameters: {
             query?: {
+                epoch?: "previous" | null;
                 after_seq?: string | null;
                 through_seq?: string | null;
                 before_seq?: string | null;

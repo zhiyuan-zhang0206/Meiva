@@ -87,9 +87,10 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
   or `meiva agents timeline <id> [--limit N]`.
 - **Switch an existing agent's harness:** An idle agent can
   switch harnesses bidirectionally (`meiva` <-> external or external <-> external)
-  via `meiva agents restart <id> --message <handoff> --config <json>`. A switch
-  shares no conversation: the new harness cannot see the old one, so `message` is the only
-  handoff (write it there, or point to a file when it is long). Follow
+  via `meiva agents restart <id> --message <handoff> --config <json>`. Put the
+  handoff in the message or link to a file with longer context. Each harness has
+  its own conversation context. Read the departing harness's recent history
+  with `meiva agents timeline <id> --epoch previous --limit 50`. Follow
   the preconditions and handoff contract in
   [agents](../agents/SKILL.md#switching-harnesses--handoff-process).
 

@@ -128,8 +128,8 @@ the command and queues the note, in one transaction. A switch also closes the ag
 record files it leaves and arrives in (read on this machine, see
 [harness epochs](../../../base/agents/epochs/docs/epochs.md)); nothing is written to the outgoing
 history, the epoch rows are what shows the switch. The note is the one text `harness_switch_note`
-builds (the harness left, the harness now running, who asked, that nothing said before the switch
-is visible to the new harness, and the agent's message as the handoff) for a switch, and the
+builds (the harness left, the harness now running, who asked, the command to read the previous
+epoch, and the agent's handoff) for a switch, and the
 restart-accepted text for a restart that kept its harness (the session resumes).
 A command still claimed when its host died is claimed again by the next incarnation and applied then;
 a command still pending when the agent crashes is superseded by the resurrection.

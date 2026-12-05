@@ -77,15 +77,16 @@ or external <-> external) via `restart` with a config overlay. A new agent picks
 harness the same way: `meiva.agents.spawn(..., config_overlay={"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"})`
 (`spawn` has no separate `harness` argument).
 
-**Read this before your first switch: a harness switch shares no conversation.**
-The new harness starts with its own history and cannot see anything said or done
-before the switch: not your messages, not the user's, not your tool results. Meiva
-does not replay, summarize or forward the old conversation. The `message` of the
-restart call is the only handoff, and it arrives as the first note on the new harness.
-Write the handoff yourself, in that message. If it is longer than a few paragraphs,
-write it to a file first and point to the path in the message. The same holds for
-every entry point below. The web UI's Restart is a plain restart on the same harness; a
-switch uses the CLI or the gateway API.
+Each harness has its own conversation context. The new harness receives the
+restart handoff in its first note, with a command to retrieve the previous
+epoch's recent history:
+
+```bash
+meiva agents timeline <agent_id> --epoch previous --limit 50
+```
+
+Write the handoff in the restart message across all entry points. If it is
+longer than a few paragraphs, write it to a file and point to its path.
 
 - **CLI**: `meiva agents restart <agent_id> -m "<handoff or path>" --config '{"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"}'`
 - **Gateway REST API**: `POST /api/agents/{agent_id}/restart` with body `{"message": "<handoff or path>", "config_overlay": {"harness": "...", "llm_model": "<model>", "reasoning_effort": "<effort>"}}`
@@ -105,8 +106,8 @@ switch uses the CLI or the gateway API.
    and, when that model has effort options, its `reasoning_effort` in the overlay; the
    previous harness's model and effort never carry over. Changing `llm_model` on the same
    harness likewise requires naming `reasoning_effort` (a model without effort options takes none).
-4. **Handoff in the message**: The restart `message` is the only thing the new harness
-   receives from the old one, so put what it needs to continue in it: the goal and current
+4. **Handoff in the message**: The new harness receives the restart `message` in its first note.
+   Put what it needs to continue in it: the goal and current
    state, what is done and what is next, open decisions and pitfalls, and where things are
    (repo paths, branches, worktrees, ids of agents you wait on). Include who will wake whom,
    on what event, and where to resume. When that is more than a few paragraphs, write
@@ -126,15 +127,15 @@ When switching harnesses on restart:
 1. The runner calls `/prepare-harness-switch`: the agent is dropped from the active runner cache and the point where the old harness's record ends is noted.
 2. The harness session records (`$MEIVA_HOME/harness/sessions/{agent_id}.{harness}.json`) are kept, so switching back to a harness resumes the conversation it had there.
 3. The runner closes the old harness process.
-4. In one transaction `agents_meta.harness` is updated and a new harness epoch is recorded (`agent_harness_epochs`: one row per stretch of an agent's life on one harness). The agent starts a turn on its new harness; the first note it reads is `[Harness switched from 'a' to 'b' by <who>]`, a reminder that nothing said before the switch is visible, and then your restart message.
+4. In one transaction `agents_meta.harness` is updated and a new harness epoch is recorded (`agent_harness_epochs`: one row per stretch of an agent's life on one harness). The agent starts a turn on its new harness; the first note it reads is `[Harness switched from 'a' to 'b' by <who>]`, the command to read the previous epoch, and then your restart message.
 
 ### What the timeline shows after a switch
 The agent's timeline (web UI, `GET /api/agents/{id}/timeline/v2`) stays continuous across
 switches: scrolling back past a switch reaches the earlier harness's conversation, with one
-small "Switched harness" item in the work block at the point of the switch. That is a view
-for people. The agent on the new harness still cannot read the old conversation, so do not
-write "as discussed above" in a handoff. An earlier harness's history that cannot be read
-(machine offline, CLI record cleaned up) is left out of the timeline and the rest still loads.
+small "Switched harness" item in the work block at the point of the switch. The CLI command above reads one page from the preceding epoch.
+Use the returned `older_before_seq` with `--before-seq` and `--epoch previous`
+to continue within that epoch. Content availability depends on the original
+checkpoint or the machine holding the CLI record.
 
 ## Introspection
 
