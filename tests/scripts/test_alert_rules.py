@@ -45,7 +45,6 @@ _EXPECTED_UIDS = {
     "meiva-ops-events-freshness",
     "meiva-ops-events-low-water",
     "meiva-ops-gateway-metrics-silent",
-    "meiva-ops-main-red-watch-silent",
     "meiva-ops-runtime-invariant-silent",
     "meiva-ops-runtime-invariant-violated",
     "meiva-ops-root-health-stale",
@@ -245,30 +244,6 @@ def _manifest_cron_interval_minutes(name: str) -> int:
     return int(interval.group(1))
 
 
-def test_main_red_watch_silence_rule_waits_for_two_missed_rounds() -> None:
-    rules = {r["uid"]: r for r in load_rules()}
-    rule = rules["meiva-ops-main-red-watch-silent"]
-    (expr,) = rule_query_exprs(rule, "prometheus")
-    assert rule_query_exprs(rule, "loki") == []
-    metric = "meiva_main_red_watch_round_rounds_total"
-    window = re.match(rf"absent_over_time\({metric}\[(\d+)([mh])\]\) and on\(\) ", expr)
-    assert window, expr
-    assert int(window.group(1)) * (60 if window.group(2) == "h" else 1) == 2 * (
-        _manifest_cron_interval_minutes("main-red-watch")
-    )
-    assert f"count(last_over_time({metric}[6d])) > 0" in expr, "a never-seen watch must not alert"
-    assert threshold_params(rule) == [[0]]
-    assert rule["for"] == "5m"
-    assert rule["noDataState"] == "OK"
-    assert rule["execErrState"] == "OK"
-    assert rule["labels"] == {
-        "severity": "error",
-        "ruleUID": "meiva-ops-main-red-watch-silent",
-        "metric": "main_red_watch_silence",
-        "team": "meiva-ops",
-    }
-
-
 def test_runtime_invariant_watch_silence_rule_fires_after_10m_for_10m_without_prior_guard() -> None:
     rules = {r["uid"]: r for r in load_rules()}
     rule = rules["meiva-ops-runtime-invariant-silent"]
@@ -465,9 +440,6 @@ def test_unit_one_gauges_render_with_the_ratio_suffix() -> None:
         "meiva_memory_search_stats_rows_ratio"
     }
     assert _rendered_names("gateway_latency", "count") == {"meiva_gateway_latency_count_total"}
-    assert _rendered_names("main_red_watch_round", "rounds") == {
-        "meiva_main_red_watch_round_rounds_total"
-    }
     assert _rendered_names("turn_end", "duration_seconds") == {
         "meiva_turn_end_duration_seconds_bucket",
         "meiva_turn_end_duration_seconds_count",

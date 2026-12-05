@@ -596,18 +596,19 @@ def test_bottom_rule_gap_is_halved(
     try:
         surface = page.get_by_test_id("timeline-surface")
         viewport = surface.locator('[data-slot="scroll-area-viewport"]').first
-        row = surface.locator('.timeline-item[data-item-id="1.32"]')
-        expect(row).to_be_visible(timeout=15_000)
+        row_selector = f'.timeline-item[data-item-id="{fixture_item_key("1.32")}"]'
+        expect(surface.locator(row_selector)).to_be_visible(timeout=15_000)
         expect(page.get_by_test_id("pending-questions")).to_have_count(0)
         page.evaluate("() => document.fonts.ready")
         gap = viewport.evaluate(
-            """(el) => {
+            """(el, rowSelector) => {
                 if (el.scrollHeight <= el.clientHeight) throw new Error("timeline cannot scroll");
                 el.scrollTo({top: el.scrollHeight, behavior: "instant"});
                 const band = document.querySelector('[data-testid="composer-band"]');
-                const row = el.querySelector('.timeline-item[data-item-id="1.32"]');
+                const row = el.querySelector(rowSelector);
                 return band.getBoundingClientRect().top - row.getBoundingClientRect().bottom;
-            }"""
+            }""",
+            row_selector,
         )
         assert abs(gap - BOTTOM_RULE_GAP_PX) <= 1, (
             f"gap between the last row and the composer's rule is {gap:.2f}px at {width}px, "
