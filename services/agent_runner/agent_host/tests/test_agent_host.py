@@ -65,8 +65,8 @@ def _add_chat(conn: psycopg.Connection, agent_id: int) -> None:
 
 class TestPendingInboundBackstop:
     # meiva:note
-    # The scan finds pending chat on this machine, including rows with the legacy status.
-    async def test_pending_scan_includes_running_idle_and_legacy_rows(
+    # The scan finds pending chat on this machine, for running and idling agents.
+    async def test_pending_scan_includes_running_and_idle_rows(
         self, wired: Build, db_conn: psycopg.Connection
     ) -> None:
         host, _, _ = wired(
@@ -74,8 +74,8 @@ class TestPendingInboundBackstop:
                 17: Row(status="running"),
                 23: Row(status="idling"),
                 30: Row(status="running", machine="some-other-box"),
-                31: Row(status="terminated"),
-                32: Row(status="terminated"),
+                31: Row(status="idling"),
+                32: Row(status="idling"),
                 40: Row(status="idling"),
             }
         )

@@ -633,7 +633,7 @@
     "/api/agents/{agent_id}/born-chain": {
       "get": {
         "summary": "Get Agent Born Chain",
-        "description": "The immutable birth chain above `agent_id`, nearest ancestor first\n(1 = direct birth parent) — one recursive `agents_meta.born_spawner` walk.\n\nThe light half of `/neighbors`, and separate on purpose: the inherited\nmemory context note resolves this chain at every window establishment, and\nit must not drag the tie graph's frozen-archive read + Loki live tail into\nthat path. Adds `machine` (which ancestors a reader can open locally) and\nkeeps `status` (the chain includes terminated ancestors). Terminates only\nwhen `born_spawner` is not an `agent:N` value (a user / external spawn).\n\n404: agent_id does not exist (AgentNotFound -> handler returns 404 + reason).",
+        "description": "The immutable birth chain above `agent_id`, nearest ancestor first\n(1 = direct birth parent) — one recursive `agents_meta.born_spawner` walk.\n\nThe light half of `/neighbors`, and separate on purpose: the inherited\nmemory context note resolves this chain at every window establishment, and\nit must not drag the tie graph's frozen-archive read + Loki live tail into\nthat path. Adds `machine` (which ancestors a reader can open locally) and\nkeeps `status`, including for ancestors outside the visible roster. The walk ends\nwhen `born_spawner` is not an `agent:N` value (a user / external spawn).\n\n404: agent_id does not exist (AgentNotFound -> handler returns 404 + reason).",
         "operationId": "get_agent_born_chain_api_agents__agent_id__born_chain_get",
         "parameters": [
           {
@@ -11162,7 +11162,7 @@
           "heartbeat"
         ],
         "title": "InboundKind",
-        "description": "Legal values for inbound_messages.kind — in sync with the CHECK constraint in db/schema.sql.\n\nStrEnum lets the enum value be both a str (can be passed to SQL) and comparable\nto literals. The claim node's `match item.kind:` uses `case InboundKind.CHAT:`\nso pyright statically exhaustively checks (when a new kind is added but\ndispatch isn't synced, pyright reports \"unmatched\"). Same pattern as\n`base.api_contracts.agent_contract.AgentStatus(StrEnum)`."
+        "description": "Legal values for inbound_messages.kind — in sync with the CHECK constraint in db/schema.sql.\n\nThe retired terminate and resurrect kinds are retained for completed history.\nThe claim node dispatches the kinds accepted by the live queue."
       },
       "InspectorBackgroundWork": {
         "properties": {

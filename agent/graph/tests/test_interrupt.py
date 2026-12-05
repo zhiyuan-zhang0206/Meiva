@@ -91,13 +91,6 @@ class TestHasPendingInterrupt:
         _insert(db_conn, tid, "interrupt")
         assert await has_pending_interrupt(aops_pool, tid) is True
 
-    async def test_true_on_terminate(
-        self, db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
-    ):
-        tid = create_agent(db_conn)
-        _insert(db_conn, tid, "terminate")
-        assert await has_pending_interrupt(aops_pool, tid) is True
-
     async def test_false_on_chat_only(
         self, db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
     ):
@@ -112,22 +105,6 @@ class TestHasPendingInterrupt:
         other = create_agent(db_conn)
         _insert(db_conn, other, "interrupt")
         assert await has_pending_interrupt(aops_pool, mine) is False
-
-    async def test_ignores_self_initiated_terminate(
-        self, db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
-    ):
-        # Old self-terminate commands are consumed by the claim path, bypassing the watcher.
-        tid = create_agent(db_conn)
-        _insert(db_conn, tid, "terminate", source="self")
-        assert await has_pending_interrupt(aops_pool, tid) is False
-
-    async def test_external_terminate_still_fires(
-        self, db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
-    ):
-        # a peer / admin / user terminate (non-self source) does interrupt mid-turn
-        tid = create_agent(db_conn)
-        _insert(db_conn, tid, "terminate", source="agent:9")
-        assert await has_pending_interrupt(aops_pool, tid) is True
 
     async def test_false_on_unmarked_maintenance_restart(
         self,

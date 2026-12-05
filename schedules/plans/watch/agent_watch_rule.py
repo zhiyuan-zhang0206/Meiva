@@ -14,7 +14,7 @@
 # the agent owns that stopped firing on the cadence it had been keeping.
 #
 # A counts unexpired declarations, and a declaration outlives its session: the TTL row is only
-# removed when the reaper reaches its expiry or the agent is terminated, so a session killed with a
+# removed when the reaper reaches its expiry or release reclaims it, so a session killed with a
 # host restart leaves its row behind until a date it declared weeks earlier (measured 2026-10-27:
 # 934 of one duty's 984 rows had no live session). A is therefore a floor, not a census -- it fires
 # when a fleet is wiped and gone from the table, not when its rows merely outnumber its shells.
@@ -84,8 +84,6 @@ FIRST_REPEAT_SECONDS = 3600.0
 REPORT_REPEAT_SECONDS = 4 * 3600.0
 ESCALATED_REPEAT_SECONDS = 12 * 3600.0
 
-_TERMINAL = {"terminated", "missing"}
-
 
 # meiva:note
 # One duty: the agent, what it owes, and the schedules whose firing is its evidence. `keeps_sessions`
@@ -132,9 +130,8 @@ def watched_agents() -> tuple[WatchedAgent, ...]:
 
 
 # meiva:note
-# What one round read about one agent. `status` is the lifecycle status the rotation table holds:
-# a terminated agent is not silent, it is finished, and waking it would resurrect a duty the user
-# ended on purpose.
+# What one round read about one agent. An absent agent is recorded as `missing` so the
+# sentinel can skip its duty.
 @dataclass(frozen=True)
 class Observation:
     status: str
@@ -207,10 +204,9 @@ def judge_schedule(name: str, fires: tuple[datetime, ...], *, now: datetime) -> 
 
 
 # meiva:note
-# Why this observation counts as silence. An agent that is terminated or absent is not silent; a
-# turn age is for diagnosis. An idle duty can be healthy while waiting for its next event.
+# A turn age is for diagnosis. An idle duty can be healthy while waiting for its next event.
 def silent_reasons(entry: WatchedAgent, observation: Observation) -> tuple[str, ...]:
-    if observation.status in _TERMINAL:
+    if observation.status == "missing":
         return ()
     reasons: list[str] = []
     if entry.keeps_sessions and observation.sessions == 0:
@@ -261,7 +257,7 @@ def plan_round(
     stamp: str,
     report_agent: int,
 ) -> RoundPlan:
-    if observation.status in _TERMINAL:
+    if observation.status == "missing":
         return RoundPlan(
             WatchState(), 0.0, (), (), (f"{entry.agent_id}: skipped status={observation.status}",)
         )

@@ -1,4 +1,4 @@
-"""Consume abandoned inbox claims and pending legacy recovery markers."""
+"""Consume abandoned inbox claims."""
 
 from psycopg_pool import ConnectionPool
 
@@ -21,23 +21,6 @@ def dead_letter_stale_claimed(
             "  AND m.status = 'claimed' AND m.kind IN ('chat', 'system_note', 'heartbeat') "
             "  AND am.status = 'idling' "
             "  AND m.claimed_at < now() - make_interval(secs => %s)",
-            (threshold_s,),
-        )
-        return cur.rowcount
-
-
-def dead_letter_stale_pending_resurrects(pool: ConnectionPool, threshold_s: float) -> int:
-    """Dead-letter pending resurrect rows whose consumer never reached claim.
-
-    A stale lifecycle row records an abandoned wake. Retaining it cannot
-    recover the turn and later floods the agent with redundant markers, so age
-    alone decides cleanup regardless of the current agent lifecycle state.
-    """
-    with pool.connection() as conn, conn.cursor() as cur:
-        cur.execute(
-            "UPDATE inbound_messages m SET status = 'done', claimed_at = now() "
-            "WHERE m.status = 'pending' AND m.kind = 'resurrect' "
-            "  AND m.created_at < now() - make_interval(secs => %s)",
             (threshold_s,),
         )
         return cur.rowcount

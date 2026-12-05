@@ -49,7 +49,7 @@ def _registry_refuses_new_spawns(conn: psycopg.Connection) -> None:
     conn.commit()
 
 
-@pytest.mark.parametrize("mutation", ["admitted", "terminated", "deleted", "placed"])
+@pytest.mark.parametrize("mutation", ["admitted", "running", "deleted", "placed"])
 def test_historical_birth_never_wakes_later_work(
     client: GatewayTestClient,
     runner: RunnerOps,
@@ -61,7 +61,7 @@ def test_historical_birth_never_wakes_later_work(
     agent_id = first.json()["id"]
     statements: dict[str, LiteralString] = {
         "admitted": "UPDATE agents_meta SET last_admission_at=now() WHERE id=%s",
-        "terminated": "UPDATE agents_meta SET status='terminated' WHERE id=%s",
+        "running": "UPDATE agents_meta SET status='running' WHERE id=%s",
         "deleted": "DELETE FROM agents_meta WHERE id=%s",
         "placed": "UPDATE agents_meta SET machine='later-placement' WHERE id=%s",
     }

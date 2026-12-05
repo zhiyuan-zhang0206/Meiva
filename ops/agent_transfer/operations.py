@@ -124,7 +124,7 @@ def _verify_export_fence(
             )
         in_flight = conn.execute(
             "SELECT 1 FROM inbound_messages WHERE agent_id = %s "
-            "AND kind IN ('restart', 'terminate') AND status IN ('pending', 'claimed') LIMIT 1",
+            "AND kind = 'restart' AND status IN ('pending', 'claimed') LIMIT 1",
             (request.agent_id,),
         ).fetchone()
         if in_flight is not None:

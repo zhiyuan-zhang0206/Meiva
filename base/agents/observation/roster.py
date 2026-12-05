@@ -1,7 +1,7 @@
 """Bounded agent directory and live-tree reads.
 
 Cards contain scalar state only. The live tree is one database statement:
-current cards plus unique ancestor links, never unrelated terminated rows.
+current cards plus unique ancestor links.
 History uses descending-ID keyset pages; no implicit list-all operation exists.
 """
 

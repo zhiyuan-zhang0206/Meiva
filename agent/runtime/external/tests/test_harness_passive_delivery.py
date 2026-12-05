@@ -68,7 +68,7 @@ async def test_the_claim_leaves_deliverable_rows_to_delivery_and_takes_leading_c
     database_gate: ProcessDbGate,
 ) -> None:
     agent_id = agent_row(db_conn)
-    control = insert_row(db_conn, agent_id, "resurrect", "system", "")
+    control = insert_row(db_conn, agent_id, "interrupt", "system", "")
     chat = insert_row(db_conn, agent_id, "chat", "user", "after the control")
     later = insert_row(db_conn, agent_id, "interrupt", "user", "")
     owner = await admit_owner(aops_pool, agent_id, database_gate=database_gate)
@@ -85,7 +85,7 @@ async def test_the_claim_leaves_deliverable_rows_to_delivery_and_takes_leading_c
     assert again == [], "the chat is next, and it is delivery's"
 
 
-@pytest.mark.parametrize("kind", ["resurrect", "interrupt", "restart", "terminate"])
+@pytest.mark.parametrize("kind", ["interrupt", "restart"])
 @pytest.mark.parametrize("note_tag", ["lifecycle_restart", "lifecycle_interrupt"])
 async def test_passive_notes_do_not_block_control_claims(
     kind: str,
@@ -109,31 +109,12 @@ async def test_passive_notes_do_not_block_control_claims(
         aops_pool, agent_id, deliverable_by_harness=True, incarnation=owner
     )
     assert [item.id for item in batch] == [control]
-    assert row_status(db_conn, control) == (
-        "claimed" if kind in ("restart", "terminate") else "done"
-    )
-    assert batch[0].durable_lifecycle == (kind in ("restart", "terminate"))
+    assert row_status(db_conn, control) == ("claimed" if kind == "restart" else "done")
+    assert batch[0].durable_lifecycle == (kind == "restart")
     assert row_status(db_conn, note) == "pending"
 
 
-async def test_harness_delivers_only_post_terminate_input(
-    db_conn: psycopg.Connection, harness_runtime: RuntimeFixture
-) -> None:
-    agent = agent_row(db_conn)
-    old = insert_row(db_conn, agent, "chat", "user", "blocked backlog")
-    control = insert_row(db_conn, agent, "restart", "user", "")
-    cutoff = insert_row(db_conn, agent, "terminate", "user", "")
-    _ = db_conn.execute("UPDATE inbound_messages SET status='done' WHERE id=%s", (cutoff,))
-    new = insert_row(db_conn, agent, "chat", "user", "new task")
-    engine = FakeEngine()
-    rt = harness_runtime(engine, agent_id=agent)
-    _ = await run_turn(rt, agent)
-    [[delivered]] = engine.delivered
-    assert delivered.key == input_key(new) and "blocked backlog" not in delivered.text
-    assert [row_status(db_conn, i) for i in (old, control, new)] == ["pending", "pending", "done"]
-
-
-async def test_passive_note_resurrect_chat_claim_leaves_delivery_pending(
+async def test_passive_note_interrupt_chat_claim_leaves_delivery_pending(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database_gate: ProcessDbGate,
@@ -147,7 +128,7 @@ async def test_passive_note_resurrect_chat_claim_leaves_delivery_pending(
         "passive recovery note",
         payload='{"passive": true, "note_tag": "lifecycle_restart"}',
     )
-    control = insert_row(db_conn, agent_id, "resurrect", "system", "")
+    control = insert_row(db_conn, agent_id, "interrupt", "system", "")
     chat = insert_row(db_conn, agent_id, "chat", "user", "continue work")
     owner = await admit_owner(aops_pool, agent_id, database_gate=database_gate)
     batch = await claim_inbound_batch(
@@ -173,7 +154,7 @@ async def test_non_passive_input_still_blocks_control_behind_a_passive_note(
         "passive recovery note",
         payload='{"passive": true, "note_tag": "lifecycle_interrupt"}',
     )
-    control = insert_row(db_conn, agent_id, "resurrect", "system", "")
+    control = insert_row(db_conn, agent_id, "compact_request", "user", "")
     owner = await admit_owner(aops_pool, agent_id, database_gate=database_gate)
     assert (
         await claim_inbound_batch(

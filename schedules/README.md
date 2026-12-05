@@ -107,8 +107,7 @@ and requires both an explicit `MEIVA_TIMEZONE` and at least one recipient; see [
   agent owns that stopped firing on its own cadence — and climbs one ladder:
   wake the agent (the cheapest rebuild), tell the P0 lead with the raw values,
   then ask for the user. A reading the host cannot take is carried as `blind`
-  and never counted as healthy; a terminated agent is finished, not silent, so
-  the sentinel never resurrects a duty the user ended.
+  and never counted as healthy. The sentinel skips a duty if its agent row is absent.
 
 Built-in slots sit in the off-peak trough: the cluster workday peaks at
 09:00-12:00 and 14:00-18:00 cluster time, so every daily and weekly fire lands

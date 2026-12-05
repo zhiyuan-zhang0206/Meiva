@@ -26,7 +26,6 @@ class Violation:
     agent_id: int
     subject: str
     evidence: str
-    terminated: bool = False
 
     def key(self) -> str:
         return f"{self.invariant}:{self.agent_id}:{self.subject}"
@@ -138,8 +137,7 @@ class ExhaustedDelivery:
 @dataclass(frozen=True)
 class RoundDecision:
     state_reset: StateReset | None
-    live_observed: tuple[Violation, ...]
-    terminated_observed: tuple[Violation, ...]
+    observed: tuple[Violation, ...]
     confirmed_counts: dict[InvariantCode, int]
     confirmed_alerts: tuple[ConfirmedAlert, ...]
     exhausted_deliveries: tuple[ExhaustedDelivery, ...]
@@ -180,7 +178,6 @@ def detect_stream_stalls(
                         f"{prior.baseline_active_at.isoformat()} -> {reading.last_active_at.isoformat()} "
                         f"(epoch={reading.epoch}, status={reading.status})"
                     ),
-                    terminated=reading.status == "terminated",
                 )
             )
         next_watermarks[reading.agent_id] = prior
@@ -210,15 +207,13 @@ def evaluate_round(
     unique_observed: dict[str, Violation] = {}
     for item in (*observation.i4, *observation.i6a, *i6b, *observation.i7):
         unique_observed[item.key()] = item
-    sorted_all = tuple(sorted(unique_observed.values(), key=_sort_key))
-    live_observed = tuple(item for item in sorted_all if not item.terminated)
-    terminated_observed = tuple(item for item in sorted_all if item.terminated)
+    observed = tuple(sorted(unique_observed.values(), key=_sort_key))
 
     next_violations: dict[str, ViolationRecord] = {}
     confirmed_alerts: list[ConfirmedAlert] = []
     exhausted_deliveries: list[ExhaustedDelivery] = []
 
-    for item in live_observed:
+    for item in observed:
         key = item.key()
         prior = state.violations.get(key)
         streak = 1 if prior is None else prior.streak + 1
@@ -277,8 +272,7 @@ def evaluate_round(
     reset_notice = state_reset if state_reset is not None else state.reset_notice
     return RoundDecision(
         state_reset=state_reset,
-        live_observed=live_observed,
-        terminated_observed=terminated_observed,
+        observed=observed,
         confirmed_counts=confirmed_counts,
         confirmed_alerts=tuple(confirmed_alerts),
         exhausted_deliveries=tuple(exhausted_deliveries),

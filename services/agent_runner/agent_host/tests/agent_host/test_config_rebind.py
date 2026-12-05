@@ -207,16 +207,6 @@ class TestTurnLoop:
         assert stored.status(1) == "idling"
         assert not stored.corpse_marked(1)
 
-    async def test_legacy_exit_request_restores_idling(
-        self, wired: Build, db_conn: psycopg.Connection
-    ) -> None:
-        host, _, stored = wired({1: Row(status="idling")}, {1: [dict(_EXIT)]})
-        insert_lifecycle_command(db_conn, 1, "terminate")
-
-        await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
-
-        assert stored.status(1) == "idling"
-
     async def test_restart_requested_restores_idling(
         self, wired: Build, db_conn: psycopg.Connection
     ) -> None:
@@ -252,28 +242,6 @@ class TestTurnLoop:
         )
         await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
         assert len(graph.observations) == 3
-
-    async def test_exit_requested_applies_to_admitted_incarnation(
-        self, wired: Build, db_conn: psycopg.Connection
-    ) -> None:
-        """Hosted exit uses the admitted owner's durable apply, not process exit RPC."""
-        host, graph, stored = wired({1: Row()}, {1: [dict(_EXIT)]})
-        terminate = insert_lifecycle_command(db_conn, 1, "terminate")
-
-        await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
-
-        assert len(graph.observations) == 1
-        assert stored.inbound_status(terminate) == "done"
-        assert stored.status(1) == "idling"
-
-    async def test_exit_drops_the_cached_runtime(
-        self, wired: Build, db_conn: psycopg.Connection
-    ) -> None:
-        """The next wake must start clean — the fresh-process half of a restart."""
-        host, _, _ = wired({1: Row()}, {1: [dict(_EXIT)]})
-        insert_lifecycle_command(db_conn, 1, "terminate")
-        await asyncio.wait_for(host.run_turn(1), TURN_TIMEOUT_S)
-        assert 1 not in host._runtimes
 
     # meiva:note
     # A returned graph releases its cache before the owner-fenced application: the apply

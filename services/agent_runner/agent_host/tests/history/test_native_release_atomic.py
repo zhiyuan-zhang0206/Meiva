@@ -20,7 +20,7 @@ from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
-type Exit = Literal["idle", "restart", "terminate"]
+type Exit = Literal["idle", "restart"]
 
 
 def _snapshot(
@@ -84,7 +84,7 @@ async def _release(
     match kind:
         case "idle":
             assert await settle_hosted_runtime(pool, owner, bus=bus, legacy_claims="completed")
-        case "restart" | "terminate":
+        case "restart":
             assert command is not None
             assert await apply_hosted_lifecycle(pool, owner, command_id=command, resume_turn=True)
 
@@ -98,7 +98,7 @@ def lease_expanded(request: pytest.FixtureRequest, db_conn: psycopg.Connection) 
         yield True
 
 
-@pytest.mark.parametrize("kind", ["idle", "restart", "terminate"])
+@pytest.mark.parametrize("kind", ["idle", "restart"])
 async def test_native_claim_release_rolls_back_if_commit_fails(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
@@ -115,7 +115,7 @@ async def test_native_claim_release_rolls_back_if_commit_fails(
         row.id for row in await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
     ] == [chat]
     command = None
-    if kind in {"restart", "terminate"}:
+    if kind == "restart":
         command = insert_lifecycle_command(db_conn, agent_id, kind)
         assert [
             row.id for row in await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
@@ -143,7 +143,7 @@ def _assert_release(
     assert final_owner[0] == "idling"
     if stop is not None:
         receipt = next(row for row in final_rows if row[0] == stop)
-        expected = "target_gone" if kind in {"idle", "terminate"} else "fenced"
+        expected = "target_gone" if kind == "idle" else "fenced"
         assert receipt[1] == "done" and is_object_dict(receipt[3])
         assert receipt[3].get("native_stop_result") == expected
         assert final_rows[0] == initial_chat

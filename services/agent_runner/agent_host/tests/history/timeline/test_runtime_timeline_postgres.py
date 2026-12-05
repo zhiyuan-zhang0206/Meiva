@@ -489,7 +489,7 @@ async def test_native_fork_marks_inherited_prefix_and_skips_parent_publications(
 
 
 def test_native_reply_and_steered_input_timing_and_close_open_contract() -> None:
-    async def _no_stop(_verb: Literal["restart", "terminate"] | None) -> None:
+    async def _no_stop(_verb: Literal["restart"] | None) -> None:
         return None
 
     t0 = datetime(2026, 12, 4, 5, 0, 0, tzinfo=UTC)

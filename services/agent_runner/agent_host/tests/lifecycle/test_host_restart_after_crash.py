@@ -39,40 +39,40 @@ async def test_boot_settles_only_this_machines_running_rows(
 ) -> None:
     local = machine_identity.name()
     running_here = _agent_on(db_conn, machine_name=local)
-    stopping_here = _agent_on(db_conn, machine_name=local)
+    closed_here = _agent_on(db_conn, machine_name=local)
     running_elsewhere = _agent_on(db_conn, machine_name="another-machine")
     idling_here = _agent_on(db_conn, machine_name=local)
-    terminated_here = _agent_on(db_conn, machine_name=local)
+    hidden_here = _agent_on(db_conn, machine_name=local)
     db_conn.execute(
-        "UPDATE agents_meta SET status='running' WHERE id IN (%s,%s,%s)",
-        (running_here, stopping_here, running_elsewhere),
+        "UPDATE agents_meta SET status='running', last_admission_at=now() WHERE id IN (%s,%s,%s)",
+        (running_here, closed_here, running_elsewhere),
     )
     db_conn.execute(
-        "INSERT INTO inbound_messages(agent_id,kind,source,content,payload) "
+        "INSERT INTO inbound_messages(agent_id,kind,source,content,payload,status,claimed_at) "
         "VALUES (%s,'system_note','system:restart','earlier',"
-        '\'{"note_tag":"lifecycle_restart","passive":true}\'), '
-        "(%s,'terminate','user','stop',NULL)",
-        (running_here, stopping_here),
+        '\'{"note_tag":"lifecycle_restart","passive":true}\',\'pending\',NULL), '
+        "(%s,'terminate','user','stop',NULL,'done',now())",
+        (running_here, closed_here),
     )
-    db_conn.execute("UPDATE agents_meta SET status='terminated' WHERE id=%s", (terminated_here,))
+    db_conn.execute("UPDATE agents_meta SET display_to_user=FALSE WHERE id=%s", (hidden_here,))
     db_conn.commit()
 
     assert await recover_interrupted_turns_at_start(aops_pool, local) == [
         running_here,
-        stopping_here,
+        closed_here,
     ]
 
     rows = db_conn.execute(
         "SELECT id,status FROM agents_meta WHERE id IN (%s,%s,%s,%s,%s) ORDER BY id",
-        (running_here, stopping_here, running_elsewhere, idling_here, terminated_here),
+        (running_here, closed_here, running_elsewhere, idling_here, hidden_here),
     ).fetchall()
     db_conn.commit()
     assert dict(rows) == {
         running_here: "idling",
-        stopping_here: "idling",
+        closed_here: "idling",
         running_elsewhere: "running",
         idling_here: "idling",
-        terminated_here: "terminated",
+        hidden_here: "idling",
     }
     assert db_conn.execute(
         "SELECT agent_id,status,payload->>'discard_reason' FROM inbound_messages "

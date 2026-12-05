@@ -59,7 +59,7 @@ def test_host_boot_and_external_setup_leave_native_graph_alone(unit_home: Path, 
 
 
 @pytest.mark.parametrize("warm", [False, True], ids=["cold", "native-warm"])
-def test_host_settles_legacy_external_commands_without_graph_access(
+def test_host_settles_external_restarts_without_graph_access(
     unit_home: Path, warm: bool, db_conn: psycopg.Connection, db_url: str, redis_url: str
 ) -> None:
     machine = "graph-free-host"
@@ -84,7 +84,7 @@ def test_host_settles_legacy_external_commands_without_graph_access(
         )
         _ = db_conn.execute(
             "INSERT INTO inbound_messages (agent_id, content, kind, source) "
-            "VALUES (%s, 'Stop the session', 'terminate', 'user')",
+            "VALUES (%s, 'Restart the session', 'restart', 'user')",
             (agent_id,),
         )
     db_conn.commit()

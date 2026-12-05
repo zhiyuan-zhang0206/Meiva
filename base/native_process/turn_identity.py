@@ -202,9 +202,7 @@ class NativeTurn:
         agent_id: int,
         lease_id: UUID,
         turn: int,
-        poll_stop: Callable[
-            [Literal["restart", "terminate"] | None], Awaitable[StopRequest | None]
-        ],
+        poll_stop: Callable[[Literal["restart"] | None], Awaitable[StopRequest | None]],
         *,
         started_at: datetime | None = None,
     ) -> None:

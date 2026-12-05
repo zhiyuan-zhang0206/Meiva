@@ -201,7 +201,7 @@ def test_agents_halted_by_a_stalled_harness_turn_are_counted_apart(
     assert halted_agents(48.0, database_factory=operator_database) == HaltedAgents(1, 1, 2)
 
 
-def test_idling_and_running_halts_exclude_legacy_b6_and_post_halt_terminates(
+def test_idling_and_running_halts_exclude_legacy_b6_and_cleared_halts(
     db_conn: psycopg.Connection, operator_database: Callable[[], Database]
 ) -> None:
     streak = HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS
@@ -217,7 +217,7 @@ def test_idling_and_running_halts_exclude_legacy_b6_and_post_halt_terminates(
         "display_to_user = FALSE, recovery_halted_at = NULL, status_changed_at = now() WHERE id = %s",
         (streak, HALT_REASON_TURN_STALLED, legacy_stalled),
     )
-    retired = _quota_halt(db_conn, streak=streak, hours_ago=2)
+    retired = live_agent(db_conn)
     fresh = _quota_halt(db_conn, streak=streak, hours_ago=1)
     db_conn.execute(
         "INSERT INTO inbound_messages (agent_id, content, kind, source, status, created_at, claimed_at) "

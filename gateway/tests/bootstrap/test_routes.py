@@ -154,7 +154,6 @@ def test_dashboard_empty_db_returns_zeros(db_conn: psycopg.Connection) -> None:
 def test_dashboard_working_count_counts_only_running_rows(db_conn: psycopg.Connection) -> None:
     _insert_agent(db_conn, status="running")
     _insert_agent(db_conn, status="idling")
-    _insert_agent(db_conn, status="terminated")
     _insert_agent(db_conn, status="idling")
     db_conn.commit()
     with gateway_test_client() as client:

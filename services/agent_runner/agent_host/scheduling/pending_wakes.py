@@ -37,7 +37,7 @@ async def scan_rows(
                     "AND (EXISTS (SELECT 1 FROM inbound_messages pending "
                     "WHERE pending.agent_id=agents_meta.id AND {pending_wake}) "
                     "OR EXISTS (SELECT 1 FROM inbound_messages claimed "
-                    "WHERE claimed.agent_id=agents_meta.id AND claimed.kind IN ('restart','terminate') "
+                    "WHERE claimed.agent_id=agents_meta.id AND claimed.kind='restart' "
                     "AND claimed.status='claimed') "
                     "OR (agents_meta.status = 'idling' AND agents_meta.harness <> 'meiva' AND EXISTS ("
                     "SELECT 1 FROM inbound_messages handed "

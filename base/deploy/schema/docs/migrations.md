@@ -136,8 +136,26 @@ before either expansion is applied. Apply the data normalization only after
 every writer is compatible and the old release has left the rollback window.
 Resolve any remaining transfer reservation or unlaunched transfer for a historical
 row first. The placement guard refuses a status update while either fence holds.
-The update preserves the existing status check and history and sets the
-historical rows to `idling` and `display_to_user = false`.
+Normalization sets historical rows to `idling` and `display_to_user = false`
+while preserving identity and history. Apply the three lifecycle forward steps
+in dependency order before deploying the retirement migration:
+
+1. `20261201T000001_retire-lifecycle-interval-trigger` stops writing intervals.
+2. `20261201T000000_agent-status-normalization` normalizes status and settles
+   pending inbound rows superseded by an old external terminate.
+3. `20261201T010000_retire-legacy-agent-settings` clears the old provenance field
+   and legacy settings.
+
+The retirement migration requires all three markers and settled old lifecycle
+commands. It consumes remaining fenced inbox rows and leaves claimed restarts
+available for the host to finish. Recovery halt state carries forward and keeps
+blocking background wakes. The live status contract narrows to `running` and
+`idling`. Historical terminate and resurrect commands remain
+readable as done rows. The fresh baseline includes all four effects. The legacy
+settings marker verifies the cleared field on a pre-retirement database and the
+absent column on a retired schema. The column drop requires a coordinated
+upgrade with database consumers stopped, since the earlier release requires
+the earlier schema.
 
 
 A compatible release declares each additive migration in

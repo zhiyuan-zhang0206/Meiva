@@ -164,17 +164,15 @@ def seed_transfer_agent(
     owner = uuid.uuid4() if with_settled_incarnation else None
     gen = uuid.uuid4() if with_settled_incarnation else None
     admitted_at = datetime(2026, 11, 1, 1, 0, tzinfo=UTC) if with_settled_incarnation else None
-    term_source = "exit" if status == "terminated" else None
     conn.execute(
         "INSERT INTO agents_meta (id, status, machine, harness, runtime_owner, runtime_generation, "
-        "last_admission_at, session_index, termination_source) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, 2, %s) "
+        "last_admission_at, session_index) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, 2) "
         "ON CONFLICT (id) DO UPDATE SET "
         "status = EXCLUDED.status, machine = EXCLUDED.machine, harness = EXCLUDED.harness, "
         "runtime_owner = EXCLUDED.runtime_owner, runtime_generation = EXCLUDED.runtime_generation, "
-        "last_admission_at = EXCLUDED.last_admission_at, session_index = EXCLUDED.session_index, "
-        "termination_source = EXCLUDED.termination_source",
-        (agent_id, status, machine, harness, owner, gen, admitted_at, term_source),
+        "last_admission_at = EXCLUDED.last_admission_at, session_index = EXCLUDED.session_index",
+        (agent_id, status, machine, harness, owner, gen, admitted_at),
     )
     conn.commit()
     return agent_id
@@ -329,7 +327,7 @@ def test_transfer_idling_agent_moves_workspace_and_queues_chat_on_target(
     )
 
 
-def test_transfer_legacy_agent_without_workspace_queues_chat_on_target(
+def test_transfer_agent_without_workspace_queues_chat_on_target(
     two_runners: TwoRunnerCluster,
     db_conn: psycopg.Connection,
 ) -> None:
@@ -337,7 +335,7 @@ def test_transfer_legacy_agent_without_workspace_queues_chat_on_target(
 
     resp = two_runners.client.post(
         f"/api/agents/{agent_id}/transfer",
-        json={"to_machine": "runner-b", "operation_key": "terminated-transfer"},
+        json={"to_machine": "runner-b", "operation_key": "transfer-without-workspace"},
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["agent_status"] == "idling"
@@ -717,7 +715,7 @@ def test_scheduled_native_restart_claim_during_validation_notifies_both_actors(
     )
     assert (
         db_conn.execute(
-            "SELECT kind FROM inbound_messages WHERE agent_id=%s AND kind IN ('restart','terminate')",
+            "SELECT kind FROM inbound_messages WHERE agent_id=%s AND kind = 'restart'",
             (target,),
         ).fetchall()
         == []

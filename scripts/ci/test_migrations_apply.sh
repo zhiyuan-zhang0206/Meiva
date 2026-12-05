@@ -117,111 +117,73 @@ END $$;
 SQL
 echo "  ok"
 
-echo "-> trigger smoke: exercise agents_meta termination triggers"
+echo "-> trigger smoke: the two-state agent lifecycle and archived commands"
 psql -d "$TEST_DB" -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO agents (label) VALUES ('smoke-agent');
-INSERT INTO agents_meta (id, status, machine)
-    VALUES ((SELECT max(id) FROM agents), 'running', 'smoke-machine');
-INSERT INTO schedules (
-    name, script, command, machine, owner_agent_id, trigger_kind, run_at,
-    next_launch_at, status
-) VALUES (
-    'cancel-on-owner-termination', 'pass', 'python run.py', 'smoke-machine',
-    (SELECT max(id) FROM agents), 'at', now() + interval '1 hour',
-    now() + interval '1 hour', 'scheduled'
-), (
-    'keep-on-owner-termination', 'pass', 'python run.py', 'smoke-machine',
-    NULL, 'at', now() + interval '1 hour',
-    now() + interval '1 hour', 'scheduled'
-);
-UPDATE agents_meta SET status = 'terminated'
-    WHERE id = (SELECT max(id) FROM agents);
+INSERT INTO agents_meta (id, status, machine, status_changed_at)
+    VALUES ((SELECT max(id) FROM agents), 'running', 'smoke-machine', '2020-01-01');
+UPDATE agents_meta SET status = 'idling' WHERE id = (SELECT max(id) FROM agents);
 
--- Observed lifecycle time follows real row transitions, even without telemetry.
 DO $$
+DECLARE target bigint := (SELECT max(id) FROM agents);
 BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM agent_lifecycle_intervals
-        WHERE agent_id = (SELECT max(id) FROM agents) AND ended_at >= started_at
-    ) THEN
-        RAISE EXCEPTION 'termination did not close the lifecycle interval';
+    IF (SELECT status_changed_at FROM agents_meta WHERE id = target) <= '2020-01-01' THEN
+        RAISE EXCEPTION 'parking an agent did not timestamp the status transition';
     END IF;
-    IF NOT EXISTS (
-        SELECT 1 FROM schedules
-        WHERE name = 'cancel-on-owner-termination'
-          AND enabled = FALSE AND status = 'cancelled' AND next_launch_at IS NULL
-    ) THEN
-        RAISE EXCEPTION 'termination did not cancel the owner-coupled schedule';
-    END IF;
-    IF NOT EXISTS (
-        SELECT 1 FROM schedules
-        WHERE name = 'keep-on-owner-termination'
-          AND enabled = TRUE AND status = 'scheduled' AND next_launch_at IS NOT NULL
-    ) THEN
-        RAISE EXCEPTION 'termination changed the owner-independent schedule';
-    END IF;
-    IF NOT EXISTS (
-        SELECT 1 FROM inbound_messages
-        WHERE agent_id = (SELECT max(id) FROM agents)
-          AND kind = 'system_note'
-          AND source = 'system:schedules'
-          AND payload ->> 'note_tag' = 'lifecycle_terminate'
-          AND (payload -> 'passive') = 'true'::jsonb
-    ) THEN
-        RAISE EXCEPTION 'termination schedule notice is missing note_tag=lifecycle_terminate or passive=true';
+    IF EXISTS (SELECT FROM agent_lifecycle_intervals WHERE agent_id = target) THEN
+        RAISE EXCEPTION 'the retired interval writer recorded a new interval';
     END IF;
     BEGIN
+        UPDATE agents_meta SET status = 'terminated' WHERE id = target;
+        RAISE EXCEPTION 'agents_meta accepted the retired status';
+    EXCEPTION WHEN check_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO inbound_messages (agent_id, content, kind, source)
+        VALUES (target, '', 'resurrect', 'system');
+        RAISE EXCEPTION 'inbound_messages accepted an active retired command';
+    EXCEPTION WHEN check_violation THEN
+        NULL;
+    END;
+    INSERT INTO inbound_messages (agent_id, content, kind, source, status)
+    VALUES (target, '', 'terminate', 'user', 'done');
+    BEGIN
         INSERT INTO inbound_messages (agent_id, content, kind, source, payload)
-        VALUES ((SELECT max(id) FROM agents), 'bad note', 'system_note', 'system', '{"passive": true}'::jsonb);
+        VALUES (target, 'bad note', 'system_note', 'system', '{"passive": true}'::jsonb);
         RAISE EXCEPTION 'inbound_messages accepted a system_note without note_tag';
     EXCEPTION WHEN check_violation THEN
         NULL;
     END;
 END $$;
 
--- Check resurrection only after termination.
-UPDATE agents_meta SET status = 'idling'
-    WHERE id = (SELECT max(id) FROM agents);
-UPDATE agents_meta SET status = 'running'
-    WHERE id = (SELECT max(id) FROM agents);
-DO $$
-BEGIN
-    IF (SELECT count(*) FROM agent_lifecycle_intervals
-        WHERE agent_id = (SELECT max(id) FROM agents)) <> 2
-       OR (SELECT count(*) FROM agent_lifecycle_intervals
-           WHERE agent_id = (SELECT max(id) FROM agents) AND ended_at IS NULL) <> 1 THEN
-        RAISE EXCEPTION 'resurrection or nonterminal transition corrupted lifecycle intervals';
-    END IF;
-END $$;
-
--- Lifecycle status transitions preserve spawn lineage, even when the parent is
--- terminated. This protects against a trigger reintroducing a spawner rewrite.
+-- A parent's and child's status transitions preserve the recorded spawn lineage.
 INSERT INTO agents (id, label) VALUES
     (991001, 'spawner-smoke-grandparent'),
     (991002, 'spawner-smoke-parent'),
     (991003, 'spawner-smoke-child'),
-    (991004, 'spawner-smoke-terminated-child');
+    (991004, 'spawner-smoke-idle-child');
 INSERT INTO agents_meta (id, spawner, status) VALUES
     (991001, 'user', 'running'),
     (991002, 'agent:991001', 'running'),
     (991003, 'agent:991002', 'running'),
-    (991004, 'agent:991002', 'terminated');
-UPDATE agents_meta SET status = 'terminated' WHERE id = 991002;
-UPDATE agents_meta SET status = 'idling' WHERE id = 991004;
+    (991004, 'agent:991002', 'idling');
+UPDATE agents_meta SET status = 'idling' WHERE id = 991002;
+UPDATE agents_meta SET status = 'running' WHERE id = 991004;
 
 DO $$
 DECLARE child_spawner TEXT;
-DECLARE resurrected_spawner TEXT;
+DECLARE woken_spawner TEXT;
 BEGIN
     SELECT spawner INTO child_spawner FROM agents_meta WHERE id = 991003;
     IF child_spawner <> 'agent:991002' THEN
-        RAISE EXCEPTION 'terminating parent rewrote child spawner — child_spawner=%',
+        RAISE EXCEPTION 'parking parent rewrote child spawner — child_spawner=%',
             child_spawner;
     END IF;
-    SELECT spawner INTO resurrected_spawner FROM agents_meta WHERE id = 991004;
-    IF resurrected_spawner <> 'agent:991002' THEN
-        RAISE EXCEPTION 'resurrecting agent rewrote spawner — resurrected_spawner=%',
-            resurrected_spawner;
+    SELECT spawner INTO woken_spawner FROM agents_meta WHERE id = 991004;
+    IF woken_spawner <> 'agent:991002' THEN
+        RAISE EXCEPTION 'waking agent rewrote spawner — woken_spawner=%',
+            woken_spawner;
     END IF;
 END $$;
 SQL
@@ -315,32 +277,12 @@ DROP TRIGGER agents_meta_clear_invalid_runtime_write_lease ON agents_meta;
 DROP FUNCTION clear_invalid_runtime_write_lease();
 ALTER TABLE agents_meta DROP COLUMN write_lease_id, DROP COLUMN runtime_activation_version;
 DELETE FROM schema_migrations WHERE name = '20261129T221343_runtime-write-lease';
-ALTER TABLE agents_meta DROP COLUMN display_to_user;
-DELETE FROM schema_migrations WHERE name = '20261130T043400_agent-display-to-user';
 SQL
 "${MEIVA_MIGRATION_SMOKE_PYTHON:-python}" scripts/ci/migration_smoke.py --compatible "$FULL_DB"
 echo "-> explicit forward apply on the compatible schema"
-psql -d "$FULL_DB" -v ON_ERROR_STOP=1 <<'SQL'
-INSERT INTO agents (id) VALUES (993099);
-INSERT INTO agents_meta (id, status, termination_source) VALUES (993099, 'terminated', 'user');
-SQL
 "${MEIVA_MIGRATION_SMOKE_PYTHON:-python}" scripts/ci/migration_smoke.py --expanded "$FULL_DB"
-psql -d "$FULL_DB" -v ON_ERROR_STOP=1 <<'SQL'
-DO $$
-BEGIN
-    IF EXISTS (SELECT FROM agent_lifecycle_intervals WHERE agent_id = 993099)
-       OR NOT EXISTS (
-           SELECT FROM agents_meta WHERE id = 993099 AND status = 'idling'
-               AND display_to_user = FALSE AND termination_source IS NULL
-       ) THEN
-        RAISE EXCEPTION 'B6 normalization wrote a lifecycle interval or left stale status data';
-    END IF;
-END $$;
-DELETE FROM agents_meta WHERE id = 993099;
-DELETE FROM agents WHERE id = 993099;
-SQL
 
-echo "-> trigger smoke: a parked lease survives and a terminated lease is cleared"
+echo "-> trigger smoke: a parked lease survives and an incarnation change clears it"
 psql -d "$FULL_DB" -v ON_ERROR_STOP=1 -q <<'SQL'
 INSERT INTO agents (label) VALUES ('smoke-write-lease');
 INSERT INTO agents_meta (id, status, machine, runtime_owner, runtime_generation, write_lease_id,
@@ -356,12 +298,12 @@ BEGIN
     IF (SELECT write_lease_id FROM agents_meta WHERE id = agent) IS DISTINCT FROM lease THEN
         RAISE EXCEPTION 'parking revoked the write lease';
     END IF;
-    UPDATE agents_meta SET status = 'terminated', termination_source = 'user' WHERE id = agent;
+    UPDATE agents_meta SET runtime_generation = gen_random_uuid() WHERE id = agent;
     IF (SELECT write_lease_id FROM agents_meta WHERE id = agent) IS NOT NULL THEN
-        RAISE EXCEPTION 'termination kept the write lease';
+        RAISE EXCEPTION 'an incarnation change kept the write lease';
     END IF;
     IF (SELECT runtime_activation_version FROM agents_meta WHERE id = agent) IS DISTINCT FROM 1 THEN
-        RAISE EXCEPTION 'termination cleared the write activation';
+        RAISE EXCEPTION 'an incarnation change cleared the write activation';
     END IF;
 END $$;
 SQL
@@ -369,8 +311,7 @@ SQL
 echo "-> transfer trigger smoke: claim, committed placement and runner admission"
 psql -d "$FULL_DB" -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO agents (id, label) VALUES (993005, 'transfer-smoke');
-INSERT INTO agents_meta (id, status, machine, termination_source)
-    VALUES (993005, 'terminated', 'transfer-source', 'user');
+INSERT INTO agents_meta (id, status, machine) VALUES (993005, 'idling', 'transfer-source');
 INSERT INTO runtime_transfer_results (
     transfer_id, principal, operation_key, request_digest, agent_id, from_machine, to_machine,
     source_harness, source_revision, needs_seal, action
@@ -381,7 +322,7 @@ INSERT INTO runtime_transfer_results (
 DO $$
 BEGIN
     BEGIN
-        UPDATE agents_meta SET status = 'idling', termination_source = NULL WHERE id = 993005;
+        UPDATE agents_meta SET status = 'running' WHERE id = 993005;
         RAISE EXCEPTION 'the prepared source admitted a runtime';
     EXCEPTION WHEN check_violation THEN
         IF SQLERRM NOT LIKE '%transfer has not released runtime admission' THEN
@@ -421,7 +362,7 @@ UPDATE agents_meta SET machine = 'transfer-target', transfer_revision = 1,
 DO $$
 BEGIN
     BEGIN
-        UPDATE agents_meta SET status = 'idling', termination_source = NULL WHERE id = 993005;
+        UPDATE agents_meta SET status = 'running' WHERE id = 993005;
         RAISE EXCEPTION 'the committed target admitted a runtime before launch';
     EXCEPTION WHEN check_violation THEN
         IF SQLERRM NOT LIKE '%transfer has not released runtime admission' THEN
@@ -434,14 +375,14 @@ GRANT SELECT, UPDATE ON agents_meta TO meiva_runner;
 SET ROLE meiva_runner;
 BEGIN;
 UPDATE runtime_transfer_results SET ready = true, launched = true WHERE agent_id = 993005;
-UPDATE agents_meta SET status = 'idling', termination_source = NULL WHERE id = 993005;
+UPDATE agents_meta SET status = 'running' WHERE id = 993005;
 COMMIT;
 RESET ROLE;
 DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM agents_meta AS a JOIN runtime_transfer_results AS r ON r.agent_id = a.id
-        WHERE a.id = 993005 AND a.machine = 'transfer-target' AND a.status = 'idling'
+        WHERE a.id = 993005 AND a.machine = 'transfer-target' AND a.status = 'running'
           AND a.transfer_revision = 1 AND a.workspace_generation = r.transfer_id
           AND r.state = 'COMMITTED' AND r.ready AND r.launched AND r.action IS NULL
     ) THEN

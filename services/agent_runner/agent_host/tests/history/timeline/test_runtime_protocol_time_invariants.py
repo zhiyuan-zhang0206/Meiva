@@ -80,7 +80,7 @@ async def _no_wakes(
     return ()
 
 
-async def _noop_stop(_verb: Literal["restart", "terminate"] | None) -> None:
+async def _noop_stop(_verb: Literal["restart"] | None) -> None:
     return None
 
 

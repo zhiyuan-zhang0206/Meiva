@@ -1,34 +1,21 @@
 # Agent Re-entry Paths
 
-Restart and resurrection both retain agent ID, context and workspace, but
-accept different lifecycle states.
+A message can wake an idling agent on its home runner. The agent keeps its ID,
+conversation and workspace. Sidebar visibility is independent of admission.
+A provider recovery halt blocks background wakes. Eligible new operator input
+can retry under the recovery rules, including any required credential checks.
 
-- Restart is an ordinary durable control. The current turn reaches claim, exits
-  normally, flushes and applies its command; the next host admission creates
-  the successor incarnation.
-- Explicit resurrection changes a terminated identity to idle atomically with
-  its notification, optional message and an epoch fence: every earlier
-  unapplied restart/terminate command is settled as superseded, so a delayed
-  older terminate can never be replayed onto the successor incarnation
-  (issue #2158). Then it publishes a host wake.
-- Ordinary fresh chat may resurrect a terminated owner only when the input is
-  newer than the current death and above the force-terminate fence. Home placement,
-  pause state and unresolved resource/lifecycle evidence still guard admission.
-  Historical recovery markers grant no exemption. A permanent provider rejection
-  stops background wakes; explicit new chat or operator resurrection may retry.
-- Crash reaping records termination and diagnostics without enqueueing recovery
-  work. The delivery watchdog neither harvests a corpse nor resurrects a stalled
-  or terminated owner.
-- Host boot reconciles stale owned rows and consumes interrupted claims. New work
-  starts at claim with fresh input; it never resumes old code execution. Interrupted
-  compact or native cancel remains held when completion is unknown.
+- `meiva agents restart <id>` queues a durable restart. The host claims it at a
+  turn boundary, flushes the checkpoint and releases the current incarnation.
+  The successor uses the same identity, workspace and persistent shells.
+- `meiva agents release <id>` reclaims runtime resources, cancels unfinished
+  owned schedules and leaves the same identity available for future messages.
+- A crash records diagnostics and returns the agent to idling. Subsequent
+  admission starts from the durable checkpoint and available inbox work.
+  Interrupted compact or native cancel remains held when completion is unknown.
+- `meiva restart` or an update drains running turns with durable restarts.
+  An unfinished turn can continue from its checkpoint with a continuation note.
+  A full `meiva stop` also drains the host and closes persistent shells.
 
-| Operation | Host task | Agent ID and context | Persistent shells |
-| --- | --- | --- | --- |
-| `terminate()` | finishes native control | retained, terminal | retained |
-| `restart()` | completes, then new admission | retained | retained |
-| `resurrect()` | scheduled for terminated identity | retained | retained |
-| `meiva restart` / update | exits gracefully; each running turn gets a restart | retained; an unfinished turn continues from a note, a turn past the exit budget is not resumed | closed |
-| full cluster `stop` | exits gracefully, then the rest of the services stop | retained; as above | closed |
-
-Related: [Agent Lifecycle](../lifecycle.md) and [Agent-host graceful exit](../../../services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md).
+Related [Agent Lifecycle](../lifecycle.md) and
+[Agent-host graceful exit](../../../services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md).

@@ -29,15 +29,15 @@ by the existing host path.
 `ops.lifecycle.launch_reconcile` reads the committed receipt and locks the
 metadata row through `base.agents.inbox.wake.publish_inbound_wake`: only matching local machine,
 current attempt, idling status and null admission may publish. Missing,
-terminated, admitted, moved or superseded targets produce no wake. The publisher
+running, admitted, moved or superseded targets produce no wake. The publisher
 uses existing Redis pub/sub; its impersonation alert
 performs a plain read, without acquiring a host-owner or metadata lock. The
 reconciler does not acquire a host-owner lock, so it introduces no inverse lock
-order. Concurrent admission/termination/rotation waits on the same metadata row.
+order. Concurrent admission or attempt rotation waits on the same metadata row.
 An already published hint may be consumed later; the existing host rechecks
 placement/status, external lease and incarnation admission, and the scheduler
 coalesces hints for existing durable inbound work. No prompt insertion, force
-restart, resurrection or attempt rotation occurs in reconciliation.
+restart or attempt rotation occurs in reconciliation.
 
 The new kind is naturally repeatable and does not acquire an Ops transport
 claim. Native crash before wake and lost RPC result acknowledgement can repeat

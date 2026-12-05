@@ -119,7 +119,7 @@ def _query_blocking_facts(
         conn,
         LifecycleRow,
         "SELECT kind, status FROM inbound_messages "
-        "WHERE agent_id = %s AND kind IN ('restart', 'terminate') "
+        "WHERE agent_id = %s AND kind = 'restart' "
         "AND status IN ('pending', 'claimed') ORDER BY id LIMIT 1",
         (agent_id,),
     )

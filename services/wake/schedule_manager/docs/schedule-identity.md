@@ -36,10 +36,7 @@ cluster credential.
 Agent release cancels all unfinished schedules owned by that agent. Cancellation
 disables the schedule, records `cancelled`, and clears its next fire. The schedule
 manager terminates any active process and closes its open run. System schedules
-run independently of agent release. A database trigger applies the same
-cancellation when an agent enters the internal terminated state and records a
-passive system note with the cancelled schedules. Preserving restarts retain
-schedules via the transaction-local restart intent.
+run independently of agent release. Restart preserves an agent's schedules.
 
 ## Authority boundary
 

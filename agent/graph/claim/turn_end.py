@@ -10,7 +10,7 @@
 # - the agent's own declaration, when it made one (validated where it entered the state);
 # - `no_input` when nothing more arrived and nothing was declared;
 # - no reason at all when the turn continues past the halt, or when a lifecycle command
-#   (terminate / restart) ended it — recording `no_input` for those would be a guess about
+#   (restart) ended it — recording `no_input` for those would be a guess about
 #   a turn the loop did not end by running out of input.
 #
 # The held call and any declaration are cleared in the same update, so neither reaches the
@@ -35,7 +35,7 @@ from base.native_process.runtime_incarnation import NATIVE_CHECKPOINT_CHANNEL
 
 # meiva:note
 # Whether this return ends the turn, rather than continuing it into another round. A
-# lifecycle command (terminate / restart) also ends the invocation, but the loop did not end
+# restart command also ends the invocation, but the loop did not end
 # that turn by running out of input, so it carries no reason of its own.
 def _ends_turn[G](command: Command[G]) -> bool:
     update: dict[str, object] = dict(command.update or {})

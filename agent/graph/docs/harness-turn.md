@@ -15,8 +15,8 @@ graph checkpoints remain readable through historical readers.
 
 A wake enters the external driver when the head of the inbox is deliverable, a previous
 handoff needs reconciliation, or the bridge observed a provider-initiated parent turn.
-Restart and terminate use the shared lifecycle owner, with the exact claimed row and
-incarnation. Fork and resurrect markers stay in the inbox until the provider confirms
+Restart uses the shared lifecycle owner, with the exact claimed row and
+incarnation. Fork markers stay in the inbox until the provider confirms
 delivery. Unsupported compaction control is consumed at the inbox boundary.
 
 The driver uses graph-free handoff and prompt assembly. The External plugin registry is

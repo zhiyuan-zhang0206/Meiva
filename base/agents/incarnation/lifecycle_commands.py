@@ -4,27 +4,12 @@ from typing import LiteralString
 
 from base.agents.messages.inbound import not_passive_inbound
 
-COMPLETED_TERMINATE: LiteralString = (
-    "t.kind = 'terminate' AND t.status = 'done' "
-    "AND t.payload->'lifecycle_result' IS NULL "
-    "AND t.payload->>'consumed_without_execution' IS DISTINCT FROM 'true'"
-)
-
-
-def after_external_terminate(alias: LiteralString) -> LiteralString:
-    """Fence old work after external termination and preserve self-terminate handoff."""
-    return (
-        f"NOT EXISTS (SELECT 1 FROM inbound_messages t "  # noqa: S608
-        f"WHERE t.agent_id = {alias}.agent_id AND t.id > {alias}.id "
-        f"AND t.source <> 'self' AND {COMPLETED_TERMINATE})"
-    )
-
 
 def pending_wake_inbound(alias: LiteralString) -> LiteralString:
     return (
         f"{alias}.status = 'pending' AND {alias}.claimed_at IS NULL "
         f"AND {alias}.kind <> 'heartbeat' "
-        f"AND {not_passive_inbound(alias)} AND {after_external_terminate(alias)}"
+        f"AND {not_passive_inbound(alias)}"
     )
 
 

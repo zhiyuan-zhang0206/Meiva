@@ -45,7 +45,7 @@ def submit(s: Session, args: FleetArgs, inputs: UpdateWindowInputs, new: str) ->
     message = (
         f"[Scheduled Cluster Update at {moment.isoformat()} by {source}] "
         f"operation {inputs.operation_id}; {args.message_text or ''}; "
-        "please finish your current turn and become idle/terminated"
+        "please finish your current turn and become idle"
     )
     environment = {
         key: value

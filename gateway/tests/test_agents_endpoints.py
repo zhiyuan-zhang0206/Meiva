@@ -75,7 +75,7 @@ def inbound_rows(db: psycopg.Connection, agent_id: int) -> list[tuple[str, str, 
         return cur.fetchall()
 
 
-def terminate_hosted(db: psycopg.Connection, agent_id: int) -> None:
+def hide_hosted_agent(db: psycopg.Connection, agent_id: int) -> None:
     db.execute(
         "UPDATE agents_meta SET status = 'idling', display_to_user = FALSE, "
         "runtime_generation = gen_random_uuid(), runtime_owner = gen_random_uuid() WHERE id = %s",
@@ -425,14 +425,12 @@ def test_retired_agent_routes_are_unavailable(action: str, db_conn: psycopg.Conn
 
 
 class TestInputDelivery:
-    def test_chat_to_legacy_terminated_agent_wakes_by_pending_input(
-        self, db_conn: psycopg.Connection
-    ) -> None:
+    def test_chat_to_hidden_agent_wakes_by_pending_input(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:
             agent_id = spawn_via_http(
                 client, {"config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"}}
             ).json()["id"]
-            terminate_hosted(db_conn, agent_id)
+            hide_hosted_agent(db_conn, agent_id)
             resp = client.post(
                 f"/api/agents/{agent_id}/messages",
                 json={"content": "resume your work", "source": "user"},
@@ -445,7 +443,7 @@ class TestInputDelivery:
             "SELECT status FROM agents_meta WHERE id = %s", (agent_id,)
         ).fetchone() == ("idling",)
 
-    def test_chat_to_alive_agent_no_resurrect(self, db_conn: psycopg.Connection) -> None:
+    def test_chat_to_idle_agent_enqueues_one_chat(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:
             agent_id = spawn_via_http(
                 client, {"config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"}}
@@ -456,9 +454,7 @@ class TestInputDelivery:
             )
         assert resp.status_code == 201
         rows = inbound_rows(db_conn, agent_id)
-        assert ("hello", "chat", "user") in rows
-        resurrect_rows = [r for r in rows if r[1] == "resurrect"]
-        assert len(resurrect_rows) == 0
+        assert rows == [("hello", "chat", "user")]
 
     def test_chat_illegal_source_rejected_422(self, db_conn: psycopg.Connection) -> None:
         with gateway_test_client() as client:

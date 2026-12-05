@@ -1,8 +1,6 @@
-exports = ["completion_decisions.py", "driver.py"]
+exports = ["driver.py"]
 
 [uses]
-"driver.py" = ["completion_decisions.py"]
 
 [purity]
 "__init__.py" = "strict"
-"completion_decisions.py" = "strict"

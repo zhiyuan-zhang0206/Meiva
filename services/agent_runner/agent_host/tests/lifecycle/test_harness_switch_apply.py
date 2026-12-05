@@ -22,7 +22,7 @@ from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
+from services.agent_runner.agent_host.lifecycle.restart import apply_lifecycle_command
 
 
 def _record(agent_id: int, harness: str) -> SessionRecord:
@@ -89,9 +89,7 @@ async def test_a_switch_keeps_the_old_session_record_and_is_safe_to_run_twice(
     registry.save(_record(owner.agent_id, "claude_code"))
     await bus_tap.agent_updated_ids()
 
-    kind = await apply_lifecycle_command(
-        aops_pool, owner, bus=event_bus, resume_turn=True, home=tmp_path
-    )
+    kind = await apply_lifecycle_command(aops_pool, owner, bus=event_bus, resume_turn=True)
 
     assert kind == "restart"
     assert registry.load(owner.agent_id, harness="claude_code") == _record(
@@ -104,9 +102,7 @@ async def test_a_switch_keeps_the_old_session_record_and_is_safe_to_run_twice(
     # meiva:note
     # A host that died before the commit would have its successor claim the command again and run
     # the same apply; once committed a repeat finds nothing and writes nothing.
-    again = await apply_lifecycle_command(
-        aops_pool, owner, bus=event_bus, resume_turn=True, home=tmp_path
-    )
+    again = await apply_lifecycle_command(aops_pool, owner, bus=event_bus, resume_turn=True)
     assert again is None
     assert registry.load(owner.agent_id, harness="claude_code") is not None
     notes = db_conn.execute(
@@ -134,9 +130,7 @@ async def test_a_restart_that_keeps_the_harness_keeps_the_session(
     registry = FileSessionRegistry(paths.harness_sessions_dir(home=tmp_path))
     registry.save(_record(owner.agent_id, "codex"))
 
-    kind = await apply_lifecycle_command(
-        aops_pool, owner, bus=event_bus, resume_turn=True, home=tmp_path
-    )
+    kind = await apply_lifecycle_command(aops_pool, owner, bus=event_bus, resume_turn=True)
 
     assert kind == "restart"
     assert registry.load(owner.agent_id, harness="codex") == _record(owner.agent_id, "codex")
@@ -167,9 +161,7 @@ async def test_a_malformed_transition_is_refused_before_any_effect(
     registry.save(_record(owner.agent_id, "claude_code"))
 
     with pytest.raises(TypeError, match="restart_transition"):
-        _ = await apply_lifecycle_command(
-            aops_pool, owner, bus=event_bus, resume_turn=True, home=tmp_path
-        )
+        _ = await apply_lifecycle_command(aops_pool, owner, bus=event_bus, resume_turn=True)
 
     assert registry.load(owner.agent_id, harness="claude_code") is not None
     assert _stored_harness(db_conn, owner.agent_id) == "claude_code"
@@ -191,9 +183,7 @@ async def test_leaving_a_record_backed_harness_applies_the_switch_without_a_stor
         transition=RestartTransition("meiva", {"llm_model": "deepseek-flash"}),
         message="back to native",
     )
-    kind = await apply_lifecycle_command(
-        aops_pool, owner, bus=event_bus, resume_turn=True, home=tmp_path
-    )
+    kind = await apply_lifecycle_command(aops_pool, owner, bus=event_bus, resume_turn=True)
 
     assert kind == "restart"
     assert _stored_harness(db_conn, owner.agent_id) == "meiva"

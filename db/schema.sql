@@ -47,7 +47,7 @@
 --   agents_meta       — agent process lifecycle (1:1 with agents.id).
 --                       spawn_agent INSERT unclaimed 'idling' → process claim
 --                       UPDATE to 'running' → claim wait returns to 'idling' →
---                       got batch → 'running' → terminate path UPDATE 'terminated'
+--                       got batch → 'running' → completed or released turn returns to 'idling'
 --   inbound_messages  — any trigger entering the agent (kinds enumerated in the CHECK constraint below)
 
 -- ─────────────── agents ───────────────
@@ -85,15 +85,13 @@ CREATE TABLE agents (
 --   running    — a hosted turn admitted by the agent-host of the row's machine (one host per machine);
 --                running an LLM / exec turn (any node: claim got a batch / before_llm / llm /
 --                before_exec / exec / after_exec)
---   terminated — the agent ended; its history stays
 --
 -- Admission is one UPDATE (agent/ownership/hosted.py:admit_hosted_runtime): it claims the machine's own
 -- running/idling row, writes runtime_owner (the host boot) and keeps runtime_generation while the same
 -- boot admits again, minting a new one otherwise. The host settles its machine's `running` rows to
 -- `idling` once, when it starts.
 --
--- A "terminated" row can be UPDATEd back to 'idling' by resurrect_agent (agent + checkpoints + messages
--- all present, the agent picks up from its last state when woken).
+-- Releasing runtime resources preserves agent identity, checkpoints, and history.
 --
 -- Lineage fields:
 --   spawner                   identifier of the entity that triggered spawn, as a string:
@@ -127,26 +125,25 @@ CREATE TABLE agents_meta (
     fork_source_machine        TEXT,
     fork_source_locator        TEXT,
     fork_clone_op_id           UUID UNIQUE,
-    status                     TEXT NOT NULL CHECK (status IN ('running', 'idling', 'terminated')),
+    status                     TEXT NOT NULL CHECK (status IN ('running', 'idling')),
     spawned_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
     session_index              BIGINT NOT NULL DEFAULT 0,  -- unified shell+watcher session sequence number, auto-incrementing; meiva.shell.new()/meiva.watcher.launch() atomically take the next via UPDATE ... RETURNING
     machine                    TEXT NOT NULL DEFAULT 'unknown',  -- physical machine identifier, for multi-machine deployment (private network + central Postgres); source = MEIVA_MACHINE_NAME, written on INSERT in the create path (spawn_agent), claim_agent_row only verifies
-    harness                    TEXT NOT NULL DEFAULT 'meiva' CHECK (harness IN ('meiva', 'claude_code', 'codex', 'antigravity', 'kimi_code')),  -- the agent-loop runtime this agent runs on: 'meiva' = the built-in loop, the others = an external CLI harness (Claude Code / Codex / Antigravity; 'kimi_code' retained in CHECK for expand-contract phase 1). Written by the birth INSERT, and mutable on restart when idling or terminated. Model and provider are separate concerns and are not derived from it.
-    status_changed_at          TIMESTAMPTZ NOT NULL DEFAULT now(),  -- when the row last entered its current status; maintained by the agents_meta_status_changed_at trigger. Lets the restarter reap unclaimed idling rows older than a grace (unlike spawned_at, this resets on resurrect's terminated -> idling)
+    harness                    TEXT NOT NULL DEFAULT 'meiva' CHECK (harness IN ('meiva', 'claude_code', 'codex', 'antigravity', 'kimi_code')),  -- the agent-loop runtime this agent runs on: 'meiva' = the built-in loop, the others = an external CLI harness (Claude Code / Codex / Antigravity; 'kimi_code' retained in CHECK for expand-contract phase 1). Written by the birth INSERT, and mutable on restart. Model and provider are separate concerns and are not derived from it.
+    status_changed_at          TIMESTAMPTZ NOT NULL DEFAULT now(),  -- when the row last entered its current status; maintained by the agents_meta_status_changed_at trigger. Measures time spent in the current status independently of agent birth
     last_active_at             TIMESTAMPTZ NOT NULL DEFAULT now(),  -- when the agent last did REAL work: written = now() by the agent process on every completed LLM turn (agent/graph/llm/node.py). Deliberately NOT touched by ops lifecycle churn (rollout quiesce / restarter respawn / self.update / stop-start) — for an idle agent that whole cycle runs without an LLM turn, so this survives it. The heartbeat daemon's idle clock reads THIS (not status_changed_at, which every status flip incl. ops restarts bumps) so an ops event never resets an agent's idle timer. Backfilled from status_changed_at at add time.
     heartbeat_paused_until     TIMESTAMPTZ,              -- pause window for the gateway heartbeat daemon; set to now()+duration by meiva.self.pause_heartbeat(). While in the future, the daemon skips this agent's idle-nudge. NULL = never paused.
     last_heartbeat_at          TIMESTAMPTZ,              -- when the heartbeat daemon last inserted a check-in inbound for this agent. A durable cadence floor: once a heartbeat is consumed without a completed LLM turn, the daemon still waits MEIVA_HEARTBEAT_INTERVAL_SECONDS before inserting another, rather than selecting the same idle row every dispatch step. NULL = never reminded / pre-migration row.
     heartbeat_backoff_level    INTEGER NOT NULL DEFAULT 0 CHECK (heartbeat_backoff_level BETWEEN 0 AND 16),  -- platform-side nudge backoff (B7): consecutive no-op nudges raise the level, stretching the reminder floor to heartbeat_interval * 2^level (cap 24h); reset to 0 on real inbound or an agent pause.
     last_message_text          TEXT,                     -- text of the last AI message produced by this agent; survives compact (which replaces the entire checkpoint). Written by the agent process after each LLM turn; read by get_last_message API. NULL = no AI message yet.
-    config_overlay             JSONB,                    -- per-agent config overlay (currently llm_model); authoritative source read at agent boot after spawn/respawn/resurrect. NULL = cluster defaults.
-    birth_config               JSONB,                    -- the values the cluster defaults resolved to at THIS agent's birth, for every per-agent field the registry declares lifecycle="frozen" (base/config: the brain + the system-prompt-shaping set). Stamped once at the spawn boundary (base/agents/model/birth_config.py), replayed on every restart/respawn/resurrect/compact, and inherited verbatim by a fork. Deliberately a SEPARATE column from config_overlay so provenance survives: config_overlay = "someone chose this for this agent", birth_config = "nobody chose; this was merely the cluster default that day". Resolution order everywhere is config_overlay > birth_config > current config. NULL = resolve every frozen field live (pre-column rows the backfill skipped). A migration that rewrites a frozen field's stored VALUE must rewrite this column too — it is a second home for values that used to live only in config_overlay (precedent: 20260725T060802_pin-haiku-dated-model-id.sql rewrites config_overlay->>'llm_model'). The skill-name renames are NOT such a case: they canonicalize stored skill names only, since base/packages/skills/names.py folds dash and underscore so an already-stored per-agent value still resolves. See migrations/20260731T071400_agent-birth-config.sql.
-    termination_source         TEXT CHECK (termination_source IN ('user', 'exit', 'reaper', 'launch-confirm', 'integrity')),  -- Historical termination provenance retained through the lifecycle contract migration.
-    wake_suppressed_until      TIMESTAMPTZ,              -- automatic-wake suppression deadline. Written by the recovery breaker (until-human halt, 'permanent_provider_reject') and by the delivery watchdog's stranded-wake fallback as its per-owner retry cooldown ('stranded_wake'); new peer/user chats remain pending and become eligible again after expiry. Cleared by a successful chat resurrection, a successful claim, or an explicit eligible wake; a 'permanent_provider_reject' window is never replaced by the cooldown. NULL = not suppressed.
+    config_overlay             JSONB,                    -- per-agent config overlay (currently llm_model); authoritative source read at agent boot after spawn or restart. NULL = cluster defaults.
+    birth_config               JSONB,                    -- the values the cluster defaults resolved to at THIS agent's birth, for every per-agent field the registry declares lifecycle="frozen" (base/config: the brain + the system-prompt-shaping set). Stamped once at the spawn boundary (base/agents/model/birth_config.py), replayed on every restart or compact, and inherited verbatim by a fork. Deliberately a SEPARATE column from config_overlay so provenance survives: config_overlay = "someone chose this for this agent", birth_config = "nobody chose; this was merely the cluster default that day". Resolution order everywhere is config_overlay > birth_config > current config. NULL = resolve every frozen field live (pre-column rows the backfill skipped). A migration that rewrites a frozen field's stored VALUE must rewrite this column too — it is a second home for values that used to live only in config_overlay (precedent: 20260725T060802_pin-haiku-dated-model-id.sql rewrites config_overlay->>'llm_model'). The skill-name renames are NOT such a case: they canonicalize stored skill names only, since base/packages/skills/names.py folds dash and underscore so an already-stored per-agent value still resolves. See migrations/20260731T071400_agent-birth-config.sql.
+    wake_suppressed_until      TIMESTAMPTZ,              -- automatic-wake suppression deadline. Written by the recovery breaker (until-human halt, 'permanent_provider_reject') and by the delivery watchdog's stranded-wake fallback as its per-owner retry cooldown ('stranded_wake'); new peer/user chats remain pending and become eligible again after expiry. Cleared by a successful claim or an explicit eligible wake; a 'permanent_provider_reject' window is never replaced by the cooldown. NULL = not suppressed.
     wake_suppress_reason       TEXT,                     -- operator-readable cause paired with wake_suppressed_until: 'permanent_provider_reject' (until-human halt) or 'stranded_wake' (the fallback's retry cooldown). Cleared with the deadline on successful recovery.
-    liveness_state             TEXT NOT NULL DEFAULT 'unknown' CHECK (liveness_state IN ('online', 'offline', 'unknown')),  -- gateway-owned derived liveness projection (Task #1174): 'online' = machine reachable; 'offline' = machine unreachable (2 consecutive failed status_probe); 'unknown' = not yet judged (fresh rows / unregistered machine). Written ONLY by the gateway heartbeat daemon's liveness pass — status stays lifecycle intent (R1 invariant #1); the frontend renders offline distinctly. 'terminated' rows are never judged.
+    liveness_state             TEXT NOT NULL DEFAULT 'unknown' CHECK (liveness_state IN ('online', 'offline', 'unknown')),  -- gateway-owned derived liveness projection (Task #1174): 'online' = machine reachable; 'offline' = machine unreachable (2 consecutive failed status_probe); 'unknown' = not yet judged (fresh rows / unregistered machine). Written ONLY by the gateway heartbeat daemon's liveness pass — status stays lifecycle intent (R1 invariant #1); the frontend renders offline distinctly.
     last_probe_at             TIMESTAMPTZ,              -- when the gateway liveness pass last judged this row (Task #1174).
-    last_turn_fatal_at        TIMESTAMPTZ,              -- first fatal turn crash since the last completed LLM turn (the corpse marker: NULL = healthy, set = crash-dead). Stamped with COALESCE (never refreshed while dead) by the hosted runner at crash catch time (agent/hosted_ownership.stamp_turn_fatal); cleared by a completed LLM turn (_persist_last_active) and the resurrect transition. The agent_host beat's reaper terminates marked idling rows past CORPSE_REAP_GRACE_S with termination_source='reaper'.
-    last_turn_fatal_reason    TEXT,                     -- sanitized, bounded summary of the most recent fatal turn error since the last completed turn, normal self-termination, or resurrect. Written alongside last_turn_fatal_at by stamp_turn_fatal; cleared by persist_last_active, self-terminate, and resurrect. NULL = no active fatal turn error.
+    last_turn_fatal_at        TIMESTAMPTZ,              -- First fatal turn crash since the last completed turn.
+    last_turn_fatal_reason    TEXT,                     -- Bounded summary of the fatal turn error.
     permanent_reject_streak    INTEGER NOT NULL DEFAULT 0 CHECK (permanent_reject_streak >= 0),  -- durable recovery breaker; see base/agents/recovery/breaker.py
     last_permanent_reject_reason TEXT,                   -- class of the latest rejection or harness halt
     harness_auth_retirement    JSONB,                   -- original External process and credential revision pending authenticated recovery
@@ -199,20 +196,17 @@ END;
 $$;
 
 CREATE TRIGGER agents_meta_clear_invalid_runtime_write_lease
-BEFORE UPDATE OF status, machine, runtime_owner, runtime_generation, harness ON agents_meta
+BEFORE UPDATE OF machine, runtime_owner, runtime_generation, harness ON agents_meta
 FOR EACH ROW
 WHEN (
     OLD.write_lease_id IS NOT NULL AND (
-        NEW.status = 'terminated' OR NEW.machine IS DISTINCT FROM OLD.machine
+        NEW.machine IS DISTINCT FROM OLD.machine
         OR NEW.runtime_owner IS DISTINCT FROM OLD.runtime_owner
         OR NEW.runtime_generation IS DISTINCT FROM OLD.runtime_generation
         OR NEW.harness IS DISTINCT FROM OLD.harness
     )
 )
 EXECUTE FUNCTION clear_invalid_runtime_write_lease();
-
--- Live roster scans exclude the retained terminated-agent history.
-CREATE INDEX agents_meta_live_roster_idx ON agents_meta (id) WHERE status <> 'terminated';
 
 COMMENT ON COLUMN agents_meta.born_spawner IS
     'Birth-time original spawner. Immutable and never rewritten by folding; '
@@ -871,9 +865,9 @@ CREATE TABLE inbound_messages (
                    'compact_summary',   -- written by agent meiva.compact(summary); on claim, directly replaces messages
                    'compact_request',   -- triggered by UI "/compact" / admin; on claim, runs the backend LLM to generate a summary, then replaces
                    'interrupt',         -- an external harness's interrupt request (the history note and the message are their own rows); claim halts to idle (agent stays alive, resumable)
-                   'terminate',         -- meiva.terminate() / admin terminate; claim appends lifecycle marker + goto END
+                   'terminate',         -- retained completed control history
                    'restart',           -- meiva.restart() / admin restart; applied as a hosted lifecycle command (no message appended)
-                   'resurrect',         -- INSERTed by resurrect_agent; after the new process is up, claim appends lifecycle marker
+                   'resurrect',         -- retained completed control history
                    'fork',              -- INSERTed by spawn_agent on a fork; the new process's first claim appends an identity marker (you are now agent N, forked from agent:M)
                    'heartbeat'          -- INSERTed by heartbeat daemon; idle-agent nudge delivered as a system note
                )),
@@ -928,6 +922,10 @@ CREATE TABLE inbound_messages (
 
 -- Every new system_note inbound must carry a non-blank string note_tag so claim
 -- dispatch never crashes on a poison-pill row; NOT VALID preserves legacy done rows.
+ALTER TABLE inbound_messages
+    ADD CONSTRAINT inbound_messages_retired_lifecycle_done
+    CHECK (kind NOT IN ('terminate', 'resurrect') OR status = 'done');
+
 ALTER TABLE inbound_messages
     ADD CONSTRAINT inbound_messages_system_note_tag_check
     CHECK (
@@ -1022,8 +1020,7 @@ COMMENT ON COLUMN inbound_messages.content_hash IS
 COMMENT ON COLUMN inbound_messages.source_assertion_match IS
     'Whether an agent:N source assertion matches a verified agent_token:M credential; NULL when either side is unknown. Informational only.';
 
--- Actual metadata transitions define nonterminated time from this epoch onward.
--- No reconstruction from lossy lifecycle telemetry, nor invented pre-cutover time.
+-- Historical lifecycle intervals. The writer was retired after status normalization.
 CREATE TABLE agent_lifecycle_intervals (
     agent_id BIGINT NOT NULL REFERENCES agents(id),
     started_at TIMESTAMPTZ NOT NULL,
@@ -1033,29 +1030,6 @@ CREATE TABLE agent_lifecycle_intervals (
 );
 CREATE UNIQUE INDEX agent_lifecycle_intervals_open_idx
     ON agent_lifecycle_intervals (agent_id) WHERE ended_at IS NULL;
-
-CREATE FUNCTION record_agent_lifecycle_interval() RETURNS TRIGGER
-LANGUAGE plpgsql AS $$
-DECLARE transitioned_at TIMESTAMPTZ := clock_timestamp();
-BEGIN
-    IF TG_OP = 'INSERT' THEN
-        IF NEW.status <> 'terminated' THEN
-            INSERT INTO agent_lifecycle_intervals (agent_id, started_at)
-            VALUES (NEW.id, transitioned_at);
-        END IF;
-    ELSIF OLD.status = 'terminated' AND NEW.status <> 'terminated' THEN
-        INSERT INTO agent_lifecycle_intervals (agent_id, started_at)
-        VALUES (NEW.id, transitioned_at);
-    ELSIF OLD.status <> 'terminated' AND NEW.status = 'terminated' THEN
-        UPDATE agent_lifecycle_intervals SET ended_at = transitioned_at
-        WHERE agent_id = NEW.id AND ended_at IS NULL;
-    END IF;
-    RETURN NEW;
-END;
-$$;
-CREATE TRIGGER agents_meta_lifecycle_interval
-    AFTER INSERT OR UPDATE OF status ON agents_meta
-    FOR EACH ROW EXECUTE FUNCTION record_agent_lifecycle_interval();
 
 DO $$ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'meiva_runner') THEN
@@ -1484,51 +1458,6 @@ CREATE TABLE schedule_runs (
 CREATE INDEX ON schedule_runs (schedule_id, ran_at DESC);
 COMMENT ON COLUMN schedule_runs.scheduled_for IS
     'Declarative slot claimed by this run; NULL for legacy resident-process runs.';
-
-CREATE OR REPLACE FUNCTION cancel_agent_schedules_on_termination()
-RETURNS TRIGGER AS $$
-DECLARE
-    cancelled_schedules TEXT;
-BEGIN
-    IF NEW.status = 'terminated' AND OLD.status IS DISTINCT FROM 'terminated' THEN
-        -- Restart intent is local to the releasing transaction, including
-        -- savepoints; the terminate command remains the auto-resurrection fence.
-        IF NEW.termination_source = 'user'
-           AND current_setting('meiva.lifecycle_release', true) = 'restart' THEN
-            RETURN NEW;
-        END IF;
-
-        WITH cancelled AS (
-            UPDATE schedules
-            SET enabled = FALSE,
-                status = 'cancelled',
-                next_launch_at = NULL,
-                updated_at = now()
-            WHERE owner_agent_id = NEW.id
-              AND status NOT IN ('completed', 'cancelled')
-            RETURNING id, name
-        )
-        SELECT string_agg(format('- #%s: %s', id, name), E'\n' ORDER BY id)
-        INTO cancelled_schedules FROM cancelled;
-
-        IF cancelled_schedules IS NOT NULL THEN
-            INSERT INTO inbound_messages (agent_id, content, kind, source, payload)
-            VALUES (
-                NEW.id,
-                'Owner termination cancelled these schedules:' || E'\n' || cancelled_schedules,
-                'system_note', 'system:schedules',
-                '{"note_tag": "lifecycle_terminate", "passive": true}'::jsonb
-            );
-        END IF;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE TRIGGER agents_meta_cancel_schedules
-    AFTER UPDATE OF status ON agents_meta
-    FOR EACH ROW
-    EXECUTE FUNCTION cancel_agent_schedules_on_termination();
 
 -- Per-cron-slot at-most-once claims for resident schedules. Both startup
 -- catch-up and normal online fires claim through this table before invoking a
@@ -2170,6 +2099,10 @@ INSERT INTO schema_migrations (name) VALUES ('20261121T044310_preserve-schedules
 INSERT INTO schema_migrations (name) VALUES ('20261121T150821_system-note-requires-note-tag');
 INSERT INTO schema_migrations (name) VALUES ('20261122T155500_schedule-created-by-agent');
 INSERT INTO schema_migrations (name) VALUES ('20261205T041400_drop-schedule-owner-terminate');
+INSERT INTO schema_migrations (name) VALUES ('20261201T000001_retire-lifecycle-interval-trigger');
+INSERT INTO schema_migrations (name) VALUES ('20261201T000000_agent-status-normalization');
+INSERT INTO schema_migrations (name) VALUES ('20261201T010000_retire-legacy-agent-settings');
+INSERT INTO schema_migrations (name) VALUES ('20261205T051025_retire-terminated-agent-schema');
 INSERT INTO schema_migrations (name) VALUES ('20261123T184513_llm-usage-ledger');
 INSERT INTO schema_migrations (name) VALUES ('20261124T094903_llm-usage-ledger-price-only');
 INSERT INTO schema_migrations (name) VALUES ('20261125T062000_agent-harness-epochs');

@@ -1,5 +1,5 @@
 # meiva:note
-# Restart and terminate commands: claimed at the turn boundary, executed and closed in one transaction.
+# Restart commands are claimed at the turn boundary and applied in one transaction.
 
 import asyncio
 from uuid import uuid4
@@ -44,7 +44,7 @@ def test_request_cannot_prepopulate_reserved_result(
             "",
             "user",
             "restart",
-            {"lifecycle_result": {"outcome": "superseded", "reason": "resurrect"}},
+            {"lifecycle_result": {"outcome": "fenced"}},
             bus=event_bus,
             database=database,
         )
@@ -59,7 +59,7 @@ async def test_claim_takes_the_oldest_command_alone_and_leaves_the_rest_pending(
     agent_id = agent_row(db_conn)
     owner = await admit_owner(aops_pool, agent_id, database_gate=database_gate)
     first = insert_lifecycle_command(db_conn, agent_id, "restart")
-    second = insert_lifecycle_command(db_conn, agent_id, "terminate")
+    second = insert_lifecycle_command(db_conn, agent_id, "restart")
     chat = insert(db_conn, agent_id)
     claimed = await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
     assert [(item.id, item.durable_lifecycle) for item in claimed] == [(first, True)]
@@ -86,7 +86,7 @@ async def test_apply_restart_releases_the_runtime_and_closes_the_command_togethe
     command = insert_lifecycle_command(db_conn, agent_id, "restart")
     await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
     assert await apply_hosted_lifecycle(aops_pool, owner, resume_turn=False) == AppliedLifecycle(
-        kind="restart", agent_id=agent_id, shell_cutoff=None
+        kind="restart", agent_id=agent_id
     )
     assert db_conn.execute(
         "SELECT status,runtime_generation,runtime_owner FROM agents_meta WHERE id=%s",
@@ -100,71 +100,6 @@ async def test_apply_restart_releases_the_runtime_and_closes_the_command_togethe
     successor = await admit_owner(aops_pool, agent_id, database_gate=database_gate)
     assert successor.generation != owner.generation
     assert not await settle_hosted_runtime(aops_pool, owner, bus=event_bus)
-
-
-async def test_apply_legacy_terminate_settles_idle_and_closes_every_open_terminate(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, *, database_gate: ProcessDbGate
-) -> None:
-    agent_id = agent_row(db_conn)
-    owner = await admit_owner(aops_pool, agent_id, database_gate=database_gate)
-    first = insert_lifecycle_command(db_conn, agent_id, "terminate")
-    second = insert_lifecycle_command(db_conn, agent_id, "terminate")
-    restart = insert_lifecycle_command(db_conn, agent_id, "restart")
-    chat = insert(db_conn, agent_id)
-    await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
-    assert await apply_hosted_lifecycle(aops_pool, owner, resume_turn=False) == AppliedLifecycle(
-        kind="terminate", agent_id=agent_id, shell_cutoff=0
-    )
-    assert db_conn.execute(
-        "SELECT status,termination_source,runtime_generation,runtime_owner "
-        "FROM agents_meta WHERE id=%s",
-        (agent_id,),
-    ).fetchone() == ("idling", None, None, None)
-    assert [_status(db_conn, i) for i in (first, second, restart, chat)] == [
-        "done",
-        "done",
-        "pending",
-        "pending",
-    ]
-
-
-async def test_every_terminate_names_the_shell_cutoff(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, *, database_gate: ProcessDbGate
-) -> None:
-    agent_id = agent_row(db_conn)
-    owner = await admit_owner(aops_pool, agent_id, database_gate=database_gate)
-    insert_lifecycle_command(db_conn, agent_id, "terminate")
-    insert_lifecycle_command(db_conn, agent_id, "terminate", {"kill_all_shell_sessions": True})
-    db_conn.execute("UPDATE agents_meta SET session_index=7 WHERE id=%s", (agent_id,))
-    db_conn.commit()
-    await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
-    assert await apply_hosted_lifecycle(aops_pool, owner, resume_turn=False) == AppliedLifecycle(
-        kind="terminate", agent_id=agent_id, shell_cutoff=7
-    )
-    # meiva:note
-    # The commit is complete and the agent row lock is free when the apply returns, so the
-    # shell cleanup that follows holds no lifecycle lock and never chases a later allocation.
-    with psycopg.connect(db_conn.info.dsn) as other:
-        other.execute("SET LOCAL lock_timeout='500ms'")
-        assert other.execute(
-            "UPDATE agents_meta SET session_index=session_index+1 WHERE id=%s "
-            "RETURNING status, session_index-1",
-            (agent_id,),
-        ).fetchone() == ("idling", 7)
-
-
-async def test_a_restart_applies_alone_and_leaves_the_shell_cleanup_to_the_later_terminate(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, *, database_gate: ProcessDbGate
-) -> None:
-    agent_id = agent_row(db_conn)
-    owner = await admit_owner(aops_pool, agent_id, database_gate=database_gate)
-    insert_lifecycle_command(db_conn, agent_id, "restart")
-    insert_lifecycle_command(db_conn, agent_id, "terminate", {"kill_all_shell_sessions": True})
-    await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
-
-    assert await apply_hosted_lifecycle(aops_pool, owner, resume_turn=False) == AppliedLifecycle(
-        kind="restart", agent_id=agent_id, shell_cutoff=None
-    )
 
 
 async def test_apply_is_fenced_by_the_incarnation_and_by_a_claimed_command(
@@ -191,7 +126,7 @@ async def test_a_cancelled_apply_leaves_neither_half_behind(
 ) -> None:
     agent_id = agent_row(db_conn)
     owner = await admit_owner(aops_pool, agent_id, database_gate=database_gate)
-    command = insert_lifecycle_command(db_conn, agent_id, "terminate")
+    command = insert_lifecycle_command(db_conn, agent_id, "restart")
     await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
     db_conn.execute("SELECT id FROM inbound_messages WHERE id=%s FOR UPDATE", (command,))
     task = asyncio.create_task(apply_hosted_lifecycle(aops_pool, owner, resume_turn=False))
@@ -207,7 +142,7 @@ async def test_a_cancelled_apply_leaves_neither_half_behind(
         "SELECT status FROM agents_meta WHERE id=%s", (agent_id,)
     ).fetchone() == ("running",)
     assert await apply_hosted_lifecycle(aops_pool, owner, resume_turn=False) == AppliedLifecycle(
-        kind="terminate", agent_id=agent_id, shell_cutoff=0
+        kind="restart", agent_id=agent_id
     )
 
 
@@ -256,7 +191,7 @@ async def test_apply_restart_queues_one_continuation_note_for_an_unfinished_turn
     await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
 
     assert await apply_hosted_lifecycle(aops_pool, owner, resume_turn=True) == AppliedLifecycle(
-        kind="restart", agent_id=agent_id, shell_cutoff=None
+        kind="restart", agent_id=agent_id
     )
 
     assert _status(db_conn, command) == "done"
@@ -274,19 +209,6 @@ async def test_apply_restart_of_an_idle_agent_queues_no_note(
     insert_lifecycle_command(db_conn, agent_id, "restart")
     await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
     await apply_hosted_lifecycle(aops_pool, owner, resume_turn=False)
-    assert _notes(db_conn, agent_id) == []
-
-
-async def test_apply_terminate_queues_no_continuation_even_when_the_turn_was_unfinished(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, *, database_gate: ProcessDbGate
-) -> None:
-    agent_id = agent_row(db_conn)
-    owner = await admit_owner(aops_pool, agent_id, database_gate=database_gate)
-    insert_lifecycle_command(db_conn, agent_id, "terminate")
-    await claim_inbound_batch(aops_pool, agent_id, incarnation=owner)
-    assert await apply_hosted_lifecycle(aops_pool, owner, resume_turn=True) == AppliedLifecycle(
-        kind="terminate", agent_id=agent_id, shell_cutoff=0
-    )
     assert _notes(db_conn, agent_id) == []
 
 

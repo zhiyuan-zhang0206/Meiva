@@ -113,8 +113,12 @@ def test_the_agent_count_is_this_machines_retained_identities(db_conn: psycopg.C
         ("count-host", "running"),
         ("count-host", "idling"),
         ("count-host", "idling"),
-        ("count-host", "terminated"),
+        ("count-host", "idling"),
         ("other-host", "idling"),
+    )
+    db_conn.execute(
+        "UPDATE agents_meta SET display_to_user = FALSE "
+        "WHERE id = (SELECT min(id) FROM agents_meta WHERE machine = 'count-host')"
     )
 
     assert count_local_agents(db_conn, local_machine="count-host") == 4

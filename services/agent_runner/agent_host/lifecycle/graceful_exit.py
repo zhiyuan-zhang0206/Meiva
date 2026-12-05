@@ -50,12 +50,12 @@ class OwedRestart(NamedTuple):
 
 
 # meiva:note
-# An agent that already has an unfinished restart or terminate gets no second one: the
-# next host would apply both. The row lock is the one a gateway restart or terminate takes
+# An agent that already has an unfinished restart gets no second one: the
+# next host would apply both. The row lock is the one a gateway restart takes
 # before it queues its command.
 _OPEN_LIFECYCLE = (
     "SELECT id FROM inbound_messages "
-    "WHERE agent_id=%s AND kind IN ('restart','terminate') AND status IN ('pending','claimed') "
+    "WHERE agent_id=%s AND kind='restart' AND status IN ('pending','claimed') "
     "ORDER BY id LIMIT 1"
 )
 

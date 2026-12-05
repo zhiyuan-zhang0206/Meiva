@@ -187,7 +187,7 @@ async def test_a_timer_turn_while_the_agent_is_idle_is_entered_and_shown(
 
 
 @pytest.mark.parametrize("with_chat", [False, True])
-async def test_resurrect_behind_passive_note_enters_and_settles_the_harness(
+async def test_fork_behind_passive_note_enters_and_settles_the_harness(
     with_chat: bool,
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
@@ -203,14 +203,14 @@ async def test_resurrect_behind_passive_note_enters_and_settles_the_harness(
         "passive recovery note",
         payload='{"passive": true, "note_tag": "lifecycle_restart"}',
     )
-    control = insert_row(db_conn, agent_id, "resurrect", "system", "")
+    control = insert_row(db_conn, agent_id, "fork", "agent:42", "")
     chat = insert_row(db_conn, agent_id, "chat", "user", "continue work") if with_chat else None
     engine = silent_engine()
     ctx = harness_runtime(engine, agent_id=agent_id)
 
     async with asyncio.timeout(30), asyncio.TaskGroup() as tasks:
         driver = tasks.create_task(_drive(ctx, agent_id, aops_pool, database_gate))
-        await wait_until(lambda: bool(engine.delivered), "resurrect delivery")
+        await wait_until(lambda: bool(engine.delivered), "fork delivery")
         [[sent]] = engine.delivered
         assert "passive recovery note" in sent.text
         if chat is not None:

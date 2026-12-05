@@ -54,18 +54,17 @@ the root process: a change reaches a running root only through a stop and start 
    file cleared at daemon boot). For each running turn the exit writes a
    `kind='restart'`, `source='system:restart'` inbound carrying that optional
    `message` in `content` through `base.agents.inbox.insert`, the same row a
-   gateway restart writes, under the agent row lock a gateway restart or
-   terminate also takes. An agent that already has an unfinished restart or
-   terminate (an operator's) keeps that one and gets no second: the next host
-   would apply both. Idle agents have no turn to resume. The snapshot also covers
-   turn tasks that have yet to start or complete admission.
+   gateway restart writes, under the same agent row lock. An agent that already
+   has an unfinished restart keeps that command. Idle agents have no turn to
+   resume. The snapshot also covers turn tasks that have yet to start or complete
+   admission.
 3. **Drain.** The writes and the wait share one `HOST_GRACEFUL_EXIT_DRAIN_S`
    deadline, so a slow database cannot spend the stop ceiling before the turns
    are waited for. The restart takes effect where the turn is. A turn that
    reaches its next boundary first claims it there; a model call or code run in
    flight is interrupted once the restart has waited
    `RESTART_INTERRUPT_GRACE_S` (10 s), so a code run that ends sooner is not
-   cut short ([Turn interrupts (cancel, terminate and restart)](../../../../../agent/graph/docs/turn-interrupts.md)). Then the graph
+   cut short ([Interrupting or restarting a turn](../../../../../agent/graph/docs/turn-interrupts.md)). Then the graph
    ends, the checkpoint flushes, and the host applies the command: the row goes
    idling and ownership is released. If the turn was unfinished, the same
    transaction discards any older unclaimed host-restart note and queues one pending
@@ -77,9 +76,7 @@ the root process: a change reaches a running root only through a stop and start 
    harness's CLI killed with the host, as by a group signal or a crash, so its turn fails before it reaches the
    restart) is stamped as a crash; the next host's claim reads that stamp on the
    host's own restart (`source='system:restart'`) and treats the turn as unfinished,
-   so the apply queues the continuation note and the agent wakes. Without the stamp
-   the successor would read an idle agent, queue nothing, and the corpse reaper
-   would terminate the agent after `CORPSE_REAP_GRACE_S`.
+   so the apply queues the continuation note and the agent wakes.
    `host_exit_drained` means every waited-for turn has ended, by either path.
 4. **Shutdown.** `run` then performs its ordinary cleanup: the scheduler cancels
    whatever is left and `close_host_resources` joins remaining turn resources
@@ -173,8 +170,7 @@ and [the restart that interrupts and resumes](../../../../../docs/decisions/runt
 
 ## Historical external terminate
 
-The largest completed external `terminate` inbound ID fences older pending
-work. The pending wake scan, admission recheck and both runner delivery paths
-use that boundary. A historical self-terminate keeps unseen pending input
-eligible. The optional normalization migration settles blocked rows with
-`consumed_without_execution` while preserving their content and claim timestamp.
+The schema retirement migration records older work fenced by a completed
+external terminate as done with `consumed_without_execution`. It preserves
+message content and claim timestamps for history. Older work after a
+self-terminate stays eligible for delivery.

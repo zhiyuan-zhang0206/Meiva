@@ -28,12 +28,12 @@ def _insert_agent(cur: psycopg.Cursor, agent_id: int, spawner: str = "user") -> 
 
 
 def _insert_inbound(
-    cur: psycopg.Cursor, agent_id: int, source: str, content: str, age: str, *, kind: str = "chat"
+    cur: psycopg.Cursor, agent_id: int, source: str, content: str, age: str
 ) -> None:
     cur.execute(
         "INSERT INTO inbound_messages (agent_id, source, content, kind, created_at) "
-        "VALUES (%s, %s, %s, %s, now() - %s::interval)",
-        (agent_id, source, content, kind, age),
+        "VALUES (%s, %s, %s, 'chat', now() - %s::interval)",
+        (agent_id, source, content, age),
     )
 
 
@@ -122,7 +122,10 @@ def test_resurrect_wake_contributes_no_task_inbound(
 ) -> None:
     with db_conn.cursor() as cur:
         _insert_agent(cur, 12, spawner="agent:1")
-        _insert_inbound(cur, 12, "user", "", "1 hour", kind="resurrect")
+        _ = cur.execute(
+            "INSERT INTO inbound_messages (agent_id, source, content, kind, status, created_at) "
+            "VALUES (12, 'user', '', 'resurrect', 'done', now() - interval '1 hour')"
+        )
     db_conn.commit()
 
     inbounds = _fetch(collect_mod, db_conn, [12])

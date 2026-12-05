@@ -115,7 +115,7 @@ class TestFatalProviderReport:
             cur.execute(
                 "INSERT INTO agents_meta "
                 "(id, spawner, born_spawner, status) "
-                "VALUES (%s, %s, %s, 'terminated')",
+                "VALUES (%s, %s, %s, 'idling')",
                 (folded_parent, f"agent:{root}", f"agent:{root}"),
             )
             cur.execute(
@@ -138,13 +138,13 @@ class TestFatalProviderReport:
             db=database,
         )
 
-        assert recipient == root
+        assert recipient == folded_parent
         with db_conn.cursor() as cur:
             cur.execute(
                 "SELECT agent_id, kind, source FROM inbound_messages WHERE kind = 'system_note'"
             )
             row = cur.fetchone()
-        assert row == (root, "system_note", "system")
+        assert row == (folded_parent, "system_note", "system")
 
 
 def test_inbound_messages_table_exists(db_conn: psycopg.Connection):
@@ -428,7 +428,7 @@ def test_claimed_inbound_from_row_keeps_created_at_and_claimed_at():
     ("row", "reason"),
     [
         (("interrupt", "user"), InterruptReason.USER),
-        (("terminate", "agent:0"), InterruptReason.SYSTEM),
+        (("interrupt", "agent:0"), InterruptReason.SYSTEM),
         (("restart", "user"), InterruptReason.RESTART),
     ],
 )

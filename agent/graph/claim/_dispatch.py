@@ -2,10 +2,8 @@
 # Per-kind inbound dispatch for the claim node.
 #
 # Chat appends an envelope; compaction replaces history with its summary.
-# Terminate and restart append acceptance markers and end the invocation so the
-# host can flush the checkpoint before applying the command. Resurrect and fork
-# append identity markers. Routing guards select lifecycle and compaction
-# winners; unknown kinds fail fast.
+# Restart ends the invocation so the host can flush the checkpoint before
+# applying the command. Fork appends identity context.
 
 from __future__ import annotations
 
@@ -52,22 +50,17 @@ from base.agents.context import MeivaContext
 from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, InboundKind
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.messages.lifecycle_text import (
-    by_who,
     fast_acknowledgement_note,
     restart_accepted_text,
 )
 from base.agents.messages.reply_intent import delivery_disabled_entries
-from base.agents.messages.termination_notice import (
-    terminate_accepted_text,
-    termination_message_of,
-)
 from base.deploy.lifecycle.host_exit_message import HOST_RESTART_SOURCE
 from base.events.live.projection import CompactionMode, CompactionStatus
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
 from base.packages.plugins.extensions import ExtensionRegistry
 
-from ._routing import ROUTING_KINDS, ClaimGoto, Routing
+from ._routing import ClaimGoto, Routing
 
 
 def _is_object_list(value: object) -> TypeGuard[list[object]]:
@@ -287,30 +280,6 @@ async def handle_heartbeat(
     st.new_msgs.extend(prepare_heartbeat_inbound(ctx, item))
 
 
-async def _handle_terminate(
-    ctx: MeivaContext,
-    item: ClaimedInbound,
-    st: BatchState,
-) -> None:
-    """TERMINATE: append lifecycle marker, route to END.
-
-    Only called when this terminate IS the routing winner (guard in
-    dispatch_batch). Vetoed terminates never reach here.
-    """
-    now = ctx.require_clock().now()
-    message = termination_message_of(item.content, item.payload)
-    st.new_msgs.append(
-        system_note_message(
-            content=terminate_accepted_text(item.source, message),
-            tag=NoteTag.LIFECYCLE_TERMINATE,
-            picked_up_at=now,
-            created_at=now,
-            inputs=ctx.timestamp_policy(),
-        )
-    )
-    st.next_goto = END
-
-
 # meiva:note
 # Take a restart: end this invocation so the host can flush the checkpoint and apply the
 # command, and settle what the agent is told.
@@ -378,29 +347,6 @@ async def _host_restart_found_crash(ctx: MeivaContext, item: ClaimedInbound) -> 
     return await turn_crash_marked(ctx.ops_pool, item.agent_id)
 
 
-async def _handle_resurrect(
-    ctx: MeivaContext,
-    item: ClaimedInbound,
-    st: BatchState,
-) -> None:
-    """RESURRECT: append lifecycle marker, wake to BEFORE_LLM.
-
-    Only called when no exit won (guard in dispatch_batch). When an exit
-    beats the resurrect it is a consumed no-op — the agent is exiting,
-    a 'resurrected' marker right before death would be noise.
-    """
-    now = ctx.require_clock().now()
-    st.new_msgs.append(
-        system_note_message(
-            content=f"You were woken by {by_who(item.source)}",
-            tag=NoteTag.LIFECYCLE_RESURRECT,
-            picked_up_at=now,
-            created_at=now,
-            inputs=ctx.timestamp_policy(),
-        )
-    )
-
-
 # meiva:note
 # A fork appends its lifecycle marker and its own context notes after the inherited history and never rewrites that history: the inherited messages stay byte-identical so the first fork of a checkpoint reuses the provider prefix cache its source warmed. The marker states that the identity, memory and skill notes above it belong to the source; the shared memory index is not re-grafted.
 # meiva:link agent/graph/docs/context-notes/context-notes.md
@@ -454,7 +400,6 @@ async def _dispatch_item(
     agent_id: int,
     item: ClaimedInbound,
     st: BatchState,
-    latest_resurrect_id: int | None,
 ) -> None:
     """Route one claimed inbound to its handler by kind."""
     kind = item.kind
@@ -470,13 +415,8 @@ async def _dispatch_item(
         await _handle_interrupt(st)
     elif kind == InboundKind.HEARTBEAT:
         await handle_heartbeat(ctx, agent_id, item, st, state)
-    elif kind == InboundKind.TERMINATE:
-        await _handle_terminate(ctx, item, st)
     elif kind == InboundKind.RESTART:
         await handle_restart(ctx, state, item, st)
-    elif kind == InboundKind.RESURRECT:
-        if item.id == latest_resurrect_id:
-            await _handle_resurrect(ctx, item, st)
     elif kind == InboundKind.FORK:
         await _handle_fork(agent_id, item, st, ctx.require_agent(), ctx.plugin_registry(), ctx)
     else:
@@ -491,22 +431,10 @@ async def dispatch_batch(
     routing: Routing,
     st: BatchState,
 ) -> None:
-    """Dispatch every claimed inbound through its handler.
-
-    Routing-guarded kinds (TERMINATE, RESTART, RESURRECT, COMPACT_REQUEST)
-    are skipped when *routing.is_winner* returns False — one guard, not
-    three scattered across the loop body. Multiple resurrect rows represent
-    repeated failed wakes, so only the newest one renders a lifecycle marker.
-    """
-    latest_resurrect_id = max(
-        (item.id for item in batch if item.kind == InboundKind.RESURRECT),
-        default=None,
-    )
+    """Dispatch each claimed inbound selected for this batch."""
     for item in batch:
-        kind = item.kind
-        if kind in ROUTING_KINDS and not routing.is_winner(item):
-            continue
-        await _dispatch_item(ctx, state, agent_id, item, st, latest_resurrect_id)
+        if routing.is_winner(item):
+            await _dispatch_item(ctx, state, agent_id, item, st)
 
 
 def _is_continuation_item(item: ClaimedInbound) -> bool:
@@ -524,13 +452,13 @@ def _is_continuation_item(item: ClaimedInbound) -> bool:
 def _is_dispatched_for_polarity(
     item: ClaimedInbound, routing: Routing, *, has_compact: bool
 ) -> bool:
-    if item.kind in ROUTING_KINDS and not routing.is_winner(item):
+    if not routing.is_winner(item):
         return False
     return not (has_compact and item.kind == InboundKind.CHAT)
 
 
 # meiva:note
-# Any human-sourced chat or manual resurrect (`user`) flips `non_human_wake`
+# A human-sourced chat flips `non_human_wake`
 # to `False` for the remainder of the run. Mid-run continuation/control mechanics
 # (`COMPACT_SUMMARY`, `COMPACT_REQUEST`, `INTERRUPT`, interrupted-turn restart resume) and
 # mid-run secondary arrivals preserve the active run's polarity; waking from idle on purely

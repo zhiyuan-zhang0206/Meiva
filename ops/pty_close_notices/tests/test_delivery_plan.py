@@ -32,20 +32,13 @@ def test_a_live_owner_is_told() -> None:
 
 
 # meiva:note
-# A terminated owner and an unknown agent are dropped, not told: a closure notice must never
-# resurrect a dead agent.
-def test_a_terminated_or_unknown_owner_is_dropped() -> None:
-    dead, ghost = _notice(1), _notice(2)
+# A closure notice for an unknown owner is dropped.
+def test_an_unknown_owner_is_dropped() -> None:
+    ghost = _notice(1)
 
-    plan = plan_delivery(
-        [dead, ghost],
-        owned=frozenset({claim_key(dead), claim_key(ghost)}),
-        statuses={1: "terminated"},
-    )
+    plan = plan_delivery([ghost], owned=frozenset({claim_key(ghost)}), statuses={})
 
-    assert plan == DeliveryPlan(
-        deliver=(), dropped=(Dropped(dead, "terminated"), Dropped(ghost, None))
-    )
+    assert plan == DeliveryPlan(deliver=(), dropped=(Dropped(ghost, None),))
 
 
 # meiva:note

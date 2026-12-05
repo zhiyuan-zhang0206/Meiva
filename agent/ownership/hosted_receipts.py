@@ -7,7 +7,7 @@ from uuid import UUID
 from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 
-from agent.ownership.lifecycle_plan import AppliedLifecycle, HarnessSwitch, lifecycle_kind
+from agent.ownership.lifecycle_plan import AppliedLifecycle, HarnessSwitch
 from base.db.protocols import AsyncConnectionLike
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, RuntimeWriteLease
@@ -101,7 +101,6 @@ async def record_lifecycle_receipt(
 ) -> None:
     payload: dict[str, object] = {**_release_identity(incarnation)}
     payload["lifecycle_receipt"] = {
-        "shell_cutoff": applied.shell_cutoff,
         "previous_harness": applied.switch.old if applied.switch else None,
         "target_harness": applied.switch.new if applied.switch else None,
     }
@@ -133,7 +132,7 @@ async def record_lifecycle_failure(
           AND NOT EXISTS (
               SELECT 1 FROM inbound_messages older
               WHERE older.agent_id=i.agent_id AND older.id<i.id
-                AND older.kind IN ('restart','terminate') AND older.status='claimed'
+                AND older.kind='restart' AND older.status='claimed'
           )
         """,
         (
@@ -163,8 +162,6 @@ async def record_lifecycle_failure(
 
 @dataclass(frozen=True)
 class _LifecycleReceipt:
-    kind: str
-    shell_cutoff: int | None
     previous_harness: str | None
     target_harness: str | None
     failure_reason: str | None
@@ -173,9 +170,7 @@ class _LifecycleReceipt:
         switch = None
         if self.previous_harness is not None and self.target_harness is not None:
             switch = HarnessSwitch(self.previous_harness, self.target_harness)
-        return AppliedLifecycle(
-            lifecycle_kind(self.kind), agent_id, self.shell_cutoff, switch, self.failure_reason
-        )
+        return AppliedLifecycle("restart", agent_id, switch, self.failure_reason)
 
 
 async def read_lifecycle_receipt(
@@ -185,12 +180,11 @@ async def read_lifecycle_receipt(
 ) -> AppliedLifecycle | None:
     async with conn.cursor(row_factory=class_row(_LifecycleReceipt)) as cur:
         _ = await cur.execute(
-            "SELECT kind, (payload->'lifecycle_receipt'->>'shell_cutoff')::bigint AS shell_cutoff, "
-            "payload->'lifecycle_receipt'->>'previous_harness' AS previous_harness, "
+            "SELECT payload->'lifecycle_receipt'->>'previous_harness' AS previous_harness, "
             "payload->'lifecycle_receipt'->>'target_harness' AS target_harness, "
             "payload->'lifecycle_receipt'->>'failure_reason' AS failure_reason "
             "FROM inbound_messages WHERE id=%s AND agent_id=%s AND status='done' "
-            "AND kind IN ('restart','terminate') "
+            "AND kind='restart' "
             "AND payload ? 'lifecycle_receipt' AND payload @> %s",
             (command_id, incarnation.agent_id, Jsonb(_release_identity(incarnation))),
         )

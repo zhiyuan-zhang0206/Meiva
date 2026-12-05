@@ -32,7 +32,7 @@ from base.lm.harness import HarnessBridge, format_fatal_reason
 from base.log import logger
 from base.telemetry.tracing import link_inbox_input, turn_span
 from services.agent_runner.agent_host import TurnOutcome
-from services.agent_runner.agent_host.lifecycle.shells import apply_lifecycle_command
+from services.agent_runner.agent_host.lifecycle.restart import apply_lifecycle_command
 
 
 def _refresh_handoff(ctx: MeivaContext, agent_id: int) -> None:
@@ -73,14 +73,13 @@ async def _apply_control(
         ctx.require_original_incarnation(agent_id),
         bus=ctx.require_bus(),
         resume_turn=resume,
-        home=home,
         read_extent=extent_reader_at(home, ctx.require_environ()),
         attempt=LifecycleApplyAttempt(item.id),
         prepare=prepare,
     )
     if kind == "restart" and resume:
         _ = wake_resumed(agent_id)
-    return TurnOutcome(exited=kind == "terminate", crashed=False)
+    return TurnOutcome(exited=False, crashed=False)
 
 
 def _failed_turn(ctx: MeivaContext, agent_id: int, error: FatalLLMStreamError) -> TurnOutcome:

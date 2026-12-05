@@ -150,13 +150,13 @@ A new submission validates placement, configuration and destination harness/mode
 availability immediately. A running target is accepted for a future attempt.
 Only a different caller operating on a running target sends a wrap-up notice
 at submission. Self appointments and appointments for sleeping targets send
-no submission message, so an agent can terminate while awaiting its move.
+no submission message. An agent can finish its current turn while awaiting its move.
 
-At the deadline the operation makes one attempt, requiring an idling or
-terminated target, including for native restarts. A running turn receives a
+At the deadline the operation makes one attempt, requiring an idling target,
+including for native restarts. A running turn receives a
 refusal notice without interruption. Success uses the ordinary destination
 wake/restart note and sends an agent caller a completion receipt. A failed
-self appointment messages the target, resurrecting it if needed. A peer's
+self appointment messages the target, waking it if needed. A peer's
 failed appointment messages its agent caller; it additionally messages the
 target only when that target was running at the attempt. A sleeping peer stays
 asleep on an environment failure. There is no polling, inbox lock or automatic
@@ -172,8 +172,6 @@ before packing; its runtime refusal follows the same outcome routing.
 Scheduled restart uses a dedicated internal runner action. Its row-locked
 quiescence guard runs before host settlement; a claim that wins during gateway
 validation therefore rejects the attempt without stopping that running turn.
-An accepted scheduled restart follows the existing transition/resurrection path
-for both idling and terminated agents, including a same-harness restart, and
-queues the restart note with the wake. Ordinary synchronous restart retains its
-already-terminated response. Failure routing re-reads status so a claim-race
+An accepted scheduled restart uses the ordinary restart path, including for
+a same-harness restart, and queues the restart note with the wake. Failure routing re-reads status so a claim-race
 refusal reaches the now-running target as well as an agent caller.

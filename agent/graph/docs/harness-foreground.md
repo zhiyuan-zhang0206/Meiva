@@ -4,9 +4,9 @@ One path hands inbox rows to an external harness, idle or mid-turn. The head of 
 notes and heartbeats, contiguous, stopping before the first row of any other kind) is reserved as `claimed`,
 rendered, and handed to the engine with `deliver()` after the invocation has subscribed to the session's
 events. Whether the harness starts a turn for it or the running turn absorbs it is the harness's decision; the
-foreground driver learns what happened from provider events. Control kinds (restart, terminate, interrupt, resurrect, fork,
+foreground driver learns what happened from provider events. Control kinds (restart, interrupt, fork,
 compaction) are barriers: nothing behind one is delivered until the claim has dispatched it, and nothing is
-delivered at all while a restart or terminate is pending. A batch made only of passive notes is not handed
+delivered at all while a restart is pending. A batch made only of passive notes is not handed
 over: it waits and goes along with the next input that is not passive. That holds after the empty rows settle too: a
 batch whose only row that is not passive has no text hands over just its synthetic inputs, and its passive rows
 are returned to the queue to wait.
@@ -55,14 +55,14 @@ Images of a message go to the harness as images (`HarnessInput.images`, built fr
 `image_url` blocks by `native_images`), with the "Attached images" path listing retained for rows whose images could not all be inlined. Bounds and the
 per-CLI delivery are in [harness delivery](../../../base/lm/harness/docs/delivery.md).
 
-Inputs without an inbox row (a restart or resurrect note, a fork marker, a continuation after a context
+Inputs without an inbox row (a restart note, a fork marker, a continuation after a context
 reset, pre-turn hook notes, a visibility or delivery correction) are synthetic inputs in `ForegroundInput.harness_inputs`.
 Each has a stable key and goes through the same `deliver()`. A fork's
 first input is appended to the inherited conversation and never repeats the handoff.
 
 A batch the session could not take at all (it failed to start, so nothing was handed over) goes back to the queue
 untouched. A control row only blocks the rows queued behind it, by the same (created_at, id) order the claim uses,
-so a message followed by a stop is delivered first and the stop is taken when it is out of the way. Passive deliverable rows do not block control claims: they wait for the next non-passive input. A control behind only passive notes is taken first; a resurrect input can run alone while those notes stay pending. When a non-passive deliverable precedes control, its head batch carries the passive notes before control is claimed. Any other
+so a message followed by a stop is delivered first and the stop is taken when it is out of the way. Passive deliverable rows do not block control claims: they wait for the next non-passive input. A control behind only passive notes is taken first. When a non-passive deliverable precedes control, its head batch carries the passive notes before control is claimed. Any other
 failure of the invocation first gives every input handed over an explicit outcome (reconciled, or consumed as unconfirmed, as below)
 and then raises.
 
@@ -70,8 +70,7 @@ An interrupt targets the foreground. The driver continues reading activity until
 executor reports the terminal outcome. A normal finish that races an interrupt
 remains a normal finish. The interrupt request does not retire a healthy session
 or stop independent background work. A provider that lacks scoped cancellation
-reports it as unavailable and the foreground continues. Restart and terminate
-remain separate lifecycle commands and can still interrupt a hosted foreground.
+reports it as unavailable and the foreground continues. Restart can also interrupt a hosted foreground.
 
 ## Inputs handed over and never acknowledged
 
@@ -135,7 +134,7 @@ the attempt or defer it again.
 
 Order after a restart: the recovery input (`control-…`, `context-reset-…`, hook notes, `reconciled-resume-…`) is
 the front of the first batch, then the rows in their original queue order, returned ones included; a pending
-restart or resurrect note (`lifecycle_restart` / `lifecycle_resurrect`, written by the restart apply after the
+restart note (`lifecycle_restart`, written by the restart apply after the
 older rows) is moved ahead of the rows in its batch (`recovery_notes_first`), so the agent learns it was restarted
 before it sees the messages that are delivered again. The handoff or compaction reminder still rides the batch's
 first input. An input the harness stored itself and delivers on resume is in the context before that batch, as

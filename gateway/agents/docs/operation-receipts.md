@@ -13,8 +13,7 @@ row. An absent Note suggestion stays absent from serialized questions, so adding
 never changes request equality or accepted retries. Every ask, close and answer locks the agent row,
 so they serialize per agent.
 
-An answer receipt holds its inbound id. Retry repairs its wake tail, with the exact pending-row
-resurrection guard preventing revival of completed work. A submission that originally succeeded
+An answer receipt holds its inbound id. Retry repairs its wake tail. The guard requires the original inbound to remain pending. A submission that originally succeeded
 replays instead of returning the open-set conflict. A submission whose `expected_ids` differ from the
 agent's open set writes no receipt (nothing was settled); the 409 carries the latest open set and the
 caller submits again under a new key.

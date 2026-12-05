@@ -1,8 +1,8 @@
 # meiva:note
 # One permanent provider rejection, or one external-harness turn halted without an answer (quota
-# exhaustion, a stalled turn), stops background wakes. A fresh chat, an operator restart or explicit
-# operator resurrection may try again after a fix (a quota reset, a top-up); successful model progress
-# clears the durable halt, and releasing the agent (`release_resources`) clears any active recovery
+# exhaustion, a stalled turn), stops background wakes. A fresh operator chat or restart can retry
+# under the recovery gates. Successful model progress clears the durable halt, and releasing the
+# agent (`release_resources`) clears any active recovery
 # halt. No reset time is read from the provider and no timer resumes the agent. No billing batch
 # recovery is provided.
 
@@ -17,10 +17,6 @@ from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from base.agents.incarnation.lifecycle_commands import (
-    COMPLETED_TERMINATE,
-    after_external_terminate,
-)
 from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.harness_input_key import HANDBACK_COUNT_FIELD
@@ -76,14 +72,7 @@ _HOLD_PRE_HALT_INBOUNDS: LiteralString = (
 RECOVERY_BREAKER_CLEAR: LiteralString = "permanent_reject_streak < 1"
 
 ACTIVE_RECOVERY_HALT: LiteralString = (
-    f"NOT ({RECOVERY_BREAKER_CLEAR}) "  # noqa: S608
-    "AND agents_meta.recovery_halted_at IS NOT NULL "
-    "AND NOT EXISTS ("
-    "SELECT 1 FROM inbound_messages t "
-    "WHERE t.agent_id = agents_meta.id "
-    f"AND {COMPLETED_TERMINATE} "
-    "AND COALESCE(t.claimed_at, t.created_at) >= agents_meta.recovery_halted_at"
-    ")"
+    f"NOT ({RECOVERY_BREAKER_CLEAR}) AND agents_meta.recovery_halted_at IS NOT NULL"
 )
 
 
@@ -223,13 +212,12 @@ FRESH_RECOVERY_CHAT: LiteralString = (
 PENDING_WAKE_RETRIES_HALT: LiteralString = (
     f"CASE WHEN {RECOVERY_BREAKER_CLEAR} OR EXISTS ("  # noqa: S608
     "SELECT 1 FROM inbound_messages m WHERE m.agent_id=agents_meta.id "
-    "AND m.kind IN ('restart','terminate') "
+    "AND m.kind='restart' "
     "AND (m.status='claimed' OR (m.status='pending' "
-    f"AND {OPERATOR_RECOVERY_SOURCE} AND {after_external_terminate('m')}))) THEN FALSE "
+    f"AND {OPERATOR_RECOVERY_SOURCE}))) THEN FALSE "
     f"WHEN agents_meta.last_permanent_reject_reason = '{HALT_REASON_PREPARATION_IMPORT}' THEN NULL "
     "WHEN EXISTS (SELECT 1 FROM inbound_messages m WHERE m.agent_id=agents_meta.id "
-    f"AND m.status='pending' AND m.kind='chat' AND {FRESH_RECOVERY_CHAT} "
-    f"AND {after_external_terminate('m')}) THEN TRUE END"
+    f"AND m.status='pending' AND m.kind='chat' AND {FRESH_RECOVERY_CHAT}) THEN TRUE END"
 )
 
 

@@ -125,10 +125,9 @@ def test_drop_schedule_policy_requires_active_keep_reconciliation(db_url: str) -
             "SELECT request, response FROM schedule_operation_receipts"
         ).fetchone() == ({"fields": {"owner_agent_id": 42}}, before[:26] + before[27:])
 
-        _ = conn.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = 42")
         assert conn.execute(
             "SELECT name, owner_agent_id, enabled, status FROM schedules ORDER BY name"
         ).fetchall() == [
             ("active", None, True, "scheduled"),
-            ("stopped", 42, False, "cancelled"),
+            ("stopped", 42, False, "stopped"),
         ]

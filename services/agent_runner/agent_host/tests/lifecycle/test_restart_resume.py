@@ -309,7 +309,7 @@ async def test_host_admission_preserves_attempt_after_commit_and_readback_discon
 
 @pytest.mark.parametrize("fail_readback", [False, True])
 async def test_committed_restart_with_lost_ack_still_schedules_inline_resume(
-    cluster: Cluster, tmp_path: pathlib.Path, fail_readback: bool
+    cluster: Cluster, fail_readback: bool
 ) -> None:
     agent_id, _ = cluster.spawn(chat=None, steps=[Step(text="resumed")])
     _ = cluster.send(agent_id, "", kind="restart")
@@ -329,7 +329,6 @@ async def test_committed_restart_with_lost_ack_still_schedules_inline_resume(
             InvocationHooks(
                 drop_agent=host.host.drop_agent,
                 wake_resumed=wake.append,
-                home=tmp_path,
                 bus=cluster.bus,
             ),
             resume_turn=True,

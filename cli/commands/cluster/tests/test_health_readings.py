@@ -231,11 +231,10 @@ def test_running_and_idling_agents_count_and_the_launch_record_rides_along(
     )
 
 
-def test_terminated_agents_and_agents_on_an_offline_machine_do_not_count(
+def test_agents_on_an_offline_machine_do_not_count(
     db_conn: psycopg.Connection, operator_database: Callable[[], Database]
 ) -> None:
     live_agent(db_conn)
-    live_agent(db_conn, status="terminated")
     offline = live_agent(db_conn)
     db_conn.execute("UPDATE agents_meta SET liveness_state = 'offline' WHERE id = %s", (offline,))
     db_conn.commit()

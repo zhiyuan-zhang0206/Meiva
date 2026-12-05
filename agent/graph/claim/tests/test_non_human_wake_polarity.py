@@ -30,7 +30,7 @@ from base.lm.harness.session.transcript.entries import AgentText, Notice, Order
 
 
 def _routing() -> Routing:
-    return Routing(exit_kind=None, has_revive=False, terminate_vetoed_by_pending=False)
+    return Routing(has_restart=False)
 
 
 def _inbound(
@@ -77,7 +77,6 @@ def test_a_user_message_resolves_human_polarity_from_idle_or_background_run() ->
         ("chat", "system:harness", None),
         ("heartbeat", "system", None),
         ("system_note", "agent:12", {"note_tag": NoteTag.CONTEXT.value}),
-        ("resurrect", "system", None),
         ("fork", "agent:5", None),
         ("reminder", "system", None),
     ],

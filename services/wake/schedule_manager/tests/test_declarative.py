@@ -505,33 +505,7 @@ def test_workspace_locality_is_explicit_for_system_and_owned_schedules(tmp_path:
     )
 
 
-def test_owner_termination_cancels_only_owned_schedules(
-    db_conn: psycopg.Connection,
-) -> None:
-    now = datetime.now(UTC)
-    owner = _agent(db_conn)
-    cancelled = _schedule(
-        db_conn, name="cancel-with-owner", now=now, script="pass\n", owner_agent_id=owner
-    )
-    kept = _schedule(db_conn, name="system-schedule", now=now, script="pass\n")
-    db_conn.execute(
-        "UPDATE agents_meta SET status = 'terminated', termination_source = 'user' WHERE id = %s",
-        (owner,),
-    )
-    db_conn.commit()
-
-    assert db_conn.execute(
-        "SELECT enabled, status, next_launch_at FROM schedules WHERE id = %s", (cancelled,)
-    ).fetchone() == (False, "cancelled", None)
-    kept_row = db_conn.execute(
-        "SELECT enabled, status, next_launch_at FROM schedules WHERE id = %s", (kept,)
-    ).fetchone()
-    assert kept_row is not None
-    assert kept_row[0:2] == (True, "scheduled")
-    assert kept_row[2] is not None
-
-
-def test_owner_termination_stops_an_active_declarative_fire(
+def test_schedule_cancellation_stops_an_active_declarative_fire(
     db_conn: psycopg.Connection,
     pool: ConnectionPool[psycopg.Connection],
     unit_home: Path,
@@ -547,9 +521,12 @@ def test_owner_termination_stops_an_active_declarative_fire(
     )
     engine = _engine(pool, unit_home, now)
     engine.reconcile()
+    assert db_conn.execute(
+        "SELECT ok FROM schedule_runs WHERE schedule_id = %s", (sid,)
+    ).fetchone() == (None,)
     db_conn.execute(
-        "UPDATE agents_meta SET status = 'terminated', termination_source = 'user' WHERE id = %s",
-        (owner,),
+        "UPDATE schedules SET enabled = FALSE, status = 'cancelled', next_launch_at = NULL WHERE id = %s",
+        (sid,),
     )
     db_conn.commit()
 
@@ -564,9 +541,6 @@ def test_owner_termination_stops_an_active_declarative_fire(
             break
         time.sleep(0.02)
 
-    assert db_conn.execute(
-        "SELECT enabled, status, next_launch_at FROM schedules WHERE id = %s", (sid,)
-    ).fetchone() == (False, "cancelled", None)
     assert run == (False, "cancelled")
 
 

@@ -44,7 +44,7 @@ def _born_spawner(db_conn: psycopg.Connection, agent_id: int) -> str | None:
     return row[0]
 
 
-def test_terminating_parent_leaves_live_child_spawner_unchanged(
+def test_idling_parent_leaves_live_child_spawner_unchanged(
     db_conn: psycopg.Connection,
 ) -> None:
     _seed_agents_meta(
@@ -57,12 +57,12 @@ def test_terminating_parent_leaves_live_child_spawner_unchanged(
     )
 
     with db_conn.cursor() as cur:
-        cur.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = 2780")
+        cur.execute("UPDATE agents_meta SET status = 'idling' WHERE id = 2780")
 
     assert _spawner(db_conn, 3241) == "agent:2780"
 
 
-def test_terminating_root_leaves_child_spawner_unchanged(
+def test_idling_root_leaves_child_spawner_unchanged(
     db_conn: psycopg.Connection,
 ) -> None:
     _seed_agents_meta(
@@ -74,12 +74,12 @@ def test_terminating_root_leaves_child_spawner_unchanged(
     )
 
     with db_conn.cursor() as cur:
-        cur.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = 1")
+        cur.execute("UPDATE agents_meta SET status = 'idling' WHERE id = 1")
 
     assert _spawner(db_conn, 2) == "agent:1"
 
 
-def test_terminating_middle_of_chain_leaves_descendant_spawners_unchanged(
+def test_idling_middle_of_chain_leaves_descendant_spawners_unchanged(
     db_conn: psycopg.Connection,
 ) -> None:
     _seed_agents_meta(
@@ -93,29 +93,29 @@ def test_terminating_middle_of_chain_leaves_descendant_spawners_unchanged(
     )
 
     with db_conn.cursor() as cur:
-        cur.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = 2")
+        cur.execute("UPDATE agents_meta SET status = 'idling' WHERE id = 2")
 
     assert [_spawner(db_conn, agent_id) for agent_id in (3, 4)] == ["agent:2", "agent:3"]
 
 
-def test_resurrecting_terminated_agent_leaves_spawner_unchanged(
+def test_waking_an_idle_agent_leaves_spawner_unchanged(
     db_conn: psycopg.Connection,
 ) -> None:
     _seed_agents_meta(
         db_conn,
         [
-            (1, "user", "terminated", None),
-            (2, "agent:1", "terminated", None),
+            (1, "user", "idling", None),
+            (2, "agent:1", "idling", None),
         ],
     )
 
     with db_conn.cursor() as cur:
-        cur.execute("UPDATE agents_meta SET status = 'idling' WHERE id = 2")
+        cur.execute("UPDATE agents_meta SET status = 'running' WHERE id = 2")
 
     assert _spawner(db_conn, 2) == "agent:1"
 
 
-def test_terminating_parent_preserves_spawner_and_fork_provenance(
+def test_idling_parent_preserves_spawner_and_fork_provenance(
     db_conn: psycopg.Connection,
 ) -> None:
     _seed_agents_meta(
@@ -127,7 +127,7 @@ def test_terminating_parent_preserves_spawner_and_fork_provenance(
     )
 
     with db_conn.cursor() as cur:
-        cur.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = 1")
+        cur.execute("UPDATE agents_meta SET status = 'idling' WHERE id = 1")
         cur.execute(
             "SELECT spawner, born_spawner, fork_source_agent_id, fork_source_checkpoint_id "
             "FROM agents_meta WHERE id = 2"
@@ -137,17 +137,17 @@ def test_terminating_parent_preserves_spawner_and_fork_provenance(
     assert row == ("agent:1", "agent:1", 1, "checkpoint")
 
 
-def test_terminating_agent_without_children_leaves_spawner_unchanged(
+def test_idling_agent_without_children_leaves_spawner_unchanged(
     db_conn: psycopg.Connection,
 ) -> None:
     _seed_agents_meta(db_conn, [(1, "user", "running", None)])
 
     with db_conn.cursor() as cur:
-        cur.execute("UPDATE agents_meta SET status = 'terminated' WHERE id = 1")
+        cur.execute("UPDATE agents_meta SET status = 'idling' WHERE id = 1")
         cur.execute("SELECT status, spawner FROM agents_meta WHERE id = 1")
         row = cur.fetchone()
 
-    assert row == ("terminated", "user")
+    assert row == ("idling", "user")
 
 
 def test_born_spawner_is_append_only(db_conn: psycopg.Connection) -> None:

@@ -39,20 +39,7 @@ class DeliveryWatchdogFields:
         title="Pending message alert threshold (seconds)",
         default=120.0,
         alias="MEIVA_DELIVERY_WATCHDOG_THRESHOLD_SECONDS",
-        description="Delivery watchdog stall alert threshold (seconds): a chat inbound still pending longer than this whose owner is in a waiting/terminal state (idling/terminated) is reported as a stalled delivery. Baseline 2026-10-22: p50 delivery is 3-5s and 29% of chats exceed 30s, so the old 30s line sat inside normal wake latency; 120s still leaves the 600s-24h tail (the one worth acting on) untouched.",
-        json_schema_extra={
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    delivery_watchdog_stale_claimed_threshold_seconds: float = Field(
-        title="Legacy stale claim cleanup threshold (seconds)",
-        default=86400.0,
-        alias="MEIVA_DELIVERY_WATCHDOG_STALE_CLAIMED_THRESHOLD_SECONDS",
-        description="Stale-claimed dead-letter threshold (seconds): a 'claimed' chat inbound whose owner is terminated and whose claim is older than this (claimed_at, falling back to created_at for pre-column rows) is flipped to 'done' instead of being re-delivered if the agent is ever resurrected. Terminated agents leave claimed rows behind (reconcile runs only at boot); a resurrect would otherwise flip them all to 'pending' and re-deliver ancient messages (Task #654).",
+        description="Delivery watchdog stall alert threshold (seconds): a chat inbound still pending longer than this whose owner is idling is reported as a stalled delivery. Baseline 2026-10-22: p50 delivery is 3-5s and 29% of chats exceed 30s, so the old 30s line sat inside normal wake latency; 120s still leaves the 600s-24h tail (the one worth acting on) untouched.",
         json_schema_extra={
             "restart_required": "all",
             "writable": True,

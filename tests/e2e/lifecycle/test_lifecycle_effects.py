@@ -72,20 +72,23 @@ def _wait_for_model_calls(agent_id: int, n: int, what: str) -> None:
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_effects:build_relay")
-def test_runner_restart_preserves_the_external_terminate_queue_cutoff(
+def test_runner_restart_keeps_settled_legacy_backlog_dormant(
     spawned_agent: int,
     clean_record: None,
     agent_host_proc: Callable[[], None],
 ) -> None:
     agent = spawned_agent
     sentinel = _spawn_idle_agent()
-    old_chat = "pre-kill backlog must stay parked"
-    new_chat = "new task after the completed kill"
+    old_chat = "settled legacy backlog must stay dormant"
+    new_chat = "new task after the settled backlog"
     with psycopg.connect(settings.data_plane.db_url) as conn:
         _ = conn.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source, status) VALUES "
-            "(%s, %s, 'chat', 'user', 'pending'), (%s, '', 'interrupt', 'user', 'pending'), "
-            "(%s, '', 'terminate', 'user', 'done')",
+            "INSERT INTO inbound_messages (agent_id, content, kind, source, status, payload) "
+            "VALUES (%s, %s, 'chat', 'user', 'done', "
+            "jsonb_build_object('consumed_without_execution', true)), "
+            "(%s, '', 'interrupt', 'user', 'done', "
+            "jsonb_build_object('consumed_without_execution', true)), "
+            "(%s, '', 'terminate', 'user', 'done', NULL)",
             (agent, old_chat, agent, agent),
         )
         _ = conn.execute("UPDATE agents_meta SET display_to_user=FALSE WHERE id=%s", (agent,))
@@ -118,7 +121,7 @@ def test_runner_restart_preserves_the_external_terminate_queue_cutoff(
             "SELECT status, claimed_at, payload->>'consumed_without_execution' "
             "FROM inbound_messages WHERE agent_id=%s AND content=%s",
             (agent, old_chat),
-        ).fetchone() == ("pending", None, None)
+        ).fetchone() == ("done", None, "true")
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_effects:build_relay")
