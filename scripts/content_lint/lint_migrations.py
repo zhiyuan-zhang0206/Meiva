@@ -26,6 +26,8 @@ from base.deploy.schema.migration_history import (
 from base.deploy.schema.migrations import BASELINE_NAME, FILENAME_RE
 from base.deploy.schema.rollback_snapshot import is_rollback_snapshot_table
 from scripts.content_lint.forward_history import check_forward_history
+from scripts.content_lint.rollback_proofs import check_rollback_proofs
+from scripts.content_lint.sql_row_shapes import check_sql_row_shapes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 MIGRATIONS_DIR = REPO_ROOT / "migrations"
@@ -49,7 +51,8 @@ _DO_PREFIX_RE = re.compile(r"\s*DO(?:\s+LANGUAGE\s+[A-Za-z_][A-Za-z0-9_]*)?\s*$"
 _DdlCandidate = tuple[str, str | None, str, bool, int]  # (kind, table, name, idempotent, position)
 _DropKeys = dict[str, set[tuple[str | None, str]]]  # kind -> {(table, name)}
 _MIGRATION_SEED_RE = re.compile(
-    r"INSERT\s+INTO\s+schema_migrations\s*\(\s*name\s*\)\s*VALUES\s*\(\s*'(?P<name>[^']+)'\s*\)",
+    r"\bINSERT\s+INTO\s+schema_migrations\s*\(\s*name(?:\s*,\s*rollback_safe)?\s*\)"
+    r"\s*VALUES\s*\(\s*'(?P<name>[^']+)'(?:\s*,\s*true)?\s*\)",
     re.IGNORECASE,
 )
 _ALTER_TABLE_STMT_RE = re.compile(
@@ -726,6 +729,14 @@ def main(
         _check_merged_migrations_immutable(base, repo_root=repo_root, migrations_dir=migrations_dir)
     )
     errors.extend(check_forward_history(repo_root, migrations_dir, base))
+    if repo_root == REPO_ROOT:
+        baseline_sql = schema_sql.read_text()
+        errors.extend(
+            check_rollback_proofs(
+                repo_root, migrations_dir, baseline_sql, _migration_seed_names(baseline_sql), base
+            )
+        )
+        errors.extend(check_sql_row_shapes(repo_root, base))
     errors.extend(_check_schema_seed(schema_sql))
     errors.extend(_check_backfill_snapshot_drop_plans(migrations_dir))
     errors.extend(_check_folded_strict_without_seed(schema_sql, migrations_dir))

@@ -192,11 +192,11 @@ _FOLDED_LIFECYCLE = frozenset(
 
 
 def _set_reset_predecessor(conn: psycopg.Connection, before: set[str]) -> None:
-    _ = conn.execute(
-        "DELETE FROM schema_migrations WHERE name <> ALL(%s)", (sorted(_FOLDED_LIFECYCLE),)
-    )
-    for name in sorted(before):
-        _ = conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
+    from base.deploy.schema.migrations import applied_migration_names
+    from base.deploy.schema.tests.migration_support import set_table_to
+
+    folded = applied_migration_names(conn) & _FOLDED_LIFECYCLE
+    set_table_to(conn, "set", before | folded)
 
 
 def test_current_reset_converges_when_the_missing_names_still_have_files(

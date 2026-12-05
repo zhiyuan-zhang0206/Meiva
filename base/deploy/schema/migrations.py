@@ -66,9 +66,10 @@ from __future__ import annotations
 import contextlib
 import re as re
 import subprocess as subprocess
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from collections.abc import Iterable as Iterable
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 
 import psycopg
@@ -132,6 +133,7 @@ from base.deploy.schema.migration_layout import (
 from base.deploy.schema.migration_layout import (
     validate_migrations_at_ref as validate_migrations_at_ref,
 )
+from base.deploy.schema.rollback_proofs import ROLLBACK_PROOFS
 from base.host.net.resilience import retry_sleep
 from base.log import logger
 from base.paths.home import home_checkout_error
@@ -425,6 +427,7 @@ def apply_pending_migrations(
     home: Path,
     manifest: tuple[ForwardMigration, ...] = FORWARD_MIGRATIONS,
     gate: ProcessDbGate | None = None,
+    rollback_proofs: Mapping[str, str] = ROLLBACK_PROOFS,
 ) -> list[str]:
     """Apply every git-tracked migration file whose name is not yet in the DB's
     applied set, in name (≈ chronological) order; return the list of names
@@ -472,7 +475,13 @@ def apply_pending_migrations(
                 _squash_reset_history(conn, squash)
 
         for name, path in pending:
-            _apply_migration(conn, name, path, squash if name == RESET_ANCHOR else set())
+            _apply_migration(
+                conn,
+                name,
+                path,
+                squash if name == RESET_ANCHOR else set(),
+                proof=rollback_proofs.get(name),
+            )
         return [name for name, _ in pending]
 
 
@@ -490,15 +499,31 @@ def _reset_candidates(
     return squash
 
 
-def _apply_migration(conn: psycopg.Connection, name: str, path: Path, squash: set[str]) -> None:
-    body = path.read_text()
+def _apply_migration(
+    conn: psycopg.Connection,
+    name: str,
+    path: Path,
+    squash: set[str],
+    *,
+    proof: str | None = None,
+) -> None:
+    content = path.read_bytes()
+    if proof is not None and sha256(content).hexdigest() != proof:
+        raise MigrationLayoutError(f"{name}: SQL digest differs from its rollback-safety proof")
+    body = content.decode()
     logger.info("[migration] {name} applying...", name=name)
     try:
         with conn.transaction(), conn.cursor() as cur:
             # A tracked SQL file may carry multiple statements. Use the simple
             # protocol even on connections configured to prepare the first call.
             cur.execute(body, prepare=False)  # type: ignore[arg-type]
-            cur.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
+            if proof is None:
+                cur.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
+            else:
+                cur.execute(
+                    "INSERT INTO schema_migrations (name, rollback_safe) VALUES (%s, true)",
+                    (name,),
+                )
             if squash:
                 # The anchor and deletion must commit together.
                 _squash_reset_history(conn, squash)

@@ -59,14 +59,21 @@ WITH RECURSIVE ancestors AS (
       AND a.depth < COALESCE(%s::int, 2147483647)
 )
 """  # noqa: S608 — only a static column list is interpolated
-_ANCESTORS_SQL = _ANCESTORS_CTE + "SELECT * FROM ancestors ORDER BY depth"  # noqa: S608
+_ANCESTORS_SQL = _ANCESTORS_CTE + (
+    "SELECT checkpoint_id, parent_checkpoint_id, ver_0, hb_0, inline_0, depth "
+    "FROM ancestors ORDER BY depth"
+)
 _QUOTE_ANCESTORS_SQL = (
     _ANCESTORS_CTE  # noqa: S608 — static CTE and projection
     + """
 SELECT checkpoint_id, parent_checkpoint_id, ver_0, hb_0, depth,
        CASE WHEN sum(inline_size) OVER (ORDER BY depth) <= %s THEN inline_0 END AS inline_0,
        inline_size
-FROM (SELECT *, coalesce(octet_length(inline_0::text), 0) AS inline_size FROM ancestors) sized
+FROM (
+    SELECT checkpoint_id, parent_checkpoint_id, ver_0, hb_0, depth, inline_0,
+           coalesce(octet_length(inline_0::text), 0) AS inline_size
+    FROM ancestors
+) sized
 ORDER BY depth
 """
 )

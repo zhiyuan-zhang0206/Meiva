@@ -89,7 +89,7 @@ def main() -> int:
         with psycopg.connect(url) as conn:
             conn.execute("CREATE EXTENSION vector")
             conn.execute("CREATE TABLE smoke_vectors (v vector(3))")
-            conn.execute("INSERT INTO smoke_vectors VALUES ('[1,2,3]'), ('[4,5,6]')")
+            conn.execute("INSERT INTO smoke_vectors (v) VALUES ('[1,2,3]'), ('[4,5,6]')")
             with conn.cursor(row_factory=class_row(_Distance)) as cursor:
                 rows = cursor.execute(
                     "SELECT v <-> '[1,2,4]'::vector AS distance FROM smoke_vectors ORDER BY 1"

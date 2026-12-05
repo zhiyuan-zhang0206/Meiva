@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from base.deploy.schema.migrations import (
     BASELINE_NAME,
     CodeBehindSchema,
     MigrationAuthorityMismatch,
+    MigrationFailed,
     MigrationLayoutError,
     SchemaVersionMismatch,
     applied_migration_names,
@@ -174,6 +176,49 @@ def test_planner_reads_proofs_and_minimum_from_one_snapshot(
         ).fetchone() == (1,)
         with pytest.raises(CodeBehindSchema, match=SYN):
             check_schema_version(reader, migrations_dir=tmp_path)
+
+
+@pytest.mark.parametrize("case", ["valid", "changed", "invalid-sql"])
+def test_ordinary_migration_binds_a_rollback_proof_to_the_transaction(
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+    machine_identity: MachineIdentityReader,
+    case: str,
+) -> None:
+    _ = db_conn.execute("ALTER TABLE schema_migrations ADD COLUMN rollback_safe boolean")
+    body = "CREATE TABLE rollback_proof_fixture (id bigint);"
+    sql = tmp_path / f"{SYN}.sql"
+    sql.write_text(body if case != "invalid-sql" else body + "SELECT unknown_column;")
+    proof = sha256(sql.read_bytes()).hexdigest()
+    init_repo(tmp_path)
+    if case == "changed":
+        sql.write_text(body + "DROP TABLE rollback_proof_fixture;")
+
+    def apply() -> list[str]:
+        return apply_pending_migrations(
+            db_conn,
+            machine_name=machine_identity.name,
+            migrations_dir=tmp_path,
+            home=tmp_path,
+            rollback_proofs={SYN: proof},
+        )
+
+    if case == "valid":
+        assert apply() == [SYN]
+        assert apply() == []
+        assert db_conn.execute(
+            "SELECT rollback_safe FROM schema_migrations WHERE name = %s", (SYN,)
+        ).fetchone() == (True,)
+        return
+
+    if case == "changed":
+        with pytest.raises(MigrationLayoutError, match="SQL digest"):
+            apply()
+    else:
+        with pytest.raises(MigrationFailed, match="unknown_column"):
+            apply()
+    assert SYN not in applied_migration_names(db_conn)
+    assert db_conn.execute("SELECT to_regclass('rollback_proof_fixture')").fetchone() == (None,)
 
 
 def test_apply_pending_nothing_when_baselined(
