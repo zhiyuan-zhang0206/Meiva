@@ -15,7 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import PreparedRecordActivation, admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
-from agent.runtime.external.harness_inbox import remember_record_inputs
+from agent.runtime.external.submission import remember_record_inputs
 from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
 from base.agents.context import MeivaContext
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
@@ -362,6 +362,7 @@ async def _assert_matching_input_reply(
 ) -> None:
     agent = owner.agent_id
     new_input = insert_done_inbound(db_conn, agent, "New prompt")
+    db_conn.commit()
     await remember_record_inputs(
         MeivaContext(ops_pool=aops_pool, original_incarnation=owner),
         agent,

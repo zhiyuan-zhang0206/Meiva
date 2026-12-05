@@ -73,6 +73,7 @@ EXTERNAL_ATTEMPT_EPOCH = "external_attempt_epoch"
 EXTERNAL_DEFERRED = "harness_reconcile_deferred"
 EXTERNAL_LATE_RECORD_CHECK = "external_late_record_check"
 EXTERNAL_TIMELINE_PENDING = "external_timeline_pending"
+EXTERNAL_TIMELINE_PICKUP = "external_timeline_pickup"
 EXTERNAL_STDIN_CONTINUATION = "external_stdin_continuation"
 EXTERNAL_CONTINUATION_WORK = "external_stdin_continuation_work"
 

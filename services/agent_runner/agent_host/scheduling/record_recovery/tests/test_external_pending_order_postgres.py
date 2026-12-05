@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
 from uuid import UUID, uuid4
@@ -37,6 +37,7 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.runtime_timeline import (
     active_scope,
     append_batches,
+    external_input_pickup_event,
     external_input_turn_id,
     external_timeline_origin,
     timeline_id,
@@ -119,6 +120,33 @@ async def test_claude_input_leaves_pending_after_ack_and_record_seal(
         "SELECT status FROM inbound_messages WHERE id=ANY(%s)", ([primary, *peers],)
     ).fetchall()
     assert states == [("done",)] * (1 + len(peers))
+
+
+async def test_claude_seal_keeps_one_picked_up_input(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+) -> None:
+    agent = _create_external_agent(db_conn)
+    owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
+    assert owner is not None
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner, harness=Harness.CLAUDE_CODE)
+    record = tmp_path / "claude.jsonl"
+    (inbound,) = _stage_record_inputs(db_conn, agent, record, merged=False)
+    _ = await reserve_head_batch(ctx, agent, direct=True)
+    _ = await mark_input_group(ctx, agent, [inbound], _PRIMARY, direct=True)
+    async with async_write_transaction(aops_pool) as conn:
+        _ = await lock_runtime_writer(conn, owner)
+        scope = await active_scope(conn, agent, UserDeliveryMode.PREFIX)
+        assert scope is not None
+        pickup = external_input_pickup_event(agent, scope, inbound, datetime.now(UTC))
+        _ = await append_batches(conn, owner, scope.epoch, scope.context_id, (pickup,), ())
+    recovery = await _recovery(aops_pool, ctx, record)
+    await recovery.recover(owner, _MACHINE)
+    events = db_conn.execute(
+        "SELECT kind,fact_ref FROM agent_runtime_events WHERE agent_id=%s "
+        "AND kind IN ('input','input_ack')",
+        (agent,),
+    ).fetchall()
+    assert events == [("input_ack", inbound)]
 
 
 async def test_antigravity_sidecar_never_owns_a_canonical_input(

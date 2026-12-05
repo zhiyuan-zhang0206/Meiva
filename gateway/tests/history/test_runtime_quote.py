@@ -9,6 +9,7 @@ from psycopg_pool import ConnectionPool
 from starlette.applications import Starlette
 
 from base.agents.history.runtime_locators import source_key
+from base.agents.messages.inbound import EXTERNAL_TIMELINE_PICKUP
 from base.agents.messages.quote import Quote, QuoteV2, RuntimeQuoteEvidence
 from base.agents.runtime_events import reader
 from base.agents.runtime_events.model import key_bytes
@@ -208,8 +209,25 @@ def test_resolve_runtime_quote_returns_422_when_row_missing_or_out_of_scope(
     assert exc_info.value.detail == "Quote source is outside the current conversation scope"
 
 
-def test_quote_and_reload_an_accepted_inbox_input_without_record_coordinates(
+def _assert_pending_handoff(agent: int, inbound_id: int) -> None:
+    path = f"/api/agents/{agent}"
+    headers = {"X-Meiva-Pending-Bridge": str(inbound_id)}
+    with gateway_test_client() as client:
+        pending = client.get(f"{path}/pending").json()
+        web_response = client.get(f"{path}/pending", headers=headers)
+        web_pending = web_response.json()
+        snapshot = client.get(f"{path}/conversation-snapshot", headers=headers).json()
+    assert web_response.headers["cache-control"] == "no-store"
+    assert "x-meiva-pending-bridge" in web_response.headers["vary"].lower()
+    assert pending == []
+    assert [row["id"] for row in web_pending] == [inbound_id]
+    assert snapshot["pending"] == web_pending
+
+
+@pytest.mark.parametrize("status", ["claimed", "pending", "done"])
+def test_quote_and_reload_a_picked_up_inbox_input_without_record_coordinates(
     db_conn: psycopg.Connection,
+    status: str,
 ) -> None:
     agent = seed_agent(db_conn)
     other_agent = seed_agent(db_conn)
@@ -224,9 +242,9 @@ def test_quote_and_reload_an_accepted_inbox_input_without_record_coordinates(
             (agent,),
         )
         row = db_conn.execute(
-            "INSERT INTO inbound_messages(agent_id,kind,source,content,status) "
-            "VALUES (%s,'chat','user','Accepted browser message','done') RETURNING id",
-            (agent,),
+            "INSERT INTO inbound_messages(agent_id,kind,source,content,status,payload) "
+            "VALUES (%s,'chat','user','Browser message',%s,jsonb_build_object(%s::text,true)) RETURNING id",
+            (agent, status, EXTERNAL_TIMELINE_PICKUP),
         ).fetchone()
         assert row is not None
         _ = db_conn.execute(
@@ -244,11 +262,13 @@ def test_quote_and_reload_an_accepted_inbox_input_without_record_coordinates(
     with gateway_test_client() as client:
         page = client.get(f"/api/agents/{agent}/timeline/v2").json()
     assert page["quote_eligible"] == ["1"]
-    assert page["items"][0]["body"]["input"]["text"] == "Accepted browser message"
-    assert page["items"][0]["body"]["input"]["inbound_id"] == row[0]
-    assert page["items"][1]["body"].get("input") is None
+    assert page["items"][0]["kind"] == "input"
+    assert page["items"][0]["body"]["text"] == "Browser message"
+    assert page["items"][0]["body"]["inbound_id"] == row[0]
+    assert page["items"][1]["body"] == {"type": "input_ack", "inbound_id": row[0]}
+    _assert_pending_handoff(agent, row[0])
 
-    query = QuoteV2(source_key=key, seq="1", selection="browser message")
+    query = QuoteV2(source_key=key, seq="1", selection="Browser message")
     with ConnectionPool(settings.data_plane.db_url, min_size=1, max_size=2) as pool:
         req = _make_request(pool, resolve_quote_body)
         quote = asyncio.run(resolve_runtime_quote(req, agent, query))
@@ -256,4 +276,14 @@ def test_quote_and_reload_an_accepted_inbox_input_without_record_coordinates(
             _ = asyncio.run(resolve_runtime_quote(req, other_agent, query))
     assert quote.source_item_id == key
     assert quote.author == "user"
-    assert quote.text == "browser message"
+    assert quote.text == "Browser message"
+    if status == "pending":
+        with db_conn.transaction():
+            _ = db_conn.execute(
+                "UPDATE agent_runtime_streams SET last_seq=130 WHERE agent_id=%s", (agent,)
+            )
+        with gateway_test_client() as client:
+            recent = client.get(
+                f"/api/agents/{agent}/pending", headers={"X-Meiva-Pending-Bridge": str(row[0])}
+            )
+        assert recent.json() == []

@@ -79,7 +79,8 @@ export function usePendingMessages(
     queryKey: ["pending", agentId] as const,
     queryFn: ({ signal }) => {
       if (agentId === null) throw new Error("A pending read requires an agent");
-      return api.getPendingMessages(agentId, signal);
+      const current = queryClient.getQueryData<PendingMessage[]>(["pending", agentId]);
+      return api.getPendingMessages(agentId, signal, current?.map(({ id }) => id));
     },
     enabled: agentId !== null && isVisible,
     // A retained queue is also fresh (task #3900 batch 2): a switch back

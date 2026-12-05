@@ -1,8 +1,6 @@
-from collections.abc import Sequence
 from dataclasses import replace
 
 import psycopg
-import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.tests.ownership_support import admit_owner, agent_row
@@ -24,7 +22,6 @@ from base.agents.messages.harness_input_key import (
 from base.agents.messages.inbound import EXTERNAL_ATTEMPT_EPOCH, ClaimedInbound
 from base.db.code_version_gate import ProcessDbGate
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness import TurnStarted
 
 
 async def _stage(ctx: MeivaContext, agent: int) -> tuple[Handed, list[ClaimedInbound]]:
@@ -84,52 +81,6 @@ def _assert_confirmed(
     payload = scalar(row)
     assert is_object_dict(payload)
     assert external_input_is_confirmed(payload, key, epoch)
-
-
-async def test_recovered_input_commits_its_acknowledgement_with_the_inbox(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-) -> None:
-    agent = agent_row(db_conn)
-    owner = await admit_owner(aops_pool, agent, database_gate)
-    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner)
-    inbound = insert_row(db_conn, agent, "chat", "user", "accepted after restart")
-    handed, _ = await _stage(ctx, agent)
-    calls: list[tuple[int, ...]] = []
-    hints: list[int] = []
-    fail = True
-
-    async def seal(
-        conn: psycopg.AsyncConnection,
-        session_id: str | None,
-        turn: TurnStarted | None,
-        inbound_ids: Sequence[int],
-    ) -> int:
-        assert session_id is None and turn is None
-        row = await (
-            await conn.execute("SELECT status FROM inbound_messages WHERE id=%s", (inbound,))
-        ).fetchone()
-        assert row == ("done",)
-        calls.append(tuple(inbound_ids))
-        if fail:
-            raise RuntimeError("index unavailable")
-        return 17
-
-    async def publish(head: int) -> None:
-        assert row_status(db_conn, inbound) == "done"
-        hints.append(head)
-
-    ctx = replace(ctx, seal_external_input_ack=seal, publish_external_input_ack=publish)
-    with pytest.raises(RuntimeError, match="index unavailable"):
-        _ = await commit_handed(ctx, agent, [handed], direct=True)
-    assert row_status(db_conn, inbound) == "claimed"
-    fail = False
-    assert await commit_handed(ctx, agent, [handed], direct=True) == {inbound}
-    assert await commit_handed(ctx, agent, [handed], direct=True) == {inbound}
-    assert row_status(db_conn, inbound) == "done"
-    assert calls == [(inbound,), (inbound,)]
-    assert hints == [17]
 
 
 async def test_foreground_recovery_reads_only_attempts_from_its_active_epoch(

@@ -37,7 +37,7 @@ input (their key gives the row's `uuid`) and what each of them shows; `read.py` 
 the end of the file or before an item, with a bounded look-back for the call of a tool result and for the start of a turn. A notice can carry the ID of an earlier spawn without extending the page to include that call. An explicit inclusive anchor first reads the complete row at its byte offset, then applies that same window projection and look-back. A coordinate inside a line, an incomplete line or a row beyond the existing byte budget yields no anchor. Compressed records still make one archive decompression pass with bounded held memory. An anchored window is at the active tail when its row ends at `RecordFile.complete_record_end()`, the full record's last newline-terminated row boundary. Partial bytes after that boundary do not settle pending calls. A compressed reader tracks this full-stream boundary independently of `complete_end()`, which describes its retained window, so an older anchor remains historical even after its buffer stops growing.
 The same `RecordProjector` over only the bytes appended since the last read is the live view
 ([harness turn](../../../../agent/graph/docs/harness-turn.md#record-read-timeline-external-harnesses)); the two give the same items.
-Antigravity reads the main full transcript in file order. The adapter ledger (`meiva-inputs.jsonl`, [adapter contract](../antigravity/docs/antigravity.md)) supplies preview candidates. Canonical timeline seals use an explicit native input marker when present. A verified ACP receipt lists the accepted inbox input in Timeline V2, including after reconnect and reload. It can be quoted by that durable source key. Repeated step indices and equal text leave the record input unassigned. Independently identified live blocks can still attach to their turn. If recovery sees a reply with no verified turn and holds its publication for evidence, Timeline V2 shows the recovered body with that attribution status. The source locator stays available for corroboration. Background handoffs and missing results leave closed call displays.
+Antigravity reads the main full transcript in file order. The adapter ledger (`meiva-inputs.jsonl`, [adapter contract](../antigravity/docs/antigravity.md)) supplies preview candidates. Canonical timeline seals use an explicit native input marker when present. When the runner picks up a chat input, Timeline V2 reads the original inbox content from its durable pickup, including after reconnect and reload. The same source key supports quoting. ACP receipts separately establish provider acceptance. Repeated step indices and equal text leave the record input unassigned. Independently identified live blocks can still attach to their turn. Recovery can preserve readable replies and their source locators while publication waits for attribution evidence. Background handoffs and missing results leave closed call displays.
 
 ## The two pieces
 
@@ -158,8 +158,8 @@ plus a read chunk. Active tool calls check for a subsequent complete line.
 Both compressed and decompressed streams have a 16 MiB budget, aligned with
 the existing plain record quote cap. A clip at the cap is a budget refusal.
 
-Timeline V2 can quote an accepted Antigravity inbox input using its sealed
-acknowledgement and original inbox body. The older record quote reader uses the
+Timeline V2 can quote an Antigravity chat the runner picked up using its
+sealed pickup and original inbox body. The older record quote reader uses the
 record row directly for agent entries. Its inbound quotes load at most 256 KiB of ledger data plus a one-byte overflow probe,
 then use at most the existing 4 MiB reconciliation region and 4,096 matching
 comparisons for a still-unbound input. The ledger cap is a normal record

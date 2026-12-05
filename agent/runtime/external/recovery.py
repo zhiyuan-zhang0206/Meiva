@@ -36,15 +36,15 @@ from .harness_foreground import (
 from .harness_inbox import (
     CommitNotification,
     apply_reconciled,
-    claimed_deliverable,
     defer_reconciliation,
+    delivery_recovery_rows,
     is_passive,
     mark_unconfirmed,
     reconcile_handed,
     requeue_handed,
     settle_halted_turn,
 )
-from .submission import commit_handed
+from .submission import commit_handed, repair_legacy_pickups
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,10 +206,16 @@ class DeliveryRecovery:
     async def adopt_claimed(self) -> RecoveryAdoption:
         if (adopted := await self._adopt_due_continuation()) is not None:
             return adopted
-        claimed = await claimed_deliverable(
-            self.ctx, self.agent_id, direct=self.direct, include_deferred=True
+        claimed, accepted = await delivery_recovery_rows(
+            self.ctx,
+            self.agent_id,
+            direct=self.direct,
+            include_deferred=True,
+            repair_pickups=self.direct and self.ctx.seal_external_input_pickup is not None,
         )
         rows = await self._sendable_rows(claimed)
+        if self.direct:
+            await repair_legacy_pickups(self.ctx, self.agent_id, [*accepted, *rows])
         if not rows:
             return RecoveryAdoption()
         handed = group_handed_rows(

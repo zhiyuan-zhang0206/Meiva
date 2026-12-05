@@ -355,7 +355,7 @@ class ForegroundRun:
         if self.protocol.observe(event) and (not isinstance(event, InputInContext) or in_context):
             self._projector.post(partial(self._projector.sink.on_event, event))
         if isinstance(event, TurnStarted):
-            self._reply_watermarks.opening[event.turn_id] = event
+            self._reply_watermarks.opening[event.turn_id] = frozenset(event.keys)
             await self._usage.opened(event)
         elif isinstance(event, AssistantText):
             await self._on_assistant_text(event.turn_id, event.text)
@@ -443,7 +443,6 @@ class ForegroundRun:
                     self._agent_id,
                     [handed],
                     direct=self._direct,
-                    input_ack=self._reply_watermarks.acknowledgement_turn(turn_id, self._bridge),
                 )
                 if handed.row_ids and not accepted:
                     return False

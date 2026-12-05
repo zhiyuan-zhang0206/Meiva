@@ -349,7 +349,7 @@ def test_antigravity_live_mid_turn_streaming_reload_and_seal_transition(
     _ = page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
     expect(page.get_by_text(live_input, exact=True)).to_be_visible(timeout=10_000)
     expect(page.get_by_text(live_reply, exact=True)).to_be_visible(timeout=10_000)
-    expect(page.get_by_test_id("pending-strip")).to_have_count(0)
+    expect(page.get_by_text("1 pending", exact=False)).to_have_count(0)
     assert _read_page(history).active_turn_id is not None
 
     confirmed_reply = in_runtime_loop(

@@ -79,6 +79,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns 
     match_unassigned_block,
     record_input_locators,
     record_turn_ids,
+    without_indexed_pickups,
 )
 
 _CONTENT_BLOCK_KINDS = frozenset(
@@ -228,6 +229,7 @@ class RecordTimeline:
             record_input_locators(binding.harness, rows, projected, settlement.row_digests),
         )
         settlement.configure_publication(boundary, source.watermark.legacy_settled_cut)
+        display = await without_indexed_pickups(conn, binding.agent_id, scope, projected)
         events, effects = index_record_rows(
             binding,
             boundary.offset,
@@ -235,7 +237,7 @@ class RecordTimeline:
             context,
             turns,
             rows,
-            projected,
+            display,
             existing_turns=existing_turns,
             observations=self.observations,
             settlement=settlement,

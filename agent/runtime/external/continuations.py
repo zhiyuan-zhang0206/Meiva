@@ -234,7 +234,7 @@ async def seal_continuation(
         )
         if updated.rowcount != 1:
             return
-        accepted, head = await commit_handed_locked(conn, ctx, agent_id, confirmed, direct=True)
+        accepted = await commit_handed_locked(conn, ctx, agent_id, confirmed, direct=True)
         deferred_rows: list[DeferredRow] = []
         for item in work.cohort:
             deferred_rows.extend(
@@ -267,8 +267,6 @@ async def seal_continuation(
                     ),
                 )
             )
-    if head is not None and ctx.publish_external_input_ack is not None:
-        await ctx.publish_external_input_ack(head)
     for entry in confirmed:
         if accepted.intersection(entry.row_ids):
             on_commit(human_input=entry.human)

@@ -122,7 +122,7 @@ function draft(
 }
 
 describe("RuntimeTimelineStore", () => {
-  it("replaces a tentative input only by the accepted inbox identity", () => {
+  it("shows a picked-up input once when provider history arrives", () => {
     const store = new RuntimeTimelineStore(42);
     const loaded = page({
       items: [{
@@ -132,12 +132,16 @@ describe("RuntimeTimelineStore", () => {
         body: { type: "input_ack", inbound_id: 72 },
       }, {
         schema_version: 2, agent_id: 42, seq: "3", epoch: 0, context_id: "context",
-        kind: "input_ack", source_key: "accepted-inbox", turn_id: "turn", block_id: "input-73",
+        kind: "input", source_key: "picked-up-inbox", turn_id: null, block_id: "input-73",
         provenance: "inbound", body_state: "available", started_at: SERVER_T0, ended_at: SERVER_T0,
         body: {
-          type: "input_ack", inbound_id: 73,
-          input: { type: "input", inbound_id: 73, browser_send_id: "browser-73", text: "Same words" },
+          type: "input", inbound_id: 73, browser_send_id: "browser-73", text: "Same words",
         },
+      }, {
+        schema_version: 2, agent_id: 42, seq: "4", epoch: 0, context_id: "context",
+        kind: "input", source_key: "provider-echo", turn_id: "turn", block_id: "provider-input-73",
+        provenance: "provider", body_state: "available", started_at: SERVER_T0, ended_at: SERVER_T0,
+        body: { type: "input", inbound_id: 73, text: "Same words" },
       }],
       quote_eligible: ["3"],
     });
@@ -145,7 +149,7 @@ describe("RuntimeTimelineStore", () => {
     expect(store.draft(draft("1", "Same words", { kind: "input", block_id: "input-73", inbound_id: 73 }))).toBe("applied");
     expect(store.draft(draft("1", "Same words", { kind: "input", block_id: "input-72", inbound_id: 72 }))).toBe("applied");
     store.acceptPage(loaded, "after");
-    const input = store.items().find(item => item.item_id === "accepted-inbox");
+    const input = store.items().find(item => item.item_id === "picked-up-inbox");
     expect(input).toMatchObject({
       kind: "inbound_chat", inbound_id: 73, browser_send_id: "browser-73",
       payload: "Same words", runtimeQuoteEligible: true,

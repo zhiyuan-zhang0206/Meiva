@@ -1,5 +1,5 @@
 {
-  "queued": "{count, plural, one {Received by Meiva} other {# messages received by Meiva}}",
+  "pending": "{count} pending",
   "sending": "Sending…",
   "imageAlt": "pending image",
   "delivering": "Delivering {count} file(s)…",

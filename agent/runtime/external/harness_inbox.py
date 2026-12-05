@@ -135,23 +135,41 @@ async def peek_head_batch(
 async def claimed_deliverable(
     ctx: MeivaContext, agent_id: int, *, include_deferred: bool, direct: bool = False
 ) -> list[ClaimedInbound]:
+    claimed, _ = await delivery_recovery_rows(
+        ctx, agent_id, include_deferred=include_deferred, direct=direct
+    )
+    return claimed
+
+
+async def delivery_recovery_rows(
+    ctx: MeivaContext,
+    agent_id: int,
+    *,
+    include_deferred: bool,
+    direct: bool,
+    repair_pickups: bool = False,
+) -> tuple[list[ClaimedInbound], list[ClaimedInbound]]:
     pool = ctx.ops_pool
     if pool is None:
-        return []
+        return [], []
     owner = ctx.original_incarnation
     epoch = owner.write_lease.epoch if owner and owner.write_lease else None
     async with pool.connection() as conn:
         cursor = await conn.execute(
             sql.SQL(
-                "SELECT {columns} FROM inbound_messages "
-                "WHERE agent_id=%(agent)s AND status='claimed' AND kind = ANY(%(kinds)s) "
+                "SELECT {columns}, status FROM inbound_messages "
+                "WHERE agent_id=%(agent)s AND kind = ANY(%(kinds)s) "
+                "AND ((status='claimed' "
                 "AND payload->>'native_claim_lease' IS NULL "
                 "AND (NOT %(direct)s OR %(epoch)s::int IS NULL "
                 "OR payload->>%(attempt_epoch)s::text IS NULL "
                 "OR payload->%(attempt_epoch)s::text = to_jsonb(%(epoch)s::int) "
                 "OR payload->%(reserved)s::text = 'true'::jsonb) "
                 "AND (%(include_deferred)s OR NOT COALESCE(payload ? %(deferred)s, false) "
-                "OR (%(direct)s AND payload ? %(late_check)s)) "
+                "OR (%(direct)s AND payload ? %(late_check)s))) "
+                "OR (%(repair)s AND status='done' AND kind='chat' "
+                "  AND payload->%(pending)s::text='true'::jsonb "
+                "  AND payload->%(attempt_epoch)s::text=to_jsonb(%(epoch)s::int))) "
                 "ORDER BY created_at ASC, id ASC"
             ).format(columns=sql.SQL(_COLUMNS)),
             {
@@ -164,9 +182,16 @@ async def claimed_deliverable(
                 "reserved": EXTERNAL_RESERVATION_FIELD,
                 "deferred": EXTERNAL_DEFERRED,
                 "late_check": EXTERNAL_LATE_RECORD_CHECK,
+                "repair": repair_pickups,
+                "pending": EXTERNAL_TIMELINE_PENDING,
             },
         )
-        return [ClaimedInbound.from_row(row) for row in await cursor.fetchall()]
+        claimed: list[ClaimedInbound] = []
+        accepted: list[ClaimedInbound] = []
+        for raw in await cursor.fetchall():
+            target = claimed if raw[-1] == "claimed" else accepted
+            target.append(ClaimedInbound.from_row(raw[:-1]))
+        return claimed, accepted
 
 
 async def due_continuation_row(ctx: MeivaContext, agent_id: int) -> tuple[object, ...] | None:

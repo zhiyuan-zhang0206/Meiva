@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -15,12 +15,54 @@ from base.agents.runtime_events.timing import (
     reply_text_digest,
 )
 from base.api_contracts.runtime_event import RuntimeEventKind
-from base.db.rows import aquery_all
+from base.db.rows import IdRow, aquery_all
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.session.transcript.record_file import FileRow
 from base.log import logger
-from services.agent_runner.agent_host.runtime_timeline import external_input_turn_id, timeline_id
+from services.agent_runner.agent_host.runtime_timeline import (
+    TimelineScope,
+    external_input_pickup_key,
+    external_input_turn_id,
+    timeline_id,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.model import RECORD, PreparedSource
+
+
+async def without_indexed_pickups(
+    conn: AsyncConnection, agent_id: int, scope: TimelineScope, projected: Projected
+) -> Projected:
+    inbound_ids = {
+        entry.item.inbound_id
+        for entry in projected.items
+        if entry.item.kind == "inbound_chat" and entry.item.inbound_id is not None
+    }
+    if not inbound_ids:
+        return projected
+    rows = await aquery_all(
+        conn,
+        IdRow,
+        """
+        SELECT DISTINCT fact_ref AS id FROM agent_runtime_events
+        WHERE agent_id=%s AND epoch=%s AND context_id=%s AND visible
+          AND kind='input_ack' AND block_id IS NOT NULL AND source_key=ANY(%s)
+        """,
+        (
+            agent_id,
+            scope.epoch,
+            scope.context_id,
+            [
+                key_bytes(external_input_pickup_key(agent_id, inbound_id))
+                for inbound_id in inbound_ids
+            ],
+        ),
+    )
+    if not rows:
+        return projected
+    picked_up = {row.id for row in rows}
+    return replace(
+        projected,
+        items=tuple(entry for entry in projected.items if entry.item.inbound_id not in picked_up),
+    )
 
 
 def match_unassigned_block(

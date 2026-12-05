@@ -111,7 +111,10 @@ export function createAgentReconcile(client: QueryClient, api: Pick<Api, "getCon
     // timestamp — two writes inside one millisecond must not conflate).
     const baseline = keysFor(agentId).map((key) => client.getQueryState(key)?.data);
     try {
-      const snapshot = await api.getConversationSnapshot(agentId, controller.signal);
+      const pending = client.getQueryData<{ id: number }[]>(["pending", agentId]);
+      const snapshot = await api.getConversationSnapshot(
+        agentId, controller.signal, pending?.map(({ id }) => id),
+      );
       if (controller.signal.aborted || entries.get(agentId) !== entry) return;
       const superseded = keysFor(agentId).some((key, index) => {
         const state = client.getQueryState(key);

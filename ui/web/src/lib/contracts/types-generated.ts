@@ -3200,7 +3200,6 @@ export interface components {
         RuntimeInputAckBody: {
             type: "input_ack";
             inbound_id: number;
-            input?: components["schemas"]["RuntimeInputBody"] | null;
         };
         RuntimeInputBody: {
             type: "input";
@@ -3231,7 +3230,6 @@ export interface components {
             text: string;
             created_at?: string | null;
             user_facing: boolean;
-            attribution?: "unassigned" | null;
             publication_key?: string | null;
             activity_pending?: boolean | null;
         };

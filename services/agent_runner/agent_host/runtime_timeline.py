@@ -99,22 +99,27 @@ async def timeline_schema[Row](conn: AsyncConnection[Row]) -> bool:
     )
 
 
-def external_input_ack_event(
-    agent: int, scope: TimelineScope, turn_id: UUID | None, inbound_id: int, at: datetime
+_PICKUP_SOURCE = "external-inbox-pickup"
+
+
+def external_input_pickup_key(agent: int, inbound_id: int) -> str:
+    return source_key(agent, _PICKUP_SOURCE, str(inbound_id), RuntimeEventKind.INPUT_ACK.value)
+
+
+# meiva:link agent/graph/docs/harness-foreground.md
+def external_input_pickup_event(
+    agent: int, scope: TimelineScope, inbound_id: int, at: datetime
 ) -> IndexedEvent:
     kind = RuntimeEventKind.INPUT_ACK
-    context = str(scope.context_id)
-    key = source_key(agent, context, str(inbound_id), kind.value)
     return IndexedEvent(
         epoch=scope.epoch,
         context_id=scope.context_id,
         kind=kind,
-        source_key=key,
-        semantic_digest=anchor_digest({"inbound_id": inbound_id}),
+        source_key=external_input_pickup_key(agent, inbound_id),
+        semantic_digest=anchor_digest({"inbound_id": inbound_id, "phase": "pickup"}),
         provenance=RuntimeProvenance.INBOUND,
         visible=True,
-        turn_id=turn_id,
-        block_id=timeline_id(context, f"input/{inbound_id}"),
+        block_id=timeline_id(_PICKUP_SOURCE, f"{agent}/{inbound_id}"),
         fact_ref=inbound_id,
         started_at=at,
         ended_at=at,

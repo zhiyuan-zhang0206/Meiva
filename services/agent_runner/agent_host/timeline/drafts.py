@@ -21,7 +21,7 @@ from base.agents.messages.harness_input_key import (
 )
 from base.agents.runtime_events.boundaries import turn_event
 from base.agents.runtime_events.live_drafts import clear_live_drafts
-from base.agents.runtime_events.model import IndexedEvent, TurnAnchor
+from base.agents.runtime_events.model import TurnAnchor
 from base.agents.runtime_events.timing import (
     TIMELINE_DRAIN_SECONDS,
     BlockIdentity,
@@ -65,7 +65,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
     active_scope,
     append_batches,
-    external_input_ack_event,
+    external_input_pickup_event,
     external_input_turn_id,
     external_timeline_origin,
     reconcile_record_publications,
@@ -86,7 +86,6 @@ class _BindingGeneration:
 @dataclass(frozen=True)
 class _ExternalTurn:
     bridge_id: str
-    bridge_generation: int
     scope: TimelineScope
     event_id: UUID
     origin: str
@@ -110,7 +109,7 @@ class ExternalDrafts:
         observations: ObservationLedger | None = None,
         pending_ends: PendingTurnEnds | None = None,
         ingest: LiveRecordIngest | None = None,
-        durable_input_acks: bool = False,
+        durable_input_pickups: bool = False,
     ) -> None:
         self._pool = pool
         self._incarnation = incarnation
@@ -122,7 +121,7 @@ class ExternalDrafts:
         self._observations = observations
         self._pending_ends = pending_ends if pending_ends is not None else PendingTurnEnds()
         self._ingest = ingest
-        self._durable_input_acks = durable_input_acks
+        self._durable_input_pickups = durable_input_pickups
         self._ingest_lock = asyncio.Lock()
         self._turn: _ExternalTurn | None = None
         self._tracker: LiveBlockTracker | None = None
@@ -222,8 +221,10 @@ class ExternalDrafts:
             )
             _, pending = await self._pending_ends.flush_locked(conn, self._incarnation, scope)
             head = await self._stage(conn, turn, boundary="opened", at=opened_at, anchor=anchor)
-            input_items = await _load_input_items(
-                conn, agent, event.keys, scope.epoch, opening=True
+            input_items = (
+                []
+                if self._durable_input_pickups
+                else await _load_input_items(conn, agent, event.keys, scope.epoch, opening=True)
             )
         self._pending_ends.committed(agent, pending)
         return turn, head, input_items
@@ -277,7 +278,7 @@ class ExternalDrafts:
         self._compact_counter = 0
 
     async def _on_input_in_context(self, event: InputInContext) -> None:
-        if self._durable_input_acks:
+        if self._durable_input_pickups:
             return
         turn = self._turn
         tracker = self._tracker
@@ -303,70 +304,26 @@ class ExternalDrafts:
         if changed:
             await tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
 
-    async def seal_external_input_ack(
-        self,
-        conn: AsyncConnection,
-        session_id: str | None,
-        event: TurnStarted | None,
-        inbound_ids: Sequence[int],
+    async def seal_external_input_pickup(
+        self, conn: AsyncConnection, inbound_ids: Sequence[int]
     ) -> int | None:
         lease = self._incarnation.write_lease
-        if (
-            lease is None
-            or lease.harness != "antigravity"
-            or (session_id is None) != (event is None)
-            or (session_id is not None and _ineligible_reason(lease, session_id))
-        ):
-            raise StaleIncarnationError("Input acknowledgement does not own the AGY session")
+        if lease is None or lease.harness == "meiva":
+            raise StaleIncarnationError("Input pickup requires an external runtime writer")
         agent = self._incarnation.agent_id
         scope = await active_scope(conn, agent, self._mode)
         if scope is None or scope.epoch != lease.epoch:
-            raise StaleIncarnationError("Input acknowledgement does not own the timeline scope")
+            raise StaleIncarnationError("Input pickup does not own the timeline scope")
         at = _now_utc(self._clock)
-        events: list[IndexedEvent] = []
-        turn_id = None
-        if session_id is not None and event is not None:
-            turn_id, opened = await self._input_ack_turn(conn, session_id, scope, event, at)
-            if opened is not None:
-                events.append(opened)
-        events.extend(
-            external_input_ack_event(agent, scope, turn_id, inbound_id, at)
-            for inbound_id in inbound_ids
-        )
-        return await append_batches(
+        events = [
+            external_input_pickup_event(agent, scope, inbound_id, at) for inbound_id in inbound_ids
+        ]
+        head = await append_batches(
             conn, self._incarnation, scope.epoch, scope.context_id, events, ()
         )
-
-    async def _input_ack_turn(
-        self,
-        conn: AsyncConnection,
-        session_id: str,
-        scope: TimelineScope,
-        event: TurnStarted,
-        at: datetime,
-    ) -> tuple[UUID, IndexedEvent | None]:
-        turn = self._turn
-        if (
-            turn is not None
-            and turn.bridge_id == event.turn_id
-            and turn.bridge_generation == event.generation
-            and turn.scope == scope
-            and turn.origin == external_timeline_origin(scope.epoch, "antigravity", session_id)
-        ):
-            return turn.event_id, None
-        agent = self._incarnation.agent_id
-        turn, anchor = await _external_turn(
-            conn, agent, "antigravity", session_id, scope, event, at
-        )
-        return turn.event_id, turn_event(
-            agent,
-            scope.epoch,
-            scope.context_id,
-            turn.event_id,
-            boundary="opened",
-            at=at,
-            anchor=anchor,
-        )
+        if head is None:
+            raise StaleIncarnationError("Input pickup could not seal its timeline receipt")
+        return head
 
     def _emit_input(self, item: TimelineItem, *, now: datetime) -> bool:
         tracker, turn = self._tracker, self._turn
@@ -761,9 +718,7 @@ async def _external_turn(
         conn, agent, scope.epoch, harness, session_id, fallback=event.generation
     )
     turn_id = _live_turn_id(harness, event, origin, generation)
-    return _ExternalTurn(
-        event.turn_id, event.generation, scope, turn_id, origin, opened_at
-    ), TurnAnchor(
+    return _ExternalTurn(event.turn_id, scope, turn_id, origin, opened_at), TurnAnchor(
         origin=origin,
         process_generation=generation,
         input_keys=event.keys,

@@ -49,7 +49,6 @@ type DeliveryMode = RuntimeTimelinePage["delivery_mode"];
 
 const itemKind: Partial<Record<Event["kind"], ItemKind>> = {
   input: "inbound_chat",
-  input_ack: "inbound_chat",
   prompt: "system_prompt",
   standing_note: "system_marker",
   system_return: "system_marker",
@@ -88,6 +87,17 @@ export interface RuntimeTimelineSnapshot {
   readonly ready: boolean;
   readonly historyUnmigrated: boolean;
   readonly hasMoreOlder: boolean;
+}
+
+function visibleConfirmedItems(rows: { event: Event; item: BackendTimelineItem }[]) {
+  const displayed = new Set<number>();
+  return rows.filter(({ item }) => {
+    const id = item.inbound_id;
+    if (item.kind !== "inbound_chat" || id === null) return true;
+    if (displayed.has(id)) return false;
+    displayed.add(id);
+    return true;
+  });
 }
 
 export const EMPTY_RUNTIME_SNAPSHOT: RuntimeTimelineSnapshot = {
@@ -342,9 +352,7 @@ export class RuntimeTimelineStore {
       if (contextChanged) this.buffer = null;
       return;
     }
-    const previousItems = Array.from(this.confirmed.values())
-      .sort((a, b) => compareSeq(a.event.seq, b.event.seq))
-      .map(({ item }) => item);
+    const previousItems = this.orderedConfirmed().map(({ item }) => item);
     const retainedIds = new Set(page.items.map((event) => event.source_key));
     this.compactEpoch += 1;
     this.buffer = captureRuntimeCompactTransition(
@@ -417,10 +425,8 @@ export class RuntimeTimelineStore {
     if (mappedKind === undefined) return null;
     if (event.body_state === "available" && event.body) {
       switch (event.body.type) {
-        case "input_ack":
         case "input": {
-          const input = event.body.type === "input_ack" ? event.body.input : event.body;
-          if (input == null) return null;
+          const input = event.body;
           return {
             ...base,
             kind: "inbound_chat",
@@ -443,7 +449,6 @@ export class RuntimeTimelineStore {
             payload: event.body.text,
             created_at: event.body.created_at ?? null,
             user_facing: event.body.user_facing,
-            runtimeReplyUnassigned: event.body.attribution === "unassigned",
             publication_key: event.body.publication_key ?? null,
             activity_pending: event.body.activity_pending ?? null,
             show_timestamp: true,
@@ -524,10 +529,14 @@ export class RuntimeTimelineStore {
     };
   }
 
-  private publish(): void {
-    const sortedConfirmed = Array.from(this.confirmed.values()).sort((a, b) =>
-      compareSeq(a.event.seq, b.event.seq),
+  private orderedConfirmed() {
+    return visibleConfirmedItems(
+      Array.from(this.confirmed.values()).sort((a, b) => compareSeq(a.event.seq, b.event.seq)),
     );
+  }
+
+  private publish(): void {
+    const sortedConfirmed = this.orderedConfirmed();
     if (this.errorMarkers.length === 0) {
       this.rendered = sortedConfirmed.map(({ item }) => item);
     } else {

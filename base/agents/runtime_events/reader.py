@@ -84,8 +84,9 @@ class EventRow:
         *,
         state: RuntimeBodyState | None = None,
         source_identity: RuntimeSourceIdentity | None = None,
+        kind: RuntimeEventKind | None = None,
     ) -> RuntimeEventV2:
-        if body is None and not (self.has_inbox_input and state is not None):
+        if body is None and kind is None:
             body = self._control_body()
         if body is not None:
             state = RuntimeBodyState.AVAILABLE
@@ -101,7 +102,7 @@ class EventRow:
             seq=str(self.seq),
             epoch=self.epoch,
             context_id=str(self.context_id),
-            kind=RuntimeEventKind(self.kind),
+            kind=RuntimeEventKind(self.kind) if kind is None else kind,
             source_key=wire_key(self.source_key),
             turn_id=str(self.turn_id) if self.turn_id else None,
             block_id=str(self.block_id) if self.block_id else None,

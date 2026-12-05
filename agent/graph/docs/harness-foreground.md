@@ -29,9 +29,8 @@ key (a requeue clears the mark). An interrupt request still pending when
 an invocation starts was aimed at a turn that has ended; the invocation settles it before it subscribes, so it
 cannot cut short the turn that answers the interrupt's message.
 
-The pending strip shows an external chat while it is claimed and awaiting provider acceptance.
-A direct handoff to an active V2 timeline also marks the chat before sending it. When the provider
-reports the input in its context (ACK 2, `InputInContext`), `commit_handed` settles the exact
+When the provider reports the input in its context (ACK 2, `InputInContext`),
+`commit_handed` settles the exact
 claimed cohort. Each member uses the same `ClaimAttempt` shape as Native
 checkpoint settlement, with the row id and original claim time. Hosted
 External acceptance additionally matches the submitted key and epoch. The
@@ -43,17 +42,24 @@ records the accepted key and epoch in the existing inbox payload. A legacy
 continuation without a claim time can settle only a row that predates this
 payload field.
 
-The marker keeps an accepted chat in the strip until the record writer projects
-the exact input. A Claude Code user record can supply exact identities for both
-its main UUID and merged sends. If Antigravity's original numbered request
-establishes delivery without a proven record location, the host seals its inbox
-acknowledgement in the same transaction. Its timeline body reads the inbox by
-inbound id. The first acknowledgement (`InputReceived`) records transport
-acceptance. A turn ending settles nothing. A hosted loss (`InputLost`) calls for
-reconciliation. A refused input (`InputRejected`) returns to `pending` with no
-claim time. It keeps its position and preparation receipt. The next hosted
-wire key includes the prior submission watermark, so a late receipt names its
-original send. That
+A hosted chat leaves the pending strip when the writer selects its claim
+for dispatch. Reserving a head batch is reversible and leaves its chats
+pending. The dispatch transaction indexes each selected chat by original inbox
+id, toggles its pickup marker and publishes a timeline head after commit.
+The body, quote and attachments still come from the inbox. The storage
+receipt uses the existing inbound-reference slot. Gateway returns it as
+an ordinary input, and the receipt carries no provider delivery authority. A refusal can
+return this claim to the internal queue, while the chat retains its original
+timeline row and preparation receipt. Startup can repair an older authorized
+claim whose legacy timeline-pending marker remains.
+
+Provider delivery is separate. A Claude Code user record can supply exact keys
+for both its main UUID and merged sends. Antigravity can accept an original
+numbered response or verifiable native evidence. `InputReceived` records
+transport delivery and a turn ending settles nothing. A hosted loss
+(`InputLost`) calls for reconciliation. A refused input (`InputRejected`)
+returns to the queue with no claim time. The next hosted wire key includes
+the prior submission watermark, so a late receipt names its original send. That
 requeue is also a run boundary: the current invocation waits for its foreground turn to end and for a short
 backoff, then exits without reserving the row again. `ExternalTurnResult.pending_inputs` retains synthetic inputs that rode with
 the row. The next `run_external_turn` invocation makes the next delivery attempt, so a harness that refuses input

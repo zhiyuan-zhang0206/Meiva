@@ -23,15 +23,17 @@ from base.agents.messages.inbound import (
     EXTERNAL_LATE_RECORD_CHECK,
     EXTERNAL_RESERVATION_FIELD,
     EXTERNAL_TIMELINE_PENDING,
+    EXTERNAL_TIMELINE_PICKUP,
+    ClaimedInbound,
     InboundKind,
 )
 from base.agents.runtime_events.record_publication import record_submitted_input_keys
 from base.api_contracts.agent_contract import SubmissionBatch
 from base.db.protocols import AsyncConnectionLike
-from base.db.rows import aquery_all
+from base.db.rows import IdRow, aquery_all
 from base.db.transaction import async_write_transaction
 from base.deploy.schema.forward_markers import RUNTIME_STREAM_ADMISSION, RUNTIME_TIMELINE_INDEX
-from base.lm.harness import HarnessInput, TurnStarted
+from base.lm.harness import HarnessInput
 from base.lm.harness.engine import RuntimeSession, TurnEngine
 from base.log import logger
 from base.native_process.runtime_incarnation import ClaimAttempt
@@ -50,7 +52,6 @@ class _AcceptedRow:
     id: int
     key: str
     changed: bool
-    kind: str
 
 
 async def commit_handed(
@@ -59,18 +60,12 @@ async def commit_handed(
     handed: Sequence[Handed],
     *,
     direct: bool = False,
-    input_ack: tuple[str, TurnStarted] | None = None,
 ) -> frozenset[int]:
     if not any(entry.row_ids for entry in handed) or (pool := ctx.ops_pool) is None:
         return frozenset()
     async with async_write_transaction(pool) as conn:
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
-        accepted, head = await commit_handed_locked(
-            conn, ctx, agent_id, handed, direct=direct, input_ack=input_ack
-        )
-    if head is not None and ctx.publish_external_input_ack is not None:
-        await ctx.publish_external_input_ack(head)
-    return accepted
+        return await commit_handed_locked(conn, ctx, agent_id, handed, direct=direct)
 
 
 # meiva:link agent/graph/docs/harness-foreground.md
@@ -81,18 +76,16 @@ async def commit_handed_locked(
     handed: Sequence[Handed],
     *,
     direct: bool,
-    input_ack: tuple[str, TurnStarted] | None = None,
-) -> tuple[frozenset[int], int | None]:
+) -> frozenset[int]:
     ids, claims = claim_columns(handed)
     if not ids:
-        return frozenset(), None
+        return frozenset()
     requested = [(index, entry.key) for index, entry in enumerate(handed) for _ in entry.row_ids]
     if len(ids) != len(requested):
         raise ValueError("external acceptance contains duplicate inbox rows")
     cohort, keys = zip(*requested, strict=True)
     owner = ctx.original_incarnation
     epoch = owner.write_lease.epoch if owner and owner.write_lease else None
-    seal_ack = ctx.seal_external_input_ack if direct else None
     rows = await aquery_all(
         conn,
         _AcceptedRow,
@@ -102,7 +95,7 @@ async def commit_handed_locked(
             FROM unnest(%(cohort)s::int[], %(ids)s::bigint[], %(keys)s::text[], %(claims)s::timestamptz[])
                 AS receipt(cohort, id, key, claimed_at)
         ), matched AS (
-            SELECT r.cohort, r.id, r.key, m.status, m.kind
+            SELECT r.cohort, r.id, r.key, m.status
             FROM requested r
             JOIN inbound_messages m ON m.id=r.id
             WHERE m.agent_id=%(agent)s AND m.kind=ANY(%(kinds)s)
@@ -115,7 +108,7 @@ async def commit_handed_locked(
                 AND (m.status='claimed' OR
                      (m.status='done' AND m.payload->%(accepted)s::text ? r.key))
         ), whole AS (
-            SELECT m.id, m.key, m.status, m.kind
+            SELECT m.id, m.key, m.status
             FROM matched m
             WHERE NOT EXISTS (
                 SELECT 1 FROM requested r
@@ -126,12 +119,9 @@ async def commit_handed_locked(
         ), updated AS (
             UPDATE inbound_messages m
             SET status='done',
-                payload=(
-                    COALESCE(m.payload, '{{}}'::jsonb)
-                    - %(late_check)s::text - %(deferred)s::text
-                    - CASE WHEN %(indexed_ack)s AND m.kind=%(chat)s THEN ARRAY[%(pending)s::text]
-                      ELSE ARRAY[]::text[] END
-                ) || CASE WHEN %(direct)s THEN jsonb_build_object(
+                payload=(COALESCE(m.payload, '{{}}'::jsonb)
+                    - %(late_check)s::text - %(deferred)s::text)
+                || CASE WHEN %(direct)s THEN jsonb_build_object(
                         %(accepted)s::text,
                         COALESCE(m.payload->%(accepted)s::text, '{{}}'::jsonb) ||
                         jsonb_build_object(w.key, COALESCE(
@@ -141,11 +131,11 @@ async def commit_handed_locked(
                     ) ELSE '{{}}'::jsonb END
             FROM whole w
             WHERE m.id=w.id AND w.status='claimed'
-            RETURNING m.id, w.key, m.kind
+            RETURNING m.id, w.key
         )
-        SELECT id, key, true AS changed, kind FROM updated
+        SELECT id, key, true AS changed FROM updated
         UNION ALL
-        SELECT id, key, false AS changed, kind FROM whole WHERE status='done'
+        SELECT id, key, false AS changed FROM whole WHERE status='done'
         """,  # noqa: S608
         {
             "cohort": list(cohort),
@@ -161,9 +151,6 @@ async def commit_handed_locked(
             "deferred": EXTERNAL_DEFERRED,
             "epoch": EXTERNAL_ATTEMPT_EPOCH,
             "writer_epoch": epoch,
-            "indexed_ack": seal_ack is not None,
-            "chat": InboundKind.CHAT.value,
-            "pending": EXTERNAL_TIMELINE_PENDING,
         },
     )
     if len(rows) != len(ids):
@@ -173,30 +160,12 @@ async def commit_handed_locked(
             agent_id=agent_id,
             unmatched=len(ids) - len(rows),
         )
-    head = await _finish_acceptance(conn, ctx, agent_id, ids, rows, input_ack) if direct else None
-    return frozenset(row.id for row in rows), head
-
-
-async def _finish_acceptance(
-    conn: AsyncConnection,
-    ctx: MeivaContext,
-    agent_id: int,
-    ids: Sequence[int],
-    rows: Sequence[_AcceptedRow],
-    input_ack: tuple[str, TurnStarted] | None,
-) -> int | None:
-    for key in dict.fromkeys(row.key for row in rows if row.changed):
-        await confirm_external(
-            ctx, agent_id, attempt_id=external_preparation_key(key), connection=conn
-        )
-    seal_ack = ctx.seal_external_input_ack
-    changed_chats = {row.id for row in rows if row.changed and row.kind == InboundKind.CHAT}
-    if seal_ack is None or not changed_chats:
-        return None
-    session, turn = input_ack if input_ack is not None else (None, None)
-    return await seal_ack(
-        conn, session, turn, [row_id for row_id in ids if row_id in changed_chats]
-    )
+    if direct:
+        for key in dict.fromkeys(row.key for row in rows if row.changed):
+            await confirm_external(
+                ctx, agent_id, attempt_id=external_preparation_key(key), connection=conn
+            )
+    return frozenset(row.id for row in rows)
 
 
 def claim_columns(handed: Sequence[Handed]) -> tuple[list[int], list[datetime | None]]:
@@ -284,54 +253,160 @@ async def mark_input_group(
     claimed_at = {attempt.row_id: attempt.claimed_at for attempt in attempts}
     if attempts and claimed_at.keys() != set(row_ids):
         raise ValueError("submission must name the claim attempt of each inbox row")
+    seal_pickup = ctx.seal_external_input_pickup if direct else None
+    head = None
     async with async_write_transaction(pool) as conn:
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
-        watermark = 0
-        if direct:
-            if await _restart_queued(conn, agent_id):
-                return None
-            # meiva:link agent/graph/docs/harness-foreground.md
-            row = await (await conn.execute("SELECT pg_current_xact_id()::text::bigint")).fetchone()
-            if row is None or not isinstance(row[0], int):
-                raise RuntimeError("could not allocate an external input watermark")
-            watermark = row[0]
-        # meiva:link agent/graph/docs/harness-foreground.md
-        updated = await conn.execute(
-            "UPDATE inbound_messages m SET payload = COALESCE(m.payload, '{}'::jsonb) "
-            "- %s || jsonb_build_object(%s::text, %s::text) "
-            "|| CASE WHEN %s THEN jsonb_build_object(%s::text, %s::bigint, %s::text, "
-            "(SELECT seq FROM agent_harness_epochs WHERE agent_id=%s AND ended_at IS NULL), "
-            "%s::text, COALESCE(payload->%s::text, '{}'::jsonb)) "
-            "ELSE '{}'::jsonb END "
-            "|| CASE WHEN %s AND kind=%s THEN jsonb_build_object(%s::text, true) "
-            "ELSE '{}'::jsonb END "
-            "FROM unnest(%s::bigint[], %s::timestamptz[]) AS r(id, claimed_at) "
-            "WHERE m.agent_id=%s AND m.id=r.id AND m.status='claimed' "
-            "AND (m.claimed_at=r.claimed_at OR r.claimed_at IS NULL)",
-            (
-                EXTERNAL_RESERVATION_FIELD,
-                INPUT_KEY_FIELD,
-                key,
-                direct,
-                INPUT_WATERMARK_FIELD,
-                watermark,
-                EXTERNAL_ATTEMPT_EPOCH,
-                agent_id,
-                EXTERNAL_ACCEPTED_INPUTS,
-                EXTERNAL_ACCEPTED_INPUTS,
-                direct and await _runtime_timeline_active(conn, agent_id),
-                InboundKind.CHAT.value,
-                EXTERNAL_TIMELINE_PENDING,
-                list(row_ids),
-                [claimed_at.get(row_id) for row_id in row_ids],
-                agent_id,
-            ),
+        watermark = await _submission_watermark(conn, agent_id) if direct else 0
+        if watermark is None:
+            return None
+        picked_up = await _bind_claimed_input(
+            conn,
+            agent_id,
+            row_ids,
+            claimed_at,
+            key,
+            direct=direct,
+            watermark=watermark,
+            indexed_pickup=seal_pickup is not None,
         )
-        if updated.rowcount != len(row_ids):
-            raise RuntimeError(f"input group claim changed for agent {agent_id}")
         if direct:
             await _remember_record_inputs_locked(conn, ctx, agent_id, [key])
+        if seal_pickup is not None and picked_up:
+            head = await seal_pickup(conn, picked_up)
+    await _publish_pickup(ctx, head)
     return watermark
+
+
+async def _publish_pickup(ctx: MeivaContext, head: int | None) -> None:
+    if head is not None and ctx.publish_external_input_pickup is not None:
+        await ctx.publish_external_input_pickup(head)
+
+
+async def _submission_watermark(conn: AsyncConnection, agent_id: int) -> int | None:
+    if await _restart_queued(conn, agent_id):
+        return None
+    row = await (await conn.execute("SELECT pg_current_xact_id()::text::bigint")).fetchone()
+    if row is None or not isinstance(row[0], int):
+        raise RuntimeError("could not allocate an external input watermark")
+    return row[0]
+
+
+@dataclass(frozen=True, slots=True)
+class _BoundInput:
+    id: int
+    first_pickup: bool
+
+
+async def _bind_claimed_input(
+    conn: AsyncConnection,
+    agent_id: int,
+    row_ids: Sequence[int],
+    claimed_at: dict[int, datetime],
+    key: str,
+    *,
+    direct: bool,
+    watermark: int,
+    indexed_pickup: bool,
+) -> list[int]:
+    keep_legacy_pending = (
+        direct and not indexed_pickup and await _runtime_timeline_active(conn, agent_id)
+    )
+    bound = await aquery_all(
+        conn,
+        _BoundInput,
+        """
+        WITH requested AS (
+            SELECT r.id, %(pickup)s AND m.kind=%(chat)s
+                AND NOT COALESCE(m.payload->%(picked_flag)s::text='true'::jsonb, false)
+                AS first_pickup
+            FROM unnest(%(ids)s::bigint[], %(claims)s::timestamptz[]) AS r(id, claimed_at)
+            JOIN inbound_messages m ON m.id=r.id
+            WHERE m.agent_id=%(agent)s AND m.status='claimed'
+                AND (m.claimed_at=r.claimed_at OR r.claimed_at IS NULL)
+        )
+        UPDATE inbound_messages m
+        SET payload = (COALESCE(m.payload, '{}'::jsonb)
+             - %(reservation)s::text
+             - CASE WHEN %(pickup)s THEN ARRAY[%(pending_flag)s::text] ELSE ARRAY[]::text[] END)
+            || jsonb_build_object(%(input_key)s::text, %(key)s::text)
+            || CASE WHEN %(direct)s THEN jsonb_build_object(
+                %(watermark_field)s::text, %(watermark)s::bigint,
+                %(epoch_field)s::text,
+                (SELECT seq FROM agent_harness_epochs WHERE agent_id=%(agent)s AND ended_at IS NULL),
+                %(accepted)s::text, COALESCE(m.payload->%(accepted)s::text, '{}'::jsonb)
+            ) ELSE '{}'::jsonb END
+            || CASE WHEN %(legacy)s AND m.kind=%(chat)s
+                THEN jsonb_build_object(%(pending_flag)s::text, true) ELSE '{}'::jsonb END
+            || CASE WHEN r.first_pickup
+                THEN jsonb_build_object(%(picked_flag)s::text, true) ELSE '{}'::jsonb END
+        FROM requested r WHERE m.id=r.id
+        RETURNING m.id, r.first_pickup
+        """,
+        {
+            "pickup": indexed_pickup,
+            "chat": InboundKind.CHAT.value,
+            "picked_flag": EXTERNAL_TIMELINE_PICKUP,
+            "pending_flag": EXTERNAL_TIMELINE_PENDING,
+            "ids": list(row_ids),
+            "claims": [claimed_at.get(row_id) for row_id in row_ids],
+            "agent": agent_id,
+            "reservation": EXTERNAL_RESERVATION_FIELD,
+            "input_key": INPUT_KEY_FIELD,
+            "key": key,
+            "direct": direct,
+            "watermark_field": INPUT_WATERMARK_FIELD,
+            "watermark": watermark,
+            "epoch_field": EXTERNAL_ATTEMPT_EPOCH,
+            "accepted": EXTERNAL_ACCEPTED_INPUTS,
+            "legacy": keep_legacy_pending,
+        },
+    )
+    if len(bound) != len(row_ids):
+        raise RuntimeError(f"input group claim changed for agent {agent_id}")
+    picked = {row.id for row in bound if row.first_pickup}
+    return [row_id for row_id in row_ids if row_id in picked]
+
+
+# meiva:link agent/graph/docs/harness-foreground.md
+async def repair_legacy_pickups(
+    ctx: MeivaContext, agent_id: int, claims: Sequence[ClaimedInbound]
+) -> None:
+    seal = ctx.seal_external_input_pickup
+    if seal is None or (pool := ctx.ops_pool) is None:
+        return
+    old = [row for row in claims if (row.payload or {}).get(EXTERNAL_TIMELINE_PENDING) is True]
+    if not old:
+        return
+    async with async_write_transaction(pool) as conn:
+        await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
+        picked = await aquery_all(
+            conn,
+            IdRow,
+            """
+            UPDATE inbound_messages m SET payload=(m.payload-%s::text) || jsonb_build_object(%s::text,true)
+            FROM unnest(%s::bigint[], %s::timestamptz[]) AS r(id, claimed_at)
+            WHERE m.agent_id=%s AND m.id=r.id AND m.claimed_at=r.claimed_at
+                AND m.status IN ('claimed', 'done') AND m.kind='chat'
+                AND m.payload->%s::text='true'::jsonb AND m.payload ? %s
+                AND m.payload ? %s AND NOT COALESCE(m.payload ? %s, false)
+            RETURNING m.id
+            """,
+            (
+                EXTERNAL_TIMELINE_PENDING,
+                EXTERNAL_TIMELINE_PICKUP,
+                [row.id for row in old],
+                [row.claimed_at for row in old],
+                agent_id,
+                EXTERNAL_TIMELINE_PENDING,
+                INPUT_KEY_FIELD,
+                INPUT_WATERMARK_FIELD,
+                EXTERNAL_TIMELINE_PICKUP,
+            ),
+        )
+        picked_ids = {row.id for row in picked}
+        head = await seal(conn, [row.id for row in old if row.id in picked_ids]) if picked else None
+    await _publish_pickup(ctx, head)
 
 
 async def accepted_watermark(ctx: MeivaContext, agent_id: int) -> int:

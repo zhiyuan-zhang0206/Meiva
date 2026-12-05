@@ -523,7 +523,6 @@ export const ItemView = memo(function ItemView({
   const bodyRef = useRef<HTMLDivElement>(null);
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const edgeFadeHost = useEdgeFadeHost();
-  const t = useTranslations("timeline");
   useStreamEdgeFade(bodyRef, caughtUp, streamingPayload, reducedMotion ? null : edgeFadeHost);
 
   switch (item.kind) {
@@ -580,11 +579,6 @@ export const ItemView = memo(function ItemView({
       return (
         <TimelineItemImageBatch>
           <div ref={bodyRef}>
-            {item.runtimeReplyUnassigned ? (
-              <div data-testid="timeline-reply-unassigned" className="mb-1 text-xs text-muted-foreground">
-                {t("replyUnassigned")}
-              </div>
-            ) : null}
             <ChatMarkdown content={markdownPayload} />
           </div>
         </TimelineItemImageBatch>

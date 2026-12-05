@@ -21,10 +21,12 @@ the database layer imports none of them.
   breadcrumb. It returns whether the wake reached Redis; callers that meter delivery must read it.
 - `compact.py` — `insert_compact_request_inbound`, the native compact envelope.
 - `rows.py` — `InboundRow` and `list_pending_inbounds`.
-  The composer strip keeps a claimed external-harness chat visible until
-  provider acceptance moves it into the timeline (or, on Timeline V2, until
-  record recovery seals the input into `agent_runtime_events`) or delivery
-  uncertainty is recorded.
+  A Timeline V2 chat leaves the pending strip once the host selects its
+  reservation for dispatch and indexes the original inbox reference.
+  The web reader can briefly retain previously known pending IDs whose pickup
+  is still in the latest active timeline window, so two concurrent reads can
+  exchange the body without a blank row. Legacy readers use their existing
+  provider and record visibility rules.
 
 ## Key dependencies
 

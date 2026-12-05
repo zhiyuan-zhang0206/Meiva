@@ -15,10 +15,10 @@ from base.agents.history.checkpoint_segment import read_native_body_batch
 from base.agents.history.runtime_locators import MAX_BODY_BATCH, NativeBodyBatch
 from base.agents.history.timeline_item import ResolvedTimelineBody, TimelineItem
 from base.agents.history.transcript_timeline.sent import SentRow, row_item
+from base.agents.messages.inbound import EXTERNAL_TIMELINE_PICKUP
 from base.agents.messages.quote import RuntimeQuoteEvidence
 from base.agents.runtime_events import reader
 from base.agents.runtime_events.live_drafts import read_live_drafts
-from base.agents.runtime_events.pending_publication import unassigned_publication_sources
 from base.agents.to_user.delivery.store import delivery_mode
 from base.api_contracts.idempotency import browser_send_id
 from base.api_contracts.runtime_event import (
@@ -30,7 +30,6 @@ from base.api_contracts.runtime_event import (
     RuntimeEventBody,
     RuntimeEventKind,
     RuntimeEventV2,
-    RuntimeInputAckBody,
     RuntimeInputBody,
     RuntimeReasoningBody,
     RuntimeReplyBody,
@@ -171,8 +170,9 @@ def _resolve_input_acks(
             conn,
             SentRow,
             "SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at "
-            "FROM inbound_messages WHERE id=ANY(%s) AND kind='chat' AND status='done'",
-            ([row.fact_ref for row in acks],),
+            "FROM inbound_messages WHERE id=ANY(%s) AND kind='chat' "
+            "AND (status='done' OR payload->%s = 'true'::jsonb)",
+            ([row.fact_ref for row in acks], EXTERNAL_TIMELINE_PICKUP),
         )
     items = {(row.agent_id, row.id): row_item(row) for row in inputs}
     return {
@@ -293,7 +293,6 @@ def _snapshot(
     list[reader.EventRow],
     dict[UUID, reader.RecordBinding],
     UserDeliveryMode,
-    set[bytes],
 ]:
     with gateway_state(request).db_pool.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -324,7 +323,6 @@ def _snapshot(
                 [],
                 {},
                 mode,
-                set(),
             )
         floor, head = stream.retention_floor, stream.last_seq
         page_floor, page_head = floor, head
@@ -348,7 +346,6 @@ def _snapshot(
             )
         )
         bindings = reader.record_bindings(conn, rows)
-        unassigned = _unassigned_reply_sources(conn, agent_id, rows, bindings)
         return (
             _window(
                 conn,
@@ -365,26 +362,7 @@ def _snapshot(
             rows,
             bindings,
             mode,
-            unassigned,
         )
-
-
-def _unassigned_reply_sources(
-    conn: Connection,
-    agent_id: int,
-    rows: list[reader.EventRow],
-    bindings: dict[UUID, reader.RecordBinding],
-) -> set[bytes]:
-    candidates = {
-        row.source_key: row.binding_id
-        for row in rows
-        if row.kind == RuntimeEventKind.REPLY
-        and row.turn_id is None
-        and row.binding_id is not None
-        and row.binding_id in bindings
-        and bindings[row.binding_id].harness == "antigravity"
-    }
-    return unassigned_publication_sources(conn, agent_id, candidates)
 
 
 def _window(
@@ -443,10 +421,6 @@ def event_body(kind: RuntimeEventKind, item: TimelineItem) -> RuntimeEventBody:
     match kind:
         case RuntimeEventKind.INPUT:
             return _input_body(item)
-        case RuntimeEventKind.INPUT_ACK:
-            if item.inbound_id is None:
-                raise ValueError("A hydrated input acknowledgement requires an inbound ID")
-            return RuntimeInputAckBody(inbound_id=item.inbound_id, input=_input_body(item))
         case RuntimeEventKind.REPLY:
             return RuntimeReplyBody(
                 text=item.payload,
@@ -530,18 +504,19 @@ def _settled_event(
     entry: ResolvedTimelineBody | None,
     *,
     clear_pending: bool,
-    unassigned: bool,
 ) -> RuntimeEventV2:
     item = entry.item if entry is not None else None
     if item is not None and clear_pending and row.binding_id is not None and item.activity_pending:
         item = item.model_copy(update={"activity_pending": None})
-    body = event_body(RuntimeEventKind(row.kind), item) if item is not None else None
-    if unassigned and isinstance(body, RuntimeReplyBody):
-        body = body.model_copy(update={"attribution": "unassigned"})
+    presented_kind = RuntimeEventKind.INPUT if row.has_inbox_input else None
+    body = (
+        event_body(presented_kind or RuntimeEventKind(row.kind), item) if item is not None else None
+    )
     return row.event(
         body,
         state=entry.body_state if entry is not None else None,
         source_identity=_source_identity(item),
+        kind=presented_kind,
     )
 
 
@@ -617,9 +592,7 @@ async def get_runtime_timeline(
         fence_after_seq=fence_after_seq,
         limit=limit,
     )
-    window, rows, bindings, mode, unassigned = await asyncio.to_thread(
-        _snapshot, request, agent_id, selector
-    )
+    window, rows, bindings, mode = await asyncio.to_thread(_snapshot, request, agent_id, selector)
     resolved = await resolve_rows(request, rows, bindings, mode)
     clear_pending = _has_external_pending(rows, resolved) and not await agent_is_running(
         request, agent_id
@@ -629,7 +602,6 @@ async def get_runtime_timeline(
             row,
             resolved.get(row.seq),
             clear_pending=clear_pending,
-            unassigned=row.source_key in unassigned,
         )
         for row in rows
     )
