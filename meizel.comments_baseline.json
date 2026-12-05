@@ -645,7 +645,7 @@
   "base/deploy/schema/migration_errors.py": 8,
   "base/deploy/schema/migration_history.py": 5,
   "base/deploy/schema/migration_layout.py": 15,
-  "base/deploy/schema/migrations.py": 21,
+  "base/deploy/schema/migrations.py": 20,
   "base/deploy/schema/rollback_snapshot.py": 2,
   "base/deploy/schema/tests/migration_support.py": 8,
   "base/deploy/schema/tests/test_agent_user_seen_migration.py": 1,
