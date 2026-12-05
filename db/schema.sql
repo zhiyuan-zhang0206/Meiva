@@ -1876,7 +1876,9 @@ CREATE TABLE audit_events (
 -- `machine_mapped` says whether the mapping recognized it.
 CREATE VIEW audit_events_canonical AS
 SELECT
-    a.*,
+    a.id, a.event_uid, a.ts, a.recorded_at, a.trace_id, a.span_id, a.agent_id, a.machine,
+    a.machine_hostname, a.process, a.event_name, a.level, a.source, a.target_agent_id,
+    a.attributes, a.imported_from,
     CASE a.machine
         WHEN 'Zyons-Mac-mini.local' THEN 'macmini'
         WHEN 'zhangzhiyuandeMac-mini.local' THEN 'company-mini'
@@ -2023,13 +2025,15 @@ $$;
 -- sentinel below (CI lint checks it).
 CREATE TABLE schema_migrations (
     name       TEXT PRIMARY KEY,
-    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    rollback_safe BOOLEAN
 );
 
 -- Seed: stamp the squashed baseline (this file IS the baseline). A fresh DB is
 -- "already at the baseline"; `apply_pending_migrations` then applies only the
 -- post-baseline files in migrations/ that are not folded below.
 INSERT INTO schema_migrations (name) VALUES ('00000000T000000_baseline');
+INSERT INTO schema_migrations (name, rollback_safe) VALUES ('20261205T041500_schema-rollback-proof', true);
 
 -- Current reset anchor: the previous 8 migration names are folded into this schema.
 INSERT INTO schema_migrations (name) VALUES ('20261101T170000_schema-baseline');

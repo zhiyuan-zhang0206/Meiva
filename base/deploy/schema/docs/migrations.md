@@ -94,8 +94,8 @@ without that field has the original strict behavior. Known migrations and reset
 inventory still follow their original requirements. The raw ledger retains the
 expansion's name for a later upgrade. Startup, migration planning and fleet
 preflight read the ledger and minimum code version in one read-only,
-repeatable-read transaction. This version reads proofs and leaves their creation
-to the migration writer.
+repeatable-read transaction. The migration writer verifies each registered SQL digest before committing the
+proof in the same transaction as the DDL.
 
 Startup schema connections dial through `base.db.connect_url()`, whose
 transport posture includes a 5s `connect_timeout`, so dropped packets raise a

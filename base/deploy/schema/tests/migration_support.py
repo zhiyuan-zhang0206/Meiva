@@ -52,7 +52,7 @@ def schema_sql_stamped_migration_names() -> list[str]:
     import re
 
     return re.findall(
-        r"INSERT INTO schema_migrations \(name\) VALUES \('([^']+)'\)",
+        r"INSERT INTO schema_migrations \(name(?:, rollback_safe)?\) VALUES \('([^']+)'(?:, true)?\)",
         SCHEMA_SQL.read_text(),
     )
 

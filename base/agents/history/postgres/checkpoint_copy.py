@@ -68,10 +68,12 @@ def copy_checkpoint_chain(
     cur.execute(
         """
         WITH RECURSIVE chain AS (
-            SELECT * FROM checkpoints
+            SELECT checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata
+              FROM checkpoints
              WHERE thread_id = %(src)s AND checkpoint_id = %(ckpt)s
             UNION ALL
-            SELECT c.*
+            SELECT c.checkpoint_ns, c.checkpoint_id, c.parent_checkpoint_id, c.type,
+                   c.checkpoint, c.metadata
               FROM checkpoints c
               JOIN chain ON c.thread_id = %(src)s
                        AND c.checkpoint_id = chain.parent_checkpoint_id

@@ -155,6 +155,7 @@ dev = [
     # The locality checker, pinned to a release of its own repository; its rule data (`meizel.toml`,
     # `meizel.policy.toml`, `meizel.timing_baseline.json`) stays here.
     "meizel @ git+https://github.com/zhiyuan-zhang0206/meizel@80a977f48e9c74843918e77e5a4bc64041a6f4a7",
+    "pglast>=7.25,<8",
 ]
 
 [tool.ruff]

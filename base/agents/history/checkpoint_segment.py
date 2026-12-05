@@ -401,7 +401,8 @@ _QUOTE_TRANSACTION_TIMEOUT = "5s"
 
 _QUOTE_CHECKPOINT_COST_SQL = """
 WITH target AS (
-    SELECT * FROM checkpoints WHERE thread_id = %s AND checkpoint_ns = '' AND checkpoint_id = %s
+    SELECT thread_id, checkpoint_id, parent_checkpoint_id, checkpoint, metadata
+    FROM checkpoints WHERE thread_id = %s AND checkpoint_ns = '' AND checkpoint_id = %s
 ), payloads AS (
     SELECT octet_length(checkpoint::text) + octet_length(metadata::text) AS size FROM target
     UNION ALL
