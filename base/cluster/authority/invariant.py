@@ -25,6 +25,7 @@ from base.cluster.authority.catalog import (
     group_members,
     login_roles,
     memberships,
+    migration_ledger_writers,
     require_admin,
     role_facts,
     transitive_members,
@@ -33,7 +34,7 @@ from base.cluster.authority.checks import (
     check_membership_facts,
     check_owner_facts,
 )
-from base.cluster.authority.groups import group_violations, migration_ledger_violations
+from base.cluster.authority.groups import group_violations
 from base.cluster.authority.monitor import monitor_violations
 from base.cluster.authority.roles import verify_generation
 from base.host.db_authority.ledger import require_ledger
@@ -130,8 +131,10 @@ def check_invariant(
     ]
     violations += _membership_violations(conn, ledger)
     generation_roles = ledger.generation.roles if ledger.generation is not None else ()
-    violations += migration_ledger_violations(
-        conn, (ledger.groups.gateway, ledger.groups.runner, *generation_roles)
+    consumers = (ledger.groups.gateway, ledger.groups.runner, *generation_roles)
+    violations.extend(
+        f"{role} has privileges beyond SELECT on public.schema_migrations"
+        for role in migration_ledger_writers(conn, consumers)
     )
     violations += _auxiliary_violations(conn, ledger)
     violations += monitor_violations(conn, database=database)
