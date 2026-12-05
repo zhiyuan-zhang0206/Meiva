@@ -30,7 +30,6 @@ directory. The manifest is the single expression of the built-in policy
 |----------|---------|-------|---------|
 | `c9-daily-report` | cron `0 5 * * *` | product | **enabled** |
 | `debt-sweep-daily` | cron `30 6 * * *` | product | **enabled** |
-| `main-red-watch` | cron `*/5 * * * *` | product | **enabled** |
 | `runtime-invariant-watch` | cron `*/5 * * * *` | product | **enabled** |
 | `adversarial-eval-weekly` | cron `0 4 * * 3` | product | **enabled** |
 | `memory-arbiter` | cron `0 4,7 * * *` | product | **enabled** |
@@ -72,115 +71,6 @@ round emits `runtime_invariant_watch_round`, whose `rounds` counter drives
 glances, looks without a message, time in quiet hours), set against their quotas and their
 previous seven days, to the agents listed in `MEIVA_ATTENTION_REPORT_AGENTS`. It ships enabled
 and requires both an explicit `MEIVA_TIMEZONE` and at least one recipient; see [`base/agents/inbox/attention`](../base/agents/inbox/attention/README.md).
-
-The watch's ledger records the moment it started (`started_at`, set the first round a ledger exists, so
-also the first round after an upgrade from a ledger without it). A run created before that moment is
-recorded as read and never judged, whenever its stream is first read; a run created after it is judged
-as usual. No old red opens a card and no old green closes one (2026-12-05: fifteen cards, the oldest
-from 2026-08-31). At the start of every round a suspect without a card that is older than
-`MEIVA_MAIN_RED_WATCH_SUSPECT_WINDOW_HOURS` (72) is dropped with a round note, before any run is
-judged, so a new run's JUnit cannot review it into a card.
-
-`main-red-watch` answers whether `main` is green, now that nothing queues a
-merged tree. `ci.yml` runs on `pull_request`
-plus a nightly full run, so a merge starts no CI test; the `release-gate` verification that
-every push to `main` starts (read-only, one at a time), its six-hourly cron, the nightly verdict
-and that nightly full run are the evidence, and on
-2026-11-01 two scheduled gate runs went red on `main` with nobody watching. The
-release-gate and full CI listings accept push, schedule, and manual dispatch runs
-whose head repository is Meiva and whose head branch is `main`. Cron-slot history
-requires the schedule event. Every five minutes the watch reads the newest runs
-and tracks each confirmed red via **one**
-deduplicated GitHub Issue (label `main-red`, notifying the P0 lead with the Issue link on creation and auto-closing on recovery)
-that no green run of the same commit explains: a first named red with no later completed run of its workflow records
-"no re-check opportunity" and opens no card. The first later opportunity opens
-one review card with the exact JUnit result: passed, skipped, absent from the
-available bundles, or unreadable evidence. Workflow success alone does not
-prove that a case executed. A red that survives into a second run becomes a
-confirmed card — the tree need not move for it
-(`main` can stand still for days), because a run the watch has not read before
-is new evidence even on the same commit — and a green run that exercises it
-closes it. A review card is reused if that case later confirms; its next exact
-case green can close it even inside an otherwise failed workflow. The latest
-round event and Grafana table show the bounded suspect list, age at the snapshot,
-opportunities and re-check evidence. Three classes skip that two-run wait and open a
-card on the **first** sighting: a rerun red whose job also failed in the immediately
-preceding attempt, deterministic audit steps in `scheduled-audits.yml`
-(`AUDIT_CHECK_STEPS`, recorded as `FAILURE_CHECK` without incrementing `unnamed`,
-since a daily or weekly audit has no flaky test case to re-run), and a red the
-watch cannot name at all — when the log carries no failing case and the failing
-step is no workflow's declared check, the run is reported at once, because the doubt two runs answer — is this
-case flaky? — does not exist when the doubt is whether the watch can read the log
-at all. Its fingerprint is the job plus the step names, so one unreadable shape is
-one card, and the step name it carries is the entry a mapping would have to gain.
-An unreadable previous attempt leaves the rerun red suspected and adds a round note.
-The watch retains the highest attempt read for each of the 100 newest observed run IDs
-per workflow. This covers the 30-row listing even when reruns complete out of creation
-order. Red entries and each workflow's last green advance by creation time, with run
-ID breaking ties. An older rerun can add evidence without replacing a newer red.
-A newer green supersedes an older red of the same SHA when it covers the relevant
-tests, regardless of arrival order. The watch retains the 100 newest successful
-attempts per workflow for this check and for card commit ranges. On upgrade the
-current pages rebuild the old timestamp watermarks and SHA-only green baselines.
-Failures that happen around the suite rather than in it — a container that never
-pulled, a disk that filled — are recognised by their own markers and counted,
-never becoming a card. Each round
-emits `main_red_watch_round`, whose `rounds` field is mapped to the Prometheus
-counter `meiva_main_red_watch_round_rounds_total`; the Grafana rule
-`meiva-ops-main-red-watch-silent` fires when that counter has no sample for ten
-minutes (two missed slots), so a watch that stopped reporting reaches the alert
-inbox rather than silence. The suspect table on the Grafana dashboard reads the
-same event from Loki. A stream the
-watch has only just started reading gets one threshold of grace before its
-silence is reported — a nightly added today has no run on record because its
-cron has not come round yet — and a stream that cannot be read at all (a
-renamed workflow, a busy API) is one named note in the round, never the end of
-the round or of the process that would report it next time.
-
-JUnit evidence accepts both raw `test-results-` and final `verdict-junit-`
-publications. Both readers verify the current GitHub attempt before selecting
-its newest same-name artifact. Pytest `-aN.xml` denotes retries within that
-attempt; it does not identify a GitHub rerun. Missing publication ownership
-remains unknown.
-
-One unreadable stream is a note. A round that cannot read **two or more** of its
-streams, or a single stream that has been unreadable for **36 consecutive
-rounds** (three hours at this cadence), is a card: while that window lasts, a
-red on `main` opens nothing, so an empty card list means "nobody was reading",
-not "nothing is red". The card names the streams, quotes what each one answered
-and says that anything merged inside the window is unjudged rather than green;
-it closes on the first round that reads every stream again, and its closing line
-records the interval and whether the runs that landed inside it were actually
-re-read — a listing that cannot reach back over the window is reported as `NOT
-covered`, never as covered. One window is one card however many streams join it,
-and a single stream failing once stays a note, so a flaky API never becomes
-furniture on the board.
-
-Two things it reads run narrow checks rather than the test population:
-`scheduled-audits.yml` (the weekly dependency
-audit and nightly full-history secret scan, also watched for liveness under
-`NIGHTLY_STALE_AFTER`), and the `data plane (macOS)` job inside the nightly
-`ci.yml` verdict (two test directories, on a hosted Mac). Their reds are
-cards like any other, but they retire only on evidence that exercises them: a run
-that never collected the check is not evidence that it passes, and without that split
-the next Linux nightly — which runs the whole population without ever touching
-macOS or historical secret scans — would retire the card while the red stood. The failure and the entry
-carry that fact (`covers_full_suite`), and non-full-suite green runs also check
-`RunFacts.green_jobs` against `entry.job` so a multi-cron workflow run where one
-audit job succeeded while the other was `skipped` never closes the skipped job's card.
-
-Every workflow with a `schedule:` trigger is read here, and a test fails when a new one is not: a
-red timed run is otherwise silent, because no pull request waits on it. Five of them exist only to
-raise an alarm — `scheduled-audits.yml`, `update-model-pricing.yml`,
-`audit-branch-protection.yml`, the daily `random-order.yml` run and the nightly
-`clock-shift.yml` run (`_ALARM_WORKFLOWS`). Each red
-they can name opens a card on its **first** sighting: the two-run wait tells a flaky test from a
-broken one, and an order-dependent test found under one seed does not fail again under the next.
-They are outside the full-suite set, so a green `release-gate` or nightly never closes their cards;
-each closes on the green of its own job. Each has a liveness stream too (nightly threshold, or
-`WEEKLY_STALE_AFTER` for the Monday branch-protection audit), so a cron that stopped arriving is a
-card rather than silence. `audit-branch-protection.yml` keeps opening its own GitHub issue as well;
-no router sends an unlabeled issue anywhere, so the card is the signal that reaches the lead.
 
 - **product** schedules (adversarial evaluation, self-evolution, memory, model
   tracking, debt clearing, CI observability, harness CLI convergence) are Meiva's own
@@ -356,50 +246,6 @@ system rows default to the gateway when no machine is explicit.
   `cron` and `every` then advance from `max(slot, now)`, skipping older history.
   Stateful watches keep their window in workspace `state.json`, so a process
   boundary does not reset alert streaks.
-- **A cron that stops arriving is its own card, and the card publishes nothing.**
-  `release-gate.yml` is the only post-merge run that certifies the whole
-  population on a fixed cadence, and this repository's GitHub crons do not keep
-  it: in the three days to 2026-11-04 the six-hourly gate should have run twelve
-  times and ran six, the latest slot starting 1h48m late. The watch reads the
-  newest `event=schedule` run of that workflow each round
-  (`schedules/plans/watch/release_gate_slot.py`). Past
-  `RELEASE_GATE_SLOT_STALE_AFTER` (nine hours), with nothing of that workflow
-  running and commits uncertified, it opens one card. Nine hours is deliberately
-  not a whole number of slots: across this repository's 164 scheduled runs,
-  arrivals are late by 45m to 7h50m (median 4h34m), so the threshold is a
-  judgement about arrivals, and the five most recent gaps (4h09m, 8h09m, 9h59m,
-  8h49m, 13h21m) put nine hours between the slowest gap that was merely late and
-  the fastest gap that really missed a slot. The round never dispatches: `release-gate.yml` certifies on success,
-  so a dispatched run mints a `v*` tag and moves `channel/latest`, and a release
-  is the user's decision. The card names `main-typecheck.yml` as a type-only
-  coverage option that publishes nothing; such a dispatch does not restore the
-  cron. The watch dispatches neither workflow. A slot the gate would have skipped
-  anyway (nothing uncertified) opens no new card. An existing card closes only
-  when a strictly newer scheduled run appears, whether that run is red, green or
-  still busy. Manual/PR activity and channel progress keep an existing gap waiting.
-  The schedule-only listing verifies the anchored 24-hour window; empty, capped
-  or incomplete reads preserve the card as unreadable. The card also states how many
-  scheduled arrivals the last 24 hours should have contained and how many it found
-  (`_arrivals`), because that count is the one number a reader can check against
-  the workflow's own run list: one card is then judgeable on its own, without
-  waiting for an interval that happens to look suspicious.
-- **The slot leg fails alone.** Its two reads -- the cron's own starts and whether
-  the workflow is busy -- run inside `_slot_note`, not in the argument list of
-  `slot_round`, so one bad answer becomes one note on the round line instead of
-  an exception that leaves `fire` (which nothing catches) and takes the round's
-  heartbeat with it. On a failed read the leg is skipped rather than run with
-  `last_schedule_start=None`: that value means "never started", and a card built
-  from it would report a stopped cron on the strength of a failed read.
-  Skipping is a degradation, not silence: `SlotLedger.unreadable_rounds` counts
-  the consecutive rounds it lasted, the round line names it every third round
-  ("nothing is watching the slot while this lasts"), and the first readable round
-  afterwards says how long it was dark.
-- **A silent nightly says what to run.** The liveness note for `ci.yml` ends with
-  the dispatch that closes the gap -- `gh workflow run ci.yml --ref main`, the full
-  suite, which publishes nothing and takes about ten to fifteen minutes -- because
-  the stream carries `make_up=` in `schedules/jobs/watch/main-red-watch-schedule.py`.
-  A stream whose dispatch cost nobody has timed carries no `make_up` and reports
-  the silence alone, rather than naming a command with an invented price.
 - **A template change reaches a running cluster at the next gateway startup**
   (see "How built-ins get created"), or at once through
   `meiva schedules provision`. A resynced declarative schedule uses the new

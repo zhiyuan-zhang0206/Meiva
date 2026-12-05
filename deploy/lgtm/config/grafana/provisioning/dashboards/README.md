@@ -74,16 +74,14 @@ instant query takes the last value per day and percentile in a 26h lookback,
 so a missed run leaves a gap. Grafana turns the query's `percentile` values
 into the median and p90 columns.
 
-The dashboard now has 92 panel entries (82 panels + 10 row headers): core
+The dashboard now has 83 panel entries (75 panels + 8 row headers): core
 ids remain below 1000 (the four new stat tiles are 44–47), plugin ids are
 >= 1000 (the three plugin rows are 1001 / 1004 / 1007; their panels are
 1002–1013), host/data-plane panels are 2101–2112, the cost-analysis panels are
 38, 39, 41–43, the event panels are 2201–2203 (business/anomaly logs,
 event-type table, raw stream), the Fleet growth panels are 2301–2302
 (Max Agent ID + deriv rate, task #2010), and the PR-flow row is 2008 with
-panels 2401–2404 (task #2139). The Dev/CI row is 2009 and holds the main-red
-suspect table (2506); the CI-run sampler panels 2501–2505 were retired with
-their producer (task #7452). The
+panels 2401–2404 (task #2139). The
 duplicate plugin spawn-rate panel (1006) was removed because the Fleet
 summaries cover the same information.
 
@@ -282,12 +280,3 @@ slow-request rules R17/R18 (gateway fast-route p95 two-tier + turn-duration
 p95, `notify_im: "false"` labels — see the table, threshold calibration,
 and notification-channel notes in [`../alerting/README.md`](../alerting/README.md)).
 Alerts land in the gateway's `/api/alerts` (Task #1224).
-
-## Main-red review snapshot
-
-The main-red suspect table shows the latest round's oldest ten entries, with
-first-seen time, snapshot age, same-workflow opportunities, case evidence and
-task id. Its timestamp is the freshness indicator. An empty current slot must
-replace an earlier row; filtering blank slots happens after the latest round
-is selected, so resolved suspects are not resurrected from historical logs.
-The round event retains `suspects_dropped` for lists beyond the panel cap.

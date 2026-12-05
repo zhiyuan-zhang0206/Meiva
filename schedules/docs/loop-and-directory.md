@@ -31,7 +31,7 @@ use `state.json` for:
 
 - the database-stall three-sample window and alert cooldown;
 - QA keepalive failure streaks;
-- main-red and agent-watch observations;
+- agent-watch observations;
 - the self-evolution Tuesday-to-Friday follow-up arm; and
 - `meiva_usage` provider-rate-limit pacing.
 

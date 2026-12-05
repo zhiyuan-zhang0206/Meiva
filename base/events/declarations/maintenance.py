@@ -120,42 +120,6 @@ class AgentWatchRound(TypedDict):
 
 
 # meiva:note
-# One main-red-watch round: the fingerprints still open on `main`, how many cards this round
-# opened, how many failures were classified as infrastructure, and how many post-merge workflows
-# were past their staleness threshold. The heartbeat is the point: a schedule that stops taking its
-# rounds looks exactly like a schedule with nothing to report, so a missing round has to be visible
-# as a missing metric sample rather than as silence: `rounds` is always 1, the field
-# `METRIC_DISPOSITION` maps to the counter `meiva_main_red_watch_round_rounds_total`, and the Grafana
-# rule `meiva-ops-main-red-watch-silent` fires when that counter has no sample for ten minutes.
-# meiva:link base/events/docs/maintenance-payloads.md
-class TrunkRedWatchRound(TypedDict):
-    rounds: int
-    fingerprints: int
-    confirmed: int
-    infra: int
-    stale: int
-    # meiva:note
-    # Emitted since the round learned to count them, and missing from this declaration until
-    # 2026-11-08: the canonical types said four fields while the watch sent five. A declaration that
-    # already disagrees with the payload is the wrong place to add a sixth.
-    unnamed: int
-    # meiva:note
-    # The suspects the round carries, oldest first: fingerprint, first_seen_at, red_count and
-    # opportunities (task #6488). `suspects_dropped` says how many the cap left out, because a
-    # truncated list without a count reads as the whole set.
-    suspects: NotRequired[list[dict[str, object]]]
-    suspects_dropped: NotRequired[int]
-    # meiva:note
-    # `stale` counts every stream that gave no usable judgement, and that includes a workflow that
-    # read fine but has not run -- silence is not blindness. The blindness card needs the narrower
-    # number, so the round now states it: `unreadable` counts reads that raised, and `stream_errors`
-    # names each one with its message (bounded to one entry per stream and 160 characters). Without
-    # it, "stale: 4" is a count nobody can diagnose without the schedule's log (task #6523).
-    unreadable: NotRequired[int]
-    stream_errors: NotRequired[list[dict[str, object]]]
-
-
-# meiva:note
 # One external harness CLI convergence round: status ("ok" | "failed" | "skipped"),
 # count of updated CLIs, count of failed CLIs, reason (when skipped), and list of CLI outcomes.
 # meiva:link base/events/docs/maintenance-payloads.md
@@ -255,12 +219,6 @@ EVENTS: dict[str, EventSpec] = {
         "daily CI-minute reconciliation totals (C9)",
         payload=CiUsageDaily,
         site="schedules/jobs/c9_report.py:report_day (positional emit)",
-    ),
-    "main_red_watch_round": telemetry_event(
-        "main_red_watch_round",
-        "one main-red-watch round — open fingerprints, cards opened, infra failures, stale schedules",
-        payload=TrunkRedWatchRound,
-        site="schedules/main-red-watch-schedule.py:watch_round (via emit_system_event)",
     ),
     "runtime_invariant_watch_round": telemetry_event(
         "runtime_invariant_watch_round",

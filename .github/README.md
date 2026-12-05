@@ -30,9 +30,9 @@ carries the timings to CI.
 
 Runs the native shards and static groups of the full suite with every test shuffled under a
 printed seed (`pytest-random-order`, opt-in: nothing else in CI shuffles). It finds tests that
-leave process-global state behind and pass only in the fixed order. Informational: it is not
-required by any gate; a red run is the alert, and its summary lists the failed tests and the seed
-to reproduce with (`gh workflow run random-order.yml -f seed=<seed>`).
+leave process-global state behind and pass only in the fixed order. A failure opens or
+updates an issue. The run summary lists the failed tests and the seed to reproduce with
+(`gh workflow run random-order.yml -f seed=<seed>`).
 
 ### `workflows/clock-shift.yml` — nightly clock-shift backend run
 
@@ -40,8 +40,7 @@ Runs the native shards and static groups of the full suite at six wall-clock poi
 Asia/Shanghai and America/Los_Angeles, each at 23:30 and 00:30, `pytest --clock-at`), judged by
 `tests/clock_shift_baseline.txt`: a failure outside the baseline turns the job red. It finds
 behaviour that depends on the time of day and was not in a pull request's own shifted rerun
-(`tests/fixtures/docs/clock-shift.md`). Informational: not a required check; a red run is the alert,
-read by `main-red-watch`.
+(`tests/fixtures/docs/clock-shift.md`). The nightly result updates a GitHub issue.
 
 ### `workflows/ci-app.yml` — path-filtered native app gate
 
@@ -68,11 +67,9 @@ unified `client-v<version>` release for both native clients. See
 [host versioning](../docs/conventions/engineering/host-versioning.md) and the
 [Git-only cluster release decision](../docs/decisions/engineering/tooling/2026-11-07-cluster-releases-stay-git-only.md).
 
-`release-gate.yml` also publishes, so a cron slot GitHub never started cannot be
-filled by dispatching it. `workflows/main-typecheck.yml` is the check-only
-backfill: `workflow_dispatch` only (optional `ref`, default `main`), `contents:
-read`, one hosted-runner job that runs the full `basedpyright` and the pyright
-test-environment drift check, and no step that tags, pushes or releases.
+`workflows/main-typecheck.yml` runs full `basedpyright` and the pyright test-environment
+drift check with read-only permissions. Dispatch it with an optional `ref` that defaults to
+`main`.
 
 ### Native client build and release
 

@@ -23,9 +23,3 @@ The script root and the watch schedules supply standard-library subprocess.run, 
 60-second command timeouts, inherited environment/cwd and the sampler's rc policy.
 PR-flow timeline exhaustion is reported as truncation. Collection, cache writes
 and event emission run their real owners.
-
-`runs_api.py` owns one read-only `gh api` call with bounded transient-error
-retries and request accounting. A watch schedule's direct workflow query
-(`schedules/jobs/watch/api_read.py`) calls it with the standard process
-transport and the required Timers port, without loading clock configuration
-and without changing the slot callback shape.

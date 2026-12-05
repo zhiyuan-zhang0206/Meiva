@@ -24,8 +24,7 @@ The JSONL mirror and Loki keep every event.
   forgets the mark fails the test instead of reading an empty set.
 - The judgment runs both ways (2026-11-07, task #6400): every `persist=True` event must be named
   by one of those readers, so a declaration without a reader fails instead of paying for rows no
-  query answers. A reader the scan cannot see is not an exemption — `main_red_watch_round`'s
-  query names its event literally for this reason, where it used to bind it as a parameter. Two
+  query answers. Queries name their events literally so the test can find their readers. Two
   events whose consumer is still being decided (`schedule_not_progressing`,
   `llm_usage_metering_failed`) sit in the test's debt table, in the `meizel.toml` shape: an
   `owner` and the `until` that ends the wait, and a companion test deletes an entry the moment a

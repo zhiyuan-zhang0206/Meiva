@@ -10,8 +10,7 @@
 # in the shard (`--random-order-bucket=global`, so tests of different files interleave within a
 # worker) with a seed printed in the run, then reports which tests failed.
 #
-# It is an alarm and nothing else: it runs on no pull request, is not a required check, and
-# `release-gate.yml` and `main-red-watch` read other workflows. A red run is the alert. The shards
+# The nightly result updates a GitHub issue. The shards
 # are the same eight whole-file groups `ci.yml` runs (same plan, same pytest arguments, minus
 # coverage and the retry that would hide an order-dependent failure), so a shard here is the
 # `ci.yml` shard of the same number with a different order. The static-environment tests run in
