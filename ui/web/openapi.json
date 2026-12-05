@@ -2766,16 +2766,10 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "maximum": 200,
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ],
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 100,
               "title": "Limit"
             }
           },
@@ -18309,6 +18303,18 @@
           "seen": {
             "type": "boolean",
             "title": "Seen"
+          },
+          "body_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "temporarily_unavailable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body State"
           }
         },
         "additionalProperties": false,

@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -39,6 +40,10 @@ class PublishMessage(BaseModel):
         return self
 
 
+def _omit_unset_body_state(state: str | None) -> bool:
+    return state is None
+
+
 class UserMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str | None
@@ -49,6 +54,9 @@ class UserMessage(BaseModel):
     source_key: str
     created_at: datetime
     seen: bool
+    body_state: Literal["temporarily_unavailable"] | None = Field(
+        default=None, exclude_if=_omit_unset_body_state
+    )
 
 
 class MarkSeen(BaseModel):

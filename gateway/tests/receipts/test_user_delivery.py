@@ -418,9 +418,13 @@ def test_reference_keeps_identity_unread_and_outbox_contains_no_reply(
         ).fetchall()
         assert notices == [("A reply is ready to read.",)]
     with gateway_test_client() as client:
-        assert client.get(f"/api/agents/{aid}/user-messages").status_code == 503
+        feed = client.get(f"/api/agents/{aid}/user-messages")
+        assert feed.status_code == 200
+        [unavailable] = UserMessageFeed.model_validate(feed.json()).items
+        assert unavailable.id == original.id
+        assert unavailable.body_state == "temporarily_unavailable" and unavailable.content is None
         marked = client.post(
-            seen_path(aid), json={"up_to_id": original.id}, headers=headers("mark")
+            seen_path(aid), json={"up_to_id": unavailable.id}, headers=headers("mark")
         )
         assert marked.status_code == 200 and marked.json()["seen_id"] == original.id
         assert client.get(f"/api/agents/{aid}/user-messages?pending=true").json()["items"] == []

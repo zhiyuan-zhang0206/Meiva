@@ -288,17 +288,12 @@ def _sealed_batch_block(
         return None
     if span_end - max(0, span_start - 1) > MAX_BLOCK_BYTES:
         raise RecordReadBudgetError("The sealed locator span exceeds the read budget")
-    window_start = span_start
     lookback = min(
         BLOCK_BYTES,
         span_start - batch.floor,
         max(0, MAX_BLOCK_BYTES - (span_end - span_start) - 1),
     )
-    if lookback > 0:
-        prior = file.rows_before(span_start, lookback)
-        if batch.floor <= prior.start <= span_start:
-            window_start = prior.start
-    return file.sealed_rows(window_start, span_end)
+    return file.sealed_rows(span_start, span_end, lookback=lookback)
 
 
 def read_sealed_record_bodies(
