@@ -22,6 +22,7 @@ from base.agents.runtime_events.pending_publication import (
     warn_reply_digest_mismatches,
     warn_unattributed_publications,
 )
+from base.agents.runtime_events.record_publication import record_publication_start
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
 from base.agents.runtime_events.timing import BlockIdentity, BlockObservation, ObservationLedger
 from base.api_contracts.runtime_event import RuntimeEventKind
@@ -209,6 +210,7 @@ async def append_batches[Row](
 @dataclass(frozen=True)
 class _ActiveRecordBinding:
     binding_id: UUID
+    legacy_settled_cut: int
 
 
 async def reconcile_record_publications(
@@ -230,8 +232,9 @@ async def reconcile_record_publications(
             conn,
             _ActiveRecordBinding,
             """
-            SELECT b.binding_id FROM runtime_record_bindings b
-            WHERE b.agent_id=%s AND b.epoch=%s AND b.state='active'
+            SELECT b.binding_id, w.legacy_settled_cut FROM runtime_record_bindings b
+            JOIN runtime_source_watermarks w USING (binding_id)
+            WHERE b.agent_id=%s AND b.epoch=%s AND b.state='active' AND w.source_kind='record'
               AND concat(b.epoch, '/', b.harness, '/', b.session_id)=%s
               AND EXISTS (
                   SELECT 1 FROM runtime_source_facts f
@@ -243,8 +246,17 @@ async def reconcile_record_publications(
         )
         if binding is None:
             return
+        boundary = await record_publication_start(
+            conn, binding.binding_id, binding.legacy_settled_cut, ()
+        )
         resolution = await resolve_pending_publications(
-            conn, binding.binding_id, agent_id, mode, observations, ended_turn=ended_turn
+            conn,
+            binding.binding_id,
+            agent_id,
+            mode,
+            observations,
+            boundary=boundary,
+            ended_turn=ended_turn,
         )
         _ = await append_batches(
             conn, incarnation, scope.epoch, scope.context_id, (), resolution.effects

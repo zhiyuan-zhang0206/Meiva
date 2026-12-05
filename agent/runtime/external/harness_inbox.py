@@ -452,7 +452,7 @@ async def remember_record_inputs(ctx: MeivaContext, agent_id: int, keys: Sequenc
     pool = ctx.ops_pool
     incarnation = ctx.original_incarnation
     lease = incarnation.write_lease if incarnation is not None else None
-    if pool is None or lease is None or lease.epoch is None or not keys:
+    if pool is None or lease is None or lease.harness == "meiva" or lease.epoch is None or not keys:
         return
     async with async_write_transaction(pool) as conn:
         marker = await conn.execute(

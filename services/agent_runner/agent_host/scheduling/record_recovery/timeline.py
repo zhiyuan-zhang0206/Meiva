@@ -237,6 +237,8 @@ class RecordTimeline:
             tuple(sorted(settlement.pending)),
             tuple(settlement.file_derived.items()),
             sum(isinstance(event, UntimedRecoveredEvent) for event in events),
+            resolution.digest_mismatches,
+            resolution.unresolved,
         )
 
     async def _resolve_publications(
@@ -294,10 +296,10 @@ class RecordTimeline:
 
 def _verified_inputs(
     projected: Projected, row_digests: Mapping[int | None, str]
-) -> tuple[tuple[int, str, str, str | None], ...]:
+) -> tuple[tuple[int, str, str], ...]:
     return tuple(
-        (offset, key, digest, turn)
-        for offset, key, turn in projected.input_positions
+        (offset, key, digest)
+        for offset, key in projected.input_positions
         if (digest := row_digests.get(offset)) is not None
     )
 
@@ -422,14 +424,14 @@ class _RecordSettlement:
     pending: set[str] = field(default_factory=set)
     file_derived: dict[str, int] = field(default_factory=dict)
     publication_floor: int | None = None
-    unattributed: list[tuple[EffectIntent, int, str, str | None]] = field(default_factory=list)
+    unattributed: list[tuple[EffectIntent, int, str]] = field(default_factory=list)
 
     def configure_publication(self, boundary: RecordPublicationBoundary, floor: int) -> None:
         if boundary.admission:
             self.publication_floor = floor
 
     async def remember_publications(self, conn: AsyncConnection, binding_id: UUID) -> None:
-        for intent, offset, text_digest, provider_turn in self.unattributed:
+        for intent, offset, text_digest in self.unattributed:
             if intent.source_key is not None:
                 await remember_pending_publication(
                     conn,
@@ -438,7 +440,6 @@ class _RecordSettlement:
                     intent.business_key,
                     offset,
                     text_digest,
-                    provider_turn,
                 )
 
     def attribute_reply(
@@ -446,13 +447,12 @@ class _RecordSettlement:
         intent: EffectIntent,
         offset: int,
         text_digest: str | None,
-        provider_turn: str | None,
         publication_start: int | None,
     ) -> bool:
         if self.publication_floor is None:
             return _after_publication_boundary(offset, publication_start)
         if offset >= self.publication_floor and text_digest is not None:
-            self.unattributed.append((intent, offset, text_digest, provider_turn))
+            self.unattributed.append((intent, offset, text_digest))
         return False
 
     def admit(
@@ -639,9 +639,7 @@ def _reply_intent(
         return intent if _after_publication_boundary(row.offset, publication_start) else None
     return (
         intent
-        if settlement.attribute_reply(
-            intent, row.offset, text_digest, entry.turn, publication_start
-        )
+        if settlement.attribute_reply(intent, row.offset, text_digest, publication_start)
         else None
     )
 

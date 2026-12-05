@@ -64,7 +64,7 @@ class Projected:
     closed_turn_offsets: tuple[int, ...] = ()
     input_turns: tuple[tuple[str, str], ...] = ()
     active_turn: str | None = None
-    input_positions: tuple[tuple[int, str, str | None], ...] = ()
+    input_positions: tuple[tuple[int, str], ...] = ()
 
 
 class RecordProjector:

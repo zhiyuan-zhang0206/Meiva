@@ -86,14 +86,13 @@ async def _record_boundaries(
 class RecordPublicationBoundary:
     offset: int | None
     admission: bool
-    provider_turn: str | None = None
 
 
 async def record_publication_start(
     conn: AsyncConnectionLike,
     binding_id: UUID,
     legacy_cut: int,
-    record_inputs: Sequence[tuple[int, str, str, str | None]],
+    record_inputs: Sequence[tuple[int, str, str]],
 ) -> RecordPublicationBoundary:
     required, recorded = await _record_boundaries(conn, binding_id)
     if required is None:
@@ -101,9 +100,7 @@ async def record_publication_start(
     if recorded is not None:
         return RecordPublicationBoundary(max(legacy_cut, recorded), admission=True)
     inputs = {
-        pos: (_SENT_PREFIX + key, digest, turn)
-        for pos, key, digest, turn in record_inputs
-        if pos >= required
+        pos: (_SENT_PREFIX + key, digest) for pos, key, digest in record_inputs if pos >= required
     }
     if not inputs:
         return RecordPublicationBoundary(None, admission=True)
@@ -112,10 +109,10 @@ async def record_publication_start(
         SELECT fact_key FROM runtime_source_facts
         WHERE binding_id=%s AND source_kind='record' AND fact_key=ANY(%s)
         """,
-        (binding_id, [key for key, _, _ in inputs.values()]),
+        (binding_id, [key for key, _ in inputs.values()]),
     )
     sent = {row[0] for row in await result.fetchall()}
-    matched = min((pos for pos, (key, _, _) in inputs.items() if key in sent), default=None)
+    matched = min((pos for pos, (key, _) in inputs.items() if key in sent), default=None)
     if matched is None:
         return RecordPublicationBoundary(None, admission=True)
     _ = await conn.execute(
@@ -127,6 +124,4 @@ async def record_publication_start(
         """,
         (binding_id, _RECORDED, inputs[matched][1], matched),
     )
-    return RecordPublicationBoundary(
-        max(legacy_cut, matched), admission=True, provider_turn=inputs[matched][2]
-    )
+    return RecordPublicationBoundary(max(legacy_cut, matched), admission=True)

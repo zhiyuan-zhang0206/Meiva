@@ -100,6 +100,10 @@ class ObservationLedger:
             coverage.now = None
             self._report_if_settled(turn_id, coverage)
 
+    def turn_closed(self, turn_id: str) -> bool:
+        coverage = self._turns.get(turn_id)
+        return coverage is not None and coverage.closed
+
     def active_upper_bound(self, turn_id: str) -> datetime | None:
         coverage = self._turns.get(turn_id)
         return truncate_utc_ms(coverage.now()) if coverage is not None and coverage.now else None
@@ -143,16 +147,12 @@ class ObservationLedger:
         return self._blocks.get(identity)
 
     def match_reply(
-        self, agent_id: int, block_id: str, turn_id: str | None, digest: str
+        self, agent_id: int, block_id: str, turn_id: str | None, digest: str | None = None
     ) -> tuple[BlockIdentity, BlockObservation] | None:
         if turn_id is not None:
             identity = BlockIdentity(turn_id, "reply", block_id)
-            coverage = self._turns.get(turn_id)
-            if (
-                coverage is not None
-                and coverage.agent_id == agent_id
-                and (reading := self.get(identity)) is not None
-                and reading.reply_digest == digest
+            if (reading := self.get(identity)) is not None and self._is_reply_match(
+                agent_id, identity, reading, digest
             ):
                 return identity, reading
         matches = [
@@ -160,11 +160,20 @@ class ObservationLedger:
             for identity, reading in self._blocks.items()
             if identity.kind == "reply"
             and identity.block_id == block_id
-            and reading.reply_digest == digest
-            and (coverage := self._turns.get(identity.turn_id)) is not None
-            and coverage.agent_id == agent_id
+            and self._is_reply_match(agent_id, identity, reading, digest)
         ]
         return matches[0] if len(matches) == 1 else None
+
+    def _is_reply_match(
+        self, agent_id: int, identity: BlockIdentity, reading: BlockObservation, digest: str | None
+    ) -> bool:
+        coverage = self._turns.get(identity.turn_id)
+        return (
+            coverage is not None
+            and coverage.agent_id == agent_id
+            and reading.reply_digest is not None
+            and (digest is None or reading.reply_digest == digest)
+        )
 
     def acknowledge(self, identities: Iterable[BlockIdentity]) -> None:
         for identity in identities:

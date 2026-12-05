@@ -13,7 +13,7 @@ from base.agents.runtime_events.model import (
     publication_receipt_digest,
 )
 from base.agents.runtime_events.record_publication import RecordPublicationBoundary
-from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger
+from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_all
 from base.log import logger
@@ -36,11 +36,8 @@ class PendingPublication:
     duplicate: bool
     text_digest: str
 
-    def matches_turn(self, provider_turn: str) -> bool:
-        return self.fact_key.split(":", 3)[2] == _provider_turn_key(provider_turn)
-
     def effect(self, mode: UserDeliveryMode) -> EffectIntent:
-        business_key = self.fact_key.split(":", 3)[3]
+        business_key = self.fact_key.split(":", 2)[2]
         return EffectIntent(
             kind=EffectKind.PUBLICATION,
             source_key=urlsafe_b64encode(self.source_key).decode("ascii").rstrip("="),
@@ -52,12 +49,6 @@ class PendingPublication:
         )
 
 
-def _provider_turn_key(provider_turn: str | None) -> str:
-    return (
-        "" if provider_turn is None else urlsafe_b64encode(provider_turn.encode()).decode("ascii")
-    )
-
-
 async def remember_pending_publication(
     conn: AsyncConnection,
     binding_id: UUID,
@@ -65,9 +56,8 @@ async def remember_pending_publication(
     business_key: str,
     offset: int,
     text_digest: str,
-    provider_turn: str | None,
 ) -> None:
-    key = f"{_PENDING}{key_bytes(source_key).hex()}:{_provider_turn_key(provider_turn)}:{business_key}"
+    key = f"{_PENDING}{key_bytes(source_key).hex()}:{business_key}"
     _ = await conn.execute(
         """
         INSERT INTO runtime_source_facts
@@ -109,7 +99,7 @@ async def pending_publications(
           AND NOT EXISTS (
             SELECT 1 FROM agent_runtime_effects p
             WHERE p.agent_id=e.agent_id AND p.kind='publication'
-              AND p.business_key=substring(f.fact_key from '^[^:]*:[^:]*:[^:]*:(.*)$')
+              AND p.business_key=substring(f.fact_key from '^[^:]*:[^:]*:(.*)$')
           )
         ORDER BY e.start_pos, e.seq
         """,
@@ -146,7 +136,7 @@ async def resolve_pending_publications(
     mode: UserDeliveryMode,
     observations: ObservationLedger | None,
     *,
-    boundary: RecordPublicationBoundary | None = None,
+    boundary: RecordPublicationBoundary,
     ended_turn: UUID | None = None,
 ) -> PublicationResolution:
     if mode is UserDeliveryMode.SDK:
@@ -167,18 +157,17 @@ async def resolve_pending_publications(
         )
         if evidence == "duplicate":
             duplicates.append(row)
-        elif evidence == "confirmed" or _after_input(row, boundary):
+        elif evidence == "confirmed" or (evidence == "unknown" and _after_input(row, boundary)):
             effects.append(row.effect(mode))
             published_blocks.add(row.block_id)
         else:
             waiting.append(row)
     _ = await _report_candidates(conn, binding_id, duplicates, prefix=_DUPLICATE)
-    if ended_turn is None or observations is None:
-        return PublicationResolution(tuple(effects))
-    fallback, unresolved = await _finish_unclaimed_replies(
-        conn, binding_id, ended_turn, observations, waiting, consumed, published_blocks
+    fallback = await _finish_unclaimed_replies(
+        conn, binding_id, agent_id, observations, waiting, boundary, consumed, published_blocks
     )
     effects.extend(row.effect(mode) for row in fallback)
+    unresolved = _remaining_unresolved(waiting, fallback, observations, agent_id, ended_turn)
     return PublicationResolution(
         tuple(effects),
         tuple(await _report_candidates(conn, binding_id, unresolved, prefix=_REPORTED)),
@@ -186,73 +175,93 @@ async def resolve_pending_publications(
     )
 
 
+def _remaining_unresolved(
+    waiting: Sequence[PendingPublication],
+    fallback: Sequence[PendingPublication],
+    observations: ObservationLedger | None,
+    agent_id: int,
+    ended_turn: UUID | None,
+) -> list[PendingPublication]:
+    resolved = {row.fact_key for row in fallback}
+    return [
+        row
+        for row in waiting
+        if row.fact_key not in resolved
+        and (ended_turn is not None or _closed_reply_turn(observations, agent_id, row) is not None)
+    ]
+
+
 @dataclass(frozen=True)
 class _PublishedBlock:
     block_id: UUID
+    turn_id: UUID | None
 
 
 async def _finish_unclaimed_replies(
     conn: AsyncConnection,
     binding_id: UUID,
-    turn: UUID,
-    observations: ObservationLedger,
+    agent_id: int,
+    observations: ObservationLedger | None,
     waiting: Sequence[PendingPublication],
+    boundary: RecordPublicationBoundary,
     consumed: dict[str, dict[str, _ConsumedObservation]],
     published_blocks: set[UUID],
-) -> tuple[list[PendingPublication], list[PendingPublication]]:
-    candidates: dict[UUID, list[PendingPublication]] = {}
+) -> list[PendingPublication]:
+    if observations is None:
+        return []
+    candidates: dict[tuple[str, UUID], list[PendingPublication]] = {}
     for row in waiting:
-        if _unclaimed_reply(row, str(turn), observations, consumed, published_blocks):
-            candidates.setdefault(row.block_id, []).append(row)
-    unique = [rows[0] for rows in candidates.values() if len(rows) == 1]
-    published = await _already_published_blocks(conn, binding_id, turn, unique)
-    fallback = [row for row in unique if row.block_id not in published]
-    for row in fallback:
-        await _consume_observation(conn, binding_id, row, str(turn))
-    matched = {row.fact_key for row in fallback}
-    return fallback, [row for row in waiting if row.fact_key not in matched]
+        if row.block_id in published_blocks or not _after_input(row, boundary):
+            continue
+        turn = _closed_reply_turn(observations, agent_id, row)
+        if turn is not None and turn not in consumed[str(row.block_id)]:
+            candidates.setdefault((turn, row.block_id), []).append(row)
+    unique = [(turn, rows[0]) for (turn, _), rows in candidates.items() if len(rows) == 1]
+    published = await _already_published_blocks(conn, binding_id, [row for _, row in unique])
+    fallback: list[PendingPublication] = []
+    for turn, row in unique:
+        if _PublishedBlock(row.block_id, UUID(turn)) in published:
+            continue
+        if _PublishedBlock(row.block_id, None) in published:
+            continue
+        _ = await _consume_observation(conn, binding_id, row, turn)
+        fallback.append(row)
+    return fallback
 
 
-def _unclaimed_reply(
-    row: PendingPublication,
-    turn: str,
-    observations: ObservationLedger,
-    consumed: dict[str, dict[str, _ConsumedObservation]],
-    published_blocks: set[UUID],
-) -> bool:
-    if row.block_id in published_blocks or turn in consumed.get(str(row.block_id), {}):
-        return False
-    reading = observations.get(BlockIdentity(turn, "reply", str(row.block_id)))
-    return reading is not None and reading.reply_digest is not None
+def _closed_reply_turn(
+    observations: ObservationLedger | None, agent_id: int, row: PendingPublication
+) -> str | None:
+    if observations is None:
+        return None
+    turn = str(row.turn_id) if row.turn_id is not None else None
+    match = observations.match_reply(agent_id, str(row.block_id), turn)
+    if match is not None and observations.turn_closed(match[0].turn_id):
+        return match[0].turn_id
+    return None
 
 
 async def _already_published_blocks(
-    conn: AsyncConnection, binding_id: UUID, turn: UUID, rows: Sequence[PendingPublication]
-) -> set[UUID]:
+    conn: AsyncConnection, binding_id: UUID, rows: Sequence[PendingPublication]
+) -> set[_PublishedBlock]:
     if not rows:
         return set()
-    return {
-        row.block_id
-        for row in await aquery_all(
+    return set(
+        await aquery_all(
             conn,
             _PublishedBlock,
             """
-            SELECT DISTINCT e.block_id
-            FROM agent_runtime_events e JOIN agent_runtime_effects p USING (agent_id, source_key)
-            WHERE e.binding_id=%s AND p.kind='publication' AND e.block_id=ANY(%s)
-              AND (e.turn_id=%s OR e.turn_id IS NULL)
-            """,
-            (binding_id, [row.block_id for row in rows], turn),
+        SELECT DISTINCT e.block_id,e.turn_id
+        FROM agent_runtime_events e JOIN agent_runtime_effects p USING (agent_id, source_key)
+        WHERE e.binding_id=%s AND p.kind='publication' AND e.block_id=ANY(%s)
+        """,
+            (binding_id, [row.block_id for row in rows]),
         )
-    }
-
-
-def _after_input(row: PendingPublication, boundary: RecordPublicationBoundary | None) -> bool:
-    if boundary is None or boundary.offset is None:
-        return False
-    return row.start_pos >= boundary.offset or (
-        boundary.provider_turn is not None and row.matches_turn(boundary.provider_turn)
     )
+
+
+def _after_input(row: PendingPublication, boundary: RecordPublicationBoundary) -> bool:
+    return boundary.admission and boundary.offset is not None and row.start_pos > boundary.offset
 
 
 async def _consumed_observations(
@@ -280,7 +289,7 @@ async def _observe_publication(
     row: PendingPublication,
     observations: ObservationLedger | None,
     consumed: dict[str, dict[str, _ConsumedObservation]],
-) -> Literal["confirmed", "duplicate", "unknown"]:
+) -> Literal["confirmed", "duplicate", "mismatch", "unknown"]:
     block = str(row.block_id)
     turn = str(row.turn_id) if row.turn_id is not None else None
     prior = consumed.setdefault(block, {})
@@ -291,7 +300,11 @@ async def _observe_publication(
     )
     if match is None:
         saved = prior.get(turn) if turn is not None else _unique_observation(prior)
-        return _prior_attribution(row, saved)
+        if saved is not None:
+            return _prior_attribution(row, saved)
+        if observations is not None and observations.match_reply(agent_id, block, turn) is not None:
+            return "mismatch"
+        return "unknown"
     identity, _ = match
     if (saved := prior.get(identity.turn_id)) is not None:
         return _prior_attribution(row, saved)
@@ -320,10 +333,10 @@ def _unique_observation(prior: dict[str, _ConsumedObservation]) -> _ConsumedObse
 
 
 def _prior_attribution(
-    row: PendingPublication, prior: _ConsumedObservation | None
-) -> Literal["confirmed", "duplicate", "unknown"]:
-    if prior is None or row.text_digest != prior.content_digest:
-        return "unknown"
+    row: PendingPublication, prior: _ConsumedObservation
+) -> Literal["confirmed", "duplicate", "mismatch", "unknown"]:
+    if row.text_digest != prior.content_digest:
+        return "mismatch"
     return "confirmed" if row.start_pos == prior.source_offset else "duplicate"
 
 
