@@ -215,56 +215,46 @@ function displaySkillName(name: string): string {
   return name === "*" ? name : name.replace(/_/g, "-");
 }
 
-// meiva:note
-// llm_model is not an override a reader compares — it is the agent's own state, shown in
-// Liveness beside its harness (user 2026-10-21). Every other key stays.
-// meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-const CONFIG_OVERLAY_HIDDEN_KEYS = new Set(["llm_model"]);
-
-export function ConfigOverlaySection({ inspect }: { inspect: AgentInspectLive }) {
-  const entries = Object.entries(inspect.config_overlay).filter(([key]) => !CONFIG_OVERLAY_HIDDEN_KEYS.has(key));
+export function ConfigurationSection({ harness, inspect }: { harness?: Harness; inspect: AgentInspectLive }) {
+  const { llm_model: model, ...overlay } = inspect.config_overlay;
+  const entries = Object.entries(overlay);
   const t = useTranslations("inspector");
-  if (entries.length === 0) return null;
-
   return (
     <Section icon={<SlidersHorizontal className="size-3" />} title={t("sectionConfigOverlay")}>
-      <dl className="space-y-1">
-        {entries.map(([k, v]) => (
-          <div
-            key={k}
-            className="rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11px] leading-[16px]"
-          >
-            <dt className="break-all text-[10.5px] text-muted-foreground">{k}</dt>
-            <dd className="mt-0.5 break-all text-foreground dark:text-[#f0ede7]">{formatValue(SKILL_LIST_KEYS.has(k) && Array.isArray(v) ? v.map(displaySkillName) : v)}</dd>
-          </div>
-        ))}
-      </dl>
+      <div className="grid grid-cols-2 gap-1">
+        <Metric label={t("metricHarness")} value={harness ? harnessLabel(harness) : "—"} />
+        <Metric label={t("metricModel")} value={typeof model === "string" ? modelLabel(model) : "—"} />
+      </div>
+      {entries.length > 0 && (
+        <dl className="space-y-1">
+          {entries.map(([k, v]) => (
+            <div
+              key={k}
+              className="rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11px] leading-[16px]"
+            >
+              <dt className="break-all text-[10.5px] text-muted-foreground">{k}</dt>
+              <dd className="mt-0.5 break-all text-foreground dark:text-[#f0ede7]">{formatValue(SKILL_LIST_KEYS.has(k) && Array.isArray(v) ? v.map(displaySkillName) : v)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </Section>
   );
 }
 
 export function LivenessSection({
-  harness,
   inspect,
   pending,
   errorMessage,
   fetching,
   onRetry,
 }: {
-  harness?: Harness;
   inspect: AgentInspectLive | undefined;
   pending: boolean;
   errorMessage: string;
   fetching: boolean;
   onRetry: () => void;
 }) {
-  // meiva:note
-  // Which harness runs the agent and which model it was born on belong to the agent's
-  // current state, not to its configuration overrides: the title bar stopped naming the
-  // harness (user 2026-10-21), and the overlay's llm_model row is hidden below, so the
-  // two facts a reader checks first sit together here.
-  // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-  const model = typeof inspect?.config_overlay.llm_model === "string" ? inspect.config_overlay.llm_model : undefined;
   const offline = inspect?.liveness_state === "offline";
   const t = useTranslations("inspector");
   const tStatus = useTranslations("agentRow");
@@ -292,8 +282,6 @@ export function LivenessSection({
             label={t("metricCreated")}
             value={`${formatRelative(inspect.spawned_at, now, { capitalize: true })}, ${formatAbsolute(inspect.spawned_at)}`}
           />
-          <Metric label={t("metricHarness")} value={harness ? harnessLabel(harness) : "—"} />
-          <Metric label={t("metricModel")} value={model === undefined ? "—" : modelLabel(model)} />
           <Metric label={t("metricMachine")} value={inspect.machine} />
           <Metric
             label={t("metricStatus")}

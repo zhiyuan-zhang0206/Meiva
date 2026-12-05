@@ -4,10 +4,11 @@ import { Maximize2, Minimize2, PanelLeft, PanelRight, ScanSearch, X } from "luci
 import { useTranslations } from "next-intl";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
+import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { isOngoingTab, machineOf, ongoingTab, sameFile, useWorkspaceFileStore, type WorkspaceFileTarget } from "@/lib/context/workspace-file-store";
 import { cn } from "@/lib/format/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { COLUMN_TITLE_BAR_CLASS, FLEX, MIN_W_0 } from "@/lib/layout/layout";
+import { COLUMN_TITLE_BAR_CLASS, FLEX, ICON_SIZE_CLASS, MIN_W_0 } from "@/lib/layout/layout";
 
 const EMPTY: WorkspaceFileTarget[] = [];
 
@@ -20,7 +21,6 @@ const tabClass = (active: boolean) => cn(
   active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
   FLEX,
 );
-const iconButton = "shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground";
 
 // meiva:note
 // The panel's one bar, the height of the conversation's header bar so both rules meet in one line
@@ -30,13 +30,14 @@ const iconButton = "shrink-0 rounded p-1 text-muted-foreground hover:bg-accent h
 // collapsing the panel. Selecting a tab is a history entry like opening a file; Back and Forward
 // are the browser's.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onInspect, onCollapse, onOpenSidebar }: {
+export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onInspect, onCollapse, onDismissPreview, onOpenSidebar }: {
   agentId: number;
   mobile: boolean;
   inspecting: boolean;
   hasOngoing?: boolean;
   onInspect?: () => void;
   onCollapse?: () => void;
+  onDismissPreview?: () => void;
   onOpenSidebar?: () => void;
 }) {
   const tNav = useTranslations("nav");
@@ -57,9 +58,9 @@ export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onIn
       className={cn("shrink-0 items-center gap-1 px-2", COLUMN_TITLE_BAR_CLASS, FLEX)}
     >
       {onOpenSidebar ? (
-        <button type="button" aria-label={tNav("openSidebar")} onClick={onOpenSidebar} className={iconButton}>
-          <PanelLeft aria-hidden className="size-3.5" />
-        </button>
+        <SidebarIconButton label={tNav("openSidebar")} onClick={onOpenSidebar}>
+          <PanelLeft aria-hidden className={ICON_SIZE_CLASS} />
+        </SidebarIconButton>
       ) : null}
       {inspecting ? (
         <span className="px-1 text-[11px] text-muted-foreground">{tInspector("title")}</span>
@@ -77,18 +78,19 @@ export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onIn
               const active = !showingOngoing && sameFile(shownFile, tab);
               const name = fileName(tab.path);
               return (
-                <div key={`${machineOf(tab)}:${tab.path}`} className={tabClass(active)}>
-                  <button type="button" role="tab" aria-selected={active} onClick={() => selectTab(tab)} className={cn("items-center", MIN_W_0, FLEX)}>
+                <div key={`${machineOf(tab)}:${tab.path}`} className={cn(tabClass(active), "pr-0")}>
+                  <button type="button" role="tab" aria-selected={active} onClick={() => selectTab(tab)} className={cn("items-center self-stretch", MIN_W_0, FLEX)}>
                     <span className="max-w-40 truncate" title={tab.path}>{name}</span>
                   </button>
-                  <button
-                    type="button"
-                    aria-label={t("filesClose", { name })}
-                    onClick={() => closeTab(tab)}
-                    className="rounded p-0.5 opacity-60 hover:bg-foreground/10 hover:opacity-100"
+                  <SidebarIconButton
+                    label={t("filesClose", { name })}
+                    onClick={() => {
+                      closeTab(tab);
+                      if (active && useWorkspaceFileStore.getState().activeFile === null) onDismissPreview?.();
+                    }}
                   >
-                    <X aria-hidden className="size-3" />
-                  </button>
+                    <X aria-hidden className={ICON_SIZE_CLASS} />
+                  </SidebarIconButton>
                 </div>
               );
             })}
@@ -97,32 +99,29 @@ export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onIn
       )}
       <div className={cn("ml-auto shrink-0 items-center gap-0.5", FLEX)}>
         {mobile || inspecting ? null : (
-          <button
-            type="button"
-            aria-label={t(maximized ? "filesRestore" : "filesMaximize")}
+          <SidebarIconButton
+            label={t(maximized ? "filesRestore" : "filesMaximize")}
             aria-pressed={maximized}
             onClick={() => setMaximized(!maximized)}
-            className={iconButton}
           >
-            {maximized ? <Minimize2 aria-hidden className="size-3.5" /> : <Maximize2 aria-hidden className="size-3.5" />}
-          </button>
+            {maximized ? <Minimize2 aria-hidden className={ICON_SIZE_CLASS} /> : <Maximize2 aria-hidden className={ICON_SIZE_CLASS} />}
+          </SidebarIconButton>
         )}
         {onInspect ? (
-          <button
-            type="button"
-            data-testid="open-inspector"
-            aria-label={tInspector(inspecting ? "closeInspector" : "openInspector")}
+          <SidebarIconButton
+            testid="open-inspector"
+            label={tInspector(inspecting ? "closeInspector" : "openInspector")}
             aria-pressed={inspecting}
             onClick={onInspect}
-            className={cn("shrink-0 rounded p-1", inspecting ? "bg-foreground/20 text-foreground" : "text-muted-foreground")}
+            className={inspecting ? "bg-foreground/20 text-foreground" : undefined}
           >
-            <ScanSearch aria-hidden className="size-3.5" />
-          </button>
+            <ScanSearch aria-hidden className={ICON_SIZE_CLASS} />
+          </SidebarIconButton>
         ) : null}
         {onCollapse && !mobile ? (
-          <button type="button" data-testid="context-panel-collapse" aria-label={t("hideContextPanel")} onClick={onCollapse} className={iconButton}>
-            <PanelRight aria-hidden className="size-3.5" />
-          </button>
+          <SidebarIconButton testid="context-panel-collapse" label={t("hideContextPanel")} onClick={onCollapse}>
+            <PanelRight aria-hidden className={ICON_SIZE_CLASS} />
+          </SidebarIconButton>
         ) : null}
       </div>
     </div>

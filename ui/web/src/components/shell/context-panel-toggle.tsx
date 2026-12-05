@@ -3,9 +3,8 @@
 import { PanelRight } from "lucide-react";
 import { useTranslations } from "next-intl";
 
+import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { ICON_SIZE_CLASS } from "@/lib/layout/layout";
-
-const pressedClass = "p-1 rounded shrink-0 hover:bg-sidebar-accent";
 
 // meiva:note
 // The collapsed right panel reopens from the same right-panel glyph its own header
@@ -14,15 +13,14 @@ const pressedClass = "p-1 rounded shrink-0 hover:bg-sidebar-accent";
 export function ContextPanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const t = useTranslations("sidebar");
   return (
-    <button
-      type="button"
+    <SidebarIconButton
       onClick={onToggle}
-      aria-label={t(open ? "hideContextPanel" : "showContextPanel")}
+      label={t(open ? "hideContextPanel" : "showContextPanel")}
       aria-pressed={open}
-      data-testid="context-panel-toggle"
-      className={`${pressedClass} ${open ? "text-foreground" : "text-muted-foreground"}`}
+      testid="context-panel-toggle"
+      className={open ? "text-foreground" : undefined}
     >
-      <PanelRight className={ICON_SIZE_CLASS} />
-    </button>
+      <PanelRight aria-hidden className={ICON_SIZE_CLASS} />
+    </SidebarIconButton>
   );
 }

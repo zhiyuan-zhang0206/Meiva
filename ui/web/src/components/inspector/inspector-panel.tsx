@@ -25,7 +25,7 @@ import {
   CostActivitySection,
 } from "./inspector-cost-section";
 import {
-  ConfigOverlaySection,
+  ConfigurationSection,
   LivenessSection,
   SchedulesSection,
 } from "./inspector-live-sections";
@@ -147,14 +147,13 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
               }
             })}
             <LivenessSection
-              harness={harness}
               inspect={liveData}
               pending={liveQuery.isPending}
               errorMessage={liveQuery.error instanceof Error ? liveQuery.error.message : t("noData")}
               fetching={liveQuery.isFetching}
               onRetry={() => void liveQuery.refetch()}
             />
-            {liveData && <ConfigOverlaySection inspect={liveData} />}
+            {liveData && <ConfigurationSection harness={harness} inspect={liveData} />}
             <ContextSection agentId={agentId} hasContextMeter={capabilities?.has_context_meter} />
             <CostActivitySection
               inspect={windowedData}

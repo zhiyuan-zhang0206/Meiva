@@ -1,3 +1,5 @@
+exports = ["icon-button.tsx"]
+
 [uses]
 "agent-sidebar.test.tsx" = ["index.tsx", "sidebar-test-mock.tsx"]
 "body.tsx" = ["directory.tsx", "spawn-popover.tsx", "types.ts"]
