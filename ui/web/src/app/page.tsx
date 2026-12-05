@@ -16,6 +16,7 @@ import { TimelineView } from "@/components/timeline";
 import { useAgent, useAgents } from "@/lib/agents/use-agents";
 import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useContextPanelOpen } from "@/lib/context/context-panel-open";
+import type { AgentRow } from "@/lib/contracts/types";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { useTokenUsage } from "@/lib/inspector/use-token-usage";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
@@ -24,10 +25,12 @@ import { useStore } from "@/lib/state/store";
 import { useUserSettings } from "@/lib/state/use-user-settings";
 import {
   useRuntimeTimeline,
+  useRuntimeTimelinePool,
   useRuntimeTimelinePoolStream,
   useRuntimeTimelinePrewarm,
 } from "@/lib/timeline/use-runtime-timeline";
 import { HomePageView } from "./home-view";
+import { useConversationAgent } from "./use-conversation-agent";
 
 // meiva:note
 // This route is the home page's composition root: every read the surface needs is taken here,
@@ -42,14 +45,21 @@ export default function HomePage() {
 }
 
 export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
-  const agentId = useStore((state) => state.activeId);
-  const selectedAgent = useAgent(agentId);
-  const pinnedHiddenId = selectedAgent.data?.display_to_user === false ? agentId : null;
+  const selectedId = useStore((state) => state.activeId);
+  const pool = useRuntimeTimelinePool();
+  const agentId = useConversationAgent(selectedId, pool);
+  const agent = useAgent(agentId).data;
+  const pinnedHiddenId = agent?.display_to_user === false ? agentId : null;
   return (
     <AgentEventStreamProvider timeline visible pinnedAgentId={pinnedHiddenId}>
       <ViewportAnomalyDiagnostic />
       <FocusReporter />
-      <HomePageWiring bfcacheId={bfcacheId} />
+      <HomePageWiring
+        bfcacheId={bfcacheId}
+        agentId={agentId}
+        agent={agent}
+        switchingConversation={agentId !== selectedId}
+      />
     </AgentEventStreamProvider>
   );
 }
@@ -59,7 +69,12 @@ export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
 // reads subscribe to the active agent's event stream, and a provider cannot supply a read its own
 // component makes.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
-function HomePageWiring({ bfcacheId }: { bfcacheId: string }) {
+function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
+  bfcacheId: string;
+  agentId: number | null;
+  agent: AgentRow | undefined;
+  switchingConversation: boolean;
+}) {
   const showToast = useStore((state) => state.showToast);
   const focusComposer = useStore((state) => state.focusComposer);
   const composerFocusToken = useStore((state) => state.composerFocusToken);
@@ -73,16 +88,16 @@ function HomePageWiring({ bfcacheId }: { bfcacheId: string }) {
   const [contextPanelOpen, setContextPanelOpen] = useContextPanelOpen();
   const alerts = useFiringAlerts();
   useRuntimeTimelinePoolStream(true);
-  const timeline = useRuntimeTimeline(agents.activeId, {
-    isVisible: agents.activeAgent?.display_to_user !== false,
+  const timeline = useRuntimeTimeline(agentId, {
+    isVisible: agent?.display_to_user !== false,
     showError,
   });
   useRuntimeTimelinePrewarm({
-    enabled: agents.activeId !== null && (timeline.sourceReady || timeline.prewarming),
+    enabled: agentId !== null && (timeline.sourceReady || timeline.prewarming),
     roster: agents.agents,
     requireLiveSse: true,
   });
-  useTokenUsage(agents.activeId, showError);
+  useTokenUsage(agentId, showError);
   const store = useMemo(
     () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen }),
     [focusComposer, composerFocusToken, setMobileSidebarOpen],
@@ -97,7 +112,8 @@ function HomePageWiring({ bfcacheId }: { bfcacheId: string }) {
       store={store}
       breakpoint={breakpoint}
       sidebar={sidebar}
-      agents={agents}
+      agents={{ ...agents, activeId: agentId, activeAgent: agent }}
+      switchingConversation={switchingConversation}
       inspector={inspector}
       settings={settings}
       timeline={timeline}

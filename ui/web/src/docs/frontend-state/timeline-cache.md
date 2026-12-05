@@ -3,13 +3,14 @@
 The browser keeps a bounded pool of V2 timelines by agent. A warm selection
 can paint immediately. The pool prioritizes the selected agent and prewarms
 eligible visible agents with bounded concurrency. On selection, the sidebar
-and header update immediately. If the target's prewarm is still in flight,
-the prior ready timeline stays visible with interactions disabled until the
-target is ready, for at most 300 ms. This brief window avoids a loading flash
-while limiting how long the old conversation appears under the new title.
-After the deadline the selected timeline displays its normal loading state.
-Switching to an inactive stream displays the server's empty page and its
-history notice.
+highlights the target immediately. The title, timeline, Inspector, and
+composer all use the same conversation ID. If the target's prewarm is still
+in flight, the previous ready conversation stays on screen and its composer
+is temporarily inactive. It switches as a unit when the target is ready, or
+after 300 ms with the target's normal loading state. The short deadline
+keeps the existing conversation visible through quick prewarms and bounds
+the wait for longer ones. Switching to an inactive stream displays the
+server's empty page and its history notice.
 
 `TimelineHead` triggers incremental reads through `after_seq`. Live
 `TimelineDraft` events apply within the active epoch, context, and turn.

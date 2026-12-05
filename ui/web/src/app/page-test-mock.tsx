@@ -205,6 +205,7 @@ export function ContextPanelMock({ agentId }: ComponentProps<typeof ContextPanel
 export function homePageProps(): HomePageProps {
   const state = hooksState;
   return {
+    switchingConversation: false,
     showError: state.showToast,
     store: {
       focusComposer: state.focusComposer,
