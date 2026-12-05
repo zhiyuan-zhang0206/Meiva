@@ -51,3 +51,9 @@ its narrow inner parser are exercised together. A temporary Git repository
 advances after the loaded image is captured to prove health responses retain the
 process image, including an explicit unknown image; probes report that evidence
 without treating checkout changes as an unhealthy daemon.
+
+The labeler handles SIGTERM on the serving event loop. Cancellation is queued
+after the current callback, so closing a health connection can complete its
+server bookkeeping. A synchronous interrupt during that callback can leave
+the connection counted open even after its socket closes, trapping the
+daemon in the server's shutdown wait.

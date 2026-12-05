@@ -19,7 +19,7 @@ import os
 import random
 import signal
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
@@ -37,7 +37,11 @@ from base.config.domains.lm import LmSettings
 from base.config.profiles import PROCESS_PROFILES
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
 from base.daemon.health import Liveness, start_health_server, stop_health_server
-from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
+from base.daemon.shutdown import (
+    cancel_and_drain,
+    install_graceful_shutdown,
+    sigterm_requests_exit,
+)
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import db_config_from_boot
@@ -290,12 +294,34 @@ async def run(
         _log.info("[labeler] daemon stopped")
 
 
+# meiva:link base/daemon/docs/daemon.md
+async def _run_until_stop(body: Coroutine[object, object, None]) -> bool:
+    serving = asyncio.current_task()
+    if serving is None:
+        raise RuntimeError("the labeler must run in an asyncio task")
+    requested = False
+
+    def request() -> None:
+        nonlocal requested
+        if not requested:
+            requested = True
+            serving.cancel()
+
+    with sigterm_requests_exit("labeler", request):
+        try:
+            await body
+        except asyncio.CancelledError:
+            if not requested or serving.uncancel() > 0:
+                raise
+            return True
+    return False
+
+
 def main() -> None:
     """Entry point: init logger + run asyncio loop.
 
-    SIGTERM (the graceful stop the fleet update sends) and Ctrl-C converge on
-    the same `KeyboardInterrupt` unwind — see `base.daemon.shutdown`. `meiva stop`
-    default force-kill does not reach this.
+    SIGTERM requests cancellation on the serving loop. Ctrl-C also reaches
+    the explicit async drain before the process exits.
     """
     from base.deploy.schema.migrations import assert_schema_current
 
@@ -340,27 +366,28 @@ def main() -> None:
     # teardown is skipped by the hard exit.
     runner = asyncio.Runner()
     try:
-        runner.run(
-            run(
-                process_config=machine_config,
-                runtime=process_home / "run",
-                home=process_home,
-                database=database,
-                image=image,
-                timers=SYSTEM_TIMERS,
+        try:
+            interrupted = runner.run(
+                _run_until_stop(
+                    run(
+                        process_config=machine_config,
+                        runtime=process_home / "run",
+                        home=process_home,
+                        database=database,
+                        image=image,
+                        timers=SYSTEM_TIMERS,
+                    )
+                )
             )
-        )
-    except KeyboardInterrupt:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a retry must not abort the bounded exit
-        _log.info("[labeler] interrupted, shutting down")
-        # The signal path skips Runner's own cancellation, so drain the loop's
-        # tasks explicitly: `run`'s finally still closes the DB pool, stops the
-        # health server and removes the pidfile. The executor is deliberately
-        # NOT drained.
-        failures = cancel_and_drain(runner)
-        if failures:
-            _log.error("[labeler] async shutdown failed: %r", failures)
-            code = 1
+        except KeyboardInterrupt:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            interrupted = True
+        if interrupted:
+            _log.info("[labeler] interrupted, shutting down")
+            failures = cancel_and_drain(runner)
+            if failures:
+                _log.error("[labeler] async shutdown failed: %r", failures)
+                code = 1
     except Exception:
         _log.exception("[labeler] daemon crashed — uncaught exception escaped run()")
         code = 1
