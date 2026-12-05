@@ -108,12 +108,13 @@ switch uses the CLI or the gateway API.
 4. **Handoff in the message**: The restart `message` is the only thing the new harness
    receives from the old one, so put what it needs to continue in it: the goal and current
    state, what is done and what is next, open decisions and pitfalls, and where things are
-   (repo paths, branches, worktrees, ids of agents you wait on). When that is more than a
-   few paragraphs, write a handoff file in the agent's workspace (`HANDOFF.md`: workspace
+   (repo paths, branches, worktrees, ids of agents you wait on). Include who will wake whom,
+   on what event, and where to resume. When that is more than a few paragraphs, write
+   a handoff file in the agent's workspace (`HANDOFF.md`: workspace
    layout, git branches and active worktree paths, active investigations, key invariants,
    optionally a git bundle or archive when switching machines) and make the message a short
    summary plus its absolute path, for example
-   `"Switching to codex. Goal: finish the migration PR. State: tests green, review pending. Read /home/me/.meiva/workspaces/42/HANDOFF.md before anything else."`
+   `"Switching to codex. Goal: finish the migration PR. State: tests green, review pending. Reviewer #17 will message you (agent #42) when the review is ready. Resume by addressing the review. Read /home/me/.meiva/workspaces/42/HANDOFF.md for details."`
    The new harness has the files, memory, agents and schedules you had, not your conversation.
    A switch without a handoff starts cold.
 5. **Session records are kept**: Switching back to a harness resumes the session that
