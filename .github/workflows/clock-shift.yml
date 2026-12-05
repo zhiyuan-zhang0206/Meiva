@@ -29,7 +29,9 @@ jobs:
       (needs.probe.result == 'success' || needs.probe.result == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    continue-on-error: true
     permissions:
+      actions: read
       contents: read
       issues: write
     concurrency:

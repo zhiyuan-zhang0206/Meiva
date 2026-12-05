@@ -7,6 +7,34 @@ case "$CHECK_RESULT" in
   *) echo "::error::Unexpected check result: $CHECK_RESULT"; exit 1 ;;
 esac
 
+# The completion listener already verifies its source result. Inline reporters
+# can use newer runs' reporter jobs as evidence even when no issue exists.
+# Job identity distinguishes the two cron slots and the two dependency reports.
+if [[ "$GITHUB_EVENT_NAME" != workflow_run ]]; then
+  workflow_ref=${GITHUB_WORKFLOW_REF%@*}
+  created=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" |
+    jq -er '.created_at | strings | select(length > 0)')
+  runs=$(gh api --paginate --slurp --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow_ref##*/}/runs" \
+    -f branch="$GITHUB_REF_NAME" -f created=">=$created" -f per_page=100 |
+    jq -r --arg repo "$GITHUB_REPOSITORY" --argjson run "$SOURCE_RUN_NUMBER" '
+      .[].workflow_runs[] | select(.run_number > $run and .head_repository.full_name == $repo)
+      | select(.event | IN("schedule", "workflow_dispatch")) | .id')
+  while IFS= read -r run; do
+    if [[ -z "$run" ]]; then
+      break
+    fi
+    newer=$(gh api --paginate --slurp --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+      -f filter=all -f per_page=100 |
+      jq -r --arg job "$GITHUB_JOB" '
+        any(.[].jobs[]; .name == $job and .status == "completed" and
+          (.conclusion | IN("success", "failure", "timed_out", "startup_failure")))')
+    if [[ "$newer" == true ]]; then
+      echo "Source result was superseded by run $run."
+      exit 0
+    fi
+  done <<< "$runs"
+fi
+
 marker="<!-- $ISSUE_MARKER -->"
 issues_api="repos/$GITHUB_REPOSITORY/issues"
 issue=$(gh api --paginate --slurp --method GET "$issues_api" \
@@ -47,7 +75,7 @@ body="$marker
 $summary
 $CHECK_DETAIL
 
-[Run attempt $SOURCE_RUN_ATTEMPT]($run_url) at `$SOURCE_SHA`."
+[Run attempt $SOURCE_RUN_ATTEMPT]($run_url) at \`$SOURCE_SHA\`."
 
 if [[ "$issue" == null ]]; then
   if [[ "$state" == open ]]; then
