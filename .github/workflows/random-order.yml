@@ -30,6 +30,7 @@
 # `uses:` is pinned to a commit SHA with the version in a trailing comment, exactly as in `ci.yml`.
 
 name: Random-order backend run
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.ref != 'main' && 'Random-order reproduction' || 'Random-order backend run' }}
 
 on:
   schedule:
@@ -361,5 +362,7 @@ jobs:
       - uses: ./.github/actions/sync-ci-issue
         with:
           marker: 'ci-failure: random-order'
+          source-jobs: '{"^draw the seed$": 1, "^native shard \\([1-8]/8\\)$": 8, "^static tests \\([1-8]/8\\)$": 8}'
+          source-run-title: Random-order backend run
           title: 'Random-order backend run failed'
           result: ${{ contains(needs.*.result, 'failure') && 'failure' || 'success' }}

@@ -165,6 +165,7 @@ jobs:
       - uses: ./.github/actions/sync-ci-issue
         with:
           marker: 'ci-failure: secret-scan-history'
+          source-jobs: '{"^secret scan \\(Gitleaks, full history\\)$": 1}'
           title: 'Full-history secret scan failed'
           result: ${{ needs.secret-scan-history.result }}
 
@@ -192,6 +193,7 @@ jobs:
       - uses: ./.github/actions/sync-ci-issue
         with:
           marker: 'ci-failure: dependency-audit-error'
+          source-jobs: '{"^weekly dependency audit$": 1}'
           title: 'Weekly dependency audit could not complete'
           result: ${{ needs.dependency-audit.result }}
 
@@ -219,6 +221,8 @@ jobs:
       - uses: ./.github/actions/sync-ci-issue
         with:
           marker: weekly-dependency-audit
+          source-jobs: '{"^weekly dependency audit$": 1}'
+          source-success-only: 'true'
           title: 'Weekly dependency audit: findings need attention'
           result: ${{ needs.dependency-audit.outputs.findings }}
           detail: The run summary lists actionable advisories and pins.

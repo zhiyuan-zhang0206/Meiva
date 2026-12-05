@@ -47,8 +47,8 @@ scheduled audits also own issues. `actions/sync-ci-issue` uses the job's
 attempt and stores its last observed run and attempt numbers. Each check
 serializes issue writes, and repeated events for the same result leave the
 issue alone. Issues close on a successful run of the same check and reopen
-on recurrence. A newer run's completed reporting job supersedes an older
-inline result even when there is no open issue. Inline reporting errors are
+on recurrence. An inline reporter checks newer source jobs for a verdict
+before updating the issue. The ordering also applies when no issue exists. Inline reporting errors are
 visible in Actions and leave the source workflow's verdict intact. GitHub
 repository issue subscriptions deliver notifications.
 

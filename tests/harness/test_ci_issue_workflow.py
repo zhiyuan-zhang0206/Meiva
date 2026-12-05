@@ -1,8 +1,11 @@
 import json
 import os
+import re
 import subprocess
 import sys
+from itertools import product
 from pathlib import Path
+from typing import cast
 
 import pytest
 import yaml
@@ -74,12 +77,14 @@ def run_shell(
             "GITHUB_WORKFLOW_REF": f"{REPO}/.github/workflows/scheduled-audits.yml@refs/heads/main",
             "GITHUB_EVENT_NAME": "schedule",
             "GITHUB_REF_NAME": "main",
-            "GITHUB_JOB": "report-secret-scan-history",
             "GITHUB_OUTPUT": str(github / "output"),
             "ISSUE_MARKER": "ci-failure: secret-scan-history",
             "ISSUE_TITLE": "Full-history secret scan failed",
             "CHECK_RESULT": "failure",
             "CHECK_DETAIL": "",
+            "SOURCE_JOBS": json.dumps({r"^secret scan \(Gitleaks, full history\)$": 1}),
+            "SOURCE_SUCCESS_ONLY": "false",
+            "SOURCE_RUN_TITLE": "",
             "SOURCE_RUN_ID": "47480303478",
             "SOURCE_RUN_NUMBER": "401",
             "SOURCE_RUN_ATTEMPT": "1",
@@ -123,80 +128,112 @@ def test_issue_create_deduplicate_update_close_and_reopen(github: Path) -> None:
     assert issues[0]["state"] == "open"
 
 
-def test_late_rerun_respects_newer_check_without_an_issue(github: Path) -> None:
-    (github / "runs").write_text(
-        json.dumps(
-            {
-                "workflow_runs": [
-                    {
-                        "id": 47480304000,
-                        "run_number": 402,
-                        "head_repository": {"full_name": REPO},
-                        "event": "workflow_dispatch",
-                    },
-                ]
-            }
-        )
+def job(
+    name: str,
+    conclusion: str | None,
+    *,
+    attempt: int = 1,
+) -> dict[str, object]:
+    return {
+        "name": name,
+        "status": "completed" if conclusion is not None else "queued",
+        "conclusion": conclusion,
+        "run_attempt": attempt,
+    }
+
+
+def newer_run(
+    github: Path,
+    jobs: list[dict[str, object]],
+    *,
+    title: str = "Scheduled audits",
+) -> None:
+    newer = {
+        "id": 47480304000,
+        "run_number": 402,
+        "head_repository": {"full_name": REPO},
+        "event": "workflow_dispatch",
+        "status": "in_progress",
+        "display_title": title,
+    }
+    (github / "runs").write_text(json.dumps({"workflow_runs": [newer]}))
+    (github / "47480304000").write_text(json.dumps([{"jobs": jobs}]))
+
+
+def test_late_rerun_respects_newer_scan_even_when_report_is_queued(github: Path) -> None:
+    newer_run(
+        github,
+        [
+            job("secret scan (Gitleaks, full history)", "success"),
+            job("report-secret-scan-history", None),
+        ],
     )
-    (github / "47480304000").write_text(
-        json.dumps(
-            [
-                {
-                    "jobs": [
-                        {
-                            "name": "report-secret-scan-history",
-                            "status": "completed",
-                            "conclusion": "success",
-                        },
-                    ]
-                }
-            ]
-        )
-    )
-    observed = sync(github, SOURCE_RUN_ATTEMPT="2")
+    observed = sync(github, SOURCE_RUN_ATTEMPT="2", GITHUB_JOB="report-secret-scan-history")
     assert observed.returncode == 0, observed.stderr
     assert writes(github) == []
     assert "superseded" in observed.stdout
 
 
-def test_a_newer_other_audit_does_not_supersede_the_scan(github: Path) -> None:
-    (github / "runs").write_text(
-        json.dumps(
-            {
-                "workflow_runs": [
-                    {
-                        "id": 47480304000,
-                        "run_number": 402,
-                        "head_repository": {"full_name": REPO},
-                        "event": "schedule",
-                    },
-                ]
-            }
-        )
-    )
-    (github / "47480304000").write_text(
-        json.dumps(
-            [
-                {
-                    "jobs": [
-                        {
-                            "name": "report-dependency-audit",
-                            "status": "completed",
-                            "conclusion": "success",
-                        },
-                        {
-                            "name": "report-secret-scan-history",
-                            "status": "completed",
-                            "conclusion": "skipped",
-                        },
-                    ]
-                }
-            ]
-        )
+@pytest.mark.parametrize("scan_result", [None, "skipped", "cancelled"])
+def test_other_audit_cannot_supersede_a_scan_without_a_verdict(
+    github: Path,
+    scan_result: str | None,
+) -> None:
+    newer_run(
+        github,
+        [
+            job("weekly dependency audit", "success"),
+            job("secret scan (Gitleaks, full history)", scan_result),
+            job("report-dependency-audit", "success"),
+        ],
     )
     observed = sync(github, SOURCE_RUN_ATTEMPT="2")
     assert observed.returncode == 0, observed.stderr
     assert writes(github) == ["POST"]
+
+
+@pytest.mark.parametrize(("measurement", "expected"), [("failure", ["POST"]), ("success", [])])
+def test_findings_require_a_successful_newer_audit(
+    github: Path,
+    measurement: str,
+    expected: list[str],
+) -> None:
+    newer_run(github, [job("weekly dependency audit", measurement)])
+    observed = sync(
+        github,
+        SOURCE_JOBS=json.dumps({"^weekly dependency audit$": 1}),
+        SOURCE_SUCCESS_ONLY="true",
+    )
+    assert observed.returncode == 0, observed.stderr
+    assert writes(github) == expected
+
+
+@pytest.mark.parametrize(
+    ("title", "additional_jobs", "expected"),
+    [
+        ("Main matrix", [], ["POST"]),
+        ("Main matrix", [job("shard 2", "success")], []),
+        ("Main matrix", [job("shard 2", "failure", attempt=2)], []),
+        ("Main matrix", [job("shard 2", "success"), job("shard 2", None, attempt=2)], []),
+        ("Other ref", [job("shard 2", "success")], ["POST"]),
+    ],
+)
+def test_matrix_verdict_uses_source_jobs_and_latest_attempts(
+    github: Path,
+    title: str,
+    additional_jobs: list[dict[str, object]],
+    expected: list[str],
+) -> None:
+    newer_run(
+        github, [job("plan", "success"), job("shard 1", "success"), *additional_jobs], title=title
+    )
+    observed = sync(
+        github,
+        SOURCE_JOBS=json.dumps({"^plan$": 1, "^shard [0-9]+$": 2}),
+        SOURCE_RUN_TITLE="Main matrix",
+    )
+    assert observed.returncode == 0, observed.stderr
+    assert writes(github) == expected
 
 
 def test_failed_issue_write_remains_visible_to_the_runner(github: Path) -> None:
@@ -259,6 +296,20 @@ def test_push_result_before_and_after_retry(
         assert (github / "calls").read_text() == ""
 
 
+def display_job_names(job: dict[str, object]) -> list[str]:
+    name = job["name"]
+    assert isinstance(name, str)
+    strategy = cast("dict[str, dict[str, list[object]]]", job.get("strategy", {}))
+    matrix = strategy.get("matrix", {})
+    names: list[str] = []
+    for row in product(*matrix.values()):
+        rendered = name
+        for axis, value in zip(matrix, row, strict=True):
+            rendered = rendered.replace("${{ matrix." + axis + " }}", str(value))
+        names.append(rendered)
+    return names
+
+
 @pytest.mark.parametrize(
     ("name", "key"),
     [
@@ -283,6 +334,21 @@ def test_reporters_are_main_only_and_cannot_fail_the_source(name: str, key: str)
         "actions": "read",
         "contents": "read",
         "issues": "write",
+    }
+
+    sources = [
+        job_name
+        for job_id in reporter["needs"]
+        for job_name in display_job_names(workflow["jobs"][job_id])
+    ]
+    configured = json.loads(reporter["steps"][-1]["with"]["source-jobs"])
+    assert all(
+        sum(bool(re.search(pattern, job_name)) for pattern in configured) == 1
+        for job_name in sources
+    )
+    assert configured == {
+        pattern: sum(bool(re.search(pattern, job_name)) for job_name in sources)
+        for pattern in configured
     }
 
 

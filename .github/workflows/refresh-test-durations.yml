@@ -469,5 +469,6 @@ jobs:
       - uses: ./.github/actions/sync-ci-issue
         with:
           marker: 'ci-failure: nightly-verdict'
+          source-jobs: '{"^Nightly verdict \\(regression\\)$": 1}'
           title: 'Nightly full-suite verdict failed'
           result: ${{ needs.verdict.result }}

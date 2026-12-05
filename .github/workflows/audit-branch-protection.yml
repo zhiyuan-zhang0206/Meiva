@@ -66,5 +66,6 @@ jobs:
       - uses: ./.github/actions/sync-ci-issue
         with:
           marker: branch-protection-audit-drift
+          source-jobs: '{"^audit branch protection$": 1}'
           title: 'Branch-protection audit needs attention'
           result: ${{ needs.audit.result }}

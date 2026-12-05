@@ -7,17 +7,21 @@ case "$CHECK_RESULT" in
   *) echo "::error::Unexpected check result: $CHECK_RESULT"; exit 1 ;;
 esac
 
-# The completion listener already verifies its source result. Inline reporters
-# can use newer runs' reporter jobs as evidence even when no issue exists.
-# Job identity distinguishes the two cron slots and the two dependency reports.
+# The completion listener verifies its own source result. Inline checks read
+# the jobs that produce the verdict, which can finish before the issue writer starts.
 if [[ "$GITHUB_EVENT_NAME" != workflow_run ]]; then
+  if [[ -z "$SOURCE_JOBS" ]]; then
+    echo "::error::An inline issue action must identify its source jobs."
+    exit 1
+  fi
   workflow_ref=${GITHUB_WORKFLOW_REF%@*}
   created=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" |
     jq -er '.created_at | strings | select(length > 0)')
   runs=$(gh api --paginate --slurp --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow_ref##*/}/runs" \
     -f branch="$GITHUB_REF_NAME" -f created=">=$created" -f per_page=100 |
-    jq -r --arg repo "$GITHUB_REPOSITORY" --argjson run "$SOURCE_RUN_NUMBER" '
+    jq -r --arg repo "$GITHUB_REPOSITORY" --argjson run "$SOURCE_RUN_NUMBER" --arg title "$SOURCE_RUN_TITLE" '
       .[].workflow_runs[] | select(.run_number > $run and .head_repository.full_name == $repo)
+      | select(.conclusion != "cancelled" and ($title == "" or .display_title == $title))
       | select(.event | IN("schedule", "workflow_dispatch")) | .id')
   while IFS= read -r run; do
     if [[ -z "$run" ]]; then
@@ -25,9 +29,16 @@ if [[ "$GITHUB_EVENT_NAME" != workflow_run ]]; then
     fi
     newer=$(gh api --paginate --slurp --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
       -f filter=all -f per_page=100 |
-      jq -r --arg job "$GITHUB_JOB" '
-        any(.[].jobs[]; .name == $job and .status == "completed" and
-          (.conclusion | IN("success", "failure", "timed_out", "startup_failure")))')
+      jq -r --argjson sources "$SOURCE_JOBS" --argjson success_only "$SOURCE_SUCCESS_ONLY" '
+        def finished($result): .status == "completed" and .conclusion == $result;
+        [.[].jobs[] | select(finished("success") or finished("failure"))]
+        | group_by(.name) | map(max_by(.run_attempt)) as $jobs
+        | ($sources | to_entries | map(. as $source | {
+            count: $source.value,
+            jobs: [$jobs[] | select(.name | test($source.key))]
+          })) as $groups
+        | (all($groups[]; (.jobs | length) == .count and all(.jobs[]; finished("success"))))
+          or ($success_only == false and any($groups[].jobs[]; finished("failure")))')
     if [[ "$newer" == true ]]; then
       echo "Source result was superseded by run $run."
       exit 0

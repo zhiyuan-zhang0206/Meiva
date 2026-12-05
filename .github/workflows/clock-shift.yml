@@ -223,5 +223,6 @@ jobs:
       - uses: ./.github/actions/sync-ci-issue
         with:
           marker: 'ci-failure: clock-shift'
+          source-jobs: '{"^pin the commit and the clock points$": 1, "^(utc|shanghai|los-angeles)-(evening|after-midnight) \\([1-8]/8\\)$": 48}'
           title: 'Clock-shift backend run failed'
           result: ${{ contains(needs.*.result, 'failure') && 'failure' || 'success' }}
