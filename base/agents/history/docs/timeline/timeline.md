@@ -2,6 +2,14 @@
 
 `build_timeline_items` projects native checkpoint messages into logical blocks. The host indexes each committed block and the gateway resolves its body from the recorded checkpoint. Reply suggestions use the same source projection. The Web and CLI read `/api/agents/{id}/timeline/v2`, whose event sequences are independent of checkpoint positions.
 
+Native body reads are grouped by agent, epoch and sealed checkpoint. Gateway workers
+reuse one dictionary-row pool per Gateway lifespan and run at most four checkpoint
+reads concurrently across pages and quotes. Each batch still checks its epoch and
+manifest in a read-only transaction and verifies body locators before presenting
+them. When the page deadline expires, queued work is canceled and unreturned
+bodies report a timeout. Started reads finish under the PostgreSQL statement
+budget and release their connection.
+
 A V2 page can include prior turn openings as edge metadata. This lets the
 reader place work after a timed human pickup when the provider's opening
 falls before the page. Within one page of retained sequence numbers, the

@@ -46,7 +46,7 @@ constraints, creation acceptance and launch retries.
 
 `GET /api/agents` is a bounded, newest-first directory page with explicit
 scope, label/ID search and a keyset cursor. `GET /api/agents/roster` returns
-visible cards and their minimal ancestor closure in one database snapshot. Cards carry
+visible cards, their minimal ancestor closure and the database observation time in one statement. Cards carry
 attention counts/priority and an open impersonation session number plus that
 lease's phase (`open_impersonation_status`: `requested` / `accepted` /
 `active`, or null), never question bodies — only `active` means the agent is
@@ -80,6 +80,15 @@ standard gateway authentication, returns `expired` or `not_open`, and returns
   category instead of parsing tags.
 - `/api/agents/{id}/token-usage` exposes per-model soft and hard compact
   thresholds for the ContextMeter gauge.
+- `/api/agents/{id}/conversation-snapshot` serves the selected agent's pending
+  queue and token usage after a stream reconnect, with one model configuration
+  read to identify the agent and resolve the context meter. An existing agent
+  without metadata retains the native fallback. Checkpoint and queue storage
+  remain distinct reads.
+- `/api/agents/{id}/user-messages` reads the delivery mode, seen cursor and
+  bounded publication page together. Its pending filter and per-message
+  `seen` flags use that cursor. Body references resolve separately through the
+  existing indexed body batches.
 - `/api/agents/{id}/context-breakdown` sums per-message token counts
   (`base/agents/history/message_tokens.py`) of the latest request into kind
   buckets, each with `estimated` / `exact_fraction`; `base/agents/history/context_breakdown.py`.

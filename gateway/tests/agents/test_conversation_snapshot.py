@@ -151,3 +151,37 @@ def test_snapshot_pending_carries_quote_like_the_standalone_endpoint(
     assert quoted["quote"]["text"] == "selected text"
     assert quoted["quote"]["author"] == "Agent"
     assert plain["quote"] is None
+
+
+def test_snapshot_keeps_legacy_agent_and_pending_headers(
+    db_conn: psycopg.Connection, test_client: TestClient
+) -> None:
+    agent = create_agent(db_conn)
+    _put_checkpoint(agent, [_usage_message(9, 2, 0)])
+    snapshot = test_client.get(
+        f"/api/agents/{agent}/conversation-snapshot", headers={"X-Meiva-Pending-Bridge": "1"}
+    )
+    assert snapshot.status_code == 200
+    assert snapshot.headers["cache-control"] == "no-store"
+    assert "x-meiva-pending-bridge" in snapshot.headers["vary"].lower()
+    usage = snapshot.json()["token_usage"]
+    assert usage["input_tokens"] == 9
+    assert usage["max_input_tokens"] == 0
+    assert usage == test_client.get(f"/api/agents/{agent}/token-usage").json()
+
+
+def test_snapshot_retains_checkpoint_counts_with_malformed_model_pins(
+    db_conn: psycopg.Connection, test_client: TestClient
+) -> None:
+    agent = create_agent(db_conn)
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO agents_meta (id, status, config_overlay) VALUES (%s, 'idling', '[]'::jsonb)",
+            (agent,),
+        )
+    _put_checkpoint(agent, [_usage_message(13, 2, 0)])
+    response = test_client.get(f"/api/agents/{agent}/conversation-snapshot")
+    assert response.status_code == 200
+    usage = response.json()["token_usage"]
+    assert usage["input_tokens"] == 13
+    assert usage["max_input_tokens"] == 0
