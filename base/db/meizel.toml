@@ -22,6 +22,7 @@ exports = ["code_version_gate.py", "config.py", "connections.py", "errors.py", "
 
 [state]
 "usage_ledger.py" = ["db"]
+"__init__.py" = ["db"]
 "connections.py" = ["db"]
 "handle.py" = ["db"]
 
