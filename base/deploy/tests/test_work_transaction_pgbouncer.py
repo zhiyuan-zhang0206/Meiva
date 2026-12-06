@@ -107,6 +107,23 @@ def test_sync_autocommit_and_pipeline_release_pgbouncer_backend_without_25p01(
                 _ = conn.execute("SELECT 1 / 0")
             _assert_single_slot_released(pooled)
 
+            with pytest.raises(RuntimeError, match="abort sync pipeline"), conn.pipeline():
+                _ = conn.execute(_WORK_SETTINGS)
+                raise RuntimeError("abort sync pipeline")
+            assert conn.info.pipeline_status == psycopg.pq.PipelineStatus.OFF
+            assert conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+            _assert_single_slot_released(pooled)
+
+            with pytest.raises(psycopg.errors.DivisionByZero), conn.pipeline():
+                _ = conn.execute("SELECT 1 / 0")
+            assert conn.info.pipeline_status == psycopg.pq.PipelineStatus.OFF
+            assert conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+            _assert_single_slot_released(pooled)
+
+            recovered = conn.execute(_WORK_SETTINGS).fetchone()
+            assert recovered is not None and recovered[1:] == ('"$user", public', "1min")
+            _assert_single_slot_released(pooled)
+
     assert [n for n in notices if n.sqlstate == "25P01"] == []
 
 
@@ -153,6 +170,25 @@ async def test_async_autocommit_and_pipeline_release_pgbouncer_backend_without_2
 
             with pytest.raises(psycopg.errors.DivisionByZero):
                 _ = await conn.execute("SELECT 1 / 0")
+            await _assert_single_slot_released_async(pooled)
+
+            with pytest.raises(RuntimeError, match="abort async pipeline"):
+                async with conn.pipeline():
+                    _ = await conn.execute(_WORK_SETTINGS)
+                    raise RuntimeError("abort async pipeline")
+            assert conn.info.pipeline_status == psycopg.pq.PipelineStatus.OFF
+            assert conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+            await _assert_single_slot_released_async(pooled)
+
+            with pytest.raises(psycopg.errors.DivisionByZero):
+                async with conn.pipeline():
+                    _ = await conn.execute("SELECT 1 / 0")
+            assert conn.info.pipeline_status == psycopg.pq.PipelineStatus.OFF
+            assert conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+            await _assert_single_slot_released_async(pooled)
+
+            recovered = await (await conn.execute(_WORK_SETTINGS)).fetchone()
+            assert recovered is not None and recovered[1:] == ('"$user", public', "1min")
             await _assert_single_slot_released_async(pooled)
 
     assert [n for n in notices if n.sqlstate == "25P01"] == []
