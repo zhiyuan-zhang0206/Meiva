@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import { useLayoutEffect, useRef } from "react";
 
 import { ChatMarkdown } from "@/components/content/markdown";
 import { isFilePath } from "@/components/content/file-path-utils";
@@ -43,16 +44,21 @@ function refusalOf(error: unknown): { text: RefusalText; raw: boolean } {
 // another file of the workspace opens that file as a tab (Markdown included), so every file is a
 // browser history entry and the document itself is the one place Home leads to.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function ToUserDocumentView({ agentId, document, failure, pending, bodyHidden = false, viewportRef, ongoing = false }: {
+export function ToUserDocumentView({ agentId, document, failure, pending, bodyHidden = false, onViewportMount, ongoing = false }: {
   agentId: number;
   document: OngoingDocument | ToUserDocument | undefined;
   ongoing?: boolean;
   failure: unknown;
   pending: boolean;
   bodyHidden?: boolean;
-  viewportRef?: React.RefObject<HTMLDivElement | null>;
+  onViewportMount?: (viewport: HTMLDivElement) => () => void;
 }) {
   const t = useTranslations("toUser");
+  const viewportRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (viewport) return onViewportMount?.(viewport);
+  }, [onViewportMount]);
   const current = document;
   const loading = pending;
   const failed = failure != null;

@@ -4,9 +4,12 @@ import re
 from typing import cast
 from urllib.parse import urlencode
 
+import psycopg
 import pytest
 from playwright.sync_api import Locator, Page, Route, expect
 
+from base.config import settings
+from base.db import create_agent
 from base.paths import resolve_meiva_home, workspace_dir
 from tests.e2e.fixture_environment import E2EEnv
 
@@ -168,3 +171,49 @@ def test_sidebar_activity_opens_the_panel_on_desktop_and_mobile(e2e_env: E2EEnv)
     expect(page.get_by_role("tab", name="Shared context", selected=True)).to_be_visible()
     page.get_by_role("button", name="Back to messages").click()
     _mobile_file_and_inspector(page)
+
+
+def _inspect_with_worker(route: Route, worker_id: int) -> None:
+    response = route.fetch()
+    body = cast(dict[str, object], response.json())
+    background = cast(dict[str, object], body["background_work"])
+    background["meiva_workers"] = [
+        {
+            "id": worker_id,
+            "source": "platform",
+            "label": "Preview worker",
+            "harness": "meiva",
+            "status": "idling",
+            "last_active_at": "2026-11-30T08:58:00Z",
+            "active_workers_count": 0,
+            "active_shells_count": 0,
+            "active_schedules_count": 0,
+        }
+    ]
+    route.fulfill(response=response, json=body)
+
+
+@pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
+def test_mobile_inspector_worker_link_reveals_the_worker_conversation(e2e_env: E2EEnv) -> None:
+    with psycopg.connect(settings.data_plane.db_url) as conn:
+        worker = create_agent(conn)
+        _ = conn.execute(
+            "INSERT INTO agents_meta (id, status, spawner, display_to_user) "
+            "VALUES (%s, 'idling', 'user', TRUE)",
+            (worker,),
+        )
+    page = e2e_env.page
+    page.set_viewport_size({"width": 390, "height": 844})
+    _ = page.route(
+        f"**/api/agents/{e2e_env.agent_id}/inspect/live",
+        lambda route: _inspect_with_worker(route, worker),
+    )
+    _ = page.goto(e2e_env.agent_url)
+    expect(page.get_by_test_id("sse-ready")).to_be_attached(timeout=10_000)
+    page.get_by_test_id("context-panel-toggle").click()
+    page.get_by_role("button", name="Open inspector").click()
+    page.get_by_test_id("shared-inspector").get_by_role(
+        "link", name=re.compile("Preview worker")
+    ).click()
+    expect(page).to_have_url(re.compile(rf"[?&]agent_id={worker}$"))
+    expect(page.get_by_role("button", name="Back to messages")).to_have_count(0)

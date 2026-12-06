@@ -9,7 +9,9 @@ change the body of an open sidebar.
 
 The magnifier switches the sidebar body between Inspector and the selected
 tab. It keeps the active file or document in place, including the address and
-the shared document's scroll position. Closing a file tab selects its
+each agent's own document scroll position across magnifier and shortcut entry.
+On mobile, following a Sub-Agents link returns to the selected conversation.
+Closing a file tab selects its
 neighbor or Shared context. The sidebar stays open.
 
 Opening a file or restoring a file from browser history selects the file view.

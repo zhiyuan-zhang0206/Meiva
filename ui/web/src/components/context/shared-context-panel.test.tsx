@@ -261,6 +261,24 @@ function readingArea(): HTMLDivElement {
   return screen.getByTestId("shared-document").querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]')!;
 }
 
+it("preserves each agent's reading position when Inspector opens from elsewhere", async () => {
+  const props = { agentId: 7, document: documentQuery(), mobile: false, onClose: vi.fn() };
+  const { rerender } = renderPanel(<SharedContextPanel {...props} />);
+  readingArea().scrollTop = 420;
+  snapshot.inspectorOpen = true;
+  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
+  snapshot.inspectorOpen = false;
+  expect(readingArea().scrollTop).toBe(420);
+
+  snapshot.inspectorOpen = true;
+  rerender(<SharedContextPanel {...props} agentId={8} />);
+  snapshot.inspectorOpen = false;
+  expect(readingArea().scrollTop).toBe(0);
+  readingArea().scrollTop = 80;
+  rerender(<SharedContextPanel {...props} />);
+  expect(readingArea().scrollTop).toBe(420);
+});
+
 it("starts a new agent's document at the top of the shared reading area", () => {
   const props = { agentId: 7, document: documentQuery(), mobile: false, onClose: vi.fn() };
   const { rerender } = renderPanel(<SharedContextPanel {...props} />);
