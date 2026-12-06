@@ -156,6 +156,11 @@ def renewal_update(
 
 
 @dataclass(frozen=True, slots=True)
+class _CurrentExpiry:
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class Renewal:
     previous_expiry: datetime
     expiry: datetime
@@ -174,11 +179,12 @@ def apply_renewal(
             # The previous attempt may still be committing. Lock the TTL row before
             # taking the receipt query's fresh snapshot. Read the audit even if the
             # reaper has already deleted the TTL row.
-            current = cur.execute(
-                "SELECT expires_at FROM agent_shell_ttls "
-                "WHERE agent_id = %s AND session_id = %s FOR UPDATE",
-                (agent_id, session_id),
-            ).fetchone()
+            with conn.cursor(row_factory=class_row(_CurrentExpiry)) as deadlines:
+                current = deadlines.execute(
+                    "SELECT expires_at FROM agent_shell_ttls "
+                    "WHERE agent_id = %s AND session_id = %s FOR UPDATE",
+                    (agent_id, session_id),
+                ).fetchone()
             with conn.cursor(row_factory=class_row(Renewal)) as receipts:
                 committed = receipts.execute(
                     "SELECT prev_expires_at AS previous_expiry, new_expires_at AS expiry "
@@ -192,9 +198,7 @@ def apply_renewal(
                 raise RuntimeError(
                     f"session {session_id} has no TTL row — a pre-mandate session cannot be renewed"
                 )
-            (previous_expiry,) = current
-            if not isinstance(previous_expiry, datetime):
-                raise TypeError("shell TTL expiry must be a datetime")
+            previous_expiry = current.expires_at
             new_expiry = renewal_update(cur, agent_id, session_id, ttl)
             if new_expiry is None:
                 return None
