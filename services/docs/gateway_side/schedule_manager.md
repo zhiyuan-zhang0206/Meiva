@@ -4,20 +4,14 @@ The host-local `schedule-manager` supervises schedules assigned to its machine o
 both gateway and agent-runner hosts (`ServiceSpec.capabilities=BOTH`, health
 port slot `schedule_manager` = 8122). Co-located split units elect one manager
 through `machine_units`, preferring the serving gateway unit and then the lowest
-home path. This election applies to every reconcile and request pass.
+home path. Each reconcile checks the election.
 
-## Loops
+## Reconciliation
 
-Two sequential loops run under one `TaskGroup` in
-`services/wake/schedule_manager/daemon.py`. A loop that raises cancels its sibling
-and ends the service; root supervision restarts it. Each loop reports progress
-to `/healthz`.
-
-- `reconcile` runs every five seconds, admits due `at`/`cron`/`every` slots, and
-  settles or recovers open runs. A waiting schedule consumes no process.
-- `requests` runs every second and drains legacy machine-scoped
-  `schedule_sync_requests`. The acknowledgment only clears the queued version
-  it read. The manager reconciles committed schedule rows independently.
+Reconcile runs every five seconds, admits due `at`/`cron`/`every` slots, and
+settles or recovers open runs. A waiting schedule consumes no process.
+The reconcile loop reports progress to `/healthz` and the root supervisor
+restarts the service if the loop exits.
 
 The manager launches one ordinary subprocess per fire with a finite timeout and
 an open `schedule_runs` row as its single-flight guard. On service restart it
@@ -31,14 +25,14 @@ launch environment. The state transitions and locality contract are documented i
 
 ## Legacy queue retirement
 
-This release stops enqueueing sync requests on built-in resync and plugin
-update, move, and removal. The remaining acknowledgments let a mixed fleet
-drain historical rows and writes from previous-version producers. Schedule
-reconciliation continues reading committed schedule rows. All active managers
-must already support declarative single-round execution
+The writer-removal release stopped enqueueing sync requests on built-in
+resync and plugin update, move, and removal, and kept the old acknowledgments
+to drain existing rows and support a mixed fleet. The manager now has one loop
+and reads committed schedule rows directly. All active managers must already
+support declarative single-round execution
 ([resident daemon retirement](https://github.com/zhiyuan-zhang0206/Meiva/pull/9000)).
 
-Before releasing a manager that stops polling the queue:
+Before deploying this manager:
 
 1. Verify the writer-removal release is running for every gateway, including its
    built-in provisioner and plugin reconciler. Update the installed command-line
