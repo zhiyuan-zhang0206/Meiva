@@ -7,9 +7,13 @@ export function sameObservedReply(before: string, after: string): boolean {
   return before === after || normalized(before) === normalized(after);
 }
 
+export function canAnchorReply(item: BackendTimelineItem): boolean {
+  return item.kind === "agent_reasoning" || item.kind === "agent_code";
+}
+
 export function isTimedWork(item: BackendTimelineItem): boolean {
-  return item.kind === "agent_reasoning" || item.kind === "agent_code" ||
-    item.kind === "code_output" || (item.kind === "agent_chat" && item.user_facing === false);
+  return canAnchorReply(item) || item.kind === "code_output" ||
+    (item.kind === "agent_chat" && item.user_facing === false);
 }
 
 const isVisibleReply = (item: BackendTimelineItem) => item.kind === "agent_chat" && item.user_facing !== false;
@@ -30,17 +34,17 @@ export function restorePrePickupOrder(
   ]);
   if (!Array.from(moved.values()).some((rows) => rows.some(isVisibleReply))) return ordered;
   const insertions = new Map<string, BackendTimelineItem[]>();
-  const currentWork = new Map<string, string>();
+  const precedingWork = new Map<string, string>();
   for (const item of ordered) {
     for (const reply of moved.get(item.item_id) ?? []) {
       if (!isVisibleReply(reply)) continue;
       const targetBlock = nextWorkBlocks.get(reply.item_id);
-      const target = (targetBlock ? currentWork.get(targetBlock) : undefined) ?? item.item_id;
+      const target = (targetBlock ? precedingWork.get(targetBlock) : undefined) ?? item.item_id;
       appendBeforePickup(insertions, target, reply);
     }
-    if (item.kind === "inbound_chat" || isVisibleReply(item)) currentWork.clear();
+    if (!canAnchorReply(item)) continue;
     const identity = workIdentity(item.item_id);
-    if (identity !== null && isTimedWork(item)) currentWork.set(identity, item.item_id);
+    if (identity !== null && !precedingWork.has(identity)) precedingWork.set(identity, item.item_id);
   }
   return ordered.flatMap((item) => [...(insertions.get(item.item_id) ?? []), item]);
 }

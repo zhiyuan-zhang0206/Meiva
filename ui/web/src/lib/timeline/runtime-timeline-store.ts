@@ -15,7 +15,7 @@ import {
 import type { BufferedTimelineRow, CompactTransitionBuffer } from "../layout/compact-transition";
 import { mayBeMarkdownMetadata } from "../markdown/streaming-repair";
 import { applyLiveCompactEvent, retireLiveCompact, type LiveCompact } from "./live-compact";
-import { appendBeforePickup, instant, isTimedWork, restorePrePickupOrder, sameObservedReply } from "./work-display-order";
+import { appendBeforePickup, canAnchorReply, instant, isTimedWork, restorePrePickupOrder, sameObservedReply } from "./work-display-order";
 import {
   displayScope, displayTurn, emptySpan, firstObservedWorkAfter, matchingPickupTurn, rememberDisplayFact,
   type DisplayTurnSpan, type ObservedWorkStart, type PickupBoundary,
@@ -761,7 +761,7 @@ export class RuntimeTimelineStore {
       if (draft.kind === "reply" && draft.done && this.observedReplyRevisions.get(key)?.text !== item.payload) {
         rememberDisplayFact(this.observedReplyRevisions, key, { revision, text: item.payload });
       }
-      if ((draft.kind === "reasoning" || draft.kind === "tool_call") && !this.observedWork.has(key)) {
+      if (canAnchorReply(item) && !this.observedWork.has(key)) {
         const started = instant(draft.startedAt);
         if (Number.isFinite(started)) {
           rememberDisplayFact(this.observedWork, key, { turn, block: draft.blockId, started, revision });

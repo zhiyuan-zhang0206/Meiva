@@ -280,6 +280,40 @@ describe("steering during an open runtime turn", () => {
     });
   });
 
+  it.each(["agent input", "silent Markdown", "same-block tool result"] as const)(
+    "keeps the exact prior work split with %s before pickup", async (interposer) => {
+      await defaultMarkdownChunk.load();
+      vi.spyOn(Date, "now").mockReturnValue(now);
+      const store = makeTimelineStore();
+      const opened = event("1", "turn_opened", -40, -40, null);
+      const first = event("2", "reasoning", -40, -31, { type: "reasoning", text: "first work" });
+      const second = interposer === "same-block tool result"
+        ? event("3", "tool_call", -28, -27, { type: "tool_call", text: "work call", source: "command" })
+        : event("3", "reasoning", -28, -23, { type: "reasoning", text: "second work" });
+      const intervening = interposer === "agent input"
+        ? event("4", "input", -22, -22, { type: "input", text: "message from peer", source: "agent:2" }, null)
+        : interposer === "silent Markdown"
+          ? event("4", "reply", -23, -23, { type: "reply", text: "<!-- hidden -->", user_facing: true })
+          : { ...event("4", "tool_result", -27, -22, { type: "tool_result", text: "work result" }), block_id: second.block_id };
+      const steer = { ...pickup, seq: "5", source_key: "row-5", started_at: at(-20), ended_at: at(-20) };
+      const reply = {
+        ...event("6", "reply", -19, -18, { type: "reply", text: "prior visible reply", user_facing: true }),
+        reply_before_pickup_id: 2, reply_before_work_block_id: second.block_id,
+      };
+      const next = event("7", "reasoning", -16, -1, { type: "reasoning", text: "fresh work" });
+      const terminal = event("8", "turn_ended", 0, 0, null);
+      store.acceptPage(page([opened, first, second, intervening, steer, reply, next, terminal], "8", false), "tail");
+      render(view(store));
+      expect(store.snapshot().items.filter((row) => row.payload).map((row) => row.item_id)).toEqual([
+        "row-2", "row-6", "row-3", "row-4", "row-5", "row-7",
+      ]);
+      expect(screen.getAllByTestId("turn-toggle").map((row) => row.textContent)).toEqual([
+        "Worked for 9s", "Worked for 8s", "Worked for 20s",
+      ]);
+      expect(screen.getAllByTestId("agent-message-prose").map((row) => row.textContent)).toEqual(["prior visible reply"]);
+    },
+  );
+
   it.each([
     ["context", true],
     ["other-context", false],
