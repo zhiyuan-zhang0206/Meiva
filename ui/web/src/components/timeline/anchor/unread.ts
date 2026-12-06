@@ -2,22 +2,27 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { isDisplayOnlyItemId, isLiveOverlayId, isReattachedTimelineContext, parseItemIdParts, standingHeadNoteIds } from "@/lib/timeline/timeline";
 
-import { isSilentTimelineItem } from "../model/runs";
+import { isSilentTimelineItem, type MarkdownMetadataClassifier } from "../model/runs";
 import type { RowRef } from "./dom";
 import { identify, rankOf } from "./rows";
 import type { TailDeparture } from "./saved";
 
 const isHumanMessage = (item: BackendTimelineItem) => item.kind === "inbound_chat" && item.source === "user";
-const isReply = (item: BackendTimelineItem) => item.kind === "agent_chat" && item.user_facing !== false && item.payload.length > 0 &&
-  !isLiveOverlayId(item.item_id);
+const isReply = (item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier) =>
+  item.kind === "agent_chat" && item.user_facing !== false && !isLiveOverlayId(item.item_id) &&
+  !isSilentTimelineItem(item, isMetadataOnly);
 const sourceBlock = (item: BackendTimelineItem) => item.source_block_idx ?? parseItemIdParts(item.item_id)?.block;
 const refOf = (item: BackendTimelineItem, buffer: CompactTransitionBuffer | null): RowRef => ({
   itemId: item.item_id,
   rank: rankOf(item, buffer),
 });
 
-export function tailDeparture(items: readonly BackendTimelineItem[], buffer: CompactTransitionBuffer | null): TailDeparture {
-  const last = items.findLast((item) => !isDisplayOnlyItemId(item.item_id) && !isSilentTimelineItem(item) && (isHumanMessage(item) || isReply(item)));
+export function tailDeparture(
+  items: readonly BackendTimelineItem[], buffer: CompactTransitionBuffer | null,
+  isMetadataOnly?: MarkdownMetadataClassifier,
+): TailDeparture {
+  const last = items.findLast((item) => !isDisplayOnlyItemId(item.item_id) &&
+    (isHumanMessage(item) ? !isSilentTimelineItem(item) : isReply(item, isMetadataOnly)));
   return last ? {
     last: identify(refOf(last, buffer), items, buffer),
     ...(last.partial ? { partialPayload: last.payload } : {}),
@@ -82,9 +87,10 @@ export function isQuietTailReturn(
   items: readonly BackendTimelineItem[],
   departure: TailDeparture,
   buffer: CompactTransitionBuffer | null,
+  isMetadataOnly?: MarkdownMetadataClassifier,
 ): boolean {
   if (departure.last === null) {
-    return !items.some(isReply);
+    return !items.some((item) => isReply(item, isMetadataOnly));
   }
   const watermark = departureIndex(items, departure, buffer);
   if (watermark < 0) return false;
@@ -98,7 +104,7 @@ export function isQuietTailReturn(
     return false;
   }
   for (let position = watermark + 1; position < items.length; position += 1) {
-    if (isReply(items[position])) return false;
+    if (isReply(items[position], isMetadataOnly)) return false;
   }
   return true;
 }
@@ -107,9 +113,10 @@ export function unreadBoundary(
   items: readonly BackendTimelineItem[], reveal: { itemId: string | null; entrySeenId?: number },
   departure: TailDeparture | undefined,
   buffer: CompactTransitionBuffer | null,
+  isMetadataOnly?: MarkdownMetadataClassifier,
 ): { row: RowRef | null; needsOlder: boolean } {
   const { itemId, entrySeenId } = reveal;
-  const delivery = itemId === null ? -1 : items.findIndex((item) => item.item_id === itemId);
+  const delivery = itemId === null ? -1 : items.findIndex((item) => item.item_id === itemId && !isSilentTimelineItem(item, isMetadataOnly));
   const watermark = departure ? departureIndex(items, departure, buffer) : -1;
   const missingDeparture = departure?.last != null && watermark === -1;
   let index = delivery;
@@ -121,7 +128,7 @@ export function unreadBoundary(
       if (position <= watermark && !grewAtWatermark) return false;
       if (position === delivery) return true;
       const publication = item.userDelivery;
-      return isReply(item) && (publication === undefined ||
+      return isReply(item, isMetadataOnly) && (publication === undefined ||
         (watermark >= 0 && entrySeenId !== undefined && publication.content !== null && publication.id > entrySeenId));
     });
   }
@@ -132,8 +139,9 @@ export function unreadBoundary(
   const headNotes = standingHeadNoteIds(items);
   for (let before = index - 1; before >= 0; before--) {
     const item = items[before];
+    if (isSilentTimelineItem(item, isMetadataOnly)) continue;
     if (rankOf(item, buffer) === row.rank) {
-      if (isHumanMessage(item) && !isSilentTimelineItem(item)) return { row: refOf(item, buffer), needsOlder: missingDeparture };
+      if (isHumanMessage(item)) return { row: refOf(item, buffer), needsOlder: missingDeparture };
       if (item.kind === "inbound_compact_summary" && row.rank > 0) return { row, needsOlder: missingDeparture };
       if (isReattachedTimelineContext(item) || headNotes.has(item.item_id)) continue;
       if (item.kind === "agent_reasoning" || item.kind === "agent_code" || item.kind === "code_output" ||

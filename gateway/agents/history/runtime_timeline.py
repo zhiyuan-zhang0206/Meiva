@@ -57,6 +57,14 @@ from ops.cluster.rpc import ClusterOpFailed
 router = APIRouter()
 
 
+class TimelineTurnOpening(BaseModel):
+    epoch: int
+    context_id: OpaqueId
+    turn_id: OpaqueId
+    seq: Seq
+    started_at: Timestamp
+
+
 class _TimelineWindow(BaseModel):
     head_seq: Seq
     retention_floor: Seq
@@ -72,6 +80,7 @@ class _TimelineWindow(BaseModel):
     quote_eligible: list[Seq]
     items: list[RuntimeEventV2]
     active_drafts: list[ActiveDraftBlock] = Field(default_factory=list)
+    turn_openings: list[TimelineTurnOpening] = Field(default_factory=list)
     delivery_mode: UserDeliveryMode = UserDeliveryMode.PREFIX
 
 
@@ -333,18 +342,20 @@ def _snapshot(
                 (floor, floor) if previous is None else (previous.first - 1, previous.last)
             )
         first, last, reset = selector.extent(page_floor, page_head)
-        rows = (
+        page_rows = (
             []
             if reset or first > last or selector.fence_after_seq is not None
             else reader.page(
                 conn,
                 agent_id,
                 stream,
-                first=first,
+                first=max(page_floor + 1, first - 1),
                 last=last,
                 epoch=None if previous is None else previous.epoch,
             )
         )
+        openings = reader.page_turn_openings(conn, agent_id, stream, page_rows, first=first)
+        rows = page_rows[1:] if page_rows and page_rows[0].seq < first else page_rows
         bindings = reader.record_bindings(conn, rows)
         return (
             _window(
@@ -358,6 +369,7 @@ def _snapshot(
                 mode=mode,
                 reset=reset,
                 page_floor=page_floor,
+                openings=openings,
             ),
             rows,
             bindings,
@@ -377,6 +389,7 @@ def _window(
     mode: UserDeliveryMode,
     reset: bool,
     page_floor: int,
+    openings: list[reader.PageTurnOpening],
 ) -> _TimelineWindow:
     floor, head = stream.retention_floor, stream.last_seq
     turn, turn_started_at = reader.turn_state(conn, agent_id, stream)
@@ -405,6 +418,16 @@ def _window(
         reset_window=reset,
         quote_eligible=[str(row.seq) for row in rows if row.can_quote],
         items=[],
+        turn_openings=[
+            TimelineTurnOpening(
+                epoch=opened.epoch,
+                context_id=str(opened.context_id),
+                turn_id=str(opened.turn_id),
+                seq=str(opened.seq),
+                started_at=format_utc_ms(opened.started_at),
+            )
+            for opened in openings
+        ],
         delivery_mode=mode,
     )
 

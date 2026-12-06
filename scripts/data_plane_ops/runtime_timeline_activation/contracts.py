@@ -237,31 +237,28 @@ async def fetch_tail_rows(
     async with conn.cursor(row_factory=class_row(reader.EventRow)) as cur:
         _ = await cur.execute(
             """
-            SELECT * FROM (
-                SELECT e.agent_id, e.seq, e.epoch, e.context_id, e.kind, e.source_key,
+            SELECT e.agent_id, e.seq, e.epoch, e.context_id, e.kind, e.source_key,
                        e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.started_at,
                        e.ended_at, e.binding_id, e.checkpoint_id, e.start_pos, e.end_pos,
                        e.block_pos, e.anchor_digest, e.fact_ref, e.fact_code, e.related_key,
                        e.member_from, e.member_to
-                FROM agent_runtime_events e
-                WHERE e.agent_id = %s AND e.seq <= %s AND e.visible
-                  AND (%s::uuid IS NULL OR e.binding_id = %s)
-                  AND e.kind NOT IN ('turn_opened', 'turn_ended')
-                  AND (
-                      e.kind NOT IN ('prompt', 'standing_note')
-                      OR e.context_id = %s
-                      OR EXISTS (
-                          SELECT FROM agent_runtime_events m
-                          WHERE m.agent_id = e.agent_id AND m.context_id = %s
-                            AND m.kind = 'context_membership' AND m.seq <= %s
-                            AND e.seq BETWEEN m.member_from AND m.member_to
-                      )
+            FROM agent_runtime_events e
+            WHERE e.agent_id = %s AND e.seq <= %s AND e.visible
+              AND (%s::uuid IS NULL OR e.binding_id = %s)
+              AND e.kind NOT IN ('turn_opened', 'turn_ended')
+              AND (
+                  e.kind NOT IN ('prompt', 'standing_note')
+                  OR e.context_id = %s
+                  OR EXISTS (
+                      SELECT FROM agent_runtime_events m
+                      WHERE m.agent_id = e.agent_id AND m.context_id = %s
+                        AND m.kind = 'context_membership' AND m.seq <= %s
+                        AND e.seq BETWEEN m.member_from AND m.member_to
                   )
-                ORDER BY e.seq DESC
-                LIMIT %s
-            ) tail
-            ORDER BY seq ASC
+              )
+            ORDER BY e.seq DESC
+            LIMIT %s
             """,
             (agent_id, last_seq, binding_id, binding_id, context_id, context_id, last_seq, limit),
         )
-        return await cur.fetchall()
+        return list(reversed(await cur.fetchall()))

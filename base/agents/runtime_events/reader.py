@@ -15,7 +15,13 @@ from base.agents.history.runtime_locators import (
     RecordBodyBatch,
     RecordBodyLocator,
 )
-from base.agents.runtime_events.model import FAULTS, GAP_REASONS, wire_key
+from base.agents.runtime_events.model import (
+    FAULTS,
+    GAP_REASONS,
+    key_bytes,
+    turn_boundary_key,
+    wire_key,
+)
 from base.api_contracts.runtime_event import (
     RuntimeBodyState,
     RuntimeEventBody,
@@ -69,6 +75,7 @@ class EventRow:
     member_to: int | None
     started_at: datetime | None
     ended_at: datetime | None
+    timed_human_pickup: bool = False
 
     @property
     def has_inbox_input(self) -> bool:
@@ -365,7 +372,16 @@ def page(
                    e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.binding_id, e.checkpoint_id,
                    e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
                    e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to,
-                   e.started_at, e.ended_at
+                   e.started_at, e.ended_at,
+                   CASE WHEN e.kind='input_ack' AND e.block_id IS NOT NULL
+                             AND e.turn_id IS NULL AND e.provenance='inbound'
+                             AND e.started_at=e.ended_at
+                        THEN EXISTS (
+                            SELECT 1 FROM inbound_messages i
+                            WHERE i.id=e.fact_ref AND i.agent_id=e.agent_id
+                              AND i.kind='chat' AND i.source='user'
+                        )
+                        ELSE false END AS timed_human_pickup
             FROM agent_runtime_events e
             WHERE e.agent_id=%s AND e.seq BETWEEN %s AND %s AND e.visible
               AND (%s::integer IS NULL OR e.epoch=%s)
@@ -393,6 +409,56 @@ def page(
             ),
         )
         return cur.fetchall()
+
+
+@dataclass(frozen=True)
+class PageTurnOpening:
+    epoch: int
+    context_id: UUID
+    turn_id: UUID
+    seq: int
+    started_at: datetime
+
+
+def page_turn_openings(
+    conn: Connection, agent_id: int, stream: Stream, rows: Sequence[EventRow], *, first: int
+) -> list[PageTurnOpening]:
+    if first <= stream.retention_floor + 1 or not any(row.timed_human_pickup for row in rows):
+        return []
+    pickup_scopes: set[tuple[int, UUID]] = set()
+    known: set[tuple[int, UUID, UUID]] = set()
+    missing: set[tuple[int, UUID, UUID]] = set()
+    for row in rows:
+        scope = (row.epoch, row.context_id)
+        if row.timed_human_pickup:
+            pickup_scopes.add(scope)
+        if row.seq < first or row.turn_id is None:
+            continue
+        turn = (*scope, row.turn_id)
+        if row.kind == RuntimeEventKind.TURN_OPENED:
+            known.add(turn)
+        elif scope in pickup_scopes:
+            missing.add(turn)
+    missing -= known
+    if not missing:
+        return []
+
+    keys = [key_bytes(turn_boundary_key(agent_id, ctx, tid, "opened")) for _, ctx, tid in missing]
+    with conn.cursor(row_factory=class_row(PageTurnOpening)) as cur:
+        cur.execute(
+            """
+            SELECT epoch,context_id,turn_id,seq,started_at FROM agent_runtime_events
+            WHERE agent_id=%s AND source_key=ANY(%s) AND visible
+              AND kind='turn_opened' AND provenance='host'
+              AND started_at IS NOT NULL AND turn_id IS NOT NULL
+              AND seq>%s AND seq<%s
+            ORDER BY seq
+            """,
+            (agent_id, keys, stream.retention_floor, first),
+        )
+        return [
+            row for row in cur.fetchall() if (row.epoch, row.context_id, row.turn_id) in missing
+        ]
 
 
 @dataclass(frozen=True)

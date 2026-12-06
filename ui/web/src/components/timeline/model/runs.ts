@@ -181,7 +181,7 @@ function summarizeBlockTiming(items: readonly BackendTimelineItem[]): {
   for (const it of items) {
     if (!isBlockTimedItem(it)) continue;
     const start = parseServerTimestampMs(it.started_at);
-    if (startedAtMs === null && start !== null) startedAtMs = start;
+    startedAtMs ??= it.runtimeDisplayOpenedAt ?? start;
     const latest = parseServerTimestampMs(it.ended_at) ?? start;
     if (latest !== null && (endedAtMs === null || latest > endedAtMs)) {
       endedAtMs = latest;

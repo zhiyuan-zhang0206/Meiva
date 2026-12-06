@@ -3537,8 +3537,16 @@ export interface components {
             quote_eligible: string[];
             items: components["schemas"]["RuntimeEventV2"][];
             active_drafts?: components["schemas"]["ActiveDraftBlock"][];
+            turn_openings?: components["schemas"]["TimelineTurnOpening"][];
             delivery_mode: components["schemas"]["UserDeliveryMode"];
             server_now: string;
+        };
+        TimelineTurnOpening: {
+            epoch: number;
+            context_id: string;
+            turn_id: string;
+            seq: string;
+            started_at: string;
         };
         TimelineUploadFile: {
             name: string;

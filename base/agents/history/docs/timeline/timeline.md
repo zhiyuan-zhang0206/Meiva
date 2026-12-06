@@ -2,6 +2,14 @@
 
 `build_timeline_items` projects native checkpoint messages into logical blocks. The host indexes each committed block and the gateway resolves its body from the recorded checkpoint. Reply suggestions use the same source projection. The Web and CLI read `/api/agents/{id}/timeline/v2`, whose event sequences are independent of checkpoint positions.
 
+A V2 page can include prior turn openings as edge metadata. This lets the
+reader place work after a timed human pickup when the provider's opening
+falls before the page. The gateway reads at most one preceding sequence
+alongside the page, then batches exact retained opening keys for the
+affected turns. Openings in this metadata have the same epoch and context
+as the page activity. They do not change the visible items, scan limits,
+or active turn state.
+
 Inbound and attach messages render text only: a historical multimodal inbound's
 base64 image blocks are dropped (thumbnails ride on `meiva_image_urls`, with 1:1
 intrinsic pixel sizes projected onto `TimelineItem.image_dimensions` from

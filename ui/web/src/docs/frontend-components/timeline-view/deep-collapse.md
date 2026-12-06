@@ -36,8 +36,13 @@ turn's record or draft. Runner pickup makes the message visible. A pickup within
 an already open turn ends the preceding visual work section and starts the next
 one at the same server timestamp. Provider acceptance remains a separate runtime
 event. A late pre-pickup draft or seal belongs before a steering message when
-its turn and source timing establish that order. Actual detail timestamps,
-authored message order, and provider turn boundaries remain independent.
+its turn and source timing establish that order. A retained terminal before the
+pickup keeps the prior turn closed even when it was indexed after the pickup.
+A previously displayed, completed reply keeps its position through an exact
+turn and block seal when the browser witnessed it before pickup. When a draft
+begins with candidate Markdown metadata, or the browser did not witness its
+completed output, the interface preserves canonical reply order. Work timing
+keeps the provider item timestamps and the visual section timing separate.
 Additional queued inputs leave the current work block active. `tests/e2e/visual/test_pending_pickup.py` covers arrival and claim on an
 empty timeline, after a stale prompt, and after an earlier work block.
 
@@ -57,6 +62,11 @@ The work-block timer follows server-timestamp definition A (`docs/decisions/2026
 
 - **Server clock.** Runtime events carry their observed `started_at` and `ended_at` in UTC with millisecond precision. Historical rows with unknown timing have null timestamps. Live drafts carry a start and gain an end when done. The runtime pool uses the first valid `server_now` to compute a browser offset.
 - **Working.** The trailing block measures from its in-turn pickup when present, and from its first timed item otherwise. An empty live block uses the later of the active turn start and the last timeline item's known timestamp, or whichever of the two is available.
+- **Opening evidence on history pages.** A retained scoped opening can travel
+  alongside a history page as timing metadata without adding a row. A turn open
+  before the pickup uses that pickup as its visual boundary. A turn opened
+  after an idle pickup uses the actual opening. If the opening is outside the
+  retained evidence, the first timed detail supplies the known start.
 - **Worked.** The block measures from its first known start to the latest known end or start. A verified in-turn pickup closes the preceding section and anchors the next section at pickup, including the wait for the next provider step. A block can span multiple turns, including waits between them, when no primary message splits it.
 - **Turn boundaries.** The bodyless `turn_opened` and `turn_ended` events contribute timing without adding detail rows or counts. An opening marker immediately before the opening prompt belongs to the work after that prompt. A closing marker extends the final block when no visible reply precedes it. Marker-only blocks occupy no space.
 - **Per-item durations.** Thinking, code and execution use the item's own start and end. A live item measures from its start to the adjusted browser clock. Durations are clamped to zero for clock skew.

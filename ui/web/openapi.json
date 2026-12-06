@@ -17076,6 +17076,13 @@
             "type": "array",
             "title": "Active Drafts"
           },
+          "turn_openings": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineTurnOpening"
+            },
+            "type": "array",
+            "title": "Turn Openings"
+          },
           "delivery_mode": {
             "$ref": "#/components/schemas/UserDeliveryMode",
             "default": "prefix"
@@ -17103,6 +17110,43 @@
           "server_now"
         ],
         "title": "TimelinePage"
+      },
+      "TimelineTurnOpening": {
+        "properties": {
+          "epoch": {
+            "type": "integer",
+            "title": "Epoch"
+          },
+          "context_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Context Id"
+          },
+          "turn_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Turn Id"
+          },
+          "seq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "title": "Seq"
+          },
+          "started_at": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Started At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "epoch",
+          "context_id",
+          "turn_id",
+          "seq",
+          "started_at"
+        ],
+        "title": "TimelineTurnOpening"
       },
       "TimelineUploadFile": {
         "properties": {

@@ -1,3 +1,8 @@
+export function mayBeMarkdownMetadata(content: string): boolean {
+  const lead = content.trimStart();
+  return lead.startsWith("<!--") || (lead.startsWith("[") && content.includes("]:"));
+}
+
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/stream-reveal.md
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 

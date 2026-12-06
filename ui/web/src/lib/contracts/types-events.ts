@@ -34,6 +34,7 @@ export interface BackendTimelineItem {
   readonly partial?: boolean;
   readonly runtimeSeq?: string;
   readonly runtimePickup?: "pickup" | "steer";
+  readonly runtimeDisplayOpenedAt?: number;
   readonly runtimeTurnBoundary?: "turn_opened" | "turn_ended";
   readonly runtimeQuoteEligible?: boolean;
   readonly llmWaiting?: boolean;

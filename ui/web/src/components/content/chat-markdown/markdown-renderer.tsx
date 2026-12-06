@@ -15,6 +15,7 @@ import type { Plugin, PluggableList } from "unified";
 import { CopyButton } from "@/components/content/copy-button";
 import { isFilePath } from "@/components/content/file-path-utils";
 import { markdownImageUrl } from "../markdown-image-url";
+import { mayBeMarkdownMetadata } from "@/lib/markdown/streaming-repair";
 import { API_BASE } from "@/lib/transport/api-base";
 import { MermaidCode, ScrollCodeBlock } from "../mermaid-code";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -133,8 +134,7 @@ const metadataOnlyCache = new Map<string, boolean>();
 
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 export function isMarkdownMetadataOnly(content: string): boolean {
-  const lead = content.trimStart();
-  if (!lead.startsWith("<!--") && !(lead.startsWith("[") && content.includes("]:"))) return false;
+  if (!mayBeMarkdownMetadata(content)) return false;
   const cached = metadataOnlyCache.get(content);
   if (cached !== undefined) return cached;
   let hasVisibleContent = true;
