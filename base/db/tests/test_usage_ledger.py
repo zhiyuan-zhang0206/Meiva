@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -11,7 +12,12 @@ from base.api_contracts.usage import (
     UsageLedgerWriteError,
 )
 from base.db import Database
-from base.db.usage_ledger import usage_writer
+from base.db.usage_ledger import (
+    UsageLedgerConnections,
+    bind_usage_ledger,
+    sealed_usage_writer,
+    usage_writer,
+)
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 
@@ -71,3 +77,41 @@ def test_usage_write_failure_is_reported_and_propagates(loguru_records: LogRecor
     [record] = loguru_records.events("llm_usage_ledger_write_failed")
     assert record["extra"]["reason"] == "database"
     assert record["extra"]["failures"] == 1
+
+
+def test_resident_writer_reuses_working_connection_and_closes_it(
+    database: Database,
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+) -> None:
+    connections = UsageLedgerConnections(lambda: database)
+    first = _entry()
+    write = bind_usage_ledger(
+        lambda: database, lambda: "test", tmp_path, connect=connections.connection
+    ).write_usage_row
+    try:
+        assert write(first)
+        with connections.connection() as conn:
+            pid = conn.info.backend_pid
+        assert write(replace(first, call_id="api:second"))
+        assert not write(first)
+        with connections.connection() as conn:
+            assert conn.info.backend_pid == pid
+        assert db_conn.execute("SELECT count(*) FROM llm_usage_ledger").fetchone() == (2,)
+    finally:
+        connections.close()
+    db_conn.commit()
+    assert (
+        db_conn.execute("SELECT pid FROM pg_stat_activity WHERE pid=%s", (pid,)).fetchone() is None
+    )
+
+
+def test_sealed_replay_validates_price_in_the_write_transaction(database: Database) -> None:
+    entry = _entry()
+    regular = usage_writer(database.connect)
+    sealed = sealed_usage_writer(database.connect)
+    assert sealed(entry)
+    assert not sealed(entry)
+    assert not regular(replace(entry, cost_usd=Decimal("0.000068")))
+    with pytest.raises(UsageLedgerConflictError):
+        sealed(replace(entry, cost_usd=Decimal("0.000068")))

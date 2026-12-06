@@ -57,6 +57,21 @@ writer returns the error to its caller. A process killed after the provider
 bills and before Postgres commits can leave a missing report. Use the provider
 bill to reconcile that window.
 
+Resident Gateway, AgentHost and indexer writers borrow from an independent
+ledger pool with up to two clients and a five-second acquisition deadline.
+The labeler uses its existing process pool. Every borrow keeps the ordinary
+database session restore and minimum-version gate, and every write waits for
+its own synchronous commit. The process owners close the pools after draining
+receipt submission. Standalone SDK processes can write through one-shot connections.
+
+Timeline recovery with a complete frozen receipt validates its call identity
+before writing. One transaction reads the original report and only inserts if
+it is absent. An existing or concurrently inserted row must match the provider
+facts and the sealed price. A report
+with only pricing evidence still reads the original ledger row or waits for
+call evidence. The effect is acknowledged after the ledger transaction
+commits, so a lost acknowledgement can replay without another charge.
+
 `calls` counts the calls described by a report. A harness can report one step
 or a turn total. `complete` records whether the provider covered the usage.
 API and subscription reports carry different billing labels and use the same
