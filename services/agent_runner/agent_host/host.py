@@ -677,7 +677,10 @@ class AgentHost:
             harness=runtime.harness,
             harness_bridge=runtime.harness_bridge,
         )
-        if not await self._record_recovery.before_turn(incarnation, runtime.harness):
+        resident = host_recovery.ResidentSession.observe(runtime.harness_bridge)
+        if not await self._record_recovery.before_turn(
+            incarnation, runtime.harness, resident=resident
+        ):
             return TurnOutcome(exited=False, crashed=False)
 
         async def invoke(aid: int, context: MeivaContext) -> TurnOutcome:

@@ -1,8 +1,10 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from typing import Self
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -19,6 +21,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Timers
 from base.events.live.bus import EventBus
+from base.lm.harness import HarnessBridge, TurnEngine
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES
 from base.lm.harness.base_session import SessionAuthority
 from base.lm.harness.registration import SecureRandom
@@ -72,6 +75,18 @@ _STEP_ERRORS = (
     TimelineConflictError,
     ValueError,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class ResidentSession:
+    session_id: str
+    process_generation: int
+
+    @classmethod
+    def observe(cls, bridge: TurnEngine | None) -> Self | None:
+        if isinstance(bridge, HarnessBridge) and (session_id := bridge.session_id) is not None:
+            return cls(session_id, bridge.generation)
+        return None
 
 
 class HostRecordRecovery:
@@ -205,10 +220,18 @@ class HostRecordRecovery:
         self,
         incarnation: RuntimeIncarnation,
         harness: Harness,
+        *,
+        resident: ResidentSession | None = None,
     ) -> bool:
-        await self.recover(incarnation)
+        attached = await self._resident_is_attached(incarnation, harness, resident)
+        if attached:
+            await self._recover_sources(incarnation)
+        else:
+            await self.recover(incarnation)
         if not await self._close_previous_turn(incarnation):
             return False
+        if attached:
+            return True
         try:
             await self._launches.reserve(incarnation, self._machine, harness)
         except _OWNERSHIP_ERRORS as exc:
@@ -228,6 +251,22 @@ class HostRecordRecovery:
                 exc,
             )
         return True
+
+    async def _resident_is_attached(
+        self, incarnation: RuntimeIncarnation, harness: Harness, resident: ResidentSession | None
+    ) -> bool:
+        if resident is None:
+            return False
+        try:
+            return await self._launches.attached_to(
+                incarnation,
+                self._machine,
+                harness,
+                resident.session_id,
+                resident.process_generation,
+            )
+        except _STEP_ERRORS:
+            return False
 
     async def _close_previous_turn(self, incarnation: RuntimeIncarnation) -> bool:
         async def close() -> None:
@@ -254,14 +293,21 @@ class HostRecordRecovery:
 
     async def recover(self, incarnation: RuntimeIncarnation) -> None:
         agent_id = incarnation.agent_id
-        steps: tuple[tuple[str, Callable[[], Awaitable[object]]], ...] = (
+        launch_steps: tuple[tuple[str, Callable[[], Awaitable[object]]], ...] = (
             ("attach", lambda: self._launches.attach(incarnation, self._machine)),
             ("ensure_current", lambda: self._launches.ensure_current(incarnation, self._machine)),
-            ("seal", lambda: self._recovery.recover(incarnation, self._machine)),
         )
-        for step_name, run in steps:
+        for step_name, run in launch_steps:
             if not await self._run_step(agent_id, step_name, run):
                 return
+        await self._recover_sources(incarnation)
+
+    async def _recover_sources(self, incarnation: RuntimeIncarnation) -> None:
+        agent_id = incarnation.agent_id
+        if not await self._run_step(
+            agent_id, "seal", lambda: self._recovery.recover(incarnation, self._machine)
+        ):
+            return
         _ = await self._run_step(
             agent_id,
             "usage",
