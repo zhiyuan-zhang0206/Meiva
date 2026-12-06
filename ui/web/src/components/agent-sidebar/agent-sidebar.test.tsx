@@ -299,7 +299,7 @@ describe("handleSelect and lifecycle forwarding", () => {
   it("rename in place → transport.patchAgentLabel(id, label) called", async () => {
     state.agents = [makeAgent({ agent_id: 9 })];
     const { container } = wrap(<AgentSidebar {...handlers} />);
-    expect(container.querySelector("ul")?.classList.contains("pr-1.5")).toBe(true);
+    expect(container.querySelector("ul")?.classList.contains("px-1.5")).toBe(true);
     fireEvent.doubleClick(screen.getByText("#9"));
     const field = screen.getByLabelText("Rename agent 9");
     fireEvent.change(field, { target: { value: "new-label" } });

@@ -147,7 +147,7 @@ export function AgentRow({
   const working = isAgentRunning(agent);
   // meiva:note
   // Unified sidebar pending state: either a pending question or unread delivery
-  // lights the flush right-edge orange bar without shifting layout or changing title styling.
+  // lights the inset orange bar while keeping title styling.
   // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
   const attention = useAgentAttention(agent);
   const replyLabel = attention === null ? null : t(ATTENTION_LABEL[attention]);
@@ -209,7 +209,7 @@ export function AgentRow({
           <div
             className={cn(
               FLEX,
-              "agent-row-pill w-full items-center pr-1.5 font-mono text-xs leading-4",
+              "agent-row-pill w-full items-center pr-2.5 font-mono text-xs leading-4",
               active && "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground",
             )}
             style={{ paddingLeft: `min(${10 + indentPx}px, 30%)` }}
@@ -304,16 +304,16 @@ export function AgentRow({
                 </div>
               </>
             )}
+            {!editing && replyLabel ? (
+              <span
+                role="img"
+                aria-label={replyLabel}
+                title={replyLabel}
+                data-testid="attention-bar"
+                className="ml-1.5 h-3.5 w-[2.5px] shrink-0 rounded-full bg-meiva-sunset-orange"
+              />
+            ) : null}
           </div>
-          {!editing && replyLabel ? (
-            <span
-              role="img"
-              aria-label={replyLabel}
-              title={replyLabel}
-              data-testid="attention-bar"
-              className="absolute right-[6px] top-1/2 h-3.5 w-[2.5px] -translate-y-1/2 rounded-full bg-meiva-sunset-orange"
-            />
-          ) : null}
         </li>
       </ContextMenuTrigger>
       </Popover.Anchor>

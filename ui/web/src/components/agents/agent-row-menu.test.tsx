@@ -138,7 +138,7 @@ describe("AgentRow response indicators", () => {
     expect(indicator.className).toContain("w-[2.5px]");
   });
 
-  it("uses question semantics ahead of unread on the unified right-edge bar and keeps the working title", () => {
+  it("uses question semantics ahead of unread on the trailing attention indicator and keeps the working title", () => {
     const { container, getByRole, queryByRole } = render(
       <AgentRow
         {...baseProps}
@@ -151,7 +151,7 @@ describe("AgentRow response indicators", () => {
     );
     const indicator = getByRole("img", { name: "Question awaiting an answer" });
     expect(indicator.parentElement?.lastElementChild).toBe(indicator);
-    expect(indicator.className).toContain("absolute");
+    expect(indicator.parentElement).toBe(container.querySelector(".agent-row-pill"));
     expect(indicator.className).toContain("bg-meiva-sunset-orange");
     expect(indicator.querySelector("svg")).toBeNull();
     expect(queryByRole("img", { name: "Unread update from the agent" })).toBeNull();
