@@ -1,9 +1,11 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { preloadChatMarkdown } from "@/components/content/markdown";
 import { PendingStrip, userPending } from "./pending-strip";
 import type { DeliveredUploadStatus, PendingInbound, Quote } from "@/lib/contracts/types";
 
+beforeAll(preloadChatMarkdown);
 afterEach(cleanup);
 
 function item(over: Partial<PendingInbound> & { id: number }): PendingInbound {
@@ -235,7 +237,8 @@ describe("PendingStrip", () => {
   it("renders a quote card above a queued message", () => {
     render(<PendingStrip items={[item({ id: 1, content: "explain this", quote: quote() })]} />);
     const card = screen.getByTestId("pending-quote");
-    expect(card.textContent).toBe("↳ Quoted Agent 7: a selected passage");
+    expect(card.contains(screen.getByText("↳ Quoted Agent 7:"))).toBe(true);
+    expect(card.querySelector("p")?.textContent).toBe("a selected passage");
     expect(screen.getByText("explain this")).toBeTruthy();
     const li = card.closest("li") as HTMLElement;
     expect(li.className.split(" ")).toContain("flex-col");
@@ -272,13 +275,13 @@ describe("PendingStrip", () => {
     expect(screen.getAllByRole("img")).toHaveLength(1);
   });
 
-  it("previews a long multi-line quote on a single truncated line", () => {
-    const text = `${"x".repeat(300)}\nsecond line\nthird line`;
+  it("renders formatted pending quotes inside a bounded preview", () => {
+    const text = "**selected passage**\n\n- first\n- second";
     render(<PendingStrip items={[item({ id: 1, quote: quote({ text }) })]} />);
-    const line = screen.getByTestId("pending-quote");
-    expect(line.className.split(" ")).toContain("truncate");
-    expect(line.textContent).toContain(text);
-    expect(line.querySelector("p")).toBeNull();
+    const card = screen.getByTestId("pending-quote");
+    expect(card.querySelector("strong")?.textContent).toBe("selected passage");
+    expect(card.querySelectorAll("ul > li")).toHaveLength(2);
+    expect(card.querySelector(".quote-markdown")?.classList.contains("max-h-16")).toBe(true);
   });
 
   it("groups a quoted message with a left rule and separates rows with a gap", () => {

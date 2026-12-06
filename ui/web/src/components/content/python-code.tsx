@@ -101,6 +101,7 @@ export const PythonCode = memo(function PythonCode({ code, streaming = false, co
           {copy ? <CopyButton text={code} label="code" streaming={streaming} /> : null}
           <pre
             data-testid="python-code"
+            data-code-language="python"
             data-streaming={streaming ? "1" : "0"}
             className="whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[13px] leading-relaxed my-2"
           >
@@ -133,6 +134,7 @@ function PlainCode({ code, streaming, copy = true }: Props) {
       {copy ? <CopyButton text={code} label="code" streaming={streaming} /> : null}
       <pre
         data-testid="python-code"
+        data-code-language="python"
         data-streaming={streaming ? "1" : "0"}
         className="whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[13px] leading-relaxed my-2"
       >

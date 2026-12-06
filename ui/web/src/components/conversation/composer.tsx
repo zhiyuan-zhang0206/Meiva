@@ -34,6 +34,7 @@ import {
   SlashAutocomplete,
   type SlashAutocompleteHandle,
 } from "@/components/conversation/slash-autocomplete";
+import { QuotePreview } from "./quote-preview";
 import { SendButton } from "@/components/ui/send-button";
 import { Textarea } from "@/components/ui/textarea";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
@@ -467,12 +468,12 @@ export function Composer({
         )}
       >
         {quote && (
-          <div className="rounded border border-border bg-muted/40 px-3 py-2 text-sm" data-testid="composer-quote">
+          <div data-quote-exclude className="rounded border border-border bg-muted/40 px-3 py-2 text-sm" data-testid="composer-quote">
             <div className={cn(FLEX, "items-center justify-between gap-2 text-xs text-muted-foreground")}>
               <span>{t("quote")} · {quote.author}</span>
               <button type="button" aria-label={t("removeQuote")} disabled={composerLocked} onClick={clearQuote}>×</button>
             </div>
-            <details><summary className="line-clamp-2 whitespace-pre-wrap cursor-pointer">{quote.text}</summary><p className="whitespace-pre-wrap">{quote.text}</p></details>
+            <QuotePreview text={quote.text} />
           </div>
         )}
         <ComposerMetaRow commandHint={commandHint} />
