@@ -179,6 +179,59 @@ class Launches:
         )
         return registration if registration is not None else (spec, ())
 
+    async def attached_to(
+        self,
+        incarnation: RuntimeIncarnation,
+        machine: str,
+        harness: Harness,
+        session_id: str,
+        process_generation: int,
+    ) -> bool:
+        lease = incarnation.write_lease
+        if lease is None or lease.epoch is None or lease.harness != harness.value:
+            return False
+        async with self._store.pool.connection() as conn:
+            if not await available(conn):
+                return False
+            cursor = await conn.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM agents_meta m
+                    JOIN agent_harness_epochs e ON e.agent_id=m.id AND e.ended_at IS NULL
+                    JOIN runtime_record_bindings b ON (b.agent_id,b.epoch)=(e.agent_id,e.seq)
+                    WHERE m.id=%(agent)s AND m.machine=%(machine)s AND m.harness=%(harness)s
+                      AND m.status='running' AND m.runtime_owner=%(owner)s
+                      AND m.runtime_generation=%(generation)s AND m.write_lease_id=%(lease)s
+                      AND m.runtime_activation_version=%(activation)s
+                      AND e.seq=%(epoch)s AND e.harness=m.harness
+                      AND e.session_id IS NOT DISTINCT FROM %(lease_session)s
+                      AND (e.session_id IS NULL OR e.session_id=b.session_id)
+                      AND b.state='active' AND b.machine=m.machine AND b.harness=e.harness
+                      AND b.session_id=%(session)s AND b.process_generation=%(process_generation)s
+                      AND NOT EXISTS (
+                          SELECT 1 FROM runtime_record_bindings other
+                          WHERE other.agent_id=m.id AND other.machine=m.machine
+                            AND other.state IN ('launch_pending','recovering')
+                      )
+                )
+                """,
+                {
+                    "agent": incarnation.agent_id,
+                    "machine": machine,
+                    "harness": harness.value,
+                    "owner": incarnation.owner,
+                    "generation": incarnation.generation,
+                    "lease": lease.id,
+                    "activation": lease.activation_version,
+                    "epoch": lease.epoch,
+                    "lease_session": lease.session_id,
+                    "session": session_id,
+                    "process_generation": process_generation,
+                },
+            )
+            return await cursor.fetchone() == (True,)
+
     async def reserve(
         self,
         incarnation: RuntimeIncarnation,

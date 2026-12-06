@@ -41,7 +41,13 @@ batches. It acquires an idle writer lease only for a discovered change, pending
 usage settlement or an opened session. Recovery preserves the agent's idle
 status and runs without a harness invocation. The inbox dispatcher wakes turns
 for claimable input separately. An admitted turn recovers its record before and
-after provider work. The scanner observes file metadata as a hint, and a failed
+after provider work. Before a resident turn, one catalog query checks whether
+the live provider session and process generation still match the active binding
+in the admitted epoch on this machine. If they match and no binding is awaiting
+attachment or recovery, the Host skips the redundant launch lookups. It still
+seals new source evidence, retries usage settlement and closes a dangling turn
+under the writer fence. A cold or changed provider session follows the complete
+launch path. The scanner observes file metadata as a hint, and a failed
 scan or a restart leaves the previous cut eligible for another scan.
 JSONL recovery advances only through complete lines. A chained digest covers
 the ordered prefix. Tail reads stay bounded (`BLOCK_BYTES = 256 KiB` and 256
