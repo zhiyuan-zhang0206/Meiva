@@ -16,11 +16,7 @@ from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import DbConfig, db_config_from_settings
 from base.deploy.tests.containers import postgres
-from base.deploy.tests.pgbouncer import admin_console_url, pgbouncer_available, pgbouncer_in_front
-
-pytestmark = pytest.mark.skipif(
-    not pgbouncer_available(), reason="pgbouncer not installed (brew/apt install pgbouncer)"
-)
+from base.deploy.tests.pgbouncer import admin_console_url, pgbouncer_in_front
 
 _WORK_SETTINGS = (
     "SELECT pg_backend_pid(), current_setting('search_path'), current_setting('statement_timeout')"
