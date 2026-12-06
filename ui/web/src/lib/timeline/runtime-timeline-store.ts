@@ -581,7 +581,7 @@ export class RuntimeTimelineStore {
   private placeLateWork(items: BackendTimelineItem[]): BackendTimelineItem[] {
     if (!items.some((item) => item.runtimePickup)) return items;
     const closedSpans = this.closedTurnSpans();
-    const pickups = new Map<string, { id: string; time: number; turn: string }[]>();
+    const pickups = new Map<string, { id: string; time: number }[]>();
     const openTurns = new Map<string, string | null>();
     const beforePickup = new Map<string, BackendTimelineItem[]>();
     const kept: BackendTimelineItem[] = [];
@@ -596,7 +596,6 @@ export class RuntimeTimelineStore {
       if (event?.kind === "turn_ended" && openTurns.get(scope) === event.turn_id) {
         openTurns.set(scope, null);
       }
-      const boundaries = pickups.get(scope) ?? [];
       if (item.runtimePickup && Number.isFinite(time)) {
         const turn = openTurns.has(scope)
           ? openTurns.get(scope)
@@ -604,15 +603,18 @@ export class RuntimeTimelineStore {
             ? this.turn
             : provesOpenTurn(closedSpans.get(scope), time);
         if (turn) {
-          boundaries.push({ id: item.item_id, time, turn });
-          pickups.set(scope, boundaries);
+          const key = `${scope}/${turn}`;
+          const boundaries = pickups.get(key) ?? [];
+          boundaries.push({ id: item.item_id, time });
+          pickups.set(key, boundaries);
           kept.push({ ...item, runtimePickup: "steer" });
           hasSteering = true;
           continue;
         }
       } else if (isTimedWork(item) && Number.isFinite(time)) {
         const turn = event ? event.turn_id : this.turn;
-        const boundary = boundaries.find((pickup) => turn === pickup.turn && time < pickup.time);
+        const boundary = turn === null ? undefined : pickups.get(`${scope}/${turn}`)
+          ?.find((pickup) => time < pickup.time);
         if (boundary) {
           const moved = beforePickup.get(boundary.id) ?? [];
           moved.push(item);

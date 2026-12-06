@@ -7,7 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PythonCodeHighlighterProvider } from "./python-code";
 
-import { MarkdownMathProvider } from "@/components/content/markdown-renderer";
+import { MarkdownMathProvider } from "@/components/content/chat-markdown/markdown-renderer";
 import { ZoomableImage } from "@/components/content/zoomable-image";
 import { createLazyChunk } from "@/components/content/lazy-chunk";
 import { createMarkdownMath, type MarkdownMath } from "@/lib/markdown/math";

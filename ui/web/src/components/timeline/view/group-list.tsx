@@ -1,5 +1,6 @@
 import { useMemo, useState, type RefObject } from "react";
 
+import { useMarkdownMetadataClassifier } from "@/components/content/chat-markdown/markdown-source";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { TIMELINE_TURN_ROW_GAP_PX } from "@/lib/layout/layout";
@@ -166,9 +167,10 @@ export function useTimelineGroupWindow({
   const { settings } = useUserSettings();
   const expandWorkingBlock = settings["display.expand_working_block"] === true;
 
+  const isMetadataOnly = useMarkdownMetadataClassifier();
   const groups = useMemo(
-    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems, turnActive),
-    [canonicalItems, compactBuffer, currentItems, turnActive],
+    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems, turnActive, isMetadataOnly),
+    [canonicalItems, compactBuffer, currentItems, turnActive, isMetadataOnly],
   );
 
   const bufferEpoch = compactBuffer?.epoch;

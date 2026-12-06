@@ -6,6 +6,7 @@ import {
   classifyItem,
   isSilentTimelineItem,
   summarizeTurn,
+  type MarkdownMetadataClassifier,
   type TurnSummary,
 } from "./runs";
 import { isLiveExecution, parseServerTimestampMs } from "./reasoning-clock";
@@ -61,6 +62,7 @@ export function groupTimelineSegments(
   compactBuffer: CompactTransitionBuffer | null = null,
   currentItems: readonly BackendTimelineItem[] = canonicalItems,
   showPendingWork = true,
+  isMetadataOnly?: MarkdownMetadataClassifier,
 ): RankedTimelineGroup[] {
   const ranked: RankedTimelineItem[] = compactBuffer
     ? [
@@ -120,7 +122,7 @@ export function groupTimelineSegments(
 
   for (const member of ranked) {
     const { item } = member;
-    if (!item.runtimeTurnBoundary && isSilentTimelineItem(item)) continue;
+    if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
     if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {
       if (run.length === 0) runStartIndex = groups.length;
       run.push(member);

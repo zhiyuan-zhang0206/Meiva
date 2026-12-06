@@ -10,7 +10,7 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { isEphemeralMarkerId } from "@/lib/fold";
 import { EXTERNAL_AGENT_PREFIX } from "@/lib/format/inbound-source";
 import { orderSdkCalls, type SdkCall } from "@/lib/format/item-summary";
-import { isMarkdownMetadataOnly, repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
+import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
 import enMessages from "../../../../messages/en";
 
 import { classifyMarker, isSilentMarker } from "./marker-classify";
@@ -82,8 +82,12 @@ export function isRenderedKind(kind: string): boolean {
 const MARKDOWN_SYNTAX_OR_SPACE = /^[\s#*_~`>|+=-]*$/u;
 const FENCE_OPEN_ONLY = /^\s*(?:`{3,}|~{3,})[^\n]*\n?\s*$/u;
 
-export function hasDrawableReplyText(item: BackendTimelineItem): boolean {
-  if (isMarkdownMetadataOnly(item.payload)) return false;
+export type MarkdownMetadataClassifier = (content: string) => boolean;
+
+export function hasDrawableReplyText(
+  item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier,
+): boolean {
+  if (isMetadataOnly?.(item.payload)) return false;
   const streaming = Boolean(item.partial) || item.rawChatPayload !== undefined;
   if (!streaming) return item.payload.trim().length > 0;
   if (MARKDOWN_SYNTAX_OR_SPACE.test(item.payload) || FENCE_OPEN_ONLY.test(item.payload)) return false;
@@ -91,12 +95,17 @@ export function hasDrawableReplyText(item: BackendTimelineItem): boolean {
   return !MARKDOWN_SYNTAX_OR_SPACE.test(repaired) && !FENCE_OPEN_ONLY.test(repaired);
 }
 
-export function isSilentTimelineItem(item: BackendTimelineItem): boolean {
+export function isSilentTimelineItem(
+  item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier,
+): boolean {
   if (item.runtimeTurnBoundary || !isRenderedKind(item.kind)) return true;
   if (item.kind === "system_marker" && isSilentMarker(item.source, item.payload)) {
     return true;
   }
-  if (item.kind === "agent_chat" && !hasDrawableReplyText(item)) return true;
+  if (
+    item.kind === "agent_chat" && !item.files?.length && !item.images?.length &&
+    !hasDrawableReplyText(item, isMetadataOnly)
+  ) return true;
   if (
     item.kind === "inbound_chat" &&
     item.source === "user" &&

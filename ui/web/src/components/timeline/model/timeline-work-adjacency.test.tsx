@@ -9,6 +9,9 @@ afterEach(cleanupTimelineTest);
 it.each([
   ["[unused]: https://example.com", false],
   ["<!-- hidden assistant marker -->", false],
+  ["[\u53c2\u8003\u8d44\u6599]: https://example.com/a(b)\n  \"multiline title\"", false],
+  ["<!-- first --><!-- second -->", false],
+  ["<!-- partially streamed", true],
   ["[unused]: https://example.com", true],
   ["<!-- hidden assistant marker -->", true],
   ["[unused]: ./relative-path", false],
@@ -34,6 +37,7 @@ it.each([
   "[here]: https://example.com\n\n[See here][here]",
   "<!-- hidden -->\n\n```text\nvisible code\n```",
   "<!-- hidden -->\n\n$$37$$",
+  "<!-- hidden -->\n\nVisible text",
   "    <!-- this comment is inside an indented code block -->",
 ])("keeps visible assistant content between work blocks", async (payload) => {
   await preloadChatMarkdown();

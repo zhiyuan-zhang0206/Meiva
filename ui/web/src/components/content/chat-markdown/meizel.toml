@@ -1,0 +1,4 @@
+exports = ["markdown-renderer.tsx", "markdown-source.ts"]
+
+[uses]
+"markdown-source.ts" = ["markdown-renderer.tsx"]

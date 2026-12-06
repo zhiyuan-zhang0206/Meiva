@@ -14,19 +14,20 @@ import {
   type ReactNode,
 } from "react";
 
-import { createLazyChunk, type LazyChunk } from "@/components/content/lazy-chunk";
-import type { ChatMarkdownProps, ChatMarkdownRenderer } from "@/components/content/markdown-renderer";
+import type { LazyChunk } from "@/components/content/lazy-chunk";
+import { defaultMarkdownChunk } from "./chat-markdown/markdown-source";
+import type { ChatMarkdownProps, ChatMarkdownRenderer } from "@/components/content/chat-markdown/markdown-renderer";
 import { TimelineImageScopeContext } from "@/components/content/zoomable-image";
 import { cn } from "@/lib/format/utils";
 import { MIN_W_0 } from "@/lib/layout/layout";
 
 type Renderer = typeof ChatMarkdownRenderer;
 
-const defaultRendererChunk: LazyChunk<Renderer> = createLazyChunk({
-  name: "chat-markdown",
-  importModule: () =>
-    import("@/components/content/markdown-renderer").then((module) => module.ChatMarkdownRenderer),
-});
+const defaultRendererChunk: LazyChunk<Renderer> = {
+  peek: () => defaultMarkdownChunk.peek()?.ChatMarkdownRenderer ?? null,
+  load: () => defaultMarkdownChunk.load().then((module) => module.ChatMarkdownRenderer),
+  preload: () => defaultMarkdownChunk.preload(),
+};
 
 const RendererChunkContext = createContext<LazyChunk<Renderer>>(defaultRendererChunk);
 

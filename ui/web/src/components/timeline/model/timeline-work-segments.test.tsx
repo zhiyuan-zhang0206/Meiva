@@ -1,9 +1,21 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeTimelinePage } from "@/lib/contracts/types";
-import { RuntimeTimelineStore } from "@/lib/timeline/runtime-timeline-store";
+import { RuntimeTimelinePool } from "@/lib/timeline/runtime-timeline-pool";
+
 import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render } from "../view/timeline-test-mock";
 import { TimelineView } from "..";
+
+type TimelineStore = NonNullable<ReturnType<RuntimeTimelinePool["peekStore"]>>;
+
+function makeTimelineStore(): TimelineStore {
+  const pool = new RuntimeTimelinePool({ getRuntimeTimeline: () => Promise.reject(new Error("page supplied by test")) }, Date.now);
+  pool.select(42);
+  const store = pool.peekStore(42);
+  pool.dispose();
+  if (store === null) throw new Error("timeline store unavailable");
+  return store;
+}
 
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
@@ -35,7 +47,7 @@ describe("steering during an open runtime turn", () => {
   const pickup = event("4", "input", -4, -4, {
     type: "input", text: "steer now", source: "user", inbound_id: 2, browser_send_id: "steer-2",
   }, null);
-  function view(store: RuntimeTimelineStore) {
+  function view(store: TimelineStore) {
     const snapshot = store.snapshot();
     return <TimelineView items={snapshot.items}
       turnActive={snapshot.working} activeTurnStartedAt={snapshot.activeTurnStartedAt} />;
@@ -43,7 +55,7 @@ describe("steering during an open runtime turn", () => {
 
   it("keeps a late draft and its later seal in the work block before steering", () => {
     vi.spyOn(Date, "now").mockReturnValue(now);
-    const store = new RuntimeTimelineStore(42);
+    const store = makeTimelineStore();
     const earlier = event("2", "reasoning", -1200, -9, { type: "reasoning", text: "earlier reasoning" });
     store.acceptPage(page([earlier], "2"), "tail");
     store.draft({
@@ -70,7 +82,7 @@ describe("steering during an open runtime turn", () => {
 
   it("starts a fresh clock after steering even when older work seals after pickup", () => {
     vi.spyOn(Date, "now").mockReturnValue(now);
-    const store = new RuntimeTimelineStore(42);
+    const store = makeTimelineStore();
     const earlier = event("5", "reasoning", -1200, -10, { type: "reasoning", text: "old work recovered later" });
     store.acceptPage(page([opener, pickup, earlier], "5"), "tail");
     const { rerender } = render(view(store));
@@ -91,7 +103,7 @@ describe("steering during an open runtime turn", () => {
 
   it("keeps a finished turn's duration and uses the actual opening of a subsequent turn", () => {
     vi.spyOn(Date, "now").mockReturnValue(now);
-    const store = new RuntimeTimelineStore(42);
+    const store = makeTimelineStore();
     const earlier = event("2", "reasoning", -1200, -15, { type: "reasoning", text: "previous turn" });
     const ended = event("3", "turn_ended", -15, -15, null);
     const firstPickup = event("4", "input", -12, -12, {

@@ -1,5 +1,3 @@
-// meiva:note
-// Raw HTML renders only through the shared sanitize allowlist — scripts, styles, frames and event handlers never reach the DOM; urlTransform keeps HTTP(S)/mailto/page-anchor URLs and sends the rest to about:blank; external HTTP(S) links open in a new tab with rel=noopener noreferrer, and explicit document resolvers may replace registered local references with authenticated resource URLs. remark-cjk-friendly, plus the remark-cjk-friendly-gfm-strikethrough companion required while remark-gfm is in the pipeline, restores bold and strikethrough when delimiters sit against CJK letters or punctuation-led content (curly quotes, straight quotes, corner brackets — task #3314); plain CJK and ASCII emphasis stays unchanged. Both GFM tilde tokenizers disable single-tilde strike-through so home paths and approximations like the reported ~61G and ~/work stay literal, only the double form strikes, and tildes inside inline code are untouched (task #3653). remark-breaks turns single soft line breaks into <br> tags so model replies and natural prose preserve author line breaks rather than collapsing them to spaces. Fenced code retains whitespace even without a language tag, renders as one pre block, and exposes copy controls; a fenced python block routes to the PythonCode surface while inline code never does. Memoization avoids re-parsing unchanged sibling content during streaming. The suite mocks PythonCode, so the tests never run Prism.
 // meiva:link ui/web/src/docs/frontend-components/markdown-surfaces.md
 "use client";
 
@@ -16,12 +14,12 @@ import type { Plugin, PluggableList } from "unified";
 
 import { CopyButton } from "@/components/content/copy-button";
 import { isFilePath } from "@/components/content/file-path-utils";
-import { markdownImageUrl } from "./markdown-image-url";
+import { markdownImageUrl } from "../markdown-image-url";
 import { API_BASE } from "@/lib/transport/api-base";
-import { MermaidCode, ScrollCodeBlock } from "./mermaid-code";
+import { MermaidCode, ScrollCodeBlock } from "../mermaid-code";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { PythonCode } from "@/components/content/python-code";
-import { MarkdownZoomableImage } from "./zoomable-image";
+import { MarkdownZoomableImage } from "../zoomable-image";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { MIN_W_0 } from "@/lib/layout/layout";
 import {
@@ -39,11 +37,6 @@ import { PresentedAgentContext } from "@/lib/state/presented-agent";
 import { useStore } from "@/lib/state/store";
 import { cn } from "@/lib/format/utils";
 
-// meiva:note
-// The math chunk arrives as a value: production wires nothing and every surface reads the module's
-// own source, while a test wraps its tree in `MarkdownMathProvider` with a source built from a fake
-// importer — the same shape the code chunk uses, and the reason no shipped module exports a test-only
-// setter for it.
 // meiva:link ui/web/src/docs/frontend-components/markdown-safe-content.md
 const MarkdownMathContext = createContext<MarkdownMathSource>(defaultMarkdownMath);
 
@@ -84,9 +77,6 @@ const sanitizeSchema = {
   },
   attributes: {
     ...defaultSchema.attributes,
-    // meiva:note
-    // `language-math` is what lets rehype-katex replace the wrapping <pre> with
-    // its display block; without it a display formula keeps code-block chrome.
     // meiva:link ui/web/src/docs/frontend-components/markdown-surfaces.md
     code: [...(defaultSchema.attributes?.code ?? []), ["className", "language-math", "math-inline", "math-display"]],
   },
@@ -105,6 +95,7 @@ const baseRemarkPlugins: PluggableList = [
 interface HastLike {
   type: string;
   tagName?: string;
+  value?: string;
   properties?: Record<string, unknown>;
   children?: HastLike[];
 }
@@ -136,6 +127,38 @@ const baseRehypePlugins = (resolve: UrlTransform, inline: boolean): PluggableLis
   [rehypeSanitize, inline ? { ...sanitizeSchema, tagNames: inlineElements } : sanitizeSchema],
   rehypeSlug,
 ];
+
+const METADATA_CACHE_LIMIT = 128;
+const metadataOnlyCache = new Map<string, boolean>();
+
+// meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
+export function isMarkdownMetadataOnly(content: string): boolean {
+  const lead = content.trimStart();
+  if (!lead.startsWith("<!--") && !(lead.startsWith("[") && content.includes("]:"))) return false;
+  const cached = metadataOnlyCache.get(content);
+  if (cached !== undefined) return cached;
+  let hasVisibleContent = true;
+  const inspect: Plugin = () => (tree: HastLike) => {
+    hasVisibleContent = (tree.children ?? []).some(
+      (node) => node.type === "element" || (node.type === "text" && Boolean(node.value?.trim())),
+    );
+  };
+  try {
+    ReactMarkdown({
+      children: content,
+      remarkPlugins: baseRemarkPlugins,
+      rehypePlugins: [...baseRehypePlugins(urlTransform, false), inspect],
+    });
+  } catch {
+    return false;
+  }
+  if (metadataOnlyCache.size >= METADATA_CACHE_LIMIT) {
+    const oldest = metadataOnlyCache.keys().next();
+    if (!oldest.done) metadataOnlyCache.delete(oldest.value);
+  }
+  metadataOnlyCache.set(content, !hasVisibleContent);
+  return !hasVisibleContent;
+}
 
 const createDefaultComponents = (onOpenFile: (path: string, lineRange?: string) => void, imageUrl: (src: string) => string): Components => ({
   img: ({ node: _node, src, alt, ...props }) => (
@@ -224,8 +247,6 @@ export interface ChatMarkdownProps {
   onOpenFile?: (path: string, lineRange?: string) => void;
 }
 
-// meiva:note
-// Headings gain stable, deduplicated slug ids and same-document # links keep targeting them; GFM footnote reference/definition anchor pairs still match after sanitizing; the To user panel treats page-anchor links as in-panel navigation rather than external opens.
 // meiva:link ui/web/src/docs/frontend-components/markdown-safe-content.md
 export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   content,

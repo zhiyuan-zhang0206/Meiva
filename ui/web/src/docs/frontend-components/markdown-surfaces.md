@@ -1,6 +1,6 @@
 # Markdown Surfaces
 
-Text written as Markdown by a model or an author renders through the one `ChatMarkdown` surface — a lazy boundary (`components/content/markdown.tsx`) over the renderer (`components/content/markdown-renderer.tsx`; the safe HTML subset, math and anchors are [their own node](markdown-safe-content.md), safe links):
+Text written as Markdown by a model or an author renders through the one `ChatMarkdown` surface — a lazy boundary (`components/content/markdown.tsx`) over the renderer (`components/content/chat-markdown/markdown-renderer.tsx`; the safe HTML subset, math and anchors are [their own node](markdown-safe-content.md), safe links):
 
 - To user: root and linked Markdown documents, with their raw HTML rendered
   through the shared allowlist and local references resolved through the
