@@ -472,7 +472,12 @@ def create_app(
 
     if process_ownership not in {"borrowed", "owned"}:
         raise ValueError("gateway process ownership must be borrowed or owned")
-    ledger = bind_usage_ledger(process.database, process.machine.name, process.home)
+    ledger = bind_usage_ledger(
+        process.database,
+        process.machine.name,
+        process.home,
+        connect=process.clients.usage_ledger_connection,
+    )
     usage_receipts = UsageReceiptRuntime(UsageReceiptStore(process.home, ledger.cluster), ledger)
     application = TraceIngressApp if process.tracer_provider is not None else FastAPI
     app = application(

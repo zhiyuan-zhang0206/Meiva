@@ -639,7 +639,6 @@ async def run(
                                 local_machine,
                                 cluster=home.name,
                                 interval=wait_s,
-                                write=usage_receipts.commit_usage,
                             )
                         }
                         if usage_receipts is not None

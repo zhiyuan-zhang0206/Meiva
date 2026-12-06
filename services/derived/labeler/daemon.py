@@ -263,7 +263,11 @@ async def run(
     catalog = replace(
         build_model_catalog(home=home),
         usage_ledger=partial(
-            bind_usage_ledger, database, ConfiguredMachineIdentity(process_config).name, home
+            bind_usage_ledger,
+            database,
+            ConfiguredMachineIdentity(process_config).name,
+            home,
+            connect=pool.connection,
         ),
     )
     bus = EventBus(event_bus_config_from_config(process_config), rng=_new_rng(), timers=timers)
