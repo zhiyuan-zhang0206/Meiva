@@ -13,6 +13,8 @@ from threading import Event, Thread
 import psycopg
 import pytest
 
+from base.clock.ids import new_uuid
+from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.host.runtime_interpreter import runtime_venv
@@ -225,6 +227,7 @@ def test_a_missing_agent_cannot_create_a_shell(
         backend=live_shell.backend,
         database=database,
         agent_id=999_999_999,
+        rng=seeded_rng(),
     )
     with pytest.raises(RuntimeError, match="is missing"):
         missing.create("late", cwd=tmp_path, ttl=120.0, host=live_host)
@@ -370,19 +373,16 @@ def test_terminal_fence_reclaims_a_delayed_lost_ack_creation_after_resurrection(
 def test_renew_reads_a_legacy_long_deadline_then_replaces_it_with_a_valid_deadline(
     live_shell: ShellSessions, live_host: SessionHost, database: Database, tmp_path: Path
 ) -> None:
-    from meiva.shell import ttl_store
-
     session_id = _create(live_shell, live_host, "legacy", cwd=tmp_path)
-    with database.connect() as conn, conn.cursor() as cur:
-        cur.execute(
+    with database.connect() as conn:
+        row = conn.execute(
             "UPDATE agent_shell_ttls SET expires_at = now() + interval '395 days' "
-            "WHERE agent_id = %s AND session_id = %s",
+            "WHERE agent_id = %s AND session_id = %s RETURNING expires_at",
             (live_shell.agent_id, session_id),
-        )
-        conn.commit()
+        ).fetchone()
 
-    legacy_expiry = ttl_store.read_expiry(database, live_shell.agent_id, session_id)
-    assert legacy_expiry is not None
+    assert row is not None
+    (legacy_expiry,) = row
     assert legacy_expiry > datetime.now(UTC) + timedelta(days=394)
 
     renewed = live_shell.renew(session_id, 120.0)
@@ -478,15 +478,10 @@ def test_ttl_store_retries_transient_connection_failures_and_wraps_abandoned_res
     assert calls == 2
 
     calls = 0
-    prev_expires = ttl_store.read_expiry(flaky_db, live_shell.agent_id, session_id)
-    assert prev_expires is not None
-    assert calls == 2
-
-    calls = 0
-    new_expires = ttl_store.apply_renewal(
-        flaky_db, live_shell.agent_id, session_id, 180.0, prev_expires
+    renewal = ttl_store.apply_renewal(
+        flaky_db, live_shell.agent_id, session_id, 180.0, new_uuid(seeded_rng())
     )
-    assert new_expires > prev_expires
+    assert renewal.expiry > renewal.previous_expiry
     assert calls == 2
 
     class _AlwaysAbandonedDb:
@@ -496,9 +491,9 @@ def test_ttl_store_retries_transient_connection_failures_and_wraps_abandoned_res
 
     abandoned_db: Any = _AlwaysAbandonedDb()
     with pytest.raises(RuntimeError, match="failed to renew session 0"):
-        ttl_store.read_expiry(abandoned_db, live_shell.agent_id, session_id)
-    with pytest.raises(RuntimeError, match="failed to renew session 0"):
-        ttl_store.apply_renewal(abandoned_db, live_shell.agent_id, session_id, 180.0, new_expires)
+        ttl_store.apply_renewal(
+            abandoned_db, live_shell.agent_id, session_id, 180.0, new_uuid(seeded_rng())
+        )
 
 
 async def test_shell_sessions_sync_redis_counts_and_announce_agent_updated(
@@ -527,6 +522,7 @@ async def test_shell_sessions_sync_redis_counts_and_announce_agent_updated(
         backend=live_shell.backend,
         database=database,
         agent_id=live_shell.agent_id,
+        rng=seeded_rng(),
         on_activity_change=publish_activity,
     )
     with recorded_events(event_bus) as received:
