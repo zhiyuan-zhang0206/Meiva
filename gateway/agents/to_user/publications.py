@@ -4,13 +4,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from base.agents.to_user.delivery.reference import StoredPublication, read_publications
+from base.agents.to_user.delivery.reference import StoredPublication, read_publication_feed
 from base.agents.to_user.delivery.store import (
     DeliveryConflictError,
     advance_seen,
     delivery_mode,
     publish,
-    seen_id,
 )
 from base.api_contracts.user_delivery import (
     MarkSeen,
@@ -49,13 +48,15 @@ async def get_messages(
 ) -> UserMessageFeed:
     def read() -> tuple[UserDeliveryMode, int, list[StoredPublication]]:
         with gateway_state(request).db_pool.connection() as conn:
-            mode = delivery_mode(conn, agent_id, gateway_config(request).user_delivery_mode)
-            seen = seen_id(conn, agent_id)
-            floor = max(after_id, seen) if pending else after_id
-            rows = read_publications(conn, agent_id, floor=floor, limit=limit, newest=newest)
-            if newest:
-                rows.reverse()
-            return mode, seen, rows
+            return read_publication_feed(
+                conn,
+                agent_id,
+                default_mode=gateway_config(request).user_delivery_mode,
+                pending=pending,
+                after_id=after_id,
+                limit=limit,
+                newest=newest,
+            )
 
     try:
         mode, seen, rows = await asyncio.to_thread(read)
