@@ -2,6 +2,10 @@
 
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslations } from "next-intl";
+import { ChatMarkdown } from "@/components/content/markdown";
+import { OVERFLOW_HIDDEN } from "@/lib/layout/layout";
+import { cn } from "@/lib/format/utils";
+import { quoteExcluded, selectionMarkdown } from "./selection-markdown";
 import { messageCardConfig } from "../../card";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import type { BackendTimelineItem, Quote } from "@/lib/contracts/types";
@@ -14,11 +18,41 @@ export const QUOTE_POPOVER_ESTIMATED_HEIGHT = 40;
 
 export function QuoteCard({ quote }: { quote: Quote }) {
   const navigate = useContext(QuoteNavigation);
+  const browser = useBrowser();
   const t = useTranslations("timeline");
+  const viewport = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+  useLayoutEffect(() => {
+    const box = viewport.current;
+    const content = box?.firstElementChild;
+    if (!box || !content || expanded) return;
+    const measure = () => setOverflow(box.scrollHeight > box.clientHeight + 1);
+    measure();
+    const stopBox = browser.size.observe(box, measure);
+    const stopContent = browser.size.observe(content, measure);
+    return () => {
+      stopBox();
+      stopContent();
+    };
+  }, [browser, expanded, quote.text]);
   return (
-    <div data-quote-exclude className="mb-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+    <div data-quote-exclude data-testid="quote-card" className="mb-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
       <button type="button" className="text-left text-xs underline-offset-2 hover:underline" onClick={() => navigate?.(quote)}>{t("quoteSource", { author: quote.author })}</button>
-      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{quote.text}</p>
+      <div
+        ref={viewport}
+        data-testid="quote-card-content"
+        className={cn("quote-markdown mt-1", !expanded && ["max-h-32", OVERFLOW_HIDDEN],
+          !expanded && overflow && "mask-[linear-gradient(black_75%,transparent)]")}
+      >
+        <ChatMarkdown content={quote.text} />
+      </div>
+      {(overflow || expanded) && (
+        <button type="button" aria-expanded={expanded} className="mt-1 text-xs underline-offset-2 hover:underline"
+          onClick={() => setExpanded((value) => !value)}>
+          {t(expanded ? "quoteCollapse" : "quoteExpand")}
+        </button>
+      )}
     </div>
   );
 }
@@ -35,12 +69,13 @@ export function quoteFromRange(range: Range, scope: Element, items: readonly Bac
   if (!start || !end) return null;
   const body = start.closest("[data-quote-body]");
   if (!body || !scope.contains(body) || body !== end.closest("[data-quote-body]")) return null;
-  if (start.closest("input,textarea,button,[role=button],[contenteditable],[data-quote-exclude]") || end.closest("input,textarea,button,[role=button],[contenteditable],[data-quote-exclude]")) return null;
+  if (start.closest(quoteExcluded) || end.closest(quoteExcluded)) return null;
   const row = body.closest(".timeline-item[data-item-id]");
   const item = items.find((candidate) => candidate.item_id === row?.getAttribute("data-item-id"));
-  const text = range.toString();
-  if (!item || item.partial || !text.trim() || (item.runtimeSeq && !item.runtimeQuoteEligible)) return null;
+  if (!item || item.partial || (item.runtimeSeq && !item.runtimeQuoteEligible)) return null;
   if (!["inbound_chat", "agent_chat", "agent_code", "agent_reasoning", "code_output", "system_marker"].includes(item.kind)) return null;
+  const text = selectionMarkdown(range, body);
+  if (!text) return null;
   // meiva:note
   // The conversation's own agent is named without its number: a quote can only come from the
   // conversation it is sent in, so the number says nothing (user report 2026-11-21).

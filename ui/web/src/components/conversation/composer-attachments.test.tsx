@@ -322,8 +322,8 @@ describe("Composer unified staged attachments & batch delivery", () => {
     await waitFor(() => expect(screen.queryByTestId("composer-upload-hint")).toBeNull());
   });
 
-  it("surfaces a held batch with Restore to draft and Retry delivery actions", async () => {
-    const quote = {source_agent_id:7,source_item_id:"1.0",author:"Agent #7",created_at:null,text:"held selected context"};
+  it("restores a held batch with a bounded Markdown quote preview", async () => {
+    const quote = {source_agent_id:7,source_item_id:"1.0",author:"Agent #7",created_at:null,text:"**held selected context** and `code`"};
     sessionStorage.setItem("composer-upload-batch-7", batchId1);
     transport.getUploadDeliveryStatus.mockResolvedValueOnce({
       batch_id: batchId1,
@@ -354,7 +354,10 @@ describe("Composer unified staged attachments & batch delivery", () => {
     fireEvent.click(screen.getByTestId("composer-held-restore"));
     const ta = screen.getByTestId<HTMLTextAreaElement>("composer-input");
     expect(ta.value).toBe("held text");
-    expect(screen.getByTestId("composer-quote").textContent).toContain(quote.text);
+    const quoteDraft = screen.getByTestId("composer-quote");
+    expect((await screen.findByText("held selected context")).tagName).toBe("STRONG");
+    expect(quoteDraft.querySelector("code")?.textContent).toBe("code");
+    expect(quoteDraft.querySelector(".quote-markdown")?.classList.contains("max-h-16")).toBe(true);
     expect(JSON.parse(sessionStorage.getItem("composer-quote-7") ?? "null")).toEqual(quote);
     expect(screen.getByText("notes.txt")).toBeTruthy();
     expect(screen.queryByTestId("composer-held-batch")).toBeNull();

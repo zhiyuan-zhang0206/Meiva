@@ -73,7 +73,7 @@ def test_resolve_runtime_quote_accepts_rendered_markdown_selection(
     db_conn: psycopg.Connection,
 ) -> None:
     agent, key = _seed_quote_event(db_conn, seq=42)
-    selection = "clipboard_read returns a JSON envelope"
+    selection = "`clipboard_read` returns a **JSON envelope**\n\n```json\n{}\n```"
 
     async def resolver(
         _req: Request,

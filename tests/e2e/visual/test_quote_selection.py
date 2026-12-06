@@ -27,7 +27,7 @@ def test_selected_quote_preserves_draft_and_native_selection(
     sent_text = (
         "First paragraph of the saved quote.\n\n"
         + "LongUnbrokenText" * 100
-        + "\n\nFinal paragraph remains visible by default."
+        + "\n\n**Final paragraph** after expanding."
     )
     items = [
         {
@@ -81,7 +81,7 @@ def test_selected_quote_preserves_draft_and_native_selection(
             context, quote_frontend, "/?agent_id=1", stub_api=True, timeline_items=items
         )
         wait_layout_settled(page)
-        _check_sent_quote(page, sent_text, width, tmp_path)
+        _check_sent_quote(page, width, tmp_path)
         composer = page.locator("textarea").last
         composer.fill("Why did this happen?")
         expect(page.get_by_role("button", name="Quote selection", exact=True)).to_have_count(0)
@@ -210,29 +210,25 @@ def test_error_marker_body_can_be_quoted(
         context.close()
 
 
-def _check_sent_quote(page: Page, text: str, width: int, tmp_path: Path) -> None:
+def _check_sent_quote(page: Page, width: int, tmp_path: Path) -> None:
     card = page.locator(f'[data-item-id="{fixture_item_key("2.0")}"] [data-quote-exclude]')
-    body = card.locator("p")
-    expect(body).to_have_text(text)
-    expect(card.locator("details, summary")).to_have_count(0)
+    body = card.get_by_test_id("quote-card-content")
+    expect(body.get_by_text("First paragraph of the saved quote.")).to_be_visible()
     body.scroll_into_view_if_needed()
     wait_layout_settled(page)
-    geometry = body.evaluate("""node => {
-        const style = getComputedStyle(node);
-        const rect = node.getBoundingClientRect();
-        return {whiteSpace: style.whiteSpace, clamp: style.webkitLineClamp,
-                height: rect.height, lineHeight: parseFloat(style.lineHeight),
-                width: node.clientWidth, scrollWidth: node.scrollWidth,
-                clientHeight: node.clientHeight, scrollHeight: node.scrollHeight};
-    }""")
-    assert geometry["whiteSpace"] == "pre-wrap"
-    assert geometry["clamp"] == "none"
-    assert geometry["height"] > geometry["lineHeight"] * 5
-    assert geometry["scrollHeight"] <= geometry["clientHeight"] + 1
-    assert geometry["scrollWidth"] <= geometry["width"] + 1
+    expand = card.get_by_role("button", name="Show full quote")
+    expect(expand).to_be_visible()
+    expect(expand).to_have_attribute("aria-expanded", "false")
+    assert body.evaluate("node => node.scrollHeight > node.clientHeight")
+    _ = page.screenshot(path=str(tmp_path / f"quote-sent-collapsed-{width}.png"))
+    expand.click()
+    expect(body.locator("strong")).to_have_text("Final paragraph")
+    assert body.evaluate("node => node.scrollHeight <= node.clientHeight + 1")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    _ = page.screenshot(path=str(tmp_path / f"quote-sent-expanded-{width}.png"))
+    card.get_by_role("button", name="Collapse quote").click()
+    expect(expand).to_be_visible()
     expect(card.get_by_role("button", name="Quoted · Agent #1")).to_be_visible()
-    _ = page.screenshot(path=str(tmp_path / f"quote-sent-full-{width}.png"))
     card.get_by_role("button", name="Quoted · Agent #1").click()
     source = page.locator(f'[data-item-id="{fixture_item_key("1.0")}"]')
     expect(source).to_be_in_viewport()
