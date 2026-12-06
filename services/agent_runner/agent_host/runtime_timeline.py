@@ -1,6 +1,6 @@
 import asyncio
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -18,6 +18,7 @@ from base.agents.runtime_events.model import (
     IndexedEvent,
     SealBatch,
     SealEvent,
+    UntimedRecoveredEvent,
     key_bytes,
     publication_receipt_digest,
 )
@@ -29,6 +30,10 @@ from base.agents.runtime_events.pending_publication import (
 from base.agents.runtime_events.record_publication import (
     REQUIRED_RECORD_INPUT,
     record_publication_start,
+)
+from base.agents.runtime_events.reply_order import (
+    ObservedReplyOrder,
+    remember_replies_before_pickup,
 )
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
 from base.agents.runtime_events.timing import (
@@ -112,26 +117,87 @@ def external_input_pickup_key(agent: int, inbound_id: int) -> str:
 
 # meiva:link agent/graph/docs/harness-foreground.md
 def external_input_pickup_event(
-    agent: int, scope: TimelineScope, inbound_id: int, at: datetime
-) -> IndexedEvent:
-    kind = RuntimeEventKind.INPUT_ACK
-    return IndexedEvent(
-        epoch=scope.epoch,
-        context_id=scope.context_id,
-        kind=kind,
-        source_key=external_input_pickup_key(agent, inbound_id),
-        semantic_digest=anchor_digest({"inbound_id": inbound_id, "phase": "pickup"}),
-        provenance=RuntimeProvenance.INBOUND,
-        visible=True,
-        block_id=timeline_id(_PICKUP_SOURCE, f"{agent}/{inbound_id}"),
-        fact_ref=inbound_id,
-        started_at=at,
-        ended_at=at,
-    )
+    agent: int, scope: TimelineScope, inbound_id: int, at: datetime | None
+) -> SealEvent:
+    fields = {
+        "epoch": scope.epoch,
+        "context_id": scope.context_id,
+        "kind": RuntimeEventKind.INPUT_ACK,
+        "source_key": external_input_pickup_key(agent, inbound_id),
+        "semantic_digest": anchor_digest({"inbound_id": inbound_id, "phase": "pickup"}),
+        "provenance": RuntimeProvenance.INBOUND,
+        "visible": True,
+        "block_id": timeline_id(_PICKUP_SOURCE, f"{agent}/{inbound_id}"),
+        "fact_ref": inbound_id,
+    }
+    if at is None:
+        return UntimedRecoveredEvent.model_validate(fields)
+    return IndexedEvent.model_validate({**fields, "started_at": at, "ended_at": at})
+
+
+@dataclass(frozen=True)
+class CompletedReplies:
+    origin: str
+    generation: int
+    turn_id: UUID
+    observations: Mapping[UUID, ObservedReplyOrder]
+
+
+async def seal_external_pickup(
+    conn: AsyncConnection,
+    incarnation: RuntimeIncarnation,
+    scope: TimelineScope,
+    inbound_ids: Sequence[int],
+    at: datetime | None,
+    completed: CompletedReplies | None,
+) -> int | None:
+    agent = incarnation.agent_id
+    events = [
+        external_input_pickup_event(agent, scope, inbound_id, at) for inbound_id in inbound_ids
+    ]
+    head = await append_batches(conn, incarnation, scope.epoch, scope.context_id, events, ())
+    if head is not None and at is not None and completed is not None:
+        await remember_replies_before_pickup(
+            conn,
+            agent,
+            scope.epoch,
+            scope.context_id,
+            completed.origin,
+            completed.generation,
+            completed.turn_id,
+            [key_bytes(event.source_key) for event in events],
+            completed.observations,
+        )
+    return head
 
 
 def external_timeline_origin(epoch: int, harness: str, session_id: str) -> str:
     return f"{epoch}/{harness}/{session_id}"
+
+
+@dataclass(frozen=True)
+class _BindingGeneration:
+    process_generation: int
+
+
+async def binding_generation(
+    conn: AsyncConnection,
+    agent_id: int,
+    epoch: int,
+    harness: str,
+    session_id: str,
+    *,
+    fallback: int,
+) -> int:
+    row = await aquery_one(
+        conn,
+        _BindingGeneration,
+        "SELECT process_generation FROM runtime_record_bindings "
+        "WHERE agent_id=%s AND epoch=%s AND harness=%s "
+        "AND state IN ('launch_pending', 'active') AND (session_id IS NULL OR session_id=%s)",
+        (agent_id, epoch, harness, session_id),
+    )
+    return row.process_generation if row is not None else fallback
 
 
 def timeline_id(source: str, entity: str) -> UUID:

@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -27,16 +27,16 @@ from services.agent_runner.agent_host.runtime_timeline import (
 from services.agent_runner.agent_host.scheduling.record_recovery.model import RECORD, PreparedSource
 
 
-async def without_indexed_pickups(
+async def indexed_pickup_ids(
     conn: AsyncConnection, agent_id: int, projected: Projected
-) -> Projected:
+) -> set[int]:
     inbound_ids = {
         entry.item.inbound_id
         for entry in projected.items
         if entry.item.kind == "inbound_chat" and entry.item.inbound_id is not None
     }
     if not inbound_ids:
-        return projected
+        return set()
     rows = await aquery_all(
         conn,
         IdRow,
@@ -54,13 +54,7 @@ async def without_indexed_pickups(
             ],
         ),
     )
-    if not rows:
-        return projected
-    picked_up = {row.id for row in rows}
-    return replace(
-        projected,
-        items=tuple(entry for entry in projected.items if entry.item.inbound_id not in picked_up),
-    )
+    return {row.id for row in rows}
 
 
 def match_unassigned_block(

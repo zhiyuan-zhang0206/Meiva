@@ -13,7 +13,13 @@ import {
   type RuntimeDraftContext,
 } from "../fold";
 import type { BufferedTimelineRow, CompactTransitionBuffer } from "../layout/compact-transition";
+import { mayBeMarkdownMetadata } from "../markdown/streaming-repair";
 import { applyLiveCompactEvent, retireLiveCompact, type LiveCompact } from "./live-compact";
+import { appendBeforePickup, canAnchorReply, instant, isTimedWork, restorePrePickupOrder, sameObservedReply } from "./work-display-order";
+import {
+  displayScope, displayTurn, emptySpan, firstObservedWorkAfter, matchingPickupTurn, rememberDisplayFact,
+  type DisplayTurnSpan, type ObservedWorkStart, type PickupBoundary,
+} from "./work-observations";
 
 function captureRuntimeCompactTransition(
   items: readonly BackendTimelineItem[],
@@ -77,6 +83,13 @@ export function compareSeq(a: string, b: string): number {
   return BigInt(a) < BigInt(b) ? -1 : 1;
 }
 
+function isPickup(event: Event, input: { source?: string | null; inbound_id?: number | null }): boolean {
+  return event.provenance === "inbound" &&
+    event.turn_id === null && input.source === "user" && input.inbound_id != null &&
+    event.started_at !== null && event.started_at === event.ended_at &&
+    event.source_identity?.message_id == null;
+}
+
 export interface RuntimeTimelineSnapshot {
   readonly items: BackendTimelineItem[];
   readonly compactBuffer: CompactTransitionBuffer | null;
@@ -137,6 +150,15 @@ function formatErrorPayload(event: ErrorEvent): string {
 export class RuntimeTimelineStore {
   private readonly confirmed = new Map<string, { event: Event; item: BackendTimelineItem }>();
   private readonly draftBook = new RuntimeDraftBook();
+  private readonly displayOpenings = new Map<string, { started: number; seq: string | null }>();
+  private readonly draftBlocks = new Map<string, string>();
+  private readonly observedWork = new Map<string, ObservedWorkStart>();
+  private readonly observedReplyRevisions = new Map<string, { revision: number; text: string }>();
+  private observationRevision = 0;
+  private readonly replyWitnesses = new Map<string, {
+    turn: string;
+    blocks: Map<string, { nextWork: string | null; text: string }>;
+  }>();
   private readonly errorMarkers: EphemeralErrorMarker[] = [];
   private errorMarkerCounter = 0;
   private readonly fence = new Set<string | null>();
@@ -167,6 +189,7 @@ export class RuntimeTimelineStore {
       message,
       meta,
     ) => console.warn(message, meta),
+    private readonly classifyMarkdownMetadata?: (content: string) => boolean | undefined,
   ) {}
 
   get contextId() { return this.context; }
@@ -244,6 +267,8 @@ export class RuntimeTimelineStore {
     if (page.reset_window) return false;
     const newWindow = kind === "tail";
     if (!newWindow && this.context !== page.active_context_id) return false;
+    this.rememberPickupReplies(page);
+    this.rememberTurnOpenings(page, newWindow || kind === "after");
     if (newWindow) {
       this.acceptedPage = true;
       this.captureCompactedWindow(page);
@@ -352,7 +377,7 @@ export class RuntimeTimelineStore {
       if (contextChanged) this.buffer = null;
       return;
     }
-    const previousItems = this.orderedConfirmed().map(({ item }) => item);
+    const previousItems = this.placeLateWork(this.orderedConfirmed().map(({ item }) => item));
     const retainedIds = new Set(page.items.map((event) => event.source_key));
     this.compactEpoch += 1;
     this.buffer = captureRuntimeCompactTransition(
@@ -433,6 +458,7 @@ export class RuntimeTimelineStore {
             payload: input.text,
             source: input.source ?? null,
             inbound_id: input.inbound_id ?? null,
+            ...(isPickup(event, input) ? { runtimePickup: "pickup" as const } : {}),
             browser_send_id: input.browser_send_id ?? null,
             created_at: input.created_at ?? null,
             quote: input.quote ?? null,
@@ -535,6 +561,167 @@ export class RuntimeTimelineStore {
     );
   }
 
+  private rememberTurnOpenings(page: RuntimeTimelinePage, active: boolean): void {
+    for (const [key, evidence] of this.displayOpenings) {
+      if (evidence.seq !== null && compareSeq(evidence.seq, page.retention_floor) <= 0) {
+        this.displayOpenings.delete(key);
+      }
+    }
+    if (active && page.active_turn_id !== null && page.active_epoch !== null) {
+      const key = displayTurn(displayScope(page.active_epoch, page.active_context_id), page.active_turn_id);
+      const started = instant(page.active_turn_started_at);
+      if (Number.isFinite(started) && !this.displayOpenings.has(key)) {
+        rememberDisplayFact(this.displayOpenings, key, { started, seq: null });
+      }
+    }
+    for (const opening of page.turn_openings ?? []) {
+      const key = displayTurn(displayScope(opening.epoch, opening.context_id), opening.turn_id);
+      const started = instant(opening.started_at);
+      if (Number.isFinite(started)) rememberDisplayFact(this.displayOpenings, key, { started, seq: opening.seq });
+    }
+    for (const event of page.items) {
+      if (event.kind !== "turn_opened" || event.turn_id === null || event.agent_id !== this.agentId) continue;
+      const started = instant(event.started_at);
+      if (!Number.isFinite(started)) continue;
+      const key = displayTurn(displayScope(event.epoch, event.context_id), event.turn_id);
+      rememberDisplayFact(this.displayOpenings, key, { started, seq: event.seq });
+    }
+  }
+
+  private rememberPickupReplies(page: RuntimeTimelinePage): void {
+    if (this.turn === null || this.draftBlocks.size === 0) return;
+    const turn = displayTurn(displayScope(this.epoch, this.context), this.turn);
+    for (const event of page.items) {
+      if (event.epoch !== this.epoch || event.context_id !== this.context || this.confirmed.has(event.source_key) ||
+        this.replyWitnesses.has(event.source_key) || event.body?.type !== "input" || !isPickup(event, event.body)) continue;
+      const pickupTime = instant(event.started_at);
+      const blocks = new Map<string, { nextWork: string | null; text: string }>();
+      for (const item of this.rendered) {
+        const block = this.draftBlocks.get(item.item_id);
+        const ended = instant(item.ended_at);
+        if (item.kind === "agent_chat" && item.user_facing !== false && block !== undefined &&
+          instant(item.started_at) < pickupTime && ended <= pickupTime &&
+          (!mayBeMarkdownMetadata(item.payload) || this.classifyMarkdownMetadata?.(item.payload) === false)) {
+          const revision = this.observedReplyRevisions.get(displayTurn(turn, block))?.revision;
+          const nextWork = firstObservedWorkAfter(this.observedWork.values(), turn, ended, pickupTime, revision);
+          blocks.set(block, { nextWork, text: item.payload });
+        }
+      }
+      rememberDisplayFact(this.replyWitnesses, event.source_key, { turn, blocks });
+    }
+  }
+
+  private closedTurnSpans(): Map<string, Map<string, DisplayTurnSpan>> {
+    const scopes = new Map<string, Map<string, DisplayTurnSpan>>();
+    for (const { event, item } of this.confirmed.values()) {
+      if (event.turn_id === null) continue;
+      const key = displayScope(event.epoch, event.context_id);
+      const scope = scopes.get(key) ?? new Map<string, DisplayTurnSpan>();
+      const turn = scope.get(event.turn_id) ?? emptySpan();
+      turn.opened = this.displayOpenings.get(displayTurn(key, event.turn_id))?.started ?? Infinity;
+      if (event.kind === "turn_ended") {
+        const end = instant(event.ended_at);
+        if (Number.isFinite(end)) turn.ended = Math.min(turn.ended, end);
+      } else if (isTimedWork(item)) {
+        const start = instant(event.started_at);
+        if (Number.isFinite(start)) turn.firstWork = Math.min(turn.firstWork, start);
+      }
+      scope.set(event.turn_id, turn);
+      scopes.set(key, scope);
+    }
+    return scopes;
+  }
+
+  private placeLateWork(items: BackendTimelineItem[]): BackendTimelineItem[] {
+    if (!items.some((item) => item.runtimePickup)) return items;
+    const closedSpans = this.closedTurnSpans();
+    const pickups = new Map<string, PickupBoundary[]>();
+    const openTurns = new Map<string, string | null>();
+    const beforePickup = new Map<string, BackendTimelineItem[]>();
+    const nextWorkBlocks = new Map<string, string>();
+    const latestPickup = new Map<string, number>();
+    const pickupIds = new Map<number, { id: string; scope: string }>();
+    const kept: BackendTimelineItem[] = [];
+    let hasDisplayChanges = false;
+    const live = {
+      scope: displayScope(this.epoch, this.context), turn: this.turn, opened: instant(this.activeTurnStartedAtValue),
+    };
+    for (const item of items) {
+      const event = this.confirmed.get(item.item_id)?.event;
+      const scope = event ? displayScope(event.epoch, event.context_id) : live.scope;
+      const time = instant(item.started_at);
+      if (event?.kind === "turn_opened") openTurns.set(scope, event.turn_id);
+      if (event?.kind === "turn_ended" && openTurns.get(scope) === event.turn_id) openTurns.set(scope, null);
+      const turn = event ? event.turn_id : live.turn;
+      const key = turn === null ? null : displayTurn(scope, turn);
+      const boundaries = key === null ? undefined : pickups.get(key);
+      const block = event ? event.block_id : this.draftBlocks.get(item.item_id);
+      const replyPickup = event?.kind === "reply" && key !== null && block != null &&
+        event.reply_before_pickup_id != null ? pickupIds.get(event.reply_before_pickup_id) : undefined;
+      if (item.kind === "agent_chat" && item.user_facing !== false && key !== null && block != null) {
+        const local = boundaries?.find(({ id }) => {
+          const witness = this.replyWitnesses.get(id);
+          const observation = witness?.turn === key ? witness.blocks.get(block) : undefined;
+          return observation && sameObservedReply(observation.text, item.payload);
+        });
+        const target = replyPickup?.scope === scope ? replyPickup.id : local?.id;
+        if (target !== undefined) {
+          const localWork = local?.id === target ? this.replyWitnesses.get(target)?.blocks.get(block)?.nextWork : null;
+          const nextWork = event?.reply_before_work_block_id ?? localWork;
+          if (nextWork != null) nextWorkBlocks.set(item.item_id, displayTurn(key, nextWork));
+          appendBeforePickup(beforePickup, target, item);
+          continue;
+        }
+      }
+      if (item.runtimePickup && Number.isFinite(time)) {
+        if (item.inbound_id !== null) pickupIds.set(item.inbound_id, { id: item.item_id, scope });
+        latestPickup.set(scope, time);
+        const match = matchingPickupTurn(scope, time, openTurns.get(scope), closedSpans.get(scope), live);
+        if (match !== null) {
+          const key = displayTurn(scope, match.turn);
+          const boundaries = pickups.get(key) ?? [];
+          boundaries.push({ id: item.item_id, time });
+          pickups.set(key, boundaries);
+          if (match.steering) {
+            kept.push({ ...item, runtimePickup: "steer" });
+            hasDisplayChanges = true;
+            continue;
+          }
+        }
+      } else if (Number.isFinite(time)) {
+        const boundary = boundaries?.find((pickup) => event?.kind === "turn_ended"
+          ? time <= pickup.time : isTimedWork(item) && time < pickup.time);
+
+        if (boundary) {
+          appendBeforePickup(beforePickup, boundary.id, item);
+          continue;
+        }
+        const pickupAt = latestPickup.get(scope);
+        if (key !== null && pickupAt !== undefined && isTimedWork(item) && time >= pickupAt) {
+          latestPickup.delete(scope);
+          const opening = this.displayOpenings.get(key)?.started;
+          if (opening !== undefined && pickupAt < opening && opening <= time) {
+            kept.push({ ...item, runtimeDisplayOpenedAt: opening });
+            hasDisplayChanges = true;
+            continue;
+          }
+        }
+      }
+      if (!item.runtimePickup && ((item.kind === "inbound_chat" && item.source === "user") ||
+        (item.kind === "agent_chat" && item.user_facing !== false))) latestPickup.delete(scope);
+      kept.push(item);
+    }
+    if (!hasDisplayChanges && beforePickup.size === 0) return items;
+    return restorePrePickupOrder(kept, beforePickup, nextWorkBlocks, (id) => {
+      const event = this.confirmed.get(id)?.event;
+      if (event?.turn_id != null && event.block_id !== null) {
+        return displayTurn(displayTurn(displayScope(event.epoch, event.context_id), event.turn_id), event.block_id);
+      }
+      const block = this.draftBlocks.get(id);
+      return block !== undefined && live.turn !== null ? displayTurn(displayTurn(live.scope, live.turn), block) : null;
+    });
+  }
+
   private publish(): void {
     const sortedConfirmed = this.orderedConfirmed();
     if (this.errorMarkers.length === 0) {
@@ -561,10 +748,27 @@ export class RuntimeTimelineStore {
       }
       this.rendered = merged;
     }
+    this.draftBlocks.clear();
+    const revision = ++this.observationRevision;
     for (const draft of this.draftBook.values()) {
       const item = projectRuntimeDraftItem(this.turn, draft, this.deliveryMode);
-      if (item !== null) this.rendered.push(item);
+      if (item === null) continue;
+      this.rendered.push(item);
+      if (draft.blockId === null || this.turn === null) continue;
+      this.draftBlocks.set(item.item_id, draft.blockId);
+      const turn = displayTurn(displayScope(this.epoch, this.context), this.turn);
+      const key = displayTurn(turn, draft.blockId);
+      if (draft.kind === "reply" && draft.done && this.observedReplyRevisions.get(key)?.text !== item.payload) {
+        rememberDisplayFact(this.observedReplyRevisions, key, { revision, text: item.payload });
+      }
+      if (canAnchorReply(item) && !this.observedWork.has(key)) {
+        const started = instant(draft.startedAt);
+        if (Number.isFinite(started)) {
+          rememberDisplayFact(this.observedWork, key, { turn, block: draft.blockId, started, revision });
+        }
+      }
     }
+    this.rendered = this.placeLateWork(this.rendered);
     const last = this.rendered.at(-1);
     this.streamingCodeActive = last?.kind === "agent_code" && last.partial === true;
     this.currentSnapshot = {

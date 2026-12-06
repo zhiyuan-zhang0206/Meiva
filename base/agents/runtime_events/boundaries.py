@@ -7,13 +7,13 @@ from psycopg import AsyncConnection
 from psycopg.rows import TupleRow, class_row
 from pydantic import BaseModel, ConfigDict
 
-from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import (
     IndexedEvent,
     SealBatch,
     SealEvent,
     TurnAnchor,
     UntimedRecoveredEvent,
+    turn_boundary_key,
 )
 from base.agents.runtime_events.store import append_runtime_batch_locked
 from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
@@ -43,7 +43,7 @@ class DanglingTurn(BaseModel):
                 at=self.last_event_ended_at,
             )
         kind = RuntimeEventKind.TURN_ENDED
-        key = source_key(self.agent_id, str(self.context_id), str(self.turn_id), kind.value)
+        key = turn_boundary_key(self.agent_id, self.context_id, self.turn_id, "ended")
         return UntimedRecoveredEvent(
             epoch=self.epoch,
             context_id=self.context_id,
@@ -128,7 +128,7 @@ def turn_event(
     anchor: TurnAnchor | None = None,
 ) -> IndexedEvent:
     kind = RuntimeEventKind(f"turn_{boundary}")
-    key = source_key(agent, str(context), str(turn), kind.value)
+    key = turn_boundary_key(agent, context, turn, boundary)
     return IndexedEvent(
         epoch=epoch,
         context_id=context,

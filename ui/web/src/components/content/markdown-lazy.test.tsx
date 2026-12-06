@@ -4,7 +4,7 @@ import { memo, type ReactElement } from "react";
 
 import { createLazyChunk, type LazyChunk } from "./lazy-chunk";
 import { ChatMarkdown, ChatMarkdownRendererProvider } from "./markdown";
-import type { ChatMarkdownProps, ChatMarkdownRenderer } from "./markdown-renderer";
+import type { ChatMarkdownProps, ChatMarkdownRenderer } from "./chat-markdown/markdown-renderer";
 
 type Renderer = typeof ChatMarkdownRenderer;
 

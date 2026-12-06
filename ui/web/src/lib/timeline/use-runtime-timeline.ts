@@ -26,15 +26,17 @@ const RuntimeTimelinePoolContext = createContext<RuntimeTimelinePool | null>(nul
 export function RuntimeTimelinePoolProvider({
   children,
   pool: providedPool,
+  classifyMarkdownMetadata,
 }: {
   children: ReactNode;
   pool?: RuntimeTimelinePool;
+  classifyMarkdownMetadata?: (content: string) => boolean | undefined;
 }) {
   const api = useApi();
   const wallNow = useWallNow();
   const isVisible = useDocumentVisible();
   const [ownedPool] = useState<RuntimeTimelinePool>(
-    () => providedPool ?? new RuntimeTimelinePool(api, wallNow),
+    () => providedPool ?? new RuntimeTimelinePool(api, wallNow, undefined, classifyMarkdownMetadata),
   );
   const pool = providedPool ?? ownedPool;
 

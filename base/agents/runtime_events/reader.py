@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from psycopg import Connection
+from psycopg import Connection, sql
 from psycopg.rows import class_row, tuple_row
 
 from base.agents.history.runtime_locators import (
@@ -15,7 +15,14 @@ from base.agents.history.runtime_locators import (
     RecordBodyBatch,
     RecordBodyLocator,
 )
-from base.agents.runtime_events.model import FAULTS, GAP_REASONS, wire_key
+from base.agents.runtime_events.model import (
+    FAULTS,
+    GAP_REASONS,
+    key_bytes,
+    turn_boundary_key,
+    wire_key,
+)
+from base.agents.runtime_events.reply_order import REPLY_BEFORE_PICKUP
 from base.api_contracts.runtime_event import (
     RuntimeBodyState,
     RuntimeEventBody,
@@ -69,6 +76,10 @@ class EventRow:
     member_to: int | None
     started_at: datetime | None
     ended_at: datetime | None
+    timed_human_pickup: bool = False
+    reply_before_pickup_id: int | None = None
+    reply_order_digest: str | None = None
+    reply_before_work_block_id: UUID | None = None
 
     @property
     def has_inbox_input(self) -> bool:
@@ -85,6 +96,8 @@ class EventRow:
         state: RuntimeBodyState | None = None,
         source_identity: RuntimeSourceIdentity | None = None,
         kind: RuntimeEventKind | None = None,
+        reply_before_pickup_id: int | None = None,
+        reply_before_work_block_id: UUID | None = None,
     ) -> RuntimeEventV2:
         if body is None and kind is None:
             body = self._control_body()
@@ -112,6 +125,10 @@ class EventRow:
             body_state=state,
             body=body,
             source_identity=source_identity,
+            reply_before_pickup_id=reply_before_pickup_id,
+            reply_before_work_block_id=None
+            if reply_before_work_block_id is None
+            else str(reply_before_work_block_id),
         )
 
     def _control_body(self) -> RuntimeEventBody | None:
@@ -349,6 +366,13 @@ def previous_epoch_extent(conn: Connection, agent_id: int, stream: Stream) -> Ep
         return cur.fetchone()
 
 
+_PAGE_COLUMNS = (
+    "agent_id, seq, epoch, context_id, kind, source_key, turn_id, block_id, provenance, "
+    "quote_eligible, binding_id, checkpoint_id, start_pos, end_pos, block_pos, anchor_digest, "
+    "fact_ref, fact_code, related_key, member_from, member_to, started_at, ended_at"
+)
+
+
 def page(
     conn: Connection,
     agent_id: int,
@@ -357,42 +381,144 @@ def page(
     first: int,
     last: int,
     epoch: int | None = None,
+    edge_floor: int | None = None,
+    include_reply_order: bool = False,
 ) -> list[EventRow]:
     with conn.cursor(row_factory=class_row(EventRow)) as cur:
         cur.execute(
-            """
-            SELECT e.agent_id, e.seq, e.epoch, e.context_id, e.kind, e.source_key,
-                   e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.binding_id, e.checkpoint_id,
-                   e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
-                   e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to,
-                   e.started_at, e.ended_at
-            FROM agent_runtime_events e
-            WHERE e.agent_id=%s AND e.seq BETWEEN %s AND %s AND e.visible
-              AND (%s::integer IS NULL OR e.epoch=%s)
-              AND (
-                  e.kind NOT IN ('prompt', 'standing_note')
-                  OR e.context_id=%s
-                  OR EXISTS (
-                      SELECT FROM agent_runtime_events m
-                      WHERE m.agent_id=e.agent_id AND m.context_id=%s
-                        AND m.kind='context_membership' AND m.seq<=%s
-                        AND e.seq BETWEEN m.member_from AND m.member_to
-                  )
-              )
-            ORDER BY e.seq
-            """,
+            sql.SQL(
+                """
+                WITH page_source AS NOT MATERIALIZED (
+                    SELECT {columns},
+                           CASE WHEN e.kind='input_ack' AND e.block_id IS NOT NULL
+                                     AND e.turn_id IS NULL AND e.provenance='inbound'
+                                     AND e.started_at=e.ended_at
+                                THEN (
+                                    SELECT i.source='user' FROM inbound_messages i
+                                    WHERE i.id=e.fact_ref AND i.agent_id=e.agent_id AND i.kind='chat'
+                                )
+                           END AS human_pickup
+                    FROM agent_runtime_events e
+                    WHERE e.agent_id=%s AND e.visible
+                      AND (%s::integer IS NULL OR e.epoch=%s)
+                      AND (
+                          e.kind NOT IN ('prompt', 'standing_note')
+                          OR e.context_id=%s
+                          OR EXISTS (
+                              SELECT FROM agent_runtime_events m
+                              WHERE m.agent_id=e.agent_id AND m.context_id=%s
+                                AND m.kind='context_membership' AND m.seq<=%s
+                                AND e.seq BETWEEN m.member_from AND m.member_to
+                          )
+                      )
+                ), page_rows AS (
+                    (SELECT {columns}, human_pickup FROM page_source WHERE seq BETWEEN %s AND %s)
+                    UNION ALL
+                    (SELECT {columns}, human_pickup FROM page_source
+                     WHERE seq >= %s AND seq < %s AND human_pickup IS DISTINCT FROM false
+                     ORDER BY seq DESC LIMIT 1)
+                )
+                SELECT {output_columns}, r.human_pickup IS TRUE AS timed_human_pickup,
+                       o.reply_before_pickup_id, o.reply_order_digest, o.reply_before_work_block_id
+                FROM page_rows r
+                LEFT JOIN LATERAL (
+                    SELECT p.fact_ref AS reply_before_pickup_id, f.content_digest AS reply_order_digest,
+                           CASE WHEN split_part(f.fact_key,':',5) LIKE '1-%%' THEN
+                               substring(split_part(f.fact_key,':',5) from 3)::uuid
+                           END AS reply_before_work_block_id
+                    FROM runtime_source_facts f
+                    CROSS JOIN LATERAL (
+                        SELECT concat(%s::text, r.context_id, ':', r.turn_id, ':', r.block_id, ':') AS prefix
+                    ) k
+                    JOIN agent_runtime_events p ON p.agent_id=r.agent_id AND p.seq=CASE
+                        WHEN f.fact_key LIKE k.prefix || '%%' THEN right(f.fact_key,19)::bigint END
+                    WHERE %s AND r.seq>=%s AND r.kind='reply' AND r.turn_id IS NOT NULL
+                      AND r.binding_id IS NOT NULL
+                      AND r.block_id IS NOT NULL
+                      AND f.binding_id=r.binding_id AND f.source_kind='record'
+                      AND f.fact_key >= k.prefix || '0000000000000000000'
+                      AND f.fact_key <= k.prefix || '9223372036854775807'
+                      AND p.seq>%s AND p.seq<r.seq AND p.visible AND p.kind='input_ack'
+                      AND p.provenance='inbound' AND p.turn_id IS NULL
+                      AND p.epoch=r.epoch AND p.context_id=r.context_id
+                    ORDER BY p.seq, reply_before_work_block_id NULLS LAST LIMIT 1
+                ) o ON true
+                ORDER BY r.seq
+                """
+            ).format(
+                columns=sql.SQL(_PAGE_COLUMNS),
+                output_columns=sql.SQL(", ").join(
+                    sql.Identifier("r", name) for name in _PAGE_COLUMNS.split(", ")
+                ),
+            ),
             (
                 agent_id,
-                first,
-                last,
                 epoch,
                 epoch,
                 stream.context_id,
                 stream.context_id,
                 stream.last_seq,
+                first,
+                last,
+                first if edge_floor is None else max(stream.retention_floor + 1, edge_floor),
+                first,
+                REPLY_BEFORE_PICKUP,
+                include_reply_order,
+                first,
+                stream.retention_floor,
             ),
         )
         return cur.fetchall()
+
+
+@dataclass(frozen=True)
+class PageTurnOpening:
+    epoch: int
+    context_id: UUID
+    turn_id: UUID
+    seq: int
+    started_at: datetime
+
+
+def page_turn_openings(
+    conn: Connection, agent_id: int, stream: Stream, rows: Sequence[EventRow], *, first: int
+) -> list[PageTurnOpening]:
+    if first <= stream.retention_floor + 1 or not any(row.timed_human_pickup for row in rows):
+        return []
+    pickup_scopes: set[tuple[int, UUID]] = set()
+    known: set[tuple[int, UUID, UUID]] = set()
+    missing: set[tuple[int, UUID, UUID]] = set()
+    for row in rows:
+        scope = (row.epoch, row.context_id)
+        if row.timed_human_pickup:
+            pickup_scopes.add(scope)
+        if row.seq < first or row.turn_id is None:
+            continue
+        turn = (*scope, row.turn_id)
+        if row.kind == RuntimeEventKind.TURN_OPENED:
+            known.add(turn)
+        elif scope in pickup_scopes:
+            missing.add(turn)
+    missing -= known
+    if not missing:
+        return []
+
+    keys = [key_bytes(turn_boundary_key(agent_id, ctx, tid, "opened")) for _, ctx, tid in missing]
+    with conn.cursor(row_factory=class_row(PageTurnOpening)) as cur:
+        cur.execute(
+            """
+            SELECT epoch,context_id,turn_id,seq,started_at FROM agent_runtime_events
+            WHERE agent_id=%s AND source_key=ANY(%s) AND visible
+              AND kind='turn_opened' AND provenance='host'
+              AND started_at IS NOT NULL AND turn_id IS NOT NULL
+              AND seq>%s AND seq<%s
+            ORDER BY seq
+            """,
+            (agent_id, keys, stream.retention_floor, first),
+        )
+        return [
+            row for row in cur.fetchall() if (row.epoch, row.context_id, row.turn_id) in missing
+        ]
 
 
 @dataclass(frozen=True)

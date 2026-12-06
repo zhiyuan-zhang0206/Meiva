@@ -6,9 +6,10 @@ import {
   classifyItem,
   isSilentTimelineItem,
   summarizeTurn,
+  type MarkdownMetadataClassifier,
   type TurnSummary,
 } from "./runs";
-import { isLiveExecution } from "./reasoning-clock";
+import { isLiveExecution, parseServerTimestampMs } from "./reasoning-clock";
 
 export interface RankedTimelineItem {
   readonly item: BackendTimelineItem;
@@ -30,6 +31,11 @@ export type RankedTimelineGroup =
       readonly summary: TurnSummary;
       readonly prompt: RankedTimelineItem | null;
     };
+
+function workSegmentTiming(summary: TurnSummary, after: number | null, before: number | null): TurnSummary {
+  if (after === null && before === null) return summary;
+  return { ...summary, startedAtMs: after ?? summary.startedAtMs, endedAtMs: before ?? summary.endedAtMs };
+}
 
 function isWorkPlaceholder(item: BackendTimelineItem): boolean {
   if (item.llmWaiting) return true;
@@ -56,6 +62,7 @@ export function groupTimelineSegments(
   compactBuffer: CompactTransitionBuffer | null = null,
   currentItems: readonly BackendTimelineItem[] = canonicalItems,
   showPendingWork = true,
+  isMetadataOnly?: MarkdownMetadataClassifier,
 ): RankedTimelineGroup[] {
   const ranked: RankedTimelineItem[] = compactBuffer
     ? [
@@ -85,8 +92,11 @@ export function groupTimelineSegments(
   let prompt: RankedTimelineItem | null = null;
   let workIndex = 0;
   let afterReply = false;
+  let pickupAt: number | null = null;
 
-  const flush = (answer?: BackendTimelineItem, pending = false): RankedTimelineItem | undefined => {
+  const flush = (
+    answer?: BackendTimelineItem, pending = false, closesAt: number | null = null,
+  ): RankedTimelineItem | undefined => {
     const owner = prompt;
     prompt = null;
     const visibleRun = run.filter(({ item }) => !item.runtimeTurnBoundary);
@@ -98,7 +108,7 @@ export function groupTimelineSegments(
       return answer !== undefined ? (owner ?? undefined) : undefined;
     }
     const details = run.map((member) => member.item);
-    const summary = summarizeTurn(details);
+    const summary = workSegmentTiming(summarizeTurn(details), pickupAt, closesAt);
     const members = hasDetails
       ? visibleRun.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item))
       : visibleRun;
@@ -112,7 +122,7 @@ export function groupTimelineSegments(
 
   for (const member of ranked) {
     const { item } = member;
-    if (!item.runtimeTurnBoundary && isSilentTimelineItem(item)) continue;
+    if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
     if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {
       if (run.length === 0) runStartIndex = groups.length;
       run.push(member);
@@ -123,12 +133,15 @@ export function groupTimelineSegments(
       const slot = flush(item);
       groups.push(slot ? { kind: "single", member, slot } : { kind: "single", member });
       afterReply = true;
+      pickupAt = null;
       continue;
     }
     const openingBoundary = item.kind === "inbound_chat" && run.at(-1)?.item.runtimeTurnBoundary === "turn_opened"
       ? run.pop()
       : undefined;
-    if (run.length > 0) flush();
+    const pickedUpAt = item.runtimePickup === "steer" ? parseServerTimestampMs(item.started_at) : null;
+    if (run.length > 0) flush(undefined, false, pickedUpAt);
+    pickupAt = pickedUpAt;
     groups.push({ kind: "single", member });
     if (openingBoundary !== undefined) {
       runStartIndex = groups.length;

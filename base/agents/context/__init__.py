@@ -45,7 +45,7 @@ import threading
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Sized
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Self
+from typing import TYPE_CHECKING, Literal, Protocol, Self
 
 from base.agents.context.clients import ClientSet, LazyConnection
 from base.agents.context.identity import AgentIdentity
@@ -200,7 +200,10 @@ class MeivaContext:
     observe_external_timeline: Callable[[BridgeEvent, str | None], Awaitable[bool]] | None = None
     flush_external_timeline: Callable[[], Awaitable[bool]] | None = None
     seal_external_input_pickup: (
-        Callable[[AsyncConnection, Sequence[int]], Awaitable[int | None]] | None
+        Callable[
+            [AsyncConnection, Sequence[int], Literal["live", "recovery"]], Awaitable[int | None]
+        ]
+        | None
     ) = None
     publish_external_input_pickup: Callable[[int], Awaitable[None]] | None = None
 

@@ -4,12 +4,12 @@ import base64
 from datetime import datetime
 from enum import StrEnum
 from hashlib import sha256
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from base.agents.history.runtime_locators import Digest, Position
+from base.agents.history.runtime_locators import Digest, Position, source_key
 from base.api_contracts.runtime_event import (
     Epoch,
     RuntimeEventKind,
@@ -31,6 +31,12 @@ def key_bytes(key: str) -> bytes:
 
 def wire_key(key: bytes) -> str:
     return base64.urlsafe_b64encode(key).decode("ascii").rstrip("=")
+
+
+def turn_boundary_key(
+    agent_id: int, context: UUID, turn: UUID, boundary: Literal["opened", "ended"]
+) -> str:
+    return source_key(agent_id, str(context), str(turn), f"turn_{boundary}")
 
 
 def publication_receipt_digest(business_key: str, source_key: bytes, mode: str) -> bytes:

@@ -85,6 +85,7 @@ async def _read_external_v1_pairs(
     inputs: Mapping[str, Sequence[TimelineItem]],
     unread: UnreadRows,
     floor: int,
+    pickup_ids: set[int],
 ) -> list[tuple[RuntimeEventKind, str]]:
     pairs: list[tuple[RuntimeEventKind, str]] = []
     before: int | None = None
@@ -103,6 +104,8 @@ async def _read_external_v1_pairs(
         )
         page: list[tuple[RuntimeEventKind, str]] = []
         for entry in window.items:
+            if entry.item.inbound_id in pickup_ids:
+                continue
             kind = item_kind(entry.item)
             if kind is None or (entry.item.kind == "agent_chat" and entry.item.activity_pending):
                 continue
@@ -143,9 +146,12 @@ async def verify_external_tail(
     last_seq: int,
     *,
     verify_tail: int,
+    pickup_ids: set[int],
     unread: UnreadRows,
 ) -> tuple[int, int]:
-    rows = await fetch_tail_rows(conn, target.id, context_id, last_seq, verify_tail)
+    rows = await fetch_tail_rows(
+        conn, target.id, context_id, last_seq, verify_tail, binding_id=binding.binding_id
+    )
     record_binding = await aquery_one(
         conn,
         reader.RecordBinding,
@@ -196,6 +202,7 @@ async def verify_external_tail(
         inputs=inputs,
         unread=unread,
         floor=prepared.start_cut.position,
+        pickup_ids=pickup_ids,
     )
     _assert_external_tail_match(v2_pairs, v1_pairs, verify_tail)
     return len(v2_pairs), len(v1_pairs)

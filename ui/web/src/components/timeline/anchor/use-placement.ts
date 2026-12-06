@@ -43,6 +43,7 @@ interface Args {
   onLoadAround?: (seq: string) => void;
   onCancelBackgroundLoadOlder?: () => boolean;
   reveal: RevealDecision;
+  isMetadataOnly?: PlacementInputs["isMetadataOnly"];
   openingShown: RefObject<boolean>;
   anchor: ViewportAnchor;
   filling: () => boolean;
@@ -76,14 +77,14 @@ export interface Placement {
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
 export function usePlacement({
   threadKey, entryKey, reloadRestore, items, compactBuffer, loading, hasMoreOlder, loadingOlder, currentEpoch,
-  onLoadOlder, onLoadAround, onCancelBackgroundLoadOlder, reveal, openingShown, anchor, filling,
+  onLoadOlder, onLoadAround, onCancelBackgroundLoadOlder, reveal, isMetadataOnly, openingShown, anchor, filling,
 }: Args): Placement {
   const [machine] = useState(() => new PlacementMachine(initialGoal(readMemoryPlace(entryKey, threadKey), threadKey, reloadRestore), BOUNDS));
   const snapshot = useSyncExternalStore(machine.subscribe, machine.snapshot, machine.snapshot);
 
   const inputs: PlacementInputs = {
     threadKey, reloadRestore, items, compactBuffer, loading, hasMoreOlder, loadingOlder, currentEpoch,
-    canLoadOlder: Boolean(onLoadOlder), reveal, now: 0, filling,
+    canLoadOlder: Boolean(onLoadOlder), reveal, isMetadataOnly, now: 0, filling,
   };
   const live = useRef({ inputs, onLoadOlder, onLoadAround, onCancelBackgroundLoadOlder });
   useLayoutEffect(() => {
@@ -200,7 +201,7 @@ export function usePlacement({
     const now = anchor.current();
     const { items: rows, compactBuffer: buffer, reloadRestore: config } = live.current.inputs;
     if (isTailLikeAnchor(now)) {
-      writeMemoryPlace(entryKey, threadKey, tailDeparture(rows, buffer));
+      writeMemoryPlace(entryKey, threadKey, tailDeparture(rows, buffer, live.current.inputs.isMetadataOnly));
       writeSessionPlace(threadKey, config, null, 0);
       return;
     }
