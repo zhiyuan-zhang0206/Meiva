@@ -26,6 +26,14 @@ def test_a_recorded_success_reads_back_as_the_same_instant_in_utc(tmp_path: Path
     assert marker.stat().st_mode & 0o777 == 0o600
 
 
+def test_targeted_success_retains_its_reason_and_satisfies_the_cadence(tmp_path: Path) -> None:
+    marker = tmp_path / "marker.json"
+    reason = "restore I/O scope has no effective cgroup v2 io.max"
+    record_local_dump_restore_success(_DONE, marker, targeted_reason=reason)
+    assert load_local_dump_restore_success(marker) == _DONE
+    assert reason in marker.read_text()
+
+
 def test_a_later_success_replaces_the_earlier_one(tmp_path: Path) -> None:
     marker = tmp_path / "marker.json"
     record_local_dump_restore_success(datetime(2026, 8, 23, 3, tzinfo=UTC), marker)

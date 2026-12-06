@@ -225,7 +225,7 @@ class StoppingMixin:
         self, runtime: UnitRuntime, *, force: bool = False, escalate: bool = True
     ) -> None:
         generation = runtime.generation
-        if generation is None or generation.proc.returncode is not None:
+        if generation is None:
             runtime.state = UnitState.STOPPED
             return
         await self._stop_generation(runtime, generation, force=force, escalate=escalate)
@@ -295,26 +295,22 @@ class StoppingMixin:
         began: float,
         window: float,
     ) -> None:
-        if not generation.exited.is_set() and self._signal_owned(identity, force=True):
-            pass
-        elif generation.exited.is_set():
-            if not self._group_has_survivors(pgid, identity):
-                self._log_stopped(runtime, generation, began)
-                return
-            if pgid is None or _foreign_birth_at_pid(identity):
-                self._abort_identity_changed(runtime, generation, began=began, window=window)
-            if not self._kill_group(pgid, identity):
-                self._log_stopped(runtime, generation, began)
-                return
-        else:
+        killed = False
+        # meiva:link services/supervision/meiva_root/docs/closure.md
+        if pgid is not None and not _foreign_birth_at_pid(identity):
+            killed = self._kill_group(pgid, identity)
+        if not killed and not generation.exited.is_set():
+            killed = self._signal_owned(identity, force=True)
+        if not killed and not generation.exited.is_set() and _foreign_birth_at_pid(identity):
             self._abort_identity_changed(runtime, generation, began=began, window=window)
-        self._emit_stop_event(
-            "root_unit_stop_escalated",
-            runtime,
-            generation,
-            graceful_waited_s=self._clock.monotonic() - began,
-            reason="escaped_term_window",
-        )
+        if killed:
+            self._emit_stop_event(
+                "root_unit_stop_escalated",
+                runtime,
+                generation,
+                graceful_waited_s=self._clock.monotonic() - began,
+                reason="escaped_term_window",
+            )
         reap_deadline = self._clock.monotonic() + self._config.stop_kill_reap_s
         if await self._wait_exit(
             generation, max(0.0, reap_deadline - self._clock.monotonic())

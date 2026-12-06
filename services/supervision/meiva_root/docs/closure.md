@@ -8,13 +8,14 @@ protects ordinary signaling from a PID now naming another process.
 Stop sends TERM to the known leader's group only while that birth remains live
 and still leads that group, except for a unit that declares `term_leader_only`
 (manifest field, part of the digest): its graceful TERM goes to the leader's pid alone,
-so children in its group stay alive while the leader drains them. Once that leader has
+so children in its group stay alive while the leader drains them. Grafana uses
+this path so it can shut down and reap its own plugins. Once that leader has
 exited, root sends TERM to what remains of the group, and the window's SIGKILL of the
 group still applies. Force always signals the group. A leader no longer in its original group receives
 an identity-checked direct signal. Root never signals its own process group.
 Concrete identity and OS failures propagate; an already-gone process is normal.
-There is no process-table scan, descendant capture, durable spawning record,
-custody reconciliation, or proof that a former group is empty.
+Root uses the captured group to wait for live members, including plugin processes
+after their leader exits.
 
 Root waits for its existing child watcher within the manifest's
 `stop_timeout_s`, or `SupervisorConfig.stop_timeout_s` (10 seconds) when absent.
@@ -35,13 +36,16 @@ top-level attach subtrees hold independent locks so concurrent per-unit `down`
 requests inside the same wave also run in parallel.
 
 The declared window is the whole budget. When it expires, root re-checks the
-captured birth and sends one SIGKILL to the leader's group, then waits
+captured birth and sends SIGKILL to the captured group, then waits
 `stop_kill_reap_s` (2 seconds) for the reap; `root_unit_stop_escalated` records
 the generation it killed. When the birth is missing or no longer matches, root
 never signals: it emits `root_unit_stop_aborted` with `identity_unavailable` or
 `identity_changed`. Either refusal raises `UnitStopTimeoutError`, a `RuntimeError`
 identifying the unit, PID, window and the fact that stopped it. A generation that
 survives SIGKILL past the reap window raises the same error and is not retried.
+The recorded group stays eligible for escalation while the leader has exited
+and its watcher is still publishing the reap. On startup, reclamation of a
+recorded live leader also waits for its group to empty before replacing it.
 Every successful stop logs `root_unit_stopped` with its measured duration, so a
 unit whose real stop time approaches its declared window is visible before it
 hangs. Explicit force skips the graceful window and goes straight to that kill.
@@ -77,9 +81,9 @@ Task identities; a bounded return does not certify their termination. Repeated
 shutdown can collect a late error from the same original owner. Multiple
 failures retain their original objects, including an existing operation failure.
 
-Group signaling is best effort. A child forked during the leader's TERM handler,
-a process that moved to another group/session, or descendants left after a root
-crash may remain. Their disappearance is not a service-replacement requirement.
+Group closure covers members of the observed group. A process that moved into
+another group or session, or a descendant whose prior leader was already gone
+when root first read the receipt, falls outside that ownership.
 The root instance lock still prevents two live supervisors for one run directory;
 it is not a crash-recovery process inventory.
 

@@ -57,3 +57,31 @@ one gate between its log database, dump handle and restored-checkpoint reader.
 The worker request carries no gate object. Scratch handles replace only the URL
 in the live dial configuration; publication, direct owner dials and cleanup
 retain their existing contracts.
+
+## Restore I/O isolation
+
+A scheduled Linux full restore runs in a transient user systemd scope. The
+controller resolves a partition to its whole disk and configures separate read
+and write limits on each disk holding the archive, staging or scratch database.
+Both a probe and the actual worker check those limits in their own kernel
+`io.max` before any restore work begins. Starting the scope before exec puts
+decrypt, restore, the foreground postmaster, and connection backends under the
+same limits. It also preserves the controller's direct child and process group
+for cancellation. Non-Linux scheduled restores use the platform's existing
+priority wrappers.
+
+The host setting `MEIVA_RESTORE_DRILL_IO_MIB_PER_S` defaults to 16 MiB/s in each
+direction per disk. A 9 GiB input takes about ten minutes at that rate. This
+gives the gateway, PostgreSQL and Grafana room on the shared disk while leaving
+time for restore and verification. Tune the limit against observed I/O pressure
+and the restore deadline.
+
+If a probe cannot establish the limit, the scheduler runs a targeted drill
+at idle I/O and low CPU priority. It reads encrypted input in paced chunks,
+lists the archive's required TOC entries, then streams a selective restore of
+`agents` and `deployment_state` into scratch Postgres and queries both.
+The restore stream drains the remaining bytes after the selected tables, so a
+truncated encrypted tail still fails the drill. The normal successful-drill
+marker records the downgrade reason. The
+targeted drill proves the catalog tables restore and the checkpoint tables are
+listed. The full drill also proves checkpoint contents can be decoded.

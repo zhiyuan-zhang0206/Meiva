@@ -16,8 +16,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from base.native_process.child_env import inherited_process_env
-from services.backup.scheduler.operation import worker_process
+from services.backup.scheduler.operation import worker_bootstrap, worker_process
 
 _ROOT = Path(__file__).resolve().parents[4]
 _BOOTSTRAP = Path(__file__).resolve().parents[1] / "operation" / "worker_bootstrap.py"
@@ -78,3 +80,19 @@ def test_the_bootstrap_still_refuses_code_outside_its_root(tmp_path: Path) -> No
 
     assert proc.returncode != 0
     assert "code root mismatch" in proc.stderr
+
+
+def test_probe_requires_both_kernel_limits_on_every_device(tmp_path: Path) -> None:
+    proc = tmp_path / "cgroup"
+    proc.write_text("0::/scope\n")
+    scope = tmp_path / "scope"
+    scope.mkdir()
+    limits = ["16777216", "259:0", "259:1"]
+    with pytest.raises(SystemExit, match="no effective"):
+        worker_bootstrap.check_io_limits(limits, proc_cgroup=proc, cgroup_root=tmp_path)
+    io_max = scope / "io.max"
+    io_max.write_text("259:0 rbps=16777216 wbps=16777216\n259:1 rbps=16777216 wbps=max\n")
+    with pytest.raises(SystemExit, match="259:1"):
+        worker_bootstrap.check_io_limits(limits, proc_cgroup=proc, cgroup_root=tmp_path)
+    io_max.write_text("259:0 rbps=16777216 wbps=16777216\n259:1 rbps=16777216 wbps=16777216\n")
+    worker_bootstrap.check_io_limits(limits, proc_cgroup=proc, cgroup_root=tmp_path)

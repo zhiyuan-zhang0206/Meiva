@@ -25,6 +25,7 @@ class SchedulerSettings:
     backup_hour: int
     keep: int
     throwaway_base: Path | None
+    restore_io_bps: int | None = None
 
     @classmethod
     def read(cls, config: ConfigBoot) -> SchedulerSettings:
@@ -34,6 +35,7 @@ class SchedulerSettings:
             backup_hour=config.view.services.backup_hour,
             keep=config.view.services.backup_keep,
             throwaway_base=None if override is None else override.absolute(),
+            restore_io_bps=config.view.services.restore_drill_io_mib_per_s * (1 << 20),
         )
 
 

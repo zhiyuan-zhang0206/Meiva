@@ -6,8 +6,10 @@ from __future__ import annotations
 import asyncio
 import os
 import shlex
+import signal
 import subprocess
 import sys
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -253,3 +255,27 @@ async def test_live_legacy_receipt_blocks_a_duplicate_and_survives(
         if leftover.poll() is None:
             leftover.kill()
             leftover.wait(timeout=5)
+
+
+async def test_reclaim_waits_for_a_previous_grafana_groups_stubborn_plugin(tmp_path: Path) -> None:
+    ready, child_file = tmp_path / "leader.ready", tmp_path / "plugin.pid"
+    with subprocess.Popen(  # noqa: S603 -- fixed test child in its own process group
+        [sys.executable, "-u", str(_CHILD), "forked_late_child", str(child_file), str(ready)],
+        process_group=0,
+    ) as leftover:
+        try:
+            await _wait_ready(ready)
+            _record(tmp_path, leftover)
+            owner = _root(tmp_path, "sleep")
+            await owner.start()
+            try:
+                await _wait_ready(child_file)
+                pid = int(child_file.read_text())
+                with suppress(psutil.NoSuchProcess):
+                    assert psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+                assert _row(await owner.status())["state"] == "running"
+            finally:
+                await owner.shutdown()
+        finally:
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(leftover.pid, signal.SIGKILL)

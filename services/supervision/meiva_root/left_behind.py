@@ -101,13 +101,39 @@ class LeftBehindMixin(StoppingMixin):
         unit_ledger.clear(self._run_dir, unit_id, identity=identity)
 
     async def _stop_left_behind(self, runtime: UnitRuntime, identity: OwnedProcess) -> None:
-        self._signal_owned(identity, force=False)
-        if not await self._await_gone(identity, self._stop_window(runtime)):
-            self._signal_owned(identity, force=True)
-            if not await self._await_gone(identity, self._config.stop_kill_reap_s):
-                raise RuntimeError(
-                    f"previous {runtime.manifest.id} process {identity.pid} survived root cleanup"
-                )
+        pgid = self._owned_group(identity)
+        deadline = self._clock.monotonic() + self._stop_window(runtime)
+        leader_only = runtime.manifest.term_leader_only
+        _ = self._signal_owned(identity, force=False, leader_only=leader_only)
+        if await self._left_behind_gone(identity, pgid, deadline, term_survivors=leader_only):
+            return
+        if pgid is not None and self._group_has_survivors(pgid, identity):
+            _ = self._kill_group(pgid, identity)
+        else:
+            _ = self._signal_owned(identity, force=True)
+        if not await self._left_behind_gone(
+            identity, pgid, self._clock.monotonic() + self._config.stop_kill_reap_s
+        ):
+            raise RuntimeError(
+                f"previous {runtime.manifest.id} process group for {identity.pid} "
+                "survived root cleanup"
+            )
+
+    async def _left_behind_gone(
+        self,
+        identity: OwnedProcess,
+        pgid: int | None,
+        deadline: float,
+        *,
+        term_survivors: bool = False,
+    ) -> bool:
+        if not await self._await_gone(identity, max(0.0, deadline - self._clock.monotonic())):
+            return False
+        if term_survivors:
+            self._term_group_survivors(pgid, identity)
+        return await self._wait_group_empty(
+            pgid, identity, max(0.0, deadline - self._clock.monotonic())
+        )
 
     async def _await_gone(self, identity: OwnedProcess, timeout_s: float) -> bool:
         deadline = self._clock.monotonic() + timeout_s
