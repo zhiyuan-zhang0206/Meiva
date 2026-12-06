@@ -10,7 +10,6 @@ INSERT + publish dance.
 from __future__ import annotations
 
 import asyncio
-import functools
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -25,7 +24,6 @@ from base.agents.inbox.chat_delivery import (
     ChatInboundCommittedError,
     ChatInboundReceipt,
     insert_chat_inbound_in_transaction,
-    insert_chat_inbound_once,
     reconcile_chat_inbound,
 )
 from base.agents.inbox.insert import insert_inbound_message_in_transaction
@@ -210,21 +208,27 @@ def _deliver_blocking(
     """Sync delivery transaction — via to_thread: `prepare` runs inside it (it
     may execute its own DB statements), then the inbound INSERT. Returns
     (receipt, content) or None when prepare returned None."""
-    with pool.connection() as conn:
+    with write_transaction(pool) as conn:
         content = prepare(conn)
-        if content is not None:
-            receipt = insert_chat_inbound_once(
-                conn,
-                agent_id=agent_id,
-                content=content,
-                source=source,
-                payload=payload,
-                client_message_id=client_message_id,
-                provenance=provenance,
-                publish_wake=functools.partial(publish_inbound_wake, db, bus),
-            )
-            return (receipt, content)
-    return None
+        if content is None:
+            return None
+        receipt, prepared_event = insert_chat_inbound_in_transaction(
+            conn,
+            agent_id=agent_id,
+            content=content,
+            source=source,
+            payload=payload,
+            client_message_id=client_message_id,
+            provenance=provenance,
+        )
+    try:
+        if prepared_event is not None:
+            telemetry.emit_prepared(prepared_event)
+        if receipt.inserted:
+            _ = publish_inbound_wake(db, bus, agent_id, str(receipt.inbound_id))
+    except Exception as exc:
+        raise ChatInboundCommittedError(receipt, client_message_id, exc) from exc
+    return receipt, content
 
 
 def _reconcile_blocking(
