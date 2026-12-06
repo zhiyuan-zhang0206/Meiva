@@ -16,6 +16,10 @@ class AdmittedRecordChangedError(ValueError):
     pass
 
 
+class ResidentAdmissionNeedsPreflightError(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class PreparedRecordActivation:
     bind: Callable[[AsyncConnectionLike, int, RuntimeWriteLease], Awaitable[None]]
@@ -28,10 +32,14 @@ async def activate_admitted_stream(
     row: LockedOwner,
     lease: RuntimeWriteLease,
     prepared_record: PreparedRecordActivation | None,
+    *,
+    require_active_epoch: bool = False,
 ) -> RuntimeWriteLease:
     try:
-        return await _activate_admitted_stream(conn, agent_id, row, lease, prepared_record)
-    except AdmittedRecordChangedError:
+        return await _activate_admitted_stream(
+            conn, agent_id, row, lease, prepared_record, require_active_epoch=require_active_epoch
+        )
+    except (AdmittedRecordChangedError, ResidentAdmissionNeedsPreflightError):
         raise
     except (DatabaseError, OSError, TypeError, ValueError) as exc:
         logger.warning("Agent {} runtime stream admission failed: {}", agent_id, exc)
@@ -44,19 +52,35 @@ async def _activate_admitted_stream(
     row: LockedOwner,
     lease: RuntimeWriteLease,
     prepared_record: PreparedRecordActivation | None,
+    *,
+    require_active_epoch: bool,
 ) -> RuntimeWriteLease:
     marker = await conn.execute(
         "SELECT name FROM schema_migrations WHERE name IN (%s, %s)",
         (RUNTIME_STREAM_ADMISSION, RUNTIME_TIMELINE_INDEX),
     )
     if len(await marker.fetchall()) != 2:
+        if require_active_epoch:
+            raise ResidentAdmissionNeedsPreflightError
         return lease
     stream = await conn.execute(
-        "SELECT 1 FROM agent_runtime_streams WHERE agent_id=%s AND active", (agent_id,)
+        "SELECT epoch FROM agent_runtime_streams WHERE agent_id=%s AND active", (agent_id,)
     )
-    if await stream.fetchone() is not None:
+    active = await stream.fetchone()
+    if require_active_epoch and (lease.epoch is None or active != (lease.epoch,)):
+        raise ResidentAdmissionNeedsPreflightError
+    if active is not None:
         return lease
+    return await _activate_missing_stream(conn, agent_id, row, lease, prepared_record)
 
+
+async def _activate_missing_stream(
+    conn: AsyncConnectionLike,
+    agent_id: int,
+    row: LockedOwner,
+    lease: RuntimeWriteLease,
+    prepared_record: PreparedRecordActivation | None,
+) -> RuntimeWriteLease:
     native = lease.harness == Harness.MEIVA.value
     if not native and prepared_record is None:
         return lease
