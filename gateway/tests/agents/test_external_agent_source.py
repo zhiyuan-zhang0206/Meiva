@@ -22,7 +22,12 @@ from psycopg_pool import AsyncConnectionPool
 from agent.db import claim_inbound_batch
 from agent.graph.claim import build_chat_inbound
 from agent.ownership.hosted import admit_hosted_runtime, settle_hosted_runtime
+from agent.ownership.tests.ownership_support import admit_owner, agent_row
+from agent.runtime.external.harness_inbox import reserve_head_batch
+from agent.runtime.external.submission import mark_input_group
+from base.agents.context import MeivaContext
 from base.agents.messages.envelope import validate_source
+from base.agents.messages.harness_input_key import external_wire_input_key
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.idempotency import keyed_headers
 from base.clock import SYSTEM_TIMERS, Clock
@@ -30,6 +35,7 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.db import Database, create_agent
+from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.packages.composer_commands import CommandCatalog
@@ -268,3 +274,52 @@ async def test_an_unauthenticated_external_agent_declaration_is_refused(
             json={"content": "hello", "source": _EXTERNAL},
         )
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize("surface", ["system-note", "messages"])
+async def test_inbound_replays_after_external_submission_binding(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    surface: str,
+) -> None:
+    agent = agent_row(db_conn)
+    db_conn.execute("UPDATE agents_meta SET harness='antigravity' WHERE id=%s", (agent,))
+    db_conn.execute(
+        "INSERT INTO agent_harness_epochs (agent_id,seq,harness,switched_by,started_at) "
+        "VALUES (%s,1,'antigravity','birth',now())",
+        (agent,),
+    )
+    db_conn.commit()
+    owner = await admit_owner(aops_pool, agent, database_gate)
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner)
+    path = f"/api/agents/{agent}/{surface}"
+    body: dict[str, object] = {"source": _EXTERNAL, "content": "An inbound"}
+    if surface == "system-note":
+        body.update(note_tag="context", wake=True)
+        changed_body = {**body, "wake": False}
+    else:
+        changed_body = {**body, "content": "Changed content"}
+    headers = keyed_headers("inbound-with-runtime-binding")
+
+    with gateway_test_client() as client:
+        sent = client.post(path, json=body, headers=headers)
+        assert sent.status_code == 201, sent.text
+        inbound_id = sent.json()["inbound_id"]
+        (row,) = await reserve_head_batch(ctx, agent, direct=True)
+        assert row.id == inbound_id
+        key = external_wire_input_key(row.id, row.payload)
+        assert await mark_input_group(ctx, agent, [row.id], key, direct=True) is not None
+        replay = client.post(path, json=body, headers=headers)
+        changed = client.post(path, json=changed_body, headers=headers)
+        if surface == "messages":
+            reconciled = client.post(f"{path}/reconcile", json=body, headers=headers)
+            assert reconciled.status_code == 200, reconciled.text
+            assert reconciled.json()["inbound_id"] == inbound_id
+    assert replay.status_code == 201, replay.text
+    assert replay.json()["inbound_id"] == inbound_id
+    assert changed.status_code == 409
+    assert db_conn.execute(
+        "SELECT id, payload->>'harness_input_key' FROM inbound_messages WHERE agent_id=%s",
+        (agent,),
+    ).fetchall() == [(inbound_id, key)]

@@ -36,7 +36,7 @@ from base.telemetry.tracing import current_carrier
 _READ_CHAT_BY_KEY = sql.SQL(
     "SELECT id, agent_id, content, kind, source, {payload}, status "
     "FROM inbound_messages WHERE client_message_id = %s"
-).format(payload=sql.SQL(business_inbound_payload()))
+).format(payload=sql.SQL(business_inbound_payload(receipt=True)))
 
 
 class ClientMessageConflictError(ValueError):

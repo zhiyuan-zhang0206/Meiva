@@ -25,7 +25,7 @@ from base.config import settings
 from base.db import Database, create_agent
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus, EventBusConfig
-from base.events.live.tests.fakes import async_redis_factory
+from base.events.live.tests.fakes import async_redis_factory, sync_redis_factory
 from base.events.live.tests.live_capture import snapshots_at_events
 from gateway.tests.events.sse_support import refused_redis_url
 from gateway.tests.support.live_events.faults import unpublishable_bus
@@ -399,3 +399,45 @@ async def test_cancelled_caller_can_reconcile_the_committed_chat(
         )
     assert recovered is not None and recovered.inbound_id == row[0]
     assert _inbound_kinds(db_conn, tid) == [("chat", 1)]
+
+
+async def test_first_chat_wake_releases_the_writer_connection(
+    db_conn: psycopg.Connection,
+    event_bus: EventBus,
+    database_gate: ProcessDbGate,
+    *,
+    machine_identity: MachineIdentityReader,
+) -> None:
+    agent_id = _seed_agent(db_conn, "idling", machine=machine_identity.name())
+    pool: ConnectionPool[psycopg.Connection[TupleRow]] = ConnectionPool(
+        settings.data_plane.db_url, min_size=1, max_size=1, timeout=1.0, open=False
+    )
+    wakes: list[str] = []
+
+    class RedisWakeProbe:
+        def publish(self, _channel: str, payload: str) -> int:
+            with pool.connection() as conn:
+                assert conn.execute(
+                    "SELECT content FROM inbound_messages WHERE id=%s", (int(payload),)
+                ).fetchone() == ("durable before wake",)
+            wakes.append(payload)
+            return 1
+
+        def close(self) -> None:
+            pass
+
+    bus = EventBus(
+        EventBusConfig(redis_url=settings.data_plane.redis_url, events_channel=event_bus.channel),
+        rng=seeded_rng(),
+        timers=SYSTEM_TIMERS,
+        open_sync_redis=sync_redis_factory(RedisWakeProbe),
+    )
+    with pool:
+        receipt = await deliver_chat_inbound(
+            pool,
+            Database.from_settings(gate=database_gate),
+            bus,
+            agent_id,
+            prepare=lambda _conn: "durable before wake",
+        )
+    assert wakes == [str(receipt.inbound_id)]
