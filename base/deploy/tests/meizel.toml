@@ -4,6 +4,7 @@ exports = ["containers.py", "db_authority_tests.py", "pgbouncer.py"]
 "authority" = ["db_authority_tests.py"]
 "pgbouncer.py" = ["containers.py"]
 "test_forward_migrations.py" = ["containers.py", "pgbouncer.py"]
+"test_work_transaction_pgbouncer.py" = ["containers.py", "pgbouncer.py"]
 "test_cluster_redis_acl.py" = ["containers.py"]
 
 [debt.restricted-python]

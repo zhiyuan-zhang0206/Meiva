@@ -7,6 +7,7 @@ from uuid import UUID
 from psycopg import AsyncClientCursor, AsyncConnection, Connection
 from psycopg.rows import DictRow, TupleRow, class_row
 
+from base.db.pooled_session import PG_WORK_TRANSACTION_SQL
 from base.db.protocols import AsyncConnectionLike
 from base.deploy.schema.forward_markers import RUNTIME_WRITE_LEASE_MARKER
 from base.native_process.runtime_incarnation import (
@@ -156,6 +157,9 @@ async def lock_runtime_writer(
     raise StaleIncarnationError(f"stale runtime write for agent {incarnation.agent_id}")
 
 
+_OWNER_RESULT_OFFSET = 2 + len(PG_WORK_TRANSACTION_SQL.split("; "))
+
+
 async def begin_locked_runtime_write(
     conn: AsyncConnection[TupleRow], incarnation: RuntimeIncarnation, *, lock_timeout: str
 ) -> None:
@@ -166,7 +170,9 @@ async def begin_locked_runtime_write(
         conn, row_factory=class_row(LockedOwner)
     ) as cur:
         _ = await cur.execute(
-            "BEGIN READ WRITE; SELECT set_config('lock_timeout', %s, true); "
+            "BEGIN READ WRITE; "
+            + PG_WORK_TRANSACTION_SQL
+            + "; SELECT set_config('lock_timeout', %s, true); "
             + _OWNER_QUERY
             + _OWNER_ACTIVE
             + _OWNER_KEY
@@ -174,8 +180,9 @@ async def begin_locked_runtime_write(
             + _ROUTE_SQL,
             (lock_timeout, incarnation.agent_id, incarnation.agent_id),
         )
-        if not cur.nextset() or not cur.nextset():
-            raise RuntimeError("runtime write batch did not return its owner")
+        for _ in range(_OWNER_RESULT_OFFSET):
+            if not cur.nextset():
+                raise RuntimeError("runtime write batch did not return its owner")
         owner = await cur.fetchone()
         if not cur.nextset():
             raise RuntimeError("runtime write batch did not return its route")

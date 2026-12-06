@@ -26,7 +26,10 @@ from agent.startup import consume_claimed_inbounds
 from base.agents.context import MeivaContext
 from base.agents.history.checkpoint import attach_trace_to_checkpoint
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
-from base.agents.incarnation.write_lease import runtime_write_is_current
+from base.agents.incarnation.write_lease import (
+    begin_locked_runtime_write,
+    runtime_write_is_current,
+)
 from base.agents.recovery.breaker import record_permanent_reject_turn
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
@@ -451,3 +454,37 @@ async def test_revoked_bridge_callback_cannot_insert_or_wake(
                     "pending",
                 )
                 assert wake is not None and int(str(wake["data"])) == rows[0][0]
+
+
+async def test_begin_locked_runtime_write_restores_work_settings_on_poisoned_session(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+) -> None:
+    agent = _agent(db_conn)
+    owner = uuid4()
+    incarnation = await admit_hosted_runtime(aops_pool, agent, _MACHINE, owner, db=database)
+    assert incarnation is not None and incarnation.write_lease is not None
+
+    notices: list[psycopg.errors.Diagnostic] = []
+    async with aops_pool.connection() as conn:
+        conn.add_notice_handler(notices.append)
+        try:
+            _ = await conn.execute("SET search_path = nowhere")
+            _ = await conn.execute("SET statement_timeout = 0")
+            await begin_locked_runtime_write(conn, incarnation, lock_timeout="2s")
+            try:
+                assert conn.info.transaction_status == psycopg.pq.TransactionStatus.INTRANS
+                row = await (
+                    await conn.execute(
+                        "SELECT current_setting('search_path'), "
+                        "current_setting('statement_timeout'), "
+                        "current_setting('lock_timeout')"
+                    )
+                ).fetchone()
+                assert row == ('"$user", public', "1min", "2s")
+            finally:
+                await conn.rollback()
+        finally:
+            conn.remove_notice_handler(notices.append)
+    assert [n for n in notices if n.sqlstate == "25P01"] == []
