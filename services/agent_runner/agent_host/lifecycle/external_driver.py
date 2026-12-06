@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 
+from psycopg_pool import AsyncConnectionPool
+
 from agent.db import ClaimedInbound, claim_inbound_batch
 from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
 from agent.llm.user_delivery import delivery_baseline
@@ -156,7 +158,10 @@ async def _ordinary_head(ctx: MeivaContext, agent_id: int) -> Sequence[ClaimedIn
 
 
 async def _claim_controls(
-    pool: AsyncPool, ctx: MeivaContext, agent_id: int, ordinary_head: Sequence[ClaimedInbound]
+    pool: AsyncConnectionPool,
+    ctx: MeivaContext,
+    agent_id: int,
+    ordinary_head: Sequence[ClaimedInbound],
 ) -> list[ClaimedInbound]:
     if ordinary_head:
         return []
