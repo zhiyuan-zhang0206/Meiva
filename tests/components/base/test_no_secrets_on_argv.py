@@ -28,7 +28,6 @@ from pathlib import Path
 import psutil
 
 from base.clock import SYSTEM_TIMERS
-from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.db import Database
 from base.paths.tests.homes import unit_home as unit_home
@@ -120,7 +119,6 @@ def test_agent_shell_session(
         backend=PtySessionBackend(PtyClientConfig(socket_path=service_socket()), unit_home),
         database=database,
         agent_id=1,
-        rng=seeded_rng(),
     ).create(
         "probe",
         cwd=workspace_dir(1, home=unit_home),

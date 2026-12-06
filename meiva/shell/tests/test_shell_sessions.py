@@ -13,8 +13,6 @@ from threading import Event, Thread
 import psycopg
 import pytest
 
-from base.clock.ids import new_uuid
-from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database
 from base.events.live.bus import EventBus
 from base.host.runtime_interpreter import runtime_venv
@@ -227,7 +225,6 @@ def test_a_missing_agent_cannot_create_a_shell(
         backend=live_shell.backend,
         database=database,
         agent_id=999_999_999,
-        rng=seeded_rng(),
     )
     with pytest.raises(RuntimeError, match="is missing"):
         missing.create("late", cwd=tmp_path, ttl=120.0, host=live_host)
@@ -478,9 +475,7 @@ def test_ttl_store_retries_transient_connection_failures_and_wraps_abandoned_res
     assert calls == 2
 
     calls = 0
-    renewal = ttl_store.apply_renewal(
-        flaky_db, live_shell.agent_id, session_id, 180.0, new_uuid(seeded_rng())
-    )
+    renewal = ttl_store.apply_renewal(flaky_db, live_shell.agent_id, session_id, 180.0)
     assert renewal.expiry > renewal.previous_expiry
     assert calls == 2
 
@@ -491,9 +486,7 @@ def test_ttl_store_retries_transient_connection_failures_and_wraps_abandoned_res
 
     abandoned_db: Any = _AlwaysAbandonedDb()
     with pytest.raises(RuntimeError, match="failed to renew session 0"):
-        ttl_store.apply_renewal(
-            abandoned_db, live_shell.agent_id, session_id, 180.0, new_uuid(seeded_rng())
-        )
+        ttl_store.apply_renewal(abandoned_db, live_shell.agent_id, session_id, 180.0)
 
 
 async def test_shell_sessions_sync_redis_counts_and_announce_agent_updated(
@@ -522,7 +515,6 @@ async def test_shell_sessions_sync_redis_counts_and_announce_agent_updated(
         backend=live_shell.backend,
         database=database,
         agent_id=live_shell.agent_id,
-        rng=seeded_rng(),
         on_activity_change=publish_activity,
     )
     with recorded_events(event_bus) as received:

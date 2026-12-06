@@ -9,11 +9,14 @@ import psycopg
 import pytest
 from psycopg.rows import TupleRow
 
-from base.clock.tests.seeded_rng import seeded_rng
+from base.agents.context import MeivaContext
+from base.agents.context.clients import ClientSet
+from base.agents.context.identity import AgentIdentity
 from base.db import Database
 from base.db.tests.lost_ack import LostAckPool
+from meiva.sdk_surface import process_context
 from meiva.shell.session_env import SessionHost
-from meiva.shell.sessions import ShellSessions
+from meiva.shell.sessions import ShellSessions, open_sessions, renew
 
 
 class _LostRenewalAck:
@@ -75,7 +78,6 @@ def test_renewal_replays_its_committed_deadline(
         backend=live_shell.backend,
         database=cast(Database, _LostRenewalAck(database, intervene_after_commit)),
         agent_id=agent_id,
-        rng=seeded_rng(1),
     )
     assert renewing.renew(session_id, 180) == committed[0]
     rows = _renewal_rows(database, agent_id, session_id)
@@ -105,3 +107,30 @@ def test_concurrent_renewals_commit_separate_receipts(
     assert {expiry for _, expiry, _ in rows} == returned
     assert len({renewal_id for _, _, renewal_id in rows}) == 2
     assert rows[0][1] == rows[1][0]
+
+
+def test_shell_renewal_uses_only_the_existing_context_dependencies(
+    live_shell: ShellSessions,
+    live_host: SessionHost,
+    database: Database,
+    unit_home: Path,
+    tmp_path: Path,
+) -> None:
+    agent_id = live_shell.agent_id
+    process_context.bind_context(
+        MeivaContext(
+            meiva_home=unit_home,
+            clients=ClientSet(database=lambda: database),
+            identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
+        )
+    )
+    try:
+        session_id, _ = open_sessions(agent_id).create(
+            "context", cwd=tmp_path, ttl=120, host=live_host
+        )
+        expiry = renew(session_id, ttl=180)
+    finally:
+        _ = process_context.unbind_context()
+    ((previous, current, renewal_id),) = _renewal_rows(database, agent_id, session_id)
+    assert previous < current == expiry
+    assert renewal_id is not None

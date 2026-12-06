@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database
 from base.host.env.registry import process_environment
 from base.sessions.backend import PtySessionBackend
@@ -43,7 +42,6 @@ def live_shell(
         backend=PtySessionBackend(PtyClientConfig(socket_path=service_socket()), unit_home),
         database=database,
         agent_id=LIVE_AGENT_ID,
-        rng=seeded_rng(),
     )
 
 

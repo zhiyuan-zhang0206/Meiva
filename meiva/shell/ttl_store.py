@@ -158,6 +158,7 @@ def renewal_update(
 @dataclass(frozen=True, slots=True)
 class _CurrentExpiry:
     expires_at: datetime
+    renewal_id: UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,10 +170,13 @@ class Renewal:
 # meiva:note
 # Commit the guarded deadline update and the audit receipt together. Return the
 # receipt if a retry follows a successful commit whose acknowledgement was lost.
-def apply_renewal(
-    database: DatabaseHandle, agent_id: int, session_id: int, ttl: float, renewal_id: UUID
-) -> Renewal:
+# Keep the ID from the locking read before the first write. A disconnect
+# during that read leaves no effects and can allocate a new ID.
+def apply_renewal(database: DatabaseHandle, agent_id: int, session_id: int, ttl: float) -> Renewal:
+    renewal_id: UUID | None = None
+
     def _update() -> Renewal | None:
+        nonlocal renewal_id
         with database.connect() as conn, conn.cursor() as cur:
             _ = cur.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE")
             # meiva:note
@@ -181,24 +185,27 @@ def apply_renewal(
             # reaper has already deleted the TTL row.
             with conn.cursor(row_factory=class_row(_CurrentExpiry)) as deadlines:
                 current = deadlines.execute(
-                    "SELECT expires_at FROM agent_shell_ttls "
+                    "SELECT expires_at, COALESCE(%s, gen_random_uuid()) AS renewal_id "
+                    "FROM agent_shell_ttls "
                     "WHERE agent_id = %s AND session_id = %s FOR UPDATE",
-                    (agent_id, session_id),
+                    (renewal_id, agent_id, session_id),
                 ).fetchone()
-            with conn.cursor(row_factory=class_row(Renewal)) as receipts:
-                committed = receipts.execute(
-                    "SELECT prev_expires_at AS previous_expiry, new_expires_at AS expiry "
-                    "FROM agent_shell_ttl_renewals "
-                    "WHERE agent_id = %s AND session_id = %s AND renewal_id = %s",
-                    (agent_id, session_id, renewal_id),
-                ).fetchone()
-            if committed is not None:
-                return committed
+            if renewal_id is not None:
+                with conn.cursor(row_factory=class_row(Renewal)) as receipts:
+                    committed = receipts.execute(
+                        "SELECT prev_expires_at AS previous_expiry, new_expires_at AS expiry "
+                        "FROM agent_shell_ttl_renewals "
+                        "WHERE agent_id = %s AND session_id = %s AND renewal_id = %s",
+                        (agent_id, session_id, renewal_id),
+                    ).fetchone()
+                if committed is not None:
+                    return committed
             if current is None:
                 raise RuntimeError(
                     f"session {session_id} has no TTL row — a pre-mandate session cannot be renewed"
                 )
             previous_expiry = current.expires_at
+            renewal_id = current.renewal_id
             new_expiry = renewal_update(cur, agent_id, session_id, ttl)
             if new_expiry is None:
                 return None

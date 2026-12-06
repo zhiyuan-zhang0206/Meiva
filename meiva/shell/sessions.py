@@ -9,10 +9,8 @@ import sys
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from random import Random
 
 from base.agents.context.clients import DatabaseHandle
-from base.clock.ids import new_uuid
 from base.cluster import session_name
 from base.host.env.harness_binaries import meiva_python_env, with_git_shim
 from base.log import logger
@@ -36,14 +34,12 @@ class ShellSessions:
         backend: PtySessionBackend,
         database: DatabaseHandle,
         agent_id: int,
-        rng: Random,
         producer: Callable[[], EventPipeline] | None = None,
         on_activity_change: Callable[[], None] | None = None,
     ) -> None:
         self._backend = backend
         self._database = database
         self._agent_id = agent_id
-        self._rng = rng
         self._producer = producer
         self._on_activity_change = on_activity_change
 
@@ -161,9 +157,7 @@ class ShellSessions:
 
         ttl = validate_ttl(ttl)
         _ = self.resolve(session_id)
-        renewal = ttl_store.apply_renewal(
-            self._database, self._agent_id, session_id, ttl, new_uuid(self._rng)
-        )
+        renewal = ttl_store.apply_renewal(self._database, self._agent_id, session_id, ttl)
         telemetry.emit(
             "telemetry",
             "shell_ttl_renewed",
@@ -240,7 +234,6 @@ def open_sessions(agent_id: int) -> ShellSessions:
         backend=backend,
         database=database(),
         agent_id=agent_id,
-        rng=ctx.require_rng(),
         producer=ctx.clients.event_producer(),
         on_activity_change=on_activity_change,
     )
