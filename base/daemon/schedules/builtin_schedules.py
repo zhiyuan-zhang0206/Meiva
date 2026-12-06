@@ -62,7 +62,6 @@ class _StoredScheduleRow:
     name: str
     script: str
     command: str
-    machine: str
     enabled: bool
     trigger_kind: str
     cron_expr: str | None
@@ -348,11 +347,6 @@ def _resync_schedule(
             "VALUES (%s, %s, %s, %s)",
             (row.id, script_text, sched.command, f"builtin-resync {want}"),
         )
-    conn.execute(
-        "INSERT INTO schedule_sync_requests (schedule_id, machine) VALUES (%s, %s) "
-        "ON CONFLICT (schedule_id, machine) DO UPDATE SET requested_at = clock_timestamp()",
-        (row.id, row.machine),
-    )
     return True
 
 
@@ -371,7 +365,7 @@ def _provision_gateway_schedule(
     existing = query_one(
         conn,
         _StoredScheduleRow,
-        "SELECT id, name, script, command, machine, enabled, trigger_kind, cron_expr, "
+        "SELECT id, name, script, command, enabled, trigger_kind, cron_expr, "
         "interval_seconds, timezone, timeout_seconds FROM schedules WHERE name = %s FOR UPDATE",
         (sched.name,),
     )
@@ -412,7 +406,7 @@ def _provision_per_machine_schedule(
         existing = query_one(
             conn,
             _StoredScheduleRow,
-            "SELECT id, name, script, command, machine, enabled, trigger_kind, cron_expr, "
+            "SELECT id, name, script, command, enabled, trigger_kind, cron_expr, "
             "interval_seconds, timezone, timeout_seconds FROM schedules "
             "WHERE name = %s FOR UPDATE",
             (row_name,),
@@ -432,7 +426,7 @@ def _provision_per_machine_schedule(
     for drifted in query_all(
         conn,
         _StoredScheduleRow,
-        "SELECT id, name, script, command, machine, enabled, trigger_kind, cron_expr, "
+        "SELECT id, name, script, command, enabled, trigger_kind, cron_expr, "
         "interval_seconds, timezone, timeout_seconds FROM schedules "
         "WHERE name LIKE %s AND owner_plugin IS NULL ORDER BY id FOR UPDATE",
         (f"{sched.name}:%",),

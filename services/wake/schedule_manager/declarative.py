@@ -52,8 +52,9 @@ _STATE_REFRESH_INTERVAL_S = 60.0
 
 
 @dataclass(frozen=True)
-class _IdRow:
-    id: int
+class _StateCounts:
+    stalled: int
+    persisted_lost: int
 
 
 @dataclass(frozen=True)
@@ -599,30 +600,30 @@ class DeclarativeScheduleEngine:
     ) -> None:
         stall_cutoff = now - timedelta(seconds=SCHEDULE_STALL_ALERT_AFTER_S)
         with self._pool.connection() as conn:
-            stalled_rows = query_all(
+            counts = query_one(
                 conn,
-                _IdRow,
-                "SELECT s.id FROM schedules s "
-                "WHERE s.machine = %s AND s.enabled AND s.status NOT IN ('completed', 'cancelled') "
-                "AND ("
-                "  (s.next_launch_at IS NOT NULL AND s.next_launch_at <= %s "
-                "   AND NOT EXISTS (SELECT 1 FROM schedule_runs r WHERE r.schedule_id = s.id AND r.ok IS NULL)) "
+                _StateCounts,
+                "SELECT count(*) FILTER (WHERE s.status NOT IN ('completed', 'cancelled') "
+                "AND ((s.next_launch_at <= %s AND NOT EXISTS ("
+                "    SELECT 1 FROM schedule_runs r WHERE r.schedule_id = s.id AND r.ok IS NULL)) "
                 "  OR EXISTS ("
-                "   SELECT 1 FROM schedule_runs r "
-                "   WHERE r.schedule_id = s.id AND r.ok IS NULL "
-                "   AND r.ran_at + make_interval(secs => s.timeout_seconds) <= %s)"
-                ")",
-                (self._machine_name, stall_cutoff, stall_cutoff),
+                "    SELECT 1 FROM schedule_runs r WHERE r.schedule_id = s.id AND r.ok IS NULL "
+                "    AND r.ran_at + make_interval(secs => s.timeout_seconds) <= %s))) AS stalled, "
+                "count(*) FILTER (WHERE s.status = 'error' AND s.last_error = %s "
+                "AND NOT s.id = ANY(%s::bigint[])) AS persisted_lost "
+                "FROM schedules s WHERE s.machine = %s AND s.enabled",
+                (
+                    stall_cutoff,
+                    stall_cutoff,
+                    _MISSING_OUTCOME_NOTE,
+                    sorted(leader_lost_ids),
+                    self._machine_name,
+                ),
             )
-            lost_rows = query_all(
-                conn,
-                _IdRow,
-                "SELECT s.id FROM schedules s "
-                "WHERE s.machine = %s AND s.enabled AND s.status = 'error' AND s.last_error = %s",
-                (self._machine_name, _MISSING_OUTCOME_NOTE),
-            )
-        stalled = len(stalled_rows)
-        process_lost = len({row.id for row in lost_rows} | leader_lost_ids)
+        if counts is None:
+            raise RuntimeError("schedule state counts returned no row")
+        stalled = counts.stalled
+        process_lost = counts.persisted_lost + len(leader_lost_ids)
         convergence_abandoned = len(custody_blocked)
         state = (stalled, process_lost, convergence_abandoned)
         monotonic_now = self._clock.monotonic()
