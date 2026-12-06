@@ -18,6 +18,7 @@ from base.db.pooled_session import (
     retryable_connection_error,
     retryable_restore_error,
 )
+from base.db.work_transaction import AsyncWorkConnection, WorkConnection
 from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL
 
 # `base.config.domains.storage.data_plane`'s helpers are imported inside the dial functions
@@ -285,6 +286,7 @@ def connect(
         "application_name": gate.application_name(),
         **_transport_kwargs(url, unbounded=unbounded),
     }
+    dial = _work_dial(dial, config=cfg, direct=direct, unbounded=unbounded)
     for attempt in range(1, _CONNECT_ATTEMPTS + 1):
         try:
             conn = dial(url, **dial_kwargs)
@@ -301,7 +303,7 @@ def connect(
             # (2026-09-02 P0; direct dials already got the ceiling via options and
             # own their backend exclusively, so no scrub is needed there).
             try:
-                restore_pooled_session(conn, gate=gate)
+                _check_work_connection(conn, gate=gate)
             except BaseException as exc:
                 conn.close()
                 if (
@@ -363,6 +365,32 @@ def _transport_kwargs(url: str, *, unbounded: bool) -> PgKeepaliveKwargs | PgSta
     return PG_KEEPALIVE_KWARGS if unbounded else statement_kwargs(url)
 
 
+def _work_dial(
+    dial: Callable[..., psycopg.Connection], *, config: DbConfig, direct: bool, unbounded: bool
+) -> Callable[..., psycopg.Connection]:
+    if config.pgbouncer_enabled and not direct and not unbounded and dial is psycopg.connect:
+        return WorkConnection[tuple[object, ...]].connect
+    return dial
+
+
+def _check_work_connection(conn: psycopg.Connection, *, gate: ProcessDbGate) -> None:
+    if isinstance(conn, WorkConnection):
+        conn.work_policy = False
+    restore_pooled_session(conn, gate=gate)
+    if isinstance(conn, WorkConnection):
+        conn.enable_work_policy()
+
+
+async def _check_async_work_connection(
+    conn: psycopg.AsyncConnection, *, gate: ProcessDbGate
+) -> None:
+    if isinstance(conn, AsyncWorkConnection):
+        conn.work_policy = False
+    await restore_pooled_session_async(conn, gate=gate)
+    if isinstance(conn, AsyncWorkConnection):
+        conn.enable_work_policy()
+
+
 def pool_with_config(
     config: DbConfig,
     *,
@@ -395,7 +423,8 @@ def pool_with_config(
         connection_kwargs["autocommit"] = True
     if row_factory is not None:
         connection_kwargs["row_factory"] = row_factory
-    restore = partial(restore_pooled_session, gate=gate)
+    protect_work = config.pgbouncer_enabled and not direct
+    restore = partial(_check_work_connection if protect_work else restore_pooled_session, gate=gate)
     check = (
         restore if not direct else (ConnectionPool.check_connection if check_connections else None)
     )
@@ -406,6 +435,7 @@ def pool_with_config(
         open=True,
         timeout=timeout,
         kwargs=connection_kwargs,
+        connection_class=WorkConnection if protect_work else psycopg.Connection,
         configure=restore if not direct else None,
         check=check,
     )
@@ -496,6 +526,8 @@ def async_pool_with_config(
         "application_name": gate.application_name(),
         **PG_KEEPALIVE_KWARGS,
     }
+    if config.pgbouncer_enabled:
+        _ = pool_kwargs.setdefault("connection_class", AsyncWorkConnection)
     return pool_class(
         guard_db_url(config.db_url, refusal=config.db_authority_refusal),
         min_size=min_size,
@@ -503,7 +535,12 @@ def async_pool_with_config(
         timeout=timeout,
         open=False,
         kwargs=kwargs,
-        check=partial(restore_pooled_session_async, gate=gate),
+        check=partial(
+            _check_async_work_connection
+            if config.pgbouncer_enabled
+            else restore_pooled_session_async,
+            gate=gate,
+        ),
         **pool_kwargs,
     )
 

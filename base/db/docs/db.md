@@ -59,6 +59,27 @@ cancellation, which `base/db/tests/swallowed_cancel.py` holds as `CancelSwallowi
 borrow waits until released and absorbs the first cancellation of that wait, and the interrupt
 watcher's tests drive it instead of subclassing a pool.
 
+## Work through a transaction pooler
+
+A pool borrow checks connectivity, restores the backend it was lent for that check,
+and enforces the cluster minimum code version. Transaction pooling may assign a
+separate backend to the next transaction. A configured pooler access connection
+therefore sets `search_path` to the database role's configured default and re-applies
+the normal statement ceiling inside each work transaction. Caller transaction
+settings such as `REPEATABLE READ`, `READ ONLY`, and a shorter local timeout can
+still follow the baseline. Direct administrative dials retain their existing
+connection-level policy.
+
+The default cursor uses libpq pipeline support to apply the settings and run an
+ordinary autocommit statement before the same synchronization. The connection
+holds psycopg's wire lock through Sync so concurrent cursors keep their own work
+and results. PostgreSQL still owns the transaction boundary. A standalone statement is committed and an explicit
+`BEGIN`, including transaction modes, stays open until its caller ends it. An open
+transaction or caller-owned pipeline keeps its boundaries. Code that sends a
+compound SQL script with a raw client cursor includes `PG_WORK_TRANSACTION_SQL`
+inside its explicit work transaction. Maintenance commands that require an
+autonomous session use the direct dial.
+
 ## Typed rows
 
 A cursor built with the default row factory hands back `tuple[Any, ...]`, so every column read by

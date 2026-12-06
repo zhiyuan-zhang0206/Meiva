@@ -9,11 +9,12 @@ exports = ["code_version_gate.py", "config.py", "connections.py", "pooled_sessio
 [uses]
 "__init__.py" = ["config.py", "connections.py", "handle.py", "pooled_session.py", "rows.py"]
 "config.py" = ["protocols.py"]
-"connections.py" = ["code_version_gate.py", "config.py", "pooled_session.py"]
+"connections.py" = ["code_version_gate.py", "config.py", "pooled_session.py", "work_transaction.py"]
 "handle.py" = ["code_version_gate.py", "config.py", "connections.py"]
 "pooled_session.py" = ["code_version_gate.py", "config.py", "protocols.py"]
 "tests" = ["__init__.py", "code_version_gate.py", "config.py", "connections.py", "pooled_session.py", "protocols.py", "rows.py", "test_db_guard.py", "transaction.py", "usage_ledger.py"]
 "transaction.py" = ["protocols.py"]
+"work_transaction.py" = ["pooled_session.py"]
 "usage_ledger.py" = ["handle.py", "pooled_session.py"]
 
 [roots]
