@@ -15,11 +15,11 @@ import {
 import type { BufferedTimelineRow, CompactTransitionBuffer } from "../layout/compact-transition";
 import { mayBeMarkdownMetadata } from "../markdown/streaming-repair";
 import { applyLiveCompactEvent, retireLiveCompact, type LiveCompact } from "./live-compact";
+import { appendBeforePickup, instant, isTimedWork, restorePrePickupOrder, sameObservedReply } from "./work-display-order";
 import {
-  appendBeforePickup, displayScope, displayTurn, emptySpan, firstObservedWorkAfter, instant, isTimedWork,
-  matchingPickupTurn, rememberDisplayFact, restorePrePickupOrder, sameObservedReply, type DisplayTurnSpan,
-  type ObservedWorkStart, type PickupBoundary,
-} from "./work-display-order";
+  displayScope, displayTurn, emptySpan, firstObservedWorkAfter, matchingPickupTurn, rememberDisplayFact,
+  type DisplayTurnSpan, type ObservedWorkStart, type PickupBoundary,
+} from "./work-observations";
 
 function captureRuntimeCompactTransition(
   items: readonly BackendTimelineItem[],

@@ -2,7 +2,7 @@ exports = ["image-dimensions-cache.ts", "live-compact.ts", "reveal", "runtime-ti
 
 [uses]
 "runtime-timeline-pool.ts" = ["runtime-timeline-store.ts", "timeline-view.ts"]
-"runtime-timeline-store.ts" = ["live-compact.ts", "work-display-order.ts"]
+"runtime-timeline-store.ts" = ["live-compact.ts", "work-display-order.ts", "work-observations.ts"]
 "timeline-view.ts" = ["live-compact.ts", "timeline-plan.ts"]
 "use-runtime-timeline.ts" = ["runtime-timeline-pool.ts", "timeline-view.ts"]
 "tests" = ["runtime-timeline-pool.ts", "runtime-timeline-store.ts", "use-runtime-timeline.ts"]
@@ -12,6 +12,7 @@ exports = ["image-dimensions-cache.ts", "live-compact.ts", "reveal", "runtime-ti
 
 [purity]
 "work-display-order.ts" = "strict"
+"work-observations.ts" = "strict"
 "timeline-plan.ts" = "strict"
 "timeline-width.ts" = "strict"
 "timeline.ts" = "strict"
