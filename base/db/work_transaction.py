@@ -1,7 +1,4 @@
-import asyncio
-from _thread import RLock
 from collections.abc import Callable
-from contextlib import suppress
 from typing import Self, override
 
 from psycopg import (
@@ -9,12 +6,10 @@ from psycopg import (
     AsyncCursor,
     Connection,
     Cursor,
-    Error,
     InternalError,
     errors,
     generators,
     pq,
-    sql,
 )
 from psycopg.abc import Params, PQGen, Query, QueryNoTemplate
 from psycopg.pq.abc import PGconn, PGresult
@@ -39,11 +34,8 @@ def _begin_work(pgconn: PGconn, begin: bytes) -> PQGen[PGresult]:
 class WorkConnection[Row](Connection[Row]):
     work_policy = False
 
-    work_lock: RLock
-
     def enable_work_policy(self) -> None:
         self.cursor_factory = WorkCursor
-        self.work_lock = RLock()
         self.work_policy = True
 
     @override
@@ -67,11 +59,8 @@ class WorkConnection[Row](Connection[Row]):
 class AsyncWorkConnection[Row](AsyncConnection[Row]):
     work_policy = False
 
-    work_lock: asyncio.Lock
-
     def enable_work_policy(self) -> None:
         self.cursor_factory = AsyncWorkCursor
-        self.work_lock = asyncio.Lock()
         self.work_policy = True
 
     @override
@@ -121,16 +110,11 @@ def _initialize_pipeline[Row](conn: WorkLink[Row]) -> PQGen[None]:
 
 def _standalone[Row](conn: WorkLink[Row]) -> bool:
     return (
-        conn.autocommit
-        and conn.info.transaction_status == _IDLE
-        and conn.info.pipeline_status == pq.PipelineStatus.OFF
+        conn.work_policy
+        and conn.autocommit
+        and conn._pipeline is None
+        and conn.pgconn.transaction_status == _IDLE
     )
-
-
-def _ordinary_statement(query: Query) -> QueryNoTemplate:
-    if not isinstance(query, (str, bytes, sql.SQL, sql.Composed)):
-        raise TypeError("work statements require a PostgreSQL query string or composed SQL")
-    return query
 
 
 class WorkCursor[Row](Cursor[Row]):
@@ -143,34 +127,20 @@ class WorkCursor[Row](Cursor[Row]):
         prepare: bool | None = None,
         binary: bool | None = None,
     ) -> Self:
-        statement = _ordinary_statement(query)
         conn = self.connection
-        if not isinstance(conn, WorkConnection) or not conn.work_policy:
-            return super().execute(statement, params, prepare=prepare, binary=binary)
-        with conn.work_lock:
-            if not _standalone(conn):
-                return super().execute(statement, params, prepare=prepare, binary=binary)
-            return self._execute_work_unit(conn, statement, params, prepare=prepare, binary=binary)
-
-    def _execute_work_unit(
-        self,
-        conn: WorkConnection[Row],
-        query: QueryNoTemplate,
-        params: Params | None,
-        *,
-        prepare: bool | None,
-        binary: bool | None,
-    ) -> Self:
-        try:
-            with conn.pipeline():
-                return super().execute(query, params, prepare=prepare, binary=binary)
-        except BaseException:
-            if conn.info.transaction_status != _IDLE:
-                with suppress(Error):
-                    conn.rollback()
-                if conn.info.transaction_status != _IDLE:
-                    conn.close()
-            raise
+        operation = self._execute_gen(query, params, prepare=prepare, binary=binary)
+        with conn.lock:
+            if isinstance(conn, WorkConnection) and _standalone(conn):
+                try:
+                    with conn._pipeline_nolock():
+                        conn.wait(operation)
+                except BaseException:
+                    if conn.pgconn.transaction_status != _IDLE:
+                        conn.close()
+                    raise
+            else:
+                conn.wait(operation)
+        return self
 
 
 class AsyncWorkCursor[Row](AsyncCursor[Row]):
@@ -183,33 +153,17 @@ class AsyncWorkCursor[Row](AsyncCursor[Row]):
         prepare: bool | None = None,
         binary: bool | None = None,
     ) -> Self:
-        statement = _ordinary_statement(query)
         conn = self.connection
-        if not isinstance(conn, AsyncWorkConnection) or not conn.work_policy:
-            return await super().execute(statement, params, prepare=prepare, binary=binary)
-        async with conn.work_lock:
-            if not _standalone(conn):
-                return await super().execute(statement, params, prepare=prepare, binary=binary)
-            return await self._execute_work_unit(
-                conn, statement, params, prepare=prepare, binary=binary
-            )
-
-    async def _execute_work_unit(
-        self,
-        conn: AsyncWorkConnection[Row],
-        query: QueryNoTemplate,
-        params: Params | None,
-        *,
-        prepare: bool | None,
-        binary: bool | None,
-    ) -> Self:
-        try:
-            async with conn.pipeline():
-                return await super().execute(query, params, prepare=prepare, binary=binary)
-        except BaseException:
-            if conn.info.transaction_status != _IDLE:
-                with suppress(Error):
-                    await conn.rollback()
-                if conn.info.transaction_status != _IDLE:
-                    await conn.close()
-            raise
+        operation = self._execute_gen(query, params, prepare=prepare, binary=binary)
+        async with conn.lock:
+            if isinstance(conn, AsyncWorkConnection) and _standalone(conn):
+                try:
+                    async with conn._pipeline_nolock():
+                        await conn.wait(operation)
+                except BaseException:
+                    if conn.pgconn.transaction_status != _IDLE:
+                        await conn.close()
+                    raise
+            else:
+                await conn.wait(operation)
+        return self

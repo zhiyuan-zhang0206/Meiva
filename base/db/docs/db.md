@@ -71,8 +71,9 @@ still follow the baseline. Direct administrative dials retain their existing
 connection-level policy.
 
 The default cursor uses libpq pipeline support to apply the settings and run an
-ordinary autocommit statement before the same synchronization. PostgreSQL still
-owns the transaction boundary. A standalone statement is committed and an explicit
+ordinary autocommit statement before the same synchronization. The connection
+holds psycopg's wire lock through Sync so concurrent cursors keep their own work
+and results. PostgreSQL still owns the transaction boundary. A standalone statement is committed and an explicit
 `BEGIN`, including transaction modes, stays open until its caller ends it. An open
 transaction or caller-owned pipeline keeps its boundaries. Code that sends a
 compound SQL script with a raw client cursor includes `PG_WORK_TRANSACTION_SQL`
