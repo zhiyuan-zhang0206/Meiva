@@ -584,12 +584,6 @@ class UsageReceiptRuntime:
         self._staging: UsageReceiptStaging | None = None
         self._delivery: UsageReceiptDelivery | None = None
 
-    # meiva:link base/lm/usage/README.md
-    def commit_usage(self, entry: UsageLedgerEntry) -> bool:
-        if entry.cluster != self._ledger.cluster:
-            raise ValueError("Usage receipt belongs to a different cluster")
-        return self._ledger.write_usage_row(entry)
-
     def start(self) -> None:
         with self._lock:
             if self._owners == 0:

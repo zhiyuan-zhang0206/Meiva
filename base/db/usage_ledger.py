@@ -3,6 +3,7 @@ from contextlib import AbstractContextManager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from threading import Lock
 from uuid import uuid4
 
 import psycopg
@@ -10,6 +11,7 @@ from loguru import logger
 from psycopg import sql
 from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool, PoolClosed
 
 from base.api_contracts.usage import (
     UsageLedger,
@@ -40,8 +42,12 @@ _FIND = sql.SQL("SELECT {} FROM llm_usage_ledger WHERE call_id = %s").format(_CO
 
 
 # meiva:link base/lm/usage/README.md
-def insert_usage(
-    conn: psycopg.Connection, entry: UsageLedgerEntry, *, check_replay: bool = True
+def insert_usage[Row](
+    conn: psycopg.Connection[Row],
+    entry: UsageLedgerEntry,
+    *,
+    check_replay: bool = True,
+    sealed: bool = False,
 ) -> bool:
     with conn.cursor() as cur:
         cur.execute(
@@ -77,12 +83,22 @@ def insert_usage(
             return True
     if not check_replay:
         return False
-    with conn.cursor(row_factory=class_row(UsageLedgerEntry)) as cur:
-        cur.execute(_FIND, (entry.call_id,))
-        existing = cur.fetchone()
-        if existing is None or not _same_report(existing, entry):
-            raise UsageLedgerConflictError(f"conflicting LLM usage report for {entry.call_id}")
+    _verify_replay(_find_usage(conn, entry.call_id), entry, sealed=sealed)
     return False
+
+
+def _find_usage[Row](conn: psycopg.Connection[Row], call_id: str) -> UsageLedgerEntry | None:
+    with conn.cursor(row_factory=class_row(UsageLedgerEntry)) as cur:
+        _ = cur.execute(_FIND, (call_id,))
+        return cur.fetchone()
+
+
+def _verify_replay(
+    existing: UsageLedgerEntry | None, entry: UsageLedgerEntry, *, sealed: bool
+) -> None:
+    same = same_sealed_usage if sealed else _same_report
+    if existing is None or not same(existing, entry):
+        raise UsageLedgerConflictError(f"conflicting LLM usage report for {entry.call_id}")
 
 
 def _same_report(existing: UsageLedgerEntry, incoming: UsageLedgerEntry) -> bool:
@@ -100,9 +116,8 @@ def _same_report(existing: UsageLedgerEntry, incoming: UsageLedgerEntry) -> bool
 def read_usage_row[Row](
     connect: Callable[[], AbstractContextManager[psycopg.Connection[Row]]], call_id: str
 ) -> UsageLedgerEntry | None:
-    with connect() as conn, conn.cursor(row_factory=class_row(UsageLedgerEntry)) as cur:
-        cur.execute(_FIND, (call_id,))
-        return cur.fetchone()
+    with connect() as conn:
+        return _find_usage(conn, call_id)
 
 
 def same_sealed_usage(existing: UsageLedgerEntry, frozen: UsageLedgerEntry) -> bool:
@@ -123,22 +138,63 @@ def usage_writer(
     return partial(_write_usage, connect)
 
 
+def sealed_usage_writer[Row](
+    connect: Callable[[], AbstractContextManager[psycopg.Connection[Row]]],
+) -> Callable[[UsageLedgerEntry], bool]:
+    return partial(_write_usage, connect, sealed=True)
+
+
+class UsageLedgerConnections:
+    def __init__(self, database: Callable[[], Database]) -> None:
+        self._database = database
+        self._lock = Lock()
+        self._pool: ConnectionPool | None = None
+        self._closed = False
+
+    def connection(self) -> AbstractContextManager[psycopg.Connection]:
+        with self._lock:
+            if self._closed:
+                raise PoolClosed("usage ledger connections are closed")
+            if self._pool is None:
+                self._pool = self._database().pool(min_size=0, max_size=2, timeout=5.0)
+            return self._pool.connection()
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.close()
+
+
 def bind_usage_ledger(
-    database: Callable[[], Database], machine: Callable[[], str], home: Path
+    database: Callable[[], Database],
+    machine: Callable[[], str],
+    home: Path,
+    *,
+    connect: Callable[[], AbstractContextManager[psycopg.Connection]] | None = None,
 ) -> UsageLedger:
-    return UsageLedger(usage_writer(lambda: database().connect()), machine, home.name, _new_call_id)
+    return UsageLedger(
+        usage_writer(connect if connect is not None else lambda: database().connect()),
+        machine,
+        home.name,
+        _new_call_id,
+    )
 
 
 def _new_call_id() -> str:
     return f"api:{uuid4()}"
 
 
-def _write_usage(
-    connect: Callable[[], AbstractContextManager[psycopg.Connection]], entry: UsageLedgerEntry
+def _write_usage[Row](
+    connect: Callable[[], AbstractContextManager[psycopg.Connection[Row]]],
+    entry: UsageLedgerEntry,
+    *,
+    sealed: bool = False,
 ) -> bool:
     try:
         try:
-            return _commit_usage(connect, entry)
+            return _commit_usage(connect, entry, sealed=sealed)
         except psycopg.Error as error:
             if not (
                 retryable_connection_error(error)
@@ -148,7 +204,7 @@ def _write_usage(
             ):
                 raise
             # meiva:link base/lm/usage/README.md
-            return _commit_usage(connect, entry)
+            return _commit_usage(connect, entry, sealed=sealed)
     except Exception as exc:
         conflict = isinstance(exc, UsageLedgerConflictError)
         logger.warning(
@@ -167,10 +223,31 @@ def _write_usage(
         raise UsageLedgerWriteError("LLM usage commit failed") from exc
 
 
-def _commit_usage(
-    connect: Callable[[], AbstractContextManager[psycopg.Connection]], entry: UsageLedgerEntry
+def _commit_usage[Row](
+    connect: Callable[[], AbstractContextManager[psycopg.Connection[Row]]],
+    entry: UsageLedgerEntry,
+    *,
+    sealed: bool,
 ) -> bool:
     with connect() as conn:
-        conn.execute("SET TRANSACTION READ WRITE")
-        conn.execute("SET LOCAL synchronous_commit TO on")
+        if sealed:
+            return _commit_sealed_usage(conn, entry)
+        _ = conn.execute("SET TRANSACTION READ WRITE")
+        _ = conn.execute("SET LOCAL synchronous_commit TO on")
         return insert_usage(conn, entry)
+
+
+# meiva:link base/lm/usage/README.md
+def _commit_sealed_usage[Row](conn: psycopg.Connection[Row], entry: UsageLedgerEntry) -> bool:
+    previous = conn.read_only
+    conn.read_only = False
+    try:
+        with conn.transaction():
+            if (existing := _find_usage(conn, entry.call_id)) is not None:
+                _verify_replay(existing, entry, sealed=True)
+                return False
+            _ = conn.execute("SET LOCAL synchronous_commit TO on")
+            return insert_usage(conn, entry, sealed=True)
+    finally:
+        if not conn.closed:
+            conn.read_only = previous

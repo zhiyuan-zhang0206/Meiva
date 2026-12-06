@@ -170,7 +170,11 @@ def load_installation(
     catalog = replace(
         build_model_catalog(home=home),
         usage_ledger=partial(
-            bind_usage_ledger, clients.database, ConfiguredMachineIdentity(config).name, home
+            bind_usage_ledger,
+            clients.database,
+            ConfiguredMachineIdentity(config).name,
+            home,
+            connect=clients.usage_ledger_connection,
         ),
     )
     load_extensions(

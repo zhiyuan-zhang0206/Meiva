@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     import psycopg
 
     from base.db import Database
+    from base.db.usage_ledger import UsageLedgerConnections
     from base.telemetry.delivery.pipeline import EventPipeline
     from base.telemetry.delivery.receipts import DrainResult
 
@@ -127,6 +128,7 @@ class ClientSet:
         self._gateway_factory = gateway
         self._lock = threading.RLock()
         self._sql: LazyConnection | None = None
+        self._usage: UsageLedgerConnections | None = None
         self._redis: LazyConnection | None = None
         self._gateway: httpx.Client | None = None
         self._factories = dict(factories) if factories is not None else {}
@@ -145,6 +147,15 @@ class ClientSet:
         if self._database is None:
             raise RuntimeError("this context has no database handle factory")
         return self._database()
+
+    def usage_ledger_connection(self) -> contextlib.AbstractContextManager[psycopg.Connection]:
+        with self._lock:
+            if self._usage is None:
+                from base.db.usage_ledger import UsageLedgerConnections
+
+                self._usage = UsageLedgerConnections(self.database)
+            owner = self._usage
+        return owner.connection()
 
     @property
     def gateway_url(self) -> str:
@@ -275,6 +286,9 @@ class ClientSet:
         with self._lock:
             owned: list[object] = list(reversed(self._made.values()))
             self._made.clear()
+            if self._usage is not None:
+                owned.append(self._usage)
+                self._usage = None
             if self._redis is not None:
                 owned.append(self._redis)
                 self._redis = None

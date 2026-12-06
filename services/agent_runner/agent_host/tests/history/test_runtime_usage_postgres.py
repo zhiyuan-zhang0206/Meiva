@@ -30,7 +30,7 @@ from base.api_contracts.usage import (
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import system_clock
 from base.db import Database, create_agent
-from base.db.usage_ledger import read_usage_row, usage_writer
+from base.db.usage_ledger import read_usage_row, sealed_usage_writer, usage_writer
 from base.lm.usage.receipt import encode_receipt
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.daemon import build_checkpointer
@@ -286,7 +286,7 @@ async def test_seal_preserves_original_usage_and_ledger_commit_survives_lost_ack
 
     read = partial(read_usage_row, database.connect)
     real_write = usage_writer(database.connect)
-    settle = UsageSettlement(read, real_write, USAGE_CLUSTER)
+    settle = UsageSettlement(read, sealed_usage_writer(database.connect), USAGE_CLUSTER)
     if case.harness != "meiva":
         assert not await reconcile_usage_effect(aops_pool, settle, first)
 
@@ -338,8 +338,8 @@ async def _assert_commit_and_restart(
     settle: UsageSettlement,
     second: UsageEffect,
 ) -> UsageSettlement:
-    def unexpected_write(usage_entry: UsageLedgerEntry) -> bool:
-        raise AssertionError("the original ledger row already exists")
+    def unexpected_read(call_id: str) -> UsageLedgerEntry | None:
+        raise AssertionError(f"sealed receipt {call_id} must settle in its write transaction")
 
     def commit_then_exit(entry: UsageLedgerEntry) -> bool:
         assert settle.write(entry)
@@ -347,24 +347,22 @@ async def _assert_commit_and_restart(
 
     with pytest.raises(_ProcessExitedError):
         _ = await reconcile_usage_effect(
-            aops_pool, UsageSettlement(settle.read, commit_then_exit, USAGE_CLUSTER), second
+            aops_pool, UsageSettlement(unexpected_read, commit_then_exit, USAGE_CLUSTER), second
         )
     assert ledger_count(db_conn, second.agent_id) == 1
     assert _cursor(db_conn, second.agent_id) == (2, 0)
 
-    def mismatched_price(key: str) -> UsageLedgerEntry:
-        booking = settle.read(key)
-        assert booking is not None
-        return replace(booking, cost_usd=Decimal("0.0063"))
+    def mismatched_price(booking: UsageLedgerEntry) -> bool:
+        return settle.write(replace(booking, cost_usd=Decimal("0.0063")))
 
-    conflicting = UsageSettlement(mismatched_price, unexpected_write, USAGE_CLUSTER)
+    conflicting = UsageSettlement(unexpected_read, mismatched_price, USAGE_CLUSTER)
     with pytest.raises(TimelineConflictError):
         _ = await reconcile_usage_effect(aops_pool, conflicting, second)
     assert _cursor(db_conn, second.agent_id) == (2, 0)
 
-    restarted = UsageSettlement(settle.read, unexpected_write, USAGE_CLUSTER)
+    restarted = UsageSettlement(unexpected_read, settle.write, USAGE_CLUSTER)
     assert await reconcile_usage_effect(aops_pool, restarted, second)
-    return restarted
+    return settle
 
 
 async def _assert_sealed_source(

@@ -28,13 +28,14 @@ from base.agents.runtime_events.usage import (
 from base.api_contracts.usage import (
     UsageEvidence,
     UsageEvidenceStatus,
+    UsageLedgerConflictError,
     UsageLedgerEntry,
     UsageLedgerWriteError,
 )
 from base.db import Database
 from base.db.rows import aquery_all
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
-from base.db.usage_ledger import read_usage_row, same_sealed_usage
+from base.db.usage_ledger import read_usage_row, same_sealed_usage, sealed_usage_writer
 from base.lm.pricing.usage_snapshot import UsagePricing
 from base.lm.usage.receipt import decode_receipt, encode_receipt
 from base.log import logger
@@ -63,18 +64,25 @@ class UsageSettlement:
     checkpoint: CheckpointUsageReader | None = None
 
     def __call__(self, receipt: StagedUsage) -> bool:
+        if receipt.payload is not None:
+            frozen = decode_receipt(receipt.payload)
+            if not _original_call(receipt, frozen, self.cluster):
+                raise TimelineConflictError("Sealed usage does not identify the original call")
+            try:
+                _ = self.write(frozen)
+            except UsageLedgerConflictError as exc:
+                raise TimelineConflictError(
+                    "Ledger usage conflicts with its sealed call evidence"
+                ) from exc
+            return True
         original = self.read(receipt.business_key)
-        frozen = decode_receipt(receipt.payload) if receipt.payload is not None else None
-        if frozen is None and original is not None and receipt.pricing is not None:
-            pricing = UsagePricing.decode(receipt.pricing)
-            frozen = pricing.apply(original)
-        if frozen is not None and frozen.cluster != self.cluster:
-            raise TimelineConflictError("Usage receipt belongs to a different ledger cluster")
-        if original is None and frozen is not None:
-            _ = self.write(frozen)
-            original = self.read(receipt.business_key)
         if original is None:
             return False
+        frozen = (
+            UsagePricing.decode(receipt.pricing).apply(original)
+            if receipt.pricing is not None
+            else None
+        )
         if not _original_call(receipt, original, self.cluster) or (
             frozen is not None and not same_sealed_usage(original, frozen)
         ):
@@ -225,7 +233,6 @@ async def run_usage_worker(
     *,
     cluster: str,
     interval: float,
-    write: Callable[[UsageLedgerEntry], bool],
 ) -> None:
     ledger_pool = db.pool(min_size=0, max_size=1, timeout=interval, row_factory=dict_row)
     try:
@@ -234,7 +241,7 @@ async def run_usage_worker(
         ) as pool:
             settle = UsageSettlement(
                 partial(read_usage_row, ledger_pool.connection),
-                write,
+                sealed_usage_writer(ledger_pool.connection),
                 cluster,
                 checkpoint=partial(read_checkpoint_usage, ledger_pool.connection),
             )

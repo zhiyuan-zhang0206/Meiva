@@ -27,7 +27,7 @@ from base.daemon.shutdown import run_until_shutdown
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import db_config_from_boot
-from base.db.usage_ledger import bind_usage_ledger
+from base.db.usage_ledger import UsageLedgerConnections, bind_usage_ledger
 from base.host.exit_codes import hard_exit
 from base.host.exit_codes import hard_exit as _hard_exit
 from base.lm.usage.receipt import UsageReceiptDelivery, UsageReceiptStore
@@ -524,8 +524,14 @@ async def run(
 
     # Fail fast before deriving liveness or binding healthz: an unknown
     # MEIVA_EMBEDDING_BACKEND must produce the clean configuration FATAL.
+    ledger_connections = UsageLedgerConnections(database)
     try:
-        ledger = bind_usage_ledger(database, ConfiguredMachineIdentity(config).name, home)
+        ledger = bind_usage_ledger(
+            database,
+            ConfiguredMachineIdentity(config).name,
+            home,
+            connect=ledger_connections.connection,
+        )
         receipts = UsageReceiptDelivery(UsageReceiptStore(home, ledger.cluster), ledger)
         catalog = replace(build_model_catalog(home=home), usage_ledger=lambda: ledger)
         provider = get_provider(
@@ -609,6 +615,7 @@ async def run(
         try:
             _ = receipts.stop(timeout=1.0)
         finally:
+            ledger_connections.close()
             _close_backend(backend)
             await stop_health_server(health)
             _remove_pidfile(config, runtime=runtime)

@@ -31,7 +31,7 @@ from base.api_contracts.usage import (
 )
 from base.clock.tests.fakes import clock_at, system_clock
 from base.db import Database
-from base.db.usage_ledger import read_usage_row, usage_writer
+from base.db.usage_ledger import read_usage_row, sealed_usage_writer, usage_writer
 from base.lm.catalog import CatalogBuilder, ModelCatalog
 from base.lm.harness import TurnOrigin, TurnStarted, Usage
 from base.lm.harness.engine import HarnessTurn
@@ -295,7 +295,7 @@ async def test_restarted_consumer_reads_original_source_or_records_missing_evide
         ) as pool:
             consumer = UsageSettlement(
                 read,
-                ledger.write_usage_row,
+                sealed_usage_writer(checkpoint_pool.connection),
                 USAGE_CLUSTER,
                 checkpoint=partial(read_checkpoint_usage, checkpoint_pool.connection),
             )
@@ -467,7 +467,6 @@ async def test_multistep_recovery_matches_terminal_callback(
         aops_pool,
         db_conn,
         database,
-        ledger,
         before_recovery=1 if lose_callback else len(units),
     )
     _assert_multistep_ledger(case, db_conn, database, ledger, model_catalog, units)
@@ -478,7 +477,6 @@ async def _settle_after_restart(
     aops_pool: AsyncConnectionPool,
     db_conn: psycopg.Connection,
     database: Database,
-    ledger: UsageLedger,
     *,
     before_recovery: int,
 ) -> None:
@@ -489,7 +487,7 @@ async def _settle_after_restart(
     assert successor is not None and successor.write_lease != case.incarnation.write_lease
 
     read = partial(read_usage_row, database.connect)
-    settle = UsageSettlement(read, ledger.write_usage_row, USAGE_CLUSTER)
+    settle = UsageSettlement(read, sealed_usage_writer(database.connect), USAGE_CLUSTER)
     async with database.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=2) as pool:
         initial = usage_effects(db_conn, case.agent)
         assert len(initial) == before_recovery
