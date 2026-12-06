@@ -72,7 +72,7 @@ async def test_first_start_clones_the_sources_thread_then_resumes_the_clone(
         }
         resume_params = server.params_for("thread/resume")[0]
         assert resume_params["threadId"] == CLONE
-        assert "excludeTurns" not in resume_params
+        assert resume_params["excludeTurns"] is True
         assert resume_params["cwd"] == str(tmp_path)
         assert resume_params["sandbox"] == "danger-full-access"
         bound = await harness.wait_for(lambda event: isinstance(event, SessionBound))
@@ -121,7 +121,9 @@ async def test_fork_retries_creation_with_receipted_epoch_after_restart(tmp_path
     try:
         assert attempts == [(CLONE, 2), (CLONE, 2)]
         assert "thread/fork" not in retry.methods()
-        assert retry.params_for("thread/resume")[0]["threadId"] == CLONE
+        resume_params = retry.params_for("thread/resume")[0]
+        assert resume_params["threadId"] == CLONE
+        assert resume_params["excludeTurns"] is True
     finally:
         await opened.stop()
 
@@ -150,7 +152,9 @@ async def test_a_restart_resumes_the_registered_clone_without_forking_again(
     )
     try:
         assert "thread/fork" not in server.methods()
-        assert server.params_for("thread/resume")[0]["threadId"] == CLONE
+        resume_params = server.params_for("thread/resume")[0]
+        assert resume_params["threadId"] == CLONE
+        assert resume_params["excludeTurns"] is True
     finally:
         await harness.stop()
 

@@ -16,7 +16,7 @@ directly: the uniform surface is this adapter, not a shared wire protocol.
 1. **Open the thread.** `CodexSession.start()` spawns `codex app-server --listen
    stdio://`, performs `initialize` + `initialized`, then `thread/start` — or
    `thread/resume` with the recorded thread id. A rejected `thread/resume` fails
-   fast instead of silently starting a fresh thread. Ordinary resumes send
+   fast instead of silently starting a fresh thread. All resumes send
    `excludeTurns: true` to return thread metadata without the embedded history.
    History reads use the rollout, and the bridge continues listening for live
    notifications and server requests.
@@ -81,7 +81,7 @@ caller opts into it.
 | `startup_timeout_seconds` | 120 | `initialize`/`thread/*` are local round trips; a wedged server is a fault |
 | `cancel_settle_seconds` | 5 | reaping is milliseconds; 5s tolerates load without hiding a leak |
 | `max_buffered_events` | 256 | thread-scoped notification limit during session opening; during a turn launch this limit only makes text deltas droppable |
-| `MAX_FRAME_BYTES` (`transport.py`) | `256 MiB` | Full-history responses can carry an entire thread on a single stdout line (39.4 MiB observed before ordinary resumes excluded turns); `StdioAppServer` reads 64 KiB chunks into a `bytearray` without `StreamReader.readline()`'s separator limit while capping one frame at 256 MiB so an unterminated stream from a wedged child cannot grow memory without bound |
+| `MAX_FRAME_BYTES` (`transport.py`) | `256 MiB` | Full-history responses can carry an entire thread on a single stdout line (39.4 MiB observed before resumes excluded turns); `StdioAppServer` reads 64 KiB chunks into a `bytearray` without `StreamReader.readline()`'s separator limit while capping one frame at 256 MiB so an unterminated stream from a wedged child cannot grow memory without bound |
 
 ## Foreground input
 
