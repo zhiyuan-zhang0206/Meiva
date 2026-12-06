@@ -22,7 +22,7 @@ export function useInspectorHours(): InspectorWindowState {
 
 export function useInspectorOpen(): { open: boolean; setOpen: (open: boolean) => void; toggle: () => void } {
   const { isLarge } = useBreakpoint();
-  const { settings, setSetting } = useUserSettings({ orderedKey: INSPECTOR_OPEN_SETTING });
+  const { settings, setSetting, isLoading } = useUserSettings({ orderedKey: INSPECTOR_OPEN_SETTING });
   const pendingChoices = useMutationState({
     filters: { mutationKey: userSettingWriteKey(INSPECTOR_OPEN_SETTING), status: "pending" },
     select: ({ state: { variables } }) =>
@@ -36,14 +36,14 @@ export function useInspectorOpen(): { open: boolean; setOpen: (open: boolean) =>
     : mobileOpen;
 
   const setOpen = useCallback((next: boolean) => {
-    if (next === open) return;
+    if (next === open && !(isLarge && isLoading)) return;
     if (!next) useStore.getState().setInspectorFocus(null);
     if (isLarge) {
       setSetting(INSPECTOR_OPEN_SETTING, next);
     } else {
       setMobileOpen(next);
     }
-  }, [isLarge, open, setSetting, setMobileOpen]);
+  }, [isLarge, isLoading, open, setSetting, setMobileOpen]);
 
   const toggle = useCallback(() => setOpen(!open), [open, setOpen]);
   return { open, setOpen, toggle };

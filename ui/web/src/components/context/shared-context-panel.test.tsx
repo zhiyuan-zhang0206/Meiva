@@ -201,8 +201,7 @@ it("renders WorkspaceFileView when activeFile is set for this agent", async () =
   });
 });
 
-it("closes Inspector for a file and dismisses the panel when the last file closes", async () => {
-  snapshot.inspectorOpen = true;
+it("keeps the file selected through Inspector toggles and the panel open when files close", async () => {
   const onCollapse = vi.fn();
   renderPanelView({ onCollapse });
   const file = { agentId: 7, path: "notes.md" };
@@ -211,8 +210,11 @@ it("closes Inspector for a file and dismisses the panel when the last file close
   act(() => useWorkspaceFileStore.getState().openFile(file));
   expect(await screen.findByTestId("workspace-file-view")).toBeTruthy();
   expect(screen.queryByTestId("shared-inspector")).toBeNull();
-  expect(screen.getByRole("button", { name: "Open inspector" }).getAttribute("aria-pressed")).toBe("false");
-  expect(transport.putSetting).toHaveBeenCalledExactlyOnceWith("display.inspector_open", false);
+  fireEvent.click(screen.getByRole("button", { name: "Open inspector" }));
+  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
+  expect(useWorkspaceFileStore.getState().activeFile).toEqual(file);
+  fireEvent.click(screen.getByRole("button", { name: "Close inspector" }));
+  expect(await screen.findByRole("tab", { name: "notes.md", selected: true })).toBeTruthy();
 
   act(() => useWorkspaceFileStore.getState().openFile(secondFile));
   fireEvent.click(screen.getByRole("button", { name: "Close details.md" }));
@@ -221,9 +223,9 @@ it("closes Inspector for a file and dismisses the panel when the last file close
   expect(onCollapse).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("button", { name: "Close notes.md" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Open inspector" }).getAttribute("aria-pressed")).toBe("false"));
+  expect(screen.getByRole("tab", { name: "Shared context", selected: true })).toBeTruthy();
   expect(screen.queryByTestId("shared-inspector")).toBeNull();
-  expect(onCollapse).toHaveBeenCalledTimes(1);
+  expect(onCollapse).not.toHaveBeenCalled();
 });
 
 it("swaps the body under a bar that stays, instead of laying a sheet over it", async () => {

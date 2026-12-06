@@ -56,8 +56,7 @@ export const hooksState = {
   settingsLoading: false,
   sidebarCollapsed: false,
   sidebarLoading: false,
-  inspectorOpen: false,
-  inspectorToggle: vi.fn(),
+  inspectorSetOpen: vi.fn(),
   contextPanelOpen: false,
   contextPanelSetOpen: vi.fn(),
   alerts: null as AlertsSignal,
@@ -231,7 +230,7 @@ export function homePageProps(): HomePageProps {
       compact: state.compact,
       isLoading: false,
     },
-    inspector: { open: state.inspectorOpen, toggle: state.inspectorToggle },
+    inspector: { setOpen: state.inspectorSetOpen },
     settings: { settings: state.settings, isLoading: state.settingsLoading },
     timeline: {
       items: state.timelineItems,
@@ -381,7 +380,6 @@ export async function resetHomePageTestState() {
   hooksState.settingsLoading = false;
   hooksState.sidebarCollapsed = false;
   hooksState.sidebarLoading = false;
-  hooksState.inspectorOpen = false;
   hooksState.contextPanelOpen = false;
   hooksState.alerts = null;
 }

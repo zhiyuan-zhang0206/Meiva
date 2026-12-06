@@ -82,7 +82,7 @@ type AgentsView = Pick<
 >;
 type BreakpointView = Pick<ReturnType<typeof useBreakpoint>, "isNarrow" | "isLarge">;
 type SidebarView = ReturnType<typeof useSidebarCollapsed>;
-type InspectorView = Pick<ReturnType<typeof useInspectorOpen>, "open" | "toggle">;
+type InspectorView = Pick<ReturnType<typeof useInspectorOpen>, "setOpen">;
 type SettingsView = Pick<ReturnType<typeof useUserSettings>, "settings" | "isLoading">;
 type TimelineViewState = Pick<
   UseTimelineResult,
@@ -183,31 +183,27 @@ export function HomePageView(props: HomePageProps) {
     if (sidebar.collapsed) sidebar.setCollapsed(false);
   }, [sidebar]);
 
-  // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-  // meiva:note
-  // The mode owns the panel: entering inspector while the shared-context column
-  // is closed still shows it, because otherwise the mode would be on with
-  // nothing to inspect. On mobile the inspector keeps its own sheet.
-  // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-  useWorkspaceFileHistory(activeId);
-  const viewingWorkspaceFile = useWorkspaceFileStore((s) => s.activeFile?.agentId === activeId);
+  const showContext = activeId != null && (isLarge ? contextPanel.open : mobileContextOpen);
+  const openContext = () => {
+    if (isLarge) contextPanel.setOpen(true);
+    else setMobileContextOpen(true);
+  };
+  useWorkspaceFileHistory(activeId, () => {
+    openContext();
+    inspector.setOpen(false);
+  });
   // meiva:note
   // The file viewer fills the page in place of the conversation (desktop only); the sidebar stays.
   const viewerMaximized = useWorkspaceFileStore((s) => s.maximized);
-  const showContext = isLarge
-    ? activeId != null && (contextPanel.open || inspector.open || viewingWorkspaceFile)
-    : mobileContextOpen || inspector.open || viewingWorkspaceFile;
-
   const dismissContext = () => {
     const files = useWorkspaceFileStore.getState();
+    if (files.activeFile?.agentId === activeId) files.closeFile();
     if (isLarge) files.setMaximized(false);
-    if (viewingWorkspaceFile) files.closeFile();
     if (isLarge) {
       contextPanel.setOpen(false);
     } else {
       setMobileContextOpen(false);
     }
-    if (inspector.open) inspector.toggle();
   };
 
   const spawn = agents.spawn;
@@ -243,6 +239,7 @@ export function HomePageView(props: HomePageProps) {
         onRestart={agents.restart}
         onFork={agents.fork}
         onCompact={agents.compact}
+        onOpenInspector={openContext}
       />
     </ErrorBoundary>
   );
@@ -257,9 +254,8 @@ export function HomePageView(props: HomePageProps) {
         agentsLoading={agentsLoading}
         showError={showError}
         contextAvailable={!isLarge && activeId != null}
-        openContext={() => { setMobileContextOpen(true); if (inspector.open) inspector.toggle(); }}
         contextPanelOpen={showContext}
-        openContextPanel={() => contextPanel.setOpen(true)}
+        openContextPanel={openContext}
         breakpoint={breakpoint}
         settings={settings}
         store={store}
@@ -274,7 +270,7 @@ export function HomePageView(props: HomePageProps) {
       />
   );
   const inspectorColumn =
-    showContext && activeId != null ? (
+    showContext ? (
       <ErrorBoundary diagnostics={diagnostics} resetKey={activeId}>
         <ContextPanel
           agentId={activeId}
@@ -320,7 +316,6 @@ interface HomeContentProps {
   agentsLoading: boolean;
   showError: (msg: string) => void;
   contextAvailable: boolean;
-  openContext: () => void;
   contextPanelOpen: boolean;
   openContextPanel: () => void;
   breakpoint: BreakpointView;
@@ -345,7 +340,6 @@ function HomeContent({
   agentsLoading,
   showError,
   contextAvailable,
-  openContext,
   contextPanelOpen,
   openContextPanel,
   breakpoint,
@@ -656,7 +650,7 @@ function HomeContent({
               ) : null
             }
           >
-            {contextAvailable && <ContextPanelToggle open={false} onToggle={openContext} />}
+            {contextAvailable && <ContextPanelToggle open={false} onToggle={openContextPanel} />}
           </HeaderBar>
           <div
             ref={dockSlotRef}
