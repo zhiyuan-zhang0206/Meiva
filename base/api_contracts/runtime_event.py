@@ -375,6 +375,19 @@ class RuntimeEventV2(BaseModel):
     source_identity: RuntimeSourceIdentity | None = Field(
         default=None, exclude_if=_omitted_when_none
     )
+    reply_before_pickup_id: AgentId | None = Field(
+        default=None,
+        exclude_if=_omitted_when_none,
+        description="Human input whose pickup followed the host's observed completion of this reply.",
+    )
+
+    @model_validator(mode="after")
+    def validate_reply_order(self) -> Self:
+        if self.reply_before_pickup_id is not None and (
+            self.kind is not RuntimeEventKind.REPLY or self.turn_id is None or self.block_id is None
+        ):
+            raise ValueError("Only an identified reply can name a later input pickup")
+        return self
 
     @model_validator(mode="after")
     def validate_body(self) -> Self:

@@ -4,9 +4,9 @@
 
 A V2 page can include prior turn openings as edge metadata. This lets the
 reader place work after a timed human pickup when the provider's opening
-falls before the page. The gateway reads at most one preceding sequence
-alongside the page, then batches exact retained opening keys for the
-affected turns. Openings in this metadata have the same epoch and context
+falls before the page. Within one page of retained sequence numbers, the
+gateway finds the preceding visible event alongside the page. It then
+batches exact opening keys for the affected turns. Openings in this metadata have the same epoch and context
 as the page activity. They do not change the visible items, scan limits,
 or active turn state.
 
@@ -49,6 +49,15 @@ Each image's caption is the text block immediately before it (modern interleaved
 Tagged framework HumanMessages take explicit branches; anything left — pre-tag history, retired marker types like the old LLM-cancel — renders as a system_marker with source=None, which the frontend flags as the red UnknownMarkerChip. Fail-loud is deliberate: a red chip on rare historical rows beats a silent mis-render; an untagged system note is the same case.
 
 ## External harness record projection (`activity_pending`)
+
+When a human input is picked up, the host can save a display-order fact for an
+exact reply block it already observed completing in the same turn. The fact
+pairs the reply with the durable pickup and records a digest of its projected
+body. A V2 reply can then name that pickup even when the provider record was
+indexed later or the pickup falls on another retained page. The gateway checks
+the resolved reply body against the digest and the browser applies its ordinary
+Markdown visibility rules. This records host chronology, without an individual
+browser read receipt. It carries no delivery or publication authority.
 
 External harness timelines are projected on demand from each CLI's session record
 (`base/agents/history/transcript_timeline/`, ids `h<offset>.<n>`; see

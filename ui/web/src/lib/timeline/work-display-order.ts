@@ -34,3 +34,11 @@ export function restorePrePickupOrder(
     ...(insertions.get(item)?.sort((a, b) => instant(a.started_at) - instant(b.started_at)) ?? []), item,
   ]);
 }
+
+export function appendBeforePickup(
+  byPickup: Map<string, BackendTimelineItem[]>, pickup: string, item: BackendTimelineItem,
+): void {
+  const collected = byPickup.get(pickup) ?? [];
+  collected.push(item);
+  byPickup.set(pickup, collected);
+}

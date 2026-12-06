@@ -1,5 +1,6 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultMarkdownChunk } from "@/components/content/chat-markdown/markdown-source";
 import type { RuntimeTimelinePage } from "@/lib/contracts/types";
 import { RuntimeTimelinePool } from "@/lib/timeline/runtime-timeline-pool";
 
@@ -8,8 +9,13 @@ import { TimelineView } from "..";
 
 type TimelineStore = NonNullable<ReturnType<RuntimeTimelinePool["peekStore"]>>;
 
-function makeTimelineStore(): TimelineStore {
-  const pool = new RuntimeTimelinePool({ getRuntimeTimeline: () => Promise.reject(new Error("page supplied by test")) }, Date.now);
+function makeTimelineStore(classifyMarkdownMetadata?: (content: string) => boolean): TimelineStore {
+  const pool = new RuntimeTimelinePool(
+    { getRuntimeTimeline: () => Promise.reject(new Error("page supplied by test")) },
+    Date.now,
+    undefined,
+    classifyMarkdownMetadata,
+  );
   pool.select(42);
   const store = pool.peekStore(42);
   pool.dispose();
@@ -151,24 +157,66 @@ describe("steering during an open runtime turn", () => {
     expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 4s");
   });
 
-  it("keeps an already shown complete reply between earlier blocks after its exact seal", () => {
-    const store = makeTimelineStore();
+  it.each([
+    ["old reply", true],
+    ["[unused]: https://example.com\n\nVisible before steer", true],
+    ["<!-- hidden before steer -->", false],
+  ])("uses rendered visibility when ordering a witnessed completed reply %s", async (payload, visibleBefore) => {
+    const { isMarkdownMetadataOnly } = await defaultMarkdownChunk.load();
+    const store = makeTimelineStore(isMarkdownMetadataOnly);
     const older = event("2", "reasoning", -25, -19, { type: "reasoning", text: "old work" });
     store.acceptPage(page([opener, older], "2"), "tail");
     store.draft({
       role: "timeline_draft", agent_id: 42, epoch: 0, context_id: "context",
       turn_id: "provider-turn", block_id: "reply-block", kind: "reply", delta_seq: "1",
-      op: "replace", text: "MEIVA_DISPLAY_TO_USER\nold reply", started_at: at(-18), ended_at: at(-16), done: true,
+      op: "replace", text: `MEIVA_DISPLAY_TO_USER\n${payload}`, started_at: at(-18), ended_at: at(-16), done: true,
     });
     const between = event("3", "reasoning", -15, -5, { type: "reasoning", text: "work after reply" });
     store.acceptPage(page([between, pickup], "4"), "after");
     const content = () => store.snapshot().items.map((item) => item.payload).filter(Boolean);
-    expect(content()).toEqual(["old work", "old reply", "work after reply", "steer now"]);
+    expect(content().indexOf(payload) < content().indexOf("steer now")).toBe(visibleBefore);
+    const sealedText = visibleBefore ? payload : "First visible after steering";
     const reply = { ...event("5", "reply", -18, -16, {
-      type: "reply", text: "old reply", user_facing: true,
+      type: "reply", text: sealedText, user_facing: true,
     }), block_id: "reply-block" };
     store.acceptPage({ ...page([reply], "5"), fence: ["reply-block"] }, "after");
-    expect(content()).toEqual(["old work", "old reply", "work after reply", "steer now"]);
+    expect(content()).toEqual(visibleBefore
+      ? ["old work", payload, "work after reply", "steer now"]
+      : ["old work", "work after reply", "steer now", sealedText]);
+  });
+
+  it("keeps the same work sections on a fresh tail when a late reply carries durable pickup evidence", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = makeTimelineStore();
+    const first = event("2", "reasoning", -25, -19, { type: "reasoning", text: "old work" });
+    const second = event("3", "reasoning", -15, -5, { type: "reasoning", text: "work after reply" });
+    const reply = { ...event("5", "reply", -18, -16, {
+      type: "reply", text: "same reply", user_facing: true,
+    }), reply_before_pickup_id: 2 };
+    const after = event("6", "reasoning", -2, -1, { type: "reasoning", text: "work after pickup" });
+    const unrelated = event("7", "reply", -18, -16, {
+      type: "reply", text: "same reply", user_facing: true,
+    });
+    store.acceptPage(page([opener, first, second, pickup, reply, after, unrelated], "7"), "tail");
+    render(view(store));
+    expect(store.snapshot().items.filter((item) => item.payload).map((item) => item.item_id)).toEqual([
+      "row-2", "row-5", "row-3", "row-4", "row-6", "row-7",
+    ]);
+    expect(screen.getAllByTestId("turn-toggle")).toHaveLength(3);
+  });
+
+  it.each([
+    ["context", true],
+    ["other-context", false],
+  ])("moves an untimed reply using exact pickup evidence only in its scope (%s)", (context, before) => {
+    const store = makeTimelineStore();
+    const response = {
+      ...event("5", "reply", -18, -16, { type: "reply", text: "old reply", user_facing: true }),
+      context_id: context, started_at: null, ended_at: null, reply_before_pickup_id: 2,
+    };
+    store.acceptPage(page([pickup, response], "5", false), "tail");
+    const ids = store.snapshot().items.map((item) => item.item_id);
+    expect(ids).toEqual(before ? ["row-5", "row-4"] : ["row-4", "row-5"]);
   });
 
   it("keeps a finished turn's duration and uses the actual opening of a subsequent turn", () => {

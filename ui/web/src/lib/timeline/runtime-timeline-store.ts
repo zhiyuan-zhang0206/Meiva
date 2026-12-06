@@ -15,7 +15,7 @@ import {
 import type { BufferedTimelineRow, CompactTransitionBuffer } from "../layout/compact-transition";
 import { mayBeMarkdownMetadata } from "../markdown/streaming-repair";
 import { applyLiveCompactEvent, retireLiveCompact, type LiveCompact } from "./live-compact";
-import { instant, isTimedWork, restorePrePickupOrder } from "./work-display-order";
+import { appendBeforePickup, instant, isTimedWork, restorePrePickupOrder } from "./work-display-order";
 
 function captureRuntimeCompactTransition(
   items: readonly BackendTimelineItem[],
@@ -213,6 +213,7 @@ export class RuntimeTimelineStore {
       message,
       meta,
     ) => console.warn(message, meta),
+    private readonly classifyMarkdownMetadata?: (content: string) => boolean | undefined,
   ) {}
 
   get contextId() { return this.context; }
@@ -621,7 +622,8 @@ export class RuntimeTimelineStore {
       const blocks = new Set<string>();
       for (const item of this.rendered) {
         const block = this.draftReplies.get(item.item_id);
-        if (block !== undefined && instant(item.started_at) < pickupTime && instant(item.ended_at) <= pickupTime) {
+        if (block !== undefined && instant(item.started_at) < pickupTime && instant(item.ended_at) <= pickupTime &&
+          (!mayBeMarkdownMetadata(item.payload) || this.classifyMarkdownMetadata?.(item.payload) === false)) {
           blocks.add(block);
         }
       }
@@ -674,6 +676,7 @@ export class RuntimeTimelineStore {
     const openTurns = new Map<string, string | null>();
     const beforePickup = new Map<string, BackendTimelineItem[]>();
     const latestPickup = new Map<string, number>();
+    const pickupIds = new Map<number, { id: string; scope: string }>();
     const kept: BackendTimelineItem[] = [];
     let hasDisplayChanges = false;
     const activeScope = displayScope(this.epoch, this.context);
@@ -683,7 +686,14 @@ export class RuntimeTimelineStore {
       const time = instant(item.started_at);
       if (event?.kind === "turn_opened") openTurns.set(scope, event.turn_id);
       if (event?.kind === "turn_ended" && openTurns.get(scope) === event.turn_id) openTurns.set(scope, null);
+      const replyPickup = event?.kind === "reply" && event.turn_id !== null && event.block_id !== null &&
+        event.reply_before_pickup_id != null ? pickupIds.get(event.reply_before_pickup_id) : undefined;
+      if (replyPickup?.scope === scope) {
+        appendBeforePickup(beforePickup, replyPickup.id, item);
+        continue;
+      }
       if (item.runtimePickup && Number.isFinite(time)) {
+        if (item.inbound_id !== null) pickupIds.set(item.inbound_id, { id: item.item_id, scope });
         latestPickup.set(scope, time);
         const match = this.matchingPickupTurn(scope, time, openTurns.get(scope), closedSpans.get(scope));
         if (match !== null) {
@@ -710,9 +720,7 @@ export class RuntimeTimelineStore {
           return witnessed?.turn === key && witnessed.blocks.has(block);
         });
         if (boundary) {
-          const moved = beforePickup.get(boundary.id) ?? [];
-          moved.push(item);
-          beforePickup.set(boundary.id, moved);
+          appendBeforePickup(beforePickup, boundary.id, item);
           continue;
         }
         const pickupAt = latestPickup.get(scope);
@@ -768,8 +776,7 @@ export class RuntimeTimelineStore {
     for (const draft of this.draftBook.values()) {
       const item = projectRuntimeDraftItem(this.turn, draft, this.deliveryMode);
       if (item === null) continue;
-      if (item.kind === "agent_chat" && item.user_facing !== false && draft.blockId !== null &&
-        !mayBeMarkdownMetadata(item.payload)) {
+      if (item.kind === "agent_chat" && item.user_facing !== false && draft.blockId !== null) {
         this.draftReplies.set(item.item_id, draft.blockId);
       }
       this.rendered.push(item);

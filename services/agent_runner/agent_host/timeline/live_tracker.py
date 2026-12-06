@@ -4,7 +4,9 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from uuid import UUID
 
+from base.agents.messages.reply_intent import resolve_agent_reply
 from base.agents.runtime_events.live_drafts import (
     RuntimeDraftSnapshot,
     select_eviction_key,
@@ -24,6 +26,7 @@ from base.api_contracts.runtime_event import (
     format_utc_ms,
     truncate_utc_ms,
 )
+from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Clock
 from base.events.live.bus import EventBus
 from base.events.live.projection import TimelineDraft
@@ -53,6 +56,7 @@ class DraftState:
     seq: int = 0
     text: str = ""
     confirmed_reply_text: str | None = None
+    reply_block_completed: str | None = None
     done: bool = False
     source: str | None = None
     inbound_id: int | None = None
@@ -219,6 +223,23 @@ class LiveBlockTracker:
             return
         state.confirmed_reply_text = text
         self._observe(state, initial=False, reply_digest=reply_text_digest(text))
+
+    def note_reply_block_completed(self, block_id: str) -> None:
+        if (state := self._blocks.get((block_id, "reply"))) is not None:
+            state.reply_block_completed = state.text
+
+    def completed_reply_digests(self, mode: UserDeliveryMode) -> dict[UUID, str]:
+        digests: dict[UUID, str] = {}
+        for (block, kind), state in self._blocks.items():
+            if kind != "reply" or block is None or not state.done:
+                continue
+            text = state.confirmed_reply_text or state.reply_block_completed or ""
+            body, visible = resolve_agent_reply(
+                text, non_human_wake=False, delivery_mode=mode.value
+            )
+            if visible:
+                digests[UUID(block)] = reply_text_digest(body)
+        return digests
 
     def _observe(
         self, state: DraftState, *, initial: bool, reply_digest: str | None = None

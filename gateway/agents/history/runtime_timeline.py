@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from collections.abc import Callable
+from operator import not_
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from base.agents.messages.inbound import EXTERNAL_TIMELINE_PICKUP
 from base.agents.messages.quote import RuntimeQuoteEvidence
 from base.agents.runtime_events import reader
 from base.agents.runtime_events.live_drafts import read_live_drafts
+from base.agents.runtime_events.timing import reply_text_digest
 from base.agents.to_user.delivery.store import delivery_mode
 from base.api_contracts.idempotency import browser_send_id
 from base.api_contracts.runtime_event import (
@@ -80,7 +82,7 @@ class _TimelineWindow(BaseModel):
     quote_eligible: list[Seq]
     items: list[RuntimeEventV2]
     active_drafts: list[ActiveDraftBlock] = Field(default_factory=list)
-    turn_openings: list[TimelineTurnOpening] = Field(default_factory=list)
+    turn_openings: list[TimelineTurnOpening] = Field(default_factory=list, exclude_if=not_)
     delivery_mode: UserDeliveryMode = UserDeliveryMode.PREFIX
 
 
@@ -349,9 +351,11 @@ def _snapshot(
                 conn,
                 agent_id,
                 stream,
-                first=max(page_floor + 1, first - 1),
+                first=first,
+                edge_floor=max(page_floor + 1, first - MAX_BODY_BATCH),
                 last=last,
                 epoch=None if previous is None else previous.epoch,
+                include_reply_order=True,
             )
         )
         openings = reader.page_turn_openings(conn, agent_id, stream, page_rows, first=first)
@@ -540,7 +544,20 @@ def _settled_event(
         state=entry.body_state if entry is not None else None,
         source_identity=_source_identity(item),
         kind=presented_kind,
+        reply_before_pickup_id=_verified_reply_pickup(row, body),
     )
+
+
+def _verified_reply_pickup(row: reader.EventRow, body: RuntimeEventBody | None) -> int | None:
+    if (
+        row.reply_before_pickup_id is not None
+        and isinstance(body, RuntimeReplyBody)
+        and body.user_facing
+        and not body.activity_pending
+        and reply_text_digest(body.text) == row.reply_order_digest
+    ):
+        return row.reply_before_pickup_id
+    return None
 
 
 def _source_identity(item: TimelineItem | None) -> RuntimeSourceIdentity | None:

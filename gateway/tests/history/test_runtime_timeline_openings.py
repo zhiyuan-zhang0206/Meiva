@@ -188,7 +188,7 @@ def test_timeline_tail_carries_only_retained_provider_turn_opening_evidence(
         body = response.json()
         assert body["active_turn_id"] is None
         assert [item["seq"] for item in body["items"]] == [str(seq) for seq in range(3, head + 1)]
-        assert body["turn_openings"] == (
+        assert body.get("turn_openings", []) == (
             [
                 {
                     "epoch": 1,
@@ -208,3 +208,73 @@ def test_timeline_tail_carries_only_retained_provider_turn_opening_evidence(
                 edge = client.get(f"/api/agents/{agent}/timeline/v2?limit=2{selector}").json()
                 assert [item["seq"] for item in edge["items"]] == ["4", "5"]
                 assert edge["turn_openings"] == body["turn_openings"]
+
+
+def _tested_predecessor(
+    db_conn: psycopg.Connection, agent: int, context: UUID, turn: UUID, case: str
+) -> int:
+    head = 135 if case == "outside-lookback" else 7
+    _seed_case(db_conn, agent, context, turn, "earlier", head=5)
+    prompt = case == "another-context-prompt"
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "UPDATE agent_runtime_events SET seq=seq+%s WHERE agent_id=%s AND seq>=4",
+            (head - 5, agent),
+        )
+        _ = db_conn.execute(
+            "UPDATE agent_runtime_streams SET last_seq=%s, retention_floor=%s WHERE agent_id=%s",
+            (head, 3 if case == "expired" else 0, agent),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
+            "semantic_digest,provenance,visible,quote_eligible,turn_id,started_at,ended_at) "
+            "VALUES(%s,%s,1,%s,%s,%s,%s,'provider',%s,false,%s,%s,%s)",
+            (
+                agent,
+                head - 2,
+                uuid4() if prompt else context,
+                "prompt" if prompt else "input",
+                key_bytes(source_key(agent, "test-raw-edge", str(turn), "input")),
+                bytes(32),
+                prompt or case == "visible-intervening",
+                turn,
+                _instant(24),
+                _instant(24),
+            ),
+        )
+    return head
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "hidden-timing",
+        "another-context-prompt",
+        "visible-intervening",
+        "expired",
+        "outside-lookback",
+    ],
+)
+def test_page_boundary_uses_the_nearest_visible_predecessor_within_retention(
+    db_conn: psycopg.Connection, case: str
+) -> None:
+    agent = seed_agent(db_conn)
+    context, turn = uuid4(), uuid4()
+    head = _tested_predecessor(db_conn, agent, context, turn, case)
+    expects_seed = case in {"hidden-timing", "another-context-prompt"}
+    with gateway_test_client() as client:
+        for selector in (
+            "",
+            f"&after_seq={head - 2}",
+            f"&before_seq={head + 1}",
+            f"&around_seq={head}",
+        ):
+            response = client.get(f"/api/agents/{agent}/timeline/v2?limit=2{selector}")
+            assert response.status_code == 200
+            body = response.json()
+            assert [item["seq"] for item in body["items"]] == [str(head - 1), str(head)]
+            assert body["scanned_through"] == str(head)
+            assert body["older_before_seq"] == str(head - 1)
+            assert [
+                (entry["turn_id"], entry["started_at"]) for entry in body.get("turn_openings", [])
+            ] == ([(str(turn), "2026-12-05T00:00:10.000Z")] if expects_seed else [])

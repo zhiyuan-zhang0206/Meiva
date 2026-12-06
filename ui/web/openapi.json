@@ -14541,6 +14541,20 @@
                 "type": "null"
               }
             ]
+          },
+          "reply_before_pickup_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.223372036854776e+18,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply Before Pickup Id",
+            "description": "Human input whose pickup followed the host's observed completion of this reply."
           }
         },
         "additionalProperties": false,

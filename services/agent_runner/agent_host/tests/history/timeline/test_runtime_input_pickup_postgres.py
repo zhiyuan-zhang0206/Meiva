@@ -19,10 +19,14 @@ from agent.runtime.external.harness_inbox import (
 )
 from agent.runtime.external.submission import commit_handed, mark_input_group, repair_legacy_pickups
 from base.agents.context import MeivaContext
+from base.agents.history.runtime_locators import source_key
 from base.agents.inbox.rows import list_pending_inbounds
+from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.runtime_events import reader
+from base.agents.runtime_events.model import IndexedEvent
+from base.agents.runtime_events.timing import reply_text_digest
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.runtime_event import format_utc_ms
+from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance, format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
@@ -33,11 +37,25 @@ from base.lm.harness import (
     AssistantText,
     InputInContext,
     ReasoningDelta,
+    TextBlockCompleted,
+    TextDelta,
     ToolResult,
     ToolUse,
     TurnOrigin,
     TurnStarted,
 )
+from services.agent_runner.agent_host.runtime_timeline import (
+    append_batches,
+    external_input_turn_id,
+    external_timeline_origin,
+    timeline_id,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.files import ZERO_CUT
+from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    BindingSpec,
+    SourceRegistration,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts
 
 _MACHINE = "external-inbox-pickup"
@@ -289,3 +307,110 @@ async def test_steer_acceptance_starts_future_work_without_retiming_open_blocks(
     with db_conn.transaction():
         rows = _sealed_events(db_conn, agent, 3)
         assert [row.kind for row in rows] == ["turn_opened", "input_ack", "input_ack"]
+
+
+async def test_cold_reply_order_needs_a_completed_live_block_before_pickup(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+) -> None:
+    harness = Harness.ANTIGRAVITY
+    agent, users = _pending_inputs(db_conn, harness)
+    owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
+    assert owner is not None
+    session, binding = str(uuid4()), uuid4()
+    path = tmp_path / "transcript_full.jsonl"
+    path.touch()
+    store = RecordStore(aops_pool)
+    assert await store.register(
+        owner,
+        BindingSpec(binding, agent, 0, session, harness.value, _MACHINE, 0, 1),
+        sources=(
+            SourceRegistration("record", session, path, "jsonl-v1", ZERO_CUT, ZERO_CUT, ZERO_CUT),
+        ),
+        writer_closed=True,
+    )
+    timers = ManualTimers()
+    observer = ExternalDrafts(
+        aops_pool,
+        owner,
+        UserDeliveryMode.NAIVE,
+        lambda _item: None,
+        None,
+        clock=clock_over(timers),
+        durable_input_pickups=True,
+    )
+    ctx = MeivaContext(
+        ops_pool=aops_pool,
+        original_incarnation=owner,
+        harness=harness,
+        seal_external_input_pickup=observer.seal_external_input_pickup,
+    )
+    opening, bridge = "opening", "live-turn"
+    _ = await observer.observe(TurnStarted(bridge, TurnOrigin.INPUT, (opening,), 1), session)
+    text = "<!-- metadata -->\n\nA visible reply"
+    _ = await observer.observe(AssistantText(bridge, text, block="agy:20", generation=1), session)
+    _ = await observer.observe(TextDelta(bridge, text, "agy:30"), session)
+    _ = await observer.observe(TextBlockCompleted(bridge, "agy:30", "reply"), session)
+    _ = await observer.observe(TextDelta(bridge, text, "agy:40"), session)
+    _ = await observer.observe(
+        AssistantText(bridge, text, block="agy:50", generation=1, record_only=True), session
+    )
+    _ = await observer.observe(AssistantText(bridge, text, block="agy:60", generation=2), session)
+    _ = await observer.observe(
+        AssistantText(bridge, text, block="agy:80", generation=1), str(uuid4())
+    )
+    selected = next(
+        row for row in await reserve_head_batch(ctx, agent, direct=True) if row.id in users
+    )
+    _ = await _mark(ctx, agent, Handed.from_claim(selected))
+    _ = await observer.observe(AssistantText(bridge, text, block="agy:70", generation=1), session)
+    await observer.finish(force=True)
+
+    stream = reader.active_stream(db_conn, agent)
+    assert stream is not None
+    origin = external_timeline_origin(0, harness.value, session)
+    turn = external_input_turn_id(origin, 1, opening)
+    events = [
+        IndexedEvent(
+            epoch=0,
+            context_id=stream.context_id,
+            kind=RuntimeEventKind.REPLY,
+            provenance=RuntimeProvenance.PROVIDER,
+            turn_id=turn,
+            block_id=timeline_id(origin, f"agy:{offset}"),
+            visible=True,
+            source_key=source_key(agent, origin, str(offset), "reply"),
+            semantic_digest="a" * 64,
+            binding_id=binding,
+            start_pos=offset,
+            end_pos=offset + 1,
+            block_pos=0,
+            anchor_digest="a" * 64,
+            started_at=timers.now(),
+            ended_at=timers.now(),
+        )
+        for offset in (20, 30, 40, 50, 60, 70, 80)
+    ]
+    async with aops_pool.connection() as conn, conn.transaction():
+        _ = await lock_runtime_writer(conn, owner)
+        head = await append_batches(conn, owner, 0, stream.context_id, events, ())
+    current = reader.active_stream(db_conn, agent)
+    assert current is not None and head is not None
+    reply_page = reader.page(
+        conn=db_conn,
+        agent_id=agent,
+        stream=current,
+        first=head - len(events) + 1,
+        last=head,
+        include_reply_order=True,
+    )
+    assert [row.kind for row in reply_page] == ["reply"] * len(events)
+    assert [row.reply_before_pickup_id for row in reply_page] == [
+        selected.id,
+        selected.id,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ]
+    assert reply_page[0].reply_order_digest == reply_text_digest(text)
