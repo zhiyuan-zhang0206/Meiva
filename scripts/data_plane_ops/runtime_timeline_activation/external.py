@@ -80,6 +80,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.timeline import
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns import (
     RecordTurnIds,
+    indexed_pickup_ids,
     record_turn_cut_key,
 )
 
@@ -496,9 +497,9 @@ async def _project_and_index_external(
     scope: TimelineScope,
     context_id: UUID,
     unread: UnreadRows,
-) -> list[SealEvent]:
+) -> tuple[list[SealEvent], set[int]]:
     if not prepared.rows:
-        return []
+        return [], set()
     input_scope = RecordInputScope(binding.epoch, binding.harness)
     projected = await project_record_rows(
         conn,
@@ -529,6 +530,7 @@ async def _project_and_index_external(
                 prepared.end_cut.position,
             ),
         )
+    pickup_ids = await indexed_pickup_ids(conn, target.id, projected)
     events, _ = index_record_rows(
         binding,
         prepared.end_cut.position,
@@ -537,6 +539,7 @@ async def _project_and_index_external(
         turns,
         prepared.rows,
         projected,
+        pickup_ids=pickup_ids,
     )
     await clear_external_timeline_pending(
         conn,
@@ -546,7 +549,7 @@ async def _project_and_index_external(
         rows=prepared.rows,
         input_scope=input_scope,
     )
-    return events
+    return events, pickup_ids
 
 
 async def activate_external_tx(
@@ -613,7 +616,7 @@ async def activate_external_tx(
         is not None
     )
     scope = TimelineScope(epoch.seq, context_id, target.mode, ref_ready)
-    events = await _project_and_index_external(
+    events, pickup_ids = await _project_and_index_external(
         conn,
         target,
         binding,
@@ -638,6 +641,7 @@ async def activate_external_tx(
         context_id,
         head,
         verify_tail=verify_tail,
+        pickup_ids=pickup_ids,
         unread=unread,
     )
     return head - before_seq, head, v2_tail, v1_tail

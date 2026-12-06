@@ -229,6 +229,8 @@ async def fetch_tail_rows(
     context_id: UUID,
     last_seq: int,
     limit: int,
+    *,
+    binding_id: UUID | None = None,
 ) -> list[reader.EventRow]:
     if last_seq <= 0 or limit <= 0:
         return []
@@ -243,6 +245,7 @@ async def fetch_tail_rows(
                        e.member_from, e.member_to
                 FROM agent_runtime_events e
                 WHERE e.agent_id = %s AND e.seq <= %s AND e.visible
+                  AND (%s::uuid IS NULL OR e.binding_id = %s)
                   AND e.kind NOT IN ('turn_opened', 'turn_ended')
                   AND (
                       e.kind NOT IN ('prompt', 'standing_note')
@@ -259,6 +262,6 @@ async def fetch_tail_rows(
             ) tail
             ORDER BY seq ASC
             """,
-            (agent_id, last_seq, context_id, context_id, last_seq, limit),
+            (agent_id, last_seq, binding_id, binding_id, context_id, context_id, last_seq, limit),
         )
         return await cur.fetchall()
