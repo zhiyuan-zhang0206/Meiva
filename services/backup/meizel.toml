@@ -5,8 +5,9 @@ exports = ["artifact", "dump.py", "layout.py", "restore_drill.py", "scheduler"]
 "dump_plan.py" = ["artifact"]
 "pipeline.py" = ["dump_lines.py"]
 "restore_drill.py" = ["artifact", "checkpoint_verify.py", "dump.py", "dump_lines.py", "dump_plan.py", "layout.py", "pipeline.py"]
-"scheduler" = ["artifact", "dump.py", "layout.py", "pipeline.py", "restore_drill.py", "schedule.py", "tests"]
-"tests" = ["artifact", "checkpoint_verify.py", "dump.py", "dump_lines.py", "dump_plan.py", "layout.py", "pipeline.py", "restore_drill.py", "schedule.py"]
+"scheduler" = ["artifact", "dump.py", "layout.py", "pipeline.py", "restore_drill.py", "schedule.py", "targeted_restore.py", "tests"]
+"targeted_restore.py" = ["artifact", "dump.py", "dump_plan.py", "layout.py", "pipeline.py", "restore_drill.py"]
+"tests" = ["artifact", "checkpoint_verify.py", "dump.py", "dump_lines.py", "dump_plan.py", "layout.py", "pipeline.py", "restore_drill.py", "schedule.py", "targeted_restore.py"]
 
 [purity]
 "dump_lines.py" = "strict"
@@ -15,4 +16,5 @@ exports = ["artifact", "dump.py", "layout.py", "restore_drill.py", "scheduler"]
 "schedule.py" = "strict"
 
 [roots]
+"targeted_stream.py" = { kinds = ["argv", "clock", "pid"], why = "Targeted archive pipeline entry takes command arguments, uses a monotonic clock to limit each read, and drains its own standard input after the selective restore exits" }
 "restore_drill.py" = { kinds = ["clock", "environ", "home", "settings", "argv"], why = "Operator process entry boots configuration and reads the home whose backups it restores before composing its resources, reads its own environment once as the base the decrypt and restore children it spawns are given, and names the system timers its throwaway cluster's readiness wait runs on; the __main__ guard reads argv[1:] once and hands it to main" }

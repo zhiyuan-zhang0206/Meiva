@@ -16,9 +16,10 @@ daemon readiness test.
 
 The manifest generator (`manifests.py`) also derives each unit's stop window and
 `stop_tier`: a `ServiceSpec` that declares `stop_ceiling_s` (its own SIGTERM
-cleanup can outlast root's default window) gets `stop_timeout_s = ceiling + STOP_MARGIN_S`. A spec with `term_leader_only` (the
-agent-host) emits that manifest field: root's graceful stop TERMs its leader pid alone, so
-the harness CLIs in its process group survive until its drain has ended their turns.
+cleanup can outlast root's default window) gets `stop_timeout_s = ceiling + STOP_MARGIN_S`.
+The agent-host and Grafana declare `term_leader_only`. Root sends the first TERM
+to each leader so it can close its own harnesses or plugins. Root then stops
+remaining group members within the unit's stop budget.
 The gateway's ceiling is uvicorn's drain budget
 (`gateway.gateway_graceful_shutdown_timeout_seconds`) plus the lifespan cleanup
 allowance, read from the same setting the launch hands uvicorn; browser-mcp's is

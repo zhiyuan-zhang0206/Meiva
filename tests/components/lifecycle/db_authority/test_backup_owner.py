@@ -14,6 +14,7 @@ from __future__ import annotations
 import getpass
 import os
 import shutil
+import sys
 from collections.abc import Generator
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -143,6 +144,7 @@ def test_scheduled_backup_dumps_as_the_owner_and_restores(
         database=database,
         database_for_url=database_for_url,
         env=dict(os.environ),
+        python=sys.executable,
     )
     artifact = worker.commit_scheduled_backup(
         work / "artifact" / str(result["artifact"]),

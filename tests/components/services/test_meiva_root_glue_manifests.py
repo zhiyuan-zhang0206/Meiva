@@ -206,12 +206,14 @@ def test_declared_shutdown_ceiling_becomes_root_window_and_undeclared_keeps_the_
     assert "stop_timeout_s" not in units["svc-b"]
 
 
-def test_only_the_agent_host_terms_its_leader_alone() -> None:
+def test_agent_host_and_grafana_drain_with_leader_first_term() -> None:
     units = _real_units()
+    assert {unit_id for unit_id, unit in units.items() if "term_leader_only" in unit} == {
+        "agent-host",
+        "grafana",
+    }
     assert units["agent-host"]["term_leader_only"] is True
-    assert [unit_id for unit_id, unit in units.items() if "term_leader_only" in unit] == [
-        "agent-host"
-    ]
+    assert units["grafana"]["term_leader_only"] is True
 
 
 def test_every_roster_unit_gets_a_window_strictly_above_its_declared_ceiling() -> None:

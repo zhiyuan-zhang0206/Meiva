@@ -95,7 +95,7 @@ def encrypt_argv(key_file: Path, out: Path) -> list[str]:
 # The `openssl enc -d` argv that reverses `encrypt_argv`. When `out` is None, decrypted
 # bytes stream to stdout so `pg_restore` can consume them directly over a pipe without
 # landing a plaintext archive on disk.
-def decrypt_argv(key_file: Path, artifact: Path, out: Path | None = None) -> list[str]:
+def decrypt_argv(key_file: Path, artifact: Path | None, out: Path | None = None) -> list[str]:
     argv = [
         "openssl",
         "enc",
@@ -105,9 +105,9 @@ def decrypt_argv(key_file: Path, artifact: Path, out: Path | None = None) -> lis
         "-salt",
         "-kfile",
         str(key_file),
-        "-in",
-        str(artifact),
     ]
+    if artifact is not None:
+        argv.extend(("-in", str(artifact)))
     if out is not None:
         argv.extend(("-out", str(out)))
     return argv
