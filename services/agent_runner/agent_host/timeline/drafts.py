@@ -294,8 +294,6 @@ class ExternalDrafts:
         self._compact_counter = 0
 
     async def _on_input_in_context(self, event: InputInContext) -> None:
-        if self._durable_input_pickups:
-            return
         turn = self._turn
         tracker = self._tracker
         if (
@@ -303,7 +301,11 @@ class ExternalDrafts:
             or tracker is None
             or self._ended_at is not None
             or turn.bridge_id != event.turn_id
+            or (self._durable_input_pickups and event.generation != turn.bridge_generation)
         ):
+            return
+        if self._durable_input_pickups:
+            _ = tracker.timing.instant(_now_utc(self._clock))
             return
         try:
             async with self._pool.connection() as conn:
@@ -315,13 +317,12 @@ class ExternalDrafts:
         now = _now_utc(self._clock)
         changed = False
         for item in items:
-            if self._emit_input(item, now=now):
-                changed = True
+            changed |= self._emit_input(item, now=now)
         if changed:
             await tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
 
     async def seal_external_input_pickup(
-        self, conn: AsyncConnection, inbound_ids: Sequence[int]
+        self, conn: AsyncConnection, inbound_ids: Sequence[int], mode: Literal["live", "recovery"]
     ) -> int | None:
         lease = self._incarnation.write_lease
         if lease is None or lease.harness == "meiva":
@@ -330,7 +331,7 @@ class ExternalDrafts:
         scope = await active_scope(conn, agent, self._mode)
         if scope is None or scope.epoch != lease.epoch:
             raise StaleIncarnationError("Input pickup does not own the timeline scope")
-        at = _now_utc(self._clock)
+        at = _now_utc(self._clock) if mode == "live" else None
         events = [
             external_input_pickup_event(agent, scope, inbound_id, at) for inbound_id in inbound_ids
         ]

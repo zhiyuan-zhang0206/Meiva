@@ -1,6 +1,35 @@
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/stream-reveal.md
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 
+const BLANK_LINE = /^[ \t]*$/;
+const COMMENT_BLOCK_START = /^ {0,3}<!--/;
+const REFERENCE_LABEL = /^ {0,3}\[[A-Za-z0-9][A-Za-z0-9 _.-]{0,998}\]:[ \t]*(.*)$/u;
+const REFERENCE_DESTINATION = /^ {0,3}(?:<[^\s<>]+>|[^\s<>\\()[\]]+)(?:[ \t]+(?:"[^"\\]*"|'[^'\\]*'|\([^()\\]*\)))?[ \t]*$/u;
+
+// meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
+export function isMarkdownMetadataOnly(content: string): boolean {
+  if (!content.includes("<!--") && !content.includes("]:")) return false;
+  const lines = content.split(/\r\n|\n|\r/u);
+  let inComment = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!inComment) {
+      if (BLANK_LINE.test(line)) continue;
+      const reference = REFERENCE_LABEL.exec(line)?.[1];
+      if (reference !== undefined) {
+        const destination = reference || lines[++i] || "";
+        if (!REFERENCE_DESTINATION.test(destination)) return false;
+        continue;
+      }
+      if (!COMMENT_BLOCK_START.test(line)) return false;
+    }
+    const closedAt = line.indexOf("-->", inComment ? 0 : line.indexOf("<!--") + 4);
+    inComment = closedAt < 0;
+    if (!inComment && !BLANK_LINE.test(line.slice(closedAt + 3))) return false;
+  }
+  return !inComment;
+}
+
 type Marker = "**" | "*" | "__" | "_" | "~~";
 interface Open {
   marker: Marker;

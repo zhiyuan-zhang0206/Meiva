@@ -1,0 +1,138 @@
+import { fireEvent, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { RuntimeTimelinePage } from "@/lib/contracts/types";
+import { RuntimeTimelineStore } from "@/lib/timeline/runtime-timeline-store";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render } from "../view/timeline-test-mock";
+import { TimelineView } from "..";
+
+vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
+vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanupTimelineTest();
+});
+
+describe("steering during an open runtime turn", () => {
+  const now = Date.parse("2026-12-05T12:22:00.000Z");
+  const at = (seconds: number) => new Date(now + seconds * 1000).toISOString();
+  type Event = RuntimeTimelinePage["items"][number];
+  const event = (
+    seq: string, kind: Event["kind"], start: number, end: number, body: Event["body"],
+    turnId: string | null = "provider-turn",
+  ): Event => ({
+    schema_version: 2, agent_id: 42, seq, epoch: 0, context_id: "context",
+    kind, source_key: `row-${seq}`, turn_id: turnId, block_id: `block-${seq}`,
+    provenance: kind === "input" ? "inbound" : "provider",
+    started_at: at(start), ended_at: at(end), body_state: body ? "available" : "no_body", body,
+  });
+  const page = (items: Event[], head: string, active = true): RuntimeTimelinePage => ({
+    active_epoch: 0, active_context_id: "context", active_turn_id: active ? "provider-turn" : null,
+    active_turn_started_at: active ? at(-1200) : null, head_seq: head, retention_floor: "0",
+    scanned_through: head, server_now: at(0), older_before_seq: null, reset_window: false,
+    quote_eligible: [], fence: [], fence_after_seq: null, delivery_mode: "prefix", items,
+  });
+  const opener = event("1", "turn_opened", -1200, -1200, null);
+  const pickup = event("4", "input", -4, -4, {
+    type: "input", text: "steer now", source: "user", inbound_id: 2, browser_send_id: "steer-2",
+  }, null);
+  function view(store: RuntimeTimelineStore) {
+    const snapshot = store.snapshot();
+    return <TimelineView items={snapshot.items}
+      turnActive={snapshot.working} activeTurnStartedAt={snapshot.activeTurnStartedAt} />;
+  }
+
+  it("keeps a late draft and its later seal in the work block before steering", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = new RuntimeTimelineStore(42);
+    const earlier = event("2", "reasoning", -1200, -9, { type: "reasoning", text: "earlier reasoning" });
+    store.acceptPage(page([earlier], "2"), "tail");
+    store.draft({
+      role: "timeline_draft", agent_id: 42, epoch: 0, context_id: "context",
+      turn_id: "provider-turn", block_id: "block-5", kind: "tool_call", delta_seq: "1",
+      op: "replace", text: "pre-pickup command", source: "command", started_at: at(-9), ended_at: null,
+    });
+    const { rerender } = render(view(store));
+    expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+    store.acceptPage(page([pickup], "4"), "after");
+    rerender(view(store));
+    expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+    expect(screen.getByTestId("turn-toggle").textContent).toContain("Worked for");
+    const command = event("5", "tool_call", -9, -2, {
+      type: "tool_call", text: "pre-pickup command", source: "command",
+    });
+    store.acceptPage({ ...page([command], "5"), fence: ["block-5"] }, "after");
+    rerender(view(store));
+    expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+    expect(screen.getByTestId("user-message-bubble").textContent).toBe("steer now");
+    fireEvent.click(screen.getByTestId("turn-toggle"));
+    expect(document.querySelector('[data-item-id="row-5"]')).not.toBeNull();
+  });
+
+  it("starts a fresh clock after steering even when older work seals after pickup", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = new RuntimeTimelineStore(42);
+    const earlier = event("5", "reasoning", -1200, -10, { type: "reasoning", text: "old work recovered later" });
+    store.acceptPage(page([opener, pickup, earlier], "5"), "tail");
+    const { rerender } = render(view(store));
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 4s");
+    const following = event("6", "reasoning", -1, -1, { type: "reasoning", text: "work after steering" });
+    store.acceptPage(page([following], "6"), "after");
+    rerender(view(store));
+    expect(screen.getAllByTestId("turn-toggle").map((row) => row.textContent)).toEqual([
+      "Worked for 19m 56s", "Working for 4s",
+    ]);
+    const terminal = event("7", "turn_ended", -1, -1, null);
+    store.acceptPage(page([pickup, earlier, following, terminal], "7", false), "tail");
+    rerender(view(store));
+    expect(screen.getAllByTestId("turn-toggle").map((row) => row.textContent)).toEqual([
+      "Worked for 19m 56s", "Worked for 3s",
+    ]);
+  });
+
+  it("keeps a finished turn's duration and uses the actual opening of a subsequent turn", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = new RuntimeTimelineStore(42);
+    const earlier = event("2", "reasoning", -1200, -15, { type: "reasoning", text: "previous turn" });
+    const ended = event("3", "turn_ended", -15, -15, null);
+    const firstPickup = event("4", "input", -12, -12, {
+      type: "input", text: "first message", source: "user", inbound_id: 2,
+    }, null);
+    const secondPickup = event("5", "input", -10, -10, {
+      type: "input", text: "second message", source: "user", inbound_id: 3,
+    }, null);
+    const next = event("6", "turn_opened", -2, -2, null, "next-turn");
+    store.acceptPage({
+      ...page([opener, earlier, ended, firstPickup, secondPickup, next], "6"),
+      active_turn_id: "next-turn", active_turn_started_at: at(-2),
+    }, "tail");
+    render(view(store));
+    expect(screen.getAllByTestId("user-message-bubble").map((row) => row.textContent)).toEqual([
+      "first message", "second message",
+    ]);
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 19m 45s");
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 2s");
+  });
+});
+
+it("preserves wall-clock work across adjacent turns without a visible separator", () => {
+  const aOpened = "2026-12-05T02:00:02.298Z";
+  const aEnded = "2026-12-05T02:00:18.122Z";
+  const bOpened = "2026-12-05T02:54:51.983Z";
+  const bEnded = "2026-12-05T02:56:05.929Z";
+  const boundary = (item_id: string, runtimeTurnBoundary: "turn_opened" | "turn_ended", at: string) => ({
+    ...makeItem({ item_id, kind: "system_marker", payload: "", started_at: at, ended_at: at }),
+    runtimeTurnBoundary,
+  });
+  const work = [
+    boundary("a-open", "turn_opened", aOpened),
+    makeItem({ item_id: "a-work", kind: "agent_reasoning", payload: "first turn", started_at: aOpened, ended_at: aEnded }),
+    boundary("a-end", "turn_ended", aEnded),
+    boundary("b-open", "turn_opened", bOpened),
+    makeItem({ item_id: "b-work", kind: "agent_reasoning", payload: "second turn", started_at: bOpened, ended_at: bEnded }),
+  ];
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse(bEnded));
+  const { rerender } = render(<TimelineView items={work} turnActive />);
+  expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 56m 3s");
+  rerender(<TimelineView items={[...work, boundary("b-end", "turn_ended", bEnded)]} />);
+  expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 56m 3s");
+});

@@ -10,7 +10,7 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { isEphemeralMarkerId } from "@/lib/fold";
 import { EXTERNAL_AGENT_PREFIX } from "@/lib/format/inbound-source";
 import { orderSdkCalls, type SdkCall } from "@/lib/format/item-summary";
-import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
+import { isMarkdownMetadataOnly, repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
 import enMessages from "../../../../messages/en";
 
 import { classifyMarker, isSilentMarker } from "./marker-classify";
@@ -83,6 +83,7 @@ const MARKDOWN_SYNTAX_OR_SPACE = /^[\s#*_~`>|+=-]*$/u;
 const FENCE_OPEN_ONLY = /^\s*(?:`{3,}|~{3,})[^\n]*\n?\s*$/u;
 
 export function hasDrawableReplyText(item: BackendTimelineItem): boolean {
+  if (isMarkdownMetadataOnly(item.payload)) return false;
   const streaming = Boolean(item.partial) || item.rawChatPayload !== undefined;
   if (!streaming) return item.payload.trim().length > 0;
   if (MARKDOWN_SYNTAX_OR_SPACE.test(item.payload) || FENCE_OPEN_ONLY.test(item.payload)) return false;

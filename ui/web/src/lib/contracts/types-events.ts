@@ -33,6 +33,7 @@ export interface BackendTimelineItem {
   readonly user_facing?: boolean;
   readonly partial?: boolean;
   readonly runtimeSeq?: string;
+  readonly runtimePickup?: "pickup" | "steer";
   readonly runtimeTurnBoundary?: "turn_opened" | "turn_ended";
   readonly runtimeQuoteEligible?: boolean;
   readonly llmWaiting?: boolean;

@@ -77,6 +77,29 @@ export function compareSeq(a: string, b: string): number {
   return BigInt(a) < BigInt(b) ? -1 : 1;
 }
 
+function isPickup(event: Event, input: { source?: string | null; inbound_id?: number | null }): boolean {
+  return event.provenance === "inbound" &&
+    event.turn_id === null && input.source === "user" && input.inbound_id != null &&
+    event.started_at !== null && event.started_at === event.ended_at &&
+    event.source_identity?.message_id == null;
+}
+
+function isTimedWork(item: BackendTimelineItem): boolean {
+  return item.kind === "agent_reasoning" || item.kind === "agent_code" ||
+    item.kind === "code_output" || (item.kind === "agent_chat" && item.user_facing === false);
+}
+
+interface DisplayTurnSpan {
+  firstWork: number;
+  ended: number;
+}
+
+function provesOpenTurn(spans: ReadonlyMap<string, DisplayTurnSpan> | undefined, at: number): string | null {
+  if (spans === undefined) return null;
+  const matches = Array.from(spans).filter(([, span]) => span.firstWork <= at && at < span.ended);
+  return matches.length === 1 ? matches[0][0] : null;
+}
+
 export interface RuntimeTimelineSnapshot {
   readonly items: BackendTimelineItem[];
   readonly compactBuffer: CompactTransitionBuffer | null;
@@ -352,7 +375,7 @@ export class RuntimeTimelineStore {
       if (contextChanged) this.buffer = null;
       return;
     }
-    const previousItems = this.orderedConfirmed().map(({ item }) => item);
+    const previousItems = this.placeLateWork(this.orderedConfirmed().map(({ item }) => item));
     const retainedIds = new Set(page.items.map((event) => event.source_key));
     this.compactEpoch += 1;
     this.buffer = captureRuntimeCompactTransition(
@@ -433,6 +456,7 @@ export class RuntimeTimelineStore {
             payload: input.text,
             source: input.source ?? null,
             inbound_id: input.inbound_id ?? null,
+            ...(isPickup(event, input) ? { runtimePickup: "pickup" as const } : {}),
             browser_send_id: input.browser_send_id ?? null,
             created_at: input.created_at ?? null,
             quote: input.quote ?? null,
@@ -535,6 +559,73 @@ export class RuntimeTimelineStore {
     );
   }
 
+  private closedTurnSpans(): Map<string, Map<string, DisplayTurnSpan>> {
+    const scopes = new Map<string, Map<string, DisplayTurnSpan>>();
+    for (const { event, item } of this.confirmed.values()) {
+      if (event.turn_id === null || (!isTimedWork(item) && event.kind !== "turn_ended")) continue;
+      const key = `${event.epoch}/${event.context_id}`;
+      const scope = scopes.get(key) ?? new Map<string, DisplayTurnSpan>();
+      const turn = scope.get(event.turn_id) ?? { firstWork: Infinity, ended: -Infinity };
+      if (event.kind === "turn_ended") {
+        turn.ended = Date.parse(event.ended_at ?? "");
+      } else {
+        const start = Date.parse(event.started_at ?? "");
+        if (Number.isFinite(start)) turn.firstWork = Math.min(turn.firstWork, start);
+      }
+      scope.set(event.turn_id, turn);
+      scopes.set(key, scope);
+    }
+    return scopes;
+  }
+
+  private placeLateWork(items: BackendTimelineItem[]): BackendTimelineItem[] {
+    if (!items.some((item) => item.runtimePickup)) return items;
+    const closedSpans = this.closedTurnSpans();
+    const pickups = new Map<string, { id: string; time: number; turn: string }[]>();
+    const openTurns = new Map<string, string | null>();
+    const beforePickup = new Map<string, BackendTimelineItem[]>();
+    const kept: BackendTimelineItem[] = [];
+    let hasSteering = false;
+    const activeScope = `${this.epoch}/${this.context}`;
+    const activeStart = Date.parse(this.activeTurnStartedAtValue ?? "");
+    for (const item of items) {
+      const event = this.confirmed.get(item.item_id)?.event;
+      const scope = event ? `${event.epoch}/${event.context_id}` : activeScope;
+      const time = Date.parse(item.started_at ?? "");
+      if (event?.kind === "turn_opened") openTurns.set(scope, event.turn_id);
+      if (event?.kind === "turn_ended" && openTurns.get(scope) === event.turn_id) {
+        openTurns.set(scope, null);
+      }
+      const boundaries = pickups.get(scope) ?? [];
+      if (item.runtimePickup && Number.isFinite(time)) {
+        const turn = openTurns.has(scope)
+          ? openTurns.get(scope)
+          : scope === activeScope && activeStart <= time && this.turn !== null
+            ? this.turn
+            : provesOpenTurn(closedSpans.get(scope), time);
+        if (turn) {
+          boundaries.push({ id: item.item_id, time, turn });
+          pickups.set(scope, boundaries);
+          kept.push({ ...item, runtimePickup: "steer" });
+          hasSteering = true;
+          continue;
+        }
+      } else if (isTimedWork(item) && Number.isFinite(time)) {
+        const turn = event ? event.turn_id : this.turn;
+        const boundary = boundaries.find((pickup) => turn === pickup.turn && time < pickup.time);
+        if (boundary) {
+          const moved = beforePickup.get(boundary.id) ?? [];
+          moved.push(item);
+          beforePickup.set(boundary.id, moved);
+          continue;
+        }
+      }
+      kept.push(item);
+    }
+    if (!hasSteering) return items;
+    return kept.flatMap((item) => [...(beforePickup.get(item.item_id) ?? []), item]);
+  }
+
   private publish(): void {
     const sortedConfirmed = this.orderedConfirmed();
     if (this.errorMarkers.length === 0) {
@@ -565,6 +656,7 @@ export class RuntimeTimelineStore {
       const item = projectRuntimeDraftItem(this.turn, draft, this.deliveryMode);
       if (item !== null) this.rendered.push(item);
     }
+    this.rendered = this.placeLateWork(this.rendered);
     const last = this.rendered.at(-1);
     this.streamingCodeActive = last?.kind === "agent_code" && last.partial === true;
     this.currentSnapshot = {

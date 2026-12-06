@@ -151,7 +151,7 @@ async def test_claude_seal_keeps_one_picked_up_input(
     await recovery.recover(owner, _MACHINE)
     events = db_conn.execute(
         "SELECT kind,fact_ref FROM agent_runtime_events WHERE agent_id=%s "
-        "AND kind IN ('input','input_ack')",
+        "AND visible AND kind IN ('input','input_ack')",
         (agent,),
     ).fetchall()
     assert events == [("input_ack", inbound)]
@@ -214,6 +214,7 @@ class _ClaudeTurn:
     key: str
     opening: dict[str, object]
     reply: dict[str, object]
+    inbound_id: int
 
 
 async def _stage_turn(
@@ -244,7 +245,7 @@ async def _stage_turn(
     reserved = await reserve_head_batch(ctx, agent, direct=True)
     assert row[0] in {item.id for item in reserved}
     _ = await mark_input_group(ctx, agent, [row[0]], key, direct=True)
-    return _ClaudeTurn(key, opening, reply)
+    return _ClaudeTurn(key, opening, reply, row[0])
 
 
 def _append_rows(record: Path, *rows: dict[str, object]) -> int:
@@ -384,6 +385,83 @@ def _assert_second_turn(
         assert reply_started_at >= opened_at
 
 
+@pytest.mark.parametrize("split_scan", [False, True])
+@pytest.mark.parametrize("timestamped_record", [False, True])
+async def test_cold_claude_steer_preserves_record_timing_without_showing_a_duplicate(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+    split_scan: bool,
+    timestamped_record: bool,
+) -> None:
+    agent = _create_external_agent(db_conn)
+    owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
+    assert owner is not None
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner, harness=Harness.CLAUDE_CODE)
+    record = tmp_path / "claude.jsonl"
+    record.touch()
+    recovery = await _recovery(aops_pool, ctx, record)
+    first = await _stage_turn(db_conn, ctx, agent, 1)
+    steer = await _stage_turn(db_conn, ctx, agent, 2)
+    opened_at = "2026-12-05T14:21:05Z"
+    turn = await _host_boundary(aops_pool, owner, first.key, "opened", at=opened_at)
+    async with async_write_transaction(aops_pool) as conn:
+        _ = await lock_runtime_writer(conn, owner)
+        scope = await active_scope(conn, agent, UserDeliveryMode.PREFIX)
+        assert scope is not None
+        pickup_at = datetime.fromisoformat("2026-12-05T14:21:50Z")
+        pickups = tuple(
+            external_input_pickup_event(agent, scope, input_.inbound_id, pickup_at)
+            for input_ in (first, steer)
+        )
+        _ = await append_batches(conn, owner, scope.epoch, scope.context_id, pickups, ())
+    accepted_at = "2026-12-05T14:22:05Z"
+    attachment = _queued_steer(steer, accepted_at)
+    if not timestamped_record:
+        _ = attachment.pop("timestamp")
+    _ = _append_rows(record, first.opening)
+    steer_offset = _append_rows(record, attachment)
+    if split_scan:
+        await recovery.recover(owner, _MACHINE)
+    reply_offset = _append_rows(record, steer.reply)
+    await recovery.recover(owner, _MACHINE)
+    await recovery.recover(owner, _MACHINE)
+
+    rows = db_conn.execute(
+        "SELECT kind, turn_id, started_at, visible FROM agent_runtime_events "
+        "WHERE agent_id=%s AND start_pos=%s",
+        (agent, reply_offset),
+    ).fetchall()
+    expected_start = datetime.fromisoformat(accepted_at if timestamped_record else opened_at)
+    assert rows == [("reply", turn, expected_start, True)]
+    timing_rows = db_conn.execute(
+        "SELECT visible, started_at FROM agent_runtime_events WHERE agent_id=%s AND start_pos=%s",
+        (agent, steer_offset),
+    ).fetchall()
+    assert timing_rows == ([(False, expected_start)] if timestamped_record else [])
+    visible_inputs = db_conn.execute(
+        "SELECT kind FROM agent_runtime_events WHERE agent_id=%s AND visible "
+        "AND kind IN ('input','input_ack') ORDER BY seq",
+        (agent,),
+    ).fetchall()
+    assert visible_inputs == [("input_ack",), ("input_ack",)]
+
+
+def _queued_steer(steer: _ClaudeTurn, stamp: str) -> dict[str, object]:
+    return {
+        "type": "attachment",
+        "attachment": {
+            "type": "queued_command",
+            "source_uuid": steer.opening["uuid"],
+            "prompt": "steer",
+        },
+        "timestamp": stamp,
+        "uuid": str(uuid4()),
+        "sessionId": _SESSION,
+        "isSidechain": False,
+    }
+
+
 async def test_claude_handoff_excludes_a_hidden_legacy_open_and_keeps_new_turns_distinct(
     db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
 ) -> None:
@@ -403,21 +481,7 @@ async def test_claude_handoff_excludes_a_hidden_legacy_open_and_keeps_new_turns_
     steer = await _stage_turn(db_conn, ctx, agent, 3)
     second = await _stage_turn(db_conn, ctx, agent, 4)
     first_open = _append_rows(record, first.opening)
-    steered = _append_rows(
-        record,
-        {
-            "type": "attachment",
-            "attachment": {
-                "type": "queued_command",
-                "source_uuid": steer.opening["uuid"],
-                "prompt": "steer",
-            },
-            "timestamp": "2026-12-05T14:22:07Z",
-            "uuid": str(uuid4()),
-            "sessionId": _SESSION,
-            "isSidechain": False,
-        },
-    )
+    steered = _append_rows(record, _queued_steer(steer, "2026-12-05T14:22:07Z"))
     first_reply = _append_rows(record, first.reply)
     second_open = _append_rows(record, second.opening)
     second_reply = _append_rows(record, second.reply)

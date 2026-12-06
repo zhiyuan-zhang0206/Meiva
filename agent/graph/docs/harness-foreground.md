@@ -51,7 +51,16 @@ receipt uses the existing inbound-reference slot. Gateway returns it as
 an ordinary input, and the receipt carries no provider delivery authority. A refusal can
 return this claim to the internal queue, while the chat retains its original
 timeline row and preparation receipt. Startup can repair an older authorized
-claim whose legacy timeline-pending marker remains.
+claim whose legacy timeline-pending marker remains. A repaired input has no
+pickup timestamp because that claim did not record the dispatch time.
+
+Picking up a chat can divide the work shown in the conversation while the
+provider continues the same turn. The live timing cursor advances when the
+current provider turn confirms the input is in context. Work blocks and tool
+results already open keep their original start times. The recorder can retain
+a verified input's time within the provider turn without creating a second
+visible message. Later scans use that time when reconstructing the next
+work span.
 
 Provider delivery is separate. A Claude Code user record can supply exact keys
 for both its main UUID and merged sends. Antigravity can accept an original

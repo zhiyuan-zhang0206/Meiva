@@ -18,6 +18,7 @@ from base.agents.runtime_events.model import (
     IndexedEvent,
     SealBatch,
     SealEvent,
+    UntimedRecoveredEvent,
     key_bytes,
     publication_receipt_digest,
 )
@@ -112,22 +113,22 @@ def external_input_pickup_key(agent: int, inbound_id: int) -> str:
 
 # meiva:link agent/graph/docs/harness-foreground.md
 def external_input_pickup_event(
-    agent: int, scope: TimelineScope, inbound_id: int, at: datetime
-) -> IndexedEvent:
-    kind = RuntimeEventKind.INPUT_ACK
-    return IndexedEvent(
-        epoch=scope.epoch,
-        context_id=scope.context_id,
-        kind=kind,
-        source_key=external_input_pickup_key(agent, inbound_id),
-        semantic_digest=anchor_digest({"inbound_id": inbound_id, "phase": "pickup"}),
-        provenance=RuntimeProvenance.INBOUND,
-        visible=True,
-        block_id=timeline_id(_PICKUP_SOURCE, f"{agent}/{inbound_id}"),
-        fact_ref=inbound_id,
-        started_at=at,
-        ended_at=at,
-    )
+    agent: int, scope: TimelineScope, inbound_id: int, at: datetime | None
+) -> SealEvent:
+    fields = {
+        "epoch": scope.epoch,
+        "context_id": scope.context_id,
+        "kind": RuntimeEventKind.INPUT_ACK,
+        "source_key": external_input_pickup_key(agent, inbound_id),
+        "semantic_digest": anchor_digest({"inbound_id": inbound_id, "phase": "pickup"}),
+        "provenance": RuntimeProvenance.INBOUND,
+        "visible": True,
+        "block_id": timeline_id(_PICKUP_SOURCE, f"{agent}/{inbound_id}"),
+        "fact_ref": inbound_id,
+    }
+    if at is None:
+        return UntimedRecoveredEvent.model_validate(fields)
+    return IndexedEvent.model_validate({**fields, "started_at": at, "ended_at": at})
 
 
 def external_timeline_origin(epoch: int, harness: str, session_id: str) -> str:
