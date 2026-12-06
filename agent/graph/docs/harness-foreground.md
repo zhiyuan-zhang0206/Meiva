@@ -15,6 +15,18 @@ over: it waits and goes along with the next input that is not passive. That hold
 batch whose only row that is not passive has no text hands over just its synthetic inputs, and its passive rows
 are returned to the queue to wait.
 
+A first wake with a live leased bridge may use an ordinary inbox peek
+when the queue contains a deliverable head and every outstanding row is
+ordinary pending input. Any claimed work, lifecycle/control row or known
+session mismatch goes through the regular dispatcher and recovery checks.
+The ordinary peek is a scheduling hint. Before preparation can change
+state and before the foreground subscribes, the current writer locks
+the owner and checks the queue again. If new
+control work or an unresolved claim appeared, the driver returns to the
+regular dispatcher without settling the control or marking any input
+picked up. The provider record reconciliation, ordered reservation and
+restart check at dispatch authorization still run.
+
 A leased hosted runtime opens the writable reservation transaction and
 takes the owner and active-route locks in one PostgreSQL exchange. The
 owner and route are still read by consecutive statements, so a route
