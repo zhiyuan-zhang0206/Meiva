@@ -53,6 +53,7 @@ def open_thread_request(
     model: str | None,
     approval_policy: str,
     sandbox: str,
+    exclude_turns: bool = False,
 ) -> tuple[str, JsonObject]:
     params: JsonObject = {
         "cwd": cwd,
@@ -63,6 +64,8 @@ def open_thread_request(
     if model:
         params["model"] = model
     if resume:
+        if exclude_turns:
+            params["excludeTurns"] = True
         return ("thread/resume", {"threadId": resume, **params})
     return ("thread/start", params)
 

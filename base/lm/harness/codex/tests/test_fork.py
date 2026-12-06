@@ -72,6 +72,7 @@ async def test_first_start_clones_the_sources_thread_then_resumes_the_clone(
         }
         resume_params = server.params_for("thread/resume")[0]
         assert resume_params["threadId"] == CLONE
+        assert "excludeTurns" not in resume_params
         assert resume_params["cwd"] == str(tmp_path)
         assert resume_params["sandbox"] == "danger-full-access"
         bound = await harness.wait_for(lambda event: isinstance(event, SessionBound))

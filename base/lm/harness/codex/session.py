@@ -242,6 +242,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                 model=self.config.model,
                 approval_policy=self.config.approval_policy,
                 sandbox=self.config.sandbox,
+                exclude_turns=evidence is None,
             )
         )
         opened = OpenedThread.of(
