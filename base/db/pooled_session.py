@@ -69,6 +69,10 @@ PG_STATEMENT_TIMEOUT_SET_SQL = f"SET statement_timeout = {_STATEMENT_TIMEOUT_MS}
 PG_WORK_TRANSACTION_SQL: LiteralString = (
     f"SET LOCAL search_path TO DEFAULT; SET LOCAL statement_timeout TO {_STATEMENT_TIMEOUT_MS}"
 )
+PG_WORK_PIPELINE_OPTIONS: tuple[LiteralString, LiteralString] = (
+    "SET search_path TO DEFAULT",
+    f"SET statement_timeout TO {_STATEMENT_TIMEOUT_MS}",
+)
 # meiva:note
 # The session-level scrub that makes a pooled backend safe to borrow. RESET ALL
 # clears every session GUC another borrower may have left behind (the 2026-09-02

@@ -1,12 +1,15 @@
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable, Generator
+from contextlib import asynccontextmanager, contextmanager
 from typing import Self, override
 
 from psycopg import (
     AsyncConnection,
     AsyncCursor,
+    AsyncPipeline,
     Connection,
     Cursor,
     InternalError,
+    Pipeline,
     errors,
     generators,
     pq,
@@ -14,10 +17,31 @@ from psycopg import (
 from psycopg.abc import Params, PQGen, Query, QueryNoTemplate
 from psycopg.pq.abc import PGconn, PGresult
 
-from base.db.pooled_session import PG_WORK_TRANSACTION_SQL
+from base.db.pooled_session import PG_WORK_PIPELINE_OPTIONS, PG_WORK_TRANSACTION_SQL
 
 _WORK_OPTIONS = tuple(option.encode() for option in PG_WORK_TRANSACTION_SQL.split("; "))
+_PIPELINE_WORK_OPTIONS = tuple(option.encode() for option in PG_WORK_PIPELINE_OPTIONS)
 _IDLE = pq.TransactionStatus.IDLE
+
+
+class _WorkPipeline(Pipeline):
+    @override
+    def _exit_gen(self) -> PQGen[None]:
+        try:
+            self._enqueue_sync()
+            yield from self._communicate_gen()
+        finally:
+            yield from self._fetch_gen(flush=False)
+
+
+class _AsyncWorkPipeline(AsyncPipeline):
+    @override
+    def _exit_gen(self) -> PQGen[None]:
+        try:
+            self._enqueue_sync()
+            yield from self._communicate_gen()
+        finally:
+            yield from self._fetch_gen(flush=False)
 
 
 def _begin_work(pgconn: PGconn, begin: bytes) -> PQGen[PGresult]:
@@ -55,6 +79,35 @@ class WorkConnection[Row](Connection[Row]):
         yield from _initialize_pipeline(self)
         yield from super()._start_query()
 
+    @override
+    @contextmanager
+    def pipeline(self) -> Generator[Pipeline]:
+        with self.lock:
+            self._check_connection_ok()
+            if (pipeline := self._pipeline) is None:
+                pipeline = self._pipeline = _WorkPipeline(self)
+        try:
+            with pipeline:
+                yield pipeline
+        finally:
+            if pipeline.level == 0:
+                with self.lock:
+                    if pipeline is self._pipeline:
+                        self._pipeline = None
+
+    @override
+    @contextmanager
+    def _pipeline_nolock(self) -> Generator[Pipeline]:
+        if self._pipeline is not None:
+            raise InternalError("cannot open an unguarded pipeline while another is active")
+        pipeline = self._pipeline = _WorkPipeline(self, _no_lock=True)
+        try:
+            with pipeline:
+                yield pipeline
+        finally:
+            if pipeline.level == 0 and pipeline is self._pipeline:
+                self._pipeline = None
+
 
 class AsyncWorkConnection[Row](AsyncConnection[Row]):
     work_policy = False
@@ -80,6 +133,35 @@ class AsyncWorkConnection[Row](AsyncConnection[Row]):
         yield from _initialize_pipeline(self)
         yield from super()._start_query()
 
+    @override
+    @asynccontextmanager
+    async def pipeline(self) -> AsyncGenerator[AsyncPipeline]:
+        async with self.lock:
+            self._check_connection_ok()
+            if (pipeline := self._pipeline) is None:
+                pipeline = self._pipeline = _AsyncWorkPipeline(self)
+        try:
+            async with pipeline:
+                yield pipeline
+        finally:
+            if pipeline.level == 0:
+                async with self.lock:
+                    if pipeline is self._pipeline:
+                        self._pipeline = None
+
+    @override
+    @asynccontextmanager
+    async def _pipeline_nolock(self) -> AsyncGenerator[AsyncPipeline]:
+        if self._pipeline is not None:
+            raise InternalError("cannot open an unguarded pipeline while another is active")
+        pipeline = self._pipeline = _AsyncWorkPipeline(self, _no_lock=True)
+        try:
+            async with pipeline:
+                yield pipeline
+        finally:
+            if pipeline.level == 0 and pipeline is self._pipeline:
+                self._pipeline = None
+
 
 type WorkLink[Row] = WorkConnection[Row] | AsyncWorkConnection[Row]
 
@@ -104,7 +186,7 @@ def _initialize_pipeline[Row](conn: WorkLink[Row]) -> PQGen[None]:
         and conn.pgconn.transaction_status == _IDLE
         and not pipeline.result_queue
     ):
-        for option in _WORK_OPTIONS:
+        for option in _PIPELINE_WORK_OPTIONS:
             yield from conn._exec_command(option)
 
 

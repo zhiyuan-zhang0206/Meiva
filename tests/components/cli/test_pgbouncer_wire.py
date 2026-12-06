@@ -639,10 +639,12 @@ async def test_async_pool_protects_work_and_preserves_pipeline_sync_boundaries(
         _two_backend_transactions(pooled) as (first, second, use_second),
     ):
         db = Database(replace(_pooled_config(pooled), pgbouncer_enabled=True), gate=database_gate)
+        notices: list[psycopg.errors.Diagnostic] = []
         async with (
             db.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=5) as pool,
             pool.connection() as conn,
         ):
+            conn.add_notice_handler(notices.append)
             original = await (await conn.execute(_WORK_SETTINGS)).fetchone()
             assert original == (first, '"$user", public', "1min")
             use_second()
@@ -668,6 +670,7 @@ async def test_async_pool_protects_work_and_preserves_pipeline_sync_boundaries(
                     result = await conn.execute(_WORK_SETTINGS)
                     await pipeline.sync()
                     assert await result.fetchone() == (second, '"$user", public', "1min")
+        assert [n for n in notices if n.sqlstate == "25P01"] == []
 
 
 async def test_cancelled_autocommit_work_leaves_the_pool_usable(
