@@ -41,8 +41,11 @@ pickup keeps the prior turn closed even when it was indexed after the pickup.
 A previously displayed, completed reply keeps its position through an exact
 turn and block seal when the browser witnessed it before pickup. A retained
 host observation tying the sealed reply to a specific pickup also preserves
-this order on reload. The shared Markdown renderer determines whether
-candidate syntax contains drawable content. When neither exact observation
+this order on reload. An exact later work block observed in the same turn can preserve the reply
+between two work sections. A late seal's timestamp remains available on the
+canonical event and does not affect that placement. When the reply lacks a
+usable work anchor, the pickup is the only ordering constraint. The shared Markdown renderer determines whether candidate syntax
+contains drawable content. When neither exact observation
 is available, the interface preserves canonical reply order. Work timing
 keeps the provider item timestamps and the visual section timing separate.
 Additional queued inputs leave the current work block active. `tests/e2e/visual/test_pending_pickup.py` covers arrival and claim on an

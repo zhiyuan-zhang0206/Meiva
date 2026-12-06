@@ -79,6 +79,7 @@ class EventRow:
     timed_human_pickup: bool = False
     reply_before_pickup_id: int | None = None
     reply_order_digest: str | None = None
+    reply_before_work_block_id: UUID | None = None
 
     @property
     def has_inbox_input(self) -> bool:
@@ -96,6 +97,7 @@ class EventRow:
         source_identity: RuntimeSourceIdentity | None = None,
         kind: RuntimeEventKind | None = None,
         reply_before_pickup_id: int | None = None,
+        reply_before_work_block_id: UUID | None = None,
     ) -> RuntimeEventV2:
         if body is None and kind is None:
             body = self._control_body()
@@ -124,6 +126,9 @@ class EventRow:
             body=body,
             source_identity=source_identity,
             reply_before_pickup_id=reply_before_pickup_id,
+            reply_before_work_block_id=None
+            if reply_before_work_block_id is None
+            else str(reply_before_work_block_id),
         )
 
     def _control_body(self) -> RuntimeEventBody | None:
@@ -388,12 +393,11 @@ def page(
                            CASE WHEN e.kind='input_ack' AND e.block_id IS NOT NULL
                                      AND e.turn_id IS NULL AND e.provenance='inbound'
                                      AND e.started_at=e.ended_at
-                                THEN EXISTS (
-                                    SELECT 1 FROM inbound_messages i
-                                    WHERE i.id=e.fact_ref AND i.agent_id=e.agent_id
-                                      AND i.kind='chat' AND i.source='user'
+                                THEN (
+                                    SELECT i.source='user' FROM inbound_messages i
+                                    WHERE i.id=e.fact_ref AND i.agent_id=e.agent_id AND i.kind='chat'
                                 )
-                                ELSE false END AS timed_human_pickup
+                           END AS human_pickup
                     FROM agent_runtime_events e
                     WHERE e.agent_id=%s AND e.visible
                       AND (%s::integer IS NULL OR e.epoch=%s)
@@ -408,16 +412,20 @@ def page(
                           )
                       )
                 ), page_rows AS (
-                    (SELECT {columns}, timed_human_pickup FROM page_source WHERE seq BETWEEN %s AND %s)
+                    (SELECT {columns}, human_pickup FROM page_source WHERE seq BETWEEN %s AND %s)
                     UNION ALL
-                    (SELECT {columns}, timed_human_pickup FROM page_source
-                     WHERE seq >= %s AND seq < %s ORDER BY seq DESC LIMIT 1)
+                    (SELECT {columns}, human_pickup FROM page_source
+                     WHERE seq >= %s AND seq < %s AND human_pickup IS DISTINCT FROM false
+                     ORDER BY seq DESC LIMIT 1)
                 )
-                SELECT {output_columns}, r.timed_human_pickup,
-                       o.reply_before_pickup_id, o.reply_order_digest
+                SELECT {output_columns}, r.human_pickup IS TRUE AS timed_human_pickup,
+                       o.reply_before_pickup_id, o.reply_order_digest, o.reply_before_work_block_id
                 FROM page_rows r
                 LEFT JOIN LATERAL (
-                    SELECT p.fact_ref AS reply_before_pickup_id, f.content_digest AS reply_order_digest
+                    SELECT p.fact_ref AS reply_before_pickup_id, f.content_digest AS reply_order_digest,
+                           CASE WHEN split_part(f.fact_key,':',5) LIKE '1-%%' THEN
+                               substring(split_part(f.fact_key,':',5) from 3)::uuid
+                           END AS reply_before_work_block_id
                     FROM runtime_source_facts f
                     CROSS JOIN LATERAL (
                         SELECT concat(%s::text, r.context_id, ':', r.turn_id, ':', r.block_id, ':') AS prefix
@@ -433,7 +441,7 @@ def page(
                       AND p.seq>%s AND p.seq<r.seq AND p.visible AND p.kind='input_ack'
                       AND p.provenance='inbound' AND p.turn_id IS NULL
                       AND p.epoch=r.epoch AND p.context_id=r.context_id
-                    ORDER BY f.fact_key LIMIT 1
+                    ORDER BY p.seq, reply_before_work_block_id NULLS LAST LIMIT 1
                 ) o ON true
                 ORDER BY r.seq
                 """

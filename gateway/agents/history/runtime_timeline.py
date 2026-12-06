@@ -539,12 +539,14 @@ def _settled_event(
     body = (
         event_body(presented_kind or RuntimeEventKind(row.kind), item) if item is not None else None
     )
+    pickup = _verified_reply_pickup(row, body)
     return row.event(
         body,
         state=entry.body_state if entry is not None else None,
         source_identity=_source_identity(item),
         kind=presented_kind,
-        reply_before_pickup_id=_verified_reply_pickup(row, body),
+        reply_before_pickup_id=pickup,
+        reply_before_work_block_id=None if pickup is None else row.reply_before_work_block_id,
     )
 
 

@@ -54,10 +54,13 @@ When a human input is picked up, the host can save a display-order fact for an
 exact reply block it already observed completing in the same turn. The fact
 pairs the reply with the durable pickup and records a digest of its projected
 body. A V2 reply can then name that pickup even when the provider record was
-indexed later or the pickup falls on another retained page. The gateway checks
-the resolved reply body against the digest and the browser applies its ordinary
-Markdown visibility rules. This records host chronology, without an individual
-browser read receipt. It carries no delivery or publication authority.
+indexed later or the pickup falls on another retained page. New facts can name
+the next identified work block that the same host observed after explicit reply
+completion and before pickup. Older facts carry the order relative to the pickup
+alone. The
+gateway checks the resolved reply body against the digest and the browser applies
+its ordinary Markdown visibility rules. This records host chronology, without an
+individual browser read receipt. It carries no delivery or publication authority.
 
 External harness timelines are projected on demand from each CLI's session record
 (`base/agents/history/transcript_timeline/`, ids `h<offset>.<n>`; see

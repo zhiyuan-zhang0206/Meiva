@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -347,10 +348,17 @@ async def test_cold_reply_order_needs_a_completed_live_block_before_pickup(
     opening, bridge = "opening", "live-turn"
     _ = await observer.observe(TurnStarted(bridge, TurnOrigin.INPUT, (opening,), 1), session)
     text = "<!-- metadata -->\n\nA visible reply"
+    _ = await observer.observe(ReasoningDelta(bridge, "First work segment", "work-before"), session)
+    timers.advance(11)
     _ = await observer.observe(AssistantText(bridge, text, block="agy:20", generation=1), session)
     _ = await observer.observe(TextDelta(bridge, text, "agy:30"), session)
     _ = await observer.observe(TextBlockCompleted(bridge, "agy:30", "reply"), session)
     _ = await observer.observe(TextDelta(bridge, text, "agy:40"), session)
+    _ = await observer.observe(TextDelta(bridge, text, "agy:90"), session)
+    _ = await observer.observe(ReasoningDelta(bridge, "Second work segment", "work-after"), session)
+    timers.advance(3)
+    _ = await observer.observe(AssistantText(bridge, text, block="agy:30", generation=1), session)
+    _ = await observer.observe(AssistantText(bridge, text, block="agy:90", generation=1), session)
     _ = await observer.observe(
         AssistantText(bridge, text, block="agy:50", generation=1, record_only=True), session
     )
@@ -361,7 +369,10 @@ async def test_cold_reply_order_needs_a_completed_live_block_before_pickup(
     selected = next(
         row for row in await reserve_head_batch(ctx, agent, direct=True) if row.id in users
     )
+    timers.advance(6)
     _ = await _mark(ctx, agent, Handed.from_claim(selected))
+    timers.advance(2)
+    sealed_end = timers.now()
     _ = await observer.observe(AssistantText(bridge, text, block="agy:70", generation=1), session)
     await observer.finish(force=True)
 
@@ -386,9 +397,9 @@ async def test_cold_reply_order_needs_a_completed_live_block_before_pickup(
             block_pos=0,
             anchor_digest="a" * 64,
             started_at=timers.now(),
-            ended_at=timers.now(),
+            ended_at=sealed_end,
         )
-        for offset in (20, 30, 40, 50, 60, 70, 80)
+        for offset in (20, 30, 40, 50, 60, 70, 80, 90)
     ]
     async with aops_pool.connection() as conn, conn.transaction():
         _ = await lock_runtime_writer(conn, owner)
@@ -403,14 +414,31 @@ async def test_cold_reply_order_needs_a_completed_live_block_before_pickup(
         last=head,
         include_reply_order=True,
     )
-    assert [row.kind for row in reply_page] == ["reply"] * len(events)
+    _assert_reply_order(
+        reply_page, selected.id, text, timeline_id(origin, "work-after"), sealed_end
+    )
+
+
+def _assert_reply_order(
+    reply_page: Sequence[reader.EventRow],
+    inbound_id: int,
+    text: str,
+    next_work: UUID,
+    sealed_end: datetime,
+) -> None:
+    assert [row.kind for row in reply_page] == ["reply"] * 8
     assert [row.reply_before_pickup_id for row in reply_page] == [
-        selected.id,
-        selected.id,
+        inbound_id,
+        inbound_id,
         None,
         None,
         None,
         None,
         None,
+        inbound_id,
     ]
     assert reply_page[0].reply_order_digest == reply_text_digest(text)
+    assert [(row.reply_before_work_block_id, row.ended_at) for row in reply_page] == [
+        (anchor, sealed_end)
+        for anchor in (next_work, next_work, None, None, None, None, None, None)
+    ]

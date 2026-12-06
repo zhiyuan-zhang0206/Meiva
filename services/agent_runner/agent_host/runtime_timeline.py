@@ -31,7 +31,10 @@ from base.agents.runtime_events.record_publication import (
     REQUIRED_RECORD_INPUT,
     record_publication_start,
 )
-from base.agents.runtime_events.reply_order import remember_replies_before_pickup
+from base.agents.runtime_events.reply_order import (
+    ObservedReplyOrder,
+    remember_replies_before_pickup,
+)
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
 from base.agents.runtime_events.timing import (
     MAX_TIMELINE_OBSERVATIONS,
@@ -137,7 +140,7 @@ class CompletedReplies:
     origin: str
     generation: int
     turn_id: UUID
-    digests: Mapping[UUID, str]
+    observations: Mapping[UUID, ObservedReplyOrder]
 
 
 async def seal_external_pickup(
@@ -163,7 +166,7 @@ async def seal_external_pickup(
             completed.generation,
             completed.turn_id,
             [key_bytes(event.source_key) for event in events],
-            completed.digests,
+            completed.observations,
         )
     return head
 

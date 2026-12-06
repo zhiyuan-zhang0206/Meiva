@@ -1,9 +1,16 @@
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from uuid import UUID
 
 from psycopg import AsyncConnection
 
 REPLY_BEFORE_PICKUP = "timeline-reply-before-pickup:"
+
+
+@dataclass(frozen=True)
+class ObservedReplyOrder:
+    digest: str
+    before_work_block: UUID | None
 
 
 async def remember_replies_before_pickup(
@@ -15,7 +22,7 @@ async def remember_replies_before_pickup(
     process_generation: int,
     turn: UUID,
     pickup_keys: Sequence[bytes],
-    replies: Mapping[UUID, str],
+    replies: Mapping[UUID, ObservedReplyOrder],
 ) -> None:
     if not replies:
         return
@@ -24,7 +31,9 @@ async def remember_replies_before_pickup(
         INSERT INTO runtime_source_facts
             (binding_id, source_kind, fact_key, content_digest, source_offset)
         SELECT b.binding_id, 'record',
-            concat(%s::text, p.context_id, ':', %s::uuid, ':', r.block, ':', lpad(p.seq::text,19,'0')),
+            concat(%s::text, p.context_id, ':', %s::uuid, ':', r.block, ':',
+                CASE WHEN r.before_work_block IS NOT NULL THEN '1-' || r.before_work_block::text || ':' END,
+                lpad(p.seq::text,19,'0')),
             r.digest, w.complete_position
         FROM runtime_record_bindings b
         JOIN runtime_source_watermarks w USING (binding_id)
@@ -37,7 +46,7 @@ async def remember_replies_before_pickup(
               AND e.started_at=e.ended_at AND i.kind='chat' AND i.source='user'
             ORDER BY e.seq LIMIT 1
         ) p
-        CROSS JOIN unnest(%s::uuid[], %s::text[]) AS r(block,digest)
+        CROSS JOIN unnest(%s::uuid[], %s::text[], %s::uuid[]) AS r(block,digest,before_work_block)
         WHERE b.agent_id=%s AND b.epoch=%s AND b.state='active' AND w.source_kind='record'
           AND b.process_generation=%s AND concat(b.epoch, '/', b.harness, '/', b.session_id)=%s
         ON CONFLICT DO NOTHING
@@ -48,7 +57,8 @@ async def remember_replies_before_pickup(
             context,
             list(pickup_keys),
             list(replies),
-            list(replies.values()),
+            [reply.digest for reply in replies.values()],
+            [reply.before_work_block for reply in replies.values()],
             agent_id,
             epoch,
             process_generation,

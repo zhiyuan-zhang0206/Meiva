@@ -78,6 +78,7 @@ def _pickup(
     *,
     source: str,
     at: datetime | None,
+    seq: int = 3,
 ) -> None:
     inbound = conn.execute(
         "INSERT INTO inbound_messages(agent_id,kind,source,content,status,payload) "
@@ -88,11 +89,12 @@ def _pickup(
     _ = conn.execute(
         "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,"
         "semantic_digest,provenance,visible,quote_eligible,block_id,fact_ref,started_at,ended_at) "
-        "VALUES(%s,3,1,%s,'input_ack',%s,%s,'inbound',true,false,%s,%s,%s,%s)",
+        "VALUES(%s,%s,1,%s,'input_ack',%s,%s,'inbound',true,false,%s,%s,%s,%s)",
         (
             agent,
+            seq,
             context,
-            key_bytes(source_key(agent, "pickup", "3", "input_ack")),
+            key_bytes(source_key(agent, "pickup", str(seq), "input_ack")),
             bytes(32),
             uuid4(),
             inbound[0],
@@ -278,3 +280,31 @@ def test_page_boundary_uses_the_nearest_visible_predecessor_within_retention(
             assert [
                 (entry["turn_id"], entry["started_at"]) for entry in body.get("turn_openings", [])
             ] == ([(str(turn), "2026-12-05T00:00:10.000Z")] if expects_seed else [])
+
+
+@pytest.mark.parametrize("intervening", ["nonhuman-pickup", "other-turn-opening"])
+def test_split_page_preserves_opening_across_nonhuman_pickup_only(
+    db_conn: psycopg.Connection, intervening: str
+) -> None:
+    agent = seed_agent(db_conn)
+    context, turn = uuid4(), uuid4()
+    _seed_case(db_conn, agent, context, turn, "earlier", head=6)
+    with db_conn.transaction():
+        if intervening == "nonhuman-pickup":
+            _pickup(db_conn, agent, context, source="agent:1", at=_instant(24), seq=4)
+        else:
+            _opening(
+                db_conn, agent, context, uuid4(), seq=4, epoch=1, started=_instant(24), visible=True
+            )
+    path = f"/api/agents/{agent}/timeline/v2"
+    with gateway_test_client() as client:
+        whole = client.get(f"{path}?limit=4").json()
+        newer = client.get(f"{path}?limit=2").json()
+        older = client.get(f"{path}?limit=2&before_seq=5").json()
+        assert [row["seq"] for row in whole["items"]] == ["3", "4", "5", "6"]
+        assert older["items"] + newer["items"] == whole["items"]
+        assert len(whole["turn_openings"]) == 1
+        assert whole["turn_openings"][0]["started_at"] == "2026-12-05T00:00:10.000Z"
+        assert newer.get("turn_openings", []) == (
+            whole["turn_openings"] if intervening == "nonhuman-pickup" else []
+        )

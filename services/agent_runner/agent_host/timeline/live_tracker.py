@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
 
@@ -12,6 +12,7 @@ from base.agents.runtime_events.live_drafts import (
     select_eviction_key,
     write_live_drafts,
 )
+from base.agents.runtime_events.reply_order import ObservedReplyOrder
 from base.agents.runtime_events.timing import (
     BlockIdentity,
     BlockObservation,
@@ -47,6 +48,13 @@ def _chunk_text(text: str) -> list[str]:
     return [text[start : start + _CHUNK_SIZE] for start in range(0, len(text), _CHUNK_SIZE)]
 
 
+@dataclass(frozen=True, slots=True)
+class _CompletedText:
+    text: str
+    order: int
+    before_work_block: UUID | None = None
+
+
 @dataclass(slots=True)
 class DraftState:
     block_id: str | None
@@ -55,8 +63,8 @@ class DraftState:
     ended_at: datetime | None = None
     seq: int = 0
     text: str = ""
-    confirmed_reply_text: str | None = None
-    reply_block_completed: str | None = None
+    confirmed_reply: _CompletedText | None = None
+    reply_block_completed: _CompletedText | None = None
     done: bool = False
     source: str | None = None
     inbound_id: int | None = None
@@ -80,6 +88,32 @@ class DraftState:
         )
 
 
+def _observed_reply_order(state: DraftState, mode: UserDeliveryMode) -> ObservedReplyOrder | None:
+    stopped = state.reply_block_completed
+    observed = state.confirmed_reply or stopped
+    if observed is None:
+        return None
+    body, visible = resolve_agent_reply(
+        observed.text, non_human_wake=False, delivery_mode=mode.value
+    )
+    if not visible:
+        return None
+    digest = reply_text_digest(body)
+    if stopped is not None and stopped.order < observed.order:
+        earlier, earlier_visible = resolve_agent_reply(
+            stopped.text, non_human_wake=False, delivery_mode=mode.value
+        )
+        if earlier_visible and reply_text_digest(earlier) == digest:
+            return ObservedReplyOrder(digest, stopped.before_work_block)
+    return ObservedReplyOrder(digest, observed.before_work_block)
+
+
+def _with_work_anchor(completed: _CompletedText | None, work: UUID) -> _CompletedText | None:
+    if completed is not None and completed.before_work_block is None:
+        return replace(completed, before_work_block=work)
+    return completed
+
+
 class LiveBlockTracker:
     def __init__(
         self,
@@ -99,6 +133,8 @@ class LiveBlockTracker:
         self._observations = observations
         self._blocks: dict[tuple[str | None, TimelineDraftKind], DraftState] = {}
         self._committed: dict[tuple[str | None, TimelineDraftKind], None] = {}
+        self._observation_order = 0
+        self._awaiting_reply_anchor: set[str] = set()
         self._open_unkeyed: dict[TimelineDraftKind, str] = {}
         self._active_streaming: dict[TimelineDraftKind, str | None] = {}
         self._unkeyed_counter = 0
@@ -123,6 +159,8 @@ class LiveBlockTracker:
             if state.done and key in sealed:
                 del self._blocks[key]
                 self._committed[key] = None
+                if state.kind == "reply" and state.block_id is not None:
+                    self._awaiting_reply_anchor.discard(state.block_id)
                 if len(self._committed) > _MAX_DRAFT_BLOCKS:
                     del self._committed[next(iter(self._committed))]
 
@@ -219,27 +257,46 @@ class LiveBlockTracker:
         state = self._blocks.get((block_id, "reply"))
         if state is None or state.ended_at is None:
             return
-        if state.confirmed_reply_text == text:
+        if state.confirmed_reply is not None and state.confirmed_reply.text == text:
             return
-        state.confirmed_reply_text = text
+        state.confirmed_reply = _CompletedText(text, self._next_observation())
+        self._awaiting_reply_anchor.add(block_id)
         self._observe(state, initial=False, reply_digest=reply_text_digest(text))
 
     def note_reply_block_completed(self, block_id: str) -> None:
-        if (state := self._blocks.get((block_id, "reply"))) is not None:
-            state.reply_block_completed = state.text
+        state = self._blocks.get((block_id, "reply"))
+        if state is not None and state.reply_block_completed is None:
+            state.reply_block_completed = _CompletedText(state.text, self._next_observation())
+            self._awaiting_reply_anchor.add(block_id)
 
-    def completed_reply_digests(self, mode: UserDeliveryMode) -> dict[UUID, str]:
-        digests: dict[UUID, str] = {}
+    def completed_reply_observations(
+        self, mode: UserDeliveryMode
+    ) -> dict[UUID, ObservedReplyOrder]:
+        replies: dict[UUID, ObservedReplyOrder] = {}
         for (block, kind), state in self._blocks.items():
             if kind != "reply" or block is None or not state.done:
                 continue
-            text = state.confirmed_reply_text or state.reply_block_completed or ""
-            body, visible = resolve_agent_reply(
-                text, non_human_wake=False, delivery_mode=mode.value
-            )
-            if visible:
-                digests[UUID(block)] = reply_text_digest(body)
-        return digests
+            if (observed := _observed_reply_order(state, mode)) is not None:
+                replies[UUID(block)] = observed
+        return replies
+
+    def _anchor_completed_replies(self, block_id: str | None, kind: TimelineDraftKind) -> None:
+        if not self._awaiting_reply_anchor or kind not in ("reasoning", "tool_call"):
+            return
+        if block_id is None or block_id.startswith("live_"):
+            self._awaiting_reply_anchor.clear()
+            return
+        work = UUID(block_id)
+        for reply in self._awaiting_reply_anchor:
+            state = self._blocks.get((reply, "reply"))
+            if state is not None:
+                state.confirmed_reply = _with_work_anchor(state.confirmed_reply, work)
+                state.reply_block_completed = _with_work_anchor(state.reply_block_completed, work)
+        self._awaiting_reply_anchor.clear()
+
+    def _next_observation(self) -> int:
+        self._observation_order += 1
+        return self._observation_order
 
     def _observe(
         self, state: DraftState, *, initial: bool, reply_digest: str | None = None
@@ -497,6 +554,8 @@ class LiveBlockTracker:
         evicted_id, evicted_kind = victim
         if evicted_id is not None:
             self._clear_streaming_refs(evicted_kind, evicted_id)
+            if evicted_kind == "reply":
+                self._awaiting_reply_anchor.discard(evicted_id)
         return True
 
     def _state_for(
@@ -521,6 +580,7 @@ class LiveBlockTracker:
             started_at = self.timing.start_for(
                 kind, call_key=call_key if call_key is not None else block_id
             )
+        self._anchor_completed_replies(block_id, kind)
         state = DraftState(block_id=block_id, kind=kind, started_at=started_at)
         self._blocks[key] = state
         return state

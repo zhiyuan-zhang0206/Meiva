@@ -337,7 +337,7 @@ class ExternalDrafts:
                 turn.origin,
                 turn.process_generation,
                 turn.event_id,
-                tracker.completed_reply_digests(UserDeliveryMode(scope.mode)),
+                tracker.completed_reply_observations(UserDeliveryMode(scope.mode)),
             )
             if at is not None and turn is not None and tracker is not None and turn.scope == scope
             else None

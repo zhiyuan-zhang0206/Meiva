@@ -14555,6 +14555,19 @@
             ],
             "title": "Reply Before Pickup Id",
             "description": "Human input whose pickup followed the host's observed completion of this reply."
+          },
+          "reply_before_work_block_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply Before Work Block Id",
+            "description": "Exact work block observed after this reply and before the identified pickup."
           }
         },
         "additionalProperties": false,
