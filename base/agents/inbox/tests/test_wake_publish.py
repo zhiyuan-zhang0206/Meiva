@@ -17,7 +17,8 @@ from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster import redis_channel_prefix
 from base.config import settings
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus, event_bus_config_from_settings
 from base.events.live.redis_listener import RedisInboundListener
 from base.events.live.tests.fakes import sync_redis_factory

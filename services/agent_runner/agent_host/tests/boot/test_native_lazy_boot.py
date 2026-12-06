@@ -13,7 +13,7 @@ from base.agents.model.birth_config import (
     EXTERNAL_PREPARATION_BIRTH_VERSION,
     EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
 )
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 
 
 def _run_probe(

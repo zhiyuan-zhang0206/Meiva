@@ -21,7 +21,7 @@ import psycopg
 import pytest
 
 from base.clock import SYSTEM_TIMERS
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl, Signalled

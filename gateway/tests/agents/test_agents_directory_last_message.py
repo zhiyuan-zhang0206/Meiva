@@ -118,7 +118,7 @@ class TestList:
     def test_directory_cards_omit_detail_only_fields(
         self, db_conn: psycopg.Connection, harness: Harness
     ) -> None:
-        from base.db import create_agent
+        from base.db.tests.identity_rows import create_agent
 
         agent_id = create_agent(db_conn)
         with db_conn.cursor() as cur:
@@ -154,7 +154,7 @@ class TestList:
     def test_directory_and_detail_expose_harness_capabilities(
         self, db_conn: psycopg.Connection, harness: Harness
     ) -> None:
-        from base.db import create_agent
+        from base.db.tests.identity_rows import create_agent
 
         agent_id = create_agent(db_conn)
         with db_conn.cursor() as cur:
@@ -263,7 +263,7 @@ class TestList:
 
 class TestGetLastMessage:
     def test_any_agent_can_query_unrelated_agent(self, db_conn: psycopg.Connection) -> None:
-        from base.db import create_agent
+        from base.db.tests.identity_rows import create_agent
 
         agent_a = create_agent(db_conn)
         agent_b = create_agent(db_conn)
@@ -291,7 +291,7 @@ class TestGetLastMessage:
     def test_eval_isolated_caller_is_denied(
         self, db_conn: psycopg.Connection, isolation_column: str
     ) -> None:
-        from base.db import create_agent
+        from base.db.tests.identity_rows import create_agent
 
         target_id = create_agent(db_conn)
         caller_id = create_agent(db_conn)
@@ -325,7 +325,7 @@ class TestGetLastMessage:
         assert "eval-isolated" in resp.json()["detail"]
 
     def test_none_for_agent_without_ai_message(self, db_conn: psycopg.Connection) -> None:
-        from base.db import create_agent
+        from base.db.tests.identity_rows import create_agent
 
         agent_id = create_agent(db_conn)
         with db_conn.cursor() as cur:
@@ -344,7 +344,7 @@ class TestGetLastMessage:
         assert resp.json()["text"] is None
 
     def test_returns_last_message_text_from_column(self, db_conn: psycopg.Connection) -> None:
-        from base.db import create_agent
+        from base.db.tests.identity_rows import create_agent
 
         agent_id = create_agent(db_conn)
         with db_conn.cursor() as cur:
@@ -366,7 +366,7 @@ class TestGetLastMessage:
     def test_last_message_text_survives_without_checkpoint(
         self, db_conn: psycopg.Connection
     ) -> None:
-        from base.db import create_agent
+        from base.db.tests.identity_rows import create_agent
 
         agent_id = create_agent(db_conn)
         with db_conn.cursor() as cur:
@@ -386,7 +386,7 @@ class TestGetLastMessage:
         assert resp.json()["text"] == "pre-compact message"
 
     def test_empty_text_reads_as_none(self, db_conn: psycopg.Connection) -> None:
-        from base.db import create_agent
+        from base.db.tests.identity_rows import create_agent
 
         agent_id = create_agent(db_conn)
         with db_conn.cursor() as cur:

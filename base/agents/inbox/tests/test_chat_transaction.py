@@ -13,7 +13,8 @@ from base.agents.inbox.chat_delivery import (
     insert_chat_inbound_once,
 )
 from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.db.transaction import write_transaction
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events

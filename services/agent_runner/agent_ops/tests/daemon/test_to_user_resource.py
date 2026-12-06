@@ -14,7 +14,8 @@ import pytest
 from base.agents.to_user import read_document, to_user_limits
 from base.config import settings
 from base.daemon.http_transport import KeepAlive, start_daemon_http
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.paths import workspace_path
 from ops.to_user import read_to_user
 from services.agent_runner.agent_ops.in_flight import RequestTokens, WorkerFutures

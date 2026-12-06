@@ -15,8 +15,9 @@ from psycopg_pool import ConnectionPool
 from base.api_contracts.agent_contract import ShellKillMode
 from base.clock.tests.fakes import system_clock
 from base.daemon.loop_health import LoopProgress
-from base.db import Database, create_agent
+from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from ops.rpc_schemas import ShellInfo, ShellKillResult, ShellProbeResult
 from ops.tests.rpc_support import rpc_client

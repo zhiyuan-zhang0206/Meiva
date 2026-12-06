@@ -8,7 +8,7 @@ from typing import NamedTuple
 import psycopg
 import pytest
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.paths import workspace_path
 from base.telemetry.tests.capture.event_capture import EmittedEvents, capturing_events
 from gateway.tests.auth.gateway_config import GatewayTestClient, gateway_test_client

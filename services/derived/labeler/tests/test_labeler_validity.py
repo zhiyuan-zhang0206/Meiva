@@ -33,8 +33,8 @@ from typing import Any
 import psycopg
 import pytest
 
-from base.db import create_agent
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import recorded_events
 from base.lm.catalog import ModelCatalog

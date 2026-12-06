@@ -19,7 +19,8 @@ from base.agents.messages.inbound import BROWSER_SEND_ID_KEY
 from base.agents.runtime_events.live_drafts import RuntimeDraftSnapshot, read_live_drafts
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import system_clock
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.events.live.projection import TimelineDraft
 from base.lm.harness import (

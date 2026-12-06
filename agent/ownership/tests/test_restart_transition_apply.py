@@ -22,7 +22,8 @@ from base.agents.epochs.read import read_epochs
 from base.agents.epochs.write import birth_epoch
 from base.agents.incarnation.restart_transition import RESTART_TRANSITION, RestartTransition
 from base.agents.messages.lifecycle_text import restart_resume_note
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 

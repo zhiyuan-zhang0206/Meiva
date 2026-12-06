@@ -16,7 +16,7 @@ from base.api_contracts.agent_contract import (
 )
 from base.config import Settings, settings
 from base.config.service_read import ConfigAuthority
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.packages.tests.model_catalog import inert_keys

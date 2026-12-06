@@ -12,7 +12,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.paths import workspace_path
 from gateway.tests.auth.gateway_config import GatewayTestClient, gateway_test_client, reconfigure
 from gateway.tests.support.runner_ops.workspace_ops import (
