@@ -16,7 +16,8 @@ from psycopg_pool import ConnectionPool
 
 from base.api_contracts.agent_contract import AgentNotFound, InterruptResult
 from base.cluster import inbound_channel
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.native_process.runtime_incarnation import NATIVE_STOP_TARGET, NativeInterruptTarget
 from ops.lifecycle import interrupt_hosted_turn_op

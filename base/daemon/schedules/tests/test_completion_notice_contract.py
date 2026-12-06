@@ -23,7 +23,7 @@ from base.host.boundary.untyped import object_sequence
 
 
 def test_database_digest_reader_returns_plain_notices(db_conn: psycopg.Connection) -> None:
-    from base.db import create_agent
+    from base.db.tests.identity_rows import create_agent
 
     agent_id = create_agent(db_conn)
     now = datetime.now(UTC)

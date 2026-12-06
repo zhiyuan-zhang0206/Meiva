@@ -18,7 +18,7 @@ from base.agents.runtime_events.model import SealBatch, UntimedRecoveredEvent
 from base.agents.runtime_events.store import append_runtime_batch_locked
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
 
 

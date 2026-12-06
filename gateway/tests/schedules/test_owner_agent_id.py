@@ -4,7 +4,7 @@ import psycopg
 from fastapi.testclient import TestClient
 
 from base.api_contracts.idempotency import keyed_headers
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import recorded_events
 from gateway.tests.schedules.api_support import schedule_client

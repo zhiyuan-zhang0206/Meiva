@@ -14,6 +14,7 @@ from pathlib import Path
 import psycopg
 from psycopg.types.json import Jsonb
 
+from base.agents.observation.identity import agent_exists
 from base.agents.upload_delivery.models import (
     StagedFile,
     UploadDeliveryConflictError,
@@ -24,7 +25,6 @@ from base.agents.upload_delivery.naming import clean_filename
 from base.agents.upload_delivery.paths import agent_upload_dir, staged_path
 from base.agents.upload_delivery.storage import check_quota, lock_agent
 from base.api_contracts.agent_contract import AgentNotFound
-from base.db import agent_exists
 from base.db.rows import query_all, query_one
 from base.db.transaction import ConnectionSource, write_transaction
 from base.host.db_authority.unit import UnitIdentity

@@ -10,6 +10,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Path, Request, Response
 from fastapi.responses import FileResponse
 
+from base.agents.observation.identity import agent_exists
 from base.agents.upload_delivery import source
 from base.agents.upload_delivery.models import (
     BATCH_ID_PATTERN,
@@ -25,7 +26,6 @@ from base.agents.upload_delivery.paths import (
 from base.api_contracts.agent_contract import AgentNotFound
 from base.cluster.machine import gateway_auth_headers
 from base.cluster.machines import MachineGatewayUrlMissing, MachineNotRegistered, lookup
-from base.db import agent_exists
 from gateway.http.config import gateway_state
 
 router = APIRouter()

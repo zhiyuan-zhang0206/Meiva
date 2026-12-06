@@ -9,7 +9,7 @@ from base.agents.incarnation.tests.test_runner_role import grant_runner, runner_
 from base.agents.incarnation.tests.test_runner_role import runner_db as runner_db
 from base.agents.to_user.delivery.store import advance_seen, publish
 from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.events.notifications.catalog import QUESTION_CATEGORY, UNREAD_CATEGORY
 from base.events.notifications.publish import open_question_count, stage_open_questions
 

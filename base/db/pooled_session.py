@@ -23,6 +23,7 @@ from psycopg import sql
 from psycopg.rows import tuple_row
 
 from base.db.code_version_gate import MINIMUM_CODE_VERSION_SQL, ProcessDbGate
+from base.db.errors import retryable_connection_error
 from base.db.protocols import RestoreAbandonedError as RestoreAbandonedError
 
 # meiva:note
@@ -224,22 +225,6 @@ _CUT_BACKSTOP_S = 5.0
 def _socket_fd(conn: psycopg.Connection[object] | psycopg.AsyncConnection[object]) -> int | None:
     fd = getattr(getattr(conn, "pgconn", None), "socket", None)
     return fd if isinstance(fd, int) and fd >= 0 else None
-
-
-# meiva:note
-# True when a database failure is a transient transport drop, client-deadline cut, or
-# SQLSTATE Class 08 connection exception (excluding server-side statement/transaction
-# cancellations on caller queries).
-def retryable_connection_error(error: BaseException) -> bool:
-    return (
-        isinstance(error, RestoreAbandonedError)
-        or (type(error) is psycopg.OperationalError and error.sqlstate is None)
-        or (
-            isinstance(error, psycopg.OperationalError)
-            and error.sqlstate is not None
-            and error.sqlstate.startswith("08")
-        )
-    )
 
 
 # meiva:note

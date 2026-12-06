@@ -22,8 +22,9 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config import settings
-from base.db import Database, create_agent
+from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus, EventBusConfig
 from base.events.live.tests.fakes import async_redis_factory
 from base.events.live.tests.live_capture import snapshots_at_events

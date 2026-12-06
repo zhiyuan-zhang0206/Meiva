@@ -10,7 +10,7 @@ import pytest
 
 from base.agents.inbox.attention.store import REMINDER_SOURCE
 from base.agents.messages.kwargs import NoteTag
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from gateway.tests.auth.gateway_config import (
     gateway_test_client,
     gateway_test_process,

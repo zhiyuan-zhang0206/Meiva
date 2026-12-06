@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from base.db import agent_exists
+from base.agents.observation.identity import agent_exists
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.schemas import PendingInbound, TokenUsageResponse
 from gateway.agents.state import get_pending_messages, get_token_usage

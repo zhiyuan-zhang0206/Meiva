@@ -18,8 +18,9 @@ from base.daemon.schedules.completion_notices import (
     CompletionNotice,
     record_hourly_notice,
 )
-from base.db import Database, create_agent
+from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from ops.cluster.rpc import RpcClient
 from services.wake.heartbeat import completion_digest

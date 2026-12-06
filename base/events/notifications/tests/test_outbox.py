@@ -6,7 +6,7 @@ import psycopg
 from psycopg.rows import TupleRow
 from psycopg_pool import ConnectionPool
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.db.transaction import write_transaction
 from base.events.notifications.outbox import republish_pending
 from base.events.notifications.publish import (

@@ -97,8 +97,10 @@ value through `registry.resolve_setting`. Both fields are required and nullable.
 An unregistered harness model keeps its own ID and pinned effort.
 
 Database read failure in `agent_model_target` retains its separate historical
-contract: it logs the error and returns the caller's explicit fallback. That
-execution lookup requires a complete catalog; it does not use nullable metadata.
+contract: it logs the error and returns the caller's explicit fallback. The
+connection layer owns acquisition retries. A connection loss on the read can
+replay the read on a fresh connection. This execution lookup requires a complete
+catalog.
 
 Agent cards carry `has_pending_question` (an unresolved row with a question) and
 `has_unread_user_messages` (a delivery past the agent's seen position); there are no

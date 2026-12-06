@@ -39,8 +39,15 @@ socket) URLs and every URL while pooling is off are direct without reading it, a
 resolution reads the cluster record for those shapes. A handle built without a resolver refuses
 a direct dial.
 
-The inbound-message writes, the wake publish and the live-agent reads that once lived in this
-package are owned by [Agent inbox](../../agents/inbox/README.md).
+Agent identity and inbox operations live in the agent layer. See [Agent inbox](../../agents/inbox/README.md).
+
+The synchronous `check_connections` flag enables the driver liveness check for direct pools.
+Pools using the cluster access URL always restore the session on checkout.
+
+`retryable_connection_error` recognizes a transport drop, a restore deadline, or a
+PostgreSQL connection exception (SQLSTATE class 08). Connection acquisition and
+read replay own their retry budgets. A write may replay only when its business
+operation can reconcile an ambiguous commit using a stable receipt.
 
 Test admission and dial-fixture evidence: [Test database admission](test-database-safety.md).
 

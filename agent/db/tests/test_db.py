@@ -24,13 +24,15 @@ from psycopg_pool import AsyncConnectionPool
 from agent import db as agent_db
 from agent.db import PendingInterrupt, finalize_claimed_inbounds
 from base.agents.messages.inbound import InterruptReason
+from base.agents.observation.identity import agent_exists
 from base.agents.tests.units import spawn_agent
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
-from base.db import Database, agent_exists, create_agent, list_agents
+from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.rows import IdRow, query_one
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 
@@ -81,8 +83,10 @@ class TestCreateThread:
         # not (serial ids are no longer reset to 1 between tests — see conftest
         # `_clean_state`). Assert consecutiveness, not `== (1, 2, 3)`.
         assert (t2, t3) == (t1 + 1, t1 + 2)
-        rows = list_agents(db_conn)
-        assert [r[1] for r in rows] == [None, None, None]
+        labels = db_conn.execute(
+            "SELECT label FROM agents WHERE id = ANY(%s) ORDER BY id", ([t1, t2, t3],)
+        ).fetchall()
+        assert labels == [(None,), (None,), (None,)]
 
 
 class TestThreadExists:
