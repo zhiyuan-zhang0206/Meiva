@@ -21,13 +21,16 @@ def load_local_dump_restore_success(marker: Path) -> datetime | None:
         raise RuntimeError("logical restore drill success marker is invalid") from exc
 
 
-def record_local_dump_restore_success(now: datetime, marker: Path) -> None:
+def record_local_dump_restore_success(
+    now: datetime, marker: Path, *, targeted_reason: str | None = None
+) -> None:
     """Atomically publish a completed weekly-drill marker after verification."""
     if now.tzinfo is None:
         raise ValueError("recovery drill success time must be TZ-aware")
-    payload = json.dumps(
-        {"completed_at": now.astimezone(UTC).isoformat()}, sort_keys=True, separators=(",", ":")
-    ).encode()
+    record = {"completed_at": now.astimezone(UTC).isoformat()}
+    if targeted_reason is not None:
+        record["targeted_reason"] = targeted_reason
+    payload = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
     write_private_bytes(marker, payload)
 
 
@@ -39,7 +42,11 @@ def _parse_success_marker(value: str) -> datetime:
     parsed = object_of(json.loads, value)
     if not _is_object_dict(parsed):
         raise TypeError("invalid marker shape")
-    if set(parsed) != {"completed_at"}:
+    if set(parsed) == {"completed_at", "targeted_reason"}:
+        reason = parsed["targeted_reason"]
+        if not isinstance(reason, str) or not reason:
+            raise ValueError("invalid targeted restore reason")
+    elif set(parsed) != {"completed_at"}:
         raise ValueError("invalid marker shape")
     completed_at = parsed["completed_at"]
     if not isinstance(completed_at, str):

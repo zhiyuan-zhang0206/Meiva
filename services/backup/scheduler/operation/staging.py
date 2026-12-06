@@ -17,6 +17,7 @@ from services.backup.scheduler.operation.cleanup_plan import (
     artifact_removals,
     scratch_removal,
 )
+from services.backup.scheduler.operation.restore_scope import RestoreIO
 
 TERMINATE_GRACE_S = 3.0
 
@@ -34,6 +35,7 @@ class OperationKind:
     plaintext_scratch: bool = False
     throwaway: ThrowawayConfig | None = None
     grace_s: float = TERMINATE_GRACE_S
+    restore_io: RestoreIO | None = None
 
 
 class OperationDeferred(RuntimeError):  # noqa: N818 -- a clean scheduling outcome

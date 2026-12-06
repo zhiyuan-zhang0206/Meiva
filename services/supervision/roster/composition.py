@@ -527,6 +527,7 @@ def build_services(
             ),
             healthcheck_module="services.supervision.healthchecks.lgtm",
             stop_ceiling_s=_TEMPO_STOP_CEILING_S if name == "tempo" else None,
+            term_leader_only=name == "grafana",
         )
         for name in BACKENDS
     )

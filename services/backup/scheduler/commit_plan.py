@@ -39,9 +39,17 @@ def dump_result_problem(result: Mapping[str, object]) -> str | None:
 # meiva:note
 # Why a restore worker's result is not the success it must report, or None.
 def restore_result_problem(result: Mapping[str, object]) -> str | None:
-    if result != {"restored": True}:
-        return "logical restore returned an invalid result"
-    return None
+    if set(result) == {"restored"} and result["restored"] is True:
+        return None
+    reason = result.get("targeted_reason")
+    if (
+        set(result) == {"restored", "targeted_reason"}
+        and result["restored"] is True
+        and isinstance(reason, str)
+        and reason
+    ):
+        return None
+    return "logical restore returned an invalid result"
 
 
 # meiva:note

@@ -181,8 +181,12 @@ async def local_restore_round(
         last = load_local_dump_restore_success(tree.restore_marker)
         if not restore_due(now, settings.timezone, settings.backup_hour, last):
             return
-        await run_job("restore", settings=settings, tree=tree, launch=launch, timers=SYSTEM_TIMERS)
-        record_local_dump_restore_success(now, tree.restore_marker)
+        reason = await run_job(
+            "restore", settings=settings, tree=tree, launch=launch, timers=SYSTEM_TIMERS
+        )
+        record_local_dump_restore_success(now, tree.restore_marker, targeted_reason=reason)
+        if reason is not None:
+            _log.warning("[pg-backup] targeted restore passed: %s", reason)
         _emit_restore_status(ok=True)
         _persist_last_run_status(tree.restore_status_marker, ok=True, now=now)
     except OperationBusyError as exc:
@@ -212,7 +216,7 @@ async def backup_round(
     state.record_attempt(now)
     state.running = True
     try:
-        await run_job(
+        _ = await run_job(
             "dump", settings=settings, tree=tree, launch=launch, timers=SYSTEM_TIMERS, now=now
         )
         state.record_success(now)

@@ -15,8 +15,8 @@ import dataclasses
 import shutil
 import sys
 import time
-from collections.abc import Callable, Mapping
-from contextlib import suppress
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -286,6 +286,16 @@ def scratch_space_requirement(artifact: Path) -> int:
     return int(artifact.stat().st_size * _SCRATCH_SPACE_FACTOR)
 
 
+@contextmanager
+def drill_database(throwaway: ThrowawayConfig, base: Path, *, foreground: bool) -> Generator[str]:
+    # meiva:link services/backup/scheduler/docs/scheduled-workers.md
+    with throwaway_postgres(
+        config=throwaway, base=base, foreground=foreground, command_wrapper=low_priority_command
+    ) as url:
+        _ensure_restore_roles(url)
+        yield url
+
+
 def run_drill(
     artifact: Path,
     *,
@@ -317,14 +327,8 @@ def run_drill(
     )
     with (
         scratch_space.make(prefix="meiva-restore-drill-", parent=scratch_root) as scratch,
-        throwaway_postgres(
-            config=throwaway,
-            base=base,
-            foreground=foreground,
-            command_wrapper=low_priority_command,
-        ) as scratch_db_url,
+        drill_database(throwaway, base, foreground=foreground) as scratch_db_url,
     ):
-        _ensure_restore_roles(scratch_db_url)
         restore_artifact(artifact, scratch_db_url, scratch=scratch, tree=tree, base=base, env=env)
         report = verify_restored_database(scratch_db_url, database_for_url=database_for_url)
     return report, time.monotonic() - started

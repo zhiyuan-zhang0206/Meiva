@@ -194,7 +194,11 @@ def test_the_settings_are_read_once_from_their_owner() -> None:
     config.view.services.backup_hour = 9
 
     assert settings == SchedulerSettings(
-        timezone=ZoneInfo("Asia/Shanghai"), backup_hour=7, keep=5, throwaway_base=None
+        timezone=ZoneInfo("Asia/Shanghai"),
+        backup_hour=7,
+        keep=5,
+        throwaway_base=None,
+        restore_io_bps=16 << 20,
     )
 
 

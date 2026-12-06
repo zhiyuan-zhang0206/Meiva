@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import logging
 import os
 import random
 import shutil
@@ -19,7 +20,7 @@ from typing import Literal, assert_never
 from base.clock import SYSTEM_TIMERS, Clock, Timers
 from base.clock.configuration import clock_config_from_boot
 from base.cluster.dataplane.direct_url import ClusterDirectUrl
-from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig
+from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig, disk_fallback_base
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
@@ -30,6 +31,7 @@ from base.host.exit_codes import hard_exit
 from base.native_process.child_env import inherited_process_env
 from base.native_process.code_version import CodeVersion
 from base.native_process.loaded_commit import LoadedCommit
+from base.native_process.os_platform import is_linux
 from base.paths import meiva_home
 from base.telemetry.pipeline_build import build_pipeline
 from services.backup.layout import BackupTree
@@ -40,6 +42,7 @@ from services.backup.scheduler.commit_plan import (
     restore_result_problem,
     staged_problem,
 )
+from services.backup.scheduler.operation.restore_scope import RestoreIO
 from services.backup.scheduler.operation.staging import (
     OperationKind,
     publish_result,
@@ -54,6 +57,7 @@ from services.backup.scheduler.settings import DumpSettings, SchedulerSettings
 Job = Literal["dump", "restore"]
 
 WORKER_MODULE = "services.backup.scheduler.worker"
+_log = logging.getLogger(__name__)
 
 
 # meiva:note
@@ -77,12 +81,19 @@ def dump_kind(tree: BackupTree) -> OperationKind:
     return OperationKind("logical-dump", tree.controls("dump"), staged_artifacts=True)
 
 
-def restore_drill_kind(tree: BackupTree, *, throwaway: ThrowawayConfig) -> OperationKind:
+def restore_drill_kind(
+    tree: BackupTree, *, throwaway: ThrowawayConfig, io_bps: int | None = None
+) -> OperationKind:
+    restore_io = None
+    if io_bps is not None and is_linux():
+        base = throwaway.override or disk_fallback_base(throwaway.environ)
+        restore_io = RestoreIO((tree.root, tree.managed, base), io_bps)
     return OperationKind(
         "logical-restore-drill",
         tree.controls("restore-drill"),
         plaintext_scratch=True,
         throwaway=throwaway,
+        restore_io=restore_io,
     )
 
 
@@ -99,8 +110,8 @@ async def run_job(
     launch: WorkerLaunch,
     timers: Timers,
     now: datetime | None = None,
-) -> None:
-    """Validate and publish a zero-exit worker result."""
+) -> str | None:
+    """Validate and publish a zero-exit result and return a targeted-restore reason."""
     request: dict[str, object] = {"kind": kind, "now": now.isoformat() if now is not None else None}
     match kind:
         case "restore":
@@ -108,6 +119,7 @@ async def run_job(
             request["pg_throwaway_base"] = None if override is None else str(override)
             operation_kind = restore_drill_kind(
                 tree,
+                io_bps=settings.restore_io_bps,
                 throwaway=ThrowawayConfig(
                     override, home=tree.home, environ=launch.env, timers=SYSTEM_TIMERS
                 ),
@@ -125,8 +137,9 @@ async def run_job(
             # Hashing and linking a multi-GiB artifact is bounded local I/O; the
             # scheduler's health server shares this loop.
             await completed.commit(lambda: _commit_dump(completed, tree=tree, keep=settings.keep))
+            return None
         case "restore":
-            await completed.commit(lambda: _accept_restore(completed))
+            return await completed.commit(lambda: _accept_restore(completed))
         case _:
             assert_never(kind)
 
@@ -139,10 +152,12 @@ def _commit_dump(completed: CompletedOperation, *, tree: BackupTree, keep: int) 
     return commit_scheduled_backup(completed.work / "artifact" / name, digest, tree=tree, keep=keep)
 
 
-def _accept_restore(completed: CompletedOperation) -> None:
+def _accept_restore(completed: CompletedOperation) -> str | None:
     problem = restore_result_problem(completed.result)
     if problem is not None:
         raise RuntimeError(problem)
+    reason = completed.result.get("targeted_reason")
+    return reason if isinstance(reason, str) else None
 
 
 def commit_scheduled_backup(staged: Path, digest: str, *, tree: BackupTree, keep: int) -> Path:
@@ -228,6 +243,7 @@ def execute(
     database: Callable[[], Database],
     database_for_url: Callable[[str], Database],
     env: Mapping[str, str],
+    python: str,
 ) -> dict[str, object]:
     kind = request.get("kind")
     if kind not in ("dump", "restore"):
@@ -235,6 +251,8 @@ def execute(
     expected: set[str] = {"kind", "now"}
     if kind == "restore":
         expected.add("pg_throwaway_base")
+        if "targeted_reason" in request:
+            expected.update(("targeted_reason", "read_limit_bps"))
     if set(request) != expected:
         raise ValueError("invalid logical backup request")
     job: Job = kind
@@ -260,34 +278,66 @@ def execute(
             )
             return {"artifact": artifact.name, "sha256": _sha256(artifact)}
         case "restore":
-            from services.backup.restore_drill import newest_artifact, run_drill
-
-            if request["now"] is not None:
-                raise ValueError("unknown logical backup operation")
-            raw_base = request["pg_throwaway_base"]
-            if raw_base is not None and not isinstance(raw_base, str):
-                raise TypeError("logical restore requires a string or null throwaway base")
-            throwaway = ThrowawayConfig(
-                None if raw_base is None else Path(raw_base),
-                home=tree.home,
-                environ=env,
-                timers=SYSTEM_TIMERS,
+            return _execute_restore(
+                request, work, tree=tree, database_for_url=database_for_url, env=env, python=python
             )
-            artifact = newest_artifact(tree)
-            scratch = work / "scratch"
-            scratch.mkdir(mode=0o700)
-            run_drill(
-                artifact,
-                tree=tree,
-                foreground=True,
-                scratch_root=scratch,
-                database_for_url=database_for_url,
-                throwaway=throwaway,
-                env=env,
-            )
-            return {"restored": True}
         case _:
             assert_never(job)
+
+
+def _execute_restore(
+    request: dict[str, object],
+    work: Path,
+    *,
+    tree: BackupTree,
+    database_for_url: Callable[[str], Database],
+    env: Mapping[str, str],
+    python: str,
+) -> dict[str, object]:
+    from services.backup.restore_drill import newest_artifact, run_drill
+
+    if request["now"] is not None:
+        raise ValueError("unknown logical backup operation")
+    raw_base = request["pg_throwaway_base"]
+    if raw_base is not None and not isinstance(raw_base, str):
+        raise TypeError("logical restore requires a string or null throwaway base")
+    throwaway = ThrowawayConfig(
+        None if raw_base is None else Path(raw_base),
+        home=tree.home,
+        environ=env,
+        timers=SYSTEM_TIMERS,
+    )
+    artifact = newest_artifact(tree)
+    scratch = work / "scratch"
+    scratch.mkdir(mode=0o700)
+    reason = request.get("targeted_reason")
+    if "targeted_reason" in request:
+        from services.backup.targeted_restore import run_targeted_drill
+
+        limit = request["read_limit_bps"]
+        if not isinstance(reason, str) or not reason or type(limit) is not int or limit <= 0:
+            raise ValueError("invalid targeted restore request")
+        counts = run_targeted_drill(
+            artifact,
+            tree=tree,
+            throwaway=throwaway,
+            scratch_root=scratch,
+            env=env,
+            read_limit_bps=limit,
+            python=python,
+        )
+        _log.info("[pg-backup] targeted restore verified %s: %s", artifact.name, counts)
+        return {"restored": True, "targeted_reason": reason}
+    run_drill(
+        artifact,
+        tree=tree,
+        foreground=True,
+        scratch_root=scratch,
+        database_for_url=database_for_url,
+        throwaway=throwaway,
+        env=env,
+    )
+    return {"restored": True}
 
 
 # meiva:note
@@ -354,6 +404,7 @@ def main() -> None:
             database=database,
             database_for_url=database_for_url,
             env=environ,
+            python=sys.executable,
         ),
     )
 

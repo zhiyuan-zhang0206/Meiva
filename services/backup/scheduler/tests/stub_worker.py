@@ -84,7 +84,12 @@ def main() -> None:
         digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
         result.write_text(json.dumps({"artifact": artifact.name, "sha256": digest}))
     elif mode == "restore":
-        result.write_text('{"restored":true}')
+        receipt: dict[str, object] = {"restored": True}
+        if "targeted_reason" in request:
+            receipt.update(
+                targeted_reason=request["targeted_reason"], read_limit_bps=request["read_limit_bps"]
+            )
+        result.write_text(json.dumps(receipt))
     else:
         sys.stderr.write("scripted failure\n")
         raise SystemExit(3)

@@ -1,8 +1,8 @@
-exports = ["cleanup_plan.py", "staging.py", "worker_bootstrap.py", "worker_process.py"]
+exports = ["cleanup_plan.py", "restore_scope.py", "staging.py", "worker_bootstrap.py", "worker_process.py"]
 
 [uses]
-"staging.py" = ["cleanup_plan.py"]
-"worker_process.py" = ["staging.py", "worker_bootstrap.py"]
+"staging.py" = ["cleanup_plan.py", "restore_scope.py"]
+"worker_process.py" = ["restore_scope.py", "staging.py", "worker_bootstrap.py"]
 
 [loads]
 "worker_bootstrap.py" = ["services/backup/scheduler"]

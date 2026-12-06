@@ -21,6 +21,7 @@ from base.clock import Timers
 from base.host.boundary.untyped import object_of
 from base.native_process.os_platform import LockTimeoutError, file_lock
 from services.backup.pipeline import low_priority_command
+from services.backup.scheduler.operation.restore_scope import scope_command
 from services.backup.scheduler.operation.staging import (
     OperationBusyError,
     OperationDeferred,
@@ -150,8 +151,7 @@ async def run_operation(
         raise
     process: subprocess.Popen[bytes] | None = None
     try:
-        publish_result(work / "request.json", request)
-        future, cancelled = await _to_completion(lambda: _launch(module, work, env))
+        future, cancelled = await _to_completion(lambda: _launch(module, work, env, request, kind))
         process = future.result()
         _raise_stopped(cancelled)
         await _await_operation(process, deadline=timers.monotonic() + timeout_s, timers=timers)
@@ -186,23 +186,36 @@ def _finished_result(process: subprocess.Popen[bytes], work: Path) -> dict[str, 
     return result
 
 
-def _launch(module: str, work: Path, env: dict[str, str]) -> subprocess.Popen[bytes]:
+def _launch(
+    module: str, work: Path, env: dict[str, str], request: Mapping[str, object], kind: OperationKind
+) -> subprocess.Popen[bytes]:
+    bootstrap = [sys.executable, "-I", "-B", str(BOOTSTRAP)]
+    prefix: list[str] = []
+    limits: list[str] = []
+    if kind.restore_io is not None:
+        scope = scope_command(kind.restore_io, bootstrap, env=env)
+        if isinstance(scope, str):
+            request = {
+                **request,
+                "targeted_reason": scope,
+                "read_limit_bps": kind.restore_io.bytes_per_second,
+            }
+        else:
+            prefix, limits = scope.prefix, scope.limits
+    publish_result(work / "request.json", request)
+    argv = [
+        *bootstrap,
+        str(_CODE_ROOT),
+        module,
+        *limits,
+        str(work / "request.json"),
+        str(work / "result.json"),
+    ]
     with (work / "stdout.log").open("xb") as stdout, (work / "stderr.log").open("xb") as stderr:
         os.fchmod(stdout.fileno(), 0o600)
         os.fchmod(stderr.fileno(), 0o600)
         return subprocess.Popen(  # noqa: S603 -- fixed trusted worker in this checkout
-            low_priority_command(
-                [
-                    sys.executable,
-                    "-I",
-                    "-B",
-                    str(BOOTSTRAP),
-                    str(_CODE_ROOT),
-                    module,
-                    str(work / "request.json"),
-                    str(work / "result.json"),
-                ]
-            ),
+            [*prefix, *low_priority_command(argv)],
             start_new_session=True,
             stdin=subprocess.DEVNULL,
             stdout=stdout,

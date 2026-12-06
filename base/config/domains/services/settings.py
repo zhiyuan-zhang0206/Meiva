@@ -77,6 +77,26 @@ class ServiceSettings(ServiceHealthPortFields, ServiceRuntimeSettings):
         },
     )
 
+    restore_drill_io_mib_per_s: int = Field(
+        title="Scheduled restore drill disk throughput (MiB/s)",
+        default=16,
+        gt=0,
+        alias="MEIVA_RESTORE_DRILL_IO_MIB_PER_S",
+        description=(
+            "Scheduled Linux restore read and write bandwidth per block device. "
+            "16 MiB/s leaves headroom for latency-sensitive services on the shared disk "
+            "and lets a 9 GiB archive stream in about ten minutes. If the kernel limit "
+            "is unavailable, this also paces encrypted input to the targeted restore."
+        ),
+        json_schema_extra={
+            "restart_required": "gateway",
+            "writable": True,
+            "sensitive": False,
+            "scope": "host",
+            "remote_writable": False,
+        },
+    )
+
     gateway_pidfile: Path = Field(
         title="Gateway process ID file",
         default_factory=lambda: unit_home() / "run" / "gateway.pid",

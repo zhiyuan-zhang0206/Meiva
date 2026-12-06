@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,7 @@ from base.clock import SYSTEM_TIMERS
 from base.db import Database
 from services.backup.layout import BackupTree
 from services.backup.scheduler.operation import worker_process as workers
+from services.backup.scheduler.operation.restore_scope import RestoreIO
 from services.backup.scheduler.operation.staging import cleanup
 from services.backup.scheduler.settings import DumpSettings
 from services.backup.scheduler.tests.operation_support import (
@@ -59,6 +62,7 @@ def test_restore_worker_requires_the_captured_throwaway_base(
             database=database,
             database_for_url=database_for_url,
             env=dict(os.environ),
+            python=sys.executable,
         )
     assert not (tmp_path / "scratch").exists()
 
@@ -73,6 +77,24 @@ async def test_zero_exit_valid_result_is_committed_and_staging_removed(tmp_path:
     assert (completed.work / "request.json").stat().st_mode & 0o777 == 0o600
     assert await completed.commit(lambda: "published") == "published"
     assert not completed.work.exists()
+
+
+async def test_missing_block_device_selects_targeted_restore_before_worker_start(
+    tmp_path: Path,
+) -> None:
+    kind = replace(
+        operation_kind(tmp_path),
+        restore_io=RestoreIO((tmp_path / "unmounted",), 16 << 20),
+    )
+    completed = await workers.run_operation(
+        STUB_WORKER, {"mode": "restore"}, kind=kind, env={}, timers=SYSTEM_TIMERS
+    )
+    result = await completed.commit(lambda: completed.result)
+    assert result == {
+        "restored": True,
+        "targeted_reason": "no backed block devices could be resolved for the restore",
+        "read_limit_bps": 16 << 20,
+    }
 
 
 @pytest.mark.parametrize("payload,code", [("{}", 3), ("invalid", 0), ("[]", 0), (None, 0)])
