@@ -9,7 +9,7 @@ import pytest
 from playwright.sync_api import Locator, Page, Route, expect
 
 from base.config import settings
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.paths import resolve_meiva_home, workspace_dir
 from tests.e2e.fixture_environment import E2EEnv
 

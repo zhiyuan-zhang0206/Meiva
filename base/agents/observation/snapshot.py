@@ -415,9 +415,9 @@ class _PinsRow:
 
 def _read_model_pins(db: Database, agent_id: int) -> _PinsRow | None:
     for attempt in range(1, 4):
-        conn = db.connect(autocommit=True)
+        cm = db.connect(autocommit=True)
         try:
-            with conn:
+            with cm as conn:
                 return query_one(
                     conn,
                     _PinsRow,

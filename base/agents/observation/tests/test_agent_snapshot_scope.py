@@ -430,6 +430,31 @@ def test_model_target_replays_a_disconnected_read_after_acquisition(
     assert model == "deepseek-v4-pro"
 
 
+def test_model_target_uses_entered_connection_from_context_manager(
+    model_catalog: ModelCatalog,
+) -> None:
+    columns = ("config_overlay", "birth_config")
+    entered = FakeConnection(columns, [({"llm_model": "deepseek-v4-pro"}, {})])
+
+    class _Wrapper:
+        def __enter__(self) -> FakeConnection:
+            return entered
+
+        def __exit__(self, *_error: object) -> None:
+            return None
+
+    def connect(**_kwargs: object) -> _Wrapper:
+        return _Wrapper()
+
+    model, _ = snapshot.agent_model_target(
+        fake_database(connect),
+        42,
+        fallback="fallback-x",
+        catalog=model_catalog,
+    )
+    assert model == "deepseek-v4-pro"
+
+
 def test_model_target_carries_the_agents_tuning_pins(model_catalog: ModelCatalog) -> None:
     db, _ = _install_conn(
         ({"reasoning_effort": "max"}, {"reasoning_effort": "low", "llm_model": "deepseek-v4-pro"})
