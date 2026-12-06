@@ -225,7 +225,7 @@ class StoppingMixin:
         self, runtime: UnitRuntime, *, force: bool = False, escalate: bool = True
     ) -> None:
         generation = runtime.generation
-        if generation is None:
+        if generation is None or generation.proc.returncode is not None:
             runtime.state = UnitState.STOPPED
             return
         await self._stop_generation(runtime, generation, force=force, escalate=escalate)
