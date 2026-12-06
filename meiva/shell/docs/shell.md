@@ -14,6 +14,7 @@ Interface for executing shell commands. Three modes: one-shot `run()`, backgroun
 
 ### Persistent Sessions (`meiva.shell.sessions`)
 - `new(name: str, *, cwd=None, ttl) → int` — Create a named session (name is a lowercase slug), return session ID. `cwd` defaults to the tracked directory (`meiva.cwd`), falling back to the agent workspace outside a turn. `ttl` (seconds) is **required** (max 86400 = 24 hours — sessions live at most one day): the gateway force-kills the session when it elapses, so pass a large value for a long-resident session.
+- `renew(session_id, *, ttl) → datetime` — Replace an unexpired session's deadline with now plus `ttl` seconds (max 86400) and return the committed deadline. If the SDK retries after losing a database acknowledgement, it returns the original deadline and records one renewal for the call. A separate call sets its own deadline.
 - `send(session_id, cmd, *, enter=True)` — Send command to session. Asynchronous—returns without waiting for command completion. `enter=False` only types without submitting.
 - `send_keys(session_id, *keys)` — Send raw keystrokes (e.g., `C-c`, `Escape`, `Up`, `Enter`).
 - `capture(session_id, lines=200, *, scrollback=True) → str` — Read the last N lines of output. `scrollback=False` only captures the currently visible screen (for full-screen TUI programs, `lines` is ignored).
