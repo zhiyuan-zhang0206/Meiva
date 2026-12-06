@@ -60,6 +60,30 @@ describe("selected text quotes", () => {
     range.selectNodeContents(root.querySelector("button")!);
     expect(quoteFromRange(range, root, [marker], 12)).toBeNull();
   });
+  it("omits ordered list prefixes when quoting an inline phrase inside one list item", () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<div class="timeline-item" data-item-id="4.0"><div data-quote-body><ol><li>first item summary</li><li>per-unit 1.0x and 2.5x lock single-seed <code>seed = 42</code> conclusions into three-seed statistical standard. continuing next step.</li></ol></div></div>';
+    const secondItem = root.querySelector("li:nth-child(2)")!;
+    const tailText = secondItem.childNodes[2];
+    const target = "three-seed statistical standard";
+    const startOffset = tailText.textContent!.indexOf(target);
+
+    const inlineRange = document.createRange();
+    inlineRange.setStart(tailText, startOffset);
+    inlineRange.setEnd(tailText, startOffset + target.length);
+    expect(quoteFromRange(inlineRange, root, [item], 12)?.text).toBe(target);
+
+    const fullItemRange = document.createRange();
+    fullItemRange.selectNodeContents(secondItem);
+    expect(quoteFromRange(fullItemRange, root, [item], 12)?.text).toBe(
+      "2. per-unit 1.0x and 2.5x lock single-seed `seed = 42` conclusions into three-seed statistical standard. continuing next step.",
+    );
+
+    const crossItemRange = document.createRange();
+    crossItemRange.setStart(root.querySelector("li:nth-child(1)")!.firstChild!, 6);
+    crossItemRange.setEnd(secondItem.firstChild!, 8);
+    expect(quoteFromRange(crossItemRange, root, [item], 12)?.text).toBe("1. item summary\n2. per-unit");
+  });
   it("rejects cross-message, input and partial ranges", () => {
     const { root, range } = fixture();
     expect(quoteFromRange(range, root, [{ ...item, partial: true }], 12)).toBeNull();
