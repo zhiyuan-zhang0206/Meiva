@@ -42,7 +42,7 @@ process cannot be detached from the manager and workspace that launched it.
 - Recover an open run by adopting its outcome or live runner identity; a process
   that disappears without an outcome settles as an error.
 - Resolve per-fire secret environment names at launch rather than persisting values.
-- Drain legacy `schedule_sync_requests` after observing their durable state.
+- Acknowledge legacy `schedule_sync_requests` while older producers can enqueue them.
 - Read `latest.log` locally or through the target machine's ops RPC.
 
 ## State vocabulary

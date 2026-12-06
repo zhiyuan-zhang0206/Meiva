@@ -167,9 +167,7 @@ def test_reconcile_updates_and_moves_machine(db_conn: psycopg.Connection, unit_h
             "SELECT machine FROM schedule_sync_requests WHERE schedule_id = %s ORDER BY machine",
             (sched_id,),
         )
-        sync_machines = [r[0] for r in cur.fetchall()]
-        assert "gateway" in sync_machines
-        assert "worker-box" in sync_machines
+        assert cur.fetchall() == []
 
 
 def test_reconcile_preserves_operator_enabled_state(
@@ -257,9 +255,12 @@ def test_reconcile_updates_trigger_in_place(db_conn: psycopg.Connection, unit_ho
         45,
         now + timedelta(seconds=300),
     )
-    assert db_conn.execute(
-        "SELECT machine FROM schedule_sync_requests WHERE schedule_id = %s", (old[0],)
-    ).fetchall() == [("gateway",)]
+    assert (
+        db_conn.execute(
+            "SELECT machine FROM schedule_sync_requests WHERE schedule_id = %s", (old[0],)
+        ).fetchall()
+        == []
+    )
 
 
 def test_reconcile_removes_orphans_on_disable(db_conn: psycopg.Connection, unit_home: Path) -> None:
@@ -281,6 +282,9 @@ def test_reconcile_removes_orphans_on_disable(db_conn: psycopg.Connection, unit_
     reconcile_plugin_schedules(db_conn, home=unit_home)
     db_conn.commit()
 
+    old = db_conn.execute("SELECT id FROM schedules WHERE name = 'my_plug:temp'").fetchone()
+    assert old is not None
+
     write_local({"plugins": {"my_plug": {"enabled": False}}}, home=unit_home)
 
     summary = reconcile_plugin_schedules(db_conn, home=unit_home)
@@ -289,6 +293,8 @@ def test_reconcile_removes_orphans_on_disable(db_conn: psycopg.Connection, unit_
 
     with db_conn.cursor() as cur:
         cur.execute("SELECT id FROM schedules WHERE name = 'my_plug:temp'")
+        assert cur.fetchone() is None
+        cur.execute("SELECT 1 FROM schedule_sync_requests WHERE schedule_id = %s", (old[0],))
         assert cur.fetchone() is None
 
 
