@@ -29,7 +29,8 @@ from base import paths
 from base.api_contracts.agent_contract import Harness, HarnessBilling
 from base.cluster.machine import MachineFacts
 from base.config.service_read import ConfigAuthority
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.host.system.tests.fake_commands import fake_host
 from base.lm.catalog import ModelCatalog
 from base.paths import run_dir

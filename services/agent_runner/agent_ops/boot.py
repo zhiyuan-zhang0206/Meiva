@@ -196,16 +196,9 @@ def open_db_pool(
     A separate function only so a test can assert what the daemon really builds
     without standing up the pidfile / health-server half of `serve_ops_daemon`.
     """
-    # check_connections=True: this is the longest-lived process on an agent-runner
-    # and its borrows are rare, so pooled conns sit idle long enough for the
-    # server side (PgBouncer lifetime) to close them — without a checkout check
-    # the first dispatch of the day dies with psycopg.OperationalError
-    # 'the connection is closed' (Task #1027). The check discards the dead conn
-    # and hands out a fresh one.
     return database().pool(
         min_size=0,  # an idle daemon holds no client connection; borrows open lazily
         max_size=max(2, authority.service_field_value("ops_concurrency") + 2),
-        check_connections=True,
     )
 
 

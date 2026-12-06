@@ -7,7 +7,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.db import has_pending_interrupt, pending_interrupt_reason
 from base.agents.messages.inbound import InterruptReason, InterruptScope
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
 
 

@@ -11,7 +11,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from base.clock import Timers
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.lm.harness.antigravity.timing_store import (
     MAX_SIDECAR_BYTES,
     TimingRecord,

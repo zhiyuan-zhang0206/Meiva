@@ -20,7 +20,8 @@ from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import AgentStatus
 from base.clock import Clock
 from base.config import settings
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.decide.types import DecisionBinding, DecisionBuildContext
 from base.lm.catalog.provider_contract import BuildContext

@@ -15,7 +15,8 @@ from agent.ownership.tests.ownership_support import insert
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.store import append_events
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES, store_timings, timing_path
 from base.lm.harness.antigravity.trajectory import parse_trajectory
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord

@@ -67,7 +67,7 @@ def test_buffered_notice_stays_suppressed_after_a_policy_flip(
     db_conn: psycopg.Connection,
 ) -> None:
     """A failed response replay cannot duplicate a notice buffered under hourly."""
-    from base.db import create_agent
+    from base.db.tests.identity_rows import create_agent
 
     agent_id = create_agent(db_conn)
     with db_conn.cursor() as cur:

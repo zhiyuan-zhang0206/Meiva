@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from gateway import app as gateway_app
 from gateway.tests.auth.gateway_config import gateway_test_client
 from meiva import ui

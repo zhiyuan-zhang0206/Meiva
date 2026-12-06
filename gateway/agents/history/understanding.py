@@ -35,8 +35,9 @@ from base.agents.history.hierarchy.sessions import (
 )
 from base.agents.history.hierarchy.units import read_times
 from base.agents.history.message_tokens import summarize_segments
+from base.agents.observation.identity import agent_exists
 from base.agents.observation.snapshot import agent_model_target
-from base.db import Database, agent_exists
+from base.db import Database
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.catalog import ModelCatalog
 from base.lm.context_budget import UnknownModelWindowError

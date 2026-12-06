@@ -13,7 +13,7 @@ from fastapi import HTTPException, Request
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config import settings
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus, EventBusConfig
 from base.events.live.projection import ChatDelta, LabelUpdated
 from base.telemetry.tests.capture.event_capture import EmittedEvents
