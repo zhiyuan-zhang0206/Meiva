@@ -208,12 +208,17 @@ def test_mobile_inspector_worker_link_reveals_the_worker_conversation(e2e_env: E
         f"**/api/agents/{e2e_env.agent_id}/inspect/live",
         lambda route: _inspect_with_worker(route, worker),
     )
-    _ = page.goto(e2e_env.agent_url)
-    expect(page.get_by_test_id("sse-ready")).to_be_attached(timeout=10_000)
-    page.get_by_test_id("context-panel-toggle").click()
+    _ = _file_link(e2e_env)
+    preview = page.get_by_test_id("workspace-file-view")
+    page.get_by_role("link", name="Read the fixture").click()
+    expect(preview).to_be_visible()
+    file_url = page.url
     page.get_by_role("button", name="Open inspector").click()
     page.get_by_test_id("shared-inspector").get_by_role(
         "link", name=re.compile("Preview worker")
     ).click()
     expect(page).to_have_url(re.compile(rf"[?&]agent_id={worker}$"))
     expect(page.get_by_role("button", name="Back to messages")).to_have_count(0)
+    _ = page.go_back()
+    expect(page).to_have_url(file_url)
+    expect(preview).to_be_visible()

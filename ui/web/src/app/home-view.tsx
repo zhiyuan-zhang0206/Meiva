@@ -41,7 +41,7 @@ import { useQuestions } from "@/lib/notifications/use-questions";
 import type { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
-import type { Store } from "@/lib/state/store";
+import { useStore, type Store } from "@/lib/state/store";
 import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
@@ -197,7 +197,9 @@ export function HomePageView(props: HomePageProps) {
   const viewerMaximized = useWorkspaceFileStore((s) => s.maximized);
   const dismissContext = () => {
     const files = useWorkspaceFileStore.getState();
-    if (files.activeFile?.agentId === activeId) files.closeFile();
+    if (files.activeFile?.agentId === activeId && useStore.getState().activeId === activeId) {
+      files.closeFile();
+    }
     if (isLarge) files.setMaximized(false);
     if (isLarge) {
       contextPanel.setOpen(false);
