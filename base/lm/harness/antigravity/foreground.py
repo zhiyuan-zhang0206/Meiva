@@ -7,7 +7,14 @@ from functools import partial
 from itertools import combinations
 
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.acp import ToolCall, content_text
+from base.lm.harness.antigravity.acp import (
+    PlannerRowCodec,
+    ToolCall,
+    content_text,
+)
+from base.lm.harness.antigravity.acp import (
+    PromptUsage as PromptUsage,
+)
 from base.lm.harness.antigravity.mapping import (
     BackgroundNotice,
     OutputProjection,
@@ -103,55 +110,6 @@ async def confirm_background_wait(
     ) and _probe_current(current, transport, turn)
 
 
-def _tokens(value: object) -> int:
-    return value if type(value) is int and value >= 0 else 0
-
-
-@dataclass(frozen=True, slots=True)
-class PromptUsage:
-    input: int
-    output: int
-    cached_read: int
-    cached_write: int
-    thought: int
-    thought_is_additional: bool = False
-
-    @classmethod
-    def from_result(cls, usage: object) -> PromptUsage | None:
-        if not is_object_dict(usage) or not all(
-            type(usage.get(name)) is int for name in ("inputTokens", "outputTokens")
-        ):
-            return None
-        report = cls(
-            _tokens(usage.get("inputTokens")),
-            _tokens(usage.get("outputTokens")),
-            _tokens(usage.get("cachedReadTokens")),
-            _tokens(usage.get("cachedWriteTokens")),
-            _tokens(usage.get("thoughtTokens")),
-        )
-        total = usage.get("totalTokens")
-        input_total = report.input + report.cached_read + report.cached_write
-        if (
-            report.thought
-            and type(total) is int
-            and total == input_total + report.output + report.thought
-        ):
-            return replace(report, thought_is_additional=True)
-        return report
-
-    @property
-    def additional_thought(self) -> int:
-        return self.thought if self.thought_is_additional else 0
-
-    def billed(self) -> Usage:
-        return Usage(
-            self.input + self.cached_read + self.cached_write,
-            self.output + self.additional_thought,
-            self.cached_write,
-            self.cached_read,
-        )
-
-
 def planner_usage(
     rows: Sequence[dict[str, object]], keys: Sequence[str], final_text: str
 ) -> tuple[Usage, ...]:
@@ -191,73 +149,15 @@ def turn_usage(
     recorded = sum(steps, Usage())
     all_reported = len(reports) == request_count
     if steps and terminal_reported:
-        if (all_reported or span_verified) and _covers_cumulative(reports, steps, recorded):
+        if (all_reported or span_verified) and PromptUsage.covers_cumulative(
+            reports, steps, recorded
+        ):
             return TurnBilling(reports[-1].billed())
-        if all_reported and _covers_disjoint(reports, steps):
+        if all_reported and PromptUsage.covers_disjoint(reports, steps):
             return TurnBilling(sum((report.billed() for report in reports), Usage()))
     if terminal_reported or not steps:
         return TurnBilling(reports[-1].billed() if reports else Usage(), uncertain=True)
-    return TurnBilling(recorded + _matched_extras(reports, steps), uncertain=True)
-
-
-def _covers_cumulative(
-    reports: Sequence[PromptUsage], steps: Sequence[Usage], recorded: Usage
-) -> bool:
-    return (
-        bool(reports)
-        and _visible(reports[-1]) == recorded
-        and all(
-            _end_of_span(_visible(report), steps[:-1], 0) is not None for report in reports[:-1]
-        )
-    )
-
-
-def _covers_disjoint(reports: Sequence[PromptUsage], steps: Sequence[Usage]) -> bool:
-    cursor = 0
-    for report in reports:
-        end = _end_of_span(_visible(report), steps, cursor)
-        if end is None:
-            return False
-        cursor = end
-    return cursor == len(steps)
-
-
-def _end_of_span(target: Usage, steps: Sequence[Usage], start: int) -> int | None:
-    running = Usage()
-    for index in range(start, len(steps)):
-        running += steps[index]
-        if running == target:
-            return index + 1
-    return None
-
-
-def _visible(report: PromptUsage) -> Usage:
-    return Usage(
-        report.input + report.cached_read, report.output, cache_read_input_tokens=report.cached_read
-    )
-
-
-def _matched_extras(reports: Sequence[PromptUsage], steps: Sequence[Usage]) -> Usage:
-    cursor = 0
-    extras = Usage()
-    for report in reports:
-        match = _match_usage(_visible(report), steps, cursor)
-        if match is not None:
-            cursor = match
-            extras += Usage(report.cached_write, report.additional_thought, report.cached_write)
-    return extras
-
-
-def _match_usage(target: Usage, steps: Sequence[Usage], cursor: int) -> int | None:
-    for start in range(cursor, len(steps)):
-        running = Usage()
-        for end in range(start, len(steps)):
-            running += steps[end]
-            if running == target:
-                return end + 1
-            if running.input_tokens > target.input_tokens:
-                break
-    return None
+    return TurnBilling(recorded + PromptUsage.matched_extras(reports, steps), uncertain=True)
 
 
 def bill_prompt(
@@ -364,7 +264,7 @@ def _matches_carried_receipts(
         steps = tuple(step for step in span if step.input_key == key)
         if not steps or not steps[-1].terminal:
             return False
-        if sum((planner_tokens(step.row) for step in steps), Usage()) != _visible(report):
+        if sum((planner_tokens(step.row) for step in steps), Usage()) != report.visible():
             return False
     return True
 
@@ -386,9 +286,9 @@ def _matches_reports(
     if not span or not span[-1].terminal or span[-1].input_key != keys[-1]:
         return False
     steps = tuple(planner_tokens(step.row) for step in span)
-    cumulative = _covers_cumulative(reports, steps, sum(steps, Usage()))
+    cumulative = PromptUsage.covers_cumulative(reports, steps, sum(steps, Usage()))
     if len(reports) == len(keys):
-        return cumulative or _covers_disjoint(reports, steps)
+        return cumulative or PromptUsage.covers_disjoint(reports, steps)
     return cumulative and set(keys).issubset(step.input_key for step in span)
 
 
@@ -426,6 +326,7 @@ class PromptTurn:
     _verified_usage_partial: bool = False
     _projection_degraded: bool = False
     _restored_text: bool = False
+    _unseen_unkeyed: list[str] = field(default_factory=list[str])
     _stop_text: _StopText = _StopText()
     requires_output_attribution: bool = True
 
@@ -442,6 +343,8 @@ class PromptTurn:
             return
         if kind == "agent_message_chunk":
             yield from self.flush_thoughts()
+            if block is not None and self.text:
+                yield from self.flush_text()
             self.text.append(text)
             yield TextDelta(self.ticket.turn_id, text, block)
             if finished:
@@ -449,6 +352,8 @@ class PromptTurn:
         elif kind == "agent_thought_chunk":
             if self.text:
                 yield from self.flush_text()
+            if block is not None and self.ticket.thoughts:
+                yield from self.flush_thoughts()
             self.ticket.thoughts.append(text)
             yield ReasoningDelta(self.ticket.turn_id, text, block)
             if block is not None:
@@ -499,12 +404,16 @@ class PromptTurn:
             self.reports[request] = usage
         return reason, None
 
-    def flush_text(self, *, block: str | None = None) -> Iterator[ReasoningText | AssistantText]:
+    def flush_text(
+        self, *, block: str | None = None, record_unseen: bool = True
+    ) -> Iterator[ReasoningText | AssistantText]:
         yield from self.flush_thoughts()
         text = "".join(self.text).strip()
         self.text.clear()
         if text:
             self.ticket.parts.append(text)
+            if block is None and record_unseen:
+                self._unseen_unkeyed.append(text)
             yield AssistantText(self.ticket.turn_id, text, block=block)
 
     def flush_thoughts(self, *, block: str | None = None) -> Iterator[ReasoningText]:
@@ -699,27 +608,75 @@ class PromptTurn:
             degraded=self._projection_degraded,
         )
 
+    def _finish_streamed(self, remainder: str, *, record_only: bool) -> Iterator[BridgeEvent]:
+        if remainder:
+            self.text.append(remainder)
+            yield TextDelta(self.ticket.turn_id, remainder, None)
+        for event in self.flush_text(record_unseen=False):
+            yield (
+                replace(event, record_only=True)
+                if record_only and isinstance(event, AssistantText)
+                else event
+            )
+
+    def _reconcile_unkeyed(
+        self,
+        projection: OutputProjection,
+        rows: Sequence[dict[str, object]],
+        *,
+        confirmed_only: bool,
+    ) -> list[tuple[tuple[int, str, int], str]]:
+        candidates = [
+            ((step.index, "content", 0), text)
+            for step, text in _planner_text(projection.steps(rows))
+            if step.input_key in self.keys
+            and (step.index in projection.confirmed if confirmed_only else projection.owns(step))
+            and (step.index, "content", 0) not in projection.seen
+        ]
+        if self._unseen_unkeyed:
+            PlannerRowCodec.reconcile_unseen_unkeyed(
+                self._unseen_unkeyed, candidates, projection.seen
+            )
+        return [(ev, text) for ev, text in candidates if ev not in projection.seen]
+
+    def settle_streamed_text(
+        self, projection: OutputProjection, transcript: TranscriptSnapshot
+    ) -> Iterator[BridgeEvent]:
+        if not self.text:
+            return
+        candidates = self._reconcile_unkeyed(projection, transcript.rows, confirmed_only=False)
+        if self._unseen_unkeyed:
+            return
+        streamed = "".join(self.text)
+        for evidence, text in candidates:
+            rem = PlannerRowCodec.streamed_remainder(streamed, text)
+            if rem is not None and PlannerRowCodec.consume_pending_text(projection.pending, rem):
+                projection.seen.add(evidence)
+                yield from self._finish_streamed(rem, record_only=False)
+                return
+
     def restore_verified_text(
         self, projection: OutputProjection, transcript: TranscriptSnapshot
     ) -> Iterator[BridgeEvent]:
         if self.verified_steps is None:
             return
-        steps = (
-            step
-            for step in projection.steps(transcript.rows)
-            if step.index in projection.confirmed and step.input_key in self.keys
-        )
-        for step, text in _planner_text(steps):
-            evidence = (step.index, "content", 0)
-            if evidence not in projection.seen:
-                self._restored_text = True
-                projection.seen.add(evidence)
-                block = projected_block_key(transcript.offsets[projection.offset :], evidence)
-                for event in self.project_text(text_update(text), finished=True, block=block):
-                    if isinstance(event, AssistantText):
-                        yield replace(event, record_only=True)
-                    else:
-                        yield event
+        for evidence, text in self._reconcile_unkeyed(
+            projection, transcript.rows, confirmed_only=True
+        ):
+            self._restored_text = True
+            projection.seen.add(evidence)
+            if (
+                self.text
+                and (rem := PlannerRowCodec.streamed_remainder("".join(self.text), text))
+                is not None
+            ):
+                yield from self._finish_streamed(rem, record_only=True)
+                continue
+            block = projected_block_key(transcript.offsets[projection.offset :], evidence)
+            for event in self.project_text(text_update(text), finished=True, block=block):
+                yield (
+                    replace(event, record_only=True) if isinstance(event, AssistantText) else event
+                )
 
     def complete(
         self,
