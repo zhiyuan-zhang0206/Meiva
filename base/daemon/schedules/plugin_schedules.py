@@ -173,14 +173,6 @@ def _runtime_after_update(
     return None, "stopped"
 
 
-def _queue_sync(conn: psycopg.Connection, schedule_id: int, machine: str) -> None:
-    conn.execute(
-        "INSERT INTO schedule_sync_requests (schedule_id, machine) VALUES (%s, %s) "
-        "ON CONFLICT (schedule_id, machine) DO UPDATE SET requested_at = now()",
-        (schedule_id, machine),
-    )
-
-
 def _owner_conflicts(plugin: str, spec: ScheduleSpec, row: _ScheduleRow) -> bool:
     if row.owner_plugin == plugin:
         return False
@@ -246,9 +238,6 @@ def _update_plugin_schedule(
             "VALUES (%s, %s, %s, 'plugin-resync')",
             (sched_id, spec.script, spec.command),
         )
-    _queue_sync(conn, sched_id, spec.machine)
-    if update.machine_changed:
-        _queue_sync(conn, sched_id, row.machine)
     return True, False
 
 
@@ -265,14 +254,7 @@ def _remove_orphan_schedules(
             continue
         name = row.name
         if name not in desired_by_name:
-            sched_id = row.id
-            machine = row.machine
-            conn.execute("DELETE FROM schedules WHERE id = %s", (sched_id,))
-            conn.execute(
-                "INSERT INTO schedule_sync_requests (schedule_id, machine) VALUES (%s, %s) "
-                "ON CONFLICT (schedule_id, machine) DO UPDATE SET requested_at = now()",
-                (sched_id, machine),
-            )
+            conn.execute("DELETE FROM schedules WHERE id = %s", (row.id,))
             removed.append(name)
     return removed
 

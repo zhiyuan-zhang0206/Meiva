@@ -181,7 +181,7 @@ class TestProvision:
                 "SELECT count(*) FROM schedule_sync_requests q JOIN schedules s "
                 "ON s.id = q.schedule_id WHERE s.name = 'prod-a'"
             )
-            assert cur.fetchone() == (1,)
+            assert cur.fetchone() == (0,)
         versions = _versions(db_conn, "prod-a")
         assert versions[0] == ("initial",) and versions[1][0].startswith("builtin-resync ")
 
@@ -232,10 +232,13 @@ class TestProvision:
             "Asia/Shanghai",
             now + timedelta(seconds=60) if enabled else None,
         )
-        assert db_conn.execute(
-            "SELECT machine FROM schedule_sync_requests WHERE schedule_id = %s",
-            (schedule_id,),
-        ).fetchall() == [("gateway",)]
+        assert (
+            db_conn.execute(
+                "SELECT machine FROM schedule_sync_requests WHERE schedule_id = %s",
+                (schedule_id,),
+            ).fetchall()
+            == []
+        )
 
     def test_a_schedule_outside_the_manifest_is_never_touched(
         self, db_conn: psycopg.Connection, tmp_path: Path

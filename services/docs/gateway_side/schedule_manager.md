@@ -16,8 +16,8 @@ to `/healthz`.
 - `reconcile` runs every five seconds, admits due `at`/`cron`/`every` slots, and
   settles or recovers open runs. A waiting schedule consumes no process.
 - `requests` runs every second and drains legacy machine-scoped
-  `schedule_sync_requests` after observing durable state. Mutations update timing
-  directly and require no resident-session convergence.
+  `schedule_sync_requests`. The acknowledgment only clears the queued version
+  it read. The manager reconciles committed schedule rows independently.
 
 The manager launches one ordinary subprocess per fire with a finite timeout and
 an open `schedule_runs` row as its single-flight guard. On service restart it
@@ -28,6 +28,31 @@ The payload executes once with only its script path in `sys.argv`. Its state is
 an ordinary workspace file, and its schedule and owner identity come from the
 launch environment. The state transitions and locality contract are documented in
 [Schedule Manager & Runner](../../../gateway/schedules/docs/schedules.md).
+
+## Legacy queue retirement
+
+This release stops enqueueing sync requests on built-in resync and plugin
+update, move, and removal. The remaining acknowledgments let a mixed fleet
+drain historical rows and writes from previous-version producers. Schedule
+reconciliation continues reading committed schedule rows. All active managers
+must already support declarative single-round execution
+([resident daemon retirement](https://github.com/zhiyuan-zhang0206/Meiva/pull/9000)).
+
+Before releasing a manager that stops polling the queue:
+
+1. Verify the writer-removal release is running for every gateway, including its
+   built-in provisioner and plugin reconciler. Update the installed command-line
+   provisioners and finish any earlier provisioning processes. Check release
+   policy for any older supported operator binaries or offline production units
+   that may return.
+2. Verify the queue is empty after all writers have stopped. Group any remaining
+   rows by machine, including offline and retired machines. Keep the drainer
+   until those rows are acknowledged through the active managers or the rollout
+   owner explicitly accounts for their retired machines.
+3. Use the writer-removal release or a newer release as the supported rollback
+   floor after retiring the drainer. To restore an older writer, restore the
+   compatible drainer before or with it. The queue table and its grants remain
+   available across these releases.
 
 ## Entry points
 
