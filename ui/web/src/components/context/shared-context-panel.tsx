@@ -3,7 +3,7 @@
 import { ArrowLeft, ScanSearch } from "lucide-react";
 import { FLEX, FLEX_1, FLEX_COL, ICON_SIZE_CLASS, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { useTranslations } from "next-intl";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { attachNativeTitlebar } from "@/components/app/bridge";
@@ -34,37 +34,21 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
 }) {
   const t = useTranslations("toUser");
   const tInspector = useTranslations("inspector");
-  const { open: inspectorOpen, setOpen: setInspectorOpen } = useInspectorOpen();
+  const { open: inspecting, toggle: toggleInspector } = useInspectorOpen();
   const ongoing = useOngoing(agentId);
   const activeFile = useWorkspaceFileStore((s) => s.activeFile);
   const maximized = useWorkspaceFileStore((s) => s.maximized) && !mobile;
   const isViewingFile = activeFile !== null && activeFile.agentId === agentId;
-  const inspecting = inspectorOpen && !isViewingFile;
-  const closeInspector = useEffectEvent(() => setInspectorOpen(false));
-  const requestedInspectorClose = useRef(false);
-  useEffect(() => {
-    if (!isViewingFile) {
-      requestedInspectorClose.current = false;
-    } else if (inspectorOpen && !requestedInspectorClose.current) {
-      requestedInspectorClose.current = true;
-      closeInspector();
-    }
-  }, [isViewingFile, inspectorOpen]);
   const showingOngoing = isOngoingTab(activeFile, agentId);
   const shownDocument = showingOngoing ? ongoing : document;
-  const documentScroll = useRef<HTMLDivElement>(null);
-  const readingPosition = useRef(0);
-  const toggleInspection = () => {
-    if (isViewingFile) {
-      useWorkspaceFileStore.getState().home();
-    } else if (!inspecting) {
-      readingPosition.current = documentScroll.current?.scrollTop ?? 0;
-    }
-    setInspectorOpen(!inspecting);
-  };
-  useEffect(() => {
-    if (!inspecting && documentScroll.current) documentScroll.current.scrollTop = readingPosition.current;
-  }, [inspecting]);
+  const documentKey = `${agentId}:${showingOngoing}`;
+  const readingPositions = useRef(new Map<string, number>());
+  const trackReadingPosition = useCallback((viewport: HTMLDivElement) => {
+    viewport.scrollTop = readingPositions.current.get(documentKey) ?? 0;
+    return () => {
+      readingPositions.current.set(documentKey, viewport.scrollTop);
+    };
+  }, [documentKey]);
   // meiva:note
   // The tree browses another agent's workspace only for the conversation that chose it.
   const [workspaceChoice, setWorkspaceChoice] = useState<{ conversation: number; workspace: number } | null>(null);
@@ -89,7 +73,7 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
         <SidebarIconButton
           label={tInspector(inspecting ? "closeInspector" : "openInspector")}
           aria-pressed={inspecting}
-          onClick={toggleInspection}
+          onClick={toggleInspector}
           className={inspecting ? "bg-foreground/20 text-foreground" : undefined}
         >
           <ScanSearch aria-hidden className={ICON_SIZE_CLASS} />
@@ -100,9 +84,8 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
         mobile={mobile}
         inspecting={inspecting}
         hasOngoing={!ongoing.isError && Boolean(ongoing.data?.content)}
-        onInspect={mobile ? undefined : toggleInspection}
+        onInspect={mobile ? undefined : toggleInspector}
         onCollapse={onCollapse}
-        onDismissPreview={mobile ? onClose : onCollapse}
         onOpenSidebar={onOpenSidebar}
       />
       {inspecting || maximized ? null : <PathBar agentId={agentId} documentModifiedAt={shownDocument.data?.modified_at} ongoing={showingOngoing} />}
@@ -128,13 +111,13 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
             <WorkspaceFileView key={`${agentId}:${machineOf(activeFile)}:${activeFile.path}:${activeFile.lineRange ?? ""}`} agentId={agentId} target={activeFile} />
           ) : (
             <ToUserDocumentView
-              key={`${agentId}:${showingOngoing}`}
+              key={documentKey}
               agentId={agentId}
               document={shownDocument.data}
               failure={shownDocument.error}
               pending={shownDocument.isFetching}
               ongoing={showingOngoing}
-              viewportRef={documentScroll}
+              onViewportMount={trackReadingPosition}
             />
           )}
         </div>

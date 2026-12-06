@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fakeBrowser, pageWrapper, type FakeBrowser } from "@/lib/browser/testing";
 
@@ -15,8 +15,8 @@ import { ongoingTab, useWorkspaceFileStore } from "./workspace-file-store";
 const ORIGIN = "https://meiva.test";
 const store = () => useWorkspaceFileStore.getState();
 
-function mount(page: FakeBrowser, activeId: number | null = 7) {
-  return renderHook(({ id }) => useWorkspaceFileHistory(id), { initialProps: { id: activeId }, wrapper: pageWrapper(page) });
+function mount(page: FakeBrowser, activeId: number | null = 7, onOpenFile?: () => void) {
+  return renderHook(({ id }) => useWorkspaceFileHistory(id, onOpenFile), { initialProps: { id: activeId }, wrapper: pageWrapper(page) });
 }
 
 afterEach(() => {
@@ -24,6 +24,24 @@ afterEach(() => {
 });
 
 describe("workspace file history", () => {
+  it("opens the panel for a file deep link, repeated opens, and file history traversal", () => {
+    const file = store().openFile;
+    const url = `${ORIGIN}/?agent_id=7&file=notes.md`;
+    const page = fakeBrowser({ href: url });
+    const onOpenFile = vi.fn();
+    mount(page, null, onOpenFile);
+    expect(onOpenFile).toHaveBeenCalledTimes(1);
+
+    const target = { agentId: 7, path: "notes.md" };
+    act(() => file(target));
+    act(() => file(target));
+    expect(onOpenFile).toHaveBeenCalledTimes(3);
+    act(() => page.traverse(`${ORIGIN}/?agent_id=7`));
+    expect(onOpenFile).toHaveBeenCalledTimes(3);
+    act(() => page.traverse(url));
+    expect(onOpenFile).toHaveBeenCalledTimes(4);
+    expect(store().activeFile).toEqual(target);
+  });
   it("reuses the fixed Ongoing tab for explicit aliases and preserves ordinary line-range tabs", () => {
     const path = "/Users/runner/.meiva/workspaces/7/ongoing.md";
     const page = fakeBrowser({ href: `${ORIGIN}/?agent_id=7&view=${path}` });
@@ -94,7 +112,7 @@ describe("workspace file history", () => {
     const page = fakeBrowser({ href: `${ORIGIN}/?agent_id=7` });
     mount(page);
     act(() => store().openFile({ agentId: 7, path: "/w/a.py" }));
-    act(() => store().home());
+    act(() => store().selectTab(null));
     expect(store().activeFile).toBeNull();
     expect(page.actions.pushed).toHaveLength(2);
     expect(page.href()).toBe(`${ORIGIN}/?agent_id=7`);

@@ -49,7 +49,7 @@ function setSettingValue(key: string, value: unknown): void {
 
 const testApi: Api = {
   ...cacheOnlyApi(),
-  getSettings: () =>
+  getSettings: vi.fn<Api["getSettings"]>(() =>
     Promise.resolve({
       settings: Object.entries(storedSettings)
         .filter(([, value]) => value !== undefined)
@@ -58,7 +58,7 @@ const testApi: Api = {
           value,
           updated_at: "2026-01-01T00:00:00Z",
         })),
-    }),
+    })),
   putSetting: vi.fn<Api["putSetting"]>((key, value) => {
     setSettingMock(key, value);
     storedSettings = { ...storedSettings, [key]: value };
@@ -92,6 +92,7 @@ function wrapper({ children }: { children: ReactNode }) {
 beforeEach(() => {
   resizeViewport(BREAKPOINT_LG_PX);
   setSettingMock.mockClear();
+  vi.mocked(testApi.getSettings).mockClear();
   vi.mocked(testApi.putSetting).mockClear();
   storedSettings = { ...USER_SETTING_DEFAULTS };
   queryClient = new QueryClient({
@@ -170,6 +171,35 @@ describe("useInspectorOpen — desktop (≥ lg)", () => {
     });
     await waitFor(() => expect(queryClient.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY)?.["display.inspector_open"]).toBe(true));
     expect(result.current.open).toBe(true);
+  });
+
+  it("commits a file's close intent even when a background read starts before the next render", async () => {
+    let finishRead!: (saved: Awaited<ReturnType<Api["getSettings"]>>) => void;
+    const reading = new Promise<Awaited<ReturnType<Api["getSettings"]>>>((resolve) => { finishRead = resolve; });
+    vi.mocked(testApi.getSettings).mockReturnValueOnce(reading);
+    const closing = holdSettingWrite();
+    const { result } = renderHook(() => useInspectorOpen(), { wrapper });
+    let refetch!: Promise<void>;
+    act(() => {
+      refetch = queryClient.refetchQueries({ queryKey: SETTINGS_QUERY_KEY });
+      expect(queryClient.getQueryState(SETTINGS_QUERY_KEY)?.status).toBe("success");
+      expect(queryClient.getQueryState(SETTINGS_QUERY_KEY)?.fetchStatus).toBe("fetching");
+      result.current.setOpen(false);
+    });
+    await waitFor(() => expect(testApi.putSetting).toHaveBeenCalledExactlyOnceWith("display.inspector_open", false));
+    await act(async () => {
+      finishRead({ settings: [{ key: "display.inspector_open", value: true, updated_at: "2026-01-01T00:00:00Z" }] });
+      await refetch;
+    });
+    expect(queryClient.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY)?.["display.inspector_open"]).toBe(true);
+    expect(result.current.open).toBe(false);
+
+    await act(async () => {
+      closing.complete({ key: "display.inspector_open", value: false, updated_at: "2026-01-01T00:00:00Z" });
+      await closing.pending;
+    });
+    await waitFor(() => expect(queryClient.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY)?.["display.inspector_open"]).toBe(false));
+    expect(result.current.open).toBe(false);
   });
 });
 

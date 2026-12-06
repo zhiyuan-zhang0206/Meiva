@@ -5,14 +5,15 @@ stream. Desktop gives the narrow agent tree 16% by default, then divides message
 and the shared-context panel 4:3. The document is the panel's body and stays
 present for every selected agent: a missing or empty document shows the empty
 state and a legacy `to_user.html` shows the migration placeholder. Closing the
-panel gives its width to the conversation until it is reopened through
-`display.context_panel_open`. `SharedContextPanel` and `InspectorPanel` are
+panel gives its width to the conversation until a reader opens it from the
+header, a file, or an activity shortcut. `SharedContextPanel` and `InspectorPanel` are
 imported statically so mode changes have no separate loading fallback.
 
 The document's `ScrollArea` viewport owns reading-position capture and
 restoration across Inspector mode changes. Its title bar stays outside that
-viewport. Switching agents or navigating to another referenced document resets
-reading position to the top. Within `[data-testid="document-content"]`,
+viewport. Each agent's Shared context and Ongoing documents keep separate
+positions while the sidebar is mounted. A document viewed for the first time
+starts at the top. Within `[data-testid="document-content"]`,
 `ChatMarkdown` uses the compact auxiliary scale (`13px / 21px` prose,
 `15px / 14px / 13px / 12.5px` headings, `12px` code blocks and tables, and
 `11.5px` inline code), subordinate to the `15px` conversation column.

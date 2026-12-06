@@ -207,7 +207,7 @@ describe("HomePage top-level render", () => {
     hooksState.activeId = 5;
     hooksState.isLarge = true;
     hooksState.settings = { "display.timeline_width_px": 768 };
-    hooksState.inspectorOpen = true;
+    hooksState.contextPanelOpen = true;
     hooksState.agents = [makeAgent({ agent_id: 5, label: "research", status: "idling" })];
     wrap(<HomePage />);
     const label = screen.getByTestId("header-bar").getAttribute("data-label");
@@ -302,27 +302,21 @@ describe("HomePage top-level render", () => {
 
   // meiva:note
   // User ruling 2026-08-23: desktop is a side panel and mobile is a
-  // full-screen overlay. Both start closed and open only via the header's
-  // inspector toggle. The surface renders the column from the open flag and
-  // never opens it on its own; the flag's own derivation (a workspace setting
-  // on desktop, session state on mobile) is `useInspectorOpen`'s, asserted in
-  // lib/inspector/inspector-panel-store.test.ts ("an explicit desktop
-  // preference does not force the overlay open on mobile").
+  // full-screen overlay. The panel is mounted when its own open state is true.
   // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-  it("mount renders no inspector column while the inspector is closed", () => {
+  it("starts with the mobile right panel closed", () => {
     hooksState.isLarge = false;
-    hooksState.inspectorOpen = false;
     hooksState.activeId = 5;
     hooksState.agents = [makeAgent({ agent_id: 5 })];
     wrap(<HomePage />);
     expect(screen.queryByTestId("inspector-panel")).toBeNull();
-    expect(hooksState.inspectorToggle).not.toHaveBeenCalled();
+    expect(hooksState.inspectorSetOpen).not.toHaveBeenCalled();
   });
   it("renders an open inspector beside HomeContent in the desktop resizable group", async () => {
     hooksState.activeId = 5;
     hooksState.agents = [makeAgent({ agent_id: 5 })];
     hooksState.settings = { "display.timeline_width_px": 768 };
-    hooksState.inspectorOpen = true;
+    hooksState.contextPanelOpen = true;
     wrap(<HomePage />);
 
     // v4 nests each Panel: the group's direct child is the sizing node
@@ -342,7 +336,7 @@ describe("HomePage top-level render", () => {
     hooksState.activeId = 5;
     hooksState.agents = [makeAgent({ agent_id: 5 }), makeAgent({ agent_id: 6 })];
     hooksState.settings = { "display.timeline_width_px": 768 };
-    hooksState.inspectorOpen = true;
+    hooksState.contextPanelOpen = true;
     const { rerender } = wrap(<HomePage />);
     await screen.findByTestId("inspector-panel");
     expect(inspectorMockState.mounts).toBe(1);
@@ -365,7 +359,7 @@ describe("HomePage top-level render", () => {
     hooksState.activeId = 5;
     hooksState.agents = [makeAgent({ agent_id: 5 })];
     hooksState.settings = { "display.timeline_width_px": 768 };
-    hooksState.inspectorOpen = true;
+    hooksState.contextPanelOpen = true;
     inspectorMockState.shouldThrow = true;
     // meiva:note
     // This test asserts the fallback and its reset; the log the boundary and React emit on the
@@ -379,7 +373,7 @@ describe("HomePage top-level render", () => {
     hooksState.activeId = 5;
     hooksState.agents = [makeAgent({ agent_id: 5 }), makeAgent({ agent_id: 6 })];
     hooksState.settings = { "display.timeline_width_px": 768 };
-    hooksState.inspectorOpen = true;
+    hooksState.contextPanelOpen = true;
     inspectorMockState.shouldThrow = true;
     const { rerender } = wrap(<HomePage />);
     expect(await screen.findByText("Something went wrong")).toBeTruthy();
@@ -402,11 +396,11 @@ describe("HomePage top-level render", () => {
     expect(inspectorMockState.mounts).toBe(1);
   });
 
-  it("collapsing the right column while Inspector mode is open closes both contextPanel and inspector, and hides duplicate header reopen button while open", async () => {
+  it("collapses the right column independently of Inspector mode", async () => {
     const base = homePageProps();
     const agent = makeAgent({ agent_id: 5 });
     const setContextOpen = vi.fn();
-    const toggleInspector = vi.fn();
+    const setInspectorOpen = vi.fn();
     wrap(
       <HomePageView
         {...base}
@@ -417,8 +411,8 @@ describe("HomePage top-level render", () => {
           activeAgent: agent,
           activeId: 5,
         }}
-        contextPanel={{ open: false, setOpen: setContextOpen }}
-        inspector={{ open: true, toggle: toggleInspector }}
+        contextPanel={{ open: true, setOpen: setContextOpen }}
+        inspector={{ setOpen: setInspectorOpen }}
         HeaderBar={({ pinnedRight }) => (
           <header data-testid="header-bar">
             {pinnedRight ? <div data-testid="header-pinned-right">{pinnedRight}</div> : null}
@@ -441,7 +435,7 @@ describe("HomePage top-level render", () => {
 
     fireEvent.click(screen.getByTestId("inspector-collapse"));
     expect(setContextOpen).toHaveBeenCalledWith(false);
-    expect(toggleInspector).toHaveBeenCalledOnce();
+    expect(setInspectorOpen).not.toHaveBeenCalled();
   });
 });
 

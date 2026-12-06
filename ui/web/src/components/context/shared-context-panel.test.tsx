@@ -201,8 +201,7 @@ it("renders WorkspaceFileView when activeFile is set for this agent", async () =
   });
 });
 
-it("closes Inspector for a file and dismisses the panel when the last file closes", async () => {
-  snapshot.inspectorOpen = true;
+it("keeps the file selected through Inspector toggles and the panel open when files close", async () => {
   const onCollapse = vi.fn();
   renderPanelView({ onCollapse });
   const file = { agentId: 7, path: "notes.md" };
@@ -211,8 +210,11 @@ it("closes Inspector for a file and dismisses the panel when the last file close
   act(() => useWorkspaceFileStore.getState().openFile(file));
   expect(await screen.findByTestId("workspace-file-view")).toBeTruthy();
   expect(screen.queryByTestId("shared-inspector")).toBeNull();
-  expect(screen.getByRole("button", { name: "Open inspector" }).getAttribute("aria-pressed")).toBe("false");
-  expect(transport.putSetting).toHaveBeenCalledExactlyOnceWith("display.inspector_open", false);
+  fireEvent.click(screen.getByRole("button", { name: "Open inspector" }));
+  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
+  expect(useWorkspaceFileStore.getState().activeFile).toEqual(file);
+  fireEvent.click(screen.getByRole("button", { name: "Close inspector" }));
+  expect(await screen.findByRole("tab", { name: "notes.md", selected: true })).toBeTruthy();
 
   act(() => useWorkspaceFileStore.getState().openFile(secondFile));
   fireEvent.click(screen.getByRole("button", { name: "Close details.md" }));
@@ -221,9 +223,9 @@ it("closes Inspector for a file and dismisses the panel when the last file close
   expect(onCollapse).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("button", { name: "Close notes.md" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Open inspector" }).getAttribute("aria-pressed")).toBe("false"));
+  expect(screen.getByRole("tab", { name: "Shared context", selected: true })).toBeTruthy();
   expect(screen.queryByTestId("shared-inspector")).toBeNull();
-  expect(onCollapse).toHaveBeenCalledTimes(1);
+  expect(onCollapse).not.toHaveBeenCalled();
 });
 
 it("swaps the body under a bar that stays, instead of laying a sheet over it", async () => {
@@ -258,6 +260,24 @@ it("keeps questions out of the right panel and restores reading position across 
 function readingArea(): HTMLDivElement {
   return screen.getByTestId("shared-document").querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]')!;
 }
+
+it("preserves each agent's reading position when Inspector opens from elsewhere", async () => {
+  const props = { agentId: 7, document: documentQuery(), mobile: false, onClose: vi.fn() };
+  const { rerender } = renderPanel(<SharedContextPanel {...props} />);
+  readingArea().scrollTop = 420;
+  snapshot.inspectorOpen = true;
+  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
+  snapshot.inspectorOpen = false;
+  expect(readingArea().scrollTop).toBe(420);
+
+  snapshot.inspectorOpen = true;
+  rerender(<SharedContextPanel {...props} agentId={8} />);
+  snapshot.inspectorOpen = false;
+  expect(readingArea().scrollTop).toBe(0);
+  readingArea().scrollTop = 80;
+  rerender(<SharedContextPanel {...props} />);
+  expect(readingArea().scrollTop).toBe(420);
+});
 
 it("starts a new agent's document at the top of the shared reading area", () => {
   const props = { agentId: 7, document: documentQuery(), mobile: false, onClose: vi.fn() };

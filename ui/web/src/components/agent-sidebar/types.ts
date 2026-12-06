@@ -20,6 +20,7 @@ export interface Props {
   onRestart: (id: number, message: string) => void;
   onFork: (id: number, prompt?: string) => void;
   onCompact: (id: number) => void;
+  onOpenInspector: () => void;
 }
 
 
