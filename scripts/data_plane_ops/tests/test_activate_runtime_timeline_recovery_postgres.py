@@ -6,12 +6,15 @@ from pathlib import Path
 from uuid import uuid4
 
 import psycopg
+import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from base.agents.messages.harness_input_key import row_input_key
+from base.agents.runtime_events.store import append_events
+from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db import Database, create_agent
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES, store_timings, timing_path
 from base.lm.harness.antigravity.trajectory import parse_trajectory
@@ -20,6 +23,10 @@ from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, MAX_BLOC
 from base.log import logger
 from base.paths import harness_sessions_dir
 from scripts.data_plane_ops.activate_runtime_timeline import ActivationStatus, activate_agent
+from services.agent_runner.agent_host.runtime_timeline import (
+    TimelineScope,
+    external_input_pickup_event,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ReadBudget,
     SourceCandidate,
@@ -65,7 +72,7 @@ def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
             _ = handle.write((json.dumps(row) + "\n").encode())
 
 
-def _insert_done_inbound(db_conn: psycopg.Connection, agent_id: int, content: str) -> str:
+def _insert_done_inbound(db_conn: psycopg.Connection, agent_id: int, content: str) -> int:
     with db_conn.transaction():
         row = db_conn.execute(
             "INSERT INTO inbound_messages (agent_id, content, source, status, created_at, claimed_at) "
@@ -73,7 +80,7 @@ def _insert_done_inbound(db_conn: psycopg.Connection, agent_id: int, content: st
             (agent_id, content, _STAMP, _STAMP),
         ).fetchone()
     assert row is not None and isinstance(row[0], int)
-    return row_input_key(row[0], None)
+    return row[0]
 
 
 async def test_activate_antigravity_persists_prefix_checkpoint_and_recovers_timing_cleanly(
@@ -203,10 +210,27 @@ async def test_activate_antigravity_persists_prefix_checkpoint_and_recovers_timi
     assert timing_pos == (timing_path(record_path).stat().st_size,)
 
 
+async def _seed_retained_external_pickup(db_url: str, agent: int, inbound: int) -> None:
+    async with await psycopg.AsyncConnection.connect(db_url) as conn:
+        scope = TimelineScope(0, uuid4(), UserDeliveryMode.NAIVE, True)
+        _ = await conn.execute(
+            "INSERT INTO agent_runtime_streams (agent_id, epoch, context_id, active) "
+            "VALUES (%s, 0, %s, FALSE)",
+            (agent, scope.context_id),
+        )
+        pickup = external_input_pickup_event(agent, scope, inbound, datetime.fromisoformat(_STAMP))
+        head = await append_events(conn, agent, 0, (pickup,))
+        _ = await conn.execute(
+            "UPDATE agent_runtime_streams SET last_seq=%s WHERE agent_id=%s", (head, agent)
+        )
+
+
+@pytest.mark.parametrize("retained_pickup", [False, True])
 async def test_activate_external_completes_multi_chunk_prefix_for_large_history(
     db_url: str,
     db_conn: psycopg.Connection,
     tmp_path: Path,
+    retained_pickup: bool,
 ) -> None:
     machine = "activate-large-history-test"
     home = tmp_path / "home"
@@ -237,7 +261,10 @@ async def test_activate_external_completes_multi_chunk_prefix_for_large_history(
                 },
             }
         )
-    key = _insert_done_inbound(db_conn, agent, "Final tail prompt")
+    inbound = _insert_done_inbound(db_conn, agent, "Final tail prompt")
+    key = row_input_key(inbound, None)
+    if retained_pickup:
+        await _seed_retained_external_pickup(db_url, agent, inbound)
     rows.extend(
         [
             {
@@ -299,5 +326,15 @@ async def test_activate_external_completes_multi_chunk_prefix_for_large_history(
         new_id=uuid4,
     )
     assert outcome.status is ActivationStatus.ACTIVATED
-    assert outcome.verified_tail == outcome.v1_tail == len(rows) - 1
+    assert outcome.verified_tail == outcome.v1_tail == len(rows) - 1 - retained_pickup
     assert outcome.events_indexed > 0
+    if retained_pickup:
+        input_rows = db_conn.execute(
+            "SELECT kind, visible, started_at FROM agent_runtime_events WHERE agent_id=%s "
+            "AND kind IN ('input', 'input_ack') ORDER BY seq",
+            (agent,),
+        ).fetchall()
+        assert input_rows == [
+            ("input_ack", True, datetime.fromisoformat(_STAMP)),
+            ("input", False, datetime.fromisoformat(_STAMP)),
+        ]

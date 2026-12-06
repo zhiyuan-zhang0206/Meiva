@@ -3961,7 +3961,6 @@
   "ui/web/src/components/content/file-path-utils.ts": 1,
   "ui/web/src/components/content/lazy-chunk.ts": 1,
   "ui/web/src/components/content/markdown-image-url.ts": 2,
-  "ui/web/src/components/content/markdown-renderer.tsx": 4,
   "ui/web/src/components/content/markdown.test.tsx": 3,
   "ui/web/src/components/content/markdown.tsx": 1,
   "ui/web/src/components/content/mermaid-code.tsx": 1,

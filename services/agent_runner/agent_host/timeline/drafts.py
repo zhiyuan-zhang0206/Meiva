@@ -31,7 +31,7 @@ from base.agents.runtime_events.timing import (
 from base.api_contracts.runtime_event import TimelineDraftKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Clock
-from base.db.rows import aquery_all, aquery_one
+from base.db.rows import aquery_all
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.events.live.bus import EventBus
 from base.events.live.projection import (
@@ -63,15 +63,17 @@ from base.native_process.runtime_incarnation import (
     StaleIncarnationError,
 )
 from services.agent_runner.agent_host.runtime_timeline import (
+    CompletedReplies,
     ObservedRecordReply,
     PendingTurnEnds,
     TimelineScope,
     active_scope,
     append_batches,
-    external_input_pickup_event,
+    binding_generation,
     external_input_turn_id,
     external_timeline_origin,
     reconcile_record_publications,
+    seal_external_pickup,
     timeline_id,
 )
 from services.agent_runner.agent_host.timeline.live_tracker import LiveBlockTracker
@@ -79,11 +81,6 @@ from services.agent_runner.agent_host.timeline.live_tracker import now_utc as _n
 from services.agent_runner.agent_host.timeline.native_drafts import NativeDrafts as NativeDrafts
 
 _INBOUND_LOOKUP_LIMIT = 50
-
-
-@dataclass(frozen=True)
-class _BindingGeneration:
-    process_generation: int
 
 
 @dataclass(frozen=True)
@@ -171,13 +168,15 @@ class ExternalDrafts:
         reason = _ineligible_reason(lease, session_id)
         if reason is None and lease is not None and session_id is not None:
             if (
-                lease.harness == "antigravity"
-                and isinstance(event, AssistantText)
+                isinstance(event, AssistantText)
                 and (turn := self._turn) is not None
                 and (
-                    event.generation != turn.bridge_generation
-                    or turn.origin
+                    turn.origin
                     != external_timeline_origin(turn.scope.epoch, lease.harness, session_id)
+                    or (
+                        (lease.harness == "antigravity" or event.generation > 0)
+                        and event.generation != turn.bridge_generation
+                    )
                 )
             ):
                 return None
@@ -294,8 +293,6 @@ class ExternalDrafts:
         self._compact_counter = 0
 
     async def _on_input_in_context(self, event: InputInContext) -> None:
-        if self._durable_input_pickups:
-            return
         turn = self._turn
         tracker = self._tracker
         if (
@@ -303,7 +300,11 @@ class ExternalDrafts:
             or tracker is None
             or self._ended_at is not None
             or turn.bridge_id != event.turn_id
+            or (self._durable_input_pickups and event.generation != turn.bridge_generation)
         ):
+            return
+        if self._durable_input_pickups:
+            _ = tracker.timing.instant(_now_utc(self._clock))
             return
         try:
             async with self._pool.connection() as conn:
@@ -315,13 +316,12 @@ class ExternalDrafts:
         now = _now_utc(self._clock)
         changed = False
         for item in items:
-            if self._emit_input(item, now=now):
-                changed = True
+            changed |= self._emit_input(item, now=now)
         if changed:
             await tracker.sync_snapshot(self._bus, force=True, clock=self._clock)
 
     async def seal_external_input_pickup(
-        self, conn: AsyncConnection, inbound_ids: Sequence[int]
+        self, conn: AsyncConnection, inbound_ids: Sequence[int], mode: Literal["live", "recovery"]
     ) -> int | None:
         lease = self._incarnation.write_lease
         if lease is None or lease.harness == "meiva":
@@ -330,12 +330,20 @@ class ExternalDrafts:
         scope = await active_scope(conn, agent, self._mode)
         if scope is None or scope.epoch != lease.epoch:
             raise StaleIncarnationError("Input pickup does not own the timeline scope")
-        at = _now_utc(self._clock)
-        events = [
-            external_input_pickup_event(agent, scope, inbound_id, at) for inbound_id in inbound_ids
-        ]
-        head = await append_batches(
-            conn, self._incarnation, scope.epoch, scope.context_id, events, ()
+        at = _now_utc(self._clock) if mode == "live" else None
+        turn, tracker = self._turn, self._tracker
+        completed = (
+            CompletedReplies(
+                turn.origin,
+                turn.process_generation,
+                turn.event_id,
+                tracker.completed_reply_observations(UserDeliveryMode(scope.mode)),
+            )
+            if at is not None and turn is not None and tracker is not None and turn.scope == scope
+            else None
+        )
+        head = await seal_external_pickup(
+            conn, self._incarnation, scope, inbound_ids, at, completed
         )
         if head is None:
             raise StaleIncarnationError("Input pickup could not seal its timeline receipt")
@@ -442,6 +450,8 @@ class ExternalDrafts:
             )
         if isinstance(event, AssistantText) and not event.record_only:
             tracker.confirm_reply(block_id, event.text)
+        if isinstance(event, TextBlockCompleted) and kind == "reply":
+            tracker.note_reply_block_completed(block_id)
 
     def _complete_unkeyed(
         self,
@@ -715,26 +725,6 @@ def _ineligible_reason(lease: RuntimeWriteLease | None, session_id: str | None) 
     return None
 
 
-async def _binding_generation(
-    conn: AsyncConnection,
-    agent_id: int,
-    epoch: int,
-    harness: str,
-    session_id: str,
-    *,
-    fallback: int,
-) -> int:
-    row = await aquery_one(
-        conn,
-        _BindingGeneration,
-        "SELECT process_generation FROM runtime_record_bindings "
-        "WHERE agent_id=%s AND epoch=%s AND harness=%s "
-        "AND state IN ('launch_pending', 'active') AND (session_id IS NULL OR session_id=%s)",
-        (agent_id, epoch, harness, session_id),
-    )
-    return row.process_generation if row is not None else fallback
-
-
 def _live_turn_id(harness: str, event: TurnStarted, origin: str, generation: int) -> UUID:
     if harness == "codex" and event.provider_turn_id:
         return timeline_id(origin, event.provider_turn_id)
@@ -753,7 +743,7 @@ async def _external_turn(
     opened_at: datetime,
 ) -> tuple[_ExternalTurn, TurnAnchor]:
     origin = external_timeline_origin(scope.epoch, harness, session_id)
-    generation = await _binding_generation(
+    generation = await binding_generation(
         conn, agent, scope.epoch, harness, session_id, fallback=event.generation
     )
     turn_id = _live_turn_id(harness, event, origin, generation)

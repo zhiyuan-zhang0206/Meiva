@@ -6,7 +6,7 @@ import { TIMELINE_TURN_ROW_GAP_PX } from "@/lib/layout/layout";
 import { useUserSettings } from "@/lib/state/use-user-settings";
 
 import { LiveClockGate, parseServerTimestampMs } from "../model/reasoning-clock";
-import { classifyItem, inboundKind } from "../model/runs";
+import { classifyItem, inboundKind, type MarkdownMetadataClassifier } from "../model/runs";
 import { groupTimelineSegments, type RankedTimelineGroup } from "../model/segments";
 import { useTimelineWindow, useTimelineWindowLimits } from "../model/use-timeline-window";
 import { TimelineRow, cardConfigFor } from "../row";
@@ -58,6 +58,12 @@ function computeTurnKeySnapshot(
 
   const virtualKeys = new Array<string>(groups.length);
   const turnOverrideKeys = new Array<string>(groups.length);
+  const reservedWorkKeys = new Set(groups.flatMap((group) => {
+    const owner = group.kind === "turn" ? group.prompt : group.slot;
+    return owner ? [memberTurnIdentity(owner, bufferEpoch)] : [];
+  }));
+  const reservedVirtual = new Set(Array.from(reservedWorkKeys, (key) => `${threadKey ?? ""}:work:${key}`));
+  const reservedOverride = new Set(Array.from(reservedWorkKeys, (key) => `work:${key}`));
   const claimedVirtual = new Set<string>();
   const claimedOverride = new Set<string>();
   const nextVirtualMap = new Map<string, string>();
@@ -84,8 +90,8 @@ function computeTurnKeySnapshot(
         if (
           vCandidate !== undefined &&
           oCandidate !== undefined &&
-          !claimedVirtual.has(vCandidate) &&
-          !claimedOverride.has(oCandidate)
+          !claimedVirtual.has(vCandidate) && !reservedVirtual.has(vCandidate) &&
+          !claimedOverride.has(oCandidate) && !reservedOverride.has(oCandidate)
         ) {
           resolvedVirtual = vCandidate;
           resolvedOverride = oCandidate;
@@ -149,6 +155,7 @@ export function useTimelineGroupWindow({
   contentRef,
   isFollowing,
   pin,
+  isMetadataOnly,
 }: {
   canonicalItems: BackendTimelineItem[];
   compactBuffer: CompactTransitionBuffer | null;
@@ -161,14 +168,15 @@ export function useTimelineGroupWindow({
   contentRef: RefObject<HTMLDivElement | null>;
   isFollowing: () => boolean;
   pin: { itemId: string; rank: number } | null;
+  isMetadataOnly?: MarkdownMetadataClassifier;
 }) {
   const { activationRows, turnRows, measureRows } = useTimelineWindowLimits();
   const { settings } = useUserSettings();
   const expandWorkingBlock = settings["display.expand_working_block"] === true;
 
   const groups = useMemo(
-    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems, turnActive),
-    [canonicalItems, compactBuffer, currentItems, turnActive],
+    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems, turnActive, isMetadataOnly),
+    [canonicalItems, compactBuffer, currentItems, turnActive, isMetadataOnly],
   );
 
   const bufferEpoch = compactBuffer?.epoch;

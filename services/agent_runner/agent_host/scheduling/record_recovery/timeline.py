@@ -76,10 +76,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns import (
     RecordTurnIds,
+    indexed_pickup_ids,
     match_unassigned_block,
     record_input_locators,
     record_turn_ids,
-    without_indexed_pickups,
 )
 
 _CONTENT_BLOCK_KINDS = frozenset(
@@ -229,7 +229,7 @@ class RecordTimeline:
             record_input_locators(binding.harness, rows, projected, settlement.row_digests),
         )
         settlement.configure_publication(boundary, source.watermark.legacy_settled_cut)
-        display = await without_indexed_pickups(conn, binding.agent_id, projected)
+        pickup_ids = await indexed_pickup_ids(conn, binding.agent_id, projected)
         events, effects = index_record_rows(
             binding,
             boundary.offset,
@@ -237,7 +237,8 @@ class RecordTimeline:
             context,
             turns,
             rows,
-            display,
+            projected,
+            pickup_ids=pickup_ids,
             existing_turns=existing_turns,
             observations=self.observations,
             settlement=settlement,
@@ -564,17 +565,18 @@ class _RecordTimes:
         row: FileRow,
         turn: UUID | None,
         kind: RuntimeEventKind,
-        block_id: UUID,
+        key: str,
         reading: BlockObservation | None,
+        *,
+        provider_time_only: bool,
     ) -> tuple[datetime, datetime] | None:
-        key = str(block_id)
         existing = self.existing.get(turn) if turn is not None else None
         clock = self._clock(turn, existing) if turn is not None and existing is not None else None
-        if reading is not None and reading.ended_at is not None:
+        if not provider_time_only and reading is not None and reading.ended_at is not None:
             if clock is not None:
                 _ = clock.finish(kind.value, reading.started_at, reading.ended_at, call_key=key)
             return reading.started_at, reading.ended_at
-        end = _entry_ts(entry, row, kind)
+        end = _row_ts(row) if provider_time_only else _entry_ts(entry, row, kind)
         if end is None:
             return None
         if clock is None or existing is None or turn is None:
@@ -615,6 +617,7 @@ def index_record_rows(
     rows: Sequence[FileRow],
     projected: Projected,
     *,
+    pickup_ids: set[int],
     existing_turns: Mapping[UUID, ExistingTurnTiming] | None = None,
     observations: ObservationLedger | None = None,
     settlement: _RecordSettlement | None = None,
@@ -644,7 +647,10 @@ def index_record_rows(
             identity, reading, turn = _reply_attribution(match, turn)
         if settlement is not None and not settlement.admit(row, identity, reading, observations):
             continue
-        timing = times.for_entry(entry, row, turn, kind, block_id, reading)
+        visible = entry.item.inbound_id not in pickup_ids
+        timing = times.for_entry(
+            entry, row, turn, kind, str(block_id), reading, provider_time_only=not visible
+        )
         if settlement is not None:
             settlement.count_fallback(identity, reading, timing)
         event = _located_event(
@@ -658,7 +664,10 @@ def index_record_rows(
             block=block,
             block_id=block_id,
             times=timing,
+            visible=visible,
         )
+        if event is None:
+            continue
         events.append(event)
         intent = _reply_intent(
             entry,
@@ -759,9 +768,13 @@ def _located_event(
     block: int,
     block_id: UUID,
     times: tuple[datetime, datetime] | None,
-) -> SealEvent:
+    visible: bool,
+) -> SealEvent | None:
+    if not visible and (times is None or turn is None):
+        return None
     anchor = anchor_digest(row.row)
-    key = source_key(binding.agent_id, origin, f"{entry.key}/{block}", kind.value)
+    entity = f"{entry.key}/{block}" if visible else f"{entry.key}/{block}/pickup-timing"
+    key = source_key(binding.agent_id, origin, entity, kind.value)
     fields = {
         "epoch": binding.epoch,
         "context_id": context,
@@ -773,8 +786,8 @@ def _located_event(
         else RuntimeProvenance.PROVIDER,
         "turn_id": turn,
         "block_id": block_id,
-        "visible": True,
-        "quote_eligible": not entry.item.activity_pending,
+        "visible": visible,
+        "quote_eligible": visible and not entry.item.activity_pending,
         "binding_id": binding.binding_id,
         "start_pos": row.offset,
         "end_pos": row.end,

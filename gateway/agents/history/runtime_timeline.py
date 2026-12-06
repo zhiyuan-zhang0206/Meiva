@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from collections.abc import Callable
+from operator import not_
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from base.agents.messages.inbound import EXTERNAL_TIMELINE_PICKUP
 from base.agents.messages.quote import RuntimeQuoteEvidence
 from base.agents.runtime_events import reader
 from base.agents.runtime_events.live_drafts import read_live_drafts
+from base.agents.runtime_events.timing import reply_text_digest
 from base.agents.to_user.delivery.store import delivery_mode
 from base.api_contracts.idempotency import browser_send_id
 from base.api_contracts.runtime_event import (
@@ -57,6 +59,14 @@ from ops.cluster.rpc import ClusterOpFailed
 router = APIRouter()
 
 
+class TimelineTurnOpening(BaseModel):
+    epoch: int
+    context_id: OpaqueId
+    turn_id: OpaqueId
+    seq: Seq
+    started_at: Timestamp
+
+
 class _TimelineWindow(BaseModel):
     head_seq: Seq
     retention_floor: Seq
@@ -72,6 +82,7 @@ class _TimelineWindow(BaseModel):
     quote_eligible: list[Seq]
     items: list[RuntimeEventV2]
     active_drafts: list[ActiveDraftBlock] = Field(default_factory=list)
+    turn_openings: list[TimelineTurnOpening] = Field(default_factory=list, exclude_if=not_)
     delivery_mode: UserDeliveryMode = UserDeliveryMode.PREFIX
 
 
@@ -333,7 +344,7 @@ def _snapshot(
                 (floor, floor) if previous is None else (previous.first - 1, previous.last)
             )
         first, last, reset = selector.extent(page_floor, page_head)
-        rows = (
+        page_rows = (
             []
             if reset or first > last or selector.fence_after_seq is not None
             else reader.page(
@@ -341,10 +352,14 @@ def _snapshot(
                 agent_id,
                 stream,
                 first=first,
+                edge_floor=max(page_floor + 1, first - MAX_BODY_BATCH),
                 last=last,
                 epoch=None if previous is None else previous.epoch,
+                include_reply_order=True,
             )
         )
+        openings = reader.page_turn_openings(conn, agent_id, stream, page_rows, first=first)
+        rows = page_rows[1:] if page_rows and page_rows[0].seq < first else page_rows
         bindings = reader.record_bindings(conn, rows)
         return (
             _window(
@@ -358,6 +373,7 @@ def _snapshot(
                 mode=mode,
                 reset=reset,
                 page_floor=page_floor,
+                openings=openings,
             ),
             rows,
             bindings,
@@ -377,6 +393,7 @@ def _window(
     mode: UserDeliveryMode,
     reset: bool,
     page_floor: int,
+    openings: list[reader.PageTurnOpening],
 ) -> _TimelineWindow:
     floor, head = stream.retention_floor, stream.last_seq
     turn, turn_started_at = reader.turn_state(conn, agent_id, stream)
@@ -405,6 +422,16 @@ def _window(
         reset_window=reset,
         quote_eligible=[str(row.seq) for row in rows if row.can_quote],
         items=[],
+        turn_openings=[
+            TimelineTurnOpening(
+                epoch=opened.epoch,
+                context_id=str(opened.context_id),
+                turn_id=str(opened.turn_id),
+                seq=str(opened.seq),
+                started_at=format_utc_ms(opened.started_at),
+            )
+            for opened in openings
+        ],
         delivery_mode=mode,
     )
 
@@ -512,12 +539,27 @@ def _settled_event(
     body = (
         event_body(presented_kind or RuntimeEventKind(row.kind), item) if item is not None else None
     )
+    pickup = _verified_reply_pickup(row, body)
     return row.event(
         body,
         state=entry.body_state if entry is not None else None,
         source_identity=_source_identity(item),
         kind=presented_kind,
+        reply_before_pickup_id=pickup,
+        reply_before_work_block_id=None if pickup is None else row.reply_before_work_block_id,
     )
+
+
+def _verified_reply_pickup(row: reader.EventRow, body: RuntimeEventBody | None) -> int | None:
+    if (
+        row.reply_before_pickup_id is not None
+        and isinstance(body, RuntimeReplyBody)
+        and body.user_facing
+        and not body.activity_pending
+        and reply_text_digest(body.text) == row.reply_order_digest
+    ):
+        return row.reply_before_pickup_id
+    return None
 
 
 def _source_identity(item: TimelineItem | None) -> RuntimeSourceIdentity | None:

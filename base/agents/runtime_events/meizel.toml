@@ -1,9 +1,9 @@
-exports = ["boundaries.py", "live_drafts.py", "model.py", "pending_publication.py", "reader.py", "record_publication.py", "store.py", "timing.py", "usage.py"]
+exports = ["boundaries.py", "live_drafts.py", "model.py", "pending_publication.py", "reader.py", "record_publication.py", "reply_order.py", "store.py", "timing.py", "usage.py"]
 
 [uses]
 "boundaries.py" = ["model.py", "store.py"]
 "pending_publication.py" = ["model.py", "record_publication.py", "timing.py"]
-"reader.py" = ["model.py"]
+"reader.py" = ["model.py", "reply_order.py"]
 "store.py" = ["model.py"]
 "usage.py" = ["model.py"]
 

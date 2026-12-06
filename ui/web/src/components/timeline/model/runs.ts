@@ -82,7 +82,12 @@ export function isRenderedKind(kind: string): boolean {
 const MARKDOWN_SYNTAX_OR_SPACE = /^[\s#*_~`>|+=-]*$/u;
 const FENCE_OPEN_ONLY = /^\s*(?:`{3,}|~{3,})[^\n]*\n?\s*$/u;
 
-export function hasDrawableReplyText(item: BackendTimelineItem): boolean {
+export type MarkdownMetadataClassifier = (content: string) => boolean;
+
+export function hasDrawableReplyText(
+  item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier,
+): boolean {
+  if (isMetadataOnly?.(item.payload)) return false;
   const streaming = Boolean(item.partial) || item.rawChatPayload !== undefined;
   if (!streaming) return item.payload.trim().length > 0;
   if (MARKDOWN_SYNTAX_OR_SPACE.test(item.payload) || FENCE_OPEN_ONLY.test(item.payload)) return false;
@@ -90,12 +95,17 @@ export function hasDrawableReplyText(item: BackendTimelineItem): boolean {
   return !MARKDOWN_SYNTAX_OR_SPACE.test(repaired) && !FENCE_OPEN_ONLY.test(repaired);
 }
 
-export function isSilentTimelineItem(item: BackendTimelineItem): boolean {
+export function isSilentTimelineItem(
+  item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier,
+): boolean {
   if (item.runtimeTurnBoundary || !isRenderedKind(item.kind)) return true;
   if (item.kind === "system_marker" && isSilentMarker(item.source, item.payload)) {
     return true;
   }
-  if (item.kind === "agent_chat" && !hasDrawableReplyText(item)) return true;
+  if (
+    item.kind === "agent_chat" && !item.files?.length && !item.images?.length &&
+    !hasDrawableReplyText(item, isMetadataOnly)
+  ) return true;
   if (
     item.kind === "inbound_chat" &&
     item.source === "user" &&
@@ -171,7 +181,7 @@ function summarizeBlockTiming(items: readonly BackendTimelineItem[]): {
   for (const it of items) {
     if (!isBlockTimedItem(it)) continue;
     const start = parseServerTimestampMs(it.started_at);
-    if (startedAtMs === null && start !== null) startedAtMs = start;
+    startedAtMs ??= it.runtimeDisplayOpenedAt ?? start;
     const latest = parseServerTimestampMs(it.ended_at) ?? start;
     if (latest !== null && (endedAtMs === null || latest > endedAtMs)) {
       endedAtMs = latest;

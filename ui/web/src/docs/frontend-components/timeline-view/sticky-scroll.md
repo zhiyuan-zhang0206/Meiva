@@ -104,3 +104,7 @@ Standing context notes omit timestamps according to their item metadata.
 - [Timeline View](timeline-view.md) — the renderer whose one scroll surface this node owns.
 - [Timeline deep collapse](deep-collapse.md) — the turns whose natural-height bodies the live-block rule keeps in place.
 - [Sending and the bottom edge](send-anchor.md) — sends, the down arrow, and the slack for the composer dock and pending strip.
+
+The shared Markdown visibility check excludes metadata-only replies from the
+unread destination and the saved tail watermark. Candidate content waits for
+the lazy Markdown parser before choosing the initial destination.

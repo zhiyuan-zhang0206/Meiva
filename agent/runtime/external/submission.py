@@ -273,7 +273,7 @@ async def mark_input_group(
         if direct:
             await _remember_record_inputs_locked(conn, ctx, agent_id, [key])
         if seal_pickup is not None and picked_up:
-            head = await seal_pickup(conn, picked_up)
+            head = await seal_pickup(conn, picked_up, "live")
     await _publish_pickup(ctx, head)
     return watermark
 
@@ -405,7 +405,11 @@ async def repair_legacy_pickups(
             ),
         )
         picked_ids = {row.id for row in picked}
-        head = await seal(conn, [row.id for row in old if row.id in picked_ids]) if picked else None
+        head = (
+            await seal(conn, [row.id for row in old if row.id in picked_ids], "recovery")
+            if picked
+            else None
+        )
     await _publish_pickup(ctx, head)
 
 

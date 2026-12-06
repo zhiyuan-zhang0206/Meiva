@@ -12,6 +12,7 @@ import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { BAR_CLEAR_TOP_PADDING_CLASS, FLEX_1, MIN_H_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
+import { defaultMarkdownChunk, mayBeMarkdownMetadata, useMarkdownMetadataClassifier } from "@/components/content/chat-markdown/markdown-source";
 import { ConnectionNotice } from "@/components/notifications/connection-notice";
 import { QuoteNavigation, QuoteSelection, QuoteTarget } from "./view/quote/quote";
 import { TimelineGroupList, useTimelineGroupWindow } from "./view/group-list";
@@ -41,7 +42,7 @@ export function hasQuietTailReturn(
   buffer: CompactTransitionBuffer | null,
 ): boolean {
   const memory = readMemoryPlace(entryKey, contentKey);
-  return memory !== null && "last" in memory && isQuietTailReturn(items, memory, buffer);
+  return memory !== null && "last" in memory && isQuietTailReturn(items, memory, buffer, defaultMarkdownChunk.peek()?.isMarkdownMetadataOnly);
 }
 
 // meiva:note
@@ -127,6 +128,8 @@ export const TimelineView = memo(function TimelineView({
   bottomOverlayHeight = 0,
 }: Props) {
   const t = useTranslations("timeline");
+  const markdownClassifier = useMarkdownMetadataClassifier();
+  const isMetadataOnly = markdownClassifier ?? undefined;
   const [quoteRequest, setQuoteRequest] = useState<{ quote: Quote; pages: number } | null>(null);
   const [quoteStatus, setQuoteStatus] = useState<string | null>(null);
   const [quoteTarget, setQuoteTarget] = useState<{ itemId: string; token: number } | null>(null);
@@ -144,6 +147,9 @@ export const TimelineView = memo(function TimelineView({
     () => compactBuffer ? [...bufferedItems, ...currentItems] : canonicalItems,
     [compactBuffer, bufferedItems, currentItems, canonicalItems],
   );
+
+  const resolvingMarkdown = markdownClassifier === undefined &&
+    items.some((item) => item.kind === "agent_chat" && mayBeMarkdownMetadata(item.payload));
 
   // meiva:note
   // The `<div>` at the end of the log also marks the last content box. It
@@ -251,7 +257,8 @@ export const TimelineView = memo(function TimelineView({
     onLoadOlder,
     onLoadAround,
     onCancelBackgroundLoadOlder,
-    reveal,
+    reveal: resolvingMarkdown ? { ...reveal, decided: false } : reveal,
+    isMetadataOnly,
     openingShown,
     anchor: controls,
     filling,
@@ -283,6 +290,7 @@ export const TimelineView = memo(function TimelineView({
     contentRef,
     isFollowing,
     pin: placement.pin,
+    isMetadataOnly,
   });
 
 

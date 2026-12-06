@@ -2,6 +2,7 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { findOldestTimelineCursor } from "@/lib/timeline/timeline";
 
+import type { MarkdownMetadataClassifier } from "../model/runs";
 import type { ReloadRestoreConfig } from "../model/reading-position";
 import { sameRow, TAIL, type RowRef, type ViewAnchor } from "./dom";
 import { locate } from "./rows";
@@ -44,6 +45,7 @@ export interface PlacementInputs {
   currentEpoch: number | null;
   canLoadOlder: boolean;
   reveal: RevealDecision;
+  isMetadataOnly?: MarkdownMetadataClassifier;
   now: number;
   // meiva:note
   // A first page shorter than the viewport is still reading its older pages: opening now would
@@ -122,11 +124,11 @@ export class PlacementMachine {
 
   // meiva:note
   // The row a placement in flight needs mounted, given the loaded rows.
-  goalRow(inputs: Pick<PlacementInputs, "items" | "compactBuffer" | "reveal" | "currentEpoch">): RowRef | null {
+  goalRow(inputs: Pick<PlacementInputs, "items" | "compactBuffer" | "reveal" | "currentEpoch" | "isMetadataOnly">): RowRef | null {
     const goal = this.goal;
     if (goal.kind === "row") return locate(resolvePlaceIdentity(goal.place, inputs.currentEpoch), inputs.items, inputs.compactBuffer);
     if (goal.kind === "first" && inputs.reveal.decided) {
-      return unreadBoundary(inputs.items, inputs.reveal, goal.departure, inputs.compactBuffer).row;
+      return unreadBoundary(inputs.items, inputs.reveal, goal.departure, inputs.compactBuffer, inputs.isMetadataOnly).row;
     }
     return null;
   }
@@ -200,7 +202,7 @@ export class PlacementMachine {
       case "first": {
         if (loading && (goal.departure || items.length === 0)) return false;
         const boundary = inputs.reveal.decided
-          ? unreadBoundary(items, inputs.reveal, goal.departure, inputs.compactBuffer)
+          ? unreadBoundary(items, inputs.reveal, goal.departure, inputs.compactBuffer, inputs.isMetadataOnly)
           : null;
         const finish = () => {
           const row = boundary?.row;
