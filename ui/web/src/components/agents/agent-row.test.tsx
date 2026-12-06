@@ -378,7 +378,7 @@ describe("AgentRow lifecycle markers", () => {
 
 // meiva:note
 // Unified sidebar attention state: both a pending question and unread delivery light the
-// flush right-edge orange bar without taking horizontal layout space or changing title weight/color.
+// inset orange bar without changing title weight or color.
 // Open reply requests and question counts do not take part.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 describe("AgentRow attention indicator", () => {
@@ -401,7 +401,7 @@ describe("AgentRow attention indicator", () => {
     expect(screen.queryByTestId("attention-bar")).toBeNull();
     expect(screen.queryByTestId("attention-slot")).toBeNull();
     const pill = container.querySelector(".agent-row-pill")!;
-    expect(pill.classList.contains("pr-1.5")).toBe(true);
+    expect(pill.classList.contains("pr-2.5")).toBe(true);
     expect(pill.classList.contains("relative")).toBe(false);
     const title = screen.getByText("#1");
     expect(title.classList.contains("text-foreground")).toBe(false);
@@ -413,8 +413,9 @@ describe("AgentRow attention indicator", () => {
     const bar = screen.getByRole("img", { name: "Unread update from the agent" });
     expect(bar).toBe(screen.getByTestId("attention-bar"));
     expect(bar.title).toBe("Unread update from the agent");
-    expect(bar.className).toContain("absolute");
-    expect(bar.className).toContain("right-[6px]");
+    expect(bar.parentElement).toBe(container.querySelector(".agent-row-pill"));
+    expect(bar.className).toContain("ml-1.5");
+    expect(bar.className).toContain("shrink-0");
     expect(bar.className).toContain("w-[2.5px]");
     expect(bar.className).toContain("h-3.5");
     expect(bar.className).toContain("bg-meiva-sunset-orange");
@@ -476,7 +477,7 @@ describe("AgentRow attention indicator", () => {
     expect(pill.classList.contains("relative")).toBe(false);
     expect(guides(container)).toHaveLength(2);
     const bar = screen.getByTestId("attention-bar");
-    expect(bar.parentElement?.tagName).toBe("LI");
+    expect(bar.parentElement).toBe(pill);
   });
 });
 

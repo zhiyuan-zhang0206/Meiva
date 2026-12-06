@@ -116,19 +116,19 @@ left edge and reach their right edge together, whatever their width or depth.
 Offline agents suppress the working title shimmer on the row and report their
 offline state in the hover peek card's status slot. Positive active shell,
 hidden worker, and schedule activity renders left-to-right as vertically centered SquareTerminal,
-Bot, and Clock icons flush with the trailing edge of the row pill (`pr-1.5`), with no trailing spacer slot;
+Bot, and Clock icons in the row's trailing controls. Each top-level pill has 10px
+of padding at both ends, with additional leading indent for descendants.
 only Sub-Agents (`Bot`) displays its numeric count as a lower-right corner badge, while Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
 They select the agent, open the Inspector and focus the matching subsection
 after the live snapshot arrives. Attention state is decided by `agentAttention`
 (`lib/agents/agent-attention.ts`): on the sidebar row itself, both an unresolved
 structured question and `has_unread_user_messages` render a unified pending visual —
 a Sunset Orange (`--meiva-sunset-orange`, `#ED8755`) `2.5px × 14px` vertical bar
-(`data-testid="attention-bar"`) absolutely positioned flush on the pill's right edge
-(mounted on `.agent-row-item` so `.agent-row-pill` stays non-positioned and never covers
-`TreeGuides`, with 0px horizontal layout shift and no title color/weight change). The
-sidebar list adds `pr-1.5` (`6px`) on top of `.agent-row-item`'s `6px` right padding so
-the pill right edge and orange bar stay `12px` inset from `<ScrollArea>`'s right edge,
-clearing the `10px` (`w-2.5`) overlay vertical scrollbar. The bar still carries the specific `aria-label` and `title` (`Question awaiting an answer`
+(`data-testid="attention-bar"`) follows the activity icons with a 6px gap
+and uses the pill's 10px trailing inset. The pill stays non-positioned, keeping
+`TreeGuides` visible. The list and row each contribute 6px of horizontal
+padding, giving the pill a 12px inset on both sides and clearing the 10px
+overlay scrollbar. The bar carries the specific `aria-label` and `title` (`Question awaiting an answer`
 outranking `Unread update from the agent`), and the hover card (`agent-hover-card.tsx`) still shows
 the distinct question mark or orange dot icon. Attention is binary and does not represent open reply requests: the roster carries
 `has_pending_question` and `has_unread_user_messages` (restored 2026-11-10,
