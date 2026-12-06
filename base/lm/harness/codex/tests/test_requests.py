@@ -35,6 +35,7 @@ def test_a_recorded_thread_resumes_with_the_selected_model() -> None:
         "thread/resume",
         {
             "threadId": "thread-old",
+            "excludeTurns": True,
             "cwd": "/elsewhere",
             "approvalPolicy": "untrusted",
             "sandbox": "read-only",

@@ -63,6 +63,7 @@ async def test_start_binds_the_thread_and_handshakes(tmp_path: Path) -> None:
         assert bound.resumed is False
         assert harness.server.started is True
         assert harness.server.methods()[:2] == ["initialize", "thread/start"]
+        assert "excludeTurns" not in harness.server.params_for("thread/start")[0]
         assert ("initialized", None) in harness.server.notifications
     finally:
         await harness.stop()
@@ -226,6 +227,7 @@ async def test_resume_uses_the_registry(tmp_path: Path) -> None:
         assert harness.session.resumed is True
         resume_params = harness.server.params_for("thread/resume")[0]
         assert resume_params["threadId"] == "thread-old"
+        assert resume_params["excludeTurns"] is True
         assert resume_params["cwd"] == str(tmp_path)
         assert resume_params["approvalPolicy"] == "never"
         assert resume_params["sandbox"] == "danger-full-access"
@@ -283,7 +285,7 @@ async def test_thread_id_is_written_to_the_registry(tmp_path: Path) -> None:
 async def test_stale_resumed_turn_notification_is_replaced_by_authoritative_turn_id(
     tmp_path: Path,
 ) -> None:
-    harness = await start(tmp_path)
+    harness = await start(tmp_path, resume="thread-1")
     try:
         ticket = await send(harness, "heartbeat check-in")
         harness.server.usage(
