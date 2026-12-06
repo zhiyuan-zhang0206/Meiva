@@ -394,6 +394,20 @@
   .chat-md :is(h1, h2, h3, h4, h5, h6) { @apply scroll-mt-2; }
 
   /* Shared Context right-column Markdown: compact heading scale and anti-glare dark luminance */
+  .quote-markdown .chat-md {
+    --chat-md-p-my: 0.25rem;
+    --chat-md-li-my: 0;
+    overflow-wrap: anywhere;
+  }
+  .quote-markdown .chat-md :is(h1, h2, h3, h4, h5, h6) {
+    font-size: 1em;
+    margin-block: 0.375rem 0.25rem;
+  }
+  .quote-markdown .chat-md :is(pre, .md-scroll-code, .md-scroll-table) {
+    margin-block: 0.25rem;
+  }
+  .quote-markdown .chat-md :is(pre, code) { font-size: inherit; }
+
   [data-testid="document-content"] .chat-md {
     --chat-md-p-my: 0.625rem;
     --chat-md-li-my: 0.25rem;

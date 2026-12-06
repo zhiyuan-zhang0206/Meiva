@@ -4,9 +4,10 @@ import { Clock, FileText } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslations } from "next-intl";
 
+import { ChatMarkdown } from "@/components/content/markdown";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { assetUrl } from "@/lib/transport/api";
-import { FLEX, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
+import { FLEX, FLEX_COL, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { DeliveredUploadStatus, PendingInbound, Quote } from "@/lib/contracts/types";
 import { cn, formatFileSize } from "@/lib/format/utils";
 
@@ -19,14 +20,17 @@ export function userPending(items: readonly PendingMessage[]): PendingMessage[] 
 function PendingQuoteLine({ quote }: { quote: Quote }) {
   const t = useTranslations("pendingStrip");
   return (
-    <div data-testid="pending-quote" className="truncate text-[11px] text-muted-foreground">
-      {t("quoteSource", { author: quote.author })} <span className="text-foreground/60">{quote.text}</span>
+    <div data-testid="pending-quote" data-quote-exclude className="text-[11px] text-muted-foreground">
+      <div className="truncate">{t("quoteSource", { author: quote.author })}</div>
+      <div className={cn("quote-markdown max-h-16 text-foreground/60 mask-[linear-gradient(black_3rem,transparent_4rem)]", OVERFLOW_HIDDEN)}>
+        <ChatMarkdown content={quote.text} />
+      </div>
     </div>
   );
 }
 
 // meiva:note
-// Every queued message carries the same left rule; a quoted one stacks its one-line quote preview
+// Every queued message carries the same left rule; a quoted one stacks its bounded quote preview
 // above the text and attachments, an unquoted one stays a compact single line.
 function PendingRow({
   quote,

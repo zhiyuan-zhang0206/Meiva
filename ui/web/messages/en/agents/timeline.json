@@ -64,7 +64,9 @@
   "agentResponseComplete": "Agent response complete.",
   "copied": "Copied",
   "quoteSelection": "Quote selection",
-  "quoteTooLong": "Select up to 4,000 characters.",
+  "quoteTooLong": "Select less text. Quotes can contain up to 4,000 Markdown characters.",
+  "quoteExpand": "Show full quote",
+  "quoteCollapse": "Collapse quote",
   "quoteSource": "Quoted · {author}",
   "quoteUnavailable": "Original message is currently unavailable."
 }
