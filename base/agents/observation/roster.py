@@ -184,6 +184,7 @@ _LIVE_SQL = sql.SQL("""
         SELECT {columns}, {visibility} AS display_to_user {source} ORDER BY a.id
     )
     SELECT
+        clock_timestamp() AS observed_at,
         COALESCE((SELECT json_agg(cards) FROM cards), '[]'::json) AS cards,
         COALESCE((SELECT json_agg(links) FROM (
             SELECT id AS agent_id, spawner, fork_source_agent_id FROM lineage
@@ -226,9 +227,10 @@ _LINEAGE_LIST_JSON = TypeAdapter(list[AgentLineage])
 
 
 # meiva:note
-# The two aggregates of `LIVE_SQL`: the current cards and the ancestor links, both json.
+# The roster's two aggregates (both JSON) and the database clock used to evaluate their age.
 @dataclass(frozen=True)
 class _LiveRow:
+    observed_at: datetime
     cards: object
     links: object
 
@@ -281,14 +283,13 @@ def select_roster(
     activity: RuntimeActivityCounts | None = None,
 ) -> AgentRoster:
     """Read live cards and their ancestor closure from the same database snapshot."""
-    now = db_now(conn)
     observed = activity if activity is not None else RuntimeActivityCounts()
     row = query_one(conn, _LiveRow, live_sql(conn), (Jsonb(observed.as_jsonb_param()),))
     if row is None:
         raise RuntimeError("roster aggregate did not return a row")
     return AgentRoster(
         agents=[
-            _card(AgentCard, data, catalog=catalog, now=now)
+            _card(AgentCard, data, catalog=catalog, now=row.observed_at)
             for data in _CARD_LIST_JSON.validate_python(row.cards)
         ],
         ancestors=_LINEAGE_LIST_JSON.validate_python(row.links),

@@ -21,14 +21,18 @@ COLUMNS = (
 )
 
 
+DELIVERY_MODE_SQL = sql.SQL(
+    "COALESCE(config_overlay ->> 'user_delivery_mode', birth_config ->> 'user_delivery_mode', %s)"
+)
+
+
 class DeliveryConflictError(ValueError):
     pass
 
 
 def delivery_mode(conn: Connection, agent_id: int, default: UserDeliveryMode) -> UserDeliveryMode:
     row = conn.execute(
-        "SELECT COALESCE(config_overlay ->> 'user_delivery_mode', "
-        "birth_config ->> 'user_delivery_mode', %s) FROM agents_meta WHERE id = %s",
+        sql.SQL("SELECT {} FROM agents_meta WHERE id = %s").format(DELIVERY_MODE_SQL),
         (default.value, agent_id),
     ).fetchone()
     if row is None:

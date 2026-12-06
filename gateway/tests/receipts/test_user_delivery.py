@@ -57,6 +57,7 @@ def test_seen_moves_one_cursor_and_the_feed_reports_what_lies_past_it(
         assert marked.json() == {"seen_id": second.id, "advanced": True}
         feed = UserMessageFeed.model_validate(client.get(path).json())
         assert feed.seen_id == second.id and len(feed.items) == 3
+        assert [item.seen for item in feed.items] == [True, True, False]
         pending = client.get(path + "?pending=true").json()
         assert [item["id"] for item in pending["items"]] == [third.id]
         assert pending["seen_id"] == second.id
@@ -457,4 +458,9 @@ def test_user_messages_newest_window_returns_ascending_tail_and_respects_floor(
             client.get(f"{path}?pending=true&newest=true&limit=200").json()
         )
         assert [item.id for item in all_pending.items] == ids[2:]
+        empty = UserMessageFeed.model_validate(
+            client.get(f"{path}?pending=true&newest=true&after_id={ids[-1]}").json()
+        )
+        assert empty.items == [] and empty.seen_id == ids[1] and empty.mode == "sdk"
+        assert client.get(f"/api/agents/{aid + 1000}/user-messages").status_code == 404
         assert client.get(f"{path}?newest=true&limit=201").status_code == 422
