@@ -1,5 +1,12 @@
 # External before-turn preparation
 
+An attempt with no planned calls writes its planned hooks and prepared
+deltas together. It never needs a committed dispatch receipt before
+preparing the deltas. Attempts with calls still commit the plan before
+contacting any external service. Their result and replay boundaries stay
+separate from the underlying provider input authorization.
+
+
 The External runtime provides the stable provider input key and the inbound
 facts for its batch. The enabled External face registry selects plugin hooks.
 Each hook observes turn facts, plans calls against its versioned state, and

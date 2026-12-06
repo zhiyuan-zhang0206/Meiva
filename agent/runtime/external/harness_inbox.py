@@ -44,6 +44,7 @@ from base.agents.messages.inbound import (
 )
 from base.agents.messages.kwargs import NoteTag
 from base.agents.recovery.breaker import record_harness_halt
+from base.db.protocols import AsyncConnectionLike
 from base.db.rows import IdRow, aquery_all
 from base.db.transaction import async_write_transaction
 from base.lm.harness import ReconciliationUnavailableError
@@ -95,26 +96,51 @@ _HEAD_IDS: LiteralString = (
 )
 
 
+_NONORDINARY_QUEUED: LiteralString = (
+    "SELECT 1 FROM inbound_messages other WHERE other.agent_id=%(agent)s "
+    "AND (other.status='claimed' OR (other.status='pending' "
+    "AND NOT (other.kind=ANY(%(ordinary_kinds)s))))"
+)
+
+
+async def has_only_ordinary_pending(conn: AsyncConnectionLike, agent_id: int) -> bool:
+    cursor = await conn.execute(
+        "SELECT NOT EXISTS (" + _NONORDINARY_QUEUED + ")",
+        {"agent": agent_id, "ordinary_kinds": list(DELIVERABLE_INBOUND_KINDS)},
+    )
+    return await cursor.fetchone() == (True,)
+
+
 # meiva:note
 # Settle the interrupt requests still pending when an invocation starts. The claim takes an interrupt that
 # stands in front of the inbox before the invocation begins, so one left behind a note or a message was
 # aimed at a turn that has since ended by itself. Left pending it would fire at the first turn of this
 # invocation, the one that is answering the message, and cut it short.
-async def settle_stale_interrupts(ctx: MeivaContext, agent_id: int) -> None:
+async def settle_stale_interrupts(
+    ctx: MeivaContext, agent_id: int, *, check_ordinary_queue: bool = False
+) -> bool:
     pool = ctx.ops_pool
     if pool is None:
-        return
+        return not check_ordinary_queue
     async with async_write_transaction(pool) as conn:
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
+        if check_ordinary_queue:
+            return await has_only_ordinary_pending(conn, agent_id)
         _ = await conn.execute(
             "UPDATE inbound_messages SET status='done' "
             "WHERE agent_id=%s AND kind=%s AND status='pending'",
             (agent_id, InboundKind.INTERRUPT.value),
         )
 
+    return True
+
 
 async def peek_head_batch(
-    ctx: MeivaContext, agent_id: int, *, direct: bool = False
+    ctx: MeivaContext,
+    agent_id: int,
+    *,
+    direct: bool = False,
+    ordinary_pending_only: bool = False,
 ) -> list[ClaimedInbound]:
     pool = ctx.ops_pool
     if pool is None:
@@ -123,9 +149,19 @@ async def peek_head_batch(
         cursor = await conn.execute(
             sql.SQL(
                 "SELECT {columns} FROM inbound_messages WHERE id IN ({head}) "
+                "AND (NOT %(ordinary)s OR NOT EXISTS ({queued})) "
                 "ORDER BY created_at ASC, id ASC"
-            ).format(columns=sql.SQL(_COLUMNS), head=sql.SQL(_HEAD_IDS)),
-            {"agent": agent_id, "kinds": delivery_kinds(direct=direct)},
+            ).format(
+                columns=sql.SQL(_COLUMNS),
+                head=sql.SQL(_HEAD_IDS),
+                queued=sql.SQL(_NONORDINARY_QUEUED),
+            ),
+            {
+                "agent": agent_id,
+                "kinds": delivery_kinds(direct=direct),
+                "ordinary": ordinary_pending_only,
+                "ordinary_kinds": list(DELIVERABLE_INBOUND_KINDS),
+            },
         )
         return [ClaimedInbound.from_row(row) for row in await cursor.fetchall()]
 
