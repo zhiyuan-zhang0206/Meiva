@@ -6,15 +6,41 @@ import psycopg
 import pytest
 
 from base.agents.runtime_events.model import publication_receipt_digest
+from base.agents.runtime_events.reader import reference_delivery_active
 from base.agents.to_user.delivery.reference import record_reference
 from base.agents.to_user.delivery.store import record_publication
 from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
 from base.clock.tests.fakes import system_clock
 from base.db import Database, create_agent
+from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
 from base.events.live.bus import EventBus
 from services.agent_runner.agent_host.timeline.runtime_timeline_effects import (
     run_publication_worker,
 )
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        (),
+        (RUNTIME_PUBLICATION_REFERENCE,),
+        (RUNTIME_TIMELINE_INDEX,),
+        (RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX),
+    ],
+)
+def test_reference_delivery_without_an_active_stream(
+    db_conn: psycopg.Connection, missing: tuple[str, ...]
+) -> None:
+    with db_conn.transaction(force_rollback=True):
+        if missing:
+            removed = db_conn.execute(
+                "DELETE FROM schema_migrations WHERE name = ANY(%s)", (list(missing),)
+            )
+            assert removed.rowcount == len(missing)
+            _ = db_conn.execute(
+                "ALTER TABLE agent_runtime_streams RENAME TO test_unavailable_runtime_streams"
+            )
+        assert not reference_delivery_active(db_conn, 0)
 
 
 @pytest.mark.parametrize("existing", ["none", "legacy", "matching_reference"])
@@ -38,6 +64,7 @@ async def test_reference_worker(
         "VALUES (%s,0,%s,true,2)",
         (agent, context),
     )
+    assert reference_delivery_active(db_conn, agent)
     _ = db_conn.execute(
         "INSERT INTO agent_runtime_effect_cursors(agent_id,kind,last_no) VALUES (%s,'publication',2)",
         (agent,),

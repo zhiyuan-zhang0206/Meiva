@@ -49,7 +49,9 @@ sent.
   (`capture_keyed_items`). For a forked Claude Code agent whose cloned `.jsonl` carries the parent's history (with copied `user` rows stamped with the child's first `promptId`), `ReadTimelineSink` anchors and persists a per-session fork delivery floor (`<agent_id>.<harness>.floor`) at the start of the child's own rows so pre-fork parent replies stay readable on the timeline without ever publishing into `agent_publications`. The reply-visibility check of a finished reply, and with it the correction input, is made on the
   `AssistantText` event or the terminal reply text if no reply event arrived.
 - Usage is logged from the turn's result frame (`log_turn_usage`); the sub-agents' tokens are in
-  that figure only as the CLI reports them.
+  that figure only as the CLI reports them. The host gives External turns their own receipt
+  staging callback. The Native checkpoint receipt eligibility check runs only for a Native turn
+  with a write lease.
 - The CLI finds its login through `USER` and `LOGNAME` besides `HOME`; the session's child environment carries all three
   (`HOST_PASSTHROUGH_KEYS` in `base/host/env/agent_env.py`), and the record is under that `HOME`
   (`<home>/.claude/projects/<workspace slug>/<session id>.jsonl` for Claude Code).

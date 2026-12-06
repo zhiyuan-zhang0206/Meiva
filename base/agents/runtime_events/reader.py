@@ -258,14 +258,14 @@ async def active_heads(pool: AsyncConnectionSource, agent_ids: list[int]) -> dic
 
 
 def reference_delivery_active(conn: Connection, agent_id: int) -> bool:
-    if (
-        conn.execute(
-            "SELECT 1 FROM schema_migrations WHERE name=%s", (RUNTIME_PUBLICATION_REFERENCE,)
-        ).fetchone()
-        is None
-    ):
-        return False
-    return active_stream(conn, agent_id) is not None
+    with conn.cursor(row_factory=tuple_row) as cur:
+        _ = cur.execute(
+            "SELECT count(*) = 2 FROM schema_migrations WHERE name IN (%s, %s)",
+            (RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX),
+        )
+        if cur.fetchone() != (True,):
+            return False
+    return _read_active_stream(conn, agent_id) is not None
 
 
 def active_stream(conn: Connection, agent_id: int) -> Stream | None:
@@ -276,8 +276,12 @@ def active_stream(conn: Connection, agent_id: int) -> Stream | None:
         is None
     ):
         return None
+    return _read_active_stream(conn, agent_id)
+
+
+def _read_active_stream(conn: Connection, agent_id: int) -> Stream | None:
     with conn.cursor(row_factory=class_row(Stream)) as cur:
-        cur.execute(
+        _ = cur.execute(
             "SELECT last_seq, retention_floor, epoch, context_id FROM agent_runtime_streams "
             "WHERE agent_id=%s AND active",
             (agent_id,),
