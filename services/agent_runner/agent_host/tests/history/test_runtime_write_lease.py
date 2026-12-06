@@ -12,6 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 from agent.checkpoint import flush_checkpoint
 from agent.db import claim_inbound_batch
 from agent.ownership.hosted import (
+    PreparedRecordActivation,
     admit_hosted_runtime,
     apply_hosted_lifecycle,
     settle_hosted_runtime,
@@ -28,33 +29,43 @@ from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.recovery.breaker import record_permanent_reject_turn
 from base.clock.tests.fakes import system_clock
+from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster import inbound_channel
 from base.db import Database, create_agent
+from base.db.protocols import AsyncConnectionLike
 from base.db.transaction import async_write_transaction
 from base.deploy.schema.tests.migration_support import without_write_lease
 from base.events.live.bus import EventBus
 from base.events.tests.async_pubsub_view import async_messages
 from base.lm.harness import RegistrationStore, UnsolicitedOutput
-from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
+from base.native_process.runtime_incarnation import (
+    RuntimeIncarnation,
+    RuntimeWriteLease,
+    StaleIncarnationError,
+)
 from base.telemetry.audit_events import prepare_event_log, record_audit_standalone_async
 from services.agent_runner.agent_host.daemon import build_checkpointer
 from services.agent_runner.agent_host.runtime import HarnessSessions, record_harness_exit
+from services.agent_runner.agent_host.scheduling.admission import (
+    AdmissionAttempts,
+    ReadAdmissionRecord,
+)
 
 _MACHINE = "lease-test"
 
 
-def _agent(conn: psycopg.Connection) -> int:
+def _agent(conn: psycopg.Connection, *, harness: str = "meiva") -> int:
     agent = create_agent(conn)
     with conn.transaction():
         _ = conn.execute(
-            "INSERT INTO agents_meta (id, status, machine) VALUES (%s, 'idling', %s) "
-            "ON CONFLICT (id) DO UPDATE SET machine = EXCLUDED.machine",
-            (agent, _MACHINE),
+            "INSERT INTO agents_meta (id, status, machine, harness) VALUES (%s, 'idling', %s, %s) "
+            "ON CONFLICT (id) DO UPDATE SET machine = EXCLUDED.machine, harness = EXCLUDED.harness",
+            (agent, _MACHINE, harness),
         )
         _ = conn.execute(
             "INSERT INTO agent_harness_epochs (agent_id, seq, harness, switched_by) "
-            "VALUES (%s, 0, 'meiva', 'birth') ON CONFLICT DO NOTHING",
-            (agent,),
+            "VALUES (%s, 0, %s, 'birth') ON CONFLICT (agent_id, seq) DO UPDATE SET harness=EXCLUDED.harness",
+            (agent, harness),
         )
     _ = insert(conn, agent)
     return agent
@@ -324,6 +335,64 @@ async def test_same_lease_fails_when_current_session_binding_changes(
     assert b is not None and b.write_lease is not None
     assert b.write_lease.session_id == "new-binding"
     assert b.write_lease.id != a.write_lease.id
+
+
+@pytest.mark.parametrize("changed", ["unchanged", "inactive", "session"])
+async def test_resident_admission_samples_only_when_current_proof_needs_it(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+    changed: str,
+) -> None:
+    agent, owner = _agent(db_conn, harness="claude_code"), uuid4()
+    sampled: list[int] = []
+    bound: list[RuntimeWriteLease] = []
+
+    async def bind(_: AsyncConnectionLike, agent_id: int, lease: RuntimeWriteLease) -> None:
+        assert agent_id == agent
+        bound.append(lease)
+
+    def prepare(agent_id: int, machine: str) -> ReadAdmissionRecord:
+        assert machine == _MACHINE
+
+        async def sample() -> PreparedRecordActivation:
+            sampled.append(agent_id)
+            return PreparedRecordActivation(bind, lambda: None)
+
+        return sample
+
+    attempts = AdmissionAttempts(
+        seeded_rng(), aops_pool, home=tmp_path, prepare_admitted_record=prepare
+    )
+    first = await attempts.claim(agent, _MACHINE, owner, db=database, resident=None)
+    assert first is not None and sampled == [agent] and bound == [first.write_lease]
+    assert await settle_hosted_runtime(aops_pool, first, bus=event_bus)
+    with db_conn.transaction():
+        if changed == "inactive":
+            _ = db_conn.execute(
+                "UPDATE agent_runtime_streams SET active=FALSE WHERE agent_id=%s", (agent,)
+            )
+        elif changed == "session":
+            _ = db_conn.execute(
+                "UPDATE agent_harness_epochs SET session_id='next-session' WHERE agent_id=%s",
+                (agent,),
+            )
+
+    second = await attempts.claim(agent, _MACHINE, owner, db=database, resident=first)
+    assert second is not None and second.write_lease is not None
+    assert len(sampled) == (1 if changed == "unchanged" else 2)
+    assert len(bound) == (2 if changed == "inactive" else 1)
+    if changed == "session":
+        assert second.write_lease != first.write_lease
+        assert second.write_lease.session_id == "next-session"
+    else:
+        assert second == first
+    assert db_conn.execute(
+        "SELECT count(*) FROM audit_events WHERE agent_id=%s AND attributes ? 'admission_attempt_id'",
+        (agent,),
+    ).fetchone() == (2,)
 
 
 async def test_revoked_bridge_callback_cannot_insert_or_wake(
