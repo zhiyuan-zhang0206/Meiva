@@ -542,6 +542,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     ) -> None:
         for frame, finished, block in turn.projected_frames(projection, transcript):
             self._project_update(turn, frame, finished=finished, block=block)
+        for event in turn.settle_streamed_text(projection, transcript):
+            self._emit(event)
         for reply in projection.background_replies(transcript, self._session_id, self._subagents):
             self._finish_background_reply(reply)
         reason = turn.settle_projection(
@@ -553,7 +555,6 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if allow_unbound and not turn.requires_output_attribution:
             for frame in turn.unbound_frames(projection, include_text=True):
                 self._project_update(turn, frame)
-            self._flush_text(turn)
         if reason:
             self._finish_turn(turn, reason, transcript.rows)
 

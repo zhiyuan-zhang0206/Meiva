@@ -7,7 +7,14 @@ from functools import partial
 from itertools import combinations
 
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.acp import ToolCall, content_text
+from base.lm.harness.antigravity.acp import (
+    PlannerRowCodec,
+    ToolCall,
+    content_text,
+)
+from base.lm.harness.antigravity.acp import (
+    PromptUsage as PromptUsage,
+)
 from base.lm.harness.antigravity.mapping import (
     BackgroundNotice,
     OutputProjection,
@@ -101,55 +108,6 @@ async def confirm_background_wait(
     return await transport.background_wait(
         partial(scheduled_until, turn.ticket.turn_id)
     ) and _probe_current(current, transport, turn)
-
-
-def _tokens(value: object) -> int:
-    return value if type(value) is int and value >= 0 else 0
-
-
-@dataclass(frozen=True, slots=True)
-class PromptUsage:
-    input: int
-    output: int
-    cached_read: int
-    cached_write: int
-    thought: int
-    thought_is_additional: bool = False
-
-    @classmethod
-    def from_result(cls, usage: object) -> PromptUsage | None:
-        if not is_object_dict(usage) or not all(
-            type(usage.get(name)) is int for name in ("inputTokens", "outputTokens")
-        ):
-            return None
-        report = cls(
-            _tokens(usage.get("inputTokens")),
-            _tokens(usage.get("outputTokens")),
-            _tokens(usage.get("cachedReadTokens")),
-            _tokens(usage.get("cachedWriteTokens")),
-            _tokens(usage.get("thoughtTokens")),
-        )
-        total = usage.get("totalTokens")
-        input_total = report.input + report.cached_read + report.cached_write
-        if (
-            report.thought
-            and type(total) is int
-            and total == input_total + report.output + report.thought
-        ):
-            return replace(report, thought_is_additional=True)
-        return report
-
-    @property
-    def additional_thought(self) -> int:
-        return self.thought if self.thought_is_additional else 0
-
-    def billed(self) -> Usage:
-        return Usage(
-            self.input + self.cached_read + self.cached_write,
-            self.output + self.additional_thought,
-            self.cached_write,
-            self.cached_read,
-        )
 
 
 def planner_usage(
@@ -442,6 +400,8 @@ class PromptTurn:
             return
         if kind == "agent_message_chunk":
             yield from self.flush_thoughts()
+            if block is not None and self.text:
+                yield from self.flush_text()
             self.text.append(text)
             yield TextDelta(self.ticket.turn_id, text, block)
             if finished:
@@ -449,6 +409,8 @@ class PromptTurn:
         elif kind == "agent_thought_chunk":
             if self.text:
                 yield from self.flush_text()
+            if block is not None and self.ticket.thoughts:
+                yield from self.flush_thoughts()
             self.ticket.thoughts.append(text)
             yield ReasoningDelta(self.ticket.turn_id, text, block)
             if block is not None:
@@ -699,27 +661,64 @@ class PromptTurn:
             degraded=self._projection_degraded,
         )
 
+    def _finish_streamed(self, remainder: str, *, record_only: bool) -> Iterator[BridgeEvent]:
+        if remainder:
+            self.text.append(remainder)
+            yield TextDelta(self.ticket.turn_id, remainder, None)
+        for event in self.flush_text():
+            yield (
+                replace(event, record_only=True)
+                if record_only and isinstance(event, AssistantText)
+                else event
+            )
+
+    def settle_streamed_text(
+        self, projection: OutputProjection, transcript: TranscriptSnapshot
+    ) -> Iterator[BridgeEvent]:
+        if not self.text:
+            return
+        streamed = "".join(self.text)
+        for step, text in _planner_text(projection.steps(transcript.rows)):
+            evidence = (step.index, "content", 0)
+            if (
+                step.input_key not in self.keys
+                or not projection.owns(step)
+                or evidence in projection.seen
+            ):
+                continue
+            rem = PlannerRowCodec.streamed_remainder(streamed, text)
+            if rem is not None and PlannerRowCodec.consume_pending_text(projection.pending, rem):
+                projection.seen.add(evidence)
+                yield from self._finish_streamed(rem, record_only=False)
+                return
+
     def restore_verified_text(
         self, projection: OutputProjection, transcript: TranscriptSnapshot
     ) -> Iterator[BridgeEvent]:
         if self.verified_steps is None:
             return
-        steps = (
-            step
-            for step in projection.steps(transcript.rows)
-            if step.index in projection.confirmed and step.input_key in self.keys
-        )
-        for step, text in _planner_text(steps):
+        for step, text in _planner_text(projection.steps(transcript.rows)):
             evidence = (step.index, "content", 0)
-            if evidence not in projection.seen:
-                self._restored_text = True
-                projection.seen.add(evidence)
-                block = projected_block_key(transcript.offsets[projection.offset :], evidence)
-                for event in self.project_text(text_update(text), finished=True, block=block):
-                    if isinstance(event, AssistantText):
-                        yield replace(event, record_only=True)
-                    else:
-                        yield event
+            if (
+                step.index not in projection.confirmed
+                or step.input_key not in self.keys
+                or evidence in projection.seen
+            ):
+                continue
+            self._restored_text = True
+            projection.seen.add(evidence)
+            if (
+                self.text
+                and (rem := PlannerRowCodec.streamed_remainder("".join(self.text), text))
+                is not None
+            ):
+                yield from self._finish_streamed(rem, record_only=True)
+                continue
+            block = projected_block_key(transcript.offsets[projection.offset :], evidence)
+            for event in self.project_text(text_update(text), finished=True, block=block):
+                yield (
+                    replace(event, record_only=True) if isinstance(event, AssistantText) else event
+                )
 
     def complete(
         self,

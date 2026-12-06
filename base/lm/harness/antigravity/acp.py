@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.delivery import InputBlock, TextBlock
@@ -213,6 +214,86 @@ class PlannerRowCodec:
             return ()
         return tuple(cls.tokens(row) for row in rows)
 
+    @staticmethod
+    def streamed_remainder(streamed: str, text: str) -> str | None:
+        if text == streamed or text.strip() == streamed.strip():
+            return ""
+        if text.startswith(streamed):
+            return text[len(streamed) :]
+        stripped = streamed.lstrip()
+        if stripped and text.startswith(stripped):
+            return text[len(stripped) :]
+        return None
+
+    @staticmethod
+    def consume_pending_text(pending: deque[dict[str, object]], remainder: str) -> bool:
+        target = remainder.strip()
+        if not target:
+            return True
+        frames = list(pending)
+        chunks: list[int] = []
+        built = ""
+        for index, frame in enumerate(frames):
+            if frame.get("sessionUpdate") != "agent_message_chunk":
+                continue
+            candidate = built + content_text(frame.get("content"))
+            if target.startswith(candidate.strip()):
+                built = candidate
+                chunks.append(index)
+                if built.strip() == target:
+                    consumed = set(chunks)
+                    pending.clear()
+                    pending.extend(frame for i, frame in enumerate(frames) if i not in consumed)
+                    return True
+            else:
+                break
+        return False
+
 
 def _nonnegative_tokens(value: object) -> int:
     return value if type(value) is int and value >= 0 else 0
+
+
+@dataclass(frozen=True, slots=True)
+class PromptUsage:
+    input: int
+    output: int
+    cached_read: int
+    cached_write: int
+    thought: int
+    thought_is_additional: bool = False
+
+    @classmethod
+    def from_result(cls, usage: object) -> PromptUsage | None:
+        if not is_object_dict(usage) or not all(
+            type(usage.get(name)) is int for name in ("inputTokens", "outputTokens")
+        ):
+            return None
+        report = cls(
+            _nonnegative_tokens(usage.get("inputTokens")),
+            _nonnegative_tokens(usage.get("outputTokens")),
+            _nonnegative_tokens(usage.get("cachedReadTokens")),
+            _nonnegative_tokens(usage.get("cachedWriteTokens")),
+            _nonnegative_tokens(usage.get("thoughtTokens")),
+        )
+        total = usage.get("totalTokens")
+        input_total = report.input + report.cached_read + report.cached_write
+        if (
+            report.thought
+            and type(total) is int
+            and total == input_total + report.output + report.thought
+        ):
+            return replace(report, thought_is_additional=True)
+        return report
+
+    @property
+    def additional_thought(self) -> int:
+        return self.thought if self.thought_is_additional else 0
+
+    def billed(self) -> Usage:
+        return Usage(
+            self.input + self.cached_read + self.cached_write,
+            self.output + self.additional_thought,
+            self.cached_write,
+            self.cached_read,
+        )

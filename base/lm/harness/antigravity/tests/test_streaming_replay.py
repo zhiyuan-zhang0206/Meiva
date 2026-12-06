@@ -5,13 +5,25 @@ from pathlib import Path
 
 import pytest
 
+from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import OutputProjection
+from base.lm.harness.antigravity.session import AgySession
 from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.fake_replay import STREAMING
-from base.lm.harness.antigravity.tests.support import input_row, start
+from base.lm.harness.antigravity.tests.support import input_row, make_session, sent_request, start
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, projected_block_key
+from base.lm.harness.base_session import ActiveTurn
 from base.lm.harness.delivery import HarnessInput, TextBlock
-from base.lm.harness.events import AssistantText, TextDelta, TurnCompleted
+from base.lm.harness.events import (
+    AssistantText,
+    BridgeEvent,
+    ReasoningDelta,
+    ReasoningText,
+    TextDelta,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+)
 
 
 def _recorded_replies(scenario: str) -> list[str]:
@@ -556,3 +568,193 @@ def test_unsuccessful_or_unrelated_outputs_do_not_register_child(
         _planner("Unaddressed progress", 10),
     ]
     assert not projection.owns(projection.steps(rows)[-1])
+
+
+def _thought_chunk(text: str) -> dict[str, object]:
+    return {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": text}}
+
+
+def _usage_update(used: int) -> dict[str, object]:
+    return {"sessionUpdate": "usage_update", "used": used, "size": 1048576}
+
+
+def _drain_events(session: AgySession, collected: list[BridgeEvent]) -> list[BridgeEvent]:
+    while not session._events.empty():
+        item = session._events.get_nowait()
+        if isinstance(item, BridgeEvent):
+            collected.append(item)
+    return collected
+
+
+def _streaming_session(
+    tmp_path: Path,
+    *,
+    session_id: str = "conv-stream",
+    key: str = "k1",
+) -> tuple[AgySession, PromptTurn, list[BridgeEvent], Path]:
+    session = make_session(tmp_path)
+    emitted: list[BridgeEvent] = []
+    session._session_id = session_id
+    ticket = ActiveTurn(turn_id="turn-1", key=key, blocks=())
+    ticket.started_at = 0.0
+    turn = PromptTurn(ticket, 0, requires_output_attribution=False)
+    turn.register_request(1, key)
+    session._active = ticket
+    session._prompt_turn = turn
+    session._projection = OutputProjection(0, fences_replay=False, keys=[key])
+    assert session._home is not None
+    record = (
+        session._home
+        / ".gemini/antigravity-cli/brain"
+        / session_id
+        / ".system_generated/logs/transcript_full.jsonl"
+    )
+    record.parent.mkdir(parents=True, exist_ok=True)
+    _ = record.write_text(
+        json.dumps({"type": "USER_INPUT", "content": sent_request(record, key, "hello")}) + "\n",
+        encoding="utf-8",
+    )
+    return session, turn, emitted, record
+
+
+def _of_type[T: BridgeEvent](events: list[BridgeEvent], kind: type[T]) -> list[T]:
+    return [event for event in events if isinstance(event, kind)]
+
+
+def _finish_streaming_turn(
+    session: AgySession,
+    turn: PromptTurn,
+    record: Path,
+    emitted: list[BridgeEvent],
+    *,
+    final_reply: str,
+    end_mode: str,
+) -> None:
+    if end_mode == "all_consumed":
+        session._handle_update(_chunk("Final word."))
+        session._handle_update(_usage_update(60))
+        assert _of_type(_drain_events(session, emitted), AssistantText) == []
+        session._handle_result(1, {"id": 1, "result": {"stopReason": "end_turn"}})
+        return
+    if end_mode == "trailing_chunk_on_disk":
+        session._handle_update(_chunk("Final word."))
+    else:
+        turn.requires_output_attribution = True
+    with record.open("a", encoding="utf-8") as handle:
+        _ = handle.write(json.dumps(_planner(final_reply, 60)) + "\n")
+    session._handle_result(
+        1,
+        {
+            "id": 1,
+            "result": {"stopReason": "end_turn", "usage": {"inputTokens": 60, "outputTokens": 3}},
+        },
+    )
+
+
+def _texts(events: list[BridgeEvent], kind: type[ReasoningText | AssistantText]) -> list[str]:
+    return [event.text for event in events if isinstance(event, kind)]
+
+
+def _joined_deltas(events: list[BridgeEvent], kind: type[ReasoningDelta | TextDelta]) -> str:
+    return "".join(event.text for event in events if isinstance(event, kind))
+
+
+def _stream_thinking_and_tool_phase(
+    session: AgySession, emitted: list[BridgeEvent], tmp_path: Path
+) -> None:
+    session._handle_update(_thought_chunk("Step 1 "))
+    session._handle_update(_usage_update(10))
+    session._handle_update(_thought_chunk("check files "))
+    session._watch_output()
+    session._handle_update(_thought_chunk("before calling tool."))
+    session._handle_update(_usage_update(20))
+
+    _ = _drain_events(session, emitted)
+    assert _texts(emitted, ReasoningText) == []
+    reasoning_deltas = _of_type(emitted, ReasoningDelta)
+    assert _joined_deltas(emitted, ReasoningDelta) == "Step 1 check files before calling tool."
+    assert all(e.block is None for e in reasoning_deltas)
+
+    session._handle_update(_tool_frame("call-1", "read_file", {"Path": str(tmp_path / "a")}))
+    session._handle_update(
+        {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call-1",
+            "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "ok"}}],
+        }
+    )
+    _ = _drain_events(session, emitted)
+    assert _texts(emitted, ReasoningText) == ["Step 1 check files before calling tool."]
+    assert (len(_of_type(emitted, ToolUse)), len(_of_type(emitted, ToolResult))) == (1, 1)
+
+
+@pytest.mark.parametrize("end_mode", ["all_consumed", "trailing_chunk_on_disk", "restore_verified"])
+def test_usage_updates_do_not_split_streamed_thinking_or_reply_across_tool_calls(
+    tmp_path: Path, end_mode: str
+) -> None:
+    session, turn, emitted, record = _streaming_session(tmp_path)
+    _stream_thinking_and_tool_phase(session, emitted, tmp_path)
+
+    session._handle_update(_thought_chunk("Step 2 "))
+    session._handle_update(_usage_update(30))
+    session._handle_update(_thought_chunk("compose final reply."))
+    session._watch_output()
+    assert len(_texts(_drain_events(session, emitted), ReasoningText)) == 1
+
+    session._handle_update(_chunk("MEIVA_DISPLAY_TO_USER\n"))
+    session._handle_update(_usage_update(40))
+    session._handle_update(_chunk("First sentence. "))
+    session._watch_output()
+    session._handle_update(_chunk("Second sentence. "))
+    session._handle_update(_usage_update(50))
+
+    _ = _drain_events(session, emitted)
+    assert _texts(emitted, ReasoningText) == [
+        "Step 1 check files before calling tool.",
+        "Step 2 compose final reply.",
+    ]
+    assert _texts(emitted, AssistantText) == []
+    assert _joined_deltas(emitted, TextDelta) == (
+        "MEIVA_DISPLAY_TO_USER\nFirst sentence. Second sentence. "
+    )
+
+    final_reply = "MEIVA_DISPLAY_TO_USER\nFirst sentence. Second sentence. Final word."
+    _finish_streaming_turn(
+        session, turn, record, emitted, final_reply=final_reply, end_mode=end_mode
+    )
+
+    _ = _drain_events(session, emitted)
+    assert _texts(emitted, AssistantText) == [final_reply]
+    assert turn.ticket.parts == [final_reply]
+    assert _joined_deltas(emitted, TextDelta) == final_reply
+    assert [e.text for e in _of_type(emitted, TurnCompleted)] == [final_reply]
+
+
+def test_streamed_reply_settles_once_when_planner_lands_during_reactive_wait(
+    tmp_path: Path,
+) -> None:
+    session, turn, emitted, record = _streaming_session(tmp_path)
+
+    session._handle_update(_chunk("MEIVA_DISPLAY_TO_USER\n"))
+    session._handle_update(_usage_update(10))
+    session._handle_update(_chunk("Waiting on background task."))
+    session._watch_output()
+    assert [e for e in _drain_events(session, emitted) if isinstance(e, AssistantText)] == []
+
+    reply = "MEIVA_DISPLAY_TO_USER\nWaiting on background task."
+    with record.open("a", encoding="utf-8") as handle:
+        _ = handle.write(json.dumps(_planner(reply, 20)) + "\n")
+    session._handle_update(_usage_update(20))
+
+    assert [e.text for e in _drain_events(session, emitted) if isinstance(e, AssistantText)] == [
+        reply
+    ]
+    assert turn.ticket.parts == [reply]
+
+    session._watch_output()
+    session._handle_result(1, {"id": 1, "result": {"stopReason": "end_turn"}})
+    assert [e.text for e in _drain_events(session, emitted) if isinstance(e, AssistantText)] == [
+        reply
+    ]
+    assert turn.ticket.parts == [reply]

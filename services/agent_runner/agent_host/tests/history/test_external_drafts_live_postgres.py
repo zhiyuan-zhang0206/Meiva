@@ -16,6 +16,7 @@ from agent.ownership.tests.ownership_support import insert
 from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.messages.inbound import BROWSER_SEND_ID_KEY
+from base.agents.messages.reply_intent import resolve_agent_reply
 from base.agents.runtime_events.live_drafts import RuntimeDraftSnapshot, read_live_drafts
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import system_clock
@@ -671,3 +672,85 @@ async def test_external_drafts_codex_multiphase_and_claude_multiblock_dedup(
     assert all(
         d.block_id is not None and not d.block_id.startswith("live_") for d in claude_replies
     )
+
+
+async def test_antigravity_unkeyed_streaming_keeps_single_thinking_and_visible_reply_draft(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    agent, session_id, owner = await _setup_owner(
+        db_conn, aops_pool, database, harness="antigravity", epoch_session_bound=False
+    )
+    _, opening_key = _insert_claimed_inbound(db_conn, agent, "Explain fix")
+    emitted: list[str] = []
+    observer = ExternalDrafts(
+        aops_pool,
+        owner,
+        UserDeliveryMode.PREFIX,
+        emitted.append,
+        None,
+        bus=event_bus,
+        clock=system_clock(),
+    )
+
+    _ = await observer.observe(
+        TurnStarted("t-agy", TurnOrigin.INPUT, (opening_key,), 1), session_id
+    )
+    _ = await observer.observe(
+        HarnessReasoningDelta("t-agy", "Thinking part 1. ", None), session_id
+    )
+    _ = await observer.observe(HarnessReasoningDelta("t-agy", "Thinking part 2.", None), session_id)
+    _ = await observer.observe(
+        ReasoningText("t-agy", "Thinking part 1. Thinking part 2.", None), session_id
+    )
+    _ = await observer.observe(
+        ToolUse("t-agy", "tc-1", "read_file", {"Path": str(tmp_path / "x")}), session_id
+    )
+    _ = await observer.observe(ToolResult("t-agy", "tc-1", False, "ok"), session_id)
+    _ = await observer.observe(TextDelta("t-agy", "MEIVA_DISPLAY_TO_USER\n", None), session_id)
+    _ = await observer.observe(TextDelta("t-agy", "First chunk. ", None), session_id)
+    _ = await observer.observe(TextDelta("t-agy", "Second chunk.", None), session_id)
+    full_reply = "MEIVA_DISPLAY_TO_USER\nFirst chunk. Second chunk."
+    _ = await observer.observe(
+        AssistantText("t-agy", full_reply, block=None, generation=1), session_id
+    )
+
+    assert observer._tracker is not None
+    snapshot = observer._tracker.snapshot()
+    reasoning_blocks = [b for b in snapshot.blocks if b.kind == "reasoning"]
+    reply_blocks = [b for b in snapshot.blocks if b.kind == "reply"]
+    assert len(reasoning_blocks) == 1
+    assert reasoning_blocks[0].text == "Thinking part 1. Thinking part 2."
+    assert reasoning_blocks[0].done is True
+    assert len(reply_blocks) == 1
+    assert reply_blocks[0].text == full_reply
+    assert reply_blocks[0].done is True
+    body, visible = resolve_agent_reply(
+        reply_blocks[0].text, non_human_wake=False, delivery_mode=UserDeliveryMode.PREFIX.value
+    )
+    assert visible is True
+    assert body == "First chunk. Second chunk."
+
+    _ = await observer.observe(
+        TurnCompleted(
+            turn_id="t-agy",
+            session_id=session_id,
+            text=full_reply,
+            subtype="success",
+            is_error=False,
+            interrupted=False,
+            stop_reason="end_turn",
+            num_turns=1,
+            duration_ms=1000,
+            usage=Usage(10, 5),
+            cost_usd=None,
+            cumulative_cost_usd=None,
+            permission_denials=(),
+            generation=1,
+        ),
+        session_id,
+    )
+    await observer.finish(force=True)
