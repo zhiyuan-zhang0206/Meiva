@@ -63,7 +63,7 @@ def open_thread_request(
     if model:
         params["model"] = model
     if resume:
-        return ("thread/resume", {"threadId": resume, **params})
+        return ("thread/resume", {"threadId": resume, "excludeTurns": True, **params})
     return ("thread/start", params)
 
 

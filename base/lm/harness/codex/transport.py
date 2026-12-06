@@ -33,8 +33,8 @@ from base.log import logger
 READ_CHUNK_BYTES = 65536
 
 # meiva:note
-# `thread/resume` returns a long-lived agent's accumulated thread history on one
-# newline-delimited stdout line (39.4 MiB observed on agent #6111), which exceeds
+# A full-history response can carry a thread on one newline-delimited stdout
+# line (39.4 MiB observed before resumes excluded turns), which exceeds
 # an 8 MiB `StreamReader.readline()` limit. `_read_loop` reads 64 KiB chunks into a
 # `bytearray` and splits on `\n`, with a 256 MiB per-frame cap so an unterminated
 # stream from a wedged child cannot grow memory without bound.
