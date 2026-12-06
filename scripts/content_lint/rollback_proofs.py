@@ -99,8 +99,9 @@ def _relation(value: JsonValue) -> bool:
 def _add_column(value: JsonValue) -> bool:
     node = _node(_node(value).get("AlterTableCmd"))
     return (
-        node.keys() <= {"subtype", "def", "behavior"}
+        node.keys() <= {"subtype", "def", "behavior", "missing_ok"}
         and node.get("subtype") == "AT_AddColumn"
+        and node.get("missing_ok", True) is True
         and _column(node.get("def"), new_table=False)
     )
 

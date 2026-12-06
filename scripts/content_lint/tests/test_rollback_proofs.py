@@ -9,6 +9,7 @@ from scripts.content_lint.sql_row_shapes import shape_issues
     [
         "CREATE TABLE public.new_data (id bigint PRIMARY KEY, message text NOT NULL)",
         "ALTER TABLE public.events ADD COLUMN note text, ADD COLUMN copied_at timestamptz",
+        "ALTER TABLE public.events ADD COLUMN IF NOT EXISTS request_id uuid",
         "CREATE INDEX events_agent_idx ON public.events (agent_id, ts DESC)",
     ],
 )
@@ -28,6 +29,7 @@ def test_rollback_proofs_accept_independent_expansions(sql: str) -> None:
         "CREATE INDEX CONCURRENTLY events_idx ON public.events (name)",
         "ALTER TABLE public.events ADD COLUMN note text DEFAULT 'old'",
         "ALTER TABLE public.events ADD COLUMN note text NOT NULL",
+        "ALTER TABLE public.events ADD COLUMN IF NOT EXISTS request_id uuid NOT NULL",
         'ALTER TABLE public.events ADD COLUMN note text COLLATE "C"',
         "ALTER TABLE public.events ADD COLUMN note text; DELETE FROM public.events",
         "ALTER TABLE public.events ADD COLUMN note text, DROP COLUMN body",

@@ -149,21 +149,15 @@ class ShellSessions:
         return len(names)
 
     # meiva:note
-    # Extends the deadline row and writes the audit trail. The write UPDATEs the deadline in one transaction guarded by `expires_at > clock_timestamp()`: an expired row is never renewable, which is what makes the pair with the reaper airtight, since a successful renewal proves the row was unexpired at its write and a renewal attempted after the deadline loses. The audit trail is one `agent_shell_ttl_renewals` row (requested ttl plus before and after deadlines) in the same transaction, the `renewals` counter and `last_renewed_at` on the main row, and a telemetry `shell_ttl_renewed` event. The before/after read and the write use separate connections on purpose: the guarded UPDATE re-checks the deadline itself, so the read needs no lock, and a concurrent second renewal can at worst stamp a slightly stale `prev_expires_at`. A session that is not this agent's, or not alive, raises ValueError like send and capture.
+    # Emit the pair that the TTL store committed under the session lock, even
+    # when an internal retry reads that pair back from the receipt.
     def renew(self, session_id: int, ttl: float) -> datetime:
         from base import telemetry
         from meiva.shell import ttl_store
 
         ttl = validate_ttl(ttl)
-        self.resolve(session_id)
-        prev_expires = ttl_store.read_expiry(self._database, self._agent_id, session_id)
-        if prev_expires is None:
-            raise RuntimeError(
-                f"session {session_id} has no TTL row — a pre-mandate session cannot be renewed"
-            )
-        new_expires = ttl_store.apply_renewal(
-            self._database, self._agent_id, session_id, ttl, prev_expires
-        )
+        _ = self.resolve(session_id)
+        renewal = ttl_store.apply_renewal(self._database, self._agent_id, session_id, ttl)
         telemetry.emit(
             "telemetry",
             "shell_ttl_renewed",
@@ -172,12 +166,12 @@ class ShellSessions:
             attributes={
                 "session_id": session_id,
                 "ttl_s": round(ttl),
-                "prev_expires_at": prev_expires.isoformat(),
-                "new_expires_at": new_expires.isoformat(),
+                "prev_expires_at": renewal.previous_expiry.isoformat(),
+                "new_expires_at": renewal.expiry.isoformat(),
             },
             producer=self._producer,
         )
-        return new_expires
+        return renewal.expiry
 
     def list(self) -> builtins.dict[int, str | None]:
         return session_plan.session_table(self._names(), self.shell_prefix())

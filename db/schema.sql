@@ -1107,7 +1107,8 @@ CREATE TABLE agent_shell_ttl_renewals (
     requested_ttl_seconds DOUBLE PRECISION NOT NULL,
     prev_expires_at       TIMESTAMPTZ NOT NULL,
     new_expires_at        TIMESTAMPTZ NOT NULL,
-    created_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    renewal_id            UUID
 );
 
 CREATE INDEX agent_shell_ttl_renewals_agent_session_idx
@@ -2009,6 +2010,7 @@ CREATE TABLE schema_migrations (
 -- post-baseline files in migrations/ that are not folded below.
 INSERT INTO schema_migrations (name) VALUES ('00000000T000000_baseline');
 INSERT INTO schema_migrations (name, rollback_safe) VALUES ('20261205T041500_schema-rollback-proof', true);
+INSERT INTO schema_migrations (name, rollback_safe) VALUES ('20261206T083338_shell-renewal-receipt', true);
 
 -- Current reset anchor: the previous 8 migration names are folded into this schema.
 INSERT INTO schema_migrations (name) VALUES ('20261101T170000_schema-baseline');
