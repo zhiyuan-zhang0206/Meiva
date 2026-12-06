@@ -47,9 +47,11 @@ keep going, or should be seen and talked to by people or other agents uses a Mei
 Meiva agent id or inbox. The parent timeline includes the spawning tool and messages delivered
 back to the parent ([parent context and sub-agents](subagent-text.md)). A Meiva agent is a long-lived peer and does not notify whoever spawned
 it when it finishes; its result arrives only if it messages them.
-The same section says the CLI's own shell, background commands, monitors and timers stay in
-use. This is prompt guidance only: no CLI tool is disabled and no CLI system prompt is
-replaced, so the agent can still judge the edge cases. A guidance line lives with the plugin
+The same section says the CLI's own shell, in-turn background commands, monitors and timers
+stay in use, while recommending `meiva.shell.run_background` and `meiva.schedules` for
+long-running commands or scheduled/periodic checks that should outlive the turn. This is
+prompt guidance only: no CLI tool is disabled and no CLI system prompt is replaced, so the
+agent can still judge the edge cases. A guidance line lives with the plugin
 that owns the entry it names, so it renders only when that entry does.
 
 ## The saved copy and compaction

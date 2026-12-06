@@ -517,7 +517,10 @@ def test_the_antigravity_wake_document_carries_its_shell_semantics() -> None:
     assert bridge is not None
     assert bridge.handoff is not None
     rendered = bridge.handoff.render()
-    assert "setsid" in rendered
+    assert "killed when your turn ends" in rendered
+    assert "prefer `meiva.shell.run_background`" in rendered
+    assert "`meiva.schedules`" in rendered
+    assert "setsid" not in rendered
     assert "fresh shell" in rendered
     assert "WaitMsBeforeAsync=10000" in rendered
 
