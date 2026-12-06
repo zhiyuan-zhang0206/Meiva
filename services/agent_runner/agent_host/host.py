@@ -626,12 +626,14 @@ class AgentHost:
         incarnation: RuntimeIncarnation,
         resources: HostedTurnResources | None,
     ) -> TurnOutcome:
-        async with self._control_pool.connection() as conn:
-            usage_enabled = (
-                incarnation.write_lease is not None
-                and await usage_schema(conn)
-                and await active_scope(conn, agent_id, self._policy.user_delivery_mode) is not None
-            )
+        seal_native_usage = False
+        if runtime.harness is Harness.MEIVA and incarnation.write_lease is not None:
+            async with self._control_pool.connection() as conn:
+                seal_native_usage = (
+                    await usage_schema(conn)
+                    and await active_scope(conn, agent_id, self._policy.user_delivery_mode)
+                    is not None
+                )
         live = await build_turn_live_wiring(
             control_pool=self._control_pool,
             incarnation=incarnation,
@@ -651,7 +653,7 @@ class AgentHost:
             llm=runtime.llm,
             catalog=self._catalog,
             usage_receipts=self._usage_receipts,
-            seal_native_usage=usage_enabled and runtime.harness is Harness.MEIVA,
+            seal_native_usage=seal_native_usage,
             stage_external_usage=partial(stage_external_usage, self._control_pool, incarnation)
             if runtime.harness is not Harness.MEIVA
             else None,
