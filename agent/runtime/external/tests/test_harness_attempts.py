@@ -1,8 +1,12 @@
+import asyncio
 from dataclasses import replace
+from typing import cast
 
 import psycopg
+import pytest
 from psycopg_pool import AsyncConnectionPool
 
+from agent.ownership.inbound import RuntimeOwnershipLostError
 from agent.ownership.tests.ownership_support import admit_owner, agent_row
 from agent.runtime.external.harness_foreground import Handed, merge_handed
 from agent.runtime.external.harness_inbox import (
@@ -19,8 +23,13 @@ from base.agents.messages.harness_input_key import (
     external_preparation_key,
     external_wire_input_key,
 )
-from base.agents.messages.inbound import EXTERNAL_ATTEMPT_EPOCH, ClaimedInbound
+from base.agents.messages.inbound import (
+    EXTERNAL_ATTEMPT_EPOCH,
+    EXTERNAL_RESERVATION_FIELD,
+    ClaimedInbound,
+)
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.lost_ack import AsyncLostAckPool
 from base.host.boundary.json_values import is_object_dict
 
 
@@ -111,3 +120,80 @@ async def test_foreground_recovery_reads_only_attempts_from_its_active_epoch(
     recovered = await claimed_deliverable(ctx, agent, include_deferred=True, direct=True)
     assert [row.id for row in recovered] == [current]
     assert row_status(db_conn, old) == "claimed"
+
+
+async def test_reservation_commit_without_ack_replays_only_after_safe_requeue(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+) -> None:
+    agent = agent_row(db_conn)
+    owner = await admit_owner(aops_pool, agent, database_gate)
+    assert owner.write_lease is not None
+    item = insert_row(db_conn, agent, "chat", "user", "one logical input")
+
+    class ClaimPoolWithoutAcknowledgement(AsyncLostAckPool):
+        timeout = aops_pool.timeout
+
+    lost_ack = ClaimPoolWithoutAcknowledgement(aops_pool)
+    interrupted = MeivaContext(
+        ops_pool=cast(AsyncConnectionPool, lost_ack), original_incarnation=owner
+    )
+    with pytest.raises(psycopg.OperationalError, match="lost acknowledgement after commit"):
+        _ = await reserve_head_batch(interrupted, agent, direct=True)
+
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner)
+    assert await reserve_head_batch(ctx, agent, direct=True) == []
+    recovered = await claimed_deliverable(ctx, agent, include_deferred=True, direct=True)
+    assert [row.id for row in recovered] == [item]
+    assert recovered[0].payload is not None
+    assert recovered[0].payload.get(EXTERNAL_RESERVATION_FIELD) is True
+    await requeue_handed(ctx, agent, [Handed.from_claim(recovered[0])])
+    retry = await reserve_head_batch(ctx, agent, direct=True)
+    assert [row.id for row in retry] == [item]
+    assert retry[0].claimed_at != recovered[0].claimed_at
+
+
+async def test_reserve_refuses_changed_epoch_session_and_leaves_input_pending(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+) -> None:
+    agent = agent_row(db_conn)
+    _ = db_conn.execute("UPDATE agents_meta SET harness='antigravity' WHERE id=%s", (agent,))
+    _ = db_conn.execute(
+        "INSERT INTO agent_harness_epochs(agent_id, seq, harness, switched_by, session_id) "
+        "VALUES (%s, 1, 'antigravity', 'birth', 'old-session')",
+        (agent,),
+    )
+    db_conn.commit()
+    owner = await admit_owner(aops_pool, agent, database_gate)
+    assert owner.write_lease is not None
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner)
+    item = insert_row(db_conn, agent, "chat", "user", "never reserve with a stale route")
+    _ = db_conn.execute("SELECT id FROM agents_meta WHERE id=%s FOR UPDATE", (agent,))
+    reserve = asyncio.create_task(reserve_head_batch(ctx, agent, direct=True))
+    try:
+        async with asyncio.timeout(1), aops_pool.connection() as observer:
+            while True:
+                blocking = await observer.execute(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                    "WHERE wait_event_type='Lock' AND %s = ANY(pg_blocking_pids(pid)))",
+                    (db_conn.info.backend_pid,),
+                )
+                if await blocking.fetchone() == (True,):
+                    break
+                await asyncio.sleep(0.005)
+        _ = db_conn.execute(
+            "UPDATE agent_harness_epochs SET session_id='new-session' WHERE agent_id=%s AND seq=1",
+            (agent,),
+        )
+        db_conn.commit()
+        with pytest.raises(RuntimeOwnershipLostError, match="no longer owns"):
+            _ = await reserve
+        assert row_status(db_conn, item) == "pending"
+    finally:
+        db_conn.rollback()
+        if not reserve.done():
+            _ = reserve.cancel()
+            _ = await asyncio.gather(reserve, return_exceptions=True)
