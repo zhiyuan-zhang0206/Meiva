@@ -19,7 +19,7 @@ import psycopg
 import pytest
 from langchain_core.messages import BaseMessage
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.host.env.agent_slices import ModelOverrides
 from gateway.tests.auth.gateway_config import GatewayTestClient, gateway_test_client
 from gateway.tests.observability.checkpoint_faults import checkpoint_store_unreadable

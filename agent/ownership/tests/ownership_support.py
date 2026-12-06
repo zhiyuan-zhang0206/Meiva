@@ -11,8 +11,9 @@ from psycopg_pool import AsyncConnectionPool
 from redis.asyncio.client import PubSub
 
 from agent.ownership.hosted import admit_hosted_runtime
-from base.db import Database, create_agent
+from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.deploy.schema.forward_markers import RUNTIME_STREAM_ADMISSION
 from base.events.live.bus import EventBus
 from base.events.tests.async_pubsub_view import async_messages

@@ -10,8 +10,9 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.clock.tests.fakes import system_clock
-from base.db import Database, create_agent
+from base.db import Database
 from base.db.protocols import AsyncConnectionLike
+from base.db.tests.identity_rows import create_agent
 from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS
 from base.lm.harness.antigravity.timing_store import store_timings, timing_path
 from base.lm.harness.antigravity.trajectory import parse_trajectory

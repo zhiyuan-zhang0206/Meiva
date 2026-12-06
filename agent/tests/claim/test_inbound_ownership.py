@@ -10,8 +10,8 @@ from agent.db import (
 )
 from agent.ownership.inbound import RuntimeOwnershipLostError, lock_inbound_owner
 from agent.ownership.tests.ownership_support import admit_owner, agent_row, insert
-from base.db import create_agent
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.db.transaction import async_write_transaction
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 

@@ -19,9 +19,10 @@ from typing import Any
 import psycopg
 import pytest
 
-from base.db import Database, create_agent
+from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import db_config_from_settings
+from base.db.tests.identity_rows import create_agent
 from base.host.net.tests.local_http import closed_port_url
 from base.host.proc import run_bounded
 from base.host.system.tests.fake_commands import fake_host

@@ -7,7 +7,8 @@ import psycopg
 from base.agents.inbox.harness_notice import HARNESS_NOTICE_SOURCE, insert_harness_notice
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 

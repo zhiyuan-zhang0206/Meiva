@@ -16,7 +16,7 @@ from psycopg_pool import ConnectionPool
 
 from base.clock.tests.fakes import clock_at
 from base.config import settings
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import recorded_events
 from base.host.boundary.untyped import object_of

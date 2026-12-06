@@ -14,7 +14,7 @@ exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "lab
 "incarnation" = ["messages"]
 "to_user" = ["incarnation", "messages"]
 "tests" = ["birth", "context", "history", "inbox", "lifecycle.py", "messages", "model", "observation", "to_user", "upload_delivery"]
-"upload_delivery" = ["inbox", "messages"]
+"upload_delivery" = ["inbox", "messages", "observation"]
 
 [purity]
 "__init__.py" = "strict"

@@ -13,7 +13,7 @@ from base.agents.runtime_events import reader
 from base.agents.runtime_events.model import key_bytes
 from base.api_contracts.runtime_event import RuntimeBodyState, format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from scripts.data_plane_ops.backfill_runtime_event_times import backfill_all
 

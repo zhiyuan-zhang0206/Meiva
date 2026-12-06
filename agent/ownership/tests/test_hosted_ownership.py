@@ -14,7 +14,8 @@ from agent.ownership.hosted import (
     stamp_turn_fatal,
 )
 from agent.ownership.tests.ownership_support import BusTap, insert
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 

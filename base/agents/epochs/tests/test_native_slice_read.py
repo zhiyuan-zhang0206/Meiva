@@ -7,7 +7,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from base.agents.epochs.native_slice import NativeEpochSlice
 from base.agents.epochs.read import read_native_slice
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 
 _SWITCHED = datetime(2026, 11, 25, 5, tzinfo=UTC)
 

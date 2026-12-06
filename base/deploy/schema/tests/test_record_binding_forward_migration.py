@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.deploy.schema.forward_apply import apply_forward_sql
 from base.deploy.schema.forward_markers import (
     FORWARD_MIGRATIONS,

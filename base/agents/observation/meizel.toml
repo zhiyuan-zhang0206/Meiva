@@ -1,4 +1,4 @@
-exports = ["activity.py", "ended_with.py", "evidence.py", "harness_background.py", "roster.py", "shell_counts.py", "snapshot.py", "turn_progress.py"]
+exports = ["activity.py", "ended_with.py", "evidence.py", "harness_background.py", "identity.py", "roster.py", "shell_counts.py", "snapshot.py", "turn_progress.py"]
 
 [uses]
 "harness_background.py" = ["activity.py"]

@@ -35,8 +35,9 @@ from base.agents.history.postgres.checkpoint_copy import copy_checkpoint_chain
 from base.agents.history.postgres.checkpoint_postgres_walks import (
     HistoryAsyncPostgresSaver as AsyncPostgresSaver,
 )
-from base.db import Database, create_agent
+from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping
 from base.log.tests.log_records import LogRecords

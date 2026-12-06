@@ -31,7 +31,7 @@ from base.agents.history.transcript_timeline.record.read import (
     read_sealed_record_bodies,
     read_window,
 )
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.record_file import (
     RecordFile,

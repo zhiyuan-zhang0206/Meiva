@@ -28,7 +28,7 @@ from base.agents.runtime_events.model import TurnAnchor
 from base.agents.runtime_events.reader import active_stream, page, turn_state
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.db.transaction import async_write_transaction
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY, text_sha256
 from base.lm.harness.claude.delivery import key_uuid

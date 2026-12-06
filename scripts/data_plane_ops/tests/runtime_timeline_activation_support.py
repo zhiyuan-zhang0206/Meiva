@@ -24,7 +24,8 @@ from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.lm.harness import AssistantText
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,

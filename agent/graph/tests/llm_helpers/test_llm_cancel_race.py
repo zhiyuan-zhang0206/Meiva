@@ -17,8 +17,8 @@ from agent.graph.tests.node_output import messages_of, typed_events
 from agent.graph.tests.test_llm_helpers import make_runtime
 from agent.state import AgentState
 from base.agents.tests.langgraph_views import command_update
-from base.db import create_agent
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.events.live.projection import Cancelled, Event
 from base.events.live.tests.live_capture import LiveEvents
 from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S

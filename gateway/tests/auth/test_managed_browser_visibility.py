@@ -14,7 +14,7 @@ from base.agents.messages.inbound_provenance import RUNNER_SESSION_FACT, Inbound
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config import get_field, set_field, settings
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.host.db_authority import delivery, ledger, model
 from base.host.db_authority.tests.generation import seed_write_generation as seed_write_generation

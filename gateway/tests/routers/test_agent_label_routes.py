@@ -9,7 +9,7 @@ import pytest
 
 from base.agents.labels import publish_label_updated
 from base.config import settings
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import recorded_events
 from gateway.tests.auth.gateway_config import gateway_test_client, spawn_via_http

@@ -10,7 +10,7 @@ from base.agents.history.transcript_timeline.record.fork_floor import (
     fork_floor_path,
     write_fork_floor,
 )
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.lm.harness.antigravity.timing_store import timing_path
 from base.lm.harness.antigravity.transcript.input_store import inputs_path
 from base.lm.harness.registry import SessionRecord

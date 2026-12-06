@@ -37,8 +37,8 @@ from agent.graph.exec.tests.cancel_fixture import ai_with_code
 from agent.graph.exec.tests.process_inputs import ProcessCall, ScriptedExecProcess, exec_runtime
 from agent.state import AgentState
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import create_agent
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.events.live.tests.live_capture import LiveEvents
 from base.log.tests.log_records import LogRecords
 from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S

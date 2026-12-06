@@ -26,7 +26,7 @@ from base.agents.history.transcript_timeline.sent import (
     sent_inputs,
 )
 from base.api_contracts.runtime_event import RuntimeBodyState
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.lm.harness.antigravity.tests.support import request_content
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import (

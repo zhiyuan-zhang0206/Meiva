@@ -24,8 +24,8 @@ from psycopg_pool import ConnectionPool
 import base.db
 from base.clock.tests.fakes import system_clock
 from base.daemon.loop_health import LoopProgress
-from base.db import create_agent
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from services.upkeep.events_maintenance import registry_gauge

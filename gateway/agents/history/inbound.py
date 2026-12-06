@@ -19,7 +19,7 @@ from psycopg.rows import class_row
 from pydantic import BaseModel, ConfigDict
 
 from base.agents.messages.inbound import InboundKind
-from base.db import agent_exists
+from base.agents.observation.identity import agent_exists
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.http.config import gateway_clock, gateway_config, gateway_state
 

@@ -6,7 +6,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from scripts.data_plane_ops.close_prior_runtime_binding import main
 
 

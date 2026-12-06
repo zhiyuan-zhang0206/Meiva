@@ -8,7 +8,7 @@ from psycopg_pool import AsyncConnectionPool, PoolClosed
 from agent.graph.interrupt import subscribe_interrupt
 from agent.graph.interrupt.tests.parked_pool import ParkedPool
 from agent.graph.interrupt.tests.queued_commands import queue_command
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.log.tests.log_records import LogRecords
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
 

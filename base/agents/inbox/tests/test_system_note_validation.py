@@ -9,7 +9,7 @@ import pytest
 
 from base.agents.inbox.insert import insert_inbound_message_in_transaction
 from base.agents.messages.kwargs import NoteTag
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _SCHEMA_SQL = (_REPO_ROOT / "db" / "schema.sql").read_text(encoding="utf-8")

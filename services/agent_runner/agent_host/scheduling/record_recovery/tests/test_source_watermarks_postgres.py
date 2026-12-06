@@ -7,7 +7,7 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,
     record_bound_inputs,

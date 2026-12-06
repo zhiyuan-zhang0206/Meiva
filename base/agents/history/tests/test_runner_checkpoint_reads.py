@@ -182,7 +182,7 @@ def test_native_batch_uses_read_only_checkpoint_snapshot(runner_db: str) -> None
     )
     from base.agents.messages.timestamp_policy import TimestampPolicy
     from base.api_contracts.runtime_event import RuntimeBodyState
-    from base.db import create_agent
+    from base.db.tests.identity_rows import create_agent
 
     grant_runner(runner_db)
     with psycopg.connect(runner_db) as conn:

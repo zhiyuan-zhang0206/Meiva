@@ -13,7 +13,7 @@ import psycopg
 import pytest
 
 from base.agents.context.clients import DatabaseHandle
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.sessions.pty.tests import pty_jobs as jobs
 from base.sessions.pty.tests import pty_shells
 from base.sessions.pty.tests.pty_reaper import PtyReaper

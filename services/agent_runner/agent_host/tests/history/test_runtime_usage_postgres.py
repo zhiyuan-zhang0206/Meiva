@@ -29,7 +29,8 @@ from base.api_contracts.usage import (
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import system_clock
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.db.usage_ledger import read_usage_row, sealed_usage_writer, usage_writer
 from base.lm.usage.receipt import encode_receipt
 from base.native_process.runtime_incarnation import RuntimeIncarnation

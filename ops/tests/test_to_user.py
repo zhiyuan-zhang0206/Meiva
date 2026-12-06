@@ -17,7 +17,8 @@ from base.agents.to_user import (
 )
 from base.config import settings
 from base.daemon.http_transport import FileBody
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from ops.to_user import (
     FileReach,
     WorkspaceFileError,

@@ -14,7 +14,7 @@ from base.agents.inbox.attention.store import (
     remind_if_due,
 )
 from base.agents.messages.kwargs import NoteTag
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 
 NOW = datetime(2026, 12, 4, 16, 30, tzinfo=UTC)
 

@@ -9,7 +9,8 @@ import httpx
 
 from base.agents.messages.kwargs import NoteTag
 from base.clock import Clock, ClockConfig
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.host.boundary.json_values import is_object_dict
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.host.permissions_helper.wire import ClickResult

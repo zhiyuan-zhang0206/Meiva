@@ -28,7 +28,7 @@ def _schedule(db_conn: psycopg.Connection, name: str) -> int:
 
 
 def _agent(db_conn: psycopg.Connection) -> int:
-    from base.db import create_agent
+    from base.db.tests.identity_rows import create_agent
 
     agent_id = create_agent(db_conn)
     db_conn.commit()

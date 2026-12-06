@@ -31,7 +31,8 @@ from base.api_contracts.runtime_event import ActiveDraftBlock, format_utc_ms, pa
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.events.live import projection as live_ev
 from base.events.live.bus import EventBus
 from base.lm import harness as lh

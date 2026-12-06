@@ -13,8 +13,8 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent.ownership.tests.ownership_support import admit_owner, agent_row
 from base.config import settings
-from base.db import create_agent
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.packages.tests.lm.providers.provider_plugin_support import (
     provider_plugin as provider_plugin,
 )

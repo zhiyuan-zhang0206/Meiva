@@ -14,7 +14,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.packages.extensions.install_registry import InstalledPackage, register
 from base.packages.plugins.mcp_enabled import set_mcp_enabled
 from base.paths import meiva_home, skills_dir

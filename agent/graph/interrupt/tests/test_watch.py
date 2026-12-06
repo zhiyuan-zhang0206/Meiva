@@ -8,7 +8,7 @@ from agent.graph.interrupt import InterruptEvent, subscribe_interrupt
 from agent.graph.interrupt._watch import watch_for_interrupt
 from agent.graph.interrupt.tests.queued_commands import queue_command
 from base.agents.messages.inbound import InterruptReason
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.db.tests.swallowed_cancel import CancelSwallowingPool
 from base.native_process.turn_identity import HostedTurnResources
 

@@ -20,7 +20,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from agent.db import LoggingConnectionPool, claim_inbound_batch
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.events.declarations.agent_runtime import DbPoolAcquireSlow
 from base.host.boundary.json_values import is_object_dict
 from base.log.tests.log_records import LogRecords

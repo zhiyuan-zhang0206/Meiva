@@ -32,6 +32,7 @@ from base.agents.messages.inbound import BROWSER_SEND_ID_KEY, InboundKind, paylo
 from base.agents.messages.inbound_images import inbound_image_urls, inbound_upload_files
 from base.agents.messages.inbound_provenance import InboundProvenance, is_human_message
 from base.agents.messages.quote import QuoteV2, payload_quote
+from base.agents.observation.identity import agent_exists
 from base.api_contracts.agent_contract import harness_capabilities
 from base.config.service_read import ConfigAuthority
 from base.daemon.schedules.completion_notices import (
@@ -39,7 +40,6 @@ from base.daemon.schedules.completion_notices import (
     current_default_completion_notice_policy,
     delivery_required_for_agent,
 )
-from base.db import agent_exists
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.inbound_provenance import request_inbound_provenance
 from gateway.agents.schemas import (

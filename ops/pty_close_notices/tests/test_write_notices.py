@@ -15,10 +15,11 @@ import pytest
 
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.db import Database, create_agent
+from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import DbConfig, db_config_from_settings
 from base.db.connections import DirectResolution
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.native_process.ownership import OwnedProcess
 from base.sessions.pty import closure

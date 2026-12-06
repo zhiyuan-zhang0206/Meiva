@@ -24,13 +24,15 @@ sys.path.insert(0, sys.argv[1])
 
 import base.agents.messages.delivery.retry as policy  # noqa: E402
 
-assert policy.transient_database_failure(
-    pool_timeout=False,
-    abandoned_restore=False,
-    operational_error=True,
-    operational_subclass=True,
-    sqlstate=None,
-)
+
+class _ProxyResponse:
+    status_code = 503
+
+    def json(self, **kwargs: object) -> object:
+        return {"retryable": True}
+
+
+assert policy.retryable_response(_ProxyResponse())
 
 try:
     import base.agents.messages.delivery.retry_io as _adapter

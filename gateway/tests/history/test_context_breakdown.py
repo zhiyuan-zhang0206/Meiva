@@ -38,7 +38,7 @@ from base.agents.history.context_breakdown import (
 from base.agents.history.message_tokens import MessageTokens
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.messages.token_estimate import estimate_message_tokens
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from gateway.tests.auth.gateway_config import gateway_test_client
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)

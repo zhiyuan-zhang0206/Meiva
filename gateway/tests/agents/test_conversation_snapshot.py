@@ -9,7 +9,8 @@ from langchain_core.messages import BaseMessage
 
 from base.agents.inbox.insert import insert_inbound_message
 from base.config import settings
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from gateway.tests.auth.gateway_config import gateway_test_client
 from gateway.tests.support.checkpoints.unreadable import put_unreadable_head

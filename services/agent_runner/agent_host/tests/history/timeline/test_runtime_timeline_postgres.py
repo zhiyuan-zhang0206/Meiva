@@ -33,7 +33,8 @@ from base.api_contracts.runtime_event import (
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.db.transaction import async_write_transaction
 from base.events.live.projection import (
     ChatDelta,

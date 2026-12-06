@@ -17,7 +17,7 @@ from agent.graph.interrupt import subscribe_interrupt
 from base.agents.messages.inbound import InterruptReason
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
 from base.native_process.turn_identity import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources

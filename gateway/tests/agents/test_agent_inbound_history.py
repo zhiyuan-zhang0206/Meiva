@@ -15,7 +15,7 @@ import psycopg
 import pytest
 
 from base.config.tests.configuration import snapshot_process_config
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from gateway.http.config import GatewayConfig
 from gateway.tests.auth.gateway_config import gateway_config_of, gateway_test_client
 

@@ -503,7 +503,7 @@ def _result_read(client: TestClient, method: str, path: str, *, caller: str | No
 def test_eval_isolated_callers_cannot_read_result_surfaces(
     db_conn: psycopg.Connection, method: str, path_template: str
 ) -> None:
-    from base.db import create_agent
+    from base.db.tests.identity_rows import create_agent
 
     target_id = create_agent(db_conn)
     caller_id = create_agent(db_conn)
@@ -539,7 +539,7 @@ def test_eval_isolated_callers_cannot_read_result_surfaces(
 def test_result_surfaces_allow_non_isolated_and_unmarked_callers(
     db_conn: psycopg.Connection, method: str, path_template: str
 ) -> None:
-    from base.db import create_agent
+    from base.db.tests.identity_rows import create_agent
 
     target_id = create_agent(db_conn)
     caller_id = create_agent(db_conn)

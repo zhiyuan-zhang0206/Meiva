@@ -25,7 +25,8 @@ from psycopg_pool import ConnectionPool
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import get_field
 from base.daemon.endpoints import ServiceEndpoints
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.host.proc import run_bounded
 from base.host.system.tests.fake_commands import fake_host
 from base.native_process.loaded_commit import LoadedCommit

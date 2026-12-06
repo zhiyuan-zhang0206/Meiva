@@ -2,7 +2,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from base.agents.questions.open_questions import read_open_questions
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 
 
 def _ask(conn: psycopg.Connection, agent_id: int, title: str, resolution: str | None) -> int:

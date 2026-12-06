@@ -8,7 +8,8 @@ from psycopg import sql
 
 from base.agents.inbox.compact import insert_compact_request_inbound
 from base.agents.inbox.insert import insert_inbound_message, insert_spawn_prompt_in_transaction
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.telemetry import Event
 

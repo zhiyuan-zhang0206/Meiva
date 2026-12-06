@@ -14,7 +14,8 @@ from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 
 
 async def test_an_idle_agent_with_a_departed_owner_is_readmitted_by_a_new_owner(

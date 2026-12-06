@@ -15,7 +15,7 @@ from fastapi import Request
 from fastapi.responses import StreamingResponse
 from starlette.types import Message
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.events.live.projection import (
     AgentSpawned,
@@ -229,7 +229,7 @@ def test_revoked_timeline_session_closes_before_sending_draft(
     db_conn: psycopg.Connection,
     unit_home: Path,
 ) -> None:
-    from base.db import create_agent
+    from base.db.tests.identity_rows import create_agent
 
     agent = create_agent(db_conn)
     _ = db_conn.execute(

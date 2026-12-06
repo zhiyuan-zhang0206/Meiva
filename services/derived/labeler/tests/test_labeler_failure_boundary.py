@@ -9,8 +9,9 @@ import pytest
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from base.daemon.health import Liveness
-from base.db import create_agent, pool
+from base.db import pool
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 from services.derived.labeler import daemon

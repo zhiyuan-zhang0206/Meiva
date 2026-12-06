@@ -29,7 +29,7 @@ from base.agents.model.birth_config import (
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.preparation import HookCallPlan, HookPayload
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.db.transaction import async_write_transaction
 from base.deploy.schema.forward_markers import EXTERNAL_PREPARATION_MARKER
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord

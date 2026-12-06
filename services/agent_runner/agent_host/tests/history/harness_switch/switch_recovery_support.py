@@ -35,7 +35,8 @@ from base.api_contracts.runtime_event import RuntimeBodyState
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig, Timers
 from base.clock.tests.fakes import system_clock
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.lm.harness import TextDelta, TurnCompleted, TurnOrigin, TurnStarted, Usage
 from base.lm.harness.antigravity.transcript.input_store import (

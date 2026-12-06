@@ -7,7 +7,7 @@ import psycopg
 
 from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import key_bytes
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.deploy.schema.tests.migration_support import SCHEMA_SQL, throwaway_database
 from scripts.data_plane_ops.close_idle_runtime_turns import apply_plan, preview
 
