@@ -20,6 +20,13 @@ from datetime import datetime
 from enum import StrEnum
 from typing import LiteralString, NamedTuple
 
+from base.agents.messages.harness_input_key import (
+    EXTERNAL_ACCEPTED_INPUTS,
+    HANDBACK_COUNT_FIELD,
+    HANDED_KEYS_FIELD,
+    INPUT_KEY_FIELD,
+    INPUT_WATERMARK_FIELD,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.native_process.runtime_incarnation import InterruptReason as InterruptReason
 
@@ -118,12 +125,37 @@ def not_passive_inbound(table_alias: LiteralString = "") -> LiteralString:
     return f"NOT COALESCE(({prefix}payload -> 'passive') = 'true'::jsonb, false)"
 
 
-def business_inbound_payload(column: LiteralString = "payload") -> LiteralString:
-    return (
+# meiva:link base/agents/messages/docs/chat_delivery.md
+def business_inbound_payload(
+    column: LiteralString = "payload", *, receipt: bool = False
+) -> LiteralString:
+    native = (
         f"CASE WHEN {column}->>'native_claim_lease' IS NOT NULL THEN NULLIF("
         f"{column} - ARRAY['native_claim_lease', 'native_execution_unknown', "
         "'harness_reconcile_deferred', 'external_timeline_pending'], '{}'::jsonb) "
         f"ELSE {column} END"
+    )
+    if not receipt:
+        return native
+    runtime_fields = (
+        EXTERNAL_ACCEPTED_INPUTS,
+        EXTERNAL_ATTEMPT_EPOCH,
+        EXTERNAL_CONTINUATION_WORK,
+        EXTERNAL_DEFERRED,
+        EXTERNAL_LATE_RECORD_CHECK,
+        EXTERNAL_RESERVATION_FIELD,
+        EXTERNAL_STDIN_CONTINUATION,
+        EXTERNAL_TIMELINE_PENDING,
+        EXTERNAL_TIMELINE_PICKUP,
+        HANDBACK_COUNT_FIELD,
+        HANDED_KEYS_FIELD,
+        INPUT_KEY_FIELD,
+        INPUT_WATERMARK_FIELD,
+    )
+    names = ", ".join(f"'{name}'" for name in runtime_fields)
+    return (
+        f"CASE WHEN jsonb_typeof({column}) = 'object' THEN "
+        f"NULLIF(({native}) - ARRAY[{names}], '{{}}'::jsonb) ELSE {column} END"
     )
 
 

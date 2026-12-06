@@ -4,6 +4,7 @@ exports = ["delivery", "envelope.py", "external_caller.py", "guard.py", "harness
 "envelope.py" = ["timestamp_policy.py"]
 "guard.py" = ["identity.py"]
 "identity.py" = ["kwargs.py"]
+"inbound.py" = ["harness_input_key.py"]
 "inbound_images.py" = ["image_dimensions.py"]
 "tests" = ["delivery", "envelope.py", "external_caller.py", "harness_input_key.py", "kwargs.py", "lifecycle_text.py", "quote.py", "reply_intent.py", "timestamp_policy.py", "token_estimate.py"]
 

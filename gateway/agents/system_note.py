@@ -6,13 +6,14 @@ from dataclasses import dataclass
 
 import psycopg
 from fastapi import HTTPException
+from psycopg import sql
 from psycopg.errors import UniqueViolation
 from psycopg_pool import ConnectionPool
 
 from base import telemetry
 from base.agents.inbox.insert import insert_inbound_message_in_transaction
 from base.agents.inbox.wake import publish_inbound_wake
-from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, InboundKind
+from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, InboundKind, business_inbound_payload
 from base.agents.messages.inbound_provenance import InboundProvenance
 from base.api_contracts.caller_identity import caller_payload
 from base.db import Database
@@ -98,8 +99,10 @@ def _existing_receipt(
     previous = query_one(
         conn,
         _StoredNote,
-        "SELECT id, agent_id, content, kind, source, payload "
-        "FROM inbound_messages WHERE client_message_id = %s",
+        sql.SQL(
+            "SELECT id, agent_id, content, kind, source, {payload} AS payload "
+            "FROM inbound_messages WHERE client_message_id = %s"
+        ).format(payload=sql.SQL(business_inbound_payload(receipt=True))),
         (key,),
     )
     if previous is None:

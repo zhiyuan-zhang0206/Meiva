@@ -1,8 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
+import pytest
 
 from base.events.live.bus import EventBus
+from base.events.live.tests.live_capture import recorded_events
 from gateway.tests.auth.gateway_config import gateway_test_client
 from gateway.tests.events.test_questions_endpoint import (
     answer_body,
@@ -11,6 +13,7 @@ from gateway.tests.events.test_questions_endpoint import (
     seed_agent,
 )
 from gateway.tests.support.live_events.faults import unpublishable_bus
+from gateway.tests.support.live_events.wakes import recording_wakes
 
 
 def test_concurrent_resolution_replays_one_reply(db_conn: psycopg.Connection) -> None:
@@ -108,3 +111,48 @@ def test_missing_key_cannot_mutate_question(db_conn: psycopg.Connection) -> None
     ).fetchall() == [("original", None)]
     assert db_conn.execute("SELECT count(*) FROM inbound_messages").fetchone() == (0,)
     assert db_conn.execute("SELECT count(*) FROM keyed_operation_receipts").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("inbound_status", ["pending", "claimed", "done"])
+def test_replay_after_failed_hints_recovers_visibility_and_question_invalidation(
+    db_conn: psycopg.Connection, event_bus: EventBus, inbound_status: str
+) -> None:
+    agent = seed_agent(db_conn)
+    question = insert_question(db_conn, agent, "question")
+    _ = db_conn.execute("UPDATE agents_meta SET display_to_user=false WHERE id=%s", (agent,))
+    db_conn.commit()
+    path = answers_path(agent)
+    body = answer_body(question, "yes")
+    headers = {"Idempotency-Key": "retry-hints", "Idempotency-Scope": "principal-v1"}
+    with gateway_test_client(raise_server_exceptions=False) as client:
+        client.app.state.bus = unpublishable_bus()
+        assert client.post(path, json=body, headers=headers).status_code == 500
+        row = db_conn.execute(
+            "SELECT id FROM inbound_messages WHERE agent_id=%s", (agent,)
+        ).fetchone()
+        assert row is not None
+        inbound_id = row[0]
+        assert db_conn.execute(
+            "SELECT display_to_user FROM agents_meta WHERE id=%s", (agent,)
+        ).fetchone() == (True,)
+        _ = db_conn.execute(
+            "UPDATE inbound_messages SET status=%s, claimed_at=now() WHERE id=%s",
+            (inbound_status, inbound_id),
+        )
+        db_conn.commit()
+        client.app.state.bus = event_bus
+        with recording_wakes(event_bus, agent) as wakes, recorded_events(event_bus) as events:
+            replay = client.post(path, json=body, headers=headers)
+            if inbound_status == "pending":
+                wakes.settle(1)
+            else:
+                wakes.quiet()
+            assert wakes.count() == int(inbound_status == "pending")
+    assert replay.status_code == 201
+    assert replay.json()["inbound_id"] == inbound_id
+    roles = [event["role"] for event in events]
+    assert "question_resolved" in roles and "agent_updated" in roles
+    assert ("inbound_arrived" in roles) == (inbound_status == "pending")
+    assert db_conn.execute(
+        "SELECT action FROM notification_events WHERE agent_id=%s", (agent,)
+    ).fetchall() == [("retract",)]

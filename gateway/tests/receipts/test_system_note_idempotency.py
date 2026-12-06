@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import psycopg
 import pytest
 
+from base.agents.messages.inbound import PASSIVE_INBOUND_KEY
 from base.api_contracts.idempotency import keyed_headers
 from base.db import Database, fetch_one, pool
 from base.db.code_version_gate import ProcessDbGate
@@ -13,7 +14,10 @@ from gateway.tests.auth.gateway_config import gateway_test_client, spawn_via_htt
 pytestmark = pytest.mark.usefixtures("gateway_local_runner")
 
 
-def test_system_note_replay_and_immutable_policy(db_conn: psycopg.Connection) -> None:
+@pytest.mark.parametrize("legacy_record", [False, True])
+def test_system_note_replay_and_immutable_policy(
+    db_conn: psycopg.Connection, legacy_record: bool
+) -> None:
     with gateway_test_client() as client:
         agent = spawn_via_http(client, {}).json()["id"]
         path = f"/api/agents/{agent}/system-note"
@@ -22,6 +26,13 @@ def test_system_note_replay_and_immutable_policy(db_conn: psycopg.Connection) ->
         legacy_body = {"content": "Context refreshed", "note_tag": "context", "resurrect": False}
         assert client.post(path, json=legacy_body, headers=headers).status_code == 422
         first = client.post(path, json=body, headers=headers)
+        if legacy_record:
+            assert first.status_code == 201
+            db_conn.execute(
+                "UPDATE inbound_messages SET payload=payload-%s::text WHERE id=%s",
+                (PASSIVE_INBOUND_KEY, first.json()["inbound_id"]),
+            )
+            db_conn.commit()
         second = client.post(path, json=body, headers=headers)
         policy_conflict = client.post(path, json={**body, "wake": True}, headers=headers)
         content_conflict = client.post(path, json={**body, "content": "Changed"}, headers=headers)
