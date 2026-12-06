@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from typing import LiteralString
 from uuid import UUID
 
-from psycopg import AsyncConnection, Connection
-from psycopg.rows import DictRow, class_row
+from psycopg import AsyncClientCursor, AsyncConnection, Connection
+from psycopg.rows import DictRow, TupleRow, class_row
 
 from base.db.protocols import AsyncConnectionLike
 from base.deploy.schema.forward_markers import RUNTIME_WRITE_LEASE_MARKER
@@ -154,6 +154,41 @@ async def lock_runtime_writer(
     if row is not None and await matches_runtime_writer(conn, incarnation, row):
         return row
     raise StaleIncarnationError(f"stale runtime write for agent {incarnation.agent_id}")
+
+
+async def begin_locked_runtime_write(
+    conn: AsyncConnection[TupleRow], incarnation: RuntimeIncarnation, *, lock_timeout: str
+) -> None:
+    lease = incarnation.write_lease
+    if lease is None:
+        raise ValueError("a batched runtime write requires an admitted write lease")
+    async with AsyncClientCursor[LockedOwner | _Route](
+        conn, row_factory=class_row(LockedOwner)
+    ) as cur:
+        _ = await cur.execute(
+            "BEGIN READ WRITE; SELECT set_config('lock_timeout', %s, true); "
+            + _OWNER_QUERY
+            + _OWNER_ACTIVE
+            + _OWNER_KEY
+            + "; "
+            + _ROUTE_SQL,
+            (lock_timeout, incarnation.agent_id, incarnation.agent_id),
+        )
+        if not cur.nextset() or not cur.nextset():
+            raise RuntimeError("runtime write batch did not return its owner")
+        owner = await cur.fetchone()
+        if not cur.nextset():
+            raise RuntimeError("runtime write batch did not return its route")
+        cur.row_factory = class_row(_Route)
+        route = await cur.fetchone()
+    if isinstance(owner, _Route) or isinstance(route, LockedOwner):
+        raise TypeError("runtime write batch returned unexpected rows")
+    if (
+        owner is None
+        or not _matches_owner(incarnation, owner)
+        or _routed_lease(owner, route, lease.id, HOSTED_WRITE_ACTIVATION_VERSION) != lease
+    ):
+        raise StaleIncarnationError(f"stale runtime write for agent {incarnation.agent_id}")
 
 
 async def runtime_write_is_current(
