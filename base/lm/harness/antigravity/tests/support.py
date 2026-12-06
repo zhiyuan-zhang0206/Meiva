@@ -12,6 +12,8 @@ from uuid import uuid4
 
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.antigravity.config import AntigravityConfig
+from base.lm.harness.antigravity.foreground import PromptTurn
+from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.rpc import AntigravityServer
 from base.lm.harness.antigravity.session import AgySession
 from base.lm.harness.antigravity.transcript.input_store import (
@@ -21,7 +23,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
 )
 from base.lm.harness.antigravity.transcript.snapshot import PrefixReader, TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport
-from base.lm.harness.base_session import SessionBinding
+from base.lm.harness.base_session import ActiveTurn, SessionBinding
 from base.lm.harness.events import BridgeEvent, ToolResult, UnsolicitedSink
 from base.lm.harness.registry import SessionRegistry
 from base.lm.harness.session import SessionClock
@@ -186,6 +188,33 @@ def make_session(
         timing_refresh_interval=0,
         count_prefix=count_prefix,
     )
+
+
+def streaming_session(
+    tmp_path: Path, *, session_id: str = "conv-stream", key: str = "k1"
+) -> tuple[AgySession, PromptTurn, list[BridgeEvent], Path]:
+    session = make_session(tmp_path)
+    emitted: list[BridgeEvent] = []
+    session._session_id = session_id
+    ticket = ActiveTurn(turn_id="turn-1", key=key, blocks=())
+    ticket.started_at = 0.0
+    turn = PromptTurn(ticket, 0, requires_output_attribution=False)
+    turn.register_request(1, key)
+    session._active, session._prompt_turn = ticket, turn
+    session._projection = OutputProjection(0, fences_replay=False, keys=[key])
+    assert session._home is not None
+    record = (
+        session._home
+        / ".gemini/antigravity-cli/brain"
+        / session_id
+        / ".system_generated/logs/transcript_full.jsonl"
+    )
+    record.parent.mkdir(parents=True, exist_ok=True)
+    _ = record.write_text(
+        json.dumps({"type": "USER_INPUT", "content": sent_request(record, key, "hello")}) + "\n",
+        encoding="utf-8",
+    )
+    return session, turn, emitted, record
 
 
 async def start(
