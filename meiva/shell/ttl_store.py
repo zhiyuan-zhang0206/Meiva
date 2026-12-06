@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
+from uuid import UUID
 
 import psycopg
+from psycopg.rows import class_row
 
 from base.agents.context.clients import DatabaseHandle
 from base.agents.messages.delivery.retry_io import retryable_database_error
@@ -152,50 +155,76 @@ def renewal_update(
     return row[0] if row is not None else None
 
 
-# meiva:note
-# The session's current deadline; None when the row is absent.
-def read_expiry(database: DatabaseHandle, agent_id: int, session_id: int) -> datetime | None:
-    def _select() -> tuple[datetime, ...] | None:
-        with database.connect() as conn, conn.cursor() as cur:
-            cur.execute(
-                "SELECT expires_at FROM agent_shell_ttls WHERE agent_id = %s AND session_id = %s",
-                (agent_id, session_id),
-            )
-            return cur.fetchone()
+@dataclass(frozen=True, slots=True)
+class _CurrentExpiry:
+    expires_at: datetime
+    renewal_id: UUID
 
-    try:
-        row = _run_with_transient_retry(_select)
-    except (psycopg.Error, RestoreAbandonedError) as exc:
-        raise RuntimeError(f"failed to renew session {session_id}") from exc
-    return row[0] if row is not None else None
+
+@dataclass(frozen=True, slots=True)
+class Renewal:
+    previous_expiry: datetime
+    expiry: datetime
 
 
 # meiva:note
-# The guarded write: new deadline plus the audit row, one transaction (`SET TRANSACTION READ WRITE` leads it, the same pooled read-only defense as `record_ttl`). Returns the new deadline; raises ValueError when the row expired (or was reaped) between the read and this write, because the owner renews before the deadline or not at all (user ruling 2026-09-08).
-def apply_renewal(
-    database: DatabaseHandle, agent_id: int, session_id: int, ttl: float, prev_expires: datetime
-) -> datetime:
-    def _update() -> datetime | None:
+# Commit the guarded deadline update and the audit receipt together. Return the
+# receipt if a retry follows a successful commit whose acknowledgement was lost.
+# Keep the ID from the locking read before the first write. A disconnect
+# during that read leaves no effects and can allocate a new ID.
+def apply_renewal(database: DatabaseHandle, agent_id: int, session_id: int, ttl: float) -> Renewal:
+    renewal_id: UUID | None = None
+
+    def _update() -> Renewal | None:
+        nonlocal renewal_id
         with database.connect() as conn, conn.cursor() as cur:
-            cur.execute("SET TRANSACTION READ WRITE")
-            updated = renewal_update(cur, agent_id, session_id, ttl)
-            if updated is not None:
-                cur.execute(
-                    "INSERT INTO agent_shell_ttl_renewals "
-                    "(agent_id, session_id, requested_ttl_seconds, prev_expires_at, "
-                    "new_expires_at) VALUES (%s, %s, %s, %s, %s)",
-                    (agent_id, session_id, ttl, prev_expires, updated),
+            _ = cur.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE")
+            # meiva:note
+            # The previous attempt may still be committing. Lock the TTL row before
+            # taking the receipt query's fresh snapshot. Read the audit even if the
+            # reaper has already deleted the TTL row.
+            with conn.cursor(row_factory=class_row(_CurrentExpiry)) as deadlines:
+                current = deadlines.execute(
+                    "SELECT expires_at, COALESCE(%s, gen_random_uuid()) AS renewal_id "
+                    "FROM agent_shell_ttls "
+                    "WHERE agent_id = %s AND session_id = %s FOR UPDATE",
+                    (renewal_id, agent_id, session_id),
+                ).fetchone()
+            if renewal_id is not None:
+                with conn.cursor(row_factory=class_row(Renewal)) as receipts:
+                    committed = receipts.execute(
+                        "SELECT prev_expires_at AS previous_expiry, new_expires_at AS expiry "
+                        "FROM agent_shell_ttl_renewals "
+                        "WHERE agent_id = %s AND session_id = %s AND renewal_id = %s",
+                        (agent_id, session_id, renewal_id),
+                    ).fetchone()
+                if committed is not None:
+                    return committed
+            if current is None:
+                raise RuntimeError(
+                    f"session {session_id} has no TTL row — a pre-mandate session cannot be renewed"
                 )
-                conn.commit()
-            return updated
+            previous_expiry = current.expires_at
+            renewal_id = current.renewal_id
+            new_expiry = renewal_update(cur, agent_id, session_id, ttl)
+            if new_expiry is None:
+                return None
+            _ = cur.execute(
+                "INSERT INTO agent_shell_ttl_renewals "
+                "(agent_id, session_id, requested_ttl_seconds, prev_expires_at, "
+                "new_expires_at, renewal_id) VALUES (%s, %s, %s, %s, %s, %s)",
+                (agent_id, session_id, ttl, previous_expiry, new_expiry, renewal_id),
+            )
+            conn.commit()
+            return Renewal(previous_expiry, new_expiry)
 
     try:
-        new_expires = _run_with_transient_retry(_update)
+        renewal = _run_with_transient_retry(_update)
     except (psycopg.Error, RestoreAbandonedError) as exc:
         raise RuntimeError(f"failed to renew session {session_id}") from exc
-    if new_expires is None:
+    if renewal is None:
         raise ValueError(
             f"session {session_id} is already past its TTL — expired sessions "
             "are reclaimed automatically; renew before the deadline"
         )
-    return new_expires
+    return renewal
