@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict
+from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool, ConnectionPool
 
 from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig
@@ -26,6 +27,7 @@ from base.deploy.tests.pgbouncer import (
 )
 from base.events.live.bus import EventBus
 from base.host.exit_codes import hard_exit
+from base.sessions.tests.poll_until import poll_until_async
 from cli.database import OperatorDatabaseFactory
 from tests.path_scoped.cli_tests import operator_database as operator_database
 
@@ -531,3 +533,224 @@ def test_pooled_dial_names_its_process_and_code_version_and_keeps_the_ceiling(
                 columns = [column.name for column in cursor.description or ()]
                 names = {row[columns.index("application_name")] for row in cursor.fetchall()}
     assert f"meiva:{process_name()}:v4321" in names
+
+
+@contextlib.contextmanager
+def _two_backend_transactions(
+    pooled: str,
+) -> Generator[tuple[int, int, Callable[[], None]], None, None]:
+    with (
+        psycopg.connect(pooled, autocommit=True) as first,
+        psycopg.connect(pooled, autocommit=True) as second,
+    ):
+        _ = first.execute("BEGIN")
+        a = _backend_id(first)
+        _ = second.execute("BEGIN")
+        b = _backend_id(second)
+        for statement in _POISON_SQL:
+            _ = second.execute(statement)
+        _ = second.execute("COMMIT")
+        _ = second.execute("BEGIN")
+        assert a != b and _backend_id(second) == b
+        _ = first.execute("COMMIT")
+
+        def send_work_to_other_backend() -> None:
+            _ = first.execute("BEGIN")
+            assert _backend_id(first) == a
+            _ = second.execute("COMMIT")
+
+        yield a, b, send_work_to_other_backend
+
+
+def _backend_id(conn: psycopg.Connection) -> int:
+    row = conn.execute("SELECT pg_backend_pid()").fetchone()
+    assert row is not None and type(row[0]) is int
+    return row[0]
+
+
+_WORK_SETTINGS = (
+    "SELECT pg_backend_pid(), current_setting('search_path'), current_setting('statement_timeout')"
+)
+
+
+def test_sync_work_restores_settings_on_the_backend_used_for_the_transaction(
+    postgres_access: None,
+    machine_identity: MachineIdentityReader,
+    throwaway_config: ThrowawayConfig,
+    database_gate: ProcessDbGate,
+) -> None:
+    with (
+        postgres(config=throwaway_config, machine_name=machine_identity.name) as pg_url,
+        pgbouncer_in_front(pg_url, pool_size=2) as pooled,
+        _two_backend_transactions(pooled) as (first, second, use_second),
+    ):
+        db = Database(replace(_pooled_config(pooled), pgbouncer_enabled=True), gate=database_gate)
+        with db.connect(autocommit=True) as conn:
+            assert _backend_id(conn) == first
+            use_second()
+            row = conn.execute(
+                "/* ordinary read /* with a nested comment */ */ " + _WORK_SETTINGS
+            ).fetchone()
+            assert row == (second, '"$user", public', "1min")
+        with db.connect() as conn:
+            _ = conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            row = conn.execute(_WORK_SETTINGS).fetchone()
+            assert row == (second, '"$user", public', "1min")
+            assert conn.execute("SHOW transaction_isolation").fetchone() == ("repeatable read",)
+
+
+def test_pooled_literal_begin_stays_open_until_rollback(
+    postgres_access: None,
+    machine_identity: MachineIdentityReader,
+    throwaway_config: ThrowawayConfig,
+    database_gate: ProcessDbGate,
+) -> None:
+    with (
+        postgres(config=throwaway_config, machine_name=machine_identity.name) as pg_url,
+        pgbouncer_in_front(pg_url) as pooled,
+    ):
+        db = Database(replace(_pooled_config(pooled), pgbouncer_enabled=True), gate=database_gate)
+        with db.connect(autocommit=True) as conn:
+            _ = conn.execute(
+                "/* caller /* nesting */ comment */ bEgiN ISOLATION LEVEL REPEATABLE READ"
+            )
+            assert conn.info.transaction_status == psycopg.pq.TransactionStatus.INTRANS
+            assert conn.execute("SHOW transaction_isolation").fetchone() == ("repeatable read",)
+            _ = conn.execute("CREATE TABLE public.literal_begin_work (value int)")
+            _ = conn.execute("SAVEPOINT keep_create")
+            _ = conn.execute("INSERT INTO public.literal_begin_work VALUES (42)")
+            _ = conn.execute("ROLLBACK TO keep_create")
+            assert conn.execute("SELECT count(*) FROM public.literal_begin_work").fetchone() == (0,)
+            _ = conn.execute("ROLLBACK")
+            assert conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+            exists = conn.execute("SELECT to_regclass('public.literal_begin_work')").fetchone()
+            assert exists == (None,)
+
+
+async def test_async_pool_protects_work_and_preserves_pipeline_sync_boundaries(
+    postgres_access: None,
+    machine_identity: MachineIdentityReader,
+    throwaway_config: ThrowawayConfig,
+    database_gate: ProcessDbGate,
+) -> None:
+    with (
+        postgres(config=throwaway_config, machine_name=machine_identity.name) as pg_url,
+        pgbouncer_in_front(pg_url, pool_size=2) as pooled,
+        _two_backend_transactions(pooled) as (first, second, use_second),
+    ):
+        db = Database(replace(_pooled_config(pooled), pgbouncer_enabled=True), gate=database_gate)
+        notices: list[psycopg.errors.Diagnostic] = []
+        async with (
+            db.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=5) as pool,
+            pool.connection() as conn,
+        ):
+            conn.add_notice_handler(notices.append)
+            original = await (await conn.execute(_WORK_SETTINGS)).fetchone()
+            assert original == (first, '"$user", public', "1min")
+            use_second()
+            assert await (await conn.execute(_WORK_SETTINGS)).fetchone() == (
+                second,
+                '"$user", public',
+                "1min",
+            )
+            written = await conn.execute(
+                "UPDATE schema_migrations SET name=name WHERE name=(SELECT min(name) FROM schema_migrations) "
+                "RETURNING pg_backend_pid(), current_setting('search_path'), current_setting('statement_timeout')"
+            )
+            assert await written.fetchone() == (second, '"$user", public', "1min")
+            async with conn.transaction():
+                _ = await conn.execute("SET LOCAL statement_timeout = '2s'")
+                assert await (await conn.execute(_WORK_SETTINGS)).fetchone() == (
+                    second,
+                    '"$user", public',
+                    "2s",
+                )
+            async with conn.pipeline() as pipeline:
+                for _ in range(2):
+                    result = await conn.execute(_WORK_SETTINGS)
+                    await pipeline.sync()
+                    assert await result.fetchone() == (second, '"$user", public', "1min")
+        assert [n for n in notices if n.sqlstate == "25P01"] == []
+
+
+async def test_cancelled_autocommit_work_leaves_the_pool_usable(
+    postgres_access: None,
+    machine_identity: MachineIdentityReader,
+    throwaway_config: ThrowawayConfig,
+    database_gate: ProcessDbGate,
+) -> None:
+    with (
+        postgres(config=throwaway_config, machine_name=machine_identity.name) as pg_url,
+        pgbouncer_in_front(pg_url) as pooled,
+        psycopg.connect(pg_url, autocommit=True) as observer,
+    ):
+        db = Database(replace(_pooled_config(pooled), pgbouncer_enabled=True), gate=database_gate)
+        async with db.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=5) as pool:
+            async with pool.connection() as conn:
+                task = asyncio.create_task(
+                    conn.execute("SELECT pg_sleep(30) /* work_policy_cancel */")
+                )
+                try:
+                    await poll_until_async(
+                        lambda: (
+                            observer.execute(
+                                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE state='active' AND query=%s)",
+                                ("SELECT pg_sleep(30) /* work_policy_cancel */",),
+                            ).fetchone()
+                            == (True,)
+                        ),
+                        timeout=4,
+                        what="guarded query active",
+                    )
+                finally:
+                    _ = task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        _ = await asyncio.wait_for(task, 4)
+                assert (
+                    conn.closed or conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+                )
+            async with pool.connection() as conn:
+                assert await (await conn.execute("SELECT 1")).fetchone() == (1,)
+
+
+async def _insert_first(conn: psycopg.AsyncConnection[TupleRow], entered: asyncio.Event) -> None:
+    entered.set()
+    _ = await conn.execute("INSERT INTO pipeline_owner_probe VALUES (1)")
+
+
+async def _insert_duplicate(
+    conn: psycopg.AsyncConnection[TupleRow], entered: asyncio.Event
+) -> None:
+    async with conn.cursor() as cursor:
+        entered.set()
+        await cursor.executemany("INSERT INTO pipeline_owner_probe VALUES (%s)", [(99,)])
+
+
+async def test_concurrent_pool_writes_keep_separate_syncs_and_error_owners(
+    postgres_access: None,
+    machine_identity: MachineIdentityReader,
+    throwaway_config: ThrowawayConfig,
+    database_gate: ProcessDbGate,
+) -> None:
+    with (
+        postgres(config=throwaway_config, machine_name=machine_identity.name) as pg_url,
+        pgbouncer_in_front(pg_url) as pooled,
+    ):
+        db = Database(replace(_pooled_config(pooled), pgbouncer_enabled=True), gate=database_gate)
+        async with (
+            db.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=5) as pool,
+            pool.connection() as conn,
+        ):
+            _ = await conn.execute("CREATE TABLE pipeline_owner_probe (id int PRIMARY KEY)")
+            _ = await conn.execute("INSERT INTO pipeline_owner_probe VALUES (99)")
+            first_entered, second_entered = asyncio.Event(), asyncio.Event()
+            async with conn.lock:
+                first = asyncio.create_task(_insert_first(conn, first_entered))
+                await asyncio.wait_for(first_entered.wait(), timeout=5)
+                second = asyncio.create_task(_insert_duplicate(conn, second_entered))
+                await asyncio.wait_for(second_entered.wait(), timeout=5)
+            await first
+            with pytest.raises(psycopg.errors.UniqueViolation):
+                await second
+            rows = await conn.execute("SELECT id FROM pipeline_owner_probe ORDER BY id")
+            assert await rows.fetchall() == [(1,), (99,)]

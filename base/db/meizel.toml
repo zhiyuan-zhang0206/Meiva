@@ -9,13 +9,14 @@ exports = ["code_version_gate.py", "config.py", "connections.py", "errors.py", "
 [uses]
 "__init__.py" = ["config.py", "connections.py", "handle.py", "pooled_session.py"]
 "config.py" = ["protocols.py"]
-"connections.py" = ["code_version_gate.py", "config.py", "errors.py", "pooled_session.py"]
+"connections.py" = ["code_version_gate.py", "config.py", "errors.py", "pooled_session.py", "work_transaction.py"]
 "errors.py" = ["protocols.py"]
 "handle.py" = ["code_version_gate.py", "config.py", "connections.py"]
 "pooled_session.py" = ["code_version_gate.py", "config.py", "errors.py", "protocols.py"]
 "tests" = ["__init__.py", "code_version_gate.py", "config.py", "connections.py", "pooled_session.py", "protocols.py", "rows.py", "test_db_guard.py", "transaction.py", "usage_ledger.py"]
 "transaction.py" = ["protocols.py"]
 "usage_ledger.py" = ["errors.py", "handle.py"]
+"work_transaction.py" = ["pooled_session.py"]
 
 [roots]
 "usage_ledger.py" = { kinds = ["random"], why = "Mints usage identities when the provider exposes no stable call identifier." }
