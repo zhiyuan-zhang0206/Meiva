@@ -147,15 +147,12 @@ export function selectionMarkdown(range: Range, body: Element): string {
   const sources = new WeakMap<Element, Element>();
   const common = range.commonAncestorContainer;
 
-  // A range omits the common ancestor, and the first clone may start partway
-  // through its children. Match the clones to their originals for list numbers,
-  // table columns and whole formulas whose visual markup was only partly selected.
-  const offsets = new Map<Node, number>([[range.startContainer, range.startOffset]]);
+  const firstClonedChild = new Map<Node, number>([[range.startContainer, range.startOffset]]);
   for (let node = range.startContainer; node !== common && node.parentNode; node = node.parentNode) {
-    offsets.set(node.parentNode, Array.from(node.parentNode.childNodes).indexOf(node as ChildNode));
+    firstClonedChild.set(node.parentNode, Array.from(node.parentNode.childNodes).indexOf(node as ChildNode));
   }
   function matchChildren(clone: Node, source: Node): void {
-    const offset = offsets.get(source) ?? 0;
+    const offset = firstClonedChild.get(source) ?? 0;
     Array.from(clone.childNodes).forEach((child, index) => {
       const original = source.childNodes[offset + index];
       if (child instanceof Element && original instanceof Element) {
