@@ -43,6 +43,7 @@ from psycopg import OperationalError
 from agent.ownership.hosted import (
     AdmittedRecordChangedError,
     PreparedRecordActivation,
+    ResidentAdmissionNeedsPreflightError,
     admit_hosted_runtime,
 )
 from base.clock.ids import new_uuid
@@ -195,7 +196,14 @@ class AdmissionAttempts:
             check_receipt=previous is not None,
         )
         try:
-            admitted = await self._admit_with_preflight(agent_id, machine, commit)
+            admitted = await self._admit(
+                agent_id,
+                machine,
+                commit,
+                try_resident=previous is None
+                and resident is not None
+                and resident.write_lease is not None,
+            )
         except BlockingIOError:
             return None
         except (OperationalError, asyncio.CancelledError):
@@ -203,6 +211,21 @@ class AdmissionAttempts:
             raise
         _ = self._unresolved.pop(agent_id, None)
         return admitted
+
+    async def _admit(
+        self,
+        agent_id: int,
+        machine: str,
+        commit: Callable[..., Awaitable[RuntimeIncarnation | None]],
+        *,
+        try_resident: bool,
+    ) -> RuntimeIncarnation | None:
+        if try_resident and self._prepare_admitted_record is not None:
+            try:
+                return await commit(require_active_resident=True)
+            except ResidentAdmissionNeedsPreflightError:
+                return await self._admit_with_preflight(agent_id, machine, commit)
+        return await self._admit_with_preflight(agent_id, machine, commit)
 
     async def _admit_with_preflight(
         self,
