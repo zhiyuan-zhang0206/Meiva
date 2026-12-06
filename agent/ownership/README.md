@@ -31,6 +31,13 @@ read and two retries for late appends while bounding admission time if the
 provider keeps writing. Exhausting the attempts leaves the stream inactive
 and admits the turn through its existing delivery path.
 
+For a resident external runtime with no unresolved admission attempt, the
+host first tries the normal admission transaction without sampling files. It
+skips the sample only when this transaction retains the exact write lease
+and confirms an active stream for that lease's epoch. Otherwise it rolls
+back and runs record preflight with the same attempt ID. Record activation,
+lease minting, and receipt recovery still use the existing paths.
+
 The host records the keys it submits before writing to an external provider.
 A binding created from legacy history suppresses publication until its record
 contains one of those input keys. Earlier rows remain indexed and contribute

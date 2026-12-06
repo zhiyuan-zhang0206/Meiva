@@ -59,6 +59,9 @@ from agent.ownership.lifecycle_plan import (
 )
 from agent.ownership.runtime_stream import AdmittedRecordChangedError as AdmittedRecordChangedError
 from agent.ownership.runtime_stream import PreparedRecordActivation as PreparedRecordActivation
+from agent.ownership.runtime_stream import (
+    ResidentAdmissionNeedsPreflightError as ResidentAdmissionNeedsPreflightError,
+)
 from agent.ownership.runtime_stream import activate_admitted_stream
 from agent.ownership.transfer_admission import lock_launchable_placement, lock_local_placement
 from base.agents.epochs.model import RecordExtentReader, SwitchExtents
@@ -319,6 +322,7 @@ async def admit_hosted_runtime(
     admission_attempt_id: UUID | None = None,
     check_receipt: bool = True,
     prepared_record: PreparedRecordActivation | None = None,
+    require_active_resident: bool = False,
 ) -> RuntimeIncarnation | None:
     _ = db
     prepared: tuple[UUID, RuntimeIncarnation, Event] | None = None
@@ -343,7 +347,14 @@ async def admit_hosted_runtime(
                 if row is None:
                     return None
                 prepared = await _admit_locked(
-                    conn, agent_id, owner, row, resident, admission_attempt_id, prepared_record
+                    conn,
+                    agent_id,
+                    owner,
+                    row,
+                    resident,
+                    admission_attempt_id,
+                    prepared_record,
+                    require_active_resident=require_active_resident,
                 )
         except OperationalError:
             if prepared is None:
@@ -432,6 +443,8 @@ async def _admit_locked(
     resident: RuntimeIncarnation | None,
     admission_attempt_id: UUID | None,
     prepared_record: PreparedRecordActivation | None,
+    *,
+    require_active_resident: bool,
 ) -> tuple[UUID, RuntimeIncarnation, Event] | None:
     if not await _has_admissible_work(conn, agent_id, native=row.harness == "meiva"):
         return None
@@ -454,8 +467,19 @@ async def _admit_locked(
         raise TypeError("runtime admission did not return a generation and attempt ID")
     generation, attempt_id = claimed[0], claimed[1]
     lease = await _grant_write_lease(conn, agent_id, owner, row, resident)
+    if require_active_resident and (
+        resident is None or lease is None or lease != resident.write_lease
+    ):
+        raise ResidentAdmissionNeedsPreflightError
     if lease is not None:
-        lease = await activate_admitted_stream(conn, agent_id, row, lease, prepared_record)
+        lease = await activate_admitted_stream(
+            conn,
+            agent_id,
+            row,
+            lease,
+            prepared_record,
+            require_active_epoch=require_active_resident,
+        )
     incarnation = RuntimeIncarnation(agent_id, generation, owner, lease)
     event = prepare_event_log(
         event_type="status_change",
