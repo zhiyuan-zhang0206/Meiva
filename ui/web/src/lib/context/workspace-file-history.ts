@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { useStore } from "@/lib/state/store";
@@ -18,17 +18,21 @@ function asRecord(state: unknown): object {
 // re-read it, and choosing another agent closes it (the agent switch strips it from the address).
 // Mounted once, by the home view.
 // meiva:link ui/web/src/docs/frontend-state/navigation-history.md
-export function useWorkspaceFileHistory(activeId: number | null): void {
+export function useWorkspaceFileHistory(activeId: number | null, onOpenFile?: () => void): void {
   const navigation = useBrowser().navigation;
+  const fileOpened = useEffectEvent(() => onOpenFile?.());
   useEffect(() => {
-    const read = () => {
+    const restoreAddress = () => {
       const where = navigation.location();
-      return where === null ? null : readView(new URL(where.href));
+      const target = where === null ? null : readView(new URL(where.href));
+      useWorkspaceFileStore.getState().restore(target);
+      if (target !== null) fileOpened();
     };
-    useWorkspaceFileStore.getState().restore(read());
+    restoreAddress();
     useWorkspaceFileStore.setState({
       navigator: {
         show(target, mode) {
+          if (target !== null) fileOpened();
           const where = navigation.location();
           if (where === null) return;
           const url = withView(where.href, target);
@@ -44,7 +48,7 @@ export function useWorkspaceFileHistory(activeId: number | null): void {
         },
       },
     });
-    const stop = navigation.onTraverse(() => useWorkspaceFileStore.getState().restore(read()));
+    const stop = navigation.onTraverse(restoreAddress);
     return () => {
       stop();
       useWorkspaceFileStore.setState({ navigator: null });

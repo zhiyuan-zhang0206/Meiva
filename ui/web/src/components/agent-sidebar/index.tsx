@@ -8,7 +8,6 @@ import { useCallback, useMemo, useState } from "react";
 import { useApi } from "@/lib/transport/transport-context";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
 import { AGENTS_QUERY_KEY, AGENT_DIRECTORY_QUERY_KEY } from "@/lib/fold/agents";
-import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { inspectLiveQueryKey } from "@/lib/inspector/inspector-queries";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { errMsg } from "@/lib/contracts/errors";
@@ -92,12 +91,11 @@ export function AgentSidebar(props: Props) {
 
   const { setOpen: setInspectorOpen } = useInspectorOpen();
   const onInspect: NonNullable<DesktopProps["onInspect"]> = (id, section) => {
-    const { activeFile, home } = useWorkspaceFileStore.getState();
-    if (activeFile?.agentId === id) home();
     handleSelect(id);
     void queryClient.invalidateQueries({ queryKey: inspectLiveQueryKey(id) });
     useStore.getState().setInspectorFocus({ agentId: id, section });
     setInspectorOpen(true);
+    props.onOpenInspector();
   };
   const handleRename = (id: number, label: string) => {
     client

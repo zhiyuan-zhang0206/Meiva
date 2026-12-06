@@ -209,6 +209,7 @@ const handlerFns = {
   onRestart: vi.fn(),
   onFork: vi.fn(),
   onCompact: vi.fn(),
+  onOpenInspector: vi.fn(),
   onRename: vi.fn(),
 };
 

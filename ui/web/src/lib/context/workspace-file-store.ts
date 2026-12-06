@@ -38,7 +38,6 @@ export interface WorkspaceFileStore {
   // meiva:note
   // Close a tab; closing the one on show moves to its neighbour (or the document) in place.
   closeTab: (target: WorkspaceFileTarget) => void;
-  home: () => void;
   goBack: () => void;
   // meiva:note
   // The panel closed: the file leaves the current entry without a new one; its tabs stay.
@@ -130,8 +129,6 @@ export const useWorkspaceFileStore = create<WorkspaceFileStore>((set, get) => ({
     set({ activeFile: next });
     navigator?.show(next, "replace");
   },
-
-  home: () => get().selectTab(null),
 
   goBack: () => {
     if (get().navigator?.back() === true) return;
