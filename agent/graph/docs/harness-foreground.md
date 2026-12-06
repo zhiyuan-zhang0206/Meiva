@@ -15,6 +15,17 @@ over: it waits and goes along with the next input that is not passive. That hold
 batch whose only row that is not passive has no text hands over just its synthetic inputs, and its passive rows
 are returned to the queue to wait.
 
+A leased hosted runtime opens the writable reservation transaction and
+takes the owner and active-route locks in one PostgreSQL exchange. The
+owner and route are still read by consecutive statements, so a route
+change committed while the owner lock was waiting is visible to the
+fence. After matching the lease, the same transaction reserves the
+ordered head, clears wake suppression if rows were reserved, and
+commits in a second exchange. The pooled connection is restored on
+borrow before either exchange. A connection loss after reserve commit
+leaves the unsent reservation for the existing reconciliation path.
+
+
 One wake's batch is one input, one harness turn, made of blocks: a text block for each synthetic input first (a
 restart or resume note, a context reset, a continuation), then a text block for each row in queue order with the row's
 images right behind it, then a text block for each pre-turn hook note, under the key of the first row that is not passive; the other rows are `Handed.carried` and settle, are returned or are lost together with the one acknowledgement; the synthetic inputs ride in it, and a refused or lost input is handed over again with them (a delivery the session could not

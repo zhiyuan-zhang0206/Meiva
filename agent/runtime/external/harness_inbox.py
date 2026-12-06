@@ -11,16 +11,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import LiteralString, Protocol
 
-from psycopg import sql
+from psycopg import AsyncClientCursor, AsyncConnection, sql
 
 from agent.db import CLAIM_ACQUIRE_TIMEOUT_CAP_S, ClaimedInbound
 from agent.llm.errors import FatalLLMStreamError
 from agent.llm.user_delivery import delivery_end_reminder
 from agent.messages.reply_visibility import empty_reply_note, reply_visibility_note
-from agent.ownership.inbound import lock_inbound_owner
+from agent.ownership.inbound import RuntimeOwnershipLostError, lock_inbound_owner
 from agent.runtime.external.harness_foreground import Handed, Reconciled, plan_reconciliation
 from agent.runtime.external.harness_render import render_message
 from base.agents.context import MeivaContext
+from base.agents.incarnation.write_lease import begin_locked_runtime_write
 from base.agents.messages.harness_input_key import (
     HANDBACK_COUNT_FIELD,
     HANDED_KEYS_FIELD,
@@ -48,6 +49,7 @@ from base.db.transaction import async_write_transaction
 from base.lm.harness import ReconciliationUnavailableError
 from base.lm.harness.engine import TurnEngine
 from base.log import logger
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 
 from .submission import CLAIM_MATCH, claim_columns, commit_handed
 
@@ -211,6 +213,39 @@ async def due_continuation_row(ctx: MeivaContext, agent_id: int) -> tuple[object
         return await cursor.fetchone()
 
 
+_RESERVE_BATCH = sql.SQL(
+    "WITH reserved AS ("
+    "UPDATE inbound_messages SET status='claimed', claimed_at=clock_timestamp(), "
+    "payload = CASE WHEN %(direct)s THEN "
+    "COALESCE(payload, '{{}}'::jsonb) || jsonb_build_object(%(reserved)s::text, true) "
+    "ELSE payload END "
+    "WHERE id IN ({head}) RETURNING {columns}"
+    "), cleared AS ("
+    "UPDATE agents_meta SET wake_suppressed_until=NULL, wake_suppress_reason=NULL "
+    "WHERE id=%(agent)s AND wake_suppressed_until IS NOT NULL "
+    "AND EXISTS (SELECT 1 FROM reserved)"
+    ") SELECT {columns} FROM reserved ORDER BY created_at, id"
+).format(columns=sql.SQL(_COLUMNS), head=sql.SQL(_HEAD_IDS))
+
+
+async def _reserve_hosted_batch(
+    conn: AsyncConnection,
+    owner: RuntimeIncarnation,
+    *,
+    timeout: float,
+    params: dict[str, object],
+) -> list[tuple[object, ...]]:
+    try:
+        await begin_locked_runtime_write(conn, owner, lock_timeout=f"{timeout:g}s")
+    except StaleIncarnationError as exc:
+        raise RuntimeOwnershipLostError(
+            f"agent {owner.agent_id} no longer owns its runtime row"
+        ) from exc
+    async with AsyncClientCursor(conn) as cur:
+        _ = await cur.execute(_RESERVE_BATCH + sql.SQL("; COMMIT"), params)
+        return await cur.fetchall()
+
+
 async def reserve_head_batch(
     ctx: MeivaContext, agent_id: int, *, direct: bool = False
 ) -> list[ClaimedInbound]:
@@ -218,34 +253,34 @@ async def reserve_head_batch(
     if pool is None:
         return []
     timeout = min(CLAIM_ACQUIRE_TIMEOUT_CAP_S, pool.timeout)
-    async with async_write_transaction(pool, timeout=timeout) as conn:
-        _ = await conn.execute("SELECT set_config('lock_timeout', %s, true)", (f"{timeout:g}s",))
-        await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
-        cursor = await conn.execute(
-            sql.SQL(
-                "UPDATE inbound_messages SET status='claimed', claimed_at=clock_timestamp(), "
-                "payload = CASE WHEN %(direct)s THEN "
-                "COALESCE(payload, '{{}}'::jsonb) || jsonb_build_object(%(reserved)s::text, true) "
-                "ELSE payload END "
-                "WHERE id IN ({head}) RETURNING {columns}"
-            ).format(columns=sql.SQL(_COLUMNS), head=sql.SQL(_HEAD_IDS)),
-            {
-                "agent": agent_id,
-                "kinds": delivery_kinds(direct=direct),
-                "direct": direct,
-                "reserved": EXTERNAL_RESERVATION_FIELD,
-            },
-        )
-        rows = await cursor.fetchall()
-        if rows:
-            _ = await conn.execute(
-                "UPDATE agents_meta SET wake_suppressed_until=NULL, wake_suppress_reason=NULL "
-                "WHERE id=%s AND wake_suppressed_until IS NOT NULL",
-                (agent_id,),
+    params: dict[str, object] = {
+        "agent": agent_id,
+        "kinds": delivery_kinds(direct=direct),
+        "direct": direct,
+        "reserved": EXTERNAL_RESERVATION_FIELD,
+    }
+    owner = ctx.original_incarnation
+    async with pool.connection(timeout=timeout) as conn:
+        if (
+            direct
+            and owner is not None
+            and owner.write_lease is not None
+            and isinstance(conn, AsyncConnection)
+            and conn.autocommit
+        ):
+            rows = await _reserve_hosted_batch(
+                conn, owner.require_agent(agent_id), timeout=timeout, params=params
             )
-    claimed = [ClaimedInbound.from_row(row) for row in rows]
-    claimed.sort(key=lambda item: (item.created_at, item.id))
-    return claimed
+        else:
+            async with conn.transaction():
+                _ = await conn.execute("SET TRANSACTION READ WRITE")
+                _ = await conn.execute(
+                    "SELECT set_config('lock_timeout', %s, true)", (f"{timeout:g}s",)
+                )
+                await lock_inbound_owner(conn, agent_id, incarnation=owner)
+                cursor = await conn.execute(_RESERVE_BATCH, params)
+                rows = await cursor.fetchall()
+    return [ClaimedInbound.from_row(row) for row in rows]
 
 
 # meiva:note
