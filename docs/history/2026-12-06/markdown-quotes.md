@@ -10,3 +10,6 @@ Treat existing snapshots as Markdown too. Their stored strings carry no
 format marker, and users may now see literal Markdown punctuation interpreted
 as formatting. The agent's JSON context envelope preserves the stored string
 and keeps the quoted material distinct from the new user message.
+
+Preview review extended the compact rendering to the composer so readers see
+the same formatting while editing a draft and while the message is queued.

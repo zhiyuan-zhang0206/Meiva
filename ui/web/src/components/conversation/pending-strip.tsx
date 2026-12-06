@@ -4,10 +4,10 @@ import { Clock, FileText } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslations } from "next-intl";
 
-import { ChatMarkdown } from "@/components/content/markdown";
+import { QuotePreview } from "./quote-preview";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { assetUrl } from "@/lib/transport/api";
-import { FLEX, FLEX_COL, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
+import { FLEX, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
 import type { DeliveredUploadStatus, PendingInbound, Quote } from "@/lib/contracts/types";
 import { cn, formatFileSize } from "@/lib/format/utils";
 
@@ -22,9 +22,7 @@ function PendingQuoteLine({ quote }: { quote: Quote }) {
   return (
     <div data-testid="pending-quote" data-quote-exclude className="text-[11px] text-muted-foreground">
       <div className="truncate">{t("quoteSource", { author: quote.author })}</div>
-      <div className={cn("quote-markdown max-h-16 text-foreground/60 mask-[linear-gradient(black_3rem,transparent_4rem)]", OVERFLOW_HIDDEN)}>
-        <ChatMarkdown content={quote.text} />
-      </div>
+      <div className="text-foreground/60"><QuotePreview text={quote.text} /></div>
     </div>
   );
 }
