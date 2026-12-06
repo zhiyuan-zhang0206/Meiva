@@ -17,7 +17,10 @@ from agent.runtime.external.auth_retirement import (
     begin_auth_retirement,
     finish_auth_retirement,
 )
-from agent.runtime.external.harness_inbox import settle_stale_interrupts
+from agent.runtime.external.harness_inbox import (
+    has_only_ordinary_pending,
+    settle_stale_interrupts,
+)
 from agent.runtime.external.harness_interrupt import (
     HarnessTimeline,
     TimelineNotifications,
@@ -46,6 +49,7 @@ from base.agents.recovery.breaker import (
     HALT_REASON_QUOTA_EXHAUSTED,
     HALT_REASON_TURN_STALLED,
 )
+from base.db.protocols import AsyncConnectionLike
 from base.events.live.publisher import AgentEventPublisher
 from base.lm.harness import (
     HarnessBridge,
@@ -350,6 +354,15 @@ async def external_foreground_allowed(ctx: MeivaContext, agent_id: int) -> bool:
     )
 
 
+class ExternalQueueChangedError(RuntimeError):
+    pass
+
+
+async def _require_ordinary_queue(agent_id: int, conn: AsyncConnectionLike) -> None:
+    if not await has_only_ordinary_pending(conn, agent_id):
+        raise ExternalQueueChangedError("the ordinary inbox head requires control or recovery")
+
+
 async def run_external_turn(
     state: ForegroundInput,
     ctx: MeivaContext,
@@ -360,7 +373,13 @@ async def run_external_turn(
 ) -> ExternalTurnResult:
     if state.direct:
         try:
-            await activate_external_preparation(ctx, agent_id)
+            await activate_external_preparation(
+                ctx,
+                agent_id,
+                before_activation=partial(_require_ordinary_queue, agent_id)
+                if state.check_ordinary_queue
+                else None,
+            )
         except ExternalPreparationImportRequiredError as exc:
             raise HarnessTurnHaltedError(str(exc), reason=HALT_REASON_PREPARATION_IMPORT) from exc
     bridge = ctx.require_harness_bridge()
@@ -398,7 +417,10 @@ async def run_external_turn(
             else None
         ),
     )
-    await settle_stale_interrupts(ctx, agent_id)
+    if not await settle_stale_interrupts(
+        ctx, agent_id, check_ordinary_queue=state.check_ordinary_queue
+    ):
+        raise ExternalQueueChangedError("the ordinary inbox head requires control or recovery")
     async with projector.running():
         return await _run_foreground(ctx, agent_id, bridge, projector, run)
 

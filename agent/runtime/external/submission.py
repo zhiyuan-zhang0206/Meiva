@@ -184,15 +184,15 @@ async def restart_owed(ctx: MeivaContext, agent_id: int) -> bool:
         return await _restart_queued(conn, agent_id)
 
 
+_RESTART_PENDING_SQL: LiteralString = (
+    "SELECT 1 FROM inbound_messages WHERE agent_id=%s "
+    "AND kind='restart' AND status IN ('pending','claimed')"
+)
+
+
 async def _restart_queued(conn: AsyncConnectionLike, agent_id: int) -> bool:
-    row = await (
-        await conn.execute(
-            "SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE agent_id=%s "
-            "AND kind='restart' AND status IN ('pending','claimed'))",
-            (agent_id,),
-        )
-    ).fetchone()
-    return row is not None and row[0] is True
+    cursor = await conn.execute("SELECT EXISTS (" + _RESTART_PENDING_SQL + ")", (agent_id,))
+    return await cursor.fetchone() == (True,)
 
 
 async def _runtime_timeline_active(conn: AsyncConnectionLike, agent_id: int) -> bool:
@@ -284,9 +284,15 @@ async def _publish_pickup(ctx: MeivaContext, head: int | None) -> None:
 
 
 async def _submission_watermark(conn: AsyncConnection, agent_id: int) -> int | None:
-    if await _restart_queued(conn, agent_id):
+    cursor = await conn.execute(
+        "SELECT CASE WHEN EXISTS ("
+        + _RESTART_PENDING_SQL
+        + ") THEN NULL ELSE pg_current_xact_id()::text::bigint END",
+        (agent_id,),
+    )
+    row = await cursor.fetchone()
+    if row == (None,):
         return None
-    row = await (await conn.execute("SELECT pg_current_xact_id()::text::bigint")).fetchone()
     if row is None or not isinstance(row[0], int):
         raise RuntimeError("could not allocate an external input watermark")
     return row[0]

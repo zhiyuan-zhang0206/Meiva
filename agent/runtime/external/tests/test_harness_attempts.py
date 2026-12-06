@@ -6,14 +6,17 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
+from agent.db import claim_inbound_batch
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from agent.ownership.tests.ownership_support import admit_owner, agent_row
 from agent.runtime.external.harness_foreground import Handed, merge_handed
 from agent.runtime.external.harness_inbox import (
     claimed_deliverable,
     defer_reconciliation,
+    peek_head_batch,
     requeue_handed,
     reserve_head_batch,
+    settle_stale_interrupts,
 )
 from agent.runtime.external.submission import commit_handed, mark_input_group
 from agent.runtime.external.tests.harness_support import insert_row, row_status, scalar
@@ -197,3 +200,48 @@ async def test_reserve_refuses_changed_epoch_session_and_leaves_input_pending(
         if not reserve.done():
             _ = reserve.cancel()
             _ = await asyncio.gather(reserve, return_exceptions=True)
+
+
+async def test_ordinary_head_hint_keeps_restart_and_recovery_on_the_control_path(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+) -> None:
+    agent = agent_row(db_conn)
+    owner = await admit_owner(aops_pool, agent, database_gate)
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner)
+    first = insert_row(db_conn, agent, "chat", "user", "queue head")
+    head = await peek_head_batch(ctx, agent, direct=True, ordinary_pending_only=True)
+    assert [item.id for item in head] == [first]
+
+    restart = insert_row(db_conn, agent, "restart", "system", "restart after the read")
+    assert await reserve_head_batch(ctx, agent, direct=True) == []
+    assert row_status(db_conn, first) == "pending"
+    assert await peek_head_batch(ctx, agent, direct=True, ordinary_pending_only=True) == []
+    _ = db_conn.execute("UPDATE inbound_messages SET status='done' WHERE id=%s", (restart,))
+    db_conn.commit()
+
+    stop = insert_row(db_conn, agent, "interrupt", "system", "late control")
+    _ = db_conn.execute(
+        "UPDATE inbound_messages SET payload=jsonb_build_object('native_stop_target','{}'::jsonb), "
+        "created_at=(SELECT created_at - interval '1 second' FROM inbound_messages WHERE id=%s) "
+        "WHERE id=%s",
+        (first, stop),
+    )
+    db_conn.commit()
+    assert not await settle_stale_interrupts(ctx, agent, check_ordinary_queue=True)
+    assert row_status(db_conn, stop) == "pending"
+    claimed = await claim_inbound_batch(
+        aops_pool, agent, deliverable_by_harness=True, incarnation=owner
+    )
+    assert [item.id for item in claimed] == [stop]
+    assert claimed[0].payload is not None
+    assert claimed[0].payload.get("native_stop_result") == "target_gone"
+
+    prior = await reserve_head_batch(ctx, agent, direct=True)
+    assert [item.id for item in prior] == [first]
+    second = insert_row(db_conn, agent, "chat", "user", "wait for recovery")
+    assert await peek_head_batch(ctx, agent, direct=True, ordinary_pending_only=True) == []
+    recovered = await claimed_deliverable(ctx, agent, include_deferred=True, direct=True)
+    assert [item.id for item in recovered] == [first]
+    assert row_status(db_conn, second) == "pending"

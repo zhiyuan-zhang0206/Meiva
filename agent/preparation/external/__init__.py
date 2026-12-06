@@ -83,6 +83,8 @@ async def _start_attempt(
             plans = ()
         planned.append(PlannedHook(base, observed, tuple(Call(plan) for plan in plans)))
     attempt = Attempt(compact_version, tuple(planned))
+    if not any(hook.calls for hook in attempt.planned):
+        attempt = _prepare_deltas(attempt, attempt_id, hooks)
     await store.write_attempt(attempt_id, attempt)
     return attempt
 
@@ -195,8 +197,7 @@ async def _run_calls(
                     _ = group.create_task(run(call_index))
 
 
-async def _prepare_deltas(store: Store, attempt_id: str, hooks: Hooks) -> Attempt:
-    attempt = await _require_attempt(store, attempt_id)
+def _prepare_deltas(attempt: Attempt, attempt_id: str, hooks: Hooks) -> Attempt:
     if attempt.confirmed or attempt.deltas is not None:
         return attempt
     deltas: list[HookDelta] = []
@@ -220,9 +221,7 @@ async def _prepare_deltas(store: Store, attempt_id: str, hooks: Hooks) -> Attemp
             )
         deltas.append(delta)
     note = "\n\n".join(note for delta in deltas if (note := delta.update.note)) or None
-    prepared = replace(attempt, deltas=tuple(deltas), note=note)
-    await store.write_attempt(attempt_id, prepared)
-    return prepared
+    return replace(attempt, deltas=tuple(deltas), note=note)
 
 
 async def _apply_effects(ctx: MeivaContext, agent_id: int, attempt: Attempt, hooks: Hooks) -> None:
@@ -296,10 +295,19 @@ async def _absent_provider(ctx: MeivaContext, agent_id: int) -> str | None:
     return harness if record is None else None
 
 
-async def activate_external_preparation(ctx: MeivaContext, agent_id: int) -> None:
+async def activate_external_preparation(
+    ctx: MeivaContext,
+    agent_id: int,
+    *,
+    before_activation: Callable[[AsyncConnectionLike], Awaitable[None]] | None = None,
+) -> None:
     absent_provider = await _absent_provider(ctx, agent_id)
     blocked: ExternalPreparationImportRequiredError | None = None
     async with preparation_transaction(ctx, agent_id) as store:
+        if before_activation is not None:
+            if store.conn is None:
+                raise RuntimeError("guarded preparation activation requires a database")
+            await before_activation(store.conn)
         try:
             _ = await _activate(store, absent_provider=absent_provider)
         except ExternalPreparationImportRequiredError as exc:
@@ -340,7 +348,10 @@ async def prepare_external(
         run = dispatch if dispatch is not None else partial(dispatch_call, ctx)
         await _run_calls(ctx, agent_id, attempt_id, attempt, run)
         async with preparation_transaction(ctx, agent_id) as store:
-            attempt = await _prepare_deltas(store, attempt_id, hooks)
+            current = await _require_attempt(store, attempt_id)
+            attempt = _prepare_deltas(current, attempt_id, hooks)
+            if attempt is not current:
+                await store.write_attempt(attempt_id, attempt)
     await _apply_effects(ctx, agent_id, attempt, hooks)
     return attempt.note
 
