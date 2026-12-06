@@ -11,11 +11,11 @@ from psycopg_pool import AsyncConnectionPool, ConnectionPool
 
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import DbConfig, db_config_from_settings
+from base.db.errors import retryable_connection_error
 from base.db.pooled_session import (
     PG_STATEMENT_TIMEOUT_OPTIONS,
     restore_pooled_session,
     restore_pooled_session_async,
-    retryable_connection_error,
     retryable_restore_error,
 )
 from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL

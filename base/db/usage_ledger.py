@@ -18,8 +18,8 @@ from base.api_contracts.usage import (
     UsageLedgerRejectedError,
     UsageLedgerWriteError,
 )
+from base.db.errors import retryable_connection_error
 from base.db.handle import Database
-from base.db.pooled_session import retryable_connection_error
 
 _COLUMNS = sql.SQL("""
     call_id, occurred_at, agent_id, machine, cluster, source, billing, usage_kind, model,

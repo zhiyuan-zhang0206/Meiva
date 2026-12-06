@@ -10,7 +10,8 @@ from base.agents.to_user.delivery.reference import record_reference
 from base.agents.to_user.delivery.store import record_publication
 from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
 from base.clock.tests.fakes import system_clock
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from services.agent_runner.agent_host.timeline.runtime_timeline_effects import (
     run_publication_worker,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Never
 
 import psycopg
 import pytest
@@ -8,7 +8,8 @@ from psycopg import sql
 
 from base.agents.observation import snapshot
 from base.agents.observation.roster import AgentCard, list_directory, live_sql, select_roster
-from base.db import Database
+from base.db import Database, DbConfig
+from base.db.code_version_gate import ProcessDbGate
 from base.db.tests.fakes import fake_database
 from base.db.tests.row_fakes import FakeConnection
 from base.host.env.agent_slices import ModelOverrides
@@ -365,6 +366,68 @@ def test_effective_model_read_failure_returns_the_callers_fallback(
     )
     assert model == "fallback-x"
     assert overrides == ModelOverrides.from_pins(None)
+
+
+def test_model_target_exhausts_only_the_connection_retry_budget(
+    model_catalog: ModelCatalog, database_gate: ProcessDbGate
+) -> None:
+    attempts = 0
+
+    def disconnected(_url: str, **_kwargs: object) -> Never:
+        nonlocal attempts
+        attempts += 1
+        raise psycopg.OperationalError("dial failed")
+
+    config = DbConfig(
+        db_url="postgresql://meiva@unused.invalid:5432/model_target",
+        db_sslmode="",
+        db_pool_min_size=1,
+        db_pool_max_size=2,
+        pgbouncer_enabled=False,
+    )
+    model, overrides = snapshot.agent_model_target(
+        Database(config, gate=database_gate, dial=disconnected),
+        42,
+        fallback="fallback-x",
+        catalog=model_catalog,
+    )
+    assert attempts == 3
+    assert model == "fallback-x"
+    assert overrides == ModelOverrides.from_pins(None)
+
+
+class _DisconnectedRead:
+    def __enter__(self) -> _DisconnectedRead:
+        return self
+
+    def __exit__(self, *_error: object) -> None:
+        return None
+
+    def cursor(self, **_kwargs: object) -> Never:
+        raise psycopg.errors.ConnectionFailure("lost after acquisition")
+
+
+def test_model_target_replays_a_disconnected_read_after_acquisition(
+    model_catalog: ModelCatalog,
+) -> None:
+    columns = ("config_overlay", "birth_config")
+    connections = iter(
+        [
+            _DisconnectedRead(),
+            FakeConnection(columns, [({"llm_model": "deepseek-v4-pro"}, {})]),
+        ]
+    )
+
+    def connect(**_kwargs: object) -> _DisconnectedRead | FakeConnection:
+        return next(connections)
+
+    model, _ = snapshot.agent_model_target(
+        fake_database(connect),
+        42,
+        fallback="fallback-x",
+        catalog=model_catalog,
+    )
+    assert model == "deepseek-v4-pro"
 
 
 def test_model_target_carries_the_agents_tuning_pins(model_catalog: ModelCatalog) -> None:

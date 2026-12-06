@@ -9,7 +9,7 @@ import psycopg
 import pytest
 
 from base.agents.inbox.attention.model import AttentionPolicy, QuietHours
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from schedules.jobs.attention.attention_report import report_round
 
 POLICY = AttentionPolicy(

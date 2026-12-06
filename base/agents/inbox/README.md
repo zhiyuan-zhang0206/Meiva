@@ -2,11 +2,11 @@
 
 ## What it is
 
-`base/agents/inbox/` owns the writes and reads over the agent inbox that used to sit in
-`base/db/__init__.py`. `base/db` keeps the connection policy, the `Database` handle and the
-agent-table primitives (`create_agent`, `agent_exists`, `list_agents`, `fetch_one`); everything
-that needs agent contracts, the audit log, the event bus or the cluster wake keys lives here, so
-the database layer imports none of them.
+`base/agents/inbox/` owns the agent inbox, including audit and wake behavior.
+`base/agents/observation/identity.py` owns the persisted identity check shared by inbox consumers,
+history, and uploads. The identity row can exist without lifecycle metadata.
+`base/db` owns the `Database` handle and generic SQL primitives
+such as `fetch_one`.
 
 ## Core responsibilities
 

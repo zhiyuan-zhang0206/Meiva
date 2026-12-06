@@ -19,8 +19,8 @@ from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.to_user.delivery.store import advance_seen, publish
 from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
 from base.clock.tests.seeded_rng import seeded_rng
-from base.db import create_agent
 from base.db.code_version_gate import ProcessDbGate
+from base.db.tests.identity_rows import create_agent
 from base.events.live.tests.live_capture import LiveEvents
 from base.events.live.tests.live_capture import live_events as live_events
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources

@@ -3,7 +3,7 @@ from __future__ import annotations
 import psycopg
 import pytest
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from gateway.tests.schedules.api_support import schedule_client
 
 

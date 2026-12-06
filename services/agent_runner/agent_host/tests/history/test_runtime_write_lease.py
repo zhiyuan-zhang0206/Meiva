@@ -29,7 +29,8 @@ from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.recovery.breaker import record_permanent_reject_turn
 from base.clock.tests.fakes import system_clock
 from base.cluster import inbound_channel
-from base.db import Database, create_agent
+from base.db import Database
+from base.db.tests.identity_rows import create_agent
 from base.db.transaction import async_write_transaction
 from base.deploy.schema.tests.migration_support import without_write_lease
 from base.events.live.bus import EventBus

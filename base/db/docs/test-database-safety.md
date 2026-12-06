@@ -12,3 +12,6 @@ The dial recorders in `tests/test_database_handle.py` and `tests/test_db.py`
 filter the owning thread. Their `psycopg.connect` patch affects the whole
 process; an unrelated thread in the same worker must not insert the first dial
 and falsify indexed kwargs assertions.
+
+`base.db.tests.identity_rows.create_agent` commits a bare agent identity with no label
+or lifecycle metadata. Callers arrange the metadata they need.

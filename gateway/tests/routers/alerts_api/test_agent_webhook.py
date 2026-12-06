@@ -1,7 +1,7 @@
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from gateway.tests.routers.alerts_api.alerts_support import (
     alert,
     alerts_client,

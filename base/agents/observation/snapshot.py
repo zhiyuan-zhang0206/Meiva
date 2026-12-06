@@ -35,6 +35,7 @@ from base.api_contracts.agent_contract import (
 )
 from base.api_contracts.question import QuestionSpec
 from base.db import Database
+from base.db.errors import retryable_connection_error
 from base.db.rows import query_one
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.catalog import ModelCatalog
@@ -412,6 +413,23 @@ class _PinsRow:
     birth_config: object
 
 
+def _read_model_pins(db: Database, agent_id: int) -> _PinsRow | None:
+    for attempt in range(1, 4):
+        conn = db.connect(autocommit=True)
+        try:
+            with conn:
+                return query_one(
+                    conn,
+                    _PinsRow,
+                    "SELECT config_overlay, birth_config FROM agents_meta WHERE id = %s",
+                    (agent_id,),
+                )
+        except Exception as exc:
+            if attempt == 3 or not retryable_connection_error(exc):
+                raise
+    raise AssertionError("unreachable")
+
+
 def agent_model_target(
     db: Database,
     agent_id: int,
@@ -432,23 +450,9 @@ def agent_model_target(
     generation must not die on a bookkeeping miss.
     """
     from base.config.agent_pins import resolve_agent_config_pins
-    from base.db.pooled_session import retryable_connection_error
 
-    row: _PinsRow | None = None
     try:
-        for attempt in range(1, 4):
-            try:
-                with db.connect(autocommit=True) as conn:
-                    row = query_one(
-                        conn,
-                        _PinsRow,
-                        "SELECT config_overlay, birth_config FROM agents_meta WHERE id = %s",
-                        (agent_id,),
-                    )
-                break
-            except Exception as exc:
-                if attempt >= 3 or not retryable_connection_error(exc):
-                    raise
+        row = _read_model_pins(db, agent_id)
     except Exception as exc:
         logger.warning(
             "agent {agent}: effective-model lookup failed ({error!r}); falling back to {model}",

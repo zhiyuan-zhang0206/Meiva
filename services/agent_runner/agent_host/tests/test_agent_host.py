@@ -12,7 +12,7 @@ from agent.ownership.hosted import settle_hosted_runtime
 from base.api_contracts.agent_contract import Harness
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.db import create_agent
+from base.db.tests.identity_rows import create_agent
 from base.lm.harness.base_session import SessionAuthority
 from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import start as start_codex
