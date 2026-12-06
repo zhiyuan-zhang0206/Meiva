@@ -301,7 +301,11 @@ class StoppingMixin:
             killed = self._kill_group(pgid, identity)
         if not killed and not generation.exited.is_set():
             killed = self._signal_owned(identity, force=True)
-        if not killed and not generation.exited.is_set() and _foreign_birth_at_pid(identity):
+        if (
+            not killed
+            and not generation.exited.is_set()
+            and (identity.live() or _foreign_birth_at_pid(identity))
+        ):
             self._abort_identity_changed(runtime, generation, began=began, window=window)
         if killed:
             self._emit_stop_event(
