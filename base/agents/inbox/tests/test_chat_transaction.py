@@ -12,6 +12,7 @@ from base.agents.inbox.chat_delivery import (
     insert_chat_inbound_in_transaction,
     insert_chat_inbound_once,
 )
+from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
 from base.db import Database, create_agent
 from base.db.transaction import write_transaction
 from base.telemetry.tests.capture.event_capture import EmittedEvents
@@ -29,14 +30,19 @@ def counts(conn: psycopg.Connection, agent_id: int) -> tuple[int, int]:
 
 
 def write(
-    conn: psycopg.Connection, agent_id: int, sender: int, *, content: str = "original"
+    conn: psycopg.Connection,
+    agent_id: int,
+    sender: int,
+    *,
+    content: str = "original",
+    payload: dict[str, object] | None = None,
 ) -> tuple[ChatInboundReceipt, telemetry.Event | None]:
     return insert_chat_inbound_in_transaction(
         conn,
         agent_id=agent_id,
         content=content,
         source=f"agent:{sender}",
-        payload=None,
+        payload=payload,
         client_message_id="caller-owned-chat",
     )
 
@@ -143,6 +149,31 @@ def test_changed_identity_rolls_back_the_callers_other_write(
         db_conn.execute("SELECT label FROM agents WHERE id=%s", (agent_id,)).fetchone()
         == original_label
     )
+
+
+def test_external_binding_preserves_chat_sidecar_identity(
+    db_conn: psycopg.Connection, database: Database
+) -> None:
+    agent_id, sender = create_agent(db_conn), create_agent(db_conn)
+    sidecar: dict[str, object] = {"quote": {"text": "original"}}
+    with database.pool(min_size=1, max_size=1) as pool:
+        with write_transaction(pool) as conn:
+            first, _ = write(conn, agent_id, sender, payload=sidecar)
+        _ = db_conn.execute(
+            "UPDATE inbound_messages SET payload=payload || jsonb_build_object(%s::text, 'input') "
+            "WHERE id=%s",
+            (INPUT_KEY_FIELD, first.inbound_id),
+        )
+        db_conn.commit()
+        with write_transaction(pool) as conn:
+            replay, _ = write(conn, agent_id, sender, payload=sidecar)
+            assert replay == ChatInboundReceipt(first.inbound_id, inserted=False, pending=True)
+        with (
+            pytest.raises(ClientMessageConflictError, match="payload"),
+            write_transaction(pool) as conn,
+        ):
+            _ = write(conn, agent_id, sender, payload={"quote": {"text": "changed"}})
+    assert counts(db_conn, agent_id) == (1, 1)
 
 
 def test_concurrent_callers_commit_one_chat_and_one_audit(

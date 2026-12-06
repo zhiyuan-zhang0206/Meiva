@@ -259,7 +259,7 @@ def test_machine_token_and_agent_token_do_not_promote_or_default_visible(
         assert not _is_visible(db_conn, spawned_id)
 
         pool = client.app.state.db_pool
-        resolved = resolve_once(
+        resolved, _ = resolve_once(
             pool,
             f"/api/keyed/v1/agents/{spawned_id}/questions/answers",
             "agent-token-answer-key",

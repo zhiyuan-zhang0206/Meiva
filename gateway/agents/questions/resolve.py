@@ -98,7 +98,7 @@ async def post_answers(
     )
     state = gateway_state(request)
     try:
-        receipt = await asyncio.to_thread(
+        receipt, pending = await asyncio.to_thread(
             resolve_once,
             state.db_pool,
             request.url.path,
@@ -123,13 +123,16 @@ async def post_answers(
         raise TypeError("question inbound receipt must be an integer")
     if receipt.get("visibility_promoted") is True:
         await publish_agent_updated(state.bus, agent_id)
-    await asyncio.to_thread(publish_inbound_wake, state.db, state.bus, agent_id, str(inbound_id))
-    content = receipt["content"]
-    if not isinstance(content, str):
-        raise TypeError("question inbound content must be a string")
-    await _ops.publish_inbound_arrived(
-        state.bus, agent_id, inbound_id, "chat", deliver_source, content
-    )
+    if pending:
+        _ = await asyncio.to_thread(
+            publish_inbound_wake, state.db, state.bus, agent_id, str(inbound_id)
+        )
+        content = receipt["content"]
+        if not isinstance(content, str):
+            raise TypeError("question inbound content must be a string")
+        await _ops.publish_inbound_arrived(
+            state.bus, agent_id, inbound_id, "chat", deliver_source, content
+        )
     status = await asyncio.to_thread(get_agent_status, state.db, agent_id)
     for result in body.results:
         await _ops.publish_question_resolved(state.bus, agent_id, result.id)
@@ -147,11 +150,15 @@ def resolve_once(
     source: str,
     prepare: Callable[[psycopg.Connection], str],
     provenance: InboundProvenance,
-) -> dict[str, object]:
+) -> tuple[dict[str, object], bool]:
     with write_transaction(pool) as conn:
         previous = existing_receipt(conn, path, key, body)
         if previous is not None:
-            return previous
+            pending = conn.execute(
+                "SELECT 1 FROM inbound_messages WHERE id=%s AND agent_id=%s AND status='pending'",
+                (previous["inbound_id"], agent_id),
+            ).fetchone()
+            return previous, pending is not None
         content = prepare(conn)
         with conn.cursor() as cur:
             inbound_id, _ = insert_inbound_message_in_transaction(
@@ -161,4 +168,4 @@ def resolve_once(
         if source == "system:question-reply" and provenance.is_interactive_user:
             receipt["visibility_promoted"] = promote_on_human_contact(conn, agent_id)
         save_receipt(conn, path, key, body, receipt)
-    return receipt
+    return receipt, True
