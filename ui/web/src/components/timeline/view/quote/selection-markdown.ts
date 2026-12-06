@@ -127,7 +127,7 @@ function serializer(sourceOf: SourceOf): (node: Node) => string {
           if (!text) return "";
           const index = Array.from(source.children).indexOf(sourceOf(item));
           const marker = tag === "OL" ? `${first + index}. ` : "- ";
-          const task = item.querySelector(':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]');
+          const task = sourceOf(item).querySelector(':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]');
           const check = task instanceof HTMLInputElement ? (task.checked ? "[x] " : "[ ] ") : "";
           return prefixLines(check + text, marker, " ".repeat(marker.length));
         }).filter(Boolean).join("\n"));
@@ -149,7 +149,12 @@ function hasVisibleContent(node: Node): boolean {
   if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
     return Array.from(node.childNodes).some(hasVisibleContent);
   }
-  if (!(node instanceof Element) || node.matches(quoteExcluded) || node.matches(".katex-mathml")) {
+  if (
+    !(node instanceof Element)
+    || node.matches(quoteExcluded)
+    || node.localName === "svg"
+    || node.matches(".katex-mathml")
+  ) {
     return false;
   }
   if (node.tagName === "HR") return true;

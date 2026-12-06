@@ -107,6 +107,46 @@ describe("Markdown from a rendered selection", () => {
     expect(select(quote, "p", 0)).toBe("> before target phrase after");
   });
 
+  it("ignores svg titles when checking full-item coverage and preserves task list checkboxes", () => {
+    const withSvg = "<ul><li><svg><title>bullet</title></svg>complete item</li></ul>";
+    const svgBody = document.createElement("div");
+    svgBody.innerHTML = withSvg;
+    const svgText = svgBody.querySelector("li")!.childNodes[1];
+    const svgRange = document.createRange();
+    svgRange.setStart(svgText, 0);
+    svgRange.setEnd(svgText, svgText.textContent!.length);
+    expect(selectionMarkdown(svgRange, svgBody)).toBe("- complete item");
+
+    const katexInList = '<ol><li><span class="katex"><span class="katex-mathml"><math><semantics><annotation encoding="application/x-tex">x^2</annotation></semantics></math></span><span class="katex-html">x^2</span></span> tail</li></ol>';
+    const katexBody = document.createElement("div");
+    katexBody.innerHTML = katexInList;
+    const tailText = katexBody.querySelector("li")!.childNodes[1];
+    const tailRange = document.createRange();
+    tailRange.setStart(tailText, 1);
+    tailRange.setEnd(tailText, tailText.textContent!.length);
+    expect(selectionMarkdown(tailRange, katexBody)).toBe("tail");
+
+    const tasks = '<ul><li><input type="checkbox" checked> ship fix</li><li><input type="checkbox"> follow up</li></ul>';
+    const taskBody = document.createElement("div");
+    taskBody.innerHTML = tasks;
+    const checkedText = taskBody.querySelector("li:nth-child(1)")!.childNodes[1];
+    const checkedFull = document.createRange();
+    checkedFull.setStart(checkedText, 1);
+    checkedFull.setEnd(checkedText, checkedText.textContent!.length);
+    expect(selectionMarkdown(checkedFull, taskBody)).toBe("- [x] ship fix");
+
+    const checkedPartial = document.createRange();
+    checkedPartial.setStart(checkedText, 6);
+    checkedPartial.setEnd(checkedText, checkedText.textContent!.length);
+    expect(selectionMarkdown(checkedPartial, taskBody)).toBe("fix");
+
+    const uncheckedText = taskBody.querySelector("li:nth-child(2)")!.childNodes[1];
+    const uncheckedFull = document.createRange();
+    uncheckedFull.setStart(uncheckedText, 1);
+    uncheckedFull.setEnd(uncheckedText, uncheckedText.textContent!.length);
+    expect(selectionMarkdown(uncheckedFull, taskBody)).toBe("- [ ] follow up");
+  });
+
   it("uses LaTeX for a partly selected KaTeX formula", () => {
     const html = '<p><span class="katex"><span class="katex-mathml"><math><semantics><annotation encoding="application/x-tex">x^2 + y</annotation></semantics></math></span><span class="katex-html"><span class="glyph">x</span><span>2+y</span></span></span></p>';
     expect(select(html, ".glyph", 0)).toBe("\\(x^2 + y\\)");
