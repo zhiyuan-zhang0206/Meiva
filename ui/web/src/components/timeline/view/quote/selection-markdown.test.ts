@@ -37,15 +37,74 @@ describe("Markdown from a rendered selection", () => {
     expect(select(html, "tr:nth-child(1) td:nth-child(2)", 3, "tr:nth-child(2) td:nth-child(1)", 2)).toBe(
       "|  |  |  |\n| --- | --- | --- |\n|  | dle | right |\n| on |  |  |",
     );
-    expect(select(html, "tr:nth-child(1) td:nth-child(2)", 1)).toBe("|  |\n| --- |\n| iddle |");
+    expect(select(html, "tr:nth-child(1) td:nth-child(1)", 2, "tr:nth-child(1) td:nth-child(2)", 3)).toBe(
+      "|  |  |\n| --- | --- |\n| ft | mid |",
+    );
     expect(select(html, "th:nth-child(2)", 0, "td:nth-child(2)", 3)).toBe(
       "|  | B | C |\n| --- | --- | --- |\n| left | mid |  |",
     );
+    expect(select(html, "tr:nth-child(1) td:nth-child(2)", 1)).toBe("iddle");
+    expect(select(html, "tr:nth-child(1) td:nth-child(2)", 0)).toBe("middle");
+    expect(select(html, "th:nth-child(2)", 0)).toBe("B");
+    expect(select("<table><tbody><tr><td>before <strong>bold</strong> after</td></tr></tbody></table>", "strong", 1, "strong", 3)).toBe("**ol**");
   });
 
-  it("preserves numbering when a selection begins inside an ordered list", () => {
-    const html = '<ol start="7"><li>first</li><li>second <em>item</em></li><li>third</li></ol>';
-    expect(select(html, "li:nth-child(2)", 2, "li:nth-child(3)", 2)).toBe("8. cond *item*\n9. th");
+  it("drops list prefixes for inline fragments inside one list item while preserving full-item and multi-item selections", () => {
+    const ordered = "<ol><li>first item summary</li><li>per-unit 1.0x and 2.5x lock single-seed <code>seed = 42</code> conclusions into three-seed statistical standard. continuing next step.</li></ol>";
+    const body = document.createElement("div");
+    body.innerHTML = ordered;
+    const secondItem = body.querySelector("li:nth-child(2)")!;
+    const afterCode = secondItem.childNodes[2];
+    const phrase = "three-seed statistical standard";
+    const phraseStart = afterCode.textContent!.indexOf(phrase);
+    const phraseRange = document.createRange();
+    phraseRange.setStart(afterCode, phraseStart);
+    phraseRange.setEnd(afterCode, phraseStart + phrase.length);
+    expect(selectionMarkdown(phraseRange, body)).toBe(phrase);
+
+    expect(select(ordered, "li:nth-child(2) code", 0, "li:nth-child(2) code", 4)).toBe("`seed`");
+    expect(select(ordered, "li:nth-child(2)", 0, "li:nth-child(2)", 8)).toBe("per-unit");
+    const fullItemRange = document.createRange();
+    fullItemRange.setStart(secondItem.firstChild!, 0);
+    fullItemRange.setEnd(afterCode, afterCode.textContent!.length);
+    expect(selectionMarkdown(fullItemRange, body)).toBe(
+      "2. per-unit 1.0x and 2.5x lock single-seed `seed = 42` conclusions into three-seed statistical standard. continuing next step.",
+    );
+
+    const unordered = "<ul><li>alpha beta gamma</li><li>delta</li></ul>";
+    expect(select(unordered, "li:nth-child(1)", 6, "li:nth-child(1)", 10)).toBe("beta");
+    expect(select(unordered, "li:nth-child(1)", 0)).toBe("- alpha beta gamma");
+    expect(select(unordered, "li:nth-child(1)", 6, "li:nth-child(2)", 3)).toBe("- beta gamma\n- del");
+
+    const numbered = '<ol start="7"><li>first</li><li>second <em>item</em></li><li>third</li></ol>';
+    expect(select(numbered, "li:nth-child(2)", 2, "li:nth-child(3)", 2)).toBe("8. cond *item*\n9. th");
+    expect(select(numbered, "li:nth-child(2) em", 0, "li:nth-child(2) em", 4)).toBe("*item*");
+  });
+
+  it("handles nested lists without adding outer list markers to inner selections", () => {
+    const html = "<ol><li>first</li><li><p>outer label</p><ul><li>nested one</li><li>nested two</li></ul></li></ol>";
+    expect(select(html, "ul li:nth-child(1)", 7)).toBe("one");
+    expect(select(html, "ul li:nth-child(1)", 0)).toBe("- nested one");
+    expect(select(html, "ul li:nth-child(1)", 0, "ul li:nth-child(2)", 10)).toBe("- nested one\n- nested two");
+    expect(select(html, "li:nth-child(2) > p", 0, "ul li:nth-child(2)", 10)).toBe(
+      "2. outer label\n\n   - nested one\n   - nested two",
+    );
+  });
+
+  it("only wraps headings and blockquotes when the entire block is selected", () => {
+    const heading = "<h2>exact code <code>root</code> cause</h2>";
+    expect(select(heading, "h2", 6, "h2", 10)).toBe("code");
+    expect(select(heading, "h2", 0, "h2", 5)).toBe("exact");
+    expect(select(heading, "code", 0)).toBe("`root`");
+    const headingBody = document.createElement("div");
+    headingBody.innerHTML = heading;
+    const fullHeading = document.createRange();
+    fullHeading.selectNodeContents(headingBody.querySelector("h2")!);
+    expect(selectionMarkdown(fullHeading, headingBody)).toBe("## exact code `root` cause");
+
+    const quote = "<blockquote><p>before target phrase after</p></blockquote>";
+    expect(select(quote, "p", 7, "p", 20)).toBe("target phrase");
+    expect(select(quote, "p", 0)).toBe("> before target phrase after");
   });
 
   it("uses LaTeX for a partly selected KaTeX formula", () => {
