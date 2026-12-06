@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict
+from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool, ConnectionPool
 
 from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig
@@ -707,3 +708,46 @@ async def test_cancelled_autocommit_work_leaves_the_pool_usable(
                 )
             async with pool.connection() as conn:
                 assert await (await conn.execute("SELECT 1")).fetchone() == (1,)
+
+
+async def _insert_first(conn: psycopg.AsyncConnection[TupleRow], entered: asyncio.Event) -> None:
+    entered.set()
+    _ = await conn.execute("INSERT INTO pipeline_owner_probe VALUES (1)")
+
+
+async def _insert_duplicate(
+    conn: psycopg.AsyncConnection[TupleRow], entered: asyncio.Event
+) -> None:
+    async with conn.cursor() as cursor:
+        entered.set()
+        await cursor.executemany("INSERT INTO pipeline_owner_probe VALUES (%s)", [(99,)])
+
+
+async def test_concurrent_pool_writes_keep_separate_syncs_and_error_owners(
+    postgres_access: None,
+    machine_identity: MachineIdentityReader,
+    throwaway_config: ThrowawayConfig,
+    database_gate: ProcessDbGate,
+) -> None:
+    with (
+        postgres(config=throwaway_config, machine_name=machine_identity.name) as pg_url,
+        pgbouncer_in_front(pg_url) as pooled,
+    ):
+        db = Database(replace(_pooled_config(pooled), pgbouncer_enabled=True), gate=database_gate)
+        async with (
+            db.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=5) as pool,
+            pool.connection() as conn,
+        ):
+            _ = await conn.execute("CREATE TABLE pipeline_owner_probe (id int PRIMARY KEY)")
+            _ = await conn.execute("INSERT INTO pipeline_owner_probe VALUES (99)")
+            first_entered, second_entered = asyncio.Event(), asyncio.Event()
+            async with conn.lock:
+                first = asyncio.create_task(_insert_first(conn, first_entered))
+                await asyncio.wait_for(first_entered.wait(), timeout=5)
+                second = asyncio.create_task(_insert_duplicate(conn, second_entered))
+                await asyncio.wait_for(second_entered.wait(), timeout=5)
+            await first
+            with pytest.raises(psycopg.errors.UniqueViolation):
+                await second
+            rows = await conn.execute("SELECT id FROM pipeline_owner_probe ORDER BY id")
+            assert await rows.fetchall() == [(1,), (99,)]
