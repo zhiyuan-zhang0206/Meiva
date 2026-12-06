@@ -17,9 +17,10 @@ from base.agents.history.checkpoint import (
 )
 from base.agents.history.context_breakdown import latest_request_breakdown
 from base.agents.history.context_response import (
+    AgentModelConfig,
     ContextBreakdownResponse,
+    agent_model_config,
     context_breakdown_response,
-    read_agent_model_config,
 )
 from base.agents.history.runtime_locators import MAX_BODY_BATCH
 from base.agents.inbox.attention.model import AttentionPolicy
@@ -490,8 +491,15 @@ def get_pending_messages(
 )
 def get_token_usage(agent_id: int, request: Request) -> TokenUsageResponse:
     with gateway_state(request).db_pool.connection() as conn:
-        harness = agent_harness(conn, agent_id)
-    if not harness_capabilities(harness).has_context_meter:
+        config = agent_model_config(conn, agent_id)
+    return token_usage_for_config(agent_id, request, config)
+
+
+def token_usage_for_config(
+    agent_id: int, request: Request, config: AgentModelConfig | None
+) -> TokenUsageResponse:
+    harness = config.harness if config is not None else None
+    if not harness_capabilities(harness or "meiva").has_context_meter:
         messages: list[BaseMessage] = []
     else:
         try:
@@ -503,17 +511,19 @@ def get_token_usage(agent_id: int, request: Request) -> TokenUsageResponse:
                 exc,
             )
             messages = []
-    return token_usage_response(agent_id, request, messages)
+    return _token_usage_response(agent_id, request, config, messages)
 
 
-def _token_usage_thresholds(agent_id: int, request: Request) -> tuple[int, int, int]:
+def _token_usage_thresholds(
+    agent_id: int, request: Request, config: AgentModelConfig | None
+) -> tuple[int, int, int]:
     from base.lm.context_budget import UnknownModelWindowError, resolve_context_budget
 
     catalog = require_model_catalog(request)
     try:
-        model, overrides = read_agent_model_config(
-            gateway_state(request).db_pool, agent_id, catalog=catalog
-        )
+        if config is None:
+            return 0, 0, 0
+        model, overrides = config.model_and_overrides(catalog)
         if model is None:
             return 0, 0, 0
         budget = resolve_context_budget(model, catalog=catalog, overrides=overrides)
@@ -525,11 +535,14 @@ def _token_usage_thresholds(agent_id: int, request: Request) -> tuple[int, int, 
     return 0, 0, 0
 
 
-def token_usage_response(
-    agent_id: int, request: Request, messages: Sequence[BaseMessage]
+def _token_usage_response(
+    agent_id: int,
+    request: Request,
+    config: AgentModelConfig | None,
+    messages: Sequence[BaseMessage],
 ) -> TokenUsageResponse:
     max_input_tokens, soft_compact_tokens, hard_compact_tokens = _token_usage_thresholds(
-        agent_id, request
+        agent_id, request, config
     )
 
     for msg in reversed(messages):

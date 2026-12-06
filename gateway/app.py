@@ -167,6 +167,7 @@ class GatewayServerState(
     grafana_router.GrafanaAppState,
     loki_rows.LokiAppState,
     TimelineHeadsAppState,
+    runtime_timeline_router.NativeTimelineAppState,
     RuntimeQuoteAppState,
     memory_router.MemoryAppState,
     cluster_router.HarnessAppState,
@@ -204,6 +205,9 @@ def _build_request_resources(
     app: FastAPI, process: GatewayProcess, releases: AsyncExitStack
 ) -> None:
     state = app_state_as(app, GatewayServerState)
+    state.native_timeline_reader = runtime_timeline_router.open_native_timeline_reader(
+        state.db, releases
+    )
     state.resolve_runtime_quote_body = runtime_timeline_router.resolve_quote_body
 
     config = process.config

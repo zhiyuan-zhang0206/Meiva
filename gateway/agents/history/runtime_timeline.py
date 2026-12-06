@@ -3,13 +3,18 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AsyncExitStack
+from contextvars import copy_context  # noqa: TID251
+from dataclasses import dataclass
 from operator import not_
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from psycopg import Connection
-from psycopg.rows import dict_row
+from psycopg.rows import DictRow, dict_row
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 from base.agents.history.checkpoint_segment import read_native_body_batch
@@ -18,6 +23,7 @@ from base.agents.history.timeline_item import ResolvedTimelineBody, TimelineItem
 from base.agents.history.transcript_timeline.sent import SentRow, row_item
 from base.agents.messages.inbound import EXTERNAL_TIMELINE_PICKUP
 from base.agents.messages.quote import RuntimeQuoteEvidence
+from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.runtime_events import reader
 from base.agents.runtime_events.live_drafts import read_live_drafts
 from base.agents.runtime_events.timing import reply_text_digest
@@ -44,6 +50,7 @@ from base.api_contracts.runtime_event import (
     format_utc_ms,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.db import Database
 from base.db.rows import query_all
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.history.configuration import request_timeline_read
@@ -52,11 +59,40 @@ from gateway.agents.history.record_timeline import (
     fetch_record_body_batch,
     probe_record_body_capability,
 )
-from gateway.http.config import gateway_clock, gateway_config, gateway_state
+from gateway.http.config import (
+    GatewayAppState,
+    gateway_clock,
+    gateway_config,
+    gateway_state,
+    state_as,
+)
 from gateway.record_activity import agent_is_running
 from ops.cluster.rpc import ClusterOpFailed
 
 router = APIRouter()
+
+
+_NATIVE_READ_WORKERS = 4
+
+
+@dataclass(frozen=True)
+class NativeTimelineReader:
+    pool: ConnectionPool[Connection[DictRow]]
+    executor: ThreadPoolExecutor
+
+
+class NativeTimelineAppState(GatewayAppState):
+    native_timeline_reader: NativeTimelineReader
+
+
+def open_native_timeline_reader(db: Database, releases: AsyncExitStack) -> NativeTimelineReader:
+    pool = db.pool(min_size=0, max_size=_NATIVE_READ_WORKERS, autocommit=True, row_factory=dict_row)
+    _ = releases.callback(pool.close)
+    executor = ThreadPoolExecutor(
+        max_workers=_NATIVE_READ_WORKERS, thread_name_prefix="native-body"
+    )
+    _ = releases.push_async_callback(asyncio.to_thread, executor.shutdown, cancel_futures=True)
+    return NativeTimelineReader(pool, executor)
 
 
 class TimelineTurnOpening(BaseModel):
@@ -108,7 +144,6 @@ async def resolve_rows(
     resolved: dict[int, ResolvedTimelineBody] = {}
     capabilities: dict[str, RecordBodyCapability] = {}
     probe_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
-    read_native = _resolve_native if native_reader is None else native_reader
 
     async def resolve_native_chunk(key: _NativeBatchKey, chunk: list[reader.EventRow]) -> None:
         agent_id, epoch, checkpoint_id, end = key
@@ -120,7 +155,7 @@ async def resolve_rows(
             sealed_end=end,
             locators=tuple(row.native_locator() for row in chunk),
         )
-        bodies = await asyncio.to_thread(read_native, request, batch)
+        bodies = await _read_native_batch(request, batch, native_reader)
         resolved.update((int(body.seq), body) for body in bodies)
 
     async def resolve_external_chunks(
@@ -257,16 +292,32 @@ async def resolve_quote_body(
     )
 
 
-def _resolve_native(request: Request, batch: NativeBodyBatch) -> tuple[ResolvedTimelineBody, ...]:
-    with (
-        gateway_state(request).db.pool(autocommit=True, row_factory=dict_row) as pool,
-        pool.connection() as conn,
-    ):
+async def _read_native_batch(
+    request: Request,
+    batch: NativeBodyBatch,
+    native_reader: Callable[[Request, NativeBodyBatch], tuple[ResolvedTimelineBody, ...]] | None,
+) -> tuple[ResolvedTimelineBody, ...]:
+    if native_reader is not None:
+        return await asyncio.to_thread(native_reader, request, batch)
+    resource = state_as(request, NativeTimelineAppState).native_timeline_reader
+    rendering = request_timeline_read(request).rendering
+    context = copy_context()
+    return await asyncio.get_running_loop().run_in_executor(
+        resource.executor, lambda: context.run(_resolve_native, resource.pool, batch, rendering)
+    )
+
+
+def _resolve_native(
+    pool: ConnectionPool[Connection[DictRow]],
+    batch: NativeBodyBatch,
+    rendering: TimestampPolicy,
+) -> tuple[ResolvedTimelineBody, ...]:
+    with pool.connection() as conn:
         return read_native_body_batch(
             conn,
             batch,
             verify_manifest=reader.native_manifest_visible,
-            inputs=request_timeline_read(request).rendering,
+            inputs=rendering,
         )
 
 

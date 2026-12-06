@@ -25,22 +25,44 @@ from base.agents.history.context_breakdown import (
 )
 from base.agents.model.harness_models import resolve_harness_catalog_model
 from base.agents.model.model_overrides import agent_overrides
-from base.db.protocols import SyncPool
+from base.db.protocols import SyncConnection, SyncPool
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.catalog import ModelCatalog
 from base.lm.context_budget import UnknownModelWindowError, resolve_context_budget
 from base.lm.registry import resolve_available_model
 
+type _StoredModelPins = dict[str, object] | None
 
-# meiva:note
-# The harness and the two stored model configuration maps read in one query.
-class _ModelConfigRow(NamedTuple):
+_MODEL_PINS = TypeAdapter(tuple[_StoredModelPins, _StoredModelPins])
+
+
+class AgentModelConfig(NamedTuple):
     harness: str | None
-    config_overlay: dict[str, object] | None
-    birth_config: dict[str, object] | None
+    config_overlay: object
+    birth_config: object
+
+    def model_and_overrides(self, catalog: ModelCatalog) -> tuple[str | None, ModelOverrides]:
+        overlay, birth = _MODEL_PINS.validate_python((self.config_overlay, self.birth_config))
+        overrides = agent_overrides(overlay, birth)
+        model = (overlay or {}).get("llm_model", (birth or {}).get("llm_model"))
+        if not isinstance(model, str) or not model.strip():
+            return None, overrides
+        if (self.harness or "meiva") != "meiva":
+            model = resolve_harness_catalog_model(model, catalog.models)
+        return resolve_available_model(model, models=catalog.models), overrides
 
 
-_MODEL_CONFIG_ROW = TypeAdapter(_ModelConfigRow)
+_AGENT_MODEL_CONFIG = TypeAdapter(AgentModelConfig)
+
+
+def agent_model_config(conn: SyncConnection, agent_id: int) -> AgentModelConfig | None:
+    """Return None only when the base agent row does not exist."""
+    row = conn.execute(
+        "SELECT m.harness, m.config_overlay, m.birth_config FROM agents a "
+        "LEFT JOIN agents_meta m ON m.id = a.id WHERE a.id = %s",
+        (agent_id,),
+    ).fetchone()
+    return None if row is None else _AGENT_MODEL_CONFIG.validate_python(row)
 
 
 def read_agent_model_config(
@@ -51,22 +73,12 @@ def read_agent_model_config(
 ) -> tuple[str | None, ModelOverrides]:
     """Read the model and its tuning pins from the same version of the agent's row."""
     with pool.connection() as conn:
-        row = conn.execute(
-            "SELECT harness, config_overlay, birth_config FROM agents_meta WHERE id = %s",
-            (agent_id,),
-        ).fetchone()
-    if row is None:
-        return None, ModelOverrides.from_pins(None)
-    parsed = _MODEL_CONFIG_ROW.validate_python(row)
-    overrides = agent_overrides(parsed.config_overlay, parsed.birth_config)
-    model = (parsed.config_overlay or {}).get(
-        "llm_model", (parsed.birth_config or {}).get("llm_model")
+        config = agent_model_config(conn, agent_id)
+    return (
+        (None, ModelOverrides.from_pins(None))
+        if config is None
+        else config.model_and_overrides(catalog)
     )
-    if not isinstance(model, str) or not model.strip():
-        return None, overrides
-    if (parsed.harness or "meiva") != "meiva":
-        model = resolve_harness_catalog_model(model, catalog.models)
-    return resolve_available_model(model, models=catalog.models), overrides
 
 
 def context_breakdown_response(

@@ -3,10 +3,10 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from base.db import agent_exists
+from base.agents.history.context_response import agent_model_config
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.schemas import PendingInbound, TokenUsageResponse
-from gateway.agents.state import get_pending_messages, get_token_usage
+from gateway.agents.state import get_pending_messages, token_usage_for_config
 from gateway.http.config import gateway_state
 
 router = APIRouter()
@@ -25,9 +25,10 @@ def get_conversation_snapshot(
     agent_id: int, request: Request, response: Response
 ) -> ConversationSnapshotResponse:
     with gateway_state(request).db_pool.connection() as conn:
-        if not agent_exists(conn, agent_id):
-            raise HTTPException(404, "Agent not found")
+        config = agent_model_config(conn, agent_id)
+    if config is None:
+        raise HTTPException(404, "Agent not found")
     return ConversationSnapshotResponse(
-        token_usage=get_token_usage(agent_id, request),
+        token_usage=token_usage_for_config(agent_id, request, config),
         pending=get_pending_messages(agent_id, request, response),
     )
