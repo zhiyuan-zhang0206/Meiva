@@ -383,20 +383,48 @@ class RecordRecovery:
     def _agy_timeline_prefix(
         self, source: SourceWatermark, candidates: tuple[SourceCandidate, ...]
     ) -> tuple[FileRow, ...]:
-        if not candidates or candidates[0].data.get("type") != "GENERIC":
-            return ()
-        offset = candidates[0].main_offset
-        if offset is None or offset <= source.epoch_start:
+        ordered = sorted(
+            (c for c in candidates if c.main_offset is not None and c.record_end is not None),
+            key=lambda c: c.main_offset or 0,
+        )
+        targets = self._agy_generic_prefix_targets(ordered)
+        if not targets:
             return ()
         record = AntigravityRecordFile(Path(source.locator))
-        rows = record.rows_before(offset, self._budget.max_bytes).rows
-        for index in range(len(rows) - 1, -1, -1):
-            row = rows[index]
-            if row.offset < source.epoch_start:
-                break
-            if row.row.get("type") == "PLANNER_RESPONSE":
-                return rows[index:]
-        return ()
+        collected: dict[int, FileRow] = {}
+        for offset in targets:
+            if offset <= source.epoch_start:
+                continue
+            rows = record.rows_before(offset, self._budget.max_bytes).rows
+            for index in range(len(rows) - 1, -1, -1):
+                row = rows[index]
+                if row.offset < source.epoch_start:
+                    break
+                if row.row.get("type") == "PLANNER_RESPONSE" and row.row.get("status") == "DONE":
+                    for item in rows[index:]:
+                        _ = collected.setdefault(item.offset, item)
+                    break
+        return tuple(collected[pos] for pos in sorted(collected))
+
+    @staticmethod
+    def _agy_generic_prefix_targets(ordered: list[SourceCandidate]) -> list[int]:
+        targets: list[int] = []
+        have_planner = False
+        prev_end: int | None = None
+        for item in ordered:
+            offset = item.main_offset
+            if offset is None:
+                continue
+            if prev_end is not None and offset > prev_end:
+                have_planner = False
+            kind = item.data.get("type")
+            if kind == "PLANNER_RESPONSE" and item.data.get("status") == "DONE":
+                have_planner = True
+            elif kind == "GENERIC" and not have_planner:
+                targets.append(offset)
+                have_planner = True
+            prev_end = item.record_end
+        return targets
 
     def _read_source(
         self, main: SourceWatermark, source: SourceWatermark

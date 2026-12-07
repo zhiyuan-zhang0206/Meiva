@@ -62,6 +62,7 @@ class TimingCoverage:
     agent_id: int | None = None
     harness: str | None = None
     now: Callable[[], datetime] | None = None
+    started_at: datetime | None = None
     closed: bool = False
     reported: bool = False
 
@@ -81,6 +82,7 @@ class ObservationLedger:
         self._capacity = capacity
         self._blocks: OrderedDict[BlockIdentity, BlockObservation] = OrderedDict()
         self._turns: OrderedDict[str, TimingCoverage] = OrderedDict()
+        self._last_closed_at: dict[int, datetime] = {}
 
     def open_turn(
         self,
@@ -89,17 +91,40 @@ class ObservationLedger:
         agent_id: int,
         harness: str,
         now: Callable[[], datetime] | None = None,
+        started_at: datetime | None = None,
     ) -> None:
         coverage = self._coverage(turn_id)
         coverage.agent_id = agent_id
         coverage.harness = harness
         coverage.now = now
+        if started_at is not None:
+            coverage.started_at = started_at
 
-    def end_turn(self, turn_id: str) -> None:
+    def active_turn(self, agent_id: int) -> tuple[str, datetime | None] | None:
+        active = [
+            (turn_id, coverage.started_at)
+            for turn_id, coverage in self._turns.items()
+            if coverage.agent_id == agent_id and not coverage.closed
+        ]
+        return active[0] if len(active) == 1 else None
+
+    def end_turn(self, turn_id: str, *, ended_at: datetime | None = None) -> None:
         if (coverage := self._turns.get(turn_id)) is not None:
+            closed_at = (
+                truncate_utc_ms(ended_at)
+                if ended_at is not None
+                else (truncate_utc_ms(coverage.now()) if coverage.now is not None else None)
+            )
+            if coverage.agent_id is not None and closed_at is not None:
+                prior = self._last_closed_at.get(coverage.agent_id)
+                if prior is None or closed_at > prior:
+                    self._last_closed_at[coverage.agent_id] = closed_at
             coverage.closed = True
             coverage.now = None
             self._report_if_settled(turn_id, coverage)
+
+    def last_closed_at(self, agent_id: int) -> datetime | None:
+        return self._last_closed_at.get(agent_id)
 
     def turn_closed(self, turn_id: str) -> bool:
         coverage = self._turns.get(turn_id)

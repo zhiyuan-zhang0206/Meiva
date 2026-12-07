@@ -144,3 +144,4 @@ class TimelineSeal:
     file_derived: tuple[tuple[str, int], ...] = ()
     untimed_rows: int = 0
     unresolved_publications: tuple[PendingPublication, ...] = ()
+    sealed: tuple[BlockIdentity, ...] = ()

@@ -293,22 +293,21 @@ def _read_active_stream(conn: Connection, agent_id: int) -> Stream | None:
 class TurnState:
     turn_id: UUID | None
     started_at: datetime | None
+    seq: int | None = None
 
 
-def turn_state(
-    conn: Connection, agent_id: int, stream: Stream
-) -> tuple[UUID | None, datetime | None]:
+def active_turn_state(conn: Connection, agent_id: int, stream: Stream) -> TurnState | None:
     if (
         conn.execute(
             "SELECT 1 FROM agents_meta WHERE id=%s AND status='running'", (agent_id,)
         ).fetchone()
         is None
     ):
-        return None, None
+        return None
     with conn.cursor(row_factory=class_row(TurnState)) as cur:
         cur.execute(
             """
-            SELECT opened.turn_id, opened.started_at
+            SELECT opened.turn_id, opened.started_at, opened.seq
             FROM (SELECT agent_id, context_id, turn_id, started_at, seq
                   FROM agent_runtime_events
                   WHERE agent_id=%s AND context_id=%s AND kind='turn_opened'
@@ -323,23 +322,74 @@ def turn_state(
         )
         row = cur.fetchone()
     if row is None or row.turn_id is None:
+        return None
+    return row
+
+
+def turn_state(
+    conn: Connection, agent_id: int, stream: Stream
+) -> tuple[UUID | None, datetime | None]:
+    row = active_turn_state(conn, agent_id, stream)
+    if row is None:
         return None, None
     return row.turn_id, row.started_at
 
 
 def turn_fence(
-    conn: Connection, agent_id: int, turn_id: UUID, *, after: int, limit: int
+    conn: Connection,
+    agent_id: int,
+    turn_id: UUID,
+    *,
+    after: int,
+    limit: int,
+    context_id: UUID | None = None,
+    turn_opened_seq: int | None = None,
 ) -> list[tuple[int, UUID | None]]:
     with conn.cursor(row_factory=tuple_row) as cur:
-        cur.execute(
-            """
-            SELECT seq, block_id FROM agent_runtime_events
-            WHERE agent_id=%s AND turn_id=%s AND seq>%s AND block_id IS NOT NULL
-              AND kind IN ('reply','reasoning','tool_call','tool_result')
-            ORDER BY seq LIMIT %s
-            """,
-            (agent_id, turn_id, after, limit),
-        )
+        if context_id is not None and turn_opened_seq is not None:
+            cur.execute(
+                """
+                SELECT seq, block_id FROM (
+                    (
+                        SELECT seq, block_id FROM agent_runtime_events
+                        WHERE agent_id=%s AND turn_id=%s AND seq>%s AND block_id IS NOT NULL
+                          AND kind IN ('reply','reasoning','tool_call','tool_result')
+                        ORDER BY seq LIMIT %s
+                    )
+                    UNION ALL
+                    (
+                        SELECT seq, block_id FROM agent_runtime_events
+                        WHERE agent_id=%s AND turn_id IS NULL AND context_id=%s
+                          AND seq>GREATEST(%s, %s) AND block_id IS NOT NULL
+                          AND kind IN ('reply','reasoning','tool_call','tool_result')
+                        ORDER BY seq LIMIT %s
+                    )
+                ) fenced
+                ORDER BY seq LIMIT %s
+                """,
+                (
+                    agent_id,
+                    turn_id,
+                    after,
+                    limit,
+                    agent_id,
+                    context_id,
+                    after,
+                    turn_opened_seq,
+                    limit,
+                    limit,
+                ),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT seq, block_id FROM agent_runtime_events
+                WHERE agent_id=%s AND turn_id=%s AND seq>%s AND block_id IS NOT NULL
+                  AND kind IN ('reply','reasoning','tool_call','tool_result')
+                ORDER BY seq LIMIT %s
+                """,
+                (agent_id, turn_id, after, limit),
+            )
         return cur.fetchall()
 
 

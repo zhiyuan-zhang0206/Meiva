@@ -1,5 +1,6 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -55,6 +56,118 @@ async def indexed_pickup_ids(
         ),
     )
     return {row.id for row in rows}
+
+
+def active_turn_uuid(observations: ObservationLedger | None, agent_id: int) -> UUID | None:
+    if observations is None:
+        return None
+    active = observations.active_turn(agent_id)
+    return UUID(active[0]) if active is not None else None
+
+
+def min_agy_turn_offset(publication_start: int | None, projected: Projected) -> int:
+    return max(
+        publication_start or 0,
+        max((offset for offset, _ in projected.input_positions), default=0),
+    )
+
+
+def _after_turn_watermark(
+    row_ts: datetime | None,
+    started_at: datetime | None,
+    last_closed: datetime | None,
+) -> bool:
+    if row_ts is None or started_at is None:
+        return False
+    if row_ts < started_at.replace(microsecond=0):
+        return False
+    return last_closed is None or row_ts > last_closed.replace(microsecond=0)
+
+
+def resolve_unassigned_agy_turn(
+    observations: ObservationLedger | None,
+    agent_id: int,
+    kind: RuntimeEventKind,
+    block: UUID,
+    entry: ProjectedItem,
+    row: FileRow,
+    *,
+    same_row_turn: UUID | None,
+    min_offset: int,
+    row_ts: datetime | None,
+) -> tuple[BlockIdentity | None, BlockObservation | None, UUID | None]:
+    live_match = match_unassigned_block(observations, agent_id, kind, block, entry)
+    if live_match is not None:
+        identity, reading = live_match
+        return identity, reading, UUID(identity.turn_id)
+    if kind is RuntimeEventKind.INPUT:
+        return None, None, None
+    turn = same_row_turn
+    if turn is None and observations is not None and row.offset >= min_offset:
+        active = observations.active_turn(agent_id)
+        if active is not None:
+            turn_id_str, started_at = active
+            if _after_turn_watermark(row_ts, started_at, observations.last_closed_at(agent_id)):
+                turn = UUID(turn_id_str)
+    if turn is None:
+        return None, None, None
+    identity = BlockIdentity(str(turn), kind.value, str(block))
+    reading = observations.get(identity) if observations is not None else None
+    return identity, reading, turn
+
+
+def _admission_reply_observation(
+    observations: ObservationLedger | None,
+    agent: int,
+    block: UUID,
+    turn: UUID | None,
+    digest: str,
+) -> tuple[BlockIdentity, BlockObservation] | None:
+    if observations is None:
+        return None
+    return observations.match_reply(
+        agent, str(block), str(turn) if turn is not None else None, digest
+    )
+
+
+def resolve_entry_attribution(
+    observations: ObservationLedger | None,
+    *,
+    harness: str,
+    agent_id: int,
+    kind: RuntimeEventKind,
+    block: UUID,
+    entry: ProjectedItem,
+    row: FileRow,
+    turn: UUID | None,
+    identity: BlockIdentity | None,
+    reply_digest: str | None,
+    same_row_turn: UUID | None,
+    min_offset: int,
+    row_ts: datetime | None,
+) -> tuple[BlockIdentity | None, BlockObservation | None, UUID | None]:
+    reading = (
+        observations.get(identity) if identity is not None and observations is not None else None
+    )
+    if turn is None and harness == "antigravity":
+        identity, reading, turn = resolve_unassigned_agy_turn(
+            observations,
+            agent_id,
+            kind,
+            block,
+            entry,
+            row,
+            same_row_turn=same_row_turn,
+            min_offset=min_offset,
+            row_ts=row_ts,
+        )
+    if reply_digest is not None:
+        match = _admission_reply_observation(observations, agent_id, block, turn, reply_digest)
+        if match is None:
+            return None, None, turn
+        identity, reading = match
+        turn = UUID(identity.turn_id)
+    return identity, reading, turn
 
 
 def match_unassigned_block(

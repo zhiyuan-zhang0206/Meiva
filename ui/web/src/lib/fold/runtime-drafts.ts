@@ -41,6 +41,7 @@ export interface RuntimeDraftContext {
   readonly readyForLive: boolean;
   readonly isBlockFenced: (blockId: string | null) => boolean;
   readonly hasConfirmedInbound: (inboundId: number) => boolean;
+  readonly hasConfirmedBlock?: (blockId: string, kind: TimelineDraftKind) => boolean;
   readonly onWarn?: (message: string, meta: Record<string, unknown>) => void;
 }
 
@@ -231,6 +232,25 @@ export class RuntimeDraftBook {
     }
   }
 
+  retireConfirmedBlocks(ctx: RuntimeDraftContext): void {
+    const hasConfirmed = ctx.hasConfirmedBlock;
+    if (!hasConfirmed) return;
+    for (const [key, entry] of this.drafts) {
+      if (entry.blockId !== null && hasConfirmed(entry.blockId, entry.kind)) {
+        this.drafts.delete(key);
+      }
+    }
+    for (const [key, gap] of this.gaps) {
+      if (
+        belongsToDraftTurn(gap.scope, ctx) &&
+        gap.scope.block_id !== null &&
+        hasConfirmed(gap.scope.block_id, gap.scope.kind)
+      ) {
+        this.deleteGap(key, gap);
+      }
+    }
+  }
+
   ingest(event: TimelineDraftEvent, ctx: RuntimeDraftContext): "applied" | "buffered" | "ignored" {
     if (event.agent_id !== ctx.agentId || event.epoch < ctx.epoch) return "ignored";
     if (!belongsToDraftTurn(event, ctx)) {
@@ -238,6 +258,9 @@ export class RuntimeDraftBook {
       return "buffered";
     }
     if (ctx.isBlockFenced(event.block_id)) return "ignored";
+    if (event.block_id !== null && ctx.hasConfirmedBlock?.(event.block_id, event.kind)) {
+      return "ignored";
+    }
     if (event.kind === "input" && event.inbound_id != null && ctx.hasConfirmedInbound(event.inbound_id)) {
       return "ignored";
     }
@@ -261,6 +284,7 @@ export class RuntimeDraftBook {
       if (block.turn_id !== ctx.turn) continue;
       const blockId = block.block_id ?? null;
       if (ctx.isBlockFenced(blockId)) continue;
+      if (blockId !== null && ctx.hasConfirmedBlock?.(blockId, block.kind)) continue;
       if (block.kind === "input" && block.inbound_id != null && ctx.hasConfirmedInbound(block.inbound_id)) {
         continue;
       }
@@ -303,8 +327,14 @@ export class RuntimeDraftBook {
   replayBuffers(ctx: RuntimeDraftContext): void {
     for (const [id, gap] of this.gaps) {
       if (belongsToDraftTurn(gap.scope, ctx)) {
-        if (ctx.isBlockFenced(gap.scope.block_id)) this.deleteGap(id, gap);
-        else this.drainGap(id, gap, ctx);
+        if (
+          ctx.isBlockFenced(gap.scope.block_id) ||
+          (gap.scope.block_id !== null && ctx.hasConfirmedBlock?.(gap.scope.block_id, gap.scope.kind))
+        ) {
+          this.deleteGap(id, gap);
+        } else {
+          this.drainGap(id, gap, ctx);
+        }
       } else {
         gap.missedPages += 1;
         if (gap.scope.epoch < ctx.epoch || gap.missedPages >= MAX_PENDING_STALE_POLLS) {

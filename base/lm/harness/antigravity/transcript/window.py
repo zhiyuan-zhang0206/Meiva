@@ -71,9 +71,18 @@ class Call:
     id: str
 
 
+_MAX_STEP_CALL_CACHE = 1024
+
+
+def _valid_step(value: object) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
 # meiva:note
 # File offsets are identities; step_index can repeat or go backwards. Results follow calls in file order,
-# including through intervening task notices. Further results belong to the last call, not to a guessed step id.
+# including through intervening task notices. When step_index falls within the current planner's tool_calls
+# span, match that exact call slot; when step_index predates the current planner (late background task update),
+# resolve against cached earlier steps instead of consuming a current call slot.
 # The old event writer is not a fallback for a row this reader cannot recognise. A row it cannot use is reported once
 # per kind by the `UnreadRows` of the process that reads.
 class EntryParser:
@@ -81,6 +90,9 @@ class EntryParser:
 
     def __init__(self, unread: UnreadRows) -> None:
         self._calls: tuple[Call, ...] = ()
+        self._planner_step: int | None = None
+        self._used: set[int] = set()
+        self._calls_by_step: dict[int, Call] = {}
         self._result = 0
         self._unread = unread
 
@@ -158,14 +170,7 @@ class EntryParser:
         key, order = f"agy:{file.offset}", Order(file.offset)
         if status not in ("DONE", "RUNNING", "ERROR", "INVALID"):
             return [_unknown(key, order, "GENERIC.status")]
-        if not self._calls:
-            # meiva:note
-            # The window has not reached the call yet. Keep its output visible while the common
-            # window reader looks back for context; a whole record never starts with a result.
-            call = Call(f"agy:before:{file.offset}")
-        else:
-            call = self._calls[min(self._result, len(self._calls) - 1)]
-        self._result += 1
+        call = self._match_call(file)
         error = row.get("error")
         shown = background_notice(text) if status == "RUNNING" else without_stamps(text)
         if status in ("ERROR", "INVALID") and isinstance(error, str) and error not in shown:
@@ -183,6 +188,31 @@ class EntryParser:
             )
         ]
 
+    def _match_call(self, file: FileRow) -> Call:
+        step = _valid_step(file.row.get("step_index"))
+        if not self._calls:
+            if step is not None and (prior := self._calls_by_step.get(step)) is not None:
+                return prior
+            # meiva:note
+            # The window has not reached the call yet. Keep its output visible while the common
+            # window reader looks back for context; a whole record never starts with a result.
+            return Call(f"agy:before:{file.offset}")
+        if step is not None and self._planner_step is not None:
+            offset = step - self._planner_step - 1
+            if 0 <= offset < len(self._calls):
+                self._used.add(offset)
+                self._result += 1
+                return self._calls[offset]
+            if step < self._planner_step:
+                return self._calls_by_step.get(step) or Call(f"agy:before:{file.offset}")
+        for idx in range(len(self._calls)):
+            if idx not in self._used:
+                self._used.add(idx)
+                self._result += 1
+                return self._calls[idx]
+        self._result += 1
+        return self._calls[-1]
+
     def _planner(
         self,
         offset: int,
@@ -190,6 +220,7 @@ class EntryParser:
         stamp: datetime,
         at: str,
     ) -> list[AnyEntry]:
+        self._calls, self._planner_step, self._used, self._result = (), None, set(), 0
         key = planner_block_key(offset, "content")
         found: list[AnyEntry] = []
         thinking, text = row.get("thinking"), row.get("content")
@@ -240,7 +271,16 @@ class EntryParser:
                     tool_input=args,
                 )
             )
-        self._calls, self._result = tuple(calls), 0
+        planner_step = _valid_step(row.get("step_index"))
+        self._calls = tuple(calls)
+        self._planner_step = planner_step
+        self._used = set()
+        self._result = 0
+        if planner_step is not None:
+            for index, item in enumerate(calls):
+                self._calls_by_step[planner_step + 1 + index] = item
+                if len(self._calls_by_step) > _MAX_STEP_CALL_CACHE:
+                    del self._calls_by_step[next(iter(self._calls_by_step))]
         return found
 
 

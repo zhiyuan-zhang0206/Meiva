@@ -302,8 +302,11 @@ export class RuntimeTimelineStore {
     if (newWindow || kind === "after") {
       const ctx = this.draftContext();
       this.draftBook.retireConfirmedInputs(ctx);
+      this.draftBook.retireConfirmedBlocks(ctx);
       this.draftBook.hydrateSnapshot(page.active_drafts, ctx);
       this.draftBook.replayBuffers(ctx);
+    } else if (page.items.length > 0) {
+      this.draftBook.retireConfirmedBlocks(this.draftContext());
     }
     if (this.buffer !== null && (kind === "older" || kind === "around")) {
       const remaining = this.buffer.rows.filter((row) => !this.confirmed.has(row.item.item_id));
@@ -363,6 +366,7 @@ export class RuntimeTimelineStore {
       readyForLive: this.fenceComplete && compareSeq(this.sequence, this.head) >= 0,
       isBlockFenced: (blockId) => this.isBlockFenced(blockId),
       hasConfirmedInbound: (inboundId) => this.hasConfirmedInbound(inboundId),
+      hasConfirmedBlock: (blockId, kind) => this.hasConfirmedBlock(blockId, kind),
       onWarn: this.onWarn,
     };
   }
@@ -396,6 +400,14 @@ export class RuntimeTimelineStore {
   private hasConfirmedInbound(inboundId: number): boolean {
     for (const { item } of this.confirmed.values()) {
       if (item.kind === "inbound_chat" && item.inbound_id === inboundId) return true;
+    }
+    return false;
+  }
+
+  private hasConfirmedBlock(blockId: string, kind: TimelineDraftEvent["kind"]): boolean {
+    for (const { event } of this.confirmed.values()) {
+      if (event.block_id === blockId && event.kind === kind &&
+          event.epoch === this.epoch && event.context_id === this.context) return true;
     }
     return false;
   }

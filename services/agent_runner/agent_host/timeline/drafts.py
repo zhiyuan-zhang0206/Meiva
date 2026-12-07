@@ -273,6 +273,7 @@ class ExternalDrafts:
                 agent_id=self._incarnation.agent_id,
                 harness=lease.harness,
                 now=self._clock.now,
+                started_at=turn.started_at,
             )
         self._tracker = (
             LiveBlockTracker(
@@ -672,7 +673,7 @@ class ExternalDrafts:
         )
         self._pending_ends.remember(agent, event)
         if self._observations is not None:
-            self._observations.end_turn(str(turn.event_id))
+            self._observations.end_turn(str(turn.event_id), ended_at=self._ended_at)
         try:
             async with async_write_transaction(self._pool) as conn:
                 _ = await lock_runtime_writer(conn, self._incarnation)
