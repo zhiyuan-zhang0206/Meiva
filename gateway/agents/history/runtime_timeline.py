@@ -73,6 +73,14 @@ router = APIRouter()
 
 
 _NATIVE_READ_WORKERS = 4
+_FENCED_BLOCK_KINDS = frozenset(
+    {
+        RuntimeEventKind.REPLY,
+        RuntimeEventKind.REASONING,
+        RuntimeEventKind.TOOL_CALL,
+        RuntimeEventKind.TOOL_RESULT,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -432,6 +440,26 @@ def _snapshot(
         )
 
 
+def _fence_for_turn(
+    conn: Connection,
+    agent_id: int,
+    stream: reader.Stream,
+    active: reader.TurnState | None,
+    selector: PageSelector,
+) -> list[tuple[int, UUID | None]]:
+    if active is None or active.turn_id is None:
+        return []
+    return reader.turn_fence(
+        conn,
+        agent_id,
+        active.turn_id,
+        after=int(selector.fence_after_seq or "0"),
+        limit=MAX_BODY_BATCH + 1,
+        context_id=stream.context_id,
+        turn_opened_seq=active.seq,
+    )
+
+
 def _window(
     conn: Connection,
     agent_id: int,
@@ -447,18 +475,10 @@ def _window(
     openings: list[reader.PageTurnOpening],
 ) -> _TimelineWindow:
     floor, head = stream.retention_floor, stream.last_seq
-    turn, turn_started_at = reader.turn_state(conn, agent_id, stream)
-    fence = (
-        []
-        if turn is None
-        else reader.turn_fence(
-            conn,
-            agent_id,
-            turn,
-            after=int(selector.fence_after_seq or "0"),
-            limit=MAX_BODY_BATCH + 1,
-        )
-    )
+    active = reader.active_turn_state(conn, agent_id, stream)
+    turn = None if active is None else active.turn_id
+    turn_started_at = None if active is None else active.started_at
+    fence = _fence_for_turn(conn, agent_id, stream, active, selector)
     return _TimelineWindow(
         head_seq=str(head),
         retention_floor=str(floor),
@@ -634,8 +654,16 @@ def _allows_live_drafts(selector: PageSelector, window: _TimelineWindow) -> bool
     )
 
 
-def _draft_visible(block: ActiveDraftBlock, fenced: set[str], *, has_fenced: bool) -> bool:
+def draft_visible(
+    block: ActiveDraftBlock,
+    fenced: set[str],
+    *,
+    has_fenced: bool,
+    committed: set[tuple[str, str]] | None = None,
+) -> bool:
     if block.block_id in fenced:
+        return False
+    if committed and block.block_id is not None and (block.block_id, block.kind) in committed:
         return False
     return not (has_fenced and (block.block_id is None or block.block_id.startswith("live_")))
 
@@ -654,8 +682,18 @@ async def _attach_active_drafts(
         return
     fenced = {block for block in window.fence if block is not None}
     has_fenced = bool(window.fence)
+    committed = {
+        (item.block_id, item.kind.value)
+        for item in window.items
+        if item.block_id is not None
+        and item.kind in _FENCED_BLOCK_KINDS
+        and item.epoch == window.active_epoch
+        and item.context_id == window.active_context_id
+    }
     window.active_drafts.extend(
-        block for block in drafts.blocks if _draft_visible(block, fenced, has_fenced=has_fenced)
+        block
+        for block in drafts.blocks
+        if draft_visible(block, fenced, has_fenced=has_fenced, committed=committed)
     )
 
 

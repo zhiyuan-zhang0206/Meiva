@@ -1019,6 +1019,170 @@ describe("RuntimeTimelineStore", () => {
       user_facing: true,
     });
   });
+
+  it("retires matching (block_id, kind) drafts when turn_id=null confirmed items arrive outside fence while keeping streaming tool_result", () => {
+    const store = new RuntimeTimelineStore(42);
+    store.acceptPage(page({ head_seq: "1", scanned_through: "1" }), "tail");
+
+    store.draft(
+      draft("1", "run_command(echo hi)", {
+        block_id: "blk-tool",
+        kind: "tool_call",
+        op: "replace",
+        done: true,
+        started_at: serverAt(100),
+        ended_at: serverAt(150),
+      }),
+    );
+    store.draft(
+      draft("1", "running...", {
+        block_id: "blk-tool",
+        kind: "tool_result",
+        op: "append",
+        done: false,
+        started_at: serverAt(150),
+      }),
+    );
+    store.draft(
+      draft("1", "Done!", {
+        block_id: "blk-reply",
+        kind: "reply",
+        op: "replace",
+        done: true,
+        started_at: serverAt(200),
+        ended_at: serverAt(250),
+      }),
+    );
+
+    store.acceptPage(
+      page({
+        head_seq: "2",
+        scanned_through: "2",
+        fence: [],
+        items: [
+          {
+            schema_version: 2,
+            agent_id: 42,
+            seq: "2",
+            epoch: 0,
+            context_id: "context",
+            kind: "tool_call",
+            source_key: "sk-tool-call",
+            turn_id: null,
+            block_id: "blk-tool",
+            provenance: "provider",
+            started_at: null,
+            ended_at: null,
+            body_state: "available",
+            body: { type: "tool_call", text: "run_command(echo hi)" },
+          },
+        ],
+      }),
+      "after",
+    );
+
+    const afterCall = store.items();
+    expect(afterCall.filter((it) => it.kind === "agent_code")).toHaveLength(1);
+    expect(afterCall.find((it) => it.kind === "agent_code")?.item_id).toBe("sk-tool-call");
+    expect(afterCall.filter((it) => it.kind === "code_output")).toHaveLength(1);
+    expect(afterCall.find((it) => it.kind === "code_output")?.item_id).toBe(
+      "live.runtime.turn.blk-tool.tool_result",
+    );
+
+    store.acceptPage(
+      page({
+        head_seq: "4",
+        scanned_through: "4",
+        fence: [],
+        items: [
+          {
+            schema_version: 2,
+            agent_id: 42,
+            seq: "3",
+            epoch: 0,
+            context_id: "context",
+            kind: "tool_result",
+            source_key: "sk-tool-result",
+            turn_id: null,
+            block_id: "blk-tool",
+            provenance: "provider",
+            started_at: null,
+            ended_at: null,
+            body_state: "available",
+            body: { type: "tool_result", text: "hi" },
+          },
+          {
+            schema_version: 2,
+            agent_id: 42,
+            seq: "4",
+            epoch: 0,
+            context_id: "context",
+            kind: "reply",
+            source_key: "sk-reply",
+            turn_id: null,
+            block_id: "blk-reply",
+            provenance: "provider",
+            started_at: null,
+            ended_at: null,
+            body_state: "available",
+            body: { type: "reply", text: "Done!", user_facing: true },
+          },
+        ],
+        active_drafts: [
+          {
+            turn_id: "turn",
+            block_id: "blk-tool",
+            kind: "tool_call",
+            delta_seq: "1",
+            text: "run_command(echo hi)",
+            started_at: serverAt(100),
+            ended_at: serverAt(150),
+            done: true,
+          },
+          {
+            turn_id: "turn",
+            block_id: "blk-tool",
+            kind: "tool_result",
+            delta_seq: "2",
+            text: "hi",
+            started_at: serverAt(150),
+            ended_at: serverAt(190),
+            done: true,
+          },
+          {
+            turn_id: "turn",
+            block_id: "blk-reply",
+            kind: "reply",
+            delta_seq: "1",
+            text: "Done!",
+            started_at: serverAt(200),
+            ended_at: serverAt(250),
+            done: true,
+          },
+        ],
+      }),
+      "after",
+    );
+
+    expect(
+      store.draft(
+        draft("2", "Done!", {
+          block_id: "blk-reply",
+          kind: "reply",
+          op: "replace",
+          done: true,
+          started_at: serverAt(200),
+          ended_at: serverAt(250),
+        }),
+      ),
+    ).toBe("ignored");
+
+    const settled = store.items();
+    expect(settled.filter((it) => it.kind === "agent_code")).toHaveLength(1);
+    expect(settled.filter((it) => it.kind === "code_output")).toHaveLength(1);
+    expect(settled.filter((it) => it.kind === "agent_chat")).toHaveLength(1);
+    expect(settled.some((it) => it.item_id.startsWith("live.runtime."))).toBe(false);
+  });
 });
 
 it("exposes streamingCode, liveCompact, compactBuffer, activeTurnStartedAt, and serverClockOffsetMs reactively from useRuntimeTimeline", async () => {

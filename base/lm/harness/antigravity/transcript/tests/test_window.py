@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from base.lm.harness.antigravity.transcript.window import EntryParser
-from base.lm.harness.session.transcript.entries import AgentText, ToolResult
+from base.lm.harness.session.transcript.entries import AgentText, ToolCall, ToolResult
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
@@ -95,3 +95,91 @@ def test_tool_result_without_completion_stamp_does_not_take_next_turn_time() -> 
     assert isinstance(entries[0], ToolResult)
     assert entries[0].at is None
     assert entries[0].content == "done"
+
+
+def test_background_running_parallel_out_of_order_and_late_step_updates_pair_1_to_1() -> None:
+    rows = [
+        FileRow(
+            0,
+            100,
+            {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "step_index": 10,
+                "created_at": _STAMP,
+                "tool_calls": [
+                    {"name": "run_command", "args": {"CommandLine": "sleep 60"}},
+                ],
+            },
+        ),
+        FileRow(
+            100,
+            200,
+            {
+                "type": "GENERIC",
+                "status": "RUNNING",
+                "step_index": 11,
+                "created_at": _STAMP,
+                "content": "Tool is running as a background task with task id: c/task-11",
+            },
+        ),
+        FileRow(
+            200,
+            300,
+            {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "step_index": 12,
+                "created_at": _STAMP,
+                "tool_calls": [
+                    {"name": "read_file", "args": {"Path": "a.py"}},
+                    {"name": "read_file", "args": {"Path": "b.py"}},
+                ],
+            },
+        ),
+        FileRow(
+            300,
+            400,
+            {
+                "type": "GENERIC",
+                "status": "RUNNING",
+                "step_index": 11,
+                "created_at": _STAMP,
+                "content": "Tool is running as a background task with task id: c/task-11",
+            },
+        ),
+        FileRow(
+            400,
+            500,
+            {
+                "type": "GENERIC",
+                "status": "DONE",
+                "step_index": 14,
+                "created_at": _STAMP,
+                "content": "contents of b.py",
+            },
+        ),
+        FileRow(
+            500,
+            600,
+            {
+                "type": "GENERIC",
+                "status": "DONE",
+                "step_index": 13,
+                "created_at": _STAMP,
+                "content": "contents of a.py",
+            },
+        ),
+    ]
+
+    entries = EntryParser(UnreadRows()).entries(rows)
+    calls = [e for e in entries if isinstance(e, ToolCall)]
+    results = [e for e in entries if isinstance(e, ToolResult)]
+
+    assert [c.call_id for c in calls] == ["agy:0:call:0", "agy:200:call:0", "agy:200:call:1"]
+    assert [(r.call_id, r.content) for r in results] == [
+        ("agy:0:call:0", "Tool is running as a background task with task id: c/task-11"),
+        ("agy:0:call:0", "Tool is running as a background task with task id: c/task-11"),
+        ("agy:200:call:1", "contents of b.py"),
+        ("agy:200:call:0", "contents of a.py"),
+    ]

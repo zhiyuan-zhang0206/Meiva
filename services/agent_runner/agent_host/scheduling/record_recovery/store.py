@@ -214,8 +214,9 @@ class RecordStore:
                 harness=binding.harness,
                 count=timeline.untimed_rows,
             )
-        if settled is not None and timeline.matched:
-            settled(timeline.matched)
+        retired = tuple(dict.fromkeys((*timeline.matched, *timeline.sealed)))
+        if settled is not None and retired:
+            settled(retired)
         if timeline.head is not None and self._publish_head is not None:
             await self._publish_head(incarnation.agent_id, timeline.head)
         if usage is not None:
