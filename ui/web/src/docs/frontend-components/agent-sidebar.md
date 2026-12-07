@@ -117,15 +117,19 @@ Offline agents suppress the working title shimmer on the row and report their
 offline state in the hover peek card's status slot. Positive active shell,
 hidden worker, and schedule activity renders left-to-right as vertically centered SquareTerminal,
 Bot, and Clock icons in the row's trailing controls. Each top-level pill has 10px
-of padding at both ends, with additional leading indent for descendants.
-only Sub-Agents (`Bot`) displays its numeric count as a lower-right corner badge, while Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
+of leading padding (plus descendant indent) and a fixed 12px (`pr-3`) trailing
+padding, keeping activity icons horizontally aligned whether or not the row has
+an attention bar.
+Only Sub-Agents (`Bot`) displays its numeric count as a lower-right corner badge, while Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
 They select the agent, open the Inspector and focus the matching subsection
 after the live snapshot arrives. Attention state is decided by `agentAttention`
 (`lib/agents/agent-attention.ts`): on the sidebar row itself, both an unresolved
 structured question and `has_unread_user_messages` render a unified pending visual —
 a Sunset Orange (`--meiva-sunset-orange`, `#ED8755`) `2.5px × 14px` vertical bar
-(`data-testid="attention-bar"`) follows the activity icons with a 6px gap
-and uses the pill's 10px trailing inset. The pill stays non-positioned, keeping
+(`data-testid="attention-bar"`) positioned out of flow (`absolute right-[10px]`
+against the `relative` `<li>`, whose `6px` horizontal padding places the bar
+`4px` inside the pill's right edge with a `5.5px` gap from the `12px` trailing
+content boundary). The pill stays non-positioned, keeping
 `TreeGuides` visible. The list and row each contribute 6px of horizontal
 padding, giving the pill a 12px inset on both sides and clearing the 10px
 overlay scrollbar. The bar carries the specific `aria-label` and `title` (`Question awaiting an answer`
