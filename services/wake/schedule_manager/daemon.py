@@ -1,13 +1,12 @@
 # meiva:note
 # Schedule manager service for declarative single-round fires.
 #
-# Two resident sequential loops run under one `TaskGroup`: `reconcile` claims due
-# declarative fires, while `requests` acknowledges queued state changes. A loop failure cancels its sibling so the
-# supervisor can restart the service; durable run claims survive that restart.
+# The reconcile loop claims due declarative fires and reports progress to
+# /healthz. Durable run claims survive service restart.
 #
 # Runs on each schedule-capable machine from the home's own checkout. A checkout
 # that does not own the home refuses supervision because its children run that
-# checkout's code. Each loop reports its own progress to `/healthz`.
+# checkout's code.
 
 import asyncio
 import logging
@@ -17,8 +16,6 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TypeGuard
-
-from psycopg_pool import ConnectionPool
 
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.configuration import clock_config_from_boot
@@ -54,7 +51,6 @@ from base.sessions.env_forwarding import forward_env_dict
 from base.telemetry.pipeline_build import build_pipeline
 from base.telemetry.process_logging import init_gateway_process
 from services.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
-from services.wake.schedule_manager import requests
 from services.wake.schedule_manager.manager import POLL_INTERVAL_S, REPO_ROOT, ScheduleManager
 
 _log = logging.getLogger("services.wake.schedule_manager.daemon")
@@ -62,8 +58,6 @@ _log = logging.getLogger("services.wake.schedule_manager.daemon")
 # One reconcile can reap several sessions and launch several runners, each a
 # bounded backend call; a loop that has finished no round for this long is wedged.
 _LIVENESS_TIMEOUT_S = 300.0
-_REQUESTS_INTERVAL_S = 1.0
-# The two loops' concurrent statements, each in its own worker thread.
 _POOL_MAX_SIZE = 4
 
 
@@ -91,28 +85,13 @@ def _is_running(config: ConfigBoot, *, runtime: Path) -> bool:
     )
 
 
-async def run_loops(
-    pool: ConnectionPool, manager: ScheduleManager, liveness: LivenessGroup
-) -> None:
-    """Own the two resident loops; one that raises ends the process."""
-    reconcile_progress = liveness.register("reconcile", _LIVENESS_TIMEOUT_S)
-    requests_progress = liveness.register("requests", _LIVENESS_TIMEOUT_S)
+async def _run_reconcile(manager: ScheduleManager, liveness: LivenessGroup) -> None:
+    progress = liveness.register("reconcile", _LIVENESS_TIMEOUT_S)
 
     async def reconcile_round() -> None:
         await asyncio.to_thread(manager.reconcile)
 
-    async def requests_round() -> None:
-        await asyncio.to_thread(lambda: requests.consume_requests(pool, manager))
-
-    async with asyncio.TaskGroup() as loops:
-        loops.create_task(
-            round_loop.run_rounds("reconcile", reconcile_progress, POLL_INTERVAL_S, reconcile_round)
-        )
-        loops.create_task(
-            round_loop.run_rounds(
-                "requests", requests_progress, _REQUESTS_INTERVAL_S, requests_round
-            )
-        )
+    await round_loop.run_rounds("reconcile", progress, POLL_INTERVAL_S, reconcile_round)
 
 
 # meiva:note
@@ -250,7 +229,7 @@ async def run(
             clock=Clock(clock_config_from_boot(process_config), timers=SYSTEM_TIMERS),
             bus=bus,
         )
-        await run_loops(pool, manager, liveness)
+        await _run_reconcile(manager, liveness)
     finally:
         pool.close()
         await stop_health_server(health)
