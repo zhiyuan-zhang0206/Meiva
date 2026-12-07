@@ -19,7 +19,11 @@ from base.lm.harness.antigravity.mapping import (
     OutputProjection,
 )
 from base.lm.harness.antigravity.subagents import Child, parent_spawns, parse_child
-from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, transcript_path
+from base.lm.harness.antigravity.transcript.snapshot import (
+    IncrementalTranscriptReader,
+    TranscriptSnapshot,
+    transcript_path,
+)
 from base.lm.harness.events import BridgeEvent
 from base.lm.harness.session.transcript.record_file import RecordFile
 from base.log import logger
@@ -28,12 +32,19 @@ from base.log import logger
 @dataclass(slots=True)
 class SubagentReader:
     home: Path | None
+    reader: IncrementalTranscriptReader = field(default_factory=IncrementalTranscriptReader)
     _warned: set[str] = field(default_factory=set)
     _deferred: dict[int, NativeReply] = field(default_factory=dict[int, NativeReply])
 
+    def read_transcript(self, session_id: str | None) -> TranscriptSnapshot:
+        return self.reader.for_session(session_id, home=self.home)
+
+    def reset_transcript(self) -> None:
+        self.reader.reset()
+
     def defer_replies(self, projection: OutputProjection | None, session_id: str | None) -> None:
         if projection is not None and session_id is not None:
-            transcript = TranscriptSnapshot.for_session(session_id, home=self.home)
+            transcript = self.read_transcript(session_id)
             for reply in projection.background_replies(transcript, session_id, None):
                 self._deferred[reply.record_start] = reply
 
@@ -50,6 +61,7 @@ class SubagentReader:
     def replay_idle(
         self, idle: IdleReplies, projection: OutputProjection | None, session_id: str | None
     ) -> tuple[OutputProjection | None, tuple[NativeReply, ...], bool] | None:
+        idle.reader = self.reader
         current = idle.replay(projection, session_id, self, home=self.home)
         deferred = self._registered_replies(session_id)
         if current is not None:
@@ -67,7 +79,7 @@ class SubagentReader:
         if signature is None or (signature == turn.parent_signature and not retry):
             return None
         turn.parent_signature = signature
-        return TranscriptSnapshot.read(path)
+        return self.reader.read(path)
 
     def observe_parent(
         self,

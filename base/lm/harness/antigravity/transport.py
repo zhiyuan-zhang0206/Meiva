@@ -7,6 +7,8 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import httpx
+
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness.antigravity.config import (
@@ -17,11 +19,12 @@ from base.lm.harness.antigravity.config import (
 from base.lm.harness.antigravity.rpc import (
     LIVE_SUBMIT_TIMEOUT_SECONDS,
     AntigravityServer,
-    antigravity_rpc_async,
     find_process_rpc_server,
     first_live_descendant,
     probe_descendant,
+    read_descendant_snapshot,
     read_trajectory,
+    read_trajectory_summaries,
 )
 from base.lm.harness.antigravity.timing_store import store_timings
 from base.lm.harness.antigravity.trajectory import (
@@ -30,7 +33,6 @@ from base.lm.harness.antigravity.trajectory import (
     descendant_ids,
     direct_child_descendants,
     is_unkilled_descendant,
-    trajectory_summaries,
 )
 from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
@@ -118,8 +120,10 @@ class AgyTransport:
         self._agent_id: int | None = None
         self._spawn_ms = 0.0
         self._rpc_server: AntigravityServer | None = None
+        self._rpc_client: httpx.AsyncClient | None = None
         self._last_live_descendant: tuple[str, str] | None = None
         self._descendant_cache: tuple[str, float, DescendantSnapshot] | None = None
+        self._descendant_lock = asyncio.Lock()
         self._background_epoch = 0
         self._background_sample: WaitSample | None = None
         self._parent_sample: WaitSample | None = None
@@ -284,12 +288,19 @@ class AgyTransport:
         except OSError:
             return False
 
+    def _http_client(self) -> httpx.AsyncClient:
+        if self._closing:
+            raise TransportClosedError("agy is not running")
+        if self._rpc_client is None:
+            self._rpc_client = httpx.AsyncClient(trust_env=False)
+        return self._rpc_client
+
     # meiva:note
     # The live state of the conversation: `GetCascadeTrajectory` exposes both the top-level run status
     # and child-step statuses while stdout is silent. An unexpected shape raises `AgyInterfaceError`.
     async def trajectory(self, *, conversation_id: str | None = None) -> Trajectory:
         server, target_conversation = await self._rpc_target(conversation_id)
-        trajectory = await read_trajectory(server, target_conversation)
+        trajectory = await read_trajectory(server, target_conversation, client=self._http_client())
         try:
             record = self._timing_record(target_conversation)
             if record is not None:
@@ -367,7 +378,7 @@ class AgyTransport:
         try:
             async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
                 server, target = await self._rpc_target(target)
-                parent = await read_trajectory(server, target)
+                parent = await read_trajectory(server, target, client=self._http_client())
                 if self._probe_current(key):
                     idle = parent.is_idle_without_planner()
                     self._remember_parent(key, idle=idle)
@@ -420,7 +431,7 @@ class AgyTransport:
             return until
         if not await self._has_live_descendant(key, server, target) or not self._probe_current(key):
             return None
-        parent = await read_trajectory(server, target)
+        parent = await read_trajectory(server, target, client=self._http_client())
         if not self._probe_current(key):
             return None
         idle = parent.is_idle_without_planner()
@@ -432,13 +443,13 @@ class AgyTransport:
     ) -> bool:
         cached = self._last_live_descendant
         self._last_live_descendant = None
-        summaries = trajectory_summaries(
-            await antigravity_rpc_async("GetAllCascadeTrajectories", {}, server=server)
-        )
+        client = self._http_client()
+        summaries = await read_trajectory_summaries(server, client=client)
+        direct_snap = await asyncio.to_thread(direct_child_descendants, summaries, parent)
         self._descendant_cache = (
             parent,
             self._clock.monotonic(),
-            direct_child_descendants(summaries, parent),
+            direct_snap,
         )
         previous = (
             cached[1]
@@ -450,17 +461,25 @@ class AgyTransport:
         timeout = self._config.descendant_rpc_timeout_seconds
         if not self._probe_current(key):
             return False
-        if previous is not None and await probe_descendant(server, previous, timeout):
+        if previous is not None and await probe_descendant(
+            server, previous, timeout, client=client
+        ):
             child = previous
         elif self._probe_current(key):
+            candidates = await asyncio.to_thread(
+                descendant_ids,
+                summaries,
+                parent,
+                self._config.max_idle_descendant_probes,
+                skip=previous,
+            )
             child = await first_live_descendant(
                 server,
-                descendant_ids(
-                    summaries, parent, self._config.max_idle_descendant_probes, skip=previous
-                ),
+                candidates,
                 concurrency=self._config.descendant_rpc_concurrency,
                 timeout=timeout,
                 current=lambda: self._probe_current(key),
+                client=client,
             )
         else:
             return False
@@ -469,26 +488,33 @@ class AgyTransport:
         self._last_live_descendant = (parent, child)
         return True
 
+    def _cached_descendant(self, target: str, max_age: float) -> DescendantSnapshot | None:
+        if max_age <= 0.0 or self._descendant_cache is None:
+            return None
+        cached_parent, cached_at, cached_snap = self._descendant_cache
+        if cached_parent == target and (self._clock.monotonic() - cached_at) < max_age:
+            return cached_snap
+        return None
+
     async def descendant_snapshot(
         self, *, conversation_id: str | None = None, max_age: float = 0.0
     ) -> DescendantSnapshot:
         target = conversation_id or self.conversation_id
-        if target and max_age > 0.0 and self._descendant_cache is not None:
-            cached_parent, cached_at, cached_snap = self._descendant_cache
-            if cached_parent == target and (self._clock.monotonic() - cached_at) < max_age:
-                return cached_snap
-        server, resolved = await self._rpc_target(conversation_id)
-        summaries = trajectory_summaries(
-            await antigravity_rpc_async(
-                "GetAllCascadeTrajectories",
-                {},
-                server=server,
+        if target and (cached := self._cached_descendant(target, max_age)) is not None:
+            return cached
+        async with self._descendant_lock:
+            target = conversation_id or self.conversation_id
+            if target and (cached := self._cached_descendant(target, max_age)) is not None:
+                return cached
+            server, resolved = await self._rpc_target(conversation_id)
+            snap = await read_descendant_snapshot(
+                server,
+                resolved,
                 timeout=self._config.descendant_rpc_timeout_seconds,
+                client=self._http_client(),
             )
-        )
-        snap = direct_child_descendants(summaries, resolved)
-        self._descendant_cache = (resolved, self._clock.monotonic(), snap)
-        return snap
+            self._descendant_cache = (resolved, self._clock.monotonic(), snap)
+            return snap
 
     async def _rpc_target(self, conversation_id: str | None) -> tuple[AntigravityServer, str]:
         pid = self.pid
@@ -531,6 +557,9 @@ class AgyTransport:
                 try:
                     await self.acp.close(broken=broken, agent_id=agent_id)
                 finally:
+                    client, self._rpc_client = self._rpc_client, None
+                    if client is not None:
+                        await client.aclose()
                     self._rpc_server = None
                     self._last_live_descendant = None
                     self._descendant_cache = None

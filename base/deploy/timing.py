@@ -41,6 +41,7 @@ from base.host.db_authority import unit
 WEDGED_AGE_SEC = 2400.0
 EXEC_NODE_TIMEOUT_S = 1200.0
 LLM_RETRY_BUDGET_ESTIMATE_S = 770.0
+LIVE_SEAL_SOFT_BUDGET_S = 1.2
 
 
 @dataclass(frozen=True)
@@ -210,6 +211,13 @@ CLOCKS: dict[str, Clock] = {
         "stop",
         lambda: stop.STOP_MARGIN_S,
         "root's TERM window for a unit with a declared shutdown ceiling: ceiling plus this margin",
+    ),
+    "LIVE_SEAL_SOFT_BUDGET_S": Clock(
+        "live-seal",
+        LIVE_SEAL_SOFT_BUDGET_S,
+        "soft transaction-boundary ceiling for OwnerRecordRecovery.seal_live inside "
+        "ExternalDrafts.flush_completed; strictly below TIMELINE_DRAIN_SECONDS (2.5s) so "
+        "multi-batch sidecars yield cleanly instead of cancelling in-flight Postgres queries",
     ),
 }
 
