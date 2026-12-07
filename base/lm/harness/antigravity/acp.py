@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.delivery import InputBlock, TextBlock
@@ -213,6 +214,179 @@ class PlannerRowCodec:
             return ()
         return tuple(cls.tokens(row) for row in rows)
 
+    @staticmethod
+    def streamed_remainder(streamed: str, text: str) -> str | None:
+        norm_streamed = streamed.replace("\r\n", "\n")
+        norm_text = text.replace("\r\n", "\n")
+        if norm_text == norm_streamed or norm_text.strip() == norm_streamed.strip():
+            return ""
+        if not norm_streamed.strip():
+            return norm_text
+        if norm_text.startswith(norm_streamed):
+            return norm_text[len(norm_streamed) :]
+        stripped = norm_streamed.lstrip()
+        if norm_text.startswith(stripped):
+            return norm_text[len(stripped) :]
+        return None
+
+    @staticmethod
+    def consume_pending_text(pending: deque[dict[str, object]], remainder: str) -> bool:
+        target = remainder.replace("\r\n", "\n").strip()
+        frames = list(pending)
+        index = 0
+        if target:
+            built = ""
+            matched = False
+            while index < len(frames):
+                frame = frames[index]
+                if frame.get("sessionUpdate") != "agent_message_chunk":
+                    break
+                candidate = built + content_text(frame.get("content")).replace("\r\n", "\n")
+                if not target.startswith(candidate.strip()):
+                    break
+                built = candidate
+                index += 1
+                if built.strip() == target:
+                    matched = True
+                    break
+            if not matched:
+                return False
+        while index < len(frames):
+            frame = frames[index]
+            if frame.get("sessionUpdate") != "agent_message_chunk":
+                break
+            if content_text(frame.get("content")).strip():
+                break
+            index += 1
+        for _ in range(index):
+            _ = pending.popleft()
+        return True
+
+    @staticmethod
+    def reconcile_unseen_unkeyed(
+        unseen: list[str],
+        candidates: Sequence[tuple[Evidence, str]],
+        seen: set[Evidence],
+    ) -> None:
+        cursor = 0
+        while unseen and cursor < len(candidates):
+            expected = unseen[0].replace("\r\n", "\n").strip()
+            matched = False
+            for idx in range(cursor, len(candidates)):
+                evidence, text = candidates[idx]
+                if text.replace("\r\n", "\n").strip() == expected:
+                    seen.add(evidence)
+                    _ = unseen.pop(0)
+                    cursor = idx + 1
+                    matched = True
+                    break
+            if not matched:
+                break
+
 
 def _nonnegative_tokens(value: object) -> int:
     return value if type(value) is int and value >= 0 else 0
+
+
+@dataclass(frozen=True, slots=True)
+class PromptUsage:
+    input: int
+    output: int
+    cached_read: int
+    cached_write: int
+    thought: int
+    thought_is_additional: bool = False
+
+    @classmethod
+    def from_result(cls, usage: object) -> PromptUsage | None:
+        if not is_object_dict(usage) or not all(
+            type(usage.get(name)) is int for name in ("inputTokens", "outputTokens")
+        ):
+            return None
+        report = cls(
+            _nonnegative_tokens(usage.get("inputTokens")),
+            _nonnegative_tokens(usage.get("outputTokens")),
+            _nonnegative_tokens(usage.get("cachedReadTokens")),
+            _nonnegative_tokens(usage.get("cachedWriteTokens")),
+            _nonnegative_tokens(usage.get("thoughtTokens")),
+        )
+        total = usage.get("totalTokens")
+        input_total = report.input + report.cached_read + report.cached_write
+        if (
+            report.thought
+            and type(total) is int
+            and total == input_total + report.output + report.thought
+        ):
+            return replace(report, thought_is_additional=True)
+        return report
+
+    @property
+    def additional_thought(self) -> int:
+        return self.thought if self.thought_is_additional else 0
+
+    def billed(self) -> Usage:
+        return Usage(
+            self.input + self.cached_read + self.cached_write,
+            self.output + self.additional_thought,
+            self.cached_write,
+            self.cached_read,
+        )
+
+    def visible(self) -> Usage:
+        return Usage(
+            self.input + self.cached_read, self.output, cache_read_input_tokens=self.cached_read
+        )
+
+    @classmethod
+    def covers_cumulative(
+        cls, reports: Sequence[PromptUsage], steps: Sequence[Usage], recorded: Usage
+    ) -> bool:
+        return (
+            bool(reports)
+            and reports[-1].visible() == recorded
+            and all(
+                _end_of_span(report.visible(), steps[:-1], 0) is not None for report in reports[:-1]
+            )
+        )
+
+    @classmethod
+    def covers_disjoint(cls, reports: Sequence[PromptUsage], steps: Sequence[Usage]) -> bool:
+        cursor = 0
+        for report in reports:
+            end = _end_of_span(report.visible(), steps, cursor)
+            if end is None:
+                return False
+            cursor = end
+        return cursor == len(steps)
+
+    @classmethod
+    def matched_extras(cls, reports: Sequence[PromptUsage], steps: Sequence[Usage]) -> Usage:
+        cursor = 0
+        extras = Usage()
+        for report in reports:
+            match = _match_usage(report.visible(), steps, cursor)
+            if match is not None:
+                cursor = match
+                extras += Usage(report.cached_write, report.additional_thought, report.cached_write)
+        return extras
+
+
+def _end_of_span(target: Usage, steps: Sequence[Usage], start: int) -> int | None:
+    running = Usage()
+    for index in range(start, len(steps)):
+        running += steps[index]
+        if running == target:
+            return index + 1
+    return None
+
+
+def _match_usage(target: Usage, steps: Sequence[Usage], cursor: int) -> int | None:
+    for start in range(cursor, len(steps)):
+        running = Usage()
+        for end in range(start, len(steps)):
+            running += steps[end]
+            if running == target:
+                return end + 1
+            if running.input_tokens > target.input_tokens:
+                break
+    return None

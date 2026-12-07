@@ -569,6 +569,7 @@ def hold_prompt(transcript: Path, command: str, request: int) -> None:
             lambda: frame({"id": request, "error": {"code": -32603, "message": "provider fault"}}),
         )
     if command == "reactive":
+        record(transcript, planner_row("Parked until the tool completes"))
         reactive_reply()
     if command == "hold-no-stdin":
         threading.Event().wait()
