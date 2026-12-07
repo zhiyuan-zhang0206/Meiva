@@ -40,8 +40,11 @@ def compaction_reminder(path: Path) -> str:
 
 
 DEFAULT_OVERLAPS: tuple[str, ...] = (
-    "Use your native tools for files, shell commands, search, background commands, monitors, "
-    "and timers or wake-ups; Meiva does not provide separate ones.",
+    "Use your native tools for files, shell commands, search, and in-turn background "
+    "commands, monitors, or timers. For long-running commands or scheduled/periodic checks "
+    "that should outlive the turn, prefer `meiva.shell.run_background` and "
+    "`meiva.schedules` — they stay visible in the Inspector, survive harness restarts, and "
+    "notify you automatically when done.",
     "For a one-off delegation within your turn (searching code, reading a batch of files, "
     "checking several things in parallel) whose result comes back into your current context, "
     "use your CLI's own subagent or task tool. It has no agent id or inbox, other agents and "
@@ -297,12 +300,13 @@ class Handoff:
             *self._python_example_lines(),
             "```",
             "",
-            "For background work that uses the SDK, call `meiva.shell.run_background` from "
-            "the live session with an explicit timeout. Meiva launches a managed shell with your "
-            "agent identity. A process orphaned by your native command tool can keep the "
-            "harness handle in its environment while losing the process ancestry required to "
-            "use it. To switch your harness, save a handoff that names who will wake whom, "
-            "on what event, and where to resume. Run "
+            "For long-running background commands (and especially background work that uses the "
+            "SDK), prefer `meiva.shell.run_background` from the live session with an explicit "
+            "timeout. Meiva launches a managed shell with your agent identity that stays visible "
+            "in the Inspector and notifies you when it exits; a process orphaned by your native "
+            "command tool can keep the harness handle in its environment while losing the process "
+            "ancestry required to use it. To switch your harness, save a handoff that names who "
+            "will wake whom, on what event, and where to resume. Run "
             "`meiva agents restart <id> --source agent:<id> --at-turn-end --message <handoff> "
             "--config <json>` with a compatible model and effort. End your turn after the receipt.",
             "",
