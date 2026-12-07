@@ -27,8 +27,10 @@ SHELL_SEMANTICS: tuple[str, ...] = (
     "`run_command` runs non-interactively with stdin closed (`/dev/null`) under modern GNU "
     "bash. Commands that read stdin (like `cat` or `wc` without an input file or pipe) receive "
     "an immediate EOF rather than hanging.",
-    "A background process started with `&` is killed when your turn ends. Start anything "
-    "that must outlive the turn with `setsid nohup … &` or inside tmux.",
+    "A background process started with `&` is killed when your turn ends. For work that "
+    "should outlive the turn, prefer `meiva.shell.run_background` (visible in the "
+    "Inspector, survives restarts, and notifies you on exit) or `meiva.schedules` for "
+    "timed or periodic checks.",
     "A fresh `\"$MEIVA_PYTHON\" -c 'import meiva; ...'` command attaches your agent identity "
     "and loads the SDK plugin surface on first use (~5-15s on cold start): pass "
     "`WaitMsBeforeAsync=10000` on synchronous `meiva.*` commands and batch related SDK "

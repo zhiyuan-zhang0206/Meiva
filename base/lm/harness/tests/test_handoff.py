@@ -93,13 +93,13 @@ def test_defaults_cover_the_boundary_and_reporting_rules(tmp_path: Path) -> None
         home=tmp_path / "home",
     ).render()
     assert "meiva.files" not in text
-    assert "meiva.schedules" not in text
     assert "meiva.watcher" not in text
     assert "meiva.agents" in text
     assert "meiva.self" in text
     assert "terminate" in text
     assert "Use your native tools for files" in text
-    assert "timers or wake-ups" in text
+    assert "in-turn background commands, monitors, or timers" in text
+    assert "prefer `meiva.shell.run_background` and `meiva.schedules`" in text
     assert "`meiva.agents.spawn`" in text
     assert "State what you did and the evidence for it" in text
 
@@ -142,7 +142,7 @@ def test_with_contributions_filters_by_harness_and_deduplicates(tmp_path: Path) 
     )
     merged = base.with_contributions(contributions, harness=Harness.CODEX)
     text = merged.render()
-    assert "meiva.schedules" in text
+    assert "`meiva.schedules` — run scheduled work" in text
     assert "duplicate should be ignored" not in text
     assert "meiva.agy_only" not in text
     assert "Report progress to your agreed delegator." in text
