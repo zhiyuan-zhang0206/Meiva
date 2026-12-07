@@ -16,8 +16,8 @@ from base.lm.harness.antigravity.acp import (
     planner_block_key,
 )
 from base.lm.harness.antigravity.subagents import addressed_child
+from base.lm.harness.antigravity.transcript import snapshot as transcript_snapshot
 from base.lm.harness.antigravity.transcript.input_store import row_input_key
-from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, transcript_path
 from base.lm.harness.events import (
     AssistantText,
     HarnessCause,
@@ -373,7 +373,10 @@ class OutputProjection:
         return notice if boundary is not None and boundary.excludes(step, notice) else None
 
     def background_replies(
-        self, transcript: TranscriptSnapshot, session_id: str | None, subagents: ChildLookup | None
+        self,
+        transcript: transcript_snapshot.TranscriptSnapshot,
+        session_id: str | None,
+        subagents: ChildLookup | None,
     ) -> Iterator[NativeReply]:
         deferring = subagents is None
         pending: dict[BackgroundNotice, list[PlannerRow]] = {}
@@ -735,6 +738,7 @@ class IdleReplies:
     max_buffered_events: int
     pending: bool = False
     startup_prefix: RecordPrefix | None = None
+    reader: transcript_snapshot.IncrementalTranscriptReader | None = None
     _signature: tuple[int, ...] | None = None
     _frames: deque[Frame] = field(init=False)
     _unregistered: tuple[BackgroundNotice, ...] = ()
@@ -779,16 +783,17 @@ class IdleReplies:
 
     def changed(
         self, session_id: str | None, *, home: Path | None, projecting: bool
-    ) -> TranscriptSnapshot | None:
+    ) -> transcript_snapshot.TranscriptSnapshot | None:
         if not (self.pending or projecting) or session_id is None:
             return None
-        path = transcript_path(session_id, home=home)
+        path = transcript_snapshot.transcript_path(session_id, home=home)
         if path is None:
             return None
         signature = RecordFile(path).watch_signature()
         if signature is None or signature == self._signature:
             return None
-        transcript = TranscriptSnapshot.read(path, prefix=self.startup_prefix)
+        read = self.reader.read if self.reader else transcript_snapshot.TranscriptSnapshot.read
+        transcript = read(path, prefix=self.startup_prefix)
         if transcript.file_id is None:
             return None
         self._signature = signature
