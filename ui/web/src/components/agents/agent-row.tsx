@@ -209,7 +209,7 @@ export function AgentRow({
           <div
             className={cn(
               FLEX,
-              "agent-row-pill w-full items-center pr-2.5 font-mono text-xs leading-4",
+              "agent-row-pill w-full items-center pr-3 font-mono text-xs leading-4",
               active && "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground",
             )}
             style={{ paddingLeft: `min(${10 + indentPx}px, 30%)` }}
@@ -310,7 +310,7 @@ export function AgentRow({
                 aria-label={replyLabel}
                 title={replyLabel}
                 data-testid="attention-bar"
-                className="ml-1.5 h-3.5 w-[2.5px] shrink-0 rounded-full bg-meiva-sunset-orange"
+                className="pointer-events-none absolute right-[10px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full bg-meiva-sunset-orange"
               />
             ) : null}
           </div>

@@ -401,7 +401,7 @@ describe("AgentRow attention indicator", () => {
     expect(screen.queryByTestId("attention-bar")).toBeNull();
     expect(screen.queryByTestId("attention-slot")).toBeNull();
     const pill = container.querySelector(".agent-row-pill")!;
-    expect(pill.classList.contains("pr-2.5")).toBe(true);
+    expect(pill.classList.contains("pr-3")).toBe(true);
     expect(pill.classList.contains("relative")).toBe(false);
     const title = screen.getByText("#1");
     expect(title.classList.contains("text-foreground")).toBe(false);
@@ -414,11 +414,17 @@ describe("AgentRow attention indicator", () => {
     expect(bar).toBe(screen.getByTestId("attention-bar"));
     expect(bar.title).toBe("Unread update from the agent");
     expect(bar.parentElement).toBe(container.querySelector(".agent-row-pill"));
-    expect(bar.className).toContain("ml-1.5");
-    expect(bar.className).toContain("shrink-0");
+    expect(bar.className).toContain("pointer-events-none");
+    expect(bar.className).toContain("absolute");
+    expect(bar.className).toContain("right-[10px]");
+    expect(bar.className).toContain("top-1/2");
+    expect(bar.className).toContain("-translate-y-1/2");
     expect(bar.className).toContain("w-[2.5px]");
     expect(bar.className).toContain("h-3.5");
     expect(bar.className).toContain("bg-meiva-sunset-orange");
+    expect(bar.className).not.toContain("ml-1.5");
+    expect(bar.className).not.toContain("shrink-0");
+    expect(container.querySelector(".agent-row-pill")!.classList.contains("pr-3")).toBe(true);
     expect(bar.querySelector("svg")).toBeNull();
     expect(bar.childElementCount).toBe(0);
     expect(container.querySelectorAll('[role="img"]')).toHaveLength(1);
