@@ -14,6 +14,10 @@ type DescendantFetcher = Callable[
 ]
 type TaskSpawner = Callable[[Coroutine[object, object, None]], asyncio.Task[None]]
 
+# meiva:link base/lm/harness/antigravity/docs/antigravity.md
+_DESCENDANT_BACKOFF_CAP_MULTIPLIER = 6
+_DESCENDANT_BACKOFF_MAX_SHIFT = 3
+
 
 class BackgroundTracker:
     def __init__(
@@ -38,6 +42,7 @@ class BackgroundTracker:
         self._descendant_refresh_interval = descendant_refresh_interval
         self._descendant_task: asyncio.Task[None] | None = None
         self._last_descendant_refresh: float | None = None
+        self._unchanged_descendant_refreshes = 0
         self._verify_descendants = False
         self._changed = asyncio.Event()
 
@@ -134,6 +139,7 @@ class BackgroundTracker:
         if changed:
             self._updated(now, invalidate_wait=sched_changed)
         if self._state.subagents is not before_subagents:
+            self._unchanged_descendant_refreshes = 0
             self.maybe_refresh_descendants()
 
     def observe_launched_command(
@@ -172,6 +178,7 @@ class BackgroundTracker:
             for entry in self._state.subagents.entries
         ):
             self._verify_descendants = True
+            self._unchanged_descendant_refreshes = 0
             self.maybe_refresh_descendants()
 
     def reconcile_descendants(
@@ -181,7 +188,19 @@ class BackgroundTracker:
         before = self._state
         self._state = before.reconcile_subagent_descendants(counts, active_direct, now=now)
         if self._state is not before:
+            self._unchanged_descendant_refreshes = 0
             self._updated(now)
+        else:
+            self._unchanged_descendant_refreshes = min(
+                self._unchanged_descendant_refreshes + 1, _DESCENDANT_BACKOFF_MAX_SHIFT
+            )
+
+    def _descendant_interval(self) -> float:
+        factor = min(
+            1 << min(self._unchanged_descendant_refreshes, _DESCENDANT_BACKOFF_MAX_SHIFT),
+            _DESCENDANT_BACKOFF_CAP_MULTIPLIER,
+        )
+        return self._descendant_refresh_interval * factor
 
     def maybe_refresh_descendants(self) -> None:
         if self._spawn is None or self._fetch_descendants is None:
@@ -196,7 +215,7 @@ class BackgroundTracker:
         if (
             not self._verify_descendants
             and self._last_descendant_refresh is not None
-            and (mono - self._last_descendant_refresh) < self._descendant_refresh_interval
+            and (mono - self._last_descendant_refresh) < self._descendant_interval()
         ):
             return
         verify = self._verify_descendants
@@ -221,6 +240,7 @@ class BackgroundTracker:
 
     def cancel_refresh(self) -> None:
         self._verify_descendants = False
+        self._unchanged_descendant_refreshes = 0
         task, self._descendant_task = self._descendant_task, None
         if task is not None and not task.done() and task is not asyncio.current_task():
             _ = task.cancel()
@@ -243,6 +263,7 @@ class BackgroundTracker:
     def retire(self) -> tuple[BackgroundItem, ...]:
         self.cancel_refresh()
         self._last_descendant_refresh = None
+        self._unchanged_descendant_refreshes = 0
         lost = self._state.pending_at(self._now())
         self._state = self._state.cleared()
         self._changed.set()

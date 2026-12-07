@@ -19,11 +19,7 @@ from base.lm.harness.antigravity.foreground import (
     observe_foreground_stall,
     unwritten,
 )
-from base.lm.harness.antigravity.mapping import (
-    IdleReplies,
-    NativeReply,
-    OutputProjection,
-)
+from base.lm.harness.antigravity.mapping import IdleReplies, NativeReply, OutputProjection
 from base.lm.harness.antigravity.reconciliation.opening import AgyOpening, SessionCleanup
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
 from base.lm.harness.antigravity.subagent_files import SubagentReader
@@ -94,31 +90,26 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         count_prefix: PrefixReader = TranscriptSnapshot.count_prefix,
     ) -> None:
         super().__init__(
-            config,
-            binding=binding,
-            probe=probe,
-            totals=SessionTotals(cost_usd=None),
-            clock=clock,
+            config, binding=binding, probe=probe, totals=SessionTotals(cost_usd=None), clock=clock
         )
         self._environ = dict(environ) if environ else None
-        self._home = (
-            agy_home(home, environ)
-            if home is not None or (environ and environ.get("HOME"))
-            else None
+        has_home = home is not None or bool(environ and environ.get("HOME"))
+        self._home = agy_home(home, environ) if has_home else None
+        self._opening, self._closing = (
+            AgyOpening(transport_factory, self._home, count_prefix),
+            SessionCleanup(),
         )
-        self._opening = AgyOpening(transport_factory, self._home, count_prefix)
-        self._closing = SessionCleanup()
         self._transport: AgyTransport | None = None
-        self._transport_failed = False
-        self._recycle_when_idle = False
+        self._transport_failed = self._recycle_when_idle = False
         self._retirement: asyncio.Task[None] | None = None
         self._retirement_error: Exception | None = None
         self._prompt_turn: PromptTurn | None = None
         self._projection: OutputProjection | None = None
-        self._tools = ToolUpdates()
-        self._idle_replies = IdleReplies(0, config.max_buffered_events)
-        self._adopted: set[str] = set()
-        self._subagents = SubagentReader(self._home)
+        self._tools, self._adopted = ToolUpdates(), set[str]()
+        self._idle_replies, self._subagents = (
+            IdleReplies(0, config.max_buffered_events),
+            SubagentReader(self._home),
+        )
         self._background = BackgroundTracker(
             BackgroundState.configured(
                 max_timer_seconds=config.max_schedule_timer_seconds,
@@ -208,6 +199,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     async def _close(self, reason: str) -> None:
         self._timing_refresh.cancel()
         self._background.cancel_refresh()
+        self._subagents.reset_transcript()
         if self._prompt_turn is not None:
             self._prompt_turn.finished.set()
         if (ticket := self._active) is not None:
@@ -331,7 +323,14 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 transport = await self._open_transport(self._session_id)
             pid = transport.pid
             self._baseline = self._probe.tool_processes(pid) if pid is not None else {}
-            turn = PromptTurn(ticket, len(self._transcript().rows))
+            turn = PromptTurn(
+                ticket,
+                len(
+                    (
+                        await asyncio.to_thread(self._subagents.read_transcript, self._session_id)
+                    ).rows
+                ),
+            )
             if self._projection is None:
                 required = self._resume_projection or self._subagents.has_children(self._session_id)
                 self._projection = OutputProjection(turn.transcript_offset, fences_replay=required)
@@ -347,9 +346,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 if transport is not None and self._prompt_turn is not None:
                     self._retire_transport(transport, exc)
                 else:
-                    self._apply(
-                        self._ledger.rejected(ticket.input_key, f"agy ACP startup failed: {exc}")
-                    )
+                    msg = f"agy ACP startup failed: {exc}"
+                    self._apply(self._ledger.rejected(ticket.input_key, msg))
                     self._fail_turn(ticket, exc)
         finally:
             ticket.interrupt_ready.set()
@@ -389,9 +387,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         transport, turn = self._transport, self._prompt_turn
         pid = transport.pid if transport is not None else None
         if ticket is None or turn is None or transport is None or pid is None:
-            return unobserved_cancel(
-                turn_id=turn_id, cli_pid=pid, cli_alive=transport.alive if transport else None
-            )
+            cli_alive = transport.alive if transport else None
+            return unobserved_cancel(turn_id=turn_id, cli_pid=pid, cli_alive=cli_alive)
         observed = self._probe.tool_processes(pid)
         spawned = spawned_since(observed, self._baseline)
         started = self._monotonic()
@@ -439,13 +436,13 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if self._transport is not transport or self._closed:
             return
         self._transport = None
-        self._transport_failed = error is not None
-        self._recycle_when_idle = False
+        self._transport_failed, self._recycle_when_idle = error is not None, False
         self._timing_refresh.cancel()
         self._lose_background(self._background.retire())
         self._tools.clear()
         self._subagents.defer_replies(self._projection if error is None else None, self._session_id)
         self._projection = None
+        self._subagents.reset_transcript()
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events)
         if error is not None:
             self._emit(transport.stream_failure(error, generation=self.generation))
@@ -685,7 +682,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             self._retire_transport(transport)
 
     def _transcript(self) -> TranscriptSnapshot:
-        return TranscriptSnapshot.for_session(self._session_id, home=self._home)
+        return self._subagents.read_transcript(self._session_id)
 
     async def _watch(self, transport: AgyTransport, generation: int) -> None:
         while self._transport is transport and self._ledger.accepts(generation):
@@ -693,6 +690,10 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             if self._transport is not transport or not await transport.acp.watch_stdout():
                 return
             transport.observe_children()
+            if self._session_id is not None:
+                _ = await asyncio.to_thread(self._subagents.read_transcript, self._session_id)
+                if self._transport is not transport or not self._ledger.accepts(generation):
+                    return
             self._watch_output()
             turn = self._prompt_turn
             if turn is not None:
@@ -782,10 +783,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         )
 
     async def waiting_on_background(self, turn_ids: Collection[str]) -> bool:
-        return await confirm_background_wait(self._open_prompt, turn_ids, self._wait_until)
-
-    def _wait_until(self, turn_id: str) -> float | None:
-        return self._background.confirmed_wait_until(turn_id)
+        return await confirm_background_wait(
+            self._open_prompt, turn_ids, self._background.confirmed_wait_until
+        )
 
     def _open_prompt(self) -> OpenPrompt:
         return self._live_transport(), self._prompt_turn

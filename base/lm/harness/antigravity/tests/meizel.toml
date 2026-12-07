@@ -15,4 +15,5 @@ exports = ["fake_agy.py", "support.py"]
 "test_timer_replies.py" = ["support.py"]
 "test_transport.py" = ["fake_agy.py", "support.py"]
 
+"test_event_loop_latency.py" = ["fake_agy.py"]
 "test_startup_prefix.py" = ["support.py"]

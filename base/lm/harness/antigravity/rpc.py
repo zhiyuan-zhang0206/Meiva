@@ -18,7 +18,14 @@ import psutil
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.lm.harness.antigravity.trajectory import RunStatus, Trajectory, parse_trajectory
+from base.lm.harness.antigravity.trajectory import (
+    DescendantSnapshot,
+    RunStatus,
+    Trajectory,
+    direct_child_descendants,
+    parse_trajectory,
+    trajectory_summaries,
+)
 
 __all__ = [
     "AGY_VERSION_PREMISE",
@@ -209,25 +216,40 @@ def _rpc_object(method: str, content: bytes) -> dict[str, object]:
     return parsed
 
 
+async def _post_rpc_bytes(
+    method: str,
+    payload: Mapping[str, object],
+    *,
+    server: AntigravityServer,
+    timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
+    client: httpx.AsyncClient | None = None,
+) -> bytes:
+    url = f"http://{server.address}{_ANTIGRAVITY_SERVICE_PREFIX}{method}"
+    body, headers = _rpc_request(payload, server)
+    try:
+        async with asyncio.timeout(timeout):
+            if client is not None:
+                response = await client.post(url, content=body, headers=headers, timeout=timeout)
+                _ = response.raise_for_status()
+                return response.content
+            async with httpx.AsyncClient(trust_env=False, timeout=timeout) as owned:
+                response = await owned.post(url, content=body, headers=headers)
+                _ = response.raise_for_status()
+                return response.content
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Antigravity {method} HTTP request failed: {exc}") from exc
+
+
 async def antigravity_rpc_async(
     method: str,
     payload: Mapping[str, object],
     *,
     server: AntigravityServer,
     timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
+    client: httpx.AsyncClient | None = None,
 ) -> dict[str, object]:
-    url = f"http://{server.address}{_ANTIGRAVITY_SERVICE_PREFIX}{method}"
-    body, headers = _rpc_request(payload, server)
-    try:
-        async with (
-            asyncio.timeout(timeout),
-            httpx.AsyncClient(trust_env=False, timeout=timeout) as client,
-        ):
-            response = await client.post(url, content=body, headers=headers)
-            _ = response.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise RuntimeError(f"Antigravity {method} HTTP request failed: {exc}") from exc
-    return _rpc_object(method, response.content)
+    raw = await _post_rpc_bytes(method, payload, server=server, timeout=timeout, client=client)
+    return await asyncio.to_thread(_rpc_object, method, raw)
 
 
 # meiva:note
@@ -263,19 +285,69 @@ def antigravity_rpc(
     return _rpc_object(method, raw)
 
 
+def _parse_trajectory_bytes(content: bytes) -> Trajectory:
+    return parse_trajectory(_rpc_object("GetCascadeTrajectory", content))
+
+
+def _parse_summaries_bytes(content: bytes) -> dict[str, object]:
+    return trajectory_summaries(_rpc_object("GetAllCascadeTrajectories", content))
+
+
+def _parse_descendant_snapshot_bytes(content: bytes, parent: str) -> DescendantSnapshot:
+    return direct_child_descendants(_parse_summaries_bytes(content), parent)
+
+
 async def read_trajectory(
-    server: AntigravityServer, conversation_id: str, *, timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS
+    server: AntigravityServer,
+    conversation_id: str,
+    *,
+    timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
+    client: httpx.AsyncClient | None = None,
 ) -> Trajectory:
-    return parse_trajectory(
-        await antigravity_rpc_async(
-            "GetCascadeTrajectory", {"cascadeId": conversation_id}, server=server, timeout=timeout
-        )
+    raw = await _post_rpc_bytes(
+        "GetCascadeTrajectory",
+        {"cascadeId": conversation_id},
+        server=server,
+        timeout=timeout,
+        client=client,
     )
+    return await asyncio.to_thread(_parse_trajectory_bytes, raw)
 
 
-async def probe_descendant(server: AntigravityServer, child: str, timeout: float) -> bool:
+async def read_trajectory_summaries(
+    server: AntigravityServer,
+    *,
+    timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
+    client: httpx.AsyncClient | None = None,
+) -> dict[str, object]:
+    raw = await _post_rpc_bytes(
+        "GetAllCascadeTrajectories", {}, server=server, timeout=timeout, client=client
+    )
+    return await asyncio.to_thread(_parse_summaries_bytes, raw)
+
+
+async def read_descendant_snapshot(
+    server: AntigravityServer,
+    parent: str,
+    *,
+    timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
+    client: httpx.AsyncClient | None = None,
+) -> DescendantSnapshot:
+    raw = await _post_rpc_bytes(
+        "GetAllCascadeTrajectories", {}, server=server, timeout=timeout, client=client
+    )
+    return await asyncio.to_thread(_parse_descendant_snapshot_bytes, raw, parent)
+
+
+async def probe_descendant(
+    server: AntigravityServer,
+    child: str,
+    timeout: float,
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> bool:
     try:
-        snap = await read_trajectory(server, child, timeout=timeout)
+        snap = await read_trajectory(server, child, timeout=timeout, client=client)
     except (OSError, RuntimeError, ValueError):
         return False
     return snap.status is RunStatus.RUNNING or snap.has_live_steps()
@@ -288,12 +360,13 @@ async def first_live_descendant(
     concurrency: int,
     timeout: float,
     current: Callable[[], bool],
+    client: httpx.AsyncClient | None = None,
 ) -> str | None:
     children = iter(candidates)
     async with asyncio.TaskGroup() as probes:
 
         async def probe(child: str) -> str | None:
-            return child if await probe_descendant(server, child, timeout) else None
+            return child if await probe_descendant(server, child, timeout, client=client) else None
 
         pending = {probes.create_task(probe(child)) for child in islice(children, concurrency)}
         while pending:
