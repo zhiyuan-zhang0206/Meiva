@@ -38,6 +38,12 @@ _MAX_DRAFT_BLOCKS = 512
 _SNAPSHOT_INTERVAL_S = 0.5
 
 
+def _as_draft_kind(kind: str) -> TimelineDraftKind | None:
+    if kind in ("input", "reply", "reasoning", "tool_call", "tool_result"):
+        return kind
+    return None
+
+
 def now_utc(clock: Clock) -> datetime:
     return truncate_utc_ms(clock.now())
 
@@ -154,15 +160,24 @@ class LiveBlockTracker:
     def retire_sealed(self, identities: tuple[BlockIdentity, ...]) -> None:
         if not identities:
             return
-        sealed = {(item.block_id, item.kind) for item in identities if item.turn_id == self.turn_id}
-        for key, state in tuple(self._blocks.items()):
-            if state.done and key in sealed:
+        sealed: set[tuple[str | None, TimelineDraftKind]] = set()
+        for item in identities:
+            if item.turn_id not in (self.turn_id, ""):
+                continue
+            kind = _as_draft_kind(item.kind)
+            if kind is not None:
+                sealed.add((item.block_id, kind))
+        for key in sealed:
+            state = self._blocks.get(key)
+            if state is not None:
+                if not state.done:
+                    continue
                 del self._blocks[key]
-                self._committed[key] = None
                 if state.kind == "reply" and state.block_id is not None:
                     self._awaiting_reply_anchor.discard(state.block_id)
-                if len(self._committed) > _MAX_DRAFT_BLOCKS:
-                    del self._committed[next(iter(self._committed))]
+            self._committed[key] = None
+            if len(self._committed) > _MAX_DRAFT_BLOCKS:
+                del self._committed[next(iter(self._committed))]
 
     def next_unkeyed_id(self, prefix: str) -> str:
         self._unkeyed_counter += 1
