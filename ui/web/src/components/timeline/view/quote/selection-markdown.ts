@@ -127,7 +127,7 @@ function serializer(sourceOf: SourceOf): (node: Node) => string {
           if (!text) return "";
           const index = Array.from(source.children).indexOf(sourceOf(item));
           const marker = tag === "OL" ? `${first + index}. ` : "- ";
-          const task = item.querySelector(':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]');
+          const task = sourceOf(item).querySelector(':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]');
           const check = task instanceof HTMLInputElement ? (task.checked ? "[x] " : "[ ] ") : "";
           return prefixLines(check + text, marker, " ".repeat(marker.length));
         }).filter(Boolean).join("\n"));
@@ -139,6 +139,59 @@ function serializer(sourceOf: SourceOf): (node: Node) => string {
   }
 
   return render;
+}
+
+const LIST_ITEM_TAGS = new Set(["LI"]);
+const TABLE_INNER_TAGS = new Set(["TD", "TH", "TR", "THEAD", "TBODY", "TFOOT"]);
+
+function hasVisibleContent(node: Node): boolean {
+  if (node.nodeType === Node.TEXT_NODE) return /\S/.test(node.textContent ?? "");
+  if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
+    return Array.from(node.childNodes).some(hasVisibleContent);
+  }
+  if (
+    !(node instanceof Element)
+    || node.matches(quoteExcluded)
+    || node.localName === "svg"
+    || node.matches(".katex-mathml")
+  ) {
+    return false;
+  }
+  if (node.tagName === "HR") return true;
+  return Array.from(node.childNodes).some(hasVisibleContent);
+}
+
+function coversElement(range: Range, element: Element): boolean {
+  const before = element.ownerDocument.createRange();
+  before.setStart(element, 0);
+  before.setEnd(range.startContainer, range.startOffset);
+  if (hasVisibleContent(before.cloneContents())) return false;
+
+  const after = element.ownerDocument.createRange();
+  after.setStart(range.endContainer, range.endOffset);
+  after.setEnd(element, element.childNodes.length);
+  return !hasVisibleContent(after.cloneContents());
+}
+
+function hasDirectChildTag(fragment: DocumentFragment, tags: ReadonlySet<string>): boolean {
+  return Array.from(fragment.childNodes).some(
+    (child) => child instanceof Element && tags.has(child.tagName),
+  );
+}
+
+function shouldWrapAncestor(source: Element, range: Range, fragment: DocumentFragment): boolean {
+  const tag = source.tagName;
+  if (tag === "TD" || tag === "TH") return false;
+  if (tag === "TR" || tag === "THEAD" || tag === "TBODY" || tag === "TFOOT" || tag === "TABLE") {
+    return hasDirectChildTag(fragment, TABLE_INNER_TAGS);
+  }
+  if (tag === "UL" || tag === "OL") {
+    return hasDirectChildTag(fragment, LIST_ITEM_TAGS);
+  }
+  if (tag === "LI" || tag === "BLOCKQUOTE" || /^H[1-6]$/.test(tag)) {
+    return coversElement(range, source);
+  }
+  return true;
 }
 
 export function selectionMarkdown(range: Range, body: Element): string {
@@ -163,10 +216,12 @@ export function selectionMarkdown(range: Range, body: Element): string {
   }
   if (common instanceof Element) matchChildren(fragment, common);
   for (let source = common instanceof Element ? common : common.parentElement; source; source = source.parentElement) {
-    const wrapper = source.cloneNode(false) as Element;
-    sources.set(wrapper, source);
-    wrapper.append(fragment);
-    fragment.append(wrapper);
+    if (shouldWrapAncestor(source, range, fragment)) {
+      const wrapper = source.cloneNode(false) as Element;
+      sources.set(wrapper, source);
+      wrapper.append(fragment);
+      fragment.append(wrapper);
+    }
     if (source === body) break;
   }
   return Array.from(fragment.childNodes, serializer((node) => sources.get(node) ?? node))
