@@ -1,11 +1,10 @@
-exports = ["daemon.py", "declarative.py", "engine.py", "manager.py", "requests.py", "revisions.py", "run_custody.py", "runner.py", "tests"]
+exports = ["daemon.py", "declarative.py", "engine.py", "manager.py", "revisions.py", "run_custody.py", "runner.py", "tests"]
 
 [uses]
-"daemon.py" = ["manager.py", "requests.py"]
+"daemon.py" = ["manager.py"]
 "engine.py" = []
 "declarative.py" = ["run_custody.py"]
 "manager.py" = ["declarative.py", "revisions.py", "run_custody.py"]
-"requests.py" = ["manager.py"]
 "revisions.py" = []
 "runner.py" = ["engine.py", "run_custody.py"]
 "tests" = ["declarative.py", "engine.py", "manager.py", "revisions.py", "run_custody.py", "runner.py"]
