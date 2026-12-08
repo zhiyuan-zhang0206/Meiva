@@ -30,6 +30,7 @@ from base.host.proc import EXEC_DOMAIN_SESSION_ENTRIES
 from base.host.resource.memory_pressure import MemorySource, PressureLevel, host_memory_source
 from base.log import logger
 from base.native_process.exec_kill_notice import write_notice
+from base.native_process.ownership import process_argv, process_environment
 
 POLL_INTERVAL_S = 5.0
 _GIB = 1024**3
@@ -63,7 +64,7 @@ def select_victim(pressure: str, candidates: Sequence[ExecDomain]) -> tuple[Exec
 def _is_exec_leader(process: psutil.Process) -> bool:
     try:
         return process.pid == os.getsid(process.pid) and any(
-            argument in EXEC_DOMAIN_SESSION_ENTRIES for argument in process.cmdline()
+            argument in EXEC_DOMAIN_SESSION_ENTRIES for argument in process_argv(process)
         )
     except (psutil.Error, OSError):
         return False
@@ -84,7 +85,7 @@ def find_exec_domains(host_pid: int, source: MemorySource) -> list[ExecDomain]:
     domains: list[ExecDomain] = []
     for leader in leaders:
         try:
-            env = leader.environ()
+            env = process_environment(leader)
             raw_agent_id = env.get("MEIVA_AGENT_ID")
             result_path = Path(env["MEIVA_EXEC_RESULT_FILE"])
             created = leader.create_time()

@@ -28,7 +28,7 @@ from base.log import logger
 from base.native_process.evidence import EvidenceModel, ExpectedProcess
 from base.native_process.kernel_identity import native_boot_id
 from base.native_process.os_platform import file_lock, is_linux, is_macos
-from base.native_process.ownership import OwnedProcess, capture_tree, retain_processes
+from base.native_process.ownership import OwnedProcess, capture_tree, process_argv, retain_processes
 from base.paths.private_dir import ensure_private_dir
 
 
@@ -198,7 +198,7 @@ def _directory_matches(process: ProcessView, data: Path, receipt: Receipt | None
         return True
     if receipt is not None and cwd is not None and _inode_if_present(cwd) == receipt.directory:
         return True
-    argv = process.cmdline()
+    argv = process_argv(process)
     return "-D" in argv and Path(argv[argv.index("-D") + 1]).resolve() == data
 
 
@@ -305,7 +305,7 @@ def _require_process(data: Path, receipt: Receipt) -> OwnedProcess:
         receipt,
         directory_inode=_inode(data),
         process_name=process.name(),
-        argv=process.cmdline(),
+        argv=process_argv(process),
         cwd=Path(process.cwd()),
         sid=os.getsid(owner.pid),
         captured_birth=OwnedProcess.capture(process),
