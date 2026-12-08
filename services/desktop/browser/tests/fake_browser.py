@@ -68,11 +68,16 @@ class MemoryStore:
 
 # meiva:note
 # Chrome's page targets, their tab-group titles, and what the daemon did to them.
+# Like Chrome, closing the last tab of a group leaves that group behind as a saved
+# group (`saved_groups`) unless the tab was ungrouped first (`release_target`,
+# `close_target`, which ungroup only the last tab of an agent group).
 class FakeBrowser:
     def __init__(self, *, blank_tab: bool = True) -> None:
         self.targets: dict[str, str] = {}
         self.titles: dict[str, str] = {}
         self.closed: list[str] = []
+        self.released: list[str] = []
+        self.saved_groups: list[str] = []
         self.read_error: Exception | None = None
         self.close_error: Exception | None = None
         self.grouping_fails = False
@@ -147,6 +152,9 @@ class FakeBrowser:
         return self._page_target[page_id]
 
     def _forget(self, target_id: str) -> None:
+        title = self.titles.get(target_id)
+        if title is not None and self._members(title) == [target_id]:
+            self.saved_groups.append(title)
         self.targets.pop(target_id, None)
         self.titles.pop(target_id, None)
         for page_id, known in list(self._page_target.items()):
@@ -168,7 +176,6 @@ class FakeBrowser:
         self,
         agent_id: int,
         before: frozenset[str] | None,
-        page_id: int | None = None,
         *,
         on_grouped: Callable[[str], None] | None = None,
     ) -> str | None:
@@ -181,8 +188,20 @@ class FakeBrowser:
                 on_grouped(target_id)
         return target_id
 
-    async def release_page(self, page_id: int) -> None:
-        return None
+    def _members(self, title: str) -> list[str]:
+        return [t for t, group in self.titles.items() if group == title and t in self.targets]
+
+    def _ungroup_last(self, target_id: str) -> None:
+        title = self.titles.get(target_id)
+        if title is None or agent_id_of_title(title) is None:
+            return
+        if self._members(title) == [target_id]:
+            del self.titles[target_id]
+
+    async def release_target(self, target_id: str) -> None:
+        self.released.append(target_id)
+        if self.ungroup_error is None:
+            self._ungroup_last(target_id)
 
     async def converge_all(self) -> None:
         return None
@@ -201,10 +220,10 @@ class FakeBrowser:
         other = frozenset(t for t in self.titles if t in self.targets and t not in agent_groups)
         return TabState(pages=dict(self.targets), agent_groups=agent_groups, other_groups=other)
 
-    async def close_target(self, agent_id: int, target_id: str, *, grouped: bool) -> bool:
+    async def close_target(self, target_id: str) -> bool:
         if self.on_before_close is not None:
             self.on_before_close(target_id)
-        if grouped and self.ungroup_error is not None:
+        if self.ungroup_error is not None:
             raise self.ungroup_error
         if self.close_error is not None:
             raise self.close_error
@@ -212,6 +231,7 @@ class FakeBrowser:
             raise RuntimeError(f"no target {target_id}")
         if target_id in self.stays_open:
             return False
+        self._ungroup_last(target_id)
         self.closed.append(target_id)
         self._forget(target_id)
         return True

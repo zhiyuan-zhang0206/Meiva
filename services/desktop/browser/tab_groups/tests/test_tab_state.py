@@ -145,27 +145,31 @@ async def test_close_target_ungroups_the_last_tab_closes_by_target_id_and_sees_i
     chrome.listings.extend(["Target is closing", [_page("T1", "https://a/")]])
 
     async with asyncio.TaskGroup() as tasks:
-        assert await _groups(chrome, tasks).close_target(7, "T2", grouped=True) is True
+        assert await _groups(chrome, tasks).close_target("T2") is True
 
     ungroup = [e for e in model.expressions if e.startswith("meivaUngroupLast(")]
-    assert len(ungroup) == 1 and '"T2"' in ungroup[0] and "M #7" in ungroup[0]
+    assert ungroup == ['meivaUngroupLast("T2")']
     # meiva:note
     # the ungroup landed before the close request
     assert model.closes_seen_at_ungroup == [0]
     assert f"http://127.0.0.1:{chrome.port}/json/close/T2" in chrome.http_urls
 
 
-async def test_close_target_of_an_ungrouped_page_does_not_touch_the_extension(
+# meiva:link services/desktop/browser/docs/tab-groups.md
+async def test_close_target_asks_the_extension_even_for_a_page_last_seen_ungrouped(
     chrome_factory: Callable[[dict[str, Any]], Awaitable[FakeChrome]],
 ) -> None:
     model = GroupedModel([])
+    model.ungrouped = False
     chrome = await chrome_factory(model.handlers())
     chrome.listings.extend(["Target is closing", []])
 
     async with asyncio.TaskGroup() as tasks:
-        assert await _groups(chrome, tasks).close_target(7, "T2", grouped=False) is True
+        assert await _groups(chrome, tasks).close_target("T2") is True
 
-    assert model.expressions == []
+    assert [e for e in model.expressions if e.startswith("meivaUngroupLast(")] == [
+        'meivaUngroupLast("T2")'
+    ]
 
 
 async def test_close_target_reports_a_target_that_is_still_open_after_the_close(
@@ -182,7 +186,7 @@ async def test_close_target_reports_a_target_that_is_still_open_after_the_close(
             worker=ExtensionWorker(chrome.port, timers=SYSTEM_TIMERS),
             close_settle_s=0.3,
         )
-        assert await groups.close_target(7, "T2", grouped=False) is False
+        assert await groups.close_target("T2") is False
 
 
 async def test_close_target_quotes_the_target_id_into_the_url(
@@ -192,7 +196,7 @@ async def test_close_target_quotes_the_target_id_into_the_url(
     chrome.listings.extend(["Target is closing", []])
 
     async with asyncio.TaskGroup() as tasks:
-        await _groups(chrome, tasks).close_target(7, "../json/version", grouped=False)
+        await _groups(chrome, tasks).close_target("../json/version")
 
     assert any(u.endswith("/json/close/..%2Fjson%2Fversion") for u in chrome.http_urls)
 
@@ -206,7 +210,7 @@ async def test_close_target_closes_nothing_when_the_last_tab_cannot_be_ungrouped
 
     async with asyncio.TaskGroup() as tasks:
         with pytest.raises(_READ_FAILURES):
-            await _groups(chrome, tasks).close_target(7, "T2", grouped=True)
+            await _groups(chrome, tasks).close_target("T2")
 
     assert not any("/json/close/" in u for u in chrome.http_urls)
 
@@ -219,4 +223,4 @@ async def test_close_target_raises_when_chrome_does_not_answer_the_close(
 
     async with asyncio.TaskGroup() as tasks:
         with pytest.raises(_READ_FAILURES):
-            await _groups(chrome, tasks).close_target(7, "T2", grouped=False)
+            await _groups(chrome, tasks).close_target("T2")

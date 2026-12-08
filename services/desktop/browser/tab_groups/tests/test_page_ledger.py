@@ -48,9 +48,10 @@ def test_agent_id_of_title_is_the_exact_inverse_of_group_title() -> None:
         assert agent_id_of_title(group_title(agent_id)) == agent_id
 
 
-def test_agent_id_of_title_accepts_legacy_titles() -> None:
-    assert agent_id_of_title("Meiva #7") == 7
-    assert agent_id_of_title("Meiva #07") is None
+def test_agent_id_of_title_accepts_the_short_title_of_groups_opened_before_the_rename() -> None:
+    assert group_title(7) == "Meiva #7"
+    assert agent_id_of_title("M #7") == 7
+    assert agent_id_of_title("M #07") is None
 
 
 @pytest.mark.parametrize(
@@ -70,6 +71,16 @@ def test_agent_id_of_title_accepts_legacy_titles() -> None:
         "M #7.0",
         "M #\u0663",
         "M #7 (old)",
+        "Meiva #",
+        "Meiva #x",
+        "Meiva #07",
+        "Meiva #7 ",
+        " Meiva #7",
+        "Meiva  #7",
+        "Meiva #-1",
+        "Meiva #7.0",
+        "Meiva #7 (old)",
+        "MEIVA #7",
         7,
     ],
 )
