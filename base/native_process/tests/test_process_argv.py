@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 
 import psutil
 import pytest
@@ -45,7 +46,14 @@ def test_a_system_error_without_an_os_cause_is_not_swallowed() -> None:
 
 
 def test_a_readable_process_returns_its_real_argv_and_environment() -> None:
-    process = psutil.Process(os.getpid())
-
-    assert process_argv(process) == process.cmdline()
-    assert process_environment(process).get("PATH") == os.environ.get("PATH")
+    child = subprocess.Popen(
+        ["sleep", "30"],
+        env={**os.environ, "MEIVA_PROCARGS_CANARY": "expected"},
+    )
+    try:
+        process = psutil.Process(child.pid)
+        assert process_argv(process) == ["sleep", "30"]
+        assert process_environment(process)["MEIVA_PROCARGS_CANARY"] == "expected"
+    finally:
+        child.kill()
+        _ = child.wait()
