@@ -201,7 +201,6 @@ describe("path bar", () => {
 
     const bar = screen.getByTestId("path-bar");
     await waitFor(() => expect(bar.textContent).toContain("60.0 KB"));
-    // Outer bar stays unclipped so FolderMenu is never cut off.
     expect(bar.className).not.toContain("overflow-hidden");
 
     const ancestors = screen.getByTestId("path-bar-ancestors");
@@ -236,11 +235,9 @@ describe("path bar", () => {
     const editBtn = screen.getByRole("button", { name: "Edit the path" });
     expect(editBtn.className).toContain("min-w-5");
 
-    // Clicking a truncated folder opens FolderMenu cleanly.
     fireEvent.click(screen.getByRole("button", { name: "media" }));
     expect(await screen.findByRole("menuitem", { name: "batch-001" })).toBeTruthy();
 
-    // Clicking the edit hotzone enters edit mode with the full path.
     fireEvent.click(editBtn);
     const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Path" });
     expect(input.value).toBe(deepPath);

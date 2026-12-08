@@ -249,12 +249,6 @@ export function PathBar({ agentId, documentModifiedAt, ongoing = false }: { agen
   const crumbs = (
     <>
       {hasAncestors ? (
-        // meiva:note
-        // Ancestor segments share one shrinking track weighted by excess length so long machine
-        // prefixes and hash folders yield before short names (`media`, `src`). Each truncated
-        // segment keeps a readable floor; when a very narrow panel still overflows, the track
-        // scrolls to the rightmost folders nearest the file with a soft left fade instead of
-        // slicing a character in half.
         <div
           ref={ancestorsRef}
           data-testid="path-bar-ancestors"
