@@ -28,7 +28,7 @@
 # numbers. The pure decisions are in ``tab_groups/page_ledger`` (read its header
 # for the rules); this module reads Chrome, closes targets and writes the file.
 #
-# The record is the one basis for closing. The ``M #<id>`` tab group is the
+# The record is the one basis for closing. The ``Meiva #<id>`` tab group is the
 # check that the user has not taken the page: a grouped page that left its owner's
 # group is not closed and loses its record. A page in an agent group with no
 # record is never closed (the group worker files tabs by URL on a layout restore,
@@ -173,7 +173,7 @@ _PAGE_LINE_RE = re.compile(
 class _TabGroups(Protocol):
     async def tab_state(self) -> TabState: ...
 
-    async def close_target(self, agent_id: int, target_id: str, *, grouped: bool) -> bool: ...
+    async def close_target(self, target_id: str) -> bool: ...
 
 
 class PageDaemon(Protocol):
@@ -318,9 +318,7 @@ async def _close(daemon: PageDaemon, page: ExpiredPage) -> bool:
     if not may_close(record, page.target_id, fresh):
         return False
     try:
-        gone = await daemon.tab_groups.close_target(
-            page.owner, page.target_id, grouped=record.grouped
-        )
+        gone = await daemon.tab_groups.close_target(page.target_id)
         failure = None if gone else "the target is still open after the close"
     except Exception as e:
         failure = f"{type(e).__name__}: {e}"
@@ -435,6 +433,29 @@ async def _restore_selection(daemon: PageDaemon, agent_id: int, target_id: str) 
     daemon.pages.page_targets[page_id] = target_id
     logger.info(f"[browser-mcp] agent {agent_id}'s selected page {target_id} restored as {page_id}")
     return page_id
+
+
+# meiva:link services/desktop/browser/docs/tab-groups.md
+async def target_of_page(daemon: PageDaemon, page_id: int) -> str | None:
+    known = daemon.pages.page_targets.get(page_id)
+    if known is not None:
+        return known
+    listing = await daemon._call("list_pages", {})
+    urls = await _chrome_urls(daemon, f"find page {page_id}'s tab")
+    target_id = (
+        None
+        if listing.is_error or urls is None
+        else target_of_listed_page(parse_page_listing(text_of(listing)), urls, page_id)
+    )
+    if target_id is None:
+        logger.warning(
+            f"[browser-mcp] could not tell which Chrome tab page {page_id} is (gone, or its URL "
+            "is not unique); if it is the last tab of an agent's tab group, closing it leaves "
+            "a saved group behind"
+        )
+        return None
+    daemon.pages.page_targets[page_id] = target_id
+    return target_id
 
 
 # meiva:note

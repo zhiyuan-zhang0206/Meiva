@@ -41,22 +41,22 @@ class RecordingGroups(FakeBrowser):
         self,
         agent_id: int,
         before: frozenset[str] | None,
-        page_id: int | None = None,
         *,
         on_grouped: Callable[[str], None] | None = None,
     ) -> str | None:
         self.events.append(("group", (agent_id, before)))
-        return await super().group_new_page(agent_id, before, page_id, on_grouped=on_grouped)
+        return await super().group_new_page(agent_id, before, on_grouped=on_grouped)
 
-    async def release_page(self, page_id: int) -> None:
+    async def release_target(self, target_id: str) -> None:
         if self._order is not None:
-            self._order.append(f"release:{page_id}")
-        self.events.append(("release", page_id))
+            self._order.append(f"release:{target_id}")
+        self.events.append(("release", target_id))
+        await super().release_target(target_id)
 
-    async def close_target(self, agent_id: int, target_id: str, *, grouped: bool) -> bool:
+    async def close_target(self, target_id: str) -> bool:
         if self._order is not None:
-            self._order.append(f"close_target:{agent_id}")
-        return await super().close_target(agent_id, target_id, grouped=grouped)
+            self._order.append(f"close_target:{target_id}")
+        return await super().close_target(target_id)
 
     async def converge_all(self) -> None:
         self.events.append(("converge", len(self.events)))
@@ -277,7 +277,7 @@ async def test_hard_ttl_reaper_closes_by_target() -> None:
 
 async def test_the_public_surface_is_the_grouping_contract_and_one_ungroup() -> None:
     # meiva:note
-    # `release_page` is the one call that can destroy a group, and it exists
+    # `release_target` is the one call that can destroy a group, and it exists
     # because Chrome saves a group whose last tab closes: without it every close
     # leaves a saved group that the title lookup can no longer see. The decision
     # about WHICH tab may be ungrouped stays in the extension (`meivaUngroupLast`
@@ -290,7 +290,7 @@ async def test_the_public_surface_is_the_grouping_contract_and_one_ungroup() -> 
     assert public == {
         "snapshot",
         "group_new_page",
-        "release_page",
+        "release_target",
         "converge_all",
         "cancel_pending",
         "tab_state",
@@ -319,7 +319,7 @@ async def test_close_page_ungroups_the_last_tab_before_the_upstream_closes_it() 
     result = await d.call_tool_for_agent("close_page", {"pageId": 1}, 7)
 
     assert not result.is_error
-    assert order == ["release:1", "close_page"], order
+    assert order == ["release:T2", "close_page"], order
 
 
 async def test_release_of_an_agents_pages_closes_each_through_the_target_door() -> None:
@@ -338,7 +338,7 @@ async def test_release_of_an_agents_pages_closes_each_through_the_target_door() 
 
     await page_lifecycle.release_agent_page(d, 7)
 
-    assert order == ["close_target:7", "close_target:7"], order
+    assert order == ["close_target:T2", "close_target:T3"], order
     assert up.calls == []
 
 
@@ -373,15 +373,19 @@ async def test_a_served_connection_converges_the_agents_groups_first(
                 clock=system_clock(),
             )
         )
+        messages: list[str] = []
+        converged: list[str] = []
+        unpinned: list[str] = []
         for _ in range(200):
-            if any("tab groups" in r["message"] for r in loguru_records):
+            messages = [r["message"] for r in loguru_records if r["level"].name == "WARNING"]
+            converged = [m for m in messages if "converge the agents' tab groups" in m]
+            unpinned = [m for m in messages if "auto_pin_new_tab_groups" in m]
+            if converged and unpinned:
                 break
             await asyncio.sleep(0.01)
         stop.set()
 
-    messages = [r["message"] for r in loguru_records if r["level"].name == "WARNING"]
-    converged = [m for m in messages if "converge the agents' tab groups" in m]
-    assert converged, messages
+    assert converged and unpinned, messages
 
 
 async def test_remote_tabs_stay_with_the_agent_who_opened_them() -> None:

@@ -11,7 +11,7 @@
 # ``meivaGroup(targetId, title)`` function its service worker exposes.
 #
 # The invariant is stated once, here: an agent's pages sit in at most one open
-# tab group across the entire browser, titled ``M #<id>``. Every entry point
+# tab group across the entire browser, titled ``Meiva #<id>``. Every entry point
 # CONVERGES rather than assumes: it re-reads Chrome's open groups by title across
 # all windows, keeps one deterministic group (most tabs, ties to lowest group id),
 # and moves any duplicate groups' tabs into it while keeping the keeper anchored
@@ -40,7 +40,7 @@
 #   the worker script to have defined ``meivaGroup``.
 # - **One lock across every extension caller.** ``ExtensionWorker`` serializes
 #   ``session_restore.reapply``, ``converge_all``, background ``meivaGroup`` tasks
-#   and pre-close ``release_page`` calls so two callers never reload the extension
+#   and pre-close ``release_target`` calls so two callers never reload the extension
 #   underneath each other or race a group creation against an immediate close.
 # - **Page ids are not target ids.** The daemon's page ids are chrome-devtools-mcp
 #   sequence numbers; the extension needs the CDP targetId. The caller holds the
@@ -63,9 +63,16 @@
 #   bar (measured on Chrome 155: the chip reads "Meiva #<id> group - Closed").
 #   ``chrome.tabGroups.query`` returns only open groups, and the extension API has
 #   neither a saved-group view nor a delete. The daemon therefore ungroups an
-#   agent's last tab **before** closing it (``release_page`` ->
-#   ``meivaUngroupLast``), waking an idled-out worker when needed: an ungrouped
-#   last tab deletes the group instead of saving it (measured).
+#   agent's last tab **before** closing it (``release_target`` / ``close_target``
+#   -> ``meivaUngroupLast``), waking an idled-out worker when needed: an ungrouped
+#   last tab deletes the group instead of saving it (measured). Both take the CDP
+#   target id, never a page id: the target is what Chrome knows, it outlives a
+#   daemon restart, and the caller resolves it fresh (``page_lifecycle``), so no
+#   memory of this process is needed to find the tab at close time.
+# - **A close waits for the page's own grouping.** A page closed right after it was
+#   created may still have its ``meivaGroup`` in flight; the close first waits for
+#   that filing to finish, then ungroups, so a grouping cannot land after the
+#   ungroup and leave a saved group behind.
 # - **A tab the user closes by hand cannot be cleaned up.** It never passes
 #   through ``close_page``, so Chrome saves the group and no API can remove it.
 #
@@ -150,27 +157,28 @@ _CLOSE_POLL_S = 0.1
 
 
 # meiva:note
-# The tab group title of an agent: `M #<id>`. The title is the group's
+# The tab group title of an agent: `Meiva #<id>`. The title is the group's
 # identity (the worker finds a group by title), so it names the agent by id --
 # labels can repeat, ids cannot. Chrome assigns the color.
 def group_title(agent_id: int) -> str:
-    return f"M #{agent_id}"
+    return f"Meiva #{agent_id}"
 
 
 # meiva:note
-# Recognize the original title until open Chrome groups are renamed by the worker.
+# Recognize the short `M #<id>` title of groups opened before the rename too,
+# until the worker renames them in place.
 # Require a canonical id so an unrelated title never becomes proof of ownership.
 def agent_id_of_title(title: object) -> int | None:
     if not isinstance(title, str):
         return None
-    short_title = "M #" + title[len("Meiva #") :] if title.startswith("Meiva #") else title
-    if not short_title.startswith("M #"):
-        return None
-    digits = short_title[len("M #") :]
-    if not (digits.isascii() and digits.isdigit()):
-        return None
-    agent_id = int(digits)
-    return agent_id if group_title(agent_id) == short_title else None
+    for prefix in ("Meiva #", "M #"):
+        if title.startswith(prefix):
+            digits = title[len(prefix) :]
+            if not (digits.isascii() and digits.isdigit()):
+                return None
+            agent_id = int(digits)
+            return agent_id if str(agent_id) == digits else None
+    return None
 
 
 # meiva:note
@@ -521,13 +529,10 @@ class AgentTabGroups:
         self._listing_timeout_s = listing_timeout_s
         self._group_timeout_s = group_timeout_s
         self._ungroup_timeout_s = ungroup_timeout_s
-        self._tasks: set[asyncio.Task[None]] = set()
         # meiva:note
-        # page id -> (agent id, CDP target id) for the pages this daemon grouped:
-        # the only way to find an agent's tab again at close time, when the
-        # upstream hands us a page id and the extension needs a target id.
-        # meiva:link services/desktop/browser/docs/tab-groups.md
-        self._pages: dict[int, tuple[int, str]] = {}
+        # CDP target id -> its background `meivaGroup` task while that is in flight,
+        # so a close of the page can wait for its grouping first.
+        self._filing: dict[str, asyncio.Task[None]] = {}
 
     # meiva:note
     # The ids of Chrome's page targets right now, taken before a `new_page`.
@@ -548,29 +553,26 @@ class AgentTabGroups:
     # meiva:note
     # Start filing the page created since `before` into the agent's tab group.
     # `before` is the matching `snapshot()`; None skips. Finds the new page's
-    # target with one short listing, records `page_id` for `release_page`, then
-    # hands the grouping to a background task and returns the target id (the
-    # page's stable identity for the page ledger), or None when the page was not
-    # identified and so stays ungrouped.
+    # target with one short listing, hands the grouping to a background task and
+    # returns the target id (the page's stable identity for the page ledger and
+    # for every later close), or None when the page was not identified and so
+    # stays ungrouped.
     # meiva:link services/desktop/browser/docs/tab-groups.md
     async def group_new_page(
         self,
         agent_id: int,
         before: frozenset[str] | None,
-        page_id: int | None = None,
         *,
         on_grouped: Callable[[str], None] | None = None,
     ) -> str | None:
         target_id = await self.new_target(agent_id, before)
         if target_id is None:
             return None
-        if page_id is not None:
-            self._pages[page_id] = (agent_id, target_id)
         task = self._task_group.create_task(
             self._file(agent_id, target_id, on_grouped), name=f"tab-group-agent-{agent_id}"
         )
-        self._tasks.add(task)
-        task.add_done_callback(self._settled)
+        self._filing[target_id] = task
+        task.add_done_callback(lambda done: self._settled(target_id, done))
         return target_id
 
     # meiva:note
@@ -598,38 +600,43 @@ class AgentTabGroups:
     # meiva:note
     # The pre-close half: Chrome saves a group when its last tab closes, and a
     # saved group is invisible to the title lookup and undeletable through the
-    # extension API, so the group must be gone *before* the tab is. Runs inline
-    # under the daemon's lock, bounded by `UNGROUP_TIMEOUT_S` (including waiting
-    # on `ExtensionWorker`'s lock and waking an idled-out worker), and reports a
-    # failure as a WARNING: a page that must close still closes.
+    # extension API, so the group must be gone *before* the tab is. Called with
+    # the CDP target of a page the upstream is about to close; the extension
+    # decides whether there is anything to do (`meivaUngroupLast`: the tab is the
+    # only member of an agent's `Meiva #<id>` group). Runs inline under the daemon's
+    # lock, waits for the page's in-flight grouping first, is bounded by
+    # `UNGROUP_TIMEOUT_S` (including waiting on `ExtensionWorker`'s lock and waking
+    # an idled-out worker), and reports a failure as a WARNING: a page that must
+    # close still closes.
     # meiva:link services/desktop/browser/docs/tab-groups.md
-    async def release_page(self, page_id: int) -> None:
-        recorded = self._pages.pop(page_id, None)
-        if recorded is None:
-            return
-        await self._ungroup_last(*recorded, label=f"page {page_id}")
+    async def release_target(self, target_id: str) -> None:
+        try:
+            await self._ungroup_strict(target_id)
+        except Exception as e:
+            logger.opt(exception=not isinstance(e, TimeoutError)).warning(
+                "[browser-mcp] could not ungroup tab {} before closing it ({}: {}); "
+                "if it was the last tab of an agent's tab group, Chrome keeps that "
+                "group as a saved group",
+                target_id,
+                type(e).__name__,
+                e,
+            )
 
-    async def _ungroup_strict(self, agent_id: int, target_id: str) -> None:
+    async def _ungroup_strict(self, target_id: str) -> None:
+        await self._await_filing(target_id)
         await asyncio.wait_for(
             self._worker.evaluate(
-                f"meivaUngroupLast({json.dumps(target_id)}, {json.dumps(group_title(agent_id))})",
+                f"meivaUngroupLast({json.dumps(target_id)})",
                 timeout_s=self._ungroup_timeout_s,
             ),
             self._ungroup_timeout_s,
         )
 
-    async def _ungroup_last(self, agent_id: int, target_id: str, *, label: str) -> None:
-        try:
-            await self._ungroup_strict(agent_id, target_id)
-        except Exception as e:
-            logger.opt(exception=not isinstance(e, TimeoutError)).warning(
-                "[browser-mcp] could not ungroup agent {}'s last tab on {} ({}: {}); "
-                "closing it will leave a saved tab group behind",
-                agent_id,
-                label,
-                type(e).__name__,
-                e,
-            )
+    # meiva:link services/desktop/browser/docs/tab-groups.md
+    async def _await_filing(self, target_id: str) -> None:
+        filing = self._filing.get(target_id)
+        if filing is not None:
+            await asyncio.wait({filing}, timeout=self._group_timeout_s)
 
     # meiva:note
     # Chrome's tabs right now, read fresh: every page target with its URL from
@@ -659,18 +666,15 @@ class AgentTabGroups:
     # meiva:note
     # Close one page target by its CDP target id (`/json/close/<id>`) and report
     # whether Chrome no longer has it (it can outlive the request, for instance on a
-    # beforeunload prompt; the caller then keeps the record). A `grouped` page has
-    # its last-tab group removed first and, unlike `release_page`, a failure to do
-    # so RAISES before anything is closed: a page the ledger closes must not leave
-    # a saved group behind. The id is stable for the life of the Chrome process,
-    # unlike chrome-devtools-mcp's page ids.
+    # beforeunload prompt; the caller then keeps the record). The tab is ungrouped
+    # first exactly as `release_target` does, decided by Chrome's state at that
+    # moment rather than by what a caller read earlier, and unlike `release_target`
+    # a failure to do so RAISES before anything is closed: a page the ledger closes
+    # must not leave a saved group behind. The id is stable for the life of the
+    # Chrome process, unlike chrome-devtools-mcp's page ids.
     # meiva:link services/desktop/browser/docs/tab-groups.md
-    async def close_target(self, agent_id: int, target_id: str, *, grouped: bool) -> bool:
-        for page_id, (_, recorded_target) in list(self._pages.items()):
-            if recorded_target == target_id:
-                del self._pages[page_id]
-        if grouped:
-            await self._ungroup_strict(agent_id, target_id)
+    async def close_target(self, target_id: str) -> bool:
+        await self._ungroup_strict(target_id)
         await asyncio.wait_for(
             http_ok(f"http://127.0.0.1:{self._cdp_port}/json/close/{quote(target_id, safe='')}"),
             self._listing_timeout_s,
@@ -706,11 +710,12 @@ class AgentTabGroups:
     # Drop every in-flight grouping when the daemon stops; leaves its page
     # ungrouped and reports nothing because the daemon itself is stopping.
     def cancel_pending(self) -> None:
-        for task in self._tasks:
+        for task in self._filing.values():
             task.cancel()
 
-    def _settled(self, task: asyncio.Task[None]) -> None:
-        self._tasks.discard(task)
+    def _settled(self, target_id: str, task: asyncio.Task[None]) -> None:
+        if self._filing.get(target_id) is task:
+            del self._filing[target_id]
         if not task.cancelled():
             # meiva:note
             # `_file` reports its own failures; reading `exception()` marks it retrieved.

@@ -28,7 +28,7 @@ from pathlib import Path
 
 from mcp import ClientSession, types
 
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS, Clock, Timers
 from base.clock.configuration import clock_config_from_boot
 from base.cluster.machine import GatewayAccess
 from base.cluster.machine.boot import gateway_access_from_boot
@@ -72,6 +72,7 @@ from services.desktop.browser.routing.remote_pages import (
 )
 from services.desktop.browser.routing.staging import BrowserStaging
 from services.desktop.browser.routing.wire_server import serve_line
+from services.desktop.browser.tab_groups.auto_pin import stop_pinning_new_tab_groups
 from services.desktop.browser.tab_groups.grouping import (
     AgentTabGroups,
     ExtensionWorker,
@@ -170,14 +171,16 @@ class ChromeMcpDaemon:
     # meiva:note
     # Forward to upstream under the guard's verdict (`UpstreamGuard.request`: a dead
     # session flags `dead`, a read timeout fails this call alone while the upstream
-    # still answers) and release the page's tab group first on `close_page`
-    # (best-effort).
+    # still answers) and, on `close_page`, release the page's tab group first
+    # (best-effort). The page's CDP target is resolved fresh
+    # (`page_lifecycle.target_of_page`), so a page opened before a daemon restart is
+    # released too.
     # meiva:link services/desktop/browser/docs/tab-groups.md
     async def _call(self, name: str, args: dict[str, object]) -> types.CallToolResult:
-        if name == "close_page":
-            closing = _page_id(args.get("pageId"))
-            if closing is not None:
-                await self.tab_groups.release_page(closing)
+        if name == "close_page" and (closing := _page_id(args.get("pageId"))) is not None:
+            target_id = await page_lifecycle.target_of_page(self, closing)
+            if target_id is not None:
+                await self.tab_groups.release_target(target_id)
         return await self.guard.request(
             f"browser tool {name!r}", lambda: self._upstream.call_tool(name, args)
         )
@@ -308,7 +311,7 @@ class ChromeMcpDaemon:
             created = selected_id(result)
             if group:
                 target_id = await self.tab_groups.group_new_page(
-                    agent_id, before, created, on_grouped=self.pages.mark_grouped
+                    agent_id, before, on_grouped=self.pages.mark_grouped
                 )
             else:
                 target_id = await self.tab_groups.new_target(agent_id, before)
@@ -549,7 +552,7 @@ async def _serve_daemon_loop(
                 ),
             )
             daemon_ref[0] = daemon
-            await _serve_generation(daemon, stop, gateway)
+            await _serve_generation(daemon, stop, gateway, cdp_port=browser_cdp_port, timers=clock)
             report_daemon_exit(guard.reason or DeathReason.STOPPED)
             if daemon.dead.is_set():
                 raise RuntimeError("browser-mcp upstream died; explicit service restart required")
@@ -633,7 +636,12 @@ async def run(
 # upstream watchdog and the expired-page reaper run per connection, so they live
 # in a group that closes with it.
 async def _serve_generation(
-    daemon: ChromeMcpDaemon, stop: asyncio.Event, gateway: GatewaySession
+    daemon: ChromeMcpDaemon,
+    stop: asyncio.Event,
+    gateway: GatewaySession,
+    *,
+    cdp_port: int,
+    timers: Timers,
 ) -> None:
     async with asyncio.TaskGroup() as helpers:
         watchdog = helpers.create_task(
@@ -654,6 +662,12 @@ async def _serve_generation(
         converge = helpers.create_task(
             contained(daemon.tab_groups.converge_all(), "tab group convergence")
         )
+        # meiva:link services/desktop/browser/docs/tab-groups.md
+        unpin = helpers.create_task(
+            contained(
+                stop_pinning_new_tab_groups(cdp_port, timers=timers), "tab group auto-pin setting"
+            )
+        )
         # meiva:note
         # Chrome is confirmed up here — inject the gateway session cookie
         # right away (the periodic loop covers expiry; this covers the
@@ -666,6 +680,7 @@ async def _serve_generation(
             watchdog.cancel()
             reaper.cancel()
             converge.cancel()
+            unpin.cancel()
 
 
 # meiva:note
