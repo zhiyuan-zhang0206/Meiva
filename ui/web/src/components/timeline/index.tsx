@@ -286,7 +286,6 @@ export const TimelineView = memo(function TimelineView({
     threadKey,
     turnOverrides,
     turnActive,
-    activeTurnStartedAt,
     viewportRef,
     contentRef,
     isFollowing,

@@ -28,7 +28,7 @@ thinking, tool calls and notes carry none.
 
 ## Turn timer and single-line collapsed strip
 
-The collapsed turn strip shows a single status line. Expanded turns show the counts of turns, messages and other items on a separate line beneath the status, followed by SDK-call chips and the detail rows where present. While `turnActive` is true, the trailing `TurnBlock` is the live window (`data-live-activity-window="true"`, using the timeline as its scrollport). Before the first work item arrives, an active qualified source shows an unboxed inline `PendingLiveActivityWindow` (`Working for Xs` header row without a disclosure chevron) when the timeline is empty or ends on a human prompt, ignoring messages held below the live section (see below), in which case the window renders above them. Its suppression during source and reader loading is owned by [the loading ring](loading-ring.md).
+The collapsed turn strip shows a single status line. Expanded turns show the counts of turns, messages and other items on a separate line beneath the status, followed by SDK-call chips and the detail rows where present. While `turnActive` is true, the trailing `TurnBlock` is the live window (`data-live-activity-window="true"`, using the timeline as its scrollport). Before the first work item arrives, an active qualified source shows an unboxed inline `PendingLiveActivityWindow` (`Working for Xs` header row without a disclosure chevron) when the timeline is empty or ends on a human prompt. Its suppression during source and reader loading is owned by [the loading ring](loading-ring.md).
 
 A queued message keeps the composer in its active state and appears in the
 pending strip. The selected timeline shows live activity once V2 receives the
@@ -48,28 +48,23 @@ pickup. A retained terminal at or before an in-turn pickup keeps the prior turn
 closed even when it was indexed after the pickup. A late seal's timestamp
 remains on the canonical event.
 
-A human message picked up while the active turn was already running does not
-take over the live section. The turn counts as running from
-`active_turn_started_at`, or from the start of the visible live work if that is
-earlier or the opening is not yet known. Until work after the message appears,
-the section that was live stays between the earlier prompt and the message and
-keeps its clock:
+Live Working only ever sits at the bottom of the timeline. Once a human message
+leaves the pending strip, any Working row (the live `TurnBlock`, the prompt's
+pending slot, or `PendingLiveActivityWindow`) renders below it; nothing above a
+picked-up message keeps a live clock.
 
-- live work or a reply still streaming remains the live `TurnBlock` above the
-  message, with no pending window below it;
-- a pending Working row (the prompt's slot or `PendingLiveActivityWindow`)
-  stays above the message;
-- when nothing precedes the messages, or a finished reply or closed turn that
-  settled before the active turn began, the message that opened the turn keeps
-  its pending slot above the later ones, even before the `turn_opened` row has
-  arrived;
-- a finished reply or a closed turn within the active turn means nothing was
-  live, so the message opens the next live section as usual.
+- When work or a reply sits between the earlier prompt and a message picked up
+  mid-turn, that section settles above the message at once: a work block shows
+  `Worked`, closed at the pickup timestamp, and a reply still streaming keeps
+  growing in place above the message. The Working row below the message starts
+  at the same pickup timestamp, and work that later arrives for the message
+  takes over that clock without a jump.
+- When nothing visible separates the messages (a fast double send before any
+  work), nothing settles between them and the Working row below the last
+  message keeps the clock it already had, measured from the active turn start;
+  it does not restart at the later message.
 
-When work after the message appears, the earlier section settles above the
-message at its pickup timestamp and the new Working block starts below it at
-the same server timestamp. Additional queued inputs leave the current work
-block active. `tests/e2e/visual/test_pending_pickup.py` covers arrival and claim on an
+Additional queued inputs leave the current work block active. `tests/e2e/visual/test_pending_pickup.py` covers arrival and claim on an
 empty timeline, after a stale prompt, and after an earlier work block.
 
 The disclosure requires a visible detail row. Model keepalives, empty reasoning
@@ -87,13 +82,13 @@ from the agent's running status.
 The work-block timer follows server-timestamp definition A (`docs/decisions/2026-12-04-runtime-protocol-time-and-turns.md`, user ruling 2026-12-04):
 
 - **Server clock.** Runtime events carry their observed `started_at` and `ended_at` in UTC with millisecond precision. Historical rows with unknown timing have null timestamps. Live drafts carry a start and gain an end when done. The runtime pool uses the first valid `server_now` to compute a browser offset.
-- **Working.** The trailing block measures from its in-turn pickup when present, and from its first timed item otherwise. An empty live block uses the later of the active turn start and the last timeline item's known timestamp, or whichever of the two is available. Messages held below the live section do not count as the last timeline item.
+- **Working.** The trailing block measures from its in-turn pickup when present, and from its first timed item otherwise. An empty live block uses the later of the active turn start and the last known timestamp, or whichever of the two is available. When the timeline ends on human messages, the last known timestamp is that of the first message in the trailing run of human messages, so a message sent right after another one does not restart the clock.
 - **Opening evidence on history pages.** A retained scoped opening can travel
   alongside a history page as timing metadata without adding a row. A turn open
   before the pickup uses that pickup as its visual boundary. A turn opened
   after an idle pickup uses the actual opening. If the opening is outside the
   retained evidence, the first timed detail supplies the known start.
-- **Worked.** The block measures from its first known start to the latest known end or start. A verified in-turn pickup closes the preceding section and anchors the next section at pickup, including the wait for the next provider step. A block can span multiple turns, including waits between them, when no primary message splits it.
+- **Worked.** The block measures from its first known start to the latest known end or start. A verified in-turn pickup closes the preceding section and anchors the next section at pickup, including the wait for the next provider step. A pickup that directly follows another human message has no section to close, so the section already running keeps its start. A block can span multiple turns, including waits between them, when no primary message splits it.
 - **Turn boundaries.** The bodyless `turn_opened` and `turn_ended` events contribute timing without adding detail rows or counts. An opening marker immediately before the opening prompt belongs to the work after that prompt. A closing marker extends the final block when no visible reply precedes it. Marker-only blocks occupy no space.
 - **Per-item durations.** Thinking, code and execution use the item's own start and end. A live item measures from its start to the adjusted browser clock. Durations are clamped to zero for clock skew.
 - `tests/e2e/visual/test_working_clock.py` verifies I3 in Playwright using the backend-generated timeline pages and SSE frames. It covers reload, switching agents, reconnect, completion, idle cutoff and gap recovery.
