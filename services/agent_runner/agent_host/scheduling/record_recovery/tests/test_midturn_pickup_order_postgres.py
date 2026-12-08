@@ -21,6 +21,7 @@ from base.agents.runtime_events.boundaries import turn_event
 from base.agents.runtime_events.model import TurnAnchor
 from base.agents.runtime_events.timing import BlockIdentity, BlockObservation, ObservationLedger
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import RuntimeEventKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.tests.identity_rows import create_agent
 from base.db.transaction import async_write_transaction
@@ -359,6 +360,53 @@ def _assert_answer_settles_before_q2(
     assert displayed.index(q1_pickup.seq) < displayed.index(provider[0].seq)
     assert displayed.index(answer.seq) < displayed.index(q2_pickup.seq)
     assert displayed.index(q2_pickup.seq) < displayed.index(provider[-1].seq)
+
+
+class _UnobservedHost(_Host):
+    unobserved = False
+
+    def observe(self, kind: str, block: str, started: str, ended: str) -> None:
+        if not self.unobserved:
+            super().observe(kind, block, started, ended)
+
+
+@pytest.mark.parametrize("ledgered", [True, False], ids=["input-ledger", "no-ledger"])
+@pytest.mark.parametrize("split_scan", [False, True], ids=["one-seal", "input-sealed-later"])
+async def test_unobserved_rows_without_a_turn_never_name_a_pickup(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+    split_scan: bool,
+    ledgered: bool,
+) -> None:
+    agent = _create_agent(db_conn)
+    owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
+    assert owner is not None
+    ledger = ObservationLedger(256)
+    host = _UnobservedHost(db_conn, aops_pool, owner, ledger)
+    record = _Record(tmp_path / "transcript_full.jsonl")
+    recovery = await _recovery(aops_pool, owner, record.path, ledger)
+
+    def recover() -> Awaitable[object]:
+        return recovery.recover(owner, _MACHINE)
+
+    await host.open_turn()
+    _, wait = await _answer_q1(host, record, ledgered=ledgered)
+    _ = await recover()
+    host.unobserved = True
+    _ = await _steer_with_q2(host, record, recover, wait, split_scan=split_scan, ledgered=ledgered)
+    _ = await recover()
+
+    provider = [row for row in _ordered_page(db_conn, agent) if row.provenance == "provider"]
+    assert split_scan or any(row.turn_id is None for row in provider)
+    assert all(row.before_pickup_id is None for row in provider if row.turn_id is None)
+    for row in provider:
+        _ = row.event(None, kind=RuntimeEventKind(row.kind))
+    assert db_conn.execute(
+        "SELECT count(*) FROM runtime_source_facts f JOIN agent_runtime_events r "
+        "ON r.binding_id=f.binding_id AND r.turn_id IS NULL "
+        "AND f.fact_key LIKE 'timeline-before-pickup:' || lpad(r.seq::text,19,'0') || ':%%'"
+    ).fetchone() == (0,)
 
 
 def _display_order(rows: list[reader.EventRow]) -> list[int]:

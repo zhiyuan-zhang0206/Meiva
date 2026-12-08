@@ -83,10 +83,9 @@ describe("steering during an open runtime turn", () => {
     expect(screen.getAllByTestId("turn-toggle").map((row) => row.textContent)).toEqual(["Working for 20m"]);
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
     expect(below(screen.getByTestId("turn-toggle"), bubble("steer now"))).toBe(true);
-    const command = {
-      ...event("5", "tool_call", -9, -2, { type: "tool_call", text: "pre-pickup command", source: "command" }),
-      before_pickup_id: 2,
-    };
+    const command = event("5", "tool_call", -9, -2, {
+      type: "tool_call", text: "pre-pickup command", source: "command",
+    });
     store.acceptPage({ ...page([command], "5"), fence: ["block-5"] }, "after");
     rerender(view(store));
     expect(order(store)).toEqual(["earlier reasoning", "pre-pickup command", "steer now"]);
@@ -164,13 +163,52 @@ describe("steering during an open runtime turn", () => {
     expect(below(bubble("steer now"), screen.getAllByTestId("turn-toggle").at(-1) as Element)).toBe(true);
   });
 
+  it("keeps the pending window above a fast second message before the turn opening is confirmed", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = makeTimelineStore();
+    const first = event("2", "input", -10, -10, {
+      type: "input", text: "first message", source: "user", inbound_id: 1, browser_send_id: "first-1",
+    }, null);
+    store.acceptPage({ ...page([first], "2"), active_turn_started_at: at(-8) }, "tail");
+    const { rerender } = render(view(store));
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 8s");
+    store.acceptPage({ ...page([pickup], "4"), active_turn_started_at: at(-8) }, "after");
+    rerender(view(store));
+    const pending = screen.getAllByTestId("pending-live-activity-window");
+    expect(pending.map((row) => row.textContent)).toEqual(["Working for 8s"]);
+    expect(below(bubble("first message"), pending[0]) && below(pending[0], bubble("steer now"))).toBe(true);
+  });
+
+  it("places late-sealed work and its reply by their recorded pickup even when they started after it", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = makeTimelineStore();
+    const older = event("2", "reasoning", -30, -20, { type: "reasoning", text: "old work" });
+    const result = { ...event("5", "tool_result", -20, -2, { type: "tool_result", text: "late result" }), before_pickup_id: 2 };
+    const thought = { ...event("6", "reasoning", -2, -1.5, { type: "reasoning", text: "late thought" }), before_pickup_id: 2 };
+    const answer = {
+      ...event("7", "reply", -1.5, -1, { type: "reply", text: "late answer", user_facing: true }),
+      before_pickup_id: 2,
+    };
+    const fresh = event("8", "reasoning", -1, -0.5, { type: "reasoning", text: "work after steering" });
+    store.acceptPage(page([opener, older, pickup, result, thought, answer, fresh], "8"), "tail");
+    render(view(store));
+    expect(order(store)).toEqual([
+      "old work", "late result", "late thought", "late answer", "steer now", "work after steering",
+    ]);
+    expect(below(screen.getByTestId("agent-message-prose"), bubble("steer now"))).toBe(true);
+  });
+
+  it("keeps timed work without a recorded pickup in place when it started after the pickup", () => {
+    const store = makeTimelineStore();
+    const later = event("5", "reasoning", -2, -1, { type: "reasoning", text: "after the pickup" });
+    store.acceptPage(page([opener, pickup, later], "5"), "tail");
+    expect(order(store)).toEqual(["steer now", "after the pickup"]);
+  });
+
   it("starts a fresh clock after steering even when older work seals after pickup", () => {
     vi.spyOn(Date, "now").mockReturnValue(now);
     const store = makeTimelineStore();
-    const earlier = {
-      ...event("5", "reasoning", -1200, -10, { type: "reasoning", text: "old work recovered later" }),
-      before_pickup_id: 2,
-    };
+    const earlier = event("5", "reasoning", -1200, -10, { type: "reasoning", text: "old work recovered later" });
     store.acceptPage(page([opener, pickup, earlier], "5"), "tail");
     const { rerender } = render(view(store));
     expect(screen.getAllByTestId("turn-toggle").map((row) => row.textContent)).toEqual(["Working for 20m"]);

@@ -56,28 +56,17 @@ function isWorkPlaceholder(item: BackendTimelineItem): boolean {
 const isPickedUpMessage = (item: BackendTimelineItem) => item.kind === "inbound_chat" && Boolean(item.runtimePickup);
 
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-function heldPickupStart(
+function isSettled(item: BackendTimelineItem): boolean {
+  return item.runtimeTurnBoundary === "turn_ended" ||
+    (item.kind === "agent_chat" && item.partial !== true && classifyItem(item) === "primary");
+}
+
+function liveWorkSince(
   ranked: readonly RankedTimelineItem[],
-  liveSinceMs: number | null,
-  isMetadataOnly?: MarkdownMetadataClassifier,
+  last: number,
+  visible: (item: BackendTimelineItem) => boolean,
 ): number {
-  const visible = (item: BackendTimelineItem) =>
-    Boolean(item.runtimeTurnBoundary) || !isSilentTimelineItem(item, isMetadataOnly);
-  let start = ranked.length;
-  let last = ranked.length - 1;
-  for (; last >= 0; last -= 1) {
-    const { item } = ranked[last];
-    if (!visible(item)) continue;
-    if (!isPickedUpMessage(item)) break;
-    start = last;
-  }
-  if (start === ranked.length || last < 0) return ranked.length;
-  const settledBy = ranked[last].item;
-  if (settledBy.runtimeTurnBoundary === "turn_ended" ||
-    (settledBy.kind === "agent_chat" && !settledBy.partial && classifyItem(settledBy) === "primary")) {
-    return ranked.length;
-  }
-  let since = liveSinceMs ?? Infinity;
+  let since = Infinity;
   for (let i = last; i >= 0; i -= 1) {
     const { item } = ranked[i];
     if (!visible(item)) continue;
@@ -86,9 +75,41 @@ function heldPickupStart(
     if (!live) break;
     since = Math.min(since, parseServerTimestampMs(item.started_at) ?? Infinity);
   }
+  return since;
+}
+
+function heldPickupStart(
+  ranked: readonly RankedTimelineItem[],
+  liveSinceMs: number | null,
+  isMetadataOnly?: MarkdownMetadataClassifier,
+): number {
+  const visible = (item: BackendTimelineItem) =>
+    Boolean(item.runtimeTurnBoundary) || !isSilentTimelineItem(item, isMetadataOnly);
+  let first = ranked.length;
+  let last = ranked.length - 1;
+  for (; last >= 0; last -= 1) {
+    const { item } = ranked[last];
+    if (!visible(item)) continue;
+    if (!isPickedUpMessage(item)) break;
+    first = last;
+  }
+  if (first === ranked.length) return ranked.length;
+  const settledBy = last >= 0 ? ranked[last].item : null;
+  const quiet = settledBy === null || isSettled(settledBy);
+  let since: number;
+  if (quiet) {
+    const settledAt = settledBy === null
+      ? -Infinity
+      : parseServerTimestampMs(settledBy.ended_at) ?? parseServerTimestampMs(settledBy.started_at) ?? Infinity;
+    if (liveSinceMs === null || !(settledAt < liveSinceMs)) return ranked.length;
+    since = liveSinceMs;
+  } else {
+    since = Math.min(liveSinceMs ?? Infinity, liveWorkSince(ranked, last, visible));
+  }
+  let start = first;
   while (start < ranked.length &&
     !((parseServerTimestampMs(ranked[start].item.started_at) ?? -Infinity) > since)) start += 1;
-  return start;
+  return quiet && start === first ? ranked.length : start;
 }
 
 // meiva:note

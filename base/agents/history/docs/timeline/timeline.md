@@ -74,7 +74,10 @@ seals rows, it saves record-order facts (`pickup_order.py`):
   seconds, so the same second proves nothing), or the host observed the block
   start before the pickup. The position, once recorded, settles the rest.
 
-Each mark is a `timeline-before-pickup:` fact for the earliest such pickup. A V2
+Only provider rows inside a turn are marked, and only against pickups indexed
+after that turn opened. A row recovered without a turn (no live observation)
+keeps its sequence order. Each mark is a `timeline-before-pickup:` fact for the
+earliest such pickup. A V2
 provider row then names that input as `before_pickup_id`, looked up in the page
 read's own SQL round trip, and the browser places the row immediately before the
 pickup. The fact carries no delivery or publication authority. Rows sealed

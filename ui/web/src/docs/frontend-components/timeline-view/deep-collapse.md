@@ -40,10 +40,13 @@ provider row that the record places before the model read a picked-up message
 carries that message's `before_pickup_id`, and the store places it immediately
 before the pickup, in sequence order, live and on reload. A live draft that
 began before a pickup in its scope stays above that pickup, whether or not the
-pickup has been matched to a turn yet. A retained terminal at or before an
-in-turn pickup keeps the prior turn closed even when it was indexed after the
-pickup. No timestamp, witnessed reply, or observed later work block moves a
-confirmed row. A late seal's timestamp remains on the canonical event.
+pickup has been matched to a turn yet. A confirmed reasoning, tool or output
+row without `before_pickup_id` (history indexed before record-order facts
+existed, or a row whose position is still unknown) keeps the earlier rule: it
+moves before a pickup matched to its open turn when it started before that
+pickup. A retained terminal at or before an in-turn pickup keeps the prior turn
+closed even when it was indexed after the pickup. A late seal's timestamp
+remains on the canonical event.
 
 A human message picked up while the active turn was already running does not
 take over the live section. The turn counts as running from
@@ -56,8 +59,12 @@ keeps its clock:
   message, with no pending window below it;
 - a pending Working row (the prompt's slot or `PendingLiveActivityWindow`)
   stays above the message;
-- a finished reply or a closed turn before the message means nothing was live,
-  so the message opens the next live section as usual.
+- when nothing precedes the messages, or a finished reply or closed turn that
+  settled before the active turn began, the message that opened the turn keeps
+  its pending slot above the later ones, even before the `turn_opened` row has
+  arrived;
+- a finished reply or a closed turn within the active turn means nothing was
+  live, so the message opens the next live section as usual.
 
 When work after the message appears, the earlier section settles above the
 message at its pickup timestamp and the new Working block starts below it at

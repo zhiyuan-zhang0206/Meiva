@@ -477,6 +477,7 @@ def page(
                     JOIN agent_runtime_events p ON p.agent_id=r.agent_id
                         AND p.seq=split_part(f.fact_key,':',3)::bigint
                     WHERE %s AND r.seq>=%s AND r.binding_id IS NOT NULL
+                      AND r.provenance='provider' AND r.turn_id IS NOT NULL
                       AND f.binding_id=r.binding_id AND f.source_kind='record'
                       AND f.fact_key > k.prefix || ':' AND f.fact_key < k.prefix || ';'
                       AND p.seq>%s AND p.seq<r.seq AND p.visible AND p.kind='input_ack'

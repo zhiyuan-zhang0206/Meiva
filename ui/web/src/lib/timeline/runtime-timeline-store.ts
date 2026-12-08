@@ -654,9 +654,13 @@ export class RuntimeTimelineStore {
       } else if (Number.isFinite(time)) {
         const boundary = event === undefined
           ? scopePickups.get(scope)?.find((pickup) => time < pickup.time)
-          : event.kind === "turn_ended" && key !== null
-            ? turnPickups.get(key)?.find((pickup) => time <= pickup.time)
-            : undefined;
+          : key === null
+            ? undefined
+            : event.kind === "turn_ended"
+              ? turnPickups.get(key)?.find((pickup) => time <= pickup.time)
+              : event.before_pickup_id == null && isTimedWork(item)
+                ? turnPickups.get(key)?.find((pickup) => time < pickup.time)
+                : undefined;
         if (boundary) {
           appendTo(beforePickup, boundary.id, item);
           continue;

@@ -35,6 +35,7 @@ async def remember_pickup_order(
     binding_id: UUID,
     recorded: Sequence[RecordedPickupInput],
     sealed: Sequence[SealedRecordRow],
+    turn_openings: Sequence[bytes],
 ) -> None:
     first, last = fact_range(PICKUP_INPUT)
     params = {
@@ -64,6 +65,7 @@ async def remember_pickup_order(
                 "keys": [row.source_key for row in sealed],
                 "recorded": [row.recorded_at for row in sealed],
                 "observed": [row.observed_at for row in sealed],
+                "openings": list(turn_openings),
             },
         )
 
@@ -92,6 +94,7 @@ JOIN agent_runtime_events p ON p.agent_id=%(agent)s AND p.seq=i.pickup_seq
 JOIN agent_runtime_events r ON r.agent_id=p.agent_id AND r.seq>p.seq
     AND r.epoch=p.epoch AND r.context_id=p.context_id
 WHERE r.binding_id=%(binding)s AND r.visible AND r.kind=ANY(%(kinds)s)
+  AND r.provenance='provider' AND r.turn_id IS NOT NULL
   AND (r.start_pos, r.block_pos) < (i.pos, i.block)
 ON CONFLICT DO NOTHING
 """
@@ -105,11 +108,17 @@ WITH recorded AS MATERIALIZED (
       AND f.fact_key >= %(first)s AND f.fact_key < %(last)s
 ),
 sealed AS (
-    SELECT r.*, s.recorded_at, s.observed_at
+    SELECT r.seq, r.binding_id, r.epoch, r.context_id, r.start_pos, r.block_pos,
+           r.anchor_digest, s.recorded_at, s.observed_at
     FROM unnest(%(keys)s::bytea[], %(recorded)s::timestamptz[], %(observed)s::timestamptz[])
         AS s(source_key, recorded_at, observed_at)
     JOIN agent_runtime_events r ON r.agent_id=%(agent)s AND r.source_key=s.source_key
     WHERE r.binding_id=%(binding)s AND r.visible AND r.kind=ANY(%(kinds)s)
+      AND r.provenance='provider' AND r.turn_id IS NOT NULL
+),
+opened AS MATERIALIZED (
+    SELECT min(o.seq) AS seq FROM agent_runtime_events o
+    WHERE o.agent_id=%(agent)s AND o.source_key=ANY(%(openings)s::bytea[])
 ),
 pickups AS MATERIALIZED (
     SELECT p.seq, p.epoch, p.context_id, p.started_at, own.pos, own.block
@@ -117,7 +126,8 @@ pickups AS MATERIALIZED (
     JOIN agent_runtime_streams s ON s.agent_id=p.agent_id
     LEFT JOIN recorded own ON own.pickup_seq=p.seq
     WHERE p.agent_id=%(agent)s AND p.turn_id IS NULL AND p.block_id IS NOT NULL
-      AND p.seq > s.retention_floor AND p.seq < (SELECT max(seq) FROM sealed)
+      AND p.seq > GREATEST(s.retention_floor, (SELECT seq FROM opened))
+      AND p.seq < (SELECT max(seq) FROM sealed)
       AND p.visible AND p.kind='input_ack' AND p.provenance='inbound'
 )
 INSERT INTO runtime_source_facts

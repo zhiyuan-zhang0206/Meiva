@@ -11,7 +11,7 @@ from base.agents.history.transcript_timeline.record.harness import input_wire_id
 from base.agents.history.transcript_timeline.sent import RecordInputScope, load_sealed_sent_rows
 from base.agents.messages.harness_input_key import external_preparation_key
 from base.agents.messages.inbound import InboundKind
-from base.agents.runtime_events.model import SealEvent, key_bytes
+from base.agents.runtime_events.model import SealEvent, key_bytes, turn_boundary_key
 from base.agents.runtime_events.pickup_order import (
     RecordedPickupInput,
     SealedRecordRow,
@@ -546,6 +546,15 @@ async def order_record_pickups(
             for event in events
             if event.visible and event.start_pos is not None
         ],
+        sorted(
+            {
+                key_bytes(
+                    turn_boundary_key(binding.agent_id, event.context_id, event.turn_id, "opened")
+                )
+                for event in events
+                if event.turn_id is not None
+            }
+        ),
     )
     return inputs
 
