@@ -175,6 +175,70 @@ describe("path bar", () => {
     await waitFor(() => expect(bar.textContent).toContain("to_user.md"));
     expect(bar.textContent).toMatch(/Updated/);
   });
+
+  it("shrinks and clips deep breadcrumbs without hiding the dropdown or edit target", async () => {
+    const deepRoot = { kind: "workspace" as const, path: "/Users/zhiyuan-output/.meiva/workspaces/6109", agent_id: 6109 };
+    const deepPath = `${deepRoot.path}/archive/feishu-digest/2026-12-08-10/media/batch-001/om_x100b7e5c00b6fe0d4b310025a9da6fd0/original-1.png`;
+    transport.getWorkspaceFile.mockResolvedValue({
+      path: deepPath,
+      root: deepRoot,
+      name: "original-1.png",
+      extension: ".png",
+      content: null,
+      size: 61440,
+      binary: true,
+      modified_at: "2026-12-08T03:00:00Z",
+    });
+    transport.listWorkspaceDir.mockResolvedValue({
+      path: `${deepRoot.path}/archive/feishu-digest/2026-12-08-10/media`,
+      root: deepRoot,
+      parent: `${deepRoot.path}/archive/feishu-digest/2026-12-08-10`,
+      entries: [entry("batch-001", "dir", `${deepRoot.path}/archive/feishu-digest/2026-12-08-10/media`)],
+      truncated: false,
+    });
+    store().openFile({ agentId: 6109, path: deepPath });
+    renderWithBrowser(<PathBar agentId={6109} documentModifiedAt={null} />, { wrapper: Wrapper });
+
+    const bar = screen.getByTestId("path-bar");
+    await waitFor(() => expect(bar.textContent).toContain("60.0 KB"));
+    // Outer bar stays unclipped so FolderMenu is never cut off.
+    expect(bar.className).not.toContain("overflow-hidden");
+
+    const rootBtn = screen.getByRole("button", { name: deepRoot.path });
+    expect(rootBtn.getAttribute("title")).toBe(deepRoot.path);
+    expect(rootBtn.className).toContain("shrink");
+    expect(rootBtn.className).not.toContain("shrink-0");
+    expect(rootBtn.className).toContain("truncate");
+    expect(rootBtn.parentElement?.className).toContain("overflow-hidden");
+
+    for (const folder of ["archive", "feishu-digest", "2026-12-08-10", "media", "batch-001", "om_x100b7e5c00b6fe0d4b310025a9da6fd0"]) {
+      const btn = screen.getByRole("button", { name: folder });
+      expect(btn.getAttribute("title")).toBe(folder);
+      expect(btn.className).toContain("shrink");
+      expect(btn.className).not.toContain("shrink-0");
+      expect(btn.className).toContain("min-w-0");
+      expect(btn.className).toContain("truncate");
+      expect(btn.parentElement?.className).toContain("overflow-hidden");
+      expect(btn.parentElement?.className).toContain("min-w-0");
+    }
+
+    const fileSpan = screen.getByText("original-1.png");
+    expect(fileSpan.getAttribute("title")).toBe("original-1.png");
+    expect(fileSpan.className).toContain("max-w-[55%]");
+    expect(fileSpan.className).toContain("truncate");
+
+    const editBtn = screen.getByRole("button", { name: "Edit the path" });
+    expect(editBtn.className).toContain("min-w-5");
+
+    // Clicking a truncated folder opens FolderMenu cleanly.
+    fireEvent.click(screen.getByRole("button", { name: "media" }));
+    expect(await screen.findByRole("menuitem", { name: "batch-001" })).toBeTruthy();
+
+    // Clicking the edit hotzone enters edit mode with the full path.
+    fireEvent.click(editBtn);
+    const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Path" });
+    expect(input.value).toBe(deepPath);
+  });
 });
 
 describe("file tree", () => {
