@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
@@ -8,24 +8,38 @@ from psycopg import AsyncConnection
 from base.agents.history.runtime_locators import source_key
 from base.agents.history.transcript_timeline.project import Projected, ProjectedItem
 from base.agents.history.transcript_timeline.record.harness import input_wire_ids, wire_id
-from base.agents.runtime_events.model import key_bytes
+from base.agents.history.transcript_timeline.sent import RecordInputScope, load_sealed_sent_rows
+from base.agents.messages.harness_input_key import external_preparation_key
+from base.agents.messages.inbound import InboundKind
+from base.agents.runtime_events.model import SealEvent, key_bytes
+from base.agents.runtime_events.pickup_order import (
+    RecordedPickupInput,
+    SealedRecordRow,
+    remember_pickup_order,
+)
 from base.agents.runtime_events.timing import (
     BlockIdentity,
     BlockObservation,
     ObservationLedger,
     reply_text_digest,
 )
-from base.api_contracts.runtime_event import RuntimeEventKind
+from base.api_contracts.runtime_event import RuntimeEventKind, parse_utc_ms
 from base.db.rows import IdRow, aquery_all
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
-from base.lm.harness.session.transcript.record_file import FileRow
+from base.lm.harness.claude.transcript.window import merged_input_wire_ids
+from base.lm.harness.session.transcript.entries import InputRow
+from base.lm.harness.session.transcript.record_file import FileRow, stamp_of
 from base.log import logger
 from services.agent_runner.agent_host.runtime_timeline import (
     external_input_pickup_key,
     external_input_turn_id,
     timeline_id,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.model import RECORD, PreparedSource
+from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    RECORD,
+    PreparedSource,
+    RecoveryBinding,
+)
 
 
 async def indexed_pickup_ids(
@@ -431,3 +445,162 @@ async def _preceding_turn(conn: AsyncConnection, source: PreparedSource) -> UUID
 def record_turn_cut_key(harness: str, position: int, suffix: str) -> str:
     prefix = "timeline-verified-turn" if harness == "antigravity" else "timeline-turn"
     return f"{prefix}:{position}:{suffix}"
+
+
+@dataclass(frozen=True)
+class RecordedInput:
+    inbound_id: int
+    offset: int
+    block: int
+
+
+def block_pos(entry: ProjectedItem) -> int:
+    return int(entry.item.item_id.rsplit(".", 1)[-1])
+
+
+async def recorded_inputs(
+    conn: AsyncConnection,
+    agent_id: int,
+    projected: Projected,
+    *,
+    harness: str,
+    rows: Sequence[FileRow],
+    input_scope: RecordInputScope | None = None,
+) -> list[RecordedInput]:
+    inputs = [
+        RecordedInput(entry.item.inbound_id, entry.offset, block_pos(entry))
+        for entry in projected.items
+        if entry.item.kind == "inbound_chat" and entry.item.inbound_id is not None
+    ]
+    if harness == "claude_code" and inputs:
+        inputs.extend(await _merged_claude_inputs(conn, agent_id, rows, inputs, input_scope))
+    return inputs
+
+
+# meiva:link base/agents/history/docs/timeline/timeline.md
+async def _ledger_inputs(
+    conn: AsyncConnection,
+    binding: RecoveryBinding,
+    rows: Sequence[FileRow],
+    ledger: Sequence[tuple[int, str]],
+) -> list[RecordedInput]:
+    if binding.harness != "antigravity" or not ledger:
+        return []
+
+    def wire(key: str) -> str:
+        return wire_id(binding.harness, external_preparation_key(key))
+
+    stamps = {row.offset: stamp_of(row.row.get("created_at")) for row in rows}
+    offsets: dict[str, int] = {}
+    wanted: dict[str, InputRow] = {}
+    for offset, key in ledger:
+        stamp = stamps.get(offset)
+        if stamp is not None:
+            offsets[wire(key)] = offset
+            wanted[wire(key)] = InputRow(stamp)
+    sent = await load_sealed_sent_rows(conn, binding.agent_id, wanted=wanted, wire_id=wire)
+    found: list[RecordedInput] = []
+    for row in sent.rows:
+        offset = next((offsets[w] for key in row.input_keys if (w := wire(key)) in offsets), None)
+        if offset is not None:
+            found.append(RecordedInput(row.id, offset, 0))
+    return found
+
+
+# meiva:link base/agents/history/docs/timeline/timeline.md
+async def order_record_pickups(
+    conn: AsyncConnection,
+    source: PreparedSource,
+    projected: Projected,
+    rows: Sequence[FileRow],
+    events: Sequence[SealEvent],
+    observed_start: Callable[[SealEvent], datetime | None],
+) -> list[RecordedInput]:
+    binding = source.binding
+    inputs = await recorded_inputs(
+        conn,
+        binding.agent_id,
+        projected,
+        harness=binding.harness,
+        rows=rows,
+        input_scope=RecordInputScope(binding.epoch, binding.harness),
+    )
+    ledgered = await _ledger_inputs(conn, binding, rows, source.timeline_input_keys)
+    recorded_at = {row.offset: row_ts(row) for row in rows}
+    await remember_pickup_order(
+        conn,
+        binding.agent_id,
+        binding.binding_id,
+        [
+            RecordedPickupInput(
+                key_bytes(external_input_pickup_key(binding.agent_id, item.inbound_id)),
+                item.offset,
+                item.block,
+            )
+            for item in dict.fromkeys((*inputs, *ledgered))
+        ],
+        [
+            SealedRecordRow(
+                key_bytes(event.source_key), recorded_at.get(event.start_pos), observed_start(event)
+            )
+            for event in events
+            if event.visible and event.start_pos is not None
+        ],
+    )
+    return inputs
+
+
+def parse_ts(raw: object) -> datetime | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        return parse_utc_ms(raw)
+    except ValueError:
+        return None
+
+
+def row_ts(row: FileRow) -> datetime | None:
+    for name in ("timestamp", "created_at"):
+        ts = parse_ts(row.row.get(name))
+        if ts is not None:
+            return ts
+    return None
+
+
+async def _merged_claude_inputs(
+    conn: AsyncConnection,
+    agent_id: int,
+    rows: Sequence[FileRow],
+    primaries: Sequence[RecordedInput],
+    input_scope: RecordInputScope | None,
+) -> list[RecordedInput]:
+    at = {item.offset: item for item in primaries}
+    positions: dict[str, RecordedInput] = {}
+    for row in rows:
+        primary = at.get(row.offset)
+        if primary is not None:
+            positions.update(dict.fromkeys(merged_input_wire_ids((row,)), primary))
+    if not positions:
+        return []
+    sent = await load_sealed_sent_rows(
+        conn,
+        agent_id,
+        wanted=merged_input_wire_ids(row for row in rows if row.offset in at),
+        wire_id=lambda key: wire_id("claude_code", key),
+        scope=input_scope,
+    )
+    merged: list[RecordedInput] = []
+    for row in sent.rows:
+        if row.kind != InboundKind.CHAT.value:
+            continue
+        found = next(
+            (
+                positions[wire]
+                for key in row.input_keys
+                if (wire := wire_id("claude_code", key)) in positions
+            ),
+            None,
+        )
+        if found is not None:
+            merged.append(RecordedInput(row.id, found.offset, found.block))
+    return merged

@@ -58,17 +58,28 @@ Tagged framework HumanMessages take explicit branches; anything left — pre-tag
 
 ## External harness record projection (`activity_pending`)
 
-When a human input is picked up, the host can save a display-order fact for an
-exact reply block it already observed completing in the same turn. The fact
-pairs the reply with the durable pickup and records a digest of its projected
-body. A V2 reply can then name that pickup even when the provider record was
-indexed later or the pickup falls on another retained page. New facts can name
-the next identified work block that the same host observed after explicit reply
-completion and before pickup. Older facts carry the order relative to the pickup
-alone. The
-gateway checks the resolved reply body against the digest and the browser applies
-its ordinary Markdown visibility rules. This records host chronology, without an
-individual browser read receipt. It carries no delivery or publication authority.
+The host indexes a human pickup when the runner hands the input over, so the
+pickup's sequence can precede provider rows that the model produced before it
+read that input. The provider record is the causal order. When record recovery
+seals rows, it saves record-order facts (`pickup_order.py`):
+
+- **Input position.** For each picked-up input whose position the record shows
+  (a projected inbound row, a Claude Code merged send, or the Antigravity input
+  ledger's bound offset), a `timeline-pickup-input:` fact keeps the record
+  offset and block. Saving a new position also marks every row of that binding
+  sealed after the pickup but placed earlier in the record.
+- **Rows sealed before the position is known.** A row whose input position is
+  not yet recorded is marked when it provably began before the pickup: its
+  record timestamp lies before the pickup's second (Antigravity stamps whole
+  seconds, so the same second proves nothing), or the host observed the block
+  start before the pickup. The position, once recorded, settles the rest.
+
+Each mark is a `timeline-before-pickup:` fact for the earliest such pickup. A V2
+provider row then names that input as `before_pickup_id`, looked up in the page
+read's own SQL round trip, and the browser places the row immediately before the
+pickup. The fact carries no delivery or publication authority. Rows sealed
+before a later position backfill keep their earlier page copy in an open browser
+until it reloads the window.
 
 External harness timelines are projected on demand from each CLI's session record
 (`base/agents/history/transcript_timeline/`, ids `h<offset>.<n>`; see

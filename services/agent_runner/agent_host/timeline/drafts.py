@@ -63,7 +63,6 @@ from base.native_process.runtime_incarnation import (
     StaleIncarnationError,
 )
 from services.agent_runner.agent_host.runtime_timeline import (
-    CompletedReplies,
     ObservedRecordReply,
     PendingTurnEnds,
     TimelineScope,
@@ -332,20 +331,7 @@ class ExternalDrafts:
         if scope is None or scope.epoch != lease.epoch:
             raise StaleIncarnationError("Input pickup does not own the timeline scope")
         at = _now_utc(self._clock) if mode == "live" else None
-        turn, tracker = self._turn, self._tracker
-        completed = (
-            CompletedReplies(
-                turn.origin,
-                turn.process_generation,
-                turn.event_id,
-                tracker.completed_reply_observations(UserDeliveryMode(scope.mode)),
-            )
-            if at is not None and turn is not None and tracker is not None and turn.scope == scope
-            else None
-        )
-        head = await seal_external_pickup(
-            conn, self._incarnation, scope, inbound_ids, at, completed
-        )
+        head = await seal_external_pickup(conn, self._incarnation, scope, inbound_ids, at)
         if head is None:
             raise StaleIncarnationError("Input pickup could not seal its timeline receipt")
         return head
@@ -451,8 +437,6 @@ class ExternalDrafts:
             )
         if isinstance(event, AssistantText) and not event.record_only:
             tracker.confirm_reply(block_id, event.text)
-        if isinstance(event, TextBlockCompleted) and kind == "reply":
-            tracker.note_reply_block_completed(block_id)
 
     def _complete_unkeyed(
         self,

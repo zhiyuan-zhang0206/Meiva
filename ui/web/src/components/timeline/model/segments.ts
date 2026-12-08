@@ -23,6 +23,7 @@ export type RankedTimelineGroup =
       readonly kind: "single";
       readonly member: RankedTimelineItem;
       readonly slot?: RankedTimelineItem;
+      readonly held?: true;
     }
   | {
       readonly kind: "turn";
@@ -52,6 +53,44 @@ function isWorkPlaceholder(item: BackendTimelineItem): boolean {
   }
 }
 
+const isPickedUpMessage = (item: BackendTimelineItem) => item.kind === "inbound_chat" && Boolean(item.runtimePickup);
+
+// meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
+function heldPickupStart(
+  ranked: readonly RankedTimelineItem[],
+  liveSinceMs: number | null,
+  isMetadataOnly?: MarkdownMetadataClassifier,
+): number {
+  const visible = (item: BackendTimelineItem) =>
+    Boolean(item.runtimeTurnBoundary) || !isSilentTimelineItem(item, isMetadataOnly);
+  let start = ranked.length;
+  let last = ranked.length - 1;
+  for (; last >= 0; last -= 1) {
+    const { item } = ranked[last];
+    if (!visible(item)) continue;
+    if (!isPickedUpMessage(item)) break;
+    start = last;
+  }
+  if (start === ranked.length || last < 0) return ranked.length;
+  const settledBy = ranked[last].item;
+  if (settledBy.runtimeTurnBoundary === "turn_ended" ||
+    (settledBy.kind === "agent_chat" && !settledBy.partial && classifyItem(settledBy) === "primary")) {
+    return ranked.length;
+  }
+  let since = liveSinceMs ?? Infinity;
+  for (let i = last; i >= 0; i -= 1) {
+    const { item } = ranked[i];
+    if (!visible(item)) continue;
+    const live = Boolean(item.runtimeTurnBoundary) || classifyItem(item) === "secondary" ||
+      (item.kind === "agent_chat" && item.partial === true);
+    if (!live) break;
+    since = Math.min(since, parseServerTimestampMs(item.started_at) ?? Infinity);
+  }
+  while (start < ranked.length &&
+    !((parseServerTimestampMs(ranked[start].item.started_at) ?? -Infinity) > since)) start += 1;
+  return start;
+}
+
 // meiva:note
 // Group the continuous display stream into maximal secondary TurnBlocks in one
 // single pass across compact boundaries and transition buffers, while retaining
@@ -63,6 +102,7 @@ export function groupTimelineSegments(
   currentItems: readonly BackendTimelineItem[] = canonicalItems,
   showPendingWork = true,
   isMetadataOnly?: MarkdownMetadataClassifier,
+  liveSinceMs: number | null = null,
 ): RankedTimelineGroup[] {
   const ranked: RankedTimelineItem[] = compactBuffer
     ? [
@@ -120,7 +160,8 @@ export function groupTimelineSegments(
     return undefined;
   };
 
-  for (const member of ranked) {
+  const held = showPendingWork ? heldPickupStart(ranked, liveSinceMs, isMetadataOnly) : ranked.length;
+  for (const member of ranked.slice(0, held)) {
     const { item } = member;
     if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
     if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {
@@ -156,5 +197,8 @@ export function groupTimelineSegments(
     }
   }
   flush(undefined, showPendingWork && !afterReply);
+  for (const member of ranked.slice(held)) {
+    if (!isSilentTimelineItem(member.item, isMetadataOnly)) groups.push({ kind: "single", member, held: true });
+  }
   return groups;
 }

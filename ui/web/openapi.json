@@ -14542,7 +14542,7 @@
               }
             ]
           },
-          "reply_before_pickup_id": {
+          "before_pickup_id": {
             "anyOf": [
               {
                 "type": "integer",
@@ -14553,21 +14553,8 @@
                 "type": "null"
               }
             ],
-            "title": "Reply Before Pickup Id",
-            "description": "Human input whose pickup followed the host's observed completion of this reply."
-          },
-          "reply_before_work_block_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_-]{1,128}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reply Before Work Block Id",
-            "description": "Exact work block observed after this reply and before the identified pickup."
+            "title": "Before Pickup Id",
+            "description": "Inbound input whose pickup was indexed before this provider row although the provider record places the row before the model read that input."
           }
         },
         "additionalProperties": false,
