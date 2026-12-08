@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { resolveWorkspaceFile } from "@/components/content/markdown-image-url";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -12,7 +12,7 @@ import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
 import { cn, formatFileSize } from "@/lib/format/utils";
-import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
+import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { ApiError } from "@/lib/transport/api";
 import { useApi } from "@/lib/transport/transport-context";
 
@@ -32,6 +32,13 @@ const BAR_CLASS = cn("relative h-8 shrink-0 items-center px-2", BAR_DIVIDER_CLAS
 // either end.
 const MENU_WIDTH_PX = 288;
 const MENU_EDGE_PX = 8;
+// meiva:note
+// Short folder names (`<= 5` chars such as `media`, `src`, `docs`) save no readable space when
+// ellipsized to `x…`, so they stay unshrunk while longer segments yield width in proportion to
+// their excess length.
+const SHORT_FOLDER_CHARS = 5;
+const ROOT_KEEP_CHARS = 8;
+const ROOT_MIN_SHRINK = 8;
 
 interface Root {
   kind: "workspace" | "home" | "machine";
@@ -139,11 +146,34 @@ export function PathBar({ agentId, documentModifiedAt, ongoing = false }: { agen
 
   const [open, setOpen] = useState<{ start: Folder; at: number; left: number } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [ancestorsClippedLeft, setAncestorsClippedLeft] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
+  const ancestorsRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   // meiva:note
   // The field takes the caret as it appears, with the path selected, as an address bar does.
   const isEditing = editing !== null;
+  const rootName = root ? rootLabel(root) : writtenRoot;
+  const foldersKey = folders.join("/");
+  const syncAncestorsScroll = useCallback((pinEnd: boolean) => {
+    const el = ancestorsRef.current;
+    if (!el) return;
+    const overflows = el.scrollWidth > el.clientWidth + 1;
+    if (pinEnd) {
+      el.scrollLeft = overflows ? el.scrollWidth : 0;
+    }
+    setAncestorsClippedLeft(overflows && el.scrollLeft > 1);
+  }, []);
+  useLayoutEffect(() => {
+    if (isEditing || file.isPending) return;
+    const el = ancestorsRef.current;
+    if (!el) return;
+    syncAncestorsScroll(true);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => syncAncestorsScroll(true));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isEditing, file.isPending, rootName, foldersKey, syncAncestorsScroll]);
   useEffect(() => {
     if (isEditing) inputRef.current?.select();
   }, [isEditing]);
@@ -180,7 +210,7 @@ export function PathBar({ agentId, documentModifiedAt, ongoing = false }: { agen
     }
   };
 
-  const segment = "shrink-0 rounded px-0.5 py-0.5 hover:bg-accent hover:text-foreground";
+  const segment = "rounded px-0.5 py-0.5 hover:bg-accent hover:text-foreground";
   const detail = shown === null || ongoing
     ? (documentModifiedAt ? t("updated", { time: formatRelative(documentModifiedAt, now) }) : null)
     : (file.data ? formatFileSize(file.data.size) : null);
@@ -211,32 +241,70 @@ export function PathBar({ agentId, documentModifiedAt, ongoing = false }: { agen
     );
   }
 
-  const rootName = root ? rootLabel(root) : writtenRoot;
+  const fileName = parts[parts.length - 1];
+  const hasAncestors = rootName !== null || folders.length > 0;
   const slash = <span aria-hidden className="shrink-0 opacity-50">/</span>;
   const segmentClass = (at: number) => cn(segment, open?.at === at && "bg-accent text-foreground");
 
   const crumbs = (
     <>
-      {rootName === null ? null : (
-        <>
-          <button type="button" dir="rtl" aria-haspopup="menu" aria-expanded={open?.at === 0} onClick={(event) => toggle(0, root?.path ?? null, event.currentTarget)} className={cn(segmentClass(0), "max-w-56 shrink truncate", MIN_W_0)}>
-            <bdi>{rootName}</bdi>
-          </button>
-          {rootName.endsWith("/") ? null : slash}
-        </>
-      )}
-      {folders.map((name, index) => (
+      {hasAncestors ? (
         // meiva:note
-        // Folder segments give up width before the file name does: a deep path in a narrow panel
-        // truncates its folders rather than overflowing the bar.
-        <div key={`${index}:${name}`} className={cn("items-center", MIN_W_0, FLEX)}>
-          <button type="button" aria-haspopup="menu" aria-expanded={open?.at === index + 1} onClick={(event) => toggle(index + 1, folderPath(index + 1), event.currentTarget)} className={cn(segmentClass(index + 1), "min-w-[2ch] max-w-32 truncate")}>
-            {name}
-          </button>
-          {slash}
+        // Ancestor segments share one shrinking track weighted by excess length so long machine
+        // prefixes and hash folders yield before short names (`media`, `src`). Each truncated
+        // segment keeps a readable floor; when a very narrow panel still overflows, the track
+        // scrolls to the rightmost folders nearest the file with a soft left fade instead of
+        // slicing a character in half.
+        <div
+          ref={ancestorsRef}
+          data-testid="path-bar-ancestors"
+          onScroll={() => syncAncestorsScroll(false)}
+          className={cn(
+            "items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+            ancestorsClippedLeft && "[mask-image:linear-gradient(to_right,transparent,black_12px)]",
+            FLEX,
+            MIN_W_0,
+          )}
+        >
+          {rootName === null ? null : (
+            <>
+              <button
+                type="button"
+                dir="rtl"
+                title={rootName}
+                aria-haspopup="menu"
+                aria-expanded={open?.at === 0}
+                onClick={(event) => toggle(0, root?.path ?? null, event.currentTarget)}
+                style={rootName.length <= 2 ? undefined : { flexShrink: Math.max(ROOT_MIN_SHRINK, rootName.length - ROOT_KEEP_CHARS) }}
+                className={cn(segmentClass(0), rootName.length <= 2 ? "shrink-0" : "min-w-[9ch] max-w-48 truncate")}
+              >
+                <bdi>{rootName}</bdi>
+              </button>
+              {rootName.endsWith("/") ? null : slash}
+            </>
+          )}
+          {folders.map((name, index) => {
+            const keepWhole = name.length <= SHORT_FOLDER_CHARS;
+            return (
+              <Fragment key={`${index}:${name}`}>
+                <button
+                  type="button"
+                  title={name}
+                  aria-haspopup="menu"
+                  aria-expanded={open?.at === index + 1}
+                  onClick={(event) => toggle(index + 1, folderPath(index + 1), event.currentTarget)}
+                  style={keepWhole ? undefined : { flexShrink: Math.max(1, name.length - SHORT_FOLDER_CHARS) }}
+                  className={cn(segmentClass(index + 1), keepWhole ? "shrink-0" : "min-w-[4.5ch] max-w-32 truncate")}
+                >
+                  {name}
+                </button>
+                {slash}
+              </Fragment>
+            );
+          })}
         </div>
-      ))}
-      <span className={cn("shrink-0 truncate px-0.5 text-foreground", MIN_W_0)}>{parts[parts.length - 1]}</span>
+      ) : null}
+      <span title={fileName} className={cn("max-w-[55%] shrink-0 truncate px-0.5 text-foreground", MIN_W_0)}>{fileName}</span>
       {shown?.lineRange ? <span data-testid="file-line-range-badge" className="shrink-0 rounded bg-primary/20 px-1.5 text-[10px] text-primary">#L{shown.lineRange}</span> : null}
     </>
   );
@@ -245,15 +313,19 @@ export function PathBar({ agentId, documentModifiedAt, ongoing = false }: { agen
   // The path appears once the gateway has answered, so it is never drawn from what was asked and
   // then redrawn from the real root. A long root keeps its end (`…/workspaces/63`) when the panel
   // is narrow: it is laid out right to left, with the path itself isolated so it reads left to right.
+  // The outer bar stays unclipped so `FolderMenu` (`top-full`) is never cut off; the inner track
+  // clips crumbs and reserves a minimum click target for editing even on deep paths.
   return (
     <div ref={barRef} data-testid="path-bar" className={cn(BAR_CLASS, "font-mono text-[11px] text-muted-foreground", MIN_W_0)}>
-      {file.isPending ? null : crumbs}
-      <button
-        type="button"
-        aria-label={t("filesEditPath")}
-        onClick={() => setEditing(root && absolute ? typedPath(root, absolute) : requestPath)}
-        className={cn("h-5 cursor-text self-stretch", MIN_W_0, FLEX_1)}
-      />
+      <div className={cn("items-center", FLEX, FLEX_1, MIN_W_0, OVERFLOW_HIDDEN)}>
+        {file.isPending ? null : crumbs}
+        <button
+          type="button"
+          aria-label={t("filesEditPath")}
+          onClick={() => setEditing(root && absolute ? typedPath(root, absolute) : requestPath)}
+          className={cn("h-5 min-w-5 cursor-text self-stretch", FLEX_1)}
+        />
+      </div>
       {open ? (
         <div className="absolute top-full" style={{ left: open.left }}>
           <FolderMenu key={`${open.at}:${open.start.path}`} agentId={agentId} start={open.start} onClose={() => setOpen(null)} />
