@@ -22,7 +22,7 @@ from base.agents.runtime_events.model import (
     turn_boundary_key,
     wire_key,
 )
-from base.agents.runtime_events.reply_order import REPLY_BEFORE_PICKUP
+from base.agents.runtime_events.pickup_order import BEFORE_PICKUP
 from base.api_contracts.runtime_event import (
     RuntimeBodyState,
     RuntimeEventBody,
@@ -77,9 +77,7 @@ class EventRow:
     started_at: datetime | None
     ended_at: datetime | None
     timed_human_pickup: bool = False
-    reply_before_pickup_id: int | None = None
-    reply_order_digest: str | None = None
-    reply_before_work_block_id: UUID | None = None
+    before_pickup_id: int | None = None
 
     @property
     def has_inbox_input(self) -> bool:
@@ -96,8 +94,6 @@ class EventRow:
         state: RuntimeBodyState | None = None,
         source_identity: RuntimeSourceIdentity | None = None,
         kind: RuntimeEventKind | None = None,
-        reply_before_pickup_id: int | None = None,
-        reply_before_work_block_id: UUID | None = None,
     ) -> RuntimeEventV2:
         if body is None and kind is None:
             body = self._control_body()
@@ -125,10 +121,7 @@ class EventRow:
             body_state=state,
             body=body,
             source_identity=source_identity,
-            reply_before_pickup_id=reply_before_pickup_id,
-            reply_before_work_block_id=None
-            if reply_before_work_block_id is None
-            else str(reply_before_work_block_id),
+            before_pickup_id=self.before_pickup_id,
         )
 
     def _control_body(self) -> RuntimeEventBody | None:
@@ -436,7 +429,7 @@ def page(
     last: int,
     epoch: int | None = None,
     edge_floor: int | None = None,
-    include_reply_order: bool = False,
+    include_pickup_order: bool = False,
 ) -> list[EventRow]:
     with conn.cursor(row_factory=class_row(EventRow)) as cur:
         cur.execute(
@@ -473,29 +466,24 @@ def page(
                      ORDER BY seq DESC LIMIT 1)
                 )
                 SELECT {output_columns}, r.human_pickup IS TRUE AS timed_human_pickup,
-                       o.reply_before_pickup_id, o.reply_order_digest, o.reply_before_work_block_id
+                       o.before_pickup_id
                 FROM page_rows r
                 LEFT JOIN LATERAL (
-                    SELECT p.fact_ref AS reply_before_pickup_id, f.content_digest AS reply_order_digest,
-                           CASE WHEN split_part(f.fact_key,':',5) LIKE '1-%%' THEN
-                               substring(split_part(f.fact_key,':',5) from 3)::uuid
-                           END AS reply_before_work_block_id
+                    SELECT p.fact_ref AS before_pickup_id
                     FROM runtime_source_facts f
                     CROSS JOIN LATERAL (
-                        SELECT concat(%s::text, r.context_id, ':', r.turn_id, ':', r.block_id, ':') AS prefix
+                        SELECT concat(%s::text, lpad(r.seq::text,19,'0')) AS prefix
                     ) k
-                    JOIN agent_runtime_events p ON p.agent_id=r.agent_id AND p.seq=CASE
-                        WHEN f.fact_key LIKE k.prefix || '%%' THEN right(f.fact_key,19)::bigint END
-                    WHERE %s AND r.seq>=%s AND r.kind='reply' AND r.turn_id IS NOT NULL
-                      AND r.binding_id IS NOT NULL
-                      AND r.block_id IS NOT NULL
+                    JOIN agent_runtime_events p ON p.agent_id=r.agent_id
+                        AND p.seq=split_part(f.fact_key,':',3)::bigint
+                    WHERE %s AND r.seq>=%s AND r.binding_id IS NOT NULL
+                      AND r.provenance='provider' AND r.turn_id IS NOT NULL
                       AND f.binding_id=r.binding_id AND f.source_kind='record'
-                      AND f.fact_key >= k.prefix || '0000000000000000000'
-                      AND f.fact_key <= k.prefix || '9223372036854775807'
+                      AND f.fact_key > k.prefix || ':' AND f.fact_key < k.prefix || ';'
                       AND p.seq>%s AND p.seq<r.seq AND p.visible AND p.kind='input_ack'
                       AND p.provenance='inbound' AND p.turn_id IS NULL
                       AND p.epoch=r.epoch AND p.context_id=r.context_id
-                    ORDER BY p.seq, reply_before_work_block_id NULLS LAST LIMIT 1
+                    ORDER BY f.fact_key LIMIT 1
                 ) o ON true
                 ORDER BY r.seq
                 """
@@ -516,8 +504,8 @@ def page(
                 last,
                 first if edge_floor is None else max(stream.retention_floor + 1, edge_floor),
                 first,
-                REPLY_BEFORE_PICKUP,
-                include_reply_order,
+                BEFORE_PICKUP,
+                include_pickup_order,
                 first,
                 stream.retention_floor,
             ),

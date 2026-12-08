@@ -28,28 +28,48 @@ thinking, tool calls and notes carry none.
 
 ## Turn timer and single-line collapsed strip
 
-The collapsed turn strip shows a single status line. Expanded turns show the counts of turns, messages and other items on a separate line beneath the status, followed by SDK-call chips and the detail rows where present. While `turnActive` is true, the trailing `TurnBlock` is the live window (`data-live-activity-window="true"`, using the timeline as its scrollport). Before the first work item arrives, an active qualified source shows an unboxed inline `PendingLiveActivityWindow` (`Working for Xs` header row without a disclosure chevron) when the timeline is empty or ends on a human prompt. Its suppression during source and reader loading is owned by [the loading ring](loading-ring.md).
+The collapsed turn strip shows a single status line. Expanded turns show the counts of turns, messages and other items on a separate line beneath the status, followed by SDK-call chips and the detail rows where present. While `turnActive` is true, the trailing `TurnBlock` is the live window (`data-live-activity-window="true"`, using the timeline as its scrollport). Before the first work item arrives, an active qualified source shows an unboxed inline `PendingLiveActivityWindow` (`Working for Xs` header row without a disclosure chevron) when the timeline is empty or ends on a human prompt, ignoring messages held below the live section (see below), in which case the window renders above them. Its suppression during source and reader loading is owned by [the loading ring](loading-ring.md).
 
 A queued message keeps the composer in its active state and appears in the
 pending strip. The selected timeline shows live activity once V2 receives the
-turn's record or draft. Runner pickup makes the message visible. A pickup within
-an already open turn ends the preceding visual work section and starts the next
-one at the same server timestamp. Provider acceptance remains a separate runtime
-event. A late pre-pickup draft or seal belongs before a steering message when
-its turn and source timing establish that order. A retained terminal before the
-pickup keeps the prior turn closed even when it was indexed after the pickup.
-A previously displayed, completed reply keeps its position through an exact
-turn and block seal when the browser witnessed it before pickup. A retained
-host observation tying the sealed reply to a specific pickup also preserves
-this order on reload. An exact later work block observed in the same turn can preserve the reply
-between two work sections. Its first reasoning or tool-call row is the layout
-anchor even when another message or tool result arrives before pickup. A late seal's timestamp remains available on the
-canonical event and does not affect that placement. When the reply lacks a
-usable work anchor, the pickup is the only ordering constraint. The shared Markdown renderer determines whether candidate syntax
-contains drawable content. When neither exact observation
-is available, the interface preserves canonical reply order. Work timing
-keeps the provider item timestamps and the visual section timing separate.
-Additional queued inputs leave the current work block active. `tests/e2e/visual/test_pending_pickup.py` covers arrival and claim on an
+turn's record or draft. Runner pickup makes the message visible. Provider
+acceptance remains a separate runtime event.
+
+Work is placed across a pickup by causal order, not by delivery order. A
+provider row that the record places before the model read a picked-up message
+carries that message's `before_pickup_id`, and the store places it immediately
+before the pickup, in sequence order, live and on reload. A live draft that
+began before a pickup in its scope stays above that pickup, whether or not the
+pickup has been matched to a turn yet. A confirmed reasoning, tool or output
+row without `before_pickup_id` (history indexed before record-order facts
+existed, or a row whose position is still unknown) keeps the earlier rule: it
+moves before a pickup matched to its open turn when it started before that
+pickup. A retained terminal at or before an in-turn pickup keeps the prior turn
+closed even when it was indexed after the pickup. A late seal's timestamp
+remains on the canonical event.
+
+A human message picked up while the active turn was already running does not
+take over the live section. The turn counts as running from
+`active_turn_started_at`, or from the start of the visible live work if that is
+earlier or the opening is not yet known. Until work after the message appears,
+the section that was live stays between the earlier prompt and the message and
+keeps its clock:
+
+- live work or a reply still streaming remains the live `TurnBlock` above the
+  message, with no pending window below it;
+- a pending Working row (the prompt's slot or `PendingLiveActivityWindow`)
+  stays above the message;
+- when nothing precedes the messages, or a finished reply or closed turn that
+  settled before the active turn began, the message that opened the turn keeps
+  its pending slot above the later ones, even before the `turn_opened` row has
+  arrived;
+- a finished reply or a closed turn within the active turn means nothing was
+  live, so the message opens the next live section as usual.
+
+When work after the message appears, the earlier section settles above the
+message at its pickup timestamp and the new Working block starts below it at
+the same server timestamp. Additional queued inputs leave the current work
+block active. `tests/e2e/visual/test_pending_pickup.py` covers arrival and claim on an
 empty timeline, after a stale prompt, and after an earlier work block.
 
 The disclosure requires a visible detail row. Model keepalives, empty reasoning
@@ -67,7 +87,7 @@ from the agent's running status.
 The work-block timer follows server-timestamp definition A (`docs/decisions/2026-12-04-runtime-protocol-time-and-turns.md`, user ruling 2026-12-04):
 
 - **Server clock.** Runtime events carry their observed `started_at` and `ended_at` in UTC with millisecond precision. Historical rows with unknown timing have null timestamps. Live drafts carry a start and gain an end when done. The runtime pool uses the first valid `server_now` to compute a browser offset.
-- **Working.** The trailing block measures from its in-turn pickup when present, and from its first timed item otherwise. An empty live block uses the later of the active turn start and the last timeline item's known timestamp, or whichever of the two is available.
+- **Working.** The trailing block measures from its in-turn pickup when present, and from its first timed item otherwise. An empty live block uses the later of the active turn start and the last timeline item's known timestamp, or whichever of the two is available. Messages held below the live section do not count as the last timeline item.
 - **Opening evidence on history pages.** A retained scoped opening can travel
   alongside a history page as timing metadata without adding a row. A turn open
   before the pickup uses that pickup as its visual boundary. A turn opened

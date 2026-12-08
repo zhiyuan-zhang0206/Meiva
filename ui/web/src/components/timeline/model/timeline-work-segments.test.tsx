@@ -1,6 +1,5 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultMarkdownChunk } from "@/components/content/chat-markdown/markdown-source";
 import type { RuntimeTimelinePage } from "@/lib/contracts/types";
 import { RuntimeTimelinePool } from "@/lib/timeline/runtime-timeline-pool";
 
@@ -9,12 +8,10 @@ import { TimelineView } from "..";
 
 type TimelineStore = NonNullable<ReturnType<RuntimeTimelinePool["peekStore"]>>;
 
-function makeTimelineStore(classifyMarkdownMetadata?: (content: string) => boolean): TimelineStore {
+function makeTimelineStore(): TimelineStore {
   const pool = new RuntimeTimelinePool(
     { getRuntimeTimeline: () => Promise.reject(new Error("page supplied by test")) },
     Date.now,
-    undefined,
-    classifyMarkdownMetadata,
   );
   pool.select(42);
   const store = pool.peekStore(42);
@@ -59,31 +56,153 @@ describe("steering during an open runtime turn", () => {
       turnActive={snapshot.working} activeTurnStartedAt={snapshot.activeTurnStartedAt} />;
   }
 
-  it("keeps a late draft and its later seal in the work block before steering", () => {
+  const draft = (block: string, kind: "reasoning" | "tool_call" | "reply", text: string, start: number, done = false) => ({
+    role: "timeline_draft" as const, agent_id: 42, epoch: 0, context_id: "context",
+    turn_id: "provider-turn", block_id: block, kind, delta_seq: "1", op: "replace" as const,
+    text: kind === "reply" ? `MEIVA_DISPLAY_TO_USER\n${text}` : text,
+    ...(kind === "tool_call" ? { source: "command" } : {}),
+    started_at: at(start), ended_at: done ? at(start + 1) : null, ...(done ? { done: true } : {}),
+  });
+  const order = (store: TimelineStore) => store.snapshot().items.map((item) => item.payload).filter(Boolean);
+  const below = (upper: Element, lower: Element) =>
+    Boolean(upper.compareDocumentPosition(lower) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const bubble = (text: string) =>
+    screen.getAllByTestId("user-message-bubble").find((row) => row.textContent === text) as Element;
+
+  it("keeps live work above a fast second message until work after the message appears", () => {
     vi.spyOn(Date, "now").mockReturnValue(now);
     const store = makeTimelineStore();
     const earlier = event("2", "reasoning", -1200, -9, { type: "reasoning", text: "earlier reasoning" });
     store.acceptPage(page([earlier], "2"), "tail");
-    store.draft({
-      role: "timeline_draft", agent_id: 42, epoch: 0, context_id: "context",
-      turn_id: "provider-turn", block_id: "block-5", kind: "tool_call", delta_seq: "1",
-      op: "replace", text: "pre-pickup command", source: "command", started_at: at(-9), ended_at: null,
-    });
+    store.draft(draft("block-5", "tool_call", "pre-pickup command", -9));
     const { rerender } = render(view(store));
-    expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+    expect(screen.getByTestId("turn-toggle").textContent).toMatch(/^Working for/);
     store.acceptPage(page([pickup], "4"), "after");
     rerender(view(store));
-    expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
-    expect(screen.getByTestId("turn-toggle").textContent).toContain("Worked for");
+    expect(order(store)).toEqual(["earlier reasoning", "pre-pickup command", "steer now"]);
+    expect(screen.getAllByTestId("turn-toggle").map((row) => row.textContent)).toEqual(["Working for 20m"]);
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+    expect(below(screen.getByTestId("turn-toggle"), bubble("steer now"))).toBe(true);
     const command = event("5", "tool_call", -9, -2, {
       type: "tool_call", text: "pre-pickup command", source: "command",
     });
     store.acceptPage({ ...page([command], "5"), fence: ["block-5"] }, "after");
     rerender(view(store));
-    expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
-    expect(screen.getByTestId("user-message-bubble").textContent).toBe("steer now");
-    fireEvent.click(screen.getByTestId("turn-toggle"));
-    expect(document.querySelector('[data-item-id="row-5"]')).not.toBeNull();
+    expect(order(store)).toEqual(["earlier reasoning", "pre-pickup command", "steer now"]);
+    expect(screen.getAllByTestId("turn-toggle").map((row) => row.textContent)).toEqual(["Working for 20m"]);
+    store.draft(draft("block-6", "reasoning", "work after steering", -1));
+    rerender(view(store));
+    expect(order(store)).toEqual(["earlier reasoning", "pre-pickup command", "steer now", "work after steering"]);
+    const toggles = screen.getAllByTestId("turn-toggle");
+    expect(toggles.map((row) => row.textContent)).toEqual(["Worked for 19m 56s", "Working for 4s"]);
+    expect(below(toggles[0], bubble("steer now")) && below(bubble("steer now"), toggles[1])).toBe(true);
+  });
+
+  it.each([
+    ["with a sequenced opening", true, at(-1200)],
+    ["before the opening is known", false, null],
+  ] as const)("keeps pre-pickup drafts above the second message %s", (_label, sequenced, opened) => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = makeTimelineStore();
+    const first = event("2", "input", -30, -30, {
+      type: "input", text: "first message", source: "user", inbound_id: 1, browser_send_id: "first-1",
+    }, null);
+    store.acceptPage({ ...page(sequenced ? [opener, first] : [first], "2"), active_turn_started_at: opened }, "tail");
+    store.draft(draft("block-a", "reasoning", "thinking about the first", -28));
+    store.draft(draft("block-b", "reply", "streaming answer", -8));
+    const { rerender } = render(view(store));
+    store.acceptPage({ ...page([pickup], "4"), active_turn_started_at: opened }, "after");
+    rerender(view(store));
+    expect(order(store)).toEqual(["first message", "thinking about the first", "streaming answer", "steer now"]);
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+    expect(below(screen.getByTestId("agent-message-prose"), bubble("steer now"))).toBe(true);
+  });
+
+  it("keeps the pending window between a fast double send until work for the second message", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = makeTimelineStore();
+    const first = event("2", "input", -10, -10, {
+      type: "input", text: "first message", source: "user", inbound_id: 1, browser_send_id: "first-1",
+    }, null);
+    const opened = event("3", "turn_opened", -8, -8, null);
+    store.acceptPage({ ...page([first, opened], "3"), active_turn_started_at: at(-8) }, "tail");
+    const { rerender } = render(view(store));
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 8s");
+    store.acceptPage({ ...page([pickup], "4"), active_turn_started_at: at(-8) }, "after");
+    rerender(view(store));
+    const pending = screen.getAllByTestId("pending-live-activity-window");
+    expect(pending.map((row) => row.textContent)).toEqual(["Working for 8s"]);
+    expect(below(bubble("first message"), pending[0]) && below(pending[0], bubble("steer now"))).toBe(true);
+    store.draft(draft("block-6", "reasoning", "work after steering", -1));
+    rerender(view(store));
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+    expect(below(bubble("steer now"), screen.getByTestId("turn-toggle"))).toBe(true);
+  });
+
+  it("keeps a reply still streaming at pickup above the steer through its seal", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = makeTimelineStore();
+    const older = event("2", "reasoning", -25, -19, { type: "reasoning", text: "old work" });
+    store.acceptPage(page([opener, older], "2"), "tail");
+    store.draft(draft("reply-block", "reply", "long answer", -18));
+    const { rerender } = render(view(store));
+    store.acceptPage(page([pickup], "4"), "after");
+    rerender(view(store));
+    expect(order(store)).toEqual(["old work", "long answer", "steer now"]);
+    const reply = {
+      ...event("5", "reply", -18, -2, { type: "reply", text: "long answer, finished", user_facing: true }),
+      block_id: "reply-block", before_pickup_id: 2,
+    };
+    store.acceptPage({ ...page([reply], "5"), fence: ["reply-block"] }, "after");
+    rerender(view(store));
+    expect(order(store)).toEqual(["old work", "long answer, finished", "steer now"]);
+    store.draft(draft("block-6", "reasoning", "work after steering", -1));
+    rerender(view(store));
+    expect(order(store)).toEqual(["old work", "long answer, finished", "steer now", "work after steering"]);
+    expect(below(screen.getByTestId("agent-message-prose"), bubble("steer now"))).toBe(true);
+    expect(below(bubble("steer now"), screen.getAllByTestId("turn-toggle").at(-1) as Element)).toBe(true);
+  });
+
+  it("keeps the pending window above a fast second message before the turn opening is confirmed", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = makeTimelineStore();
+    const first = event("2", "input", -10, -10, {
+      type: "input", text: "first message", source: "user", inbound_id: 1, browser_send_id: "first-1",
+    }, null);
+    store.acceptPage({ ...page([first], "2"), active_turn_started_at: at(-8) }, "tail");
+    const { rerender } = render(view(store));
+    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 8s");
+    store.acceptPage({ ...page([pickup], "4"), active_turn_started_at: at(-8) }, "after");
+    rerender(view(store));
+    const pending = screen.getAllByTestId("pending-live-activity-window");
+    expect(pending.map((row) => row.textContent)).toEqual(["Working for 8s"]);
+    expect(below(bubble("first message"), pending[0]) && below(pending[0], bubble("steer now"))).toBe(true);
+  });
+
+  it("places late-sealed work and its reply by their recorded pickup even when they started after it", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const store = makeTimelineStore();
+    const older = event("2", "reasoning", -30, -20, { type: "reasoning", text: "old work" });
+    const result = { ...event("5", "tool_result", -20, -2, { type: "tool_result", text: "late result" }), before_pickup_id: 2 };
+    const thought = { ...event("6", "reasoning", -2, -1.5, { type: "reasoning", text: "late thought" }), before_pickup_id: 2 };
+    const answer = {
+      ...event("7", "reply", -1.5, -1, { type: "reply", text: "late answer", user_facing: true }),
+      before_pickup_id: 2,
+    };
+    const fresh = event("8", "reasoning", -1, -0.5, { type: "reasoning", text: "work after steering" });
+    store.acceptPage(page([opener, older, pickup, result, thought, answer, fresh], "8"), "tail");
+    render(view(store));
+    expect(order(store)).toEqual([
+      "old work", "late result", "late thought", "late answer", "steer now", "work after steering",
+    ]);
+    expect(below(screen.getByTestId("agent-message-prose"), bubble("steer now"))).toBe(true);
+  });
+
+  it("keeps timed work without a recorded pickup in place when it started after the pickup", () => {
+    const store = makeTimelineStore();
+    const later = event("5", "reasoning", -2, -1, { type: "reasoning", text: "after the pickup" });
+    store.acceptPage(page([opener, pickup, later], "5"), "tail");
+    expect(order(store)).toEqual(["steer now", "after the pickup"]);
   });
 
   it("starts a fresh clock after steering even when older work seals after pickup", () => {
@@ -92,7 +211,8 @@ describe("steering during an open runtime turn", () => {
     const earlier = event("5", "reasoning", -1200, -10, { type: "reasoning", text: "old work recovered later" });
     store.acceptPage(page([opener, pickup, earlier], "5"), "tail");
     const { rerender } = render(view(store));
-    expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working for 4s");
+    expect(screen.getAllByTestId("turn-toggle").map((row) => row.textContent)).toEqual(["Working for 20m"]);
+    expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
     const following = event("6", "reasoning", -1, -1, { type: "reasoning", text: "work after steering" });
     store.acceptPage(page([following], "6"), "after");
     rerender(view(store));
@@ -177,151 +297,61 @@ describe("steering during an open runtime turn", () => {
     expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 4s");
   });
 
-  it.each([
-    ["old reply", "old reply", true, true],
-    ["[unused]: https://example.com\n\nVisible before steer", null, true, true],
-    ["<!-- hidden before steer -->", "First visible after steering", false, false],
-    ["old visible body", "Different body after steering", true, false],
-  ] as const)("uses exact visible content when ordering a witnessed completed reply %s", async (
-    payload, finalText, visibleBefore, keepsObservation,
-  ) => {
-    const { isMarkdownMetadataOnly } = await defaultMarkdownChunk.load();
-    const store = makeTimelineStore(isMarkdownMetadataOnly);
-    const older = event("2", "reasoning", -25, -19, { type: "reasoning", text: "old work" });
-    store.acceptPage(page([opener, older], "2"), "tail");
-    store.draft({
-      role: "timeline_draft", agent_id: 42, epoch: 0, context_id: "context",
-      turn_id: "provider-turn", block_id: "reply-block", kind: "reply", delta_seq: "1",
-      op: "replace", text: `MEIVA_DISPLAY_TO_USER\n${payload}`, started_at: at(-18), ended_at: at(-16), done: true,
+  it("replays agent 2697: the answer sealed after the steering pickup settles above it", () => {
+    const base = Date.parse("2026-12-08T03:44:40.000Z");
+    vi.spyOn(Date, "now").mockReturnValue(base);
+    const clock = (text: string) => new Date(`2026-12-08T${text}Z`).toISOString();
+    const row = (seq: string, kind: Event["kind"], start: string, end: string, body: Event["body"],
+      before: number | null = null, turnId: string | null = "provider-turn"): Event => ({
+      ...event(seq, kind, 0, 0, body, turnId), started_at: clock(start), ended_at: clock(end),
+      ...(before === null ? {} : { before_pickup_id: before }),
     });
-    store.draft({
-      role: "timeline_draft", agent_id: 42, epoch: 0, context_id: "context",
-      turn_id: "provider-turn", block_id: "block-3", kind: "reasoning", delta_seq: "1",
-      op: "replace", text: "work after reply", started_at: at(-16), ended_at: at(-5), done: true,
-    });
-    const between = event("3", "reasoning", -16, -5, { type: "reasoning", text: "work after reply" });
-    store.acceptPage({ ...page([between, pickup], "4"), fence: ["block-3"] }, "after");
-    const content = () => store.snapshot().items.map((item) => item.payload).filter(Boolean);
-    expect(content().indexOf(payload) < content().indexOf("steer now")).toBe(visibleBefore);
-    const sealedText = finalText ?? payload;
-    const reply = { ...event("5", "reply", -3, -2, {
-      type: "reply", text: sealedText, user_facing: true,
-    }), block_id: "reply-block" };
-    store.acceptPage({ ...page([reply], "5"), fence: ["reply-block"] }, "after");
-    expect(content()).toEqual(keepsObservation
-      ? ["old work", payload, "work after reply", "steer now"]
-      : ["old work", "work after reply", "steer now", sealedText]);
-  });
-
-  it("keeps the same work sections on a fresh tail when a late reply carries durable pickup evidence", () => {
-    vi.spyOn(Date, "now").mockReturnValue(now);
+    const input = (seq: string, start: string, text: string, inbound: number) => row(seq, "input", start, start, {
+      type: "input", text, source: "user", inbound_id: inbound, browser_send_id: `send-${inbound}`,
+    }, null, null);
+    const reply = (seq: string, start: string, end: string, text: string, created: string, before: number | null = null) =>
+      row(seq, "reply", start, end, { type: "reply", text, user_facing: true, created_at: clock(created) }, before);
+    const items = [
+      { ...opener, started_at: clock("03:27:10.970"), ended_at: clock("03:27:10.970") },
+      input("9386", "03:39:52.222", "QA trajectories?", 616530),
+      row("9387", "reasoning", "03:39:52.381", "03:40:05.983", { type: "reasoning", text: "Look up the QA trajectories." }),
+      row("9393", "reasoning", "03:40:24.700", "03:40:24.784", { type: "reasoning", text: "Check PR CI before answering." }),
+      row("9394", "tool_call", "03:40:24.784", "03:40:36.364", { type: "tool_call", text: "schedule", source: "command" }),
+      input("9395", "03:41:35.304", "demos folder?", 616539),
+      row("9396", "tool_result", "03:40:36.364", "03:41:43.347", { type: "tool_result", text: "background task" }, 616539),
+      row("9397", "reasoning", "03:41:43.347", "03:41:43.394", { type: "reasoning", text: "Answer all six." }, 616539),
+      reply("9398", "03:41:43.394", "03:41:43.402", "A1: six QA trajectories", "03:40:36", 616539),
+      row("9399", "reasoning", "03:41:43.402", "03:42:15.197", { type: "reasoning", text: "Inventory demo PRs." }),
+      reply("9416", "03:43:49.708", "03:44:39.985", "A2: six demo PRs", "03:43:49"),
+    ];
     const store = makeTimelineStore();
-    const first = event("2", "reasoning", -25, -19, { type: "reasoning", text: "old work" });
-    const second = event("3", "reasoning", -15, -5, { type: "reasoning", text: "work after reply" });
-    const reply = { ...event("5", "reply", -18, -16, {
-      type: "reply", text: "same reply", user_facing: true,
-    }), reply_before_pickup_id: 2, reply_before_work_block_id: "block-3" };
-    const after = event("6", "reasoning", -2, -1, { type: "reasoning", text: "work after pickup" });
-    const unrelated = event("7", "reply", -18, -16, {
-      type: "reply", text: "same reply", user_facing: true,
-    });
-    store.acceptPage(page([opener, first, second, pickup, reply, after, unrelated], "7"), "tail");
-    render(view(store));
-    expect(store.snapshot().items.filter((item) => item.payload).map((item) => item.item_id)).toEqual([
-      "row-2", "row-5", "row-3", "row-4", "row-6", "row-7",
-    ]);
-    expect(screen.getAllByTestId("turn-toggle")).toHaveLength(3);
-  });
-
-  it.each([
-    ["3", -28, "Worked for 8s"],
-    ["8", -28, "Worked for 8s"],
-    ["8", -29, "Worked for 9s"],
-  ] as const)("uses the exact observed next work across seal and fresh history (%s/%s)", (olderSeq, olderStart, secondWorkLabel) => {
-    vi.spyOn(Date, "now").mockReturnValue(now);
-    const store = makeTimelineStore();
-    const firstOpened = event("1", "turn_opened", -40, -40, null);
-    const first = event("2", "reasoning", -40, -31, { type: "reasoning", text: "first work" });
-    const second = event(olderSeq, "reasoning", olderStart, -23, { type: "reasoning", text: "second work" });
-    const steer = { ...pickup, started_at: at(-20), ended_at: at(-20) };
-    store.acceptPage(page([firstOpened, first], "2"), "tail");
-    store.draft({
-      role: "timeline_draft", agent_id: 42, epoch: 0, context_id: "context", turn_id: "provider-turn",
-      block_id: "reply-block", kind: "reply", delta_seq: "1", op: "replace", text: "MEIVA_DISPLAY_TO_USER\nA reply",
-      started_at: at(-30), ended_at: at(-29), done: true,
-    });
-    store.acceptPage(page(olderSeq === "3" ? [second, steer] : [steer], "4"), "after");
-    const { rerender } = render(view(store));
-    const sealed = {
-      ...event("5", "reply", -19, -18, { type: "reply", text: "A reply", user_facing: true }),
-      block_id: "reply-block", reply_before_pickup_id: 2, reply_before_work_block_id: second.block_id,
-    };
-    const follow = event("6", "reasoning", -16, -1, { type: "reasoning", text: "fresh work" });
-    const terminal = event("7", "turn_ended", 0, 0, null);
-    const orderedIds = ["row-2", "row-5", `row-${olderSeq}`, "row-4", "row-6"];
-    const expectOrderAndWork = (current: TimelineStore) => {
-      expect(current.snapshot().items.filter((item) => item.payload).map((item) => item.item_id)).toEqual(orderedIds);
-      expect(screen.getAllByTestId("turn-toggle").map((row) => row.textContent)).toEqual([
-        "Worked for 9s", secondWorkLabel, "Worked for 20s",
-      ]);
-    };
     store.acceptPage({
-      ...page([sealed, follow, terminal, ...(olderSeq === "8" ? [second] : [])], olderSeq === "8" ? "8" : "7", false),
-      fence: ["reply-block"],
-    }, "after");
-    rerender(view(store));
-    expectOrderAndWork(store);
-    const cold = makeTimelineStore();
-    cold.acceptPage(page([firstOpened, first, second, steer, sealed, follow, terminal], olderSeq === "8" ? "8" : "7", false), "tail");
-    rerender(view(cold));
-    expectOrderAndWork(cold);
-    expect(cold.snapshot().items.find((row) => row.item_id === "row-5")).toMatchObject({
-      started_at: at(-19), ended_at: at(-18), runtimeSeq: "5", reading_locator: "runtime:v2:5",
-    });
+      ...page(items, "9416"), active_turn_started_at: clock("03:27:10.970"), server_now: clock("03:44:40"),
+    }, "tail");
+    render(view(store));
+    expect(order(store)).toEqual([
+      "QA trajectories?", "Look up the QA trajectories.", "Check PR CI before answering.", "schedule",
+      "background task", "Answer all six.", "A1: six QA trajectories", "demos folder?",
+      "Inventory demo PRs.", "A2: six demo PRs",
+    ]);
+    const primary = Array.from(document.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="agent-message-prose"]'))
+      .map((node) => node.textContent);
+    expect(primary).toEqual(["QA trajectories?", "A1: six QA trajectories", "demos folder?", "A2: six demo PRs"]);
+    const shown = store.snapshot().items
+      .filter((item) => item.kind === "inbound_chat" || item.kind === "agent_chat")
+      .map((item) => Date.parse(item.created_at ?? item.started_at ?? ""));
+    expect(shown).toEqual([...shown].sort((a, b) => a - b));
+    expect(screen.getAllByTestId("turn-toggle")).toHaveLength(2);
   });
-
-  it.each(["agent input", "silent Markdown", "same-block tool result"] as const)(
-    "keeps the exact prior work split with %s before pickup", async (interposer) => {
-      await defaultMarkdownChunk.load();
-      vi.spyOn(Date, "now").mockReturnValue(now);
-      const store = makeTimelineStore();
-      const opened = event("1", "turn_opened", -40, -40, null);
-      const first = event("2", "reasoning", -40, -31, { type: "reasoning", text: "first work" });
-      const second = interposer === "same-block tool result"
-        ? event("3", "tool_call", -28, -27, { type: "tool_call", text: "work call", source: "command" })
-        : event("3", "reasoning", -28, -23, { type: "reasoning", text: "second work" });
-      const intervening = interposer === "agent input"
-        ? event("4", "input", -22, -22, { type: "input", text: "message from peer", source: "agent:2" }, null)
-        : interposer === "silent Markdown"
-          ? event("4", "reply", -23, -23, { type: "reply", text: "<!-- hidden -->", user_facing: true })
-          : { ...event("4", "tool_result", -27, -22, { type: "tool_result", text: "work result" }), block_id: second.block_id };
-      const steer = { ...pickup, seq: "5", source_key: "row-5", started_at: at(-20), ended_at: at(-20) };
-      const reply = {
-        ...event("6", "reply", -19, -18, { type: "reply", text: "prior visible reply", user_facing: true }),
-        reply_before_pickup_id: 2, reply_before_work_block_id: second.block_id,
-      };
-      const next = event("7", "reasoning", -16, -1, { type: "reasoning", text: "fresh work" });
-      const terminal = event("8", "turn_ended", 0, 0, null);
-      store.acceptPage(page([opened, first, second, intervening, steer, reply, next, terminal], "8", false), "tail");
-      render(view(store));
-      expect(store.snapshot().items.filter((row) => row.payload).map((row) => row.item_id)).toEqual([
-        "row-2", "row-6", "row-3", "row-4", "row-5", "row-7",
-      ]);
-      expect(screen.getAllByTestId("turn-toggle").map((row) => row.textContent)).toEqual([
-        "Worked for 9s", "Worked for 8s", "Worked for 20s",
-      ]);
-      expect(screen.getAllByTestId("agent-message-prose").map((row) => row.textContent)).toEqual(["prior visible reply"]);
-    },
-  );
 
   it.each([
     ["context", true],
     ["other-context", false],
-  ])("moves an untimed reply using exact pickup evidence only in its scope (%s)", (context, before) => {
+  ])("moves a row before its recorded pickup only in its scope (%s)", (context, before) => {
     const store = makeTimelineStore();
     const response = {
       ...event("5", "reply", -18, -16, { type: "reply", text: "old reply", user_facing: true }),
-      context_id: context, started_at: null, ended_at: null, reply_before_pickup_id: 2,
+      context_id: context, started_at: null, ended_at: null, before_pickup_id: 2,
     };
     store.acceptPage(page([pickup, response], "5", false), "tail");
     const ids = store.snapshot().items.map((item) => item.item_id);

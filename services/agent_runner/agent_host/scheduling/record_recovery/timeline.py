@@ -21,7 +21,7 @@ from base.agents.history.transcript_timeline.sent import (
     load_sealed_sent_rows,
     sent_inputs,
 )
-from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING, InboundKind
+from base.agents.messages.inbound import EXTERNAL_TIMELINE_PENDING
 from base.agents.runtime_events.model import (
     EffectIntent,
     IndexedEvent,
@@ -48,12 +48,10 @@ from base.agents.runtime_events.timing import (
 from base.api_contracts.runtime_event import (
     RuntimeEventKind,
     RuntimeProvenance,
-    parse_utc_ms,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_all
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
-from base.lm.harness.claude.transcript.window import merged_input_wire_ids
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
@@ -75,13 +73,19 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns import (
+    RecordedInput,
     RecordTurnIds,
     active_turn_uuid,
+    block_pos,
     indexed_pickup_ids,
     min_agy_turn_offset,
+    order_record_pickups,
+    parse_ts,
     record_input_locators,
     record_turn_ids,
+    recorded_inputs,
     resolve_entry_attribution,
+    row_ts,
 )
 
 _CONTENT_BLOCK_KINDS = frozenset(
@@ -252,14 +256,10 @@ class RecordTimeline:
         published_head = await append_batches(
             conn, incarnation, binding.epoch, context, (), resolution.effects
         )
-        await clear_external_timeline_pending(
-            conn,
-            binding.agent_id,
-            projected,
-            harness=binding.harness,
-            rows=rows,
-            input_scope=RecordInputScope(binding.epoch, binding.harness),
+        inputs = await order_record_pickups(
+            conn, source, projected, rows, events, settlement.observed_start
         )
+        await _clear_pending(conn, binding.agent_id, inputs)
         return TimelineSeal(
             published_head if published_head is not None else head,
             tuple(settlement.matched),
@@ -382,15 +382,16 @@ async def clear_external_timeline_pending(
     rows: Sequence[FileRow],
     input_scope: RecordInputScope | None = None,
 ) -> None:
-    inputs = [
-        (entry.offset, entry.item.inbound_id)
-        for entry in projected.items
-        if entry.item.kind == "inbound_chat" and entry.item.inbound_id is not None
-    ]
-    inbound_ids = {inbound_id for _, inbound_id in inputs}
-    if harness == "claude_code" and inputs:
-        offsets = {offset for offset, _ in inputs}
-        inbound_ids.update(await _merged_claude_inputs(conn, agent_id, rows, offsets, input_scope))
+    inputs = await recorded_inputs(
+        conn, agent_id, projected, harness=harness, rows=rows, input_scope=input_scope
+    )
+    await _clear_pending(conn, agent_id, inputs)
+
+
+async def _clear_pending(
+    conn: AsyncConnection, agent_id: int, inputs: Sequence[RecordedInput]
+) -> None:
+    inbound_ids = {item.inbound_id for item in inputs}
     if not inbound_ids:
         return
     _ = await conn.execute(
@@ -400,55 +401,18 @@ async def clear_external_timeline_pending(
     )
 
 
-async def _merged_claude_inputs(
-    conn: AsyncConnection,
-    agent_id: int,
-    rows: Sequence[FileRow],
-    offsets: set[int],
-    input_scope: RecordInputScope | None,
-) -> list[int]:
-    merged = merged_input_wire_ids(row for row in rows if row.offset in offsets)
-    if not merged:
-        return []
-    sent = await load_sealed_sent_rows(
-        conn,
-        agent_id,
-        wanted=merged,
-        wire_id=lambda key: wire_id("claude_code", key),
-        scope=input_scope,
-    )
-    return [row.id for row in sent.rows if row.kind == InboundKind.CHAT.value]
-
-
-def _parse_ts(raw: object) -> datetime | None:
-    if not isinstance(raw, str) or not raw:
-        return None
-    try:
-        return parse_utc_ms(raw)
-    except ValueError:
-        return None
-
-
-def _row_ts(row: FileRow) -> datetime | None:
-    for name in ("timestamp", "created_at"):
-        ts = _parse_ts(row.row.get(name))
-        if ts is not None:
-            return ts
-    return None
-
-
 def _entry_ts(entry: ProjectedItem, row: FileRow, kind: RuntimeEventKind) -> datetime | None:
     for raw in (entry.at, entry.item.created_at):
-        ts = _parse_ts(raw)
+        ts = parse_ts(raw)
         if ts is not None:
             return ts
-    return None if kind in _CONTENT_BLOCK_KINDS else _row_ts(row)
+    return None if kind in _CONTENT_BLOCK_KINDS else row_ts(row)
 
 
 def _block_identity(
     entry: ProjectedItem, kind: RuntimeEventKind, origin: str, turn: UUID | None
 ) -> tuple[int, UUID, BlockIdentity | None]:
-    block = int(entry.item.item_id.rsplit(".", 1)[-1])
+    block = block_pos(entry)
     key = entry.call_id or entry.block or f"{entry.key}/{block}"
     if kind is RuntimeEventKind.INPUT and entry.item.inbound_id is not None:
         key = f"input/{entry.item.inbound_id}"
@@ -545,6 +509,12 @@ class RecordSettlement:
         if identity is not None and observed is None and timing is not None:
             self.file_derived[identity.turn_id] = self.file_derived.get(identity.turn_id, 0) + 1
 
+    def observed_start(self, event: SealEvent) -> datetime | None:
+        if not isinstance(event, IndexedEvent) or event.turn_id is None or event.block_id is None:
+            return None
+        identity = BlockIdentity(str(event.turn_id), event.kind.value, str(event.block_id))
+        return event.started_at if identity in self.matched else None
+
     def note_sealed(self, kind: RuntimeEventKind, turn: UUID | None, block_id: UUID) -> None:
         if kind in _CONTENT_BLOCK_KINDS:
             self.sealed.append(
@@ -594,7 +564,7 @@ class _RecordTimes:
             if clock is not None:
                 _ = clock.finish(kind.value, reading.started_at, reading.ended_at, call_key=key)
             return reading.started_at, reading.ended_at
-        end = _row_ts(row) if provider_time_only else _entry_ts(entry, row, kind)
+        end = row_ts(row) if provider_time_only else _entry_ts(entry, row, kind)
         if end is None:
             return None
         if clock is None or existing is None or turn is None:
@@ -666,7 +636,7 @@ def index_record_rows(
             reply_digest=reply_digest,
             same_row_turn=row_turns.get(row.offset),
             min_offset=min_agy_offset,
-            row_ts=_row_ts(row),
+            row_ts=row_ts(row),
         )
         if turn is not None:
             _ = row_turns.setdefault(row.offset, turn)
