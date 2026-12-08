@@ -1,2 +1,3 @@
 [uses]
+"test_saved_tab_groups.py" = ["test_page_ledger_across_restarts.py"]
 "test_selection_across_restarts.py" = ["test_page_ledger_across_restarts.py"]

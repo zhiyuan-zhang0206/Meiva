@@ -51,8 +51,8 @@ during the brief interval when the new group had no title.
 
 All four run the same stateless pass, and inside `browser-mcp` one shared
 `ExtensionWorker` lock serializes `session_restore.reapply`, `converge_all`,
-`group_new_page` and `release_page` so two callers never reload the extension
-underneath each other.
+`group_new_page` and the pre-close ungroup (`release_target`, `close_target`) so
+two callers never reload the extension underneath each other.
 
 ## Why a closed group is not a deleted group
 
@@ -68,22 +68,63 @@ per open/close cycle, and saved groups sync into the signed-in user's own Chrome
 
 ## The rule
 
-The daemon ungroups an agent's **last** tab *before* closing it
-(`AgentTabGroups.release_page`, called from `ChromeMcpDaemon._call` for every
-`close_page` an agent sends, and the same ungroup inside
-`AgentTabGroups.close_target`, the by-target-id close the page release and the
-TTL sweep use). Because Chrome stops an MV3 service worker ~30s after idle while
-leaving open tab groups in the tab strip, `release_page` wakes/reloads the
-worker via `ExtensionWorker` (`Extensions.loadUnpacked`) when needed before
-calling `meivaUngroupLast`. An ungrouped last tab deletes its group instead of
-saving it (measured), so an agent run of any duration leaves zero closed chips.
-The decision about which tab may be ungrouped lives in the extension
-(`meivaUngroupLast`): the tab must be in a group whose title is exactly this
-agent's and that group must have no other member, so a group the user made is
-never touched.
+The daemon ungroups an agent group's **last** tab *before* closing it. Both
+close paths take the page's **CDP target id** -- what Chrome itself knows, stable
+for the life of the Chrome process -- and nothing this process remembers:
 
-Both halves are best-effort and warn only: a page that must close still closes,
-and a failure to ungroup leaves a chip rather than blocking the close.
+- `close_page` sent by an agent: `ChromeMcpDaemon._call` resolves the page id to
+  its target (`page_lifecycle.target_of_page`) and calls
+  `AgentTabGroups.release_target` before forwarding the close. A page this
+  process created or already matched is known; any other one -- every page
+  opened before a `browser-mcp` restart, since chrome-devtools-mcp numbers its
+  pages afresh -- is matched by URL between a fresh `list_pages` and Chrome's
+  `/json/list`, and only a URL that singles the page out on both sides counts.
+  An ambiguous or vanished page is closed anyway with a WARNING (its group, if
+  it was the last tab, stays saved).
+- the page release and the TTL sweep: `AgentTabGroups.close_target`, the
+  by-target-id close.
+
+The decision about which tab may be ungrouped lives in the extension and reads
+Chrome's state at that moment (`meivaUngroupLast(targetId)`): the tab must sit
+in an agent's group (an `M #<id>` or legacy `Meiva #<id>` title, whichever
+agent -- the tab is being closed either way) and that group must have no other
+member, so a group the user made is never touched and a group with other tabs
+stays. Neither caller passes a "this page is grouped" flag: a page's background
+grouping can land after any earlier read, so the extension is always asked.
+
+A page closed right after it was created may still have its background
+`meivaGroup` in flight. Both paths first **wait** for that filing (never cancel
+it: cancelling stops only this side's wait while the worker keeps grouping,
+which could land after the ungroup), bounded by `GROUP_TIMEOUT_S`, and only then
+spend the ungroup budget. Because Chrome stops an MV3 service worker ~30s after
+idle while leaving open tab groups in the tab strip, the ungroup wakes/reloads
+the worker via `ExtensionWorker` (`Extensions.loadUnpacked`) when needed. An
+ungrouped last tab deletes its group instead of saving it (measured), so an
+agent run of any duration leaves zero closed chips.
+
+`release_target` is best-effort and warns only: a page that must close still
+closes, and a failure to ungroup leaves a chip rather than blocking the close.
+`close_target` raises instead (see "Page TTL across restarts").
+
+## New groups are not pinned to the bookmarks bar
+
+Chrome 158 saves every tab group, open or closed, and with its
+`auto_pin_new_tab_groups` setting on (the default) pins each new one to the
+bookmarks bar, from where the signed-in account syncs it into the user's own
+Chrome. On every upstream connection the daemon turns that setting off
+(`tab_groups/auto_pin.py`, `stop_pinning_new_tab_groups`): Chrome exposes it only
+to its own settings page, so the daemon opens `chrome://settings/appearance` in
+a **background** tab (`Target.createTarget` with `background: true`; measured on
+Chrome 158: the tab stays `hidden` and never takes focus), reads the setting
+through `chrome.settingsPrivate`, writes `false` only when it is on, reads it
+back, and closes the tab -- in a `finally`, so a failure or timeout still closes
+it. The settings page can be attachable before its document has defined
+`chrome.settingsPrivate`, so the pass polls for that API first. The whole pass is
+bounded by `AUTO_PIN_TIMEOUT_S` (10 s; a local Chrome does it in well under a
+second), and a failure is one WARNING. This covers what the
+ungroup cannot reach -- a tab closed by the page itself (`window.close()`), by a
+script on the DevTools port or by the user -- and the open agent groups, which
+were pinned too. Groups already pinned stay pinned; Chrome's UI removes them.
 
 ## Page TTL across restarts
 
@@ -162,10 +203,13 @@ on the next pass. Both leave the page open.
 
 ## What this cannot fix
 
-A tab the **user** closes by hand never passes through `close_page`, so Chrome
-saves that group and nothing in this stack can remove it. Those chips are deleted
-from the Chrome UI. Reopening one is Chrome's own action (`Open group`); this
-code never opens or deletes a saved group.
+A tab closed outside this stack -- by the **user**, by the page itself
+(`window.close()`), or by a script talking to the DevTools port directly --
+never passes through `close_page`, so Chrome saves that group and nothing in
+this stack can remove it (with auto-pinning off it is no longer pinned to the
+bookmarks bar). Those saved groups are deleted from the Chrome UI. Reopening one
+is Chrome's own action (`Open group`); this code never opens or deletes a saved
+group.
 
 ## Single staged extension and toolbar pin state
 

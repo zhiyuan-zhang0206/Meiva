@@ -123,7 +123,7 @@ self.meivaConvergeAll = async () => {
   return reports;
 };
 
-self.meivaUngroupLast = async (targetId, title) => {
+self.meivaUngroupLast = async (targetId) => {
   const target = (await chrome.debugger.getTargets()).find((t) => t.id === targetId);
   if (!target || target.tabId === undefined) {
     return false;
@@ -138,7 +138,7 @@ self.meivaUngroupLast = async (targetId, title) => {
   } catch (error) {
     return false;
   }
-  if (!group || meivaShortTitle(group.title) !== title) {
+  if (!group || meivaShortTitle(group.title) === null) {
     return false;
   }
   const members = await chrome.tabs.query({ groupId: group.id });

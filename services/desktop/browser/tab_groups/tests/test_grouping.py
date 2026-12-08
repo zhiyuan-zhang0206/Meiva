@@ -12,6 +12,7 @@ import asyncio
 import base64
 import gc
 import hashlib
+import inspect
 import json
 import re
 from collections.abc import AsyncIterator
@@ -291,6 +292,8 @@ class FakeChrome:
                         exists = title in self.racy_groups
                 handler = self.ws.handlers[request["method"]]
                 outcome = handler(request.get("params", {})) if callable(handler) else handler
+                if inspect.isawaitable(outcome):
+                    outcome = await outcome
                 reply: dict[str, Any] = {"id": request["id"]}
                 if isinstance(outcome, Exception):
                     reply["error"] = {"code": -32000, "message": str(outcome)}
@@ -325,11 +328,10 @@ async def _group(
     groups: AgentTabGroups,
     agent_id: int,
     before: frozenset[str] | None,
-    page_id: int | None = None,
 ) -> None:
     """`group_new_page`, then wait for the background grouping it started."""
-    await groups.group_new_page(agent_id, before, page_id)
-    await asyncio.gather(*groups._tasks)
+    await groups.group_new_page(agent_id, before)
+    await asyncio.gather(*groups._filing.values())
 
 
 def _warnings(records: list[dict[str, Any]]) -> list[str]:
@@ -386,15 +388,16 @@ def test_worker_is_stateless_and_only_ever_ungroups_an_agents_last_tab() -> None
     # meiva:note
     # The group is found by title (no groupId survives anywhere), Chrome picks the
     # color, and the worker's one write that can destroy a group is
-    # `meivaUngroupLast`: it must check the title AND that the group has no other
-    # member, so a group the user made is never touched. There is still no delete
-    # and no storage.
+    # `meivaUngroupLast`: it must check that the group is an agent's (an `M #<id>`
+    # title, whichever agent -- the tab is being closed either way) AND that the
+    # group has no other member, so a group the user made is never touched. There
+    # is still no delete and no storage.
     # meiva:link services/desktop/browser/docs/tab-groups.md
     source = next(EXTENSION_DIR.glob("group-*.js")).read_text()
     assert not re.search(r"\bcolor\s*:", source)
     assert not re.search(r"tabs\.remove|tabGroups\.remove|storage\.", source)
     assert "self.meivaUngroupLast" in source
-    assert "meivaShortTitle(group.title) !== title" in source
+    assert "meivaShortTitle(group.title) === null" in source
     assert "members.length !== 1" in source
     # meiva:note
     # The ungroup is the last thing the function does, and nothing else calls it.
@@ -713,10 +716,10 @@ async def test_group_new_page_returns_before_the_grouping_runs(
     await groups.group_new_page(7, frozenset({"T1"}))
 
     assert chrome.ws.sent == []  # nothing but the listing has happened yet
-    assert len(groups._tasks) == 1
-    await asyncio.gather(*groups._tasks)
+    assert len(groups._filing) == 1
+    await asyncio.gather(*groups._filing.values())
     assert chrome.ws.methods()[-1] == "Runtime.evaluate"
-    assert groups._tasks == set()
+    assert groups._filing == {}
     assert _warnings(loguru_records) == []
 
 
@@ -733,8 +736,8 @@ async def test_a_wedged_chrome_costs_the_caller_nothing(
     )  # grouping is stuck in the background
 
     groups.cancel_pending()
-    await asyncio.gather(*groups._tasks, return_exceptions=True)
-    assert groups._tasks == set()
+    await asyncio.gather(*groups._filing.values(), return_exceptions=True)
+    assert groups._filing == {}
     assert (
         _warnings(loguru_records) == []
     )  # a cancelled grouping is the daemon's doing, not a failure
@@ -765,7 +768,7 @@ async def test_cancelling_and_failing_groupings_leave_no_unretrieved_exception()
         cancelled = chrome.groups()
         await cancelled.group_new_page(8, frozenset({"T1"}))
         cancelled.cancel_pending()
-        await asyncio.gather(*cancelled._tasks, return_exceptions=True)
+        await asyncio.gather(*cancelled._filing.values(), return_exceptions=True)
 
         del failing, cancelled
         gc.collect()  # "Task exception was never retrieved" is reported when a task is collected
@@ -791,7 +794,7 @@ async def test_back_to_back_pages_of_one_agent_make_one_group() -> None:
 
     await groups.group_new_page(7, frozenset({"T1"}))
     await groups.group_new_page(7, frozenset({"T1", "T2"}))
-    assert len(groups._tasks) == 2  # both in flight together
-    await asyncio.gather(*groups._tasks)
+    assert len(groups._filing) == 2  # both in flight together
+    await asyncio.gather(*groups._filing.values())
 
     assert created == ["M #7"]

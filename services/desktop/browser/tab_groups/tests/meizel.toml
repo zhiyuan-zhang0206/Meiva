@@ -1,3 +1,4 @@
 [uses]
+"test_auto_pin.py" = ["test_grouping.py"]
 "test_grouping_invariants.py" = ["test_grouping.py"]
 "test_tab_state.py" = ["test_grouping.py"]
