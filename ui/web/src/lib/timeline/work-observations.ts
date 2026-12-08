@@ -49,23 +49,3 @@ export function rememberDisplayFact<K, V>(facts: Map<K, V>, key: K, value: V): v
   }
   facts.set(key, value);
 }
-
-export interface ObservedWorkStart {
-  turn: string;
-  block: string;
-  started: number;
-  revision: number;
-}
-
-export function firstObservedWorkAfter(
-  work: Iterable<ObservedWorkStart>, turn: string, ended: number, pickup: number, revision?: number,
-): string | null {
-  let next: ObservedWorkStart | undefined;
-  for (const candidate of work) {
-    const later = ended < candidate.started ||
-      (candidate.started === ended && revision !== undefined && revision < candidate.revision);
-    if (candidate.turn === turn && later && candidate.started <= pickup &&
-      (next === undefined || candidate.started < next.started)) next = candidate;
-  }
-  return next?.block ?? null;
-}

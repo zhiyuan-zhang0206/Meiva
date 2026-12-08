@@ -375,25 +375,21 @@ class RuntimeEventV2(BaseModel):
     source_identity: RuntimeSourceIdentity | None = Field(
         default=None, exclude_if=_omitted_when_none
     )
-    reply_before_pickup_id: AgentId | None = Field(
+    before_pickup_id: AgentId | None = Field(
         default=None,
         exclude_if=_omitted_when_none,
-        description="Human input whose pickup followed the host's observed completion of this reply.",
-    )
-    reply_before_work_block_id: OpaqueId | None = Field(
-        default=None,
-        exclude_if=_omitted_when_none,
-        description="Exact work block observed after this reply and before the identified pickup.",
+        description=(
+            "Inbound input whose pickup was indexed before this provider row although the "
+            "provider record places the row before the model read that input."
+        ),
     )
 
     @model_validator(mode="after")
-    def validate_reply_order(self) -> Self:
-        if self.reply_before_work_block_id is not None and self.reply_before_pickup_id is None:
-            raise ValueError("A reply display anchor requires a verified later pickup")
-        if self.reply_before_pickup_id is not None and (
-            self.kind is not RuntimeEventKind.REPLY or self.turn_id is None or self.block_id is None
+    def validate_pickup_order(self) -> Self:
+        if self.before_pickup_id is not None and (
+            self.provenance is not RuntimeProvenance.PROVIDER or self.turn_id is None
         ):
-            raise ValueError("Only an identified reply can name a later input pickup")
+            raise ValueError("Only a provider row inside a turn can precede a later input pickup")
         return self
 
     @model_validator(mode="after")

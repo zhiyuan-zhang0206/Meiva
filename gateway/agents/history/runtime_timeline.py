@@ -26,7 +26,6 @@ from base.agents.messages.quote import RuntimeQuoteEvidence
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.runtime_events import reader
 from base.agents.runtime_events.live_drafts import read_live_drafts
-from base.agents.runtime_events.timing import reply_text_digest
 from base.agents.to_user.delivery.store import delivery_mode
 from base.api_contracts.idempotency import browser_send_id
 from base.api_contracts.runtime_event import (
@@ -414,7 +413,7 @@ def _snapshot(
                 edge_floor=max(page_floor + 1, first - MAX_BODY_BATCH),
                 last=last,
                 epoch=None if previous is None else previous.epoch,
-                include_reply_order=True,
+                include_pickup_order=True,
             )
         )
         openings = reader.page_turn_openings(conn, agent_id, stream, page_rows, first=first)
@@ -610,27 +609,12 @@ def _settled_event(
     body = (
         event_body(presented_kind or RuntimeEventKind(row.kind), item) if item is not None else None
     )
-    pickup = _verified_reply_pickup(row, body)
     return row.event(
         body,
         state=entry.body_state if entry is not None else None,
         source_identity=_source_identity(item),
         kind=presented_kind,
-        reply_before_pickup_id=pickup,
-        reply_before_work_block_id=None if pickup is None else row.reply_before_work_block_id,
     )
-
-
-def _verified_reply_pickup(row: reader.EventRow, body: RuntimeEventBody | None) -> int | None:
-    if (
-        row.reply_before_pickup_id is not None
-        and isinstance(body, RuntimeReplyBody)
-        and body.user_facing
-        and not body.activity_pending
-        and reply_text_digest(body.text) == row.reply_order_digest
-    ):
-        return row.reply_before_pickup_id
-    return None
 
 
 def _source_identity(item: TimelineItem | None) -> RuntimeSourceIdentity | None:

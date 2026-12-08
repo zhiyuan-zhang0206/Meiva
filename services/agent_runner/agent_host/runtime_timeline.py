@@ -1,6 +1,6 @@
 import asyncio
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -30,10 +30,6 @@ from base.agents.runtime_events.pending_publication import (
 from base.agents.runtime_events.record_publication import (
     REQUIRED_RECORD_INPUT,
     record_publication_start,
-)
-from base.agents.runtime_events.reply_order import (
-    ObservedReplyOrder,
-    remember_replies_before_pickup,
 )
 from base.agents.runtime_events.store import append_seal, append_under_owner_lock
 from base.agents.runtime_events.timing import (
@@ -135,40 +131,18 @@ def external_input_pickup_event(
     return IndexedEvent.model_validate({**fields, "started_at": at, "ended_at": at})
 
 
-@dataclass(frozen=True)
-class CompletedReplies:
-    origin: str
-    generation: int
-    turn_id: UUID
-    observations: Mapping[UUID, ObservedReplyOrder]
-
-
 async def seal_external_pickup(
     conn: AsyncConnection,
     incarnation: RuntimeIncarnation,
     scope: TimelineScope,
     inbound_ids: Sequence[int],
     at: datetime | None,
-    completed: CompletedReplies | None,
 ) -> int | None:
     agent = incarnation.agent_id
     events = [
         external_input_pickup_event(agent, scope, inbound_id, at) for inbound_id in inbound_ids
     ]
-    head = await append_batches(conn, incarnation, scope.epoch, scope.context_id, events, ())
-    if head is not None and at is not None and completed is not None:
-        await remember_replies_before_pickup(
-            conn,
-            agent,
-            scope.epoch,
-            scope.context_id,
-            completed.origin,
-            completed.generation,
-            completed.turn_id,
-            [key_bytes(event.source_key) for event in events],
-            completed.observations,
-        )
-    return head
+    return await append_batches(conn, incarnation, scope.epoch, scope.context_id, events, ())
 
 
 def external_timeline_origin(epoch: int, harness: str, session_id: str) -> str:

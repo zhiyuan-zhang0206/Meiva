@@ -4,7 +4,6 @@ import { QueryCache, QueryClient, QueryClientProvider, useQueryClient } from "@t
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AppUpdateBanner } from "@/components/app/app-settings";
-import { defaultMarkdownChunk } from "@/components/content/chat-markdown/markdown-source";
 import { AppConnectionBanner } from "@/components/connection/app-connection-banner";
 import { ThemeColorSync } from "@/components/shell/theme-color-sync";
 import { ToastHost } from "@/components/notifications/toast";
@@ -38,8 +37,6 @@ import { SETTINGS_QUERY_KEY, useUserSettings } from "@/lib/state/use-user-settin
 // the transport's module-scope client. Components get the same value through
 // <BrowserProvider> below.
 initTelemetry(systemBrowser);
-
-const classifyMarkdownMetadata = (content: string) => defaultMarkdownChunk.peek()?.isMarkdownMetadataOnly(content);
 
 // QueryClientProvider: TanStack Query's global cache container; provides
 // the data layer for hooks like useAgents (replaces the manual useState
@@ -125,7 +122,7 @@ function RootContexts({
       <ApiProvider api={client}>
         <StreamHubProvider hub={hub}>
           <WallClockProvider wallNow={wallNow}>
-            <RuntimeTimelinePoolProvider classifyMarkdownMetadata={classifyMarkdownMetadata}>
+            <RuntimeTimelinePoolProvider>
               <NonceProvider value={nonce}>{children}</NonceProvider>
             </RuntimeTimelinePoolProvider>
           </WallClockProvider>

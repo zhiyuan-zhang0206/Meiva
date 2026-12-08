@@ -91,7 +91,6 @@ export class RuntimeTimelinePool {
     private readonly api: Pick<Api, "getRuntimeTimeline">,
     private readonly wallNow: () => number,
     options: RuntimeTimelinePoolOptions = {},
-    private readonly classifyMarkdownMetadata?: (content: string) => boolean | undefined,
   ) {
     this.config = runtimeTimelinePoolConfig(options);
   }
@@ -372,7 +371,7 @@ export class RuntimeTimelinePool {
   private ensureEntry(agentId: number): PoolEntry {
     const existing = this.entries.get(agentId);
     if (existing !== undefined) return existing;
-    const store = new RuntimeTimelineStore(agentId, undefined, this.classifyMarkdownMetadata);
+    const store = new RuntimeTimelineStore(agentId);
     const observed = this.observedHeads.get(agentId);
     if (observed !== undefined) store.observeHead(observed);
     const entry: PoolEntry = {

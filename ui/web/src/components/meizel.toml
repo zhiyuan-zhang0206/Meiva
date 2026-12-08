@@ -11,5 +11,5 @@ exports = ["agent-sidebar", "app", "auth", "connection", "content", "context", "
 "conversation" = ["content", "notifications", "ui"]
 "inspector" = ["agents", "ui"]
 "notifications" = ["content", "ui"]
-"shell" = ["agent-sidebar", "app", "connection", "content", "notifications", "ui"]
+"shell" = ["agent-sidebar", "app", "connection", "notifications", "ui"]
 "timeline" = ["content", "notifications", "ui"]
