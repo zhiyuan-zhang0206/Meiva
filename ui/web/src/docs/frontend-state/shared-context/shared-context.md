@@ -92,9 +92,12 @@ The panel is a file viewer (user rulings 2026-11-20 and 2026-11-21; decision rec
   - **Editing.** Clicking the bar's empty end turns it into a text field holding the path, selected.
     Enter opens what was typed: a folder opens its drop-down, a file opens as a tab. Escape gives up.
     The bar keeps one height either way, and its rule is the panel's inset divider. On deep paths or
-    narrow panels, ancestor segments share one shrinking, clipped track so they truncate with native
-    `title` tooltips before the file name gives up width (bounded to 55% of the track), while the
-    outer bar stays unclipped for drop-downs and reserves a minimum click target for editing.
+    narrow panels, ancestor segments share one shrinking horizontal track weighted by excess length
+    (keeping short `<= 5`-char folders intact and enforcing readable truncation floors with native
+    `title` tooltips) before the file name gives up width (bounded to 55% of the track); if a very
+    narrow panel still overflows, the ancestor track scrolls to the folders nearest the file with a
+    soft left fade, while the outer bar stays unclipped for drop-downs and reserves a minimum click
+    target for editing.
   - **Full page.** Once the viewer fills the page, the tree takes the address bar's place on the
     left. The tree's root takes another agent's number to browse that agent's workspace.
 - **Reach.** What the viewer may read is `settings.to_user.file_access`: `all` (the default) lets it

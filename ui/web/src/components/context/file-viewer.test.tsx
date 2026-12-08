@@ -204,22 +204,28 @@ describe("path bar", () => {
     // Outer bar stays unclipped so FolderMenu is never cut off.
     expect(bar.className).not.toContain("overflow-hidden");
 
+    const ancestors = screen.getByTestId("path-bar-ancestors");
+    expect(ancestors.className).toContain("overflow-x-auto");
+    expect(ancestors.className).toContain("min-w-0");
+
     const rootBtn = screen.getByRole("button", { name: deepRoot.path });
     expect(rootBtn.getAttribute("title")).toBe(deepRoot.path);
-    expect(rootBtn.className).toContain("shrink");
-    expect(rootBtn.className).not.toContain("shrink-0");
+    expect(rootBtn.className).toContain("min-w-[9ch]");
     expect(rootBtn.className).toContain("truncate");
-    expect(rootBtn.parentElement?.className).toContain("overflow-hidden");
+    expect(rootBtn.className).not.toContain("shrink-0");
+    expect(Number(rootBtn.style.flexShrink)).toBeGreaterThanOrEqual(8);
 
-    for (const folder of ["archive", "feishu-digest", "2026-12-08-10", "media", "batch-001", "om_x100b7e5c00b6fe0d4b310025a9da6fd0"]) {
+    const mediaBtn = screen.getByRole("button", { name: "media" });
+    expect(mediaBtn.getAttribute("title")).toBe("media");
+    expect(mediaBtn.className).toContain("shrink-0");
+
+    for (const folder of ["archive", "feishu-digest", "2026-12-08-10", "batch-001", "om_x100b7e5c00b6fe0d4b310025a9da6fd0"]) {
       const btn = screen.getByRole("button", { name: folder });
       expect(btn.getAttribute("title")).toBe(folder);
-      expect(btn.className).toContain("shrink");
       expect(btn.className).not.toContain("shrink-0");
-      expect(btn.className).toContain("min-w-0");
+      expect(btn.className).toContain("min-w-[4.5ch]");
       expect(btn.className).toContain("truncate");
-      expect(btn.parentElement?.className).toContain("overflow-hidden");
-      expect(btn.parentElement?.className).toContain("min-w-0");
+      expect(Number(btn.style.flexShrink)).toBe(folder.length - 5);
     }
 
     const fileSpan = screen.getByText("original-1.png");
