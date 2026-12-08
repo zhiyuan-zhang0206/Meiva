@@ -11,7 +11,7 @@
 # ``meivaGroup(targetId, title)`` function its service worker exposes.
 #
 # The invariant is stated once, here: an agent's pages sit in at most one open
-# tab group across the entire browser, titled ``M #<id>``. Every entry point
+# tab group across the entire browser, titled ``Meiva #<id>``. Every entry point
 # CONVERGES rather than assumes: it re-reads Chrome's open groups by title across
 # all windows, keeps one deterministic group (most tabs, ties to lowest group id),
 # and moves any duplicate groups' tabs into it while keeping the keeper anchored
@@ -157,27 +157,28 @@ _CLOSE_POLL_S = 0.1
 
 
 # meiva:note
-# The tab group title of an agent: `M #<id>`. The title is the group's
+# The tab group title of an agent: `Meiva #<id>`. The title is the group's
 # identity (the worker finds a group by title), so it names the agent by id --
 # labels can repeat, ids cannot. Chrome assigns the color.
 def group_title(agent_id: int) -> str:
-    return f"M #{agent_id}"
+    return f"Meiva #{agent_id}"
 
 
 # meiva:note
-# Recognize the original title until open Chrome groups are renamed by the worker.
+# Recognize the short `M #<id>` title of groups opened before the rename too,
+# until the worker renames them in place.
 # Require a canonical id so an unrelated title never becomes proof of ownership.
 def agent_id_of_title(title: object) -> int | None:
     if not isinstance(title, str):
         return None
-    short_title = "M #" + title[len("Meiva #") :] if title.startswith("Meiva #") else title
-    if not short_title.startswith("M #"):
-        return None
-    digits = short_title[len("M #") :]
-    if not (digits.isascii() and digits.isdigit()):
-        return None
-    agent_id = int(digits)
-    return agent_id if group_title(agent_id) == short_title else None
+    for prefix in ("Meiva #", "M #"):
+        if title.startswith(prefix):
+            digits = title[len(prefix) :]
+            if not (digits.isascii() and digits.isdigit()):
+                return None
+            agent_id = int(digits)
+            return agent_id if str(agent_id) == digits else None
+    return None
 
 
 # meiva:note
@@ -602,7 +603,7 @@ class AgentTabGroups:
     # extension API, so the group must be gone *before* the tab is. Called with
     # the CDP target of a page the upstream is about to close; the extension
     # decides whether there is anything to do (`meivaUngroupLast`: the tab is the
-    # only member of an agent's `M #<id>` group). Runs inline under the daemon's
+    # only member of an agent's `Meiva #<id>` group). Runs inline under the daemon's
     # lock, waits for the page's in-flight grouping first, is bounded by
     # `UNGROUP_TIMEOUT_S` (including waiting on `ExtensionWorker`'s lock and waking
     # an idled-out worker), and reports a failure as a WARNING: a page that must

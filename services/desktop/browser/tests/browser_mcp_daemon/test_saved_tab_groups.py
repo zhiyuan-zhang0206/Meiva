@@ -64,10 +64,22 @@ async def test_a_ledger_close_ungroups_a_page_whose_grouping_landed_after_the_la
 
     def grouping_lands(read: int) -> None:
         if read == 2:
-            rig.browser.titles[target] = "M #7"
+            rig.browser.titles[target] = "Meiva #7"
 
     rig.browser.on_state_read = grouping_lands
     await page_lifecycle.release_agent_page(d, 7)
 
     assert rig.browser.closed == [target]
+    assert rig.browser.saved_groups == []
+
+
+async def test_close_page_ungroups_the_last_tab_of_a_group_still_titled_short() -> None:
+    rig = Rig()
+    target = rig.browser.add_tab("https://a.example/", title="M #7")
+    d, up = rig.start()
+    page_id = rig.browser.page_id_of("https://a.example/")
+    result = await d.call_tool_for_agent("close_page", {"pageId": page_id}, 7)
+
+    assert not result.is_error and page_id not in up.pages
+    assert rig.browser.released == [target]
     assert rig.browser.saved_groups == []

@@ -1,6 +1,6 @@
 # Per-agent tab groups
 
-Every page an agent creates is filed into the tab group titled `M #<id>`
+Every page an agent creates is filed into the tab group titled `Meiva #<id>`
 (`tab_groups/grouping.py`, extension worker `extension/group-*.js`). The title
 is the whole identity: nothing maps an agent to a group id, so a daemon restart
 or a Chrome restart needs no repair. The same fact is what lets the page TTL
@@ -11,12 +11,12 @@ stack's and whose it is (see "Page TTL across restarts" below).
 
 **An agent's pages sit in at most one open group across the entire browser.**
 Multiple Chrome windows in the shared browser are accidental edge cases rather
-than separate workspaces, so `M #<id>` titles converge globally across all
+than separate workspaces, so `Meiva #<id>` titles converge globally across all
 windows. Every entry point **converges** instead of assuming, reading Chrome's
 own state:
 
 1. list every open group for that agent across all windows, matching both the
-   short title and the legacy `Meiva #<id>` title;
+   title `Meiva #<id>` and the earlier short title `M #<id>`;
 2. keep one: the group with the most tabs, ties going to the lowest group id
    (a function of Chrome's state alone, so the choice is deterministic and a
    second pass has nothing left to do);
@@ -25,12 +25,12 @@ own state:
    `chrome.tabs.group` can otherwise pull the group into the moved tab's window
    — measured on Chrome 156). Chrome deletes a group when its last tab leaves
    it, so the emptied duplicates disappear with the move;
-4. rename the keeper to `M #<id>` in place if it still has the legacy title;
+4. rename the keeper to `Meiva #<id>` in place if it still has the short title;
 5. report what it found and did (the group ids, the keeper, its window, how many
    were merged, how many tabs moved), which the daemon logs as a WARNING.
 
 Groups with user titles stay scoped per window during session restore. New
-agent groups and restored legacy agent layouts use the short title. Closed
+agent groups and restored agent layouts use the full title `Meiva #<id>`. Closed
 groups saved by Chrome stay outside the extension API and can be renamed
 by convergence once reopened and visible to the worker.
 
@@ -44,7 +44,7 @@ during the brief interval when the new group had no title.
 | Trigger | Where |
 | --- | --- |
 | every page creation | `meivaGroup(targetId, title)` converges that title across the browser before filing (`AgentTabGroups.group_new_page`) |
-| session layout restore | `meivaApplyLayout(spec)` converges `M #<digits>` groups through `meivaConvergeTitle` (`session_restore.reapply`) |
+| session layout restore | `meivaApplyLayout(spec)` converges `Meiva #<digits>` (and short `M #<digits>`) groups through `meivaConvergeTitle` (`session_restore.reapply`) |
 | daemon start and every upstream reconnect | `AgentTabGroups.converge_all()` -> `meivaConvergeAll()` (`mcp_daemon._serve_generation`) |
 | page ledger reconciliation (first sweep, every sweep, every release) | read-only `meivaGroupedTargets()` -> `AgentTabGroups.tab_state()` |
 | Chrome start and extension update/install | `chrome.runtime.onStartup` / `onInstalled` call `meivaConvergeAll()` inside the worker |
@@ -86,7 +86,7 @@ for the life of the Chrome process -- and nothing this process remembers:
 
 The decision about which tab may be ungrouped lives in the extension and reads
 Chrome's state at that moment (`meivaUngroupLast(targetId)`): the tab must sit
-in an agent's group (an `M #<id>` or legacy `Meiva #<id>` title, whichever
+in an agent's group (a `Meiva #<id>` or short `M #<id>` title, whichever
 agent -- the tab is being closed either way) and that group must have no other
 member, so a group the user made is never touched and a group with other tabs
 stays. Neither caller passes a "this page is grouped" flag: a page's background
@@ -134,7 +134,7 @@ ids are not): owner, wall-clock deadline, whether Chrome has shown the page in i
 owner's group (`grouped`) and the URL last seen. The record is written when the
 stack **creates** the page, an isolated-context page included, and it is the one
 basis for closing it. The tab group only answers "did the user take it?": a record
-is `grouped` once Chrome shows the page in `M #<owner>` (the background grouping
+is `grouped` once Chrome shows the page in `Meiva #<owner>` (the background grouping
 reports it, or the next reconciliation sees it), and a `grouped` page that is no
 longer in that group is the user's now -- its record is dropped and it is never
 closed. An ungrouped record whose page shows up in **any** group that is not its
@@ -143,7 +143,7 @@ owner's group it becomes `grouped`. A record that never became `grouped` (an iso
 failed) is closed at its deadline. Every sweep and release first reconciles the file
 with Chrome's tabs (`AgentTabGroups.tab_state()`: `/json/list` plus
 `meivaGroupedTargets()`, group titles parsed by `agent_id_of_title`, which accepts
-an exact `M #<id>` or legacy `Meiva #<id>` title). The last-tab cleanup
+an exact `Meiva #<id>` or short `M #<id>` title). The last-tab cleanup
 also recognizes either spelling for the same owner.
 
 **A page in an agent group with no record is not adopted and not closed.** The

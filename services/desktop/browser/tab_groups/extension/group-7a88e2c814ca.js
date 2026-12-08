@@ -1,8 +1,8 @@
 // meiva:link services/desktop/browser/docs/tab-groups.md
 // meiva:link services/desktop/browser/docs/browser-session-restore.md
-function meivaShortTitle(title) {
+function meivaAgentTitle(title) {
   const match = /^(?:M|Meiva) #(0|[1-9][0-9]*)$/.exec(title);
-  return match ? `M #${match[1]}` : null;
+  return match ? `Meiva #${match[1]}` : null;
 }
 
 async function meivaTabOf(targetId) {
@@ -23,7 +23,7 @@ async function meivaGroupIntoKeeper(groupId, windowId, tabIds) {
 
 async function meivaConvergeTitle(title) {
   const groups = (await chrome.tabGroups.query({}))
-    .filter((group) => meivaShortTitle(group.title) === title)
+    .filter((group) => meivaAgentTitle(group.title) === title)
     .sort((a, b) => a.id - b.id);
   if (groups.length === 0) {
     return { title, windowId: null, kept: null, groups: [], merged: 0, moved: 0 };
@@ -64,7 +64,7 @@ self.meivaGroup = async (targetId, title) => {
   const tab = await meivaTabOf(targetId);
   if (tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) {
     const owner = await chrome.tabGroups.get(tab.groupId).catch(() => null);
-    if (!owner || !meivaShortTitle(owner.title)) {
+    if (!owner || !meivaAgentTitle(owner.title)) {
       return {
         title,
         windowId: tab.windowId,
@@ -108,7 +108,7 @@ self.meivaConvergeAll = async () => {
   const groups = await chrome.tabGroups.query({});
   const titles = new Set();
   for (const group of groups) {
-    const title = meivaShortTitle(group.title);
+    const title = meivaAgentTitle(group.title);
     if (title) {
       titles.add(title);
     }
@@ -138,7 +138,7 @@ self.meivaUngroupLast = async (targetId) => {
   } catch (error) {
     return false;
   }
-  if (!group || meivaShortTitle(group.title) === null) {
+  if (!group || meivaAgentTitle(group.title) === null) {
     return false;
   }
   const members = await chrome.tabs.query({ groupId: group.id });
@@ -223,7 +223,7 @@ self.meivaApplyLayout = async (spec) => {
     if (matched.length === 0) {
       continue;
     }
-    const title = meivaShortTitle(group.title);
+    const title = meivaAgentTitle(group.title);
     if (title) {
       const report = await meivaConvergeTitle(title);
       const tabIds = matched.map((t) => t.id);

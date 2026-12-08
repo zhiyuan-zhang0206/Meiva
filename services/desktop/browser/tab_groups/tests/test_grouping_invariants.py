@@ -69,15 +69,18 @@ async def chrome_factory() -> AsyncIterator[Callable[[dict[str, Any]], Awaitable
 
 # meiva:note
 # The policy the shipped worker must keep, in source form: a browser-wide lookup
-# for `M #<digits>` titles, a keeper chosen deterministically from Chrome's
-# state rather than answer order, keeping the keeper anchored in its window, the
-# same convergence on Chrome start and extension update, and no touch of a group
-# this stack did not name.
+# for `Meiva #<digits>` titles that also finds a short `M #<digits>` group opened
+# before the rename and renames its keeper in place, a keeper chosen
+# deterministically from Chrome's state rather than answer order, keeping the
+# keeper anchored in its window, the same convergence on Chrome start and
+# extension update, and no touch of a group this stack did not name.
 # meiva:link services/desktop/browser/docs/tab-groups.md
 def test_worker_converges_one_group_per_agent_across_the_browser() -> None:
     source = next(EXTENSION_DIR.glob("group-*.js")).read_text()
     assert "chrome.tabGroups.query({})" in source
-    assert "meivaShortTitle(group.title) === title" in source
+    assert "meivaAgentTitle(group.title) === title" in source
+    assert "/^(?:M|Meiva) #(0|[1-9][0-9]*)$/" in source
+    assert "return match ? `Meiva #${match[1]}` : null;" in source
     assert "chrome.tabGroups.update(keeper.id, { title })" in source
     assert "query({ title, windowId })" not in source
     assert "b.size - a.size || a.id - b.id" in source
@@ -86,7 +89,7 @@ def test_worker_converges_one_group_per_agent_across_the_browser() -> None:
     assert "self.meivaConvergeAll" in source
     assert "chrome.runtime.onStartup.addListener" in source
     assert "chrome.runtime.onInstalled.addListener" in source
-    assert "meivaShortTitle(owner.title)" in source
+    assert "meivaAgentTitle(owner.title)" in source
 
 
 async def test_a_merged_duplicate_is_reported_with_agent_window_and_group_ids(
@@ -97,7 +100,7 @@ async def test_a_merged_duplicate_is_reported_with_agent_window_and_group_ids(
         loaded=True,
         worker=SHIPPED_WORKER,
         report={
-            "title": "M #7",
+            "title": "Meiva #7",
             "windowId": 737373,
             "groups": [515151, 626262],
             "kept": 515151,
@@ -115,7 +118,7 @@ async def test_a_merged_duplicate_is_reported_with_agent_window_and_group_ids(
 
     messages = _warnings(loguru_records)
     assert len(messages) == 1, messages
-    for needle in ("agent 7", "737373", "515151", "626262", "M #7"):
+    for needle in ("agent 7", "737373", "515151", "626262", "Meiva #7"):
         assert needle in messages[0], messages[0]
 
 
@@ -145,7 +148,7 @@ async def test_converge_all_reports_every_merged_duplicate_of_every_agent(
         worker=SHIPPED_WORKER,
         converge=[
             {
-                "title": "M #7",
+                "title": "Meiva #7",
                 "windowId": 737373,
                 "groups": [515151, 626262],
                 "kept": 515151,
@@ -153,7 +156,7 @@ async def test_converge_all_reports_every_merged_duplicate_of_every_agent(
                 "moved": 3,
             },
             {
-                "title": "M #8",
+                "title": "Meiva #8",
                 "windowId": 747474,
                 "groups": [717171],
                 "kept": 717171,
@@ -170,7 +173,7 @@ async def test_converge_all_reports_every_merged_duplicate_of_every_agent(
 
     messages = _warnings(loguru_records)
     assert len(messages) == 1, messages
-    for needle in ("M #7", "737373", "515151", "626262"):
+    for needle in ("Meiva #7", "737373", "515151", "626262"):
         assert needle in messages[0], messages[0]
 
 
@@ -199,7 +202,7 @@ async def test_a_malformed_report_warns_and_keeps_the_page(
     model = ChromeModel(
         loaded=True,
         worker=SHIPPED_WORKER,
-        report={"title": "M #7", "windowId": "not a window", "groups": [1], "kept": 1},
+        report={"title": "Meiva #7", "windowId": "not a window", "groups": [1], "kept": 1},
     )
     chrome = await chrome_factory(model.handlers())
     chrome.listings.append([_page("T1"), _page("T2")])
@@ -295,7 +298,7 @@ async def test_release_target_serializes_behind_in_flight_grouping(
         await _settle(42)
 
     calls = [e for e in model.expressions if e.startswith(("meivaGroup(", "meivaUngroupLast("))]
-    assert calls == ['meivaGroup("T2", "M #42")', 'meivaUngroupLast("T2")']
+    assert calls == ['meivaGroup("T2", "Meiva #42")', 'meivaUngroupLast("T2")']
     assert _warnings(loguru_records) == []
 
 
@@ -338,9 +341,9 @@ async def test_a_close_waits_for_a_grouping_slower_than_the_ungroup_budget(
 
     calls = [e for e in model.expressions if e.startswith(("meivaGroup(", "meivaUngroupLast("))]
     assert calls == [
-        'meivaGroup("T2", "M #42")',
+        'meivaGroup("T2", "Meiva #42")',
         'meivaUngroupLast("T2")',
-        'meivaGroup("T3", "M #42")',
+        'meivaGroup("T3", "Meiva #42")',
         'meivaUngroupLast("T3")',
     ]
     assert _warnings(loguru_records) == []
