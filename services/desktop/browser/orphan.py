@@ -70,13 +70,14 @@ import psutil
 
 from base.host.proc import kill_process_tree
 from base.log import logger
+from base.native_process.ownership import process_argv
 
 # meiva:note
 # Exceptions meaning "gone, or not ours to read". `psutil.NoSuchProcess` and
 # `AccessDenied` are psutil's own two; `OSError` covers raw OS-error shapes
 # (a `PermissionError` out of the macOS `sysctl(KERN_PROCARGS2)` read included).
 # `SystemError` is what psutil's C extension leaks when a process diverges under
-# the scan: `proc.cmdline()` fails at the C boundary ("returned a result with an
+# the scan: `process_argv(proc)` fails at the C boundary ("returned a result with an
 # exception set", the real `PermissionError` chained as its `__cause__`) instead
 # of raising a clean psutil error — uncaught in the walk it failed the whole
 # browser probe, the wrapper reported down, and the root health monitor
@@ -142,7 +143,7 @@ def is_cluster_chrome(name: str, cmdline: Sequence[str] | None, profile: Path) -
 def _readable_facts(proc: psutil.Process) -> tuple[str, list[str] | None]:
     """`(name, argv)` for `proc`, with argv None when it cannot be read."""
     try:
-        return proc.name(), proc.cmdline()
+        return proc.name(), process_argv(proc)
     except _UNREADABLE:
         return "", None
 

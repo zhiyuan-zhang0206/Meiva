@@ -488,7 +488,7 @@ def process_metadata(*, pid: int, codex_home: str | None) -> dict[str, object]:
         try:
             identity = OwnedProcess.capture(process)
             name = process.name()
-            cmdline = process.cmdline() if name == "node" else ()
+            cmdline = process_argv(process) if name == "node" else ()
             nodes.append(
                 format_process_node_facts(
                     pid=process.pid,
@@ -514,3 +514,30 @@ def process_metadata(*, pid: int, codex_home: str | None) -> dict[str, object]:
         codex_home=codex_home,
         observation_error=observation_error,
     )
+
+
+class _HasArgv(Protocol):
+    def cmdline(self) -> list[str]: ...
+
+
+class _HasEnvironment(Protocol):
+    def environ(self) -> dict[str, str]: ...
+
+
+def process_argv(process: _HasArgv) -> list[str]:
+    try:
+        return process.cmdline()
+    except SystemError as exc:
+        raise _os_cause(exc) from exc
+
+
+def process_environment(process: _HasEnvironment) -> dict[str, str]:
+    try:
+        return process.environ()
+    except SystemError as exc:
+        raise _os_cause(exc) from exc
+
+
+def _os_cause(exc: SystemError) -> BaseException:
+    cause = exc.__cause__
+    return cause if isinstance(cause, OSError) else exc

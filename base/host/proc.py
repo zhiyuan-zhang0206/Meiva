@@ -28,7 +28,7 @@ from typing import IO, Literal, Protocol, TypedDict, TypeGuard, Unpack, overload
 
 import psutil
 
-from base.native_process.ownership import OwnedProcess, capture_tree
+from base.native_process.ownership import OwnedProcess, capture_tree, process_argv
 
 __all__ = [
     "CommandRunner",
@@ -138,7 +138,7 @@ def process_cmdline(pid: int) -> list[str] | None:
     psutil reads the process table directly and delivers nothing to the target.
     """
     try:
-        cmdline = psutil.Process(pid).cmdline()
+        cmdline = process_argv(psutil.Process(pid))
     except (psutil.Error, OSError):
         return None
     return cmdline or None

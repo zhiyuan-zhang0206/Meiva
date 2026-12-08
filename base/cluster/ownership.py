@@ -20,7 +20,7 @@ from redis.asyncio import Redis
 
 from base.cluster.port_preflight import require_listener
 from base.cluster.postgres import observe
-from base.native_process.ownership import OwnedProcess
+from base.native_process.ownership import OwnedProcess, process_argv
 
 
 class RedisConnectionCustody:
@@ -111,7 +111,7 @@ def pooler(config: Path, record: Path) -> OwnedProcess | None:
     if pid is None or (identity := process_identity(pid)) is None:
         return None
     process = psutil.Process(pid)
-    argv = process.cmdline()
+    argv = process_argv(process)
     try:
         ini = Path(argv[argv.index("-d") + 1])
         if not ini.is_absolute():
