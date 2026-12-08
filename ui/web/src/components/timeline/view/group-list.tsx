@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type RefObject } from "react";
+import { useMemo, useState, type RefObject } from "react";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
@@ -6,8 +6,8 @@ import { TIMELINE_TURN_ROW_GAP_PX } from "@/lib/layout/layout";
 import { useUserSettings } from "@/lib/state/use-user-settings";
 
 import { LiveClockGate, parseServerTimestampMs } from "../model/reasoning-clock";
-import { classifyItem, inboundKind, type MarkdownMetadataClassifier } from "../model/runs";
-import { groupTimelineSegments, type RankedTimelineGroup } from "../model/segments";
+import { classifyItem, type MarkdownMetadataClassifier } from "../model/runs";
+import { groupTimelineSegments, isHumanMessageGroup, type RankedTimelineGroup } from "../model/segments";
 import { useTimelineWindow, useTimelineWindowLimits } from "../model/use-timeline-window";
 import { TimelineRow, cardConfigFor } from "../row";
 import { PendingLiveActivityWindow, TurnBlock } from "../run-block";
@@ -144,14 +144,18 @@ function computeTurnKeySnapshot(
   };
 }
 
-function liveSectionEnd(groups: readonly RankedTimelineGroup[]): number {
-  let end = groups.length;
-  while (end > 0) {
-    const group = groups[end - 1];
-    if (group.kind !== "single" || !group.held) break;
-    end -= 1;
+// meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
+function trailingMessagesSinceMs(groups: readonly RankedTimelineGroup[]): number | null {
+  const last = groups.at(-1);
+  let index = last?.kind === "turn" && !last.hasDetails ? groups.length - 2 : groups.length - 1;
+  let since: number | null = null;
+  while (index >= 0) {
+    const group = groups[index];
+    if (!isHumanMessageGroup(group)) break;
+    since = parseServerTimestampMs(group.member.item.started_at) ?? since;
+    index -= 1;
   }
-  return end;
+  return since;
 }
 
 export function useTimelineGroupWindow({
@@ -161,7 +165,6 @@ export function useTimelineGroupWindow({
   threadKey,
   turnOverrides,
   turnActive,
-  activeTurnStartedAt = null,
   viewportRef,
   contentRef,
   isFollowing,
@@ -175,7 +178,6 @@ export function useTimelineGroupWindow({
   threadKey: string | undefined;
   turnOverrides: ReadonlyMap<string, boolean>;
   turnActive: boolean;
-  activeTurnStartedAt?: string | null;
   viewportRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
   isFollowing: () => boolean;
@@ -186,10 +188,9 @@ export function useTimelineGroupWindow({
   const { settings } = useUserSettings();
   const expandWorkingBlock = settings["display.expand_working_block"] === true;
 
-  const liveSinceMs = parseServerTimestampMs(activeTurnStartedAt);
   const groups = useMemo(
-    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems, turnActive, isMetadataOnly, liveSinceMs),
-    [canonicalItems, compactBuffer, currentItems, turnActive, isMetadataOnly, liveSinceMs],
+    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems, turnActive, isMetadataOnly),
+    [canonicalItems, compactBuffer, currentItems, turnActive, isMetadataOnly],
   );
 
   const bufferEpoch = compactBuffer?.epoch;
@@ -206,7 +207,7 @@ export function useTimelineGroupWindow({
     setTurnKeySnapshot(activeTurnKeys);
   }
 
-  const activeGroup = liveSectionEnd(groups) - 1;
+  const activeGroup = groups.length - 1;
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];
@@ -341,29 +342,23 @@ export function TimelineGroupList({
   // Initial source reads and reader paging already present a ring. Only a qualified
   // source without a competing reader ring can present the first-step wait inline.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/loading-ring.md
-  const liveEnd = liveSectionEnd(groups);
-  const lastLiveGroup = liveEnd > 0 ? groups[liveEnd - 1] : null;
+  const lastGroup = groups.length > 0 ? groups[groups.length - 1] : null;
   const showPendingActivityWindow =
     !loading && turnActive &&
-    (lastLiveGroup === null ||
-      (lastLiveGroup.kind === "single" &&
-        lastLiveGroup.member.item.kind === "inbound_chat" &&
-        inboundKind(lastLiveGroup.member.item.source) === "human"));
+    (lastGroup === null || isHumanMessageGroup(lastGroup));
   const activeTurnStartedAtMs = parseServerTimestampMs(activeTurnStartedAt);
   const lastItemTimeMs = useMemo(() => {
-    const held = new Set(groups.slice(liveSectionEnd(groups)).flatMap((group) =>
-      group.kind === "single" ? [group.member.item.item_id] : []));
     for (let i = items.length - 1; i >= 0; i -= 1) {
-      if (held.has(items[i].item_id)) continue;
       const timestamp = parseServerTimestampMs(items[i].ended_at) ?? parseServerTimestampMs(items[i].started_at);
       if (timestamp !== null) return timestamp;
     }
     return null;
-  }, [items, groups]);
+  }, [items]);
+  const lastKnownMs = trailingMessagesSinceMs(groups) ?? lastItemTimeMs;
   const emptyBlockStartMs =
     activeTurnStartedAtMs === null
-      ? lastItemTimeMs
-      : Math.max(activeTurnStartedAtMs, lastItemTimeMs ?? activeTurnStartedAtMs);
+      ? lastKnownMs
+      : Math.max(activeTurnStartedAtMs, lastKnownMs ?? activeTurnStartedAtMs);
 
   return (
     <>
@@ -415,22 +410,13 @@ export function TimelineGroupList({
               </TurnBlock>
             );
           })();
-          // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-          const pendingAbove = showPendingActivityWindow && virtualRange.start + offset === liveEnd;
           return (
-            <Fragment key={virtualKey}>
-              {pendingAbove ? (
-                <div className="py-1">
-                  <PendingLiveActivityWindow startedAtMs={emptyBlockStartMs} />
-                </div>
-              ) : null}
-              <div data-virtual-group={virtualKey} className="py-1">
-                {renderedGroup}
-              </div>
-            </Fragment>
+            <div key={virtualKey} data-virtual-group={virtualKey} className="py-1">
+              {renderedGroup}
+            </div>
           );
         })}
-        {showPendingActivityWindow && liveEnd === groups.length ? (
+        {showPendingActivityWindow ? (
           <div className="py-1">
             <PendingLiveActivityWindow startedAtMs={emptyBlockStartMs} />
           </div>
