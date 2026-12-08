@@ -94,6 +94,7 @@ import psutil
 from base.daemon.health import DaemonProbe
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.native_process.ownership import process_argv
 
 from . import macos_readiness
 from .orphan import find_cluster_chrome, is_cluster_chrome
@@ -209,7 +210,7 @@ def cdp_unreachable(port: int) -> CdpAnswer:
 # Read `(name, argv)` from a psutil.Process-like object, returning `("", None)` on `_UNREADABLE`.
 def read_process_facts(proc: psutil.Process) -> tuple[str, list[str] | None]:
     try:
-        return proc.name(), proc.cmdline()
+        return proc.name(), process_argv(proc)
     except _UNREADABLE:
         return "", None
 

@@ -11,6 +11,7 @@ import psutil
 
 from base.log import logger
 from base.log.redaction import REDACTED, redact_text
+from base.native_process.ownership import process_argv, process_environment
 
 SIGTERM = 15
 SIGKILL = 9
@@ -251,8 +252,8 @@ class HarnessProcessExit:
 
 def _command(process: psutil.Process) -> str:
     try:
-        parts = process.cmdline()
-    except psutil.Error:
+        parts = process_argv(process)
+    except (psutil.Error, OSError):
         parts = []
     return " ".join(parts)[:200]
 
@@ -478,7 +479,8 @@ class ProcessFamily:
                 started = process.create_time()
                 same_session = original_session and _session_id(process.pid) == self._root
                 if same_session or (
-                    include_marked and process.environ().get(self._marker[0]) == self._marker[1]
+                    include_marked
+                    and process_environment(process).get(self._marker[0]) == self._marker[1]
                 ):
                     self._known[process.pid] = started
             except (psutil.Error, OSError, NotImplementedError):

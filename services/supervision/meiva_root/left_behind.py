@@ -15,7 +15,7 @@ import psutil
 
 from base.clock import Clock
 from base.log import logger
-from base.native_process.ownership import OwnedProcess
+from base.native_process.ownership import OwnedProcess, process_argv
 from base.native_process.process_control import ProcessControl
 from services.supervision.meiva_root import unit_ledger
 from services.supervision.meiva_root.stopping import StoppingMixin, SupervisorConfig
@@ -44,12 +44,12 @@ def _legacy_command_may_be_unit(pid: int, expected: tuple[str, ...]) -> bool:
     try:
         process = psutil.Process(pid)
         identity = OwnedProcess.capture(process)
-        observed = tuple(process.cmdline())
+        observed = tuple(process_argv(process))
         if not identity.live():
             return False
     except (psutil.NoSuchProcess, psutil.ZombieProcess):
         return False
-    except (psutil.AccessDenied, RuntimeError):
+    except (psutil.AccessDenied, RuntimeError, OSError):
         return True
     if not observed or observed == expected:
         return True
