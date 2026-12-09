@@ -1,11 +1,11 @@
 # User attention
 
-`base/agents/inbox/attention/` measures how the human user spends attention across agents and
-turns crossings of their own limits into soft reminders. It is the attention
-counterpart of a model's 5-hour and weekly usage quotas: moving between agents
-over and over, or thinking hard late at night, costs the user something even
-when they send nothing. The platform never blocks anything. It states facts and
-lets an agent suggest a gentler pace.
+`base/agents/inbox/attention/` measures how the human user spends attention across agents:
+moving between agents over and over, or thinking hard late at night, costs the
+user something even when they send nothing. It only measures. The numbers reach
+the user in the Usage panel and the agents subscribed to the hourly report; no
+agent's message is ever altered or preceded by an attention note, and nothing is
+blocked.
 
 ## What is recorded
 
@@ -49,14 +49,8 @@ a database or a setting.
 | look without a message | A look during which the user sent that agent nothing. |
 | quiet time | Time spent looking during quiet hours in the explicitly configured cluster time zone. |
 
-`summarize` reports these over a window. `quota_state` measures one instant and
-names each crossed quota (`AttentionReason`):
-
-- `quiet_hours`: the instant falls inside the quiet hours;
-- `switches_5h`: more switches in the last 5 hours than the 5-hour limit;
-- `switches_week`: more switches in the last 7 days than the weekly limit.
-
-The 5-hour and 7-day windows are rolling durations measured in UTC.
+`summarize` reports these over a window. The report's 5-hour and 7-day switch
+counts are `count_switches` over rolling durations measured in UTC.
 
 ## Where the numbers go
 
@@ -65,29 +59,10 @@ over the panel's window. The sidebar Status popover shows switches, glances, the
 mean look and quiet-hours time under the usage grid. If `MEIVA_TIMEZONE` is unset,
 the quiet-hours value is null and the panel shows “Time zone unset.”
 
-**The reminder that rides along with a message.** When the user sends an agent a
-chat message (`gateway/agents/state.py`, human provenance only), the same
-transaction calls `store.remind_if_due` before it inserts the chat. For keyed
-messages it takes the transaction's key lock and checks for the winning chat
-first. A replay joins the existing delivery without writing another note.
-If a quota is
-crossed and this agent has not yet heard about that crossing, it first inserts a
-`system_note` with `note_tag = "attention"` from `system:attention`.
-
-- The agent claims the note together with the message, so the note wakes no turn
-  of its own.
-- The note's payload lists the reasons it covered (`attention_reasons`).
-- An agent hears about each reason at most once within that reason's span: the
-  current quiet-hours window, the last 5 hours, or the last 7 days.
-- Without an explicit `MEIVA_TIMEZONE`, only the rolling switch limits can trigger a note.
-- An agent the user does not write to hears nothing.
-
-The note asks for one brief suggestion in the reply and none after it.
-
 **The hourly report.** The built-in `attention-report` schedule
 (`schedules/jobs/attention/`) runs at the top of every hour. It sends the hour's
-summary, today so far, the switch limits and the median of the previous seven
-days to every agent in `attention_report_agents`, such as a PMO or wellbeing
+summary, today so far, the switch counts of the last 5 hours and 7 days and the
+median of the previous seven days to every agent in `attention_report_agents`, such as a PMO or wellbeing
 agent. Subscription belongs to the schedule's setting, not to the agents. An
 empty list, an unset `MEIVA_TIMEZONE`, or an hour with no activity sends nothing, and a recipient that cannot
 be reached fails the round after the others were served.
@@ -102,10 +77,7 @@ The remaining fields are cluster-wide `DaemonSettings` fields
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `MEIVA_ATTENTION_REMINDERS_ENABLED` | `true` | Turns the in-message reminder on or off. Recording, the Usage numbers and the report are unaffected. |
-| `MEIVA_ATTENTION_QUIET_START_HOUR` / `_END_HOUR` | `0` / `6` | Quiet hours in the cluster timezone, as local hours. The window may cross midnight. Equal hours mean no quiet hours. |
-| `MEIVA_ATTENTION_MAX_SWITCHES_5H` | `60` | Switches allowed in any 5 hours before a reminder. |
-| `MEIVA_ATTENTION_MAX_SWITCHES_WEEK` | `600` | Switches allowed in any 7 days before a reminder. |
+| `MEIVA_ATTENTION_QUIET_START_HOUR` / `_END_HOUR` | `0` / `6` | Quiet hours in the cluster timezone, as local hours. They define the quiet-time figure in Usage and in the report. The window may cross midnight. Equal hours mean no quiet hours. |
 | `MEIVA_ATTENTION_REPORT_AGENTS` | empty | Comma-separated agent ids that receive the hourly report. |
 
 To stop the report entirely, disable the `attention-report` schedule.

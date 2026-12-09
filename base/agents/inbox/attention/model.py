@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 __all__ = [
@@ -18,18 +17,12 @@ __all__ = [
     "STALE_AFTER",
     "SWITCH_GAP",
     "WEEK",
-    "AttentionPolicy",
-    "AttentionReason",
     "AttentionSummary",
     "FocusEvent",
-    "PriorReminder",
     "QuietHours",
-    "QuotaState",
     "Segment",
     "UserSend",
     "count_switches",
-    "quota_state",
-    "reasons_to_remind",
     "segments",
     "summarize",
 ]
@@ -108,36 +101,12 @@ class QuietHours:
             day += timedelta(days=1)
         return out
 
-    def window_containing(self, at: datetime) -> tuple[datetime, datetime] | None:
-        for begin, stop in self.intervals(at - timedelta(days=1), at + timedelta(seconds=1)):
-            if begin <= at < stop:
-                return begin, stop
-        return None
-
     def overlap(self, start: datetime, end: datetime) -> timedelta:
         start, end = start.astimezone(UTC), end.astimezone(UTC)
         total = timedelta()
         for begin, stop in self.intervals(start, end):
             total += max(timedelta(), min(stop, end) - max(begin, start))
         return total
-
-
-@dataclass(frozen=True, slots=True)
-class AttentionPolicy:
-    reminders_enabled: bool
-    quiet: QuietHours
-    max_switches_5h: int
-    max_switches_week: int
-
-    def __post_init__(self) -> None:
-        if self.max_switches_5h < 1 or self.max_switches_week < 1:
-            raise ValueError("switch limits must be positive")
-
-
-class AttentionReason(StrEnum):
-    QUIET_HOURS = "quiet_hours"
-    SWITCHES_5H = "switches_5h"
-    SWITCHES_WEEK = "switches_week"
 
 
 def segments(events: Iterable[FocusEvent], *, until: datetime) -> list[Segment]:
@@ -200,7 +169,6 @@ class AttentionSummary:
     focused_seconds: float
     quiet_seconds: float
     sends: int
-    quiet_sends: int
 
     @property
     def mean_segment_seconds(self) -> float | None:
@@ -243,60 +211,4 @@ def summarize(
         focused_seconds=focused.total_seconds(),
         quiet_seconds=quiet_time.total_seconds(),
         sends=len(window_sends),
-        quiet_sends=sum(1 for s in window_sends if quiet.window_containing(s.at) is not None),
     )
-
-
-@dataclass(frozen=True, slots=True)
-class QuotaState:
-    at: datetime
-    switches_5h: int
-    switches_week: int
-    in_quiet_hours: bool
-    reasons: tuple[AttentionReason, ...]
-
-
-def quota_state(
-    events: Iterable[FocusEvent], *, now: datetime, policy: AttentionPolicy
-) -> QuotaState:
-    now = now.astimezone(UTC)
-    spans = segments(events, until=now)
-    switches_5h = count_switches(spans, since=now - FIVE_HOURS, until=now)
-    switches_week = count_switches(spans, since=now - WEEK, until=now)
-    in_quiet = policy.quiet.window_containing(now) is not None
-    reasons: list[AttentionReason] = []
-    if in_quiet:
-        reasons.append(AttentionReason.QUIET_HOURS)
-    if switches_5h > policy.max_switches_5h:
-        reasons.append(AttentionReason.SWITCHES_5H)
-    if switches_week > policy.max_switches_week:
-        reasons.append(AttentionReason.SWITCHES_WEEK)
-    return QuotaState(now, switches_5h, switches_week, in_quiet, tuple(reasons))
-
-
-@dataclass(frozen=True, slots=True)
-class PriorReminder:
-    at: datetime
-    reasons: frozenset[AttentionReason]
-
-
-def reasons_to_remind(
-    state: QuotaState, prior: Sequence[PriorReminder], *, policy: AttentionPolicy
-) -> tuple[AttentionReason, ...]:
-    fresh: list[AttentionReason] = []
-    for reason in state.reasons:
-        since = _reason_since(reason, state.at, policy)
-        if not any(reason in p.reasons and p.at >= since for p in prior):
-            fresh.append(reason)
-    return tuple(fresh)
-
-
-def _reason_since(reason: AttentionReason, now: datetime, policy: AttentionPolicy) -> datetime:
-    match reason:
-        case AttentionReason.QUIET_HOURS:
-            window = policy.quiet.window_containing(now)
-            return now if window is None else window[0]
-        case AttentionReason.SWITCHES_5H:
-            return now - FIVE_HOURS
-        case AttentionReason.SWITCHES_WEEK:
-            return now - WEEK

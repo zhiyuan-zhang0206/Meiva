@@ -18,20 +18,6 @@ _GATEWAY_AND_SCHEDULE: JsonDict = {
 
 
 class AttentionFields:
-    attention_reminders_enabled: bool = Field(
-        title="Attention reminders",
-        default=True,
-        alias="MEIVA_ATTENTION_REMINDERS_ENABLED",
-        description=(
-            "When a message from the user reaches an agent while the user is past an attention "
-            "quota (inside quiet hours, or over a switch limit), the gateway adds one system note "
-            "before the message asking the agent to suggest, once and briefly, that the user wind "
-            "down or consolidate. Each agent hears about one crossing once. Off writes no note; the "
-            "attention history is still recorded and the Usage panel still shows it."
-        ),
-        json_schema_extra={**_GATEWAY_AND_SCHEDULE, "restart_required": "gateway"},
-    )
-
     attention_quiet_start_hour: int = Field(
         title="Quiet hours start (hour, cluster time)",
         default=0,
@@ -39,9 +25,9 @@ class AttentionFields:
         le=23,
         alias="MEIVA_ATTENTION_QUIET_START_HOUR",
         description=(
-            "First hour of the user's quiet hours in the cluster timezone. Use of the console inside "
-            "quiet hours is late-night use: it is reported, and a message sent then reaches the "
-            "agent with a reminder. The window may cross midnight (22 to 6)."
+            "First hour of the user's quiet hours in the cluster timezone. Time spent looking at the "
+            "console inside quiet hours is counted as late-night use in the Usage panel and the "
+            "hourly attention report. The window may cross midnight (22 to 6)."
         ),
         json_schema_extra=_GATEWAY_AND_SCHEDULE,
     )
@@ -59,32 +45,6 @@ class AttentionFields:
         json_schema_extra=_GATEWAY_AND_SCHEDULE,
     )
 
-    attention_max_switches_5h: int = Field(
-        title="Agent switches allowed per 5 hours",
-        default=60,
-        ge=1,
-        alias="MEIVA_ATTENTION_MAX_SWITCHES_5H",
-        description=(
-            "How many times the user may move their attention from one agent to another within any "
-            "five hours before they are past quota. A switch is counted from what the console shows, "
-            "not from messages: looking at another agent without writing to it is a switch. The "
-            "default is one switch every five minutes."
-        ),
-        json_schema_extra=_GATEWAY_AND_SCHEDULE,
-    )
-
-    attention_max_switches_week: int = Field(
-        title="Agent switches allowed per 7 days",
-        default=600,
-        ge=1,
-        alias="MEIVA_ATTENTION_MAX_SWITCHES_WEEK",
-        description=(
-            "How many switches between agents the user may make within any seven days before they "
-            "are past quota; the weekly counterpart of the five-hour limit."
-        ),
-        json_schema_extra=_GATEWAY_AND_SCHEDULE,
-    )
-
     attention_report_agents: Annotated[list[int], NoDecode] = Field(
         title="Attention report recipients (agent ids)",
         default_factory=list[int],
@@ -92,8 +52,7 @@ class AttentionFields:
         description=(
             "Comma-separated agent ids the `attention-report` schedule sends its hourly report to, "
             "for example an agent that looks after the user's planning or wellbeing. Empty sends "
-            "nothing. The report states facts against the configured quotas; the receiving agent "
-            "decides whether and how to act."
+            "nothing. The report states facts only; the receiving agent decides whether and how to act."
         ),
         json_schema_extra={**_GATEWAY_AND_SCHEDULE, "restart_required": "schedule"},
     )

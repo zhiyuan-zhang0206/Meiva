@@ -110,17 +110,6 @@ def _matching_receipt(
     )
 
 
-def claim_fresh_chat_key(db: psycopg.Connection, client_message_id: str) -> bool:
-    _ = db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (client_message_id,))
-    existing = query_one(
-        db,
-        IdRow,
-        "SELECT id FROM inbound_messages WHERE client_message_id = %s",
-        (client_message_id,),
-    )
-    return existing is None
-
-
 def reconcile_chat_inbound(
     db: psycopg.Connection,
     *,

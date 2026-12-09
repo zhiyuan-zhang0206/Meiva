@@ -57,8 +57,8 @@ below:
   user's own attention over the same window: `Switches`, `Glances`,
   `Mean look` and `Quiet-hours looking` (`StatsDashboard.attention`; see the
   [attention README](../../../../../base/agents/inbox/attention/README.md)).
-  These are facts beside the usage numbers, not a quota meter: the attention
-  limits act through the reminder an agent receives and the hourly report.
+  These are facts beside the usage numbers, not a quota meter and not a reminder;
+  the hourly report carries the same numbers to the agents subscribed to it.
 
 The popover clips (`overflow-hidden`) and its content sits in a `ScrollArea` whose
 viewport is capped at the popover's available height, so a short panel hugs its
