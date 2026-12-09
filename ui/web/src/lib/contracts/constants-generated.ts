@@ -48,7 +48,6 @@ export const NOTE_TAGS = [
   "workspace_hygiene",
   "personal_dream",
   "agent_terminated",
-  "attention",
   "harness_switch",
 ] as const;
 

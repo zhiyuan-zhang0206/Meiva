@@ -2,22 +2,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
 
-from base.agents.inbox.attention.model import AttentionPolicy, QuietHours
+from base.agents.inbox.attention.model import QuietHours
 from base.db.tests.identity_rows import create_agent
 from schedules.jobs.attention.attention_report import report_round
 
-POLICY = AttentionPolicy(
-    reminders_enabled=True,
-    quiet=QuietHours(0, 6, "Asia/Shanghai"),
-    max_switches_5h=60,
-    max_switches_week=600,
-)
+QUIET = QuietHours(0, 6, "Asia/Shanghai")
 
 
 def _connect(db_url: str) -> Callable[[], AbstractContextManager[psycopg.Connection]]:
@@ -45,7 +39,7 @@ def test_the_report_goes_to_every_recipient(db_conn: psycopg.Connection, db_url:
     sent: list[tuple[int, str]] = []
     outcome = report_round(
         now=now,
-        policy=POLICY,
+        quiet=QUIET,
         recipients=(11, 12),
         connect=_connect(db_url),
         send=lambda agent_id, text: sent.append((agent_id, text)),
@@ -60,7 +54,7 @@ def test_the_report_goes_to_every_recipient(db_conn: psycopg.Connection, db_url:
 def test_no_recipients_sends_nothing(db_url: str) -> None:
     outcome = report_round(
         now=datetime.fromisoformat("2026-12-04T10:00:00+00:00"),
-        policy=POLICY,
+        quiet=QUIET,
         recipients=(),
         connect=_connect(db_url),
         send=lambda _agent_id, _text: pytest.fail("nothing should be sent"),
@@ -71,7 +65,7 @@ def test_no_recipients_sends_nothing(db_url: str) -> None:
 def test_unset_timezone_skips_reporting() -> None:
     outcome = report_round(
         now=NOW,
-        policy=replace(POLICY, quiet=QuietHours(0, 6, None)),
+        quiet=QuietHours(0, 6, None),
         recipients=(11,),
         connect=lambda: pytest.fail("no report data should be read"),
         send=lambda _agent_id, _text: pytest.fail("nothing should be sent"),
@@ -82,7 +76,7 @@ def test_unset_timezone_skips_reporting() -> None:
 def test_an_inactive_hour_sends_nothing(db_url: str) -> None:
     outcome = report_round(
         now=datetime.fromisoformat("2001-01-01T10:00:00+00:00"),
-        policy=POLICY,
+        quiet=QUIET,
         recipients=(11,),
         connect=_connect(db_url),
         send=lambda _agent_id, _text: pytest.fail("nothing should be sent"),
@@ -104,7 +98,7 @@ def test_an_unreachable_recipient_fails_the_round_after_the_others(
     with pytest.raises(RuntimeError, match="agent 11: gateway refused"):
         report_round(
             now=now,
-            policy=POLICY,
+            quiet=QUIET,
             recipients=(11, 12),
             connect=_connect(db_url),
             send=send,

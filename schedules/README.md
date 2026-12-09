@@ -68,7 +68,7 @@ round emits `runtime_invariant_watch_round`, whose `rounds` counter drives
 `confirmed_*_count` gauges drive `meiva-ops-runtime-invariant-violated`.
 
 `attention-report` sends the user's attention over the past hour (switches between agents,
-glances, looks without a message, time in quiet hours), set against their quotas and their
+glances, looks without a message, time in quiet hours), the switch counts of the last 5 hours and 7 days and their
 previous seven days, to the agents listed in `MEIVA_ATTENTION_REPORT_AGENTS`. It ships enabled
 and requires both an explicit `MEIVA_TIMEZONE` and at least one recipient; see [`base/agents/inbox/attention`](../base/agents/inbox/attention/README.md).
 

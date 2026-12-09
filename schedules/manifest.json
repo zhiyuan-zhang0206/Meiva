@@ -114,7 +114,7 @@
       "name": "attention-report",
       "class": "product",
       "default_enabled": true,
-      "description": "Hourly report of the user's own attention (switches between agents, glances, looks without a message, time in quiet hours) set against their configured quotas and their previous seven days, sent to the agents listed in MEIVA_ATTENTION_REPORT_AGENTS (for example an agent that looks after planning or wellbeing). Sends nothing if the recipient list is empty, MEIVA_TIMEZONE is unset, or the user was inactive in the past hour.",
+      "description": "Hourly report of the user's own attention (switches between agents, glances, looks without a message, time in quiet hours), the switch counts of the last 5 hours and 7 days, and their previous seven days, sent to the agents listed in MEIVA_ATTENTION_REPORT_AGENTS (for example an agent that looks after planning or wellbeing). Sends nothing if the recipient list is empty, MEIVA_TIMEZONE is unset, or the user was inactive in the past hour.",
       "script": "jobs/attention/attention-report-schedule.py",
       "command": "python jobs/attention/attention-report-schedule.py",
       "trigger_kind": "cron",

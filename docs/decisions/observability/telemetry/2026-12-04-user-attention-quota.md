@@ -76,3 +76,5 @@ Constraints from the user:
   still count.
 - Default limits (60 per 5 hours, 600 per week) and quiet hours (00:00–06:00)
   are guesses to be tuned from the Usage numbers.
+
+Superseded in part by: [2026-12-09-attention-stats-without-reminders.md](2026-12-09-attention-stats-without-reminders.md) — the in-band reminder and the switch limits are gone; recording, Usage and the hourly report remain.
