@@ -1,15 +1,11 @@
 from __future__ import annotations
 
 import json
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from threading import Barrier
 
 import psycopg
 import pytest
 
-from base.agents.inbox.attention.store import REMINDER_SOURCE
-from base.agents.messages.kwargs import NoteTag
 from base.db.tests.identity_rows import create_agent
 from gateway.tests.auth.gateway_config import (
     gateway_test_client,
@@ -94,26 +90,18 @@ def test_dashboard_reports_the_windows_switches(db_conn: psycopg.Connection) -> 
     assert attention["quiet_seconds"] is None
 
 
-def _attention_notes(conn: psycopg.Connection, agent_id: int) -> list[tuple[str, str]]:
-    rows = conn.execute(
-        "SELECT kind, source FROM inbound_messages WHERE agent_id = %s ORDER BY id", (agent_id,)
-    ).fetchall()
-    return [(row[0], row[1]) for row in rows]
-
-
-def test_a_message_past_quota_reaches_the_agent_behind_one_reminder(
+def test_a_user_message_after_heavy_switching_in_quiet_hours_is_delivered_alone(
     db_conn: psycopg.Connection,
 ) -> None:
     other = create_agent(db_conn)
     db_conn.commit()
     at = NOW
-    fields = {"attention_max_switches_5h": 1}
     with (
-        gateway_test_process(fields=fields, now=lambda: at) as process,
+        gateway_test_process(fields={"timezone": "Asia/Shanghai"}, now=lambda: at) as process,
         gateway_test_client(process=process) as client,
     ):
         agent_id = spawn_via_http(client, {}).json()["id"]
-        for target in (other, agent_id, other, agent_id):
+        for target in (other, agent_id) * 40:
             at += timedelta(seconds=1)
             assert (
                 client.post(
@@ -121,99 +109,15 @@ def test_a_message_past_quota_reaches_the_agent_behind_one_reminder(
                 ).status_code
                 == 204
             )
-        at += timedelta(seconds=1)
         for text in ("first", "second"):
             response = client.post(
                 f"/api/agents/{agent_id}/messages", json={"content": text, "source": "user"}
             )
             assert response.status_code == 201, response.text
     rows = db_conn.execute(
-        "SELECT kind, source, content, payload FROM inbound_messages "
-        "WHERE agent_id = %s AND kind IN ('chat', 'system_note') ORDER BY id",
+        "SELECT kind, source FROM inbound_messages WHERE agent_id = %s "
+        "AND kind IN ('chat', 'system_note') ORDER BY id",
         (agent_id,),
     ).fetchall()
-    shapes = [
-        (kind, source, content if kind == "chat" else None) for kind, source, content, _ in rows
-    ]
-    assert shapes[-3:] == [
-        ("system_note", REMINDER_SOURCE, None),
-        ("chat", "user", "first"),
-        ("chat", "user", "second"),
-    ]
-    note_payload = rows[-3][3]
-    assert note_payload["note_tag"] == NoteTag.ATTENTION.value
-    assert note_payload["attention_reasons"] == ["switches_5h"]
-
-
-@pytest.mark.parametrize(
-    ("timezone", "at", "expect_note"),
-    [
-        (None, datetime(2026, 12, 5, 8, 30, tzinfo=UTC), False),
-        ("Asia/Shanghai", datetime(2026, 12, 5, 8, 30, tzinfo=UTC), False),
-        ("Asia/Shanghai", datetime(2026, 12, 5, 0, 30, tzinfo=UTC), False),
-        ("Asia/Shanghai", NOW, True),
-    ],
-)
-def test_a_quiet_note_uses_only_the_explicit_zone_and_the_injected_clock(
-    db_conn: psycopg.Connection, timezone: str | None, at: datetime, expect_note: bool
-) -> None:
-    fields = {} if timezone is None else {"timezone": timezone}
-    with (
-        gateway_test_process(fields=fields, now=lambda: at) as process,
-        gateway_test_client(process=process) as client,
-    ):
-        agent_id = spawn_via_http(client, {}).json()["id"]
-        for content in ("First", "Second"):
-            response = client.post(
-                f"/api/agents/{agent_id}/messages", json={"content": content, "source": "user"}
-            )
-            assert response.status_code == 201, response.text
-    chats = [("chat", "user"), ("chat", "user")]
-    expected = [("system_note", REMINDER_SOURCE), *chats] if expect_note else chats
-    assert _attention_notes(db_conn, agent_id) == expected
-
-
-def test_concurrent_same_key_chats_commit_one_quiet_note(db_conn: psycopg.Connection) -> None:
-    fields = {"timezone": "Asia/Shanghai"}
-    with (
-        gateway_test_process(fields=fields, now=lambda: NOW) as process,
-        gateway_test_client(process=process) as client,
-    ):
-        agent_id = int(spawn_via_http(client, {}).json()["id"])
-        ready = Barrier(2)
-
-        def deliver(_attempt: int) -> int:
-            ready.wait(timeout=5)
-            response = client.post(
-                f"/api/agents/{agent_id}/messages",
-                headers={"Idempotency-Key": "quiet-retry", "Idempotency-Scope": "principal-v1"},
-                json={"content": "same message", "source": "user"},
-            )
-            assert response.status_code == 201, response.text
-            return int(response.json()["inbound_id"])
-
-        with ThreadPoolExecutor(max_workers=2) as requests:
-            first, second = requests.map(deliver, range(2))
-
-    assert first == second
-    assert _attention_notes(db_conn, agent_id) == [
-        ("system_note", REMINDER_SOURCE),
-        ("chat", "user"),
-    ]
-
-
-def test_reminders_switched_off_write_no_note(db_conn: psycopg.Connection) -> None:
-    other = create_agent(db_conn)
-    db_conn.commit()
-    with gateway_test_client(
-        fields={"attention_max_switches_5h": 1, "attention_reminders_enabled": False}
-    ) as client:
-        agent_id = spawn_via_http(client, {}).json()["id"]
-        for target in (other, agent_id, other, agent_id):
-            client.post("/api/attention/focus", json={"client_id": "tab-off", "agent_id": target})
-        response = client.post(
-            f"/api/agents/{agent_id}/messages", json={"content": "hello", "source": "user"}
-        )
-    assert response.status_code == 201
-    sources = [source for _kind, source in _attention_notes(db_conn, agent_id)]
-    assert REMINDER_SOURCE not in sources
+    assert [(kind, source) for kind, source in rows if source.startswith("system:attention")] == []
+    assert [(kind, source) for kind, source in rows][-2:] == [("chat", "user"), ("chat", "user")]

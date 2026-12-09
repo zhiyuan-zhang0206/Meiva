@@ -6,7 +6,7 @@ import os
 import sys
 
 import meiva
-from base.agents.inbox.attention.model import AttentionPolicy, QuietHours
+from base.agents.inbox.attention.model import QuietHours
 from base.clock import Clock
 from base.config import settings
 from base.paths.home import resolve_meiva_home
@@ -21,15 +21,10 @@ if __name__ == "__main__":
     ) as inputs:
         clock = Clock.from_settings()
         daemon = settings.daemon
-        policy = AttentionPolicy(
-            reminders_enabled=daemon.attention_reminders_enabled,
-            quiet=QuietHours(
-                start_hour=daemon.attention_quiet_start_hour,
-                end_hour=daemon.attention_quiet_end_hour,
-                timezone=clock.authoritative_timezone,
-            ),
-            max_switches_5h=daemon.attention_max_switches_5h,
-            max_switches_week=daemon.attention_max_switches_week,
+        quiet = QuietHours(
+            start_hour=daemon.attention_quiet_start_hour,
+            end_hour=daemon.attention_quiet_end_hour,
+            timezone=clock.authoritative_timezone,
         )
         slot = (
             clock.now()
@@ -40,7 +35,7 @@ if __name__ == "__main__":
         print(
             report_round(
                 now=slot,
-                policy=policy,
+                quiet=quiet,
                 recipients=tuple(daemon.attention_report_agents),
                 connect=database.connect,
                 send=meiva.agents.send_message,

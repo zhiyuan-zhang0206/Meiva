@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Sequence
-from datetime import datetime
+from collections.abc import Sequence
 
-import psycopg
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from langchain_core.messages import AIMessage, BaseMessage
 from psycopg_pool import ConnectionPool
@@ -23,14 +21,11 @@ from base.agents.history.context_response import (
     context_breakdown_response,
 )
 from base.agents.history.runtime_locators import MAX_BODY_BATCH
-from base.agents.inbox.attention.model import AttentionPolicy
-from base.agents.inbox.attention.store import remind_if_due
-from base.agents.inbox.chat_delivery import ClientMessageConflictError, claim_fresh_chat_key
+from base.agents.inbox.chat_delivery import ClientMessageConflictError
 from base.agents.inbox.rows import list_pending_inbounds
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.inbound import BROWSER_SEND_ID_KEY, InboundKind, payload_browser_send_id
 from base.agents.messages.inbound_images import inbound_image_urls, inbound_upload_files
-from base.agents.messages.inbound_provenance import InboundProvenance, is_human_message
 from base.agents.messages.quote import QuoteV2, payload_quote
 from base.agents.observation.identity import agent_exists
 from base.api_contracts.agent_contract import harness_capabilities
@@ -52,7 +47,7 @@ from gateway.agents.schemas import (
     TraceCheckpointMessagesResponse,
 )
 from gateway.agents.system_note import system_note_blocking as system_note_blocking
-from gateway.http.config import gateway_clock, gateway_config, gateway_state
+from gateway.http.config import gateway_config, gateway_state
 from gateway.http.model_catalog import require_model_catalog
 from gateway.message_admission.harness import agent_harness
 from gateway.message_admission.quote_source import resolve_runtime_quote, validate_quote_source
@@ -204,15 +199,7 @@ async def post_agent_message(
             gateway_state(request).db,
             gateway_state(request).bus,
             agent_id,
-            prepare=_with_attention_reminder(
-                body.content,
-                agent_id=agent_id,
-                source=body.source,
-                provenance=provenance,
-                policy=gateway_config(request).attention,
-                now=gateway_clock(request).now(),
-                client_message_id=idempotency_key,
-            ),
+            prepare=lambda _conn: body.content,
             source=body.source,
             payload=payload,
             client_message_id=idempotency_key,
@@ -221,27 +208,6 @@ async def post_agent_message(
     except ClientMessageConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return AgentMessageEnqueued(status=delivery.status, inbound_id=delivery.inbound_id)
-
-
-# meiva:link base/agents/inbox/attention/README.md
-def _with_attention_reminder(
-    content: str,
-    *,
-    agent_id: int,
-    source: str,
-    provenance: InboundProvenance | None,
-    policy: AttentionPolicy,
-    now: datetime,
-    client_message_id: str | None,
-) -> Callable[[psycopg.Connection], str]:
-    def prepare(conn: psycopg.Connection) -> str:
-        if client_message_id is not None and not claim_fresh_chat_key(conn, client_message_id):
-            return content
-        if is_human_message(source, provenance):
-            _ = remind_if_due(conn, agent_id=agent_id, now=now, policy=policy)
-        return content
-
-    return prepare
 
 
 @router.post(

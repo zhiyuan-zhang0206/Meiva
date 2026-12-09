@@ -282,7 +282,7 @@ def _attention_stats(
         read_user_sends(conn, since=start, until=end),
         since=start,
         until=end,
-        quiet=config.attention.quiet,
+        quiet=config.attention_quiet_hours,
     )
     return StatsAttention(
         switches=summary.switches,
@@ -292,7 +292,7 @@ def _attention_stats(
         focused_seconds=summary.focused_seconds,
         mean_look_seconds=summary.mean_segment_seconds,
         quiet_seconds=summary.quiet_seconds
-        if config.attention.quiet.timezone is not None
+        if config.attention_quiet_hours.timezone is not None
         else None,
         messages=summary.sends,
     )

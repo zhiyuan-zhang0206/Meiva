@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import psycopg
 
-from base.agents.inbox.attention.model import BASELINE_DAYS, WEEK, AttentionPolicy
+from base.agents.inbox.attention.model import BASELINE_DAYS, WEEK, QuietHours
 from base.agents.inbox.attention.texts import hourly_report, local_midnight
 from base.agents.inbox.attention.store import read_focus_events, read_user_sends
 
@@ -20,14 +20,14 @@ PROCESS_NAME = "attention-report"
 def report_round(
     *,
     now: datetime,
-    policy: AttentionPolicy,
+    quiet: QuietHours,
     recipients: Sequence[int],
     connect: Callable[[], AbstractContextManager[psycopg.Connection]],
     send: Callable[[int, str], object],
 ) -> str:
     if not recipients:
         return "no report recipients configured (MEIVA_ATTENTION_REPORT_AGENTS); nothing sent"
-    timezone = policy.quiet.timezone
+    timezone = quiet.timezone
     if timezone is None:
         return "no time zone configured (MEIVA_TIMEZONE); nothing sent"
     since = min(
@@ -37,7 +37,7 @@ def report_round(
     with connect() as conn:
         events = read_focus_events(conn, since=since, until=now)
         sends = read_user_sends(conn, since=since, until=now)
-    text = hourly_report(events, sends, now=now, policy=policy)
+    text = hourly_report(events, sends, now=now, quiet=quiet)
     if text is None:
         return "no attention activity in the last hour; nothing sent"
     failed: list[str] = []
