@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from typing import LiteralString, cast
 from uuid import UUID, uuid4
 
 import psycopg
@@ -27,18 +28,15 @@ from base.agents.history.transcript_timeline.sent import (
 )
 from base.api_contracts.runtime_event import RuntimeBodyState
 from base.db.tests.identity_rows import create_agent
-from base.lm.harness.antigravity.tests.support import request_content
+from base.deploy.schema.migration_layout import MIGRATIONS_DIR
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import (
     MAX_SCAN_BYTES,
     inputs_path,
-    record_sent_input,
-    text_sha256,
 )
 from base.lm.harness.antigravity.transcript.window import input_wire_ids as agy_input_wire_ids
 from base.lm.harness.antigravity.transcript.window import wire_id as agy_wire_id
 from base.lm.harness.claude.delivery import key_uuid
-from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.entries import InputRow
 from base.lm.harness.session.transcript.record_file import (
     RecordFile,
@@ -47,63 +45,31 @@ from base.lm.harness.session.transcript.record_file import (
 )
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
-from base.paths import harness_sessions_dir, workspace_dir
 from ops.harness_timeline import read_harness_body_batch, read_harness_timeline
-from ops.rpc_schemas import HarnessTimelineReadRequest, HarnessTimelineWindow
-
-FIXTURE = (
-    Path(__file__).parents[2] / "base/lm/harness/claude/transcript/tests/fixtures/basic/main.jsonl"
+from ops.rpc_schemas import HarnessTimelineWindow
+from ops.tests.harness_timeline_support import (
+    FIXTURE,
+    SESSION,
+    agy_record,
+    claimed_row,
+    claude_session,
+    inbound_chats,
+    planner_row,
+    read_agy,
+    request_for,
+    sent_input,
 )
-SESSION = "5914ebdf-bbec-47c8-bcd6-5a6da081f08a"
-
-
-@pytest.fixture
-def pool(db_url: str) -> Iterator[ConnectionPool]:
-    pool: ConnectionPool = ConnectionPool(db_url, min_size=1, max_size=1)
-    with pool:
-        yield pool
-
-
-def _request(agent: int, **fields: object) -> HarnessTimelineReadRequest:
-    base: dict[str, object] = {
-        "agent_id": agent,
-        "harness": "claude_code",
-        "limit": 50,
-        "before": None,
-        "explicit_visibility": False,
-        "delivery_mode": "naive",
-    }
-    return HarnessTimelineReadRequest.model_validate({**base, **fields})
-
-
-def _session(tmp_path: Path, agent: int, *, write_file: bool) -> Path:
-    home = tmp_path / "home"
-    workspace = workspace_dir(agent, home=home)
-    FileSessionRegistry(harness_sessions_dir(home=home)).save(
-        SessionRecord(
-            agent_id=agent,
-            session_id=SESSION,
-            cwd=str(workspace),
-            model="m",
-            created_at="2026-11-12T08:00:00+00:00",
-            updated_at="2026-11-12T08:00:00+00:00",
-            harness="claude_code",
-            generation=1,
-        )
-    )
-    if write_file:
-        folder = tmp_path / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
-        folder.mkdir(parents=True)
-        (folder / f"{SESSION}.jsonl").write_text(FIXTURE.read_text())
-    return home
+from ops.tests.harness_timeline_support import (
+    pool as pool,
+)
 
 
 def test_quote_matches_a_confirmed_claude_input_with_an_unfamiliar_origin(
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
 ) -> None:
     agent = create_agent(db_conn)
-    inbound_id = _claimed(db_conn, agent, "Persisted inbound", "k1")
-    home = _session(tmp_path, agent, write_file=True)
+    inbound_id = claimed_row(db_conn, agent, "Persisted inbound", "k1")
+    home = claude_session(tmp_path, agent, write_file=True)
     [path] = (tmp_path / ".claude/projects").glob("*/*.jsonl")
     row = {
         "type": "user",
@@ -120,12 +86,12 @@ def test_quote_matches_a_confirmed_claude_input_with_an_unfamiliar_origin(
     environ = {"HOME": str(tmp_path)}
     unread = UnreadRows()
     [item] = read_harness_timeline(
-        _request(agent), pool=pool, home=home, unread=unread, environ=environ
+        request_for(agent), pool=pool, home=home, unread=unread, environ=environ
     ).items
     assert item.inbound_id == inbound_id and item.item_id == "h0.0"
     assert item.source_message_id is not None
     receipt = read_harness_timeline(
-        _request(agent, quote_identity=item.source_message_id, quote_inbound_id=inbound_id),
+        request_for(agent, quote_identity=item.source_message_id, quote_inbound_id=inbound_id),
         pool=pool,
         home=home,
         unread=unread,
@@ -135,34 +101,20 @@ def test_quote_matches_a_confirmed_claude_input_with_an_unfamiliar_origin(
     assert receipt.quote_evidence.inbound_id == inbound_id
 
 
-def _claimed(
-    conn: psycopg.Connection,
-    agent: int,
-    content: str,
-    key: str,
-    created: str = "2026-11-12T08:56:50Z",
-    claimed: str = "2026-11-12T08:56:58Z",
-) -> int:
-    row = conn.execute(
-        "INSERT INTO inbound_messages (agent_id, content, kind, source, status, created_at, claimed_at, payload) "
-        "VALUES (%s, %s, 'chat', 'user', 'done', %s, %s, %s::jsonb) RETURNING id",
-        (agent, content, created, claimed, f'{{"harness_input_key": "{key}"}}'),
-    ).fetchone()
-    conn.commit()
-    assert row is not None
-    return int(row[0])
-
-
 def test_a_real_record_is_projected_with_the_inbox_rows_that_sent_its_input(
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
 ) -> None:
     agent = create_agent(db_conn)
-    first = _claimed(db_conn, agent, "Think briefly, then use Bash", "k1")
-    second = _claimed(db_conn, agent, "and tell me the output", "k1")
-    home = _session(tmp_path, agent, write_file=True)
+    first = claimed_row(db_conn, agent, "Think briefly, then use Bash", "k1")
+    second = claimed_row(db_conn, agent, "and tell me the output", "k1")
+    home = claude_session(tmp_path, agent, write_file=True)
 
     window = read_harness_timeline(
-        _request(agent), pool=pool, home=home, unread=UnreadRows(), environ={"HOME": str(tmp_path)}
+        request_for(agent),
+        pool=pool,
+        home=home,
+        unread=UnreadRows(),
+        environ={"HOME": str(tmp_path)},
     )
 
     kinds = [item.kind for item in window.items]
@@ -183,19 +135,55 @@ def test_a_real_record_is_projected_with_the_inbox_rows_that_sent_its_input(
     assert [key for item_id, key in keys.items() if item_id != reply.item_id] == [None] * 6
 
 
+def test_deleting_the_retired_attention_notes_leaves_no_marker_beside_the_input(
+    tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
+) -> None:
+    agent = create_agent(db_conn)
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, content, kind, source, status, created_at, claimed_at, payload) "
+        "VALUES (%s, 'Attention check from the platform', 'system_note', 'system:attention', 'done', "
+        "'2026-11-12T08:56:49Z', '2026-11-12T08:56:58Z', "
+        """'{"note_tag": "attention", "harness_input_key": "k1"}'::jsonb) RETURNING id""",
+        (agent,),
+    ).fetchone()
+    first = claimed_row(db_conn, agent, "Think briefly, then use Bash", "k1")
+    second = claimed_row(db_conn, agent, "and tell me the output", "k1")
+    home = claude_session(tmp_path, agent, write_file=True)
+    environ = {"HOME": str(tmp_path)}
+
+    def opening_items() -> list[tuple[str, int | None]]:
+        window = read_harness_timeline(
+            request_for(agent), pool=pool, home=home, unread=UnreadRows(), environ=environ
+        )
+        return [(item.kind, item.inbound_id) for item in window.items[:3]]
+
+    assert opening_items() == [
+        ("system_marker", None),
+        ("inbound_chat", first),
+        ("inbound_chat", second),
+    ]
+
+    migration = next(MIGRATIONS_DIR.rglob("*_delete-attention-reminder-notes.sql"))
+    _ = db_conn.execute(cast(LiteralString, migration.read_text()))
+    db_conn.commit()
+
+    assert opening_items()[:2] == [("inbound_chat", first), ("inbound_chat", second)]
+    assert ("system_marker", None) not in opening_items()
+
+
 def test_a_session_with_no_record_or_no_file_yet_has_an_empty_timeline(
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
 ) -> None:
     agent = create_agent(db_conn)
     environ = {"HOME": str(tmp_path)}
     none = read_harness_timeline(
-        _request(agent), pool=pool, home=tmp_path / "home", unread=UnreadRows(), environ=environ
+        request_for(agent), pool=pool, home=tmp_path / "home", unread=UnreadRows(), environ=environ
     )
     assert (none.items, none.has_more, none.size) == ([], False, 0)
     assert none.unreadable == "no_session"
-    home = _session(tmp_path, agent, write_file=False)
+    home = claude_session(tmp_path, agent, write_file=False)
     unwritten = read_harness_timeline(
-        _request(agent), pool=pool, home=home, unread=UnreadRows(), environ=environ
+        request_for(agent), pool=pool, home=home, unread=UnreadRows(), environ=environ
     )
     assert (unwritten.items, unwritten.has_more, unwritten.size) == ([], False, 0)
     assert unwritten.unreadable == "file_missing"
@@ -205,14 +193,14 @@ def test_a_page_before_an_item_ends_at_that_row(
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
 ) -> None:
     agent = create_agent(db_conn)
-    home = _session(tmp_path, agent, write_file=True)
+    home = claude_session(tmp_path, agent, write_file=True)
     environ = {"HOME": str(tmp_path)}
     head = read_harness_timeline(
-        _request(agent, limit=2), pool=pool, home=home, unread=UnreadRows(), environ=environ
+        request_for(agent, limit=2), pool=pool, home=home, unread=UnreadRows(), environ=environ
     )
     oldest = int(head.items[0].item_id.removeprefix("h").split(".")[0])
     page = read_harness_timeline(
-        _request(agent, limit=2, before=oldest),
+        request_for(agent, limit=2, before=oldest),
         pool=pool,
         home=home,
         unread=UnreadRows(),
@@ -226,14 +214,14 @@ def test_a_window_stops_at_the_floor_and_the_session_must_be_the_one_asked_for(
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
 ) -> None:
     agent = create_agent(db_conn)
-    home = _session(tmp_path, agent, write_file=True)
+    home = claude_session(tmp_path, agent, write_file=True)
     environ = {"HOME": str(tmp_path)}
     whole = read_harness_timeline(
-        _request(agent, limit=1000), pool=pool, home=home, unread=UnreadRows(), environ=environ
+        request_for(agent, limit=1000), pool=pool, home=home, unread=UnreadRows(), environ=environ
     )
     floor = int(whole.items[2].item_id.removeprefix("h").split(".")[0])
     kept = read_harness_timeline(
-        _request(agent, limit=1000, floor=floor, session_id=SESSION),
+        request_for(agent, limit=1000, floor=floor, session_id=SESSION),
         pool=pool,
         home=home,
         unread=UnreadRows(),
@@ -244,7 +232,7 @@ def test_a_window_stops_at_the_floor_and_the_session_must_be_the_one_asked_for(
     ]
     assert kept.has_more is False
     other = read_harness_timeline(
-        _request(agent, session_id="another-session"),
+        request_for(agent, session_id="another-session"),
         pool=pool,
         home=home,
         unread=UnreadRows(),
@@ -259,7 +247,7 @@ def test_a_native_harness_is_refused_by_the_external_record_reader(
     agent = create_agent(db_conn)
     with pytest.raises(ValueError, match="not read from its record"):
         _ = read_harness_timeline(
-            _request(agent, harness="meiva"),
+            request_for(agent, harness="meiva"),
             pool=pool,
             home=tmp_path,
             unread=UnreadRows(),
@@ -271,10 +259,14 @@ def test_a_message_queued_for_days_before_it_was_claimed_is_still_matched(
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
 ) -> None:
     agent = create_agent(db_conn)
-    queued = _claimed(db_conn, agent, "sent days ago", "k1", created="2026-11-07T08:56:50Z")
-    home = _session(tmp_path, agent, write_file=True)
+    queued = claimed_row(db_conn, agent, "sent days ago", "k1", created="2026-11-07T08:56:50Z")
+    home = claude_session(tmp_path, agent, write_file=True)
     window = read_harness_timeline(
-        _request(agent), pool=pool, home=home, unread=UnreadRows(), environ={"HOME": str(tmp_path)}
+        request_for(agent),
+        pool=pool,
+        home=home,
+        unread=UnreadRows(),
+        environ={"HOME": str(tmp_path)},
     )
     assert window.items[0].inbound_id == queued, "the wait does not matter, only the id"
 
@@ -326,7 +318,7 @@ def test_the_hosts_own_input_with_fewer_rows_than_a_batch_raises_no_warning(
     db_conn: psycopg.Connection, loguru_records: LogRecords
 ) -> None:
     agent = create_agent(db_conn)
-    _ = _claimed(db_conn, agent, "only row", "k1")
+    _ = claimed_row(db_conn, agent, "only row", "k1")
     at = datetime(2026, 11, 12, tzinfo=UTC)
     found = load_sent_rows(
         db_conn, agent, until=at, wanted={"host-own": InputRow(at)}, wire_id=key_uuid
@@ -341,7 +333,7 @@ def test_a_handed_back_row_is_found_under_every_key_it_was_handed_over_under(
     db_conn: psycopg.Connection, loguru_records: LogRecords
 ) -> None:
     agent = create_agent(db_conn)
-    row = _claimed(db_conn, agent, "check the release", "inbound-1-handback-1")
+    row = claimed_row(db_conn, agent, "check the release", "inbound-1-handback-1")
     db_conn.execute(
         "UPDATE inbound_messages SET payload = payload || jsonb_build_object("
         "'harness_quota_retries', 1, 'harness_handed_keys', jsonb_build_array('inbound-40')) WHERE id = %s",
@@ -392,92 +384,15 @@ def test_an_input_beyond_the_scanned_range_is_not_reported_and_one_within_it_is(
     assert len(loguru_records.events("harness_timeline_inputs_unmatched")) == 1
 
 
-def _agy_record(
-    tmp_path: Path,
-    agent: int,
-    rows: list[dict[str, object]],
-    *,
-    stamp: str = "2026-11-26T07:06:52Z",
-) -> Path:
-    home = tmp_path / "home"
-    FileSessionRegistry(harness_sessions_dir(home=home)).save(
-        SessionRecord(
-            agent_id=agent,
-            session_id=SESSION,
-            cwd=str(tmp_path),
-            model="m",
-            created_at="2026-11-12T08:00:00Z",
-            updated_at="2026-11-12T08:00:00Z",
-            harness="antigravity",
-            generation=1,
-        )
-    )
-    record = (
-        tmp_path
-        / ".gemini/antigravity-cli/brain"
-        / SESSION
-        / ".system_generated/logs/transcript_full.jsonl"
-    )
-    record.parent.mkdir(parents=True)
-    written = 0
-    with record.open("a") as handle:
-        for row in rows:
-            key, text = row.get("_sent_key"), row.get("_sent_text")
-            fields = {k: v for k, v in row.items() if not k.startswith("_sent")}
-            if isinstance(key, str) and isinstance(text, str):
-                record_sent_input(
-                    inputs_path(record),
-                    key=key,
-                    min_offset=written,
-                    text_sha256=text_sha256(text),
-                    image_count=0,
-                )
-            line = json.dumps({"status": "DONE", "step_index": 1, "created_at": stamp, **fields})
-            _ = handle.write(line + "\n")
-            handle.flush()
-            written += len(line.encode()) + 1
-    return home
-
-
-def _sent(key: str, text: str, at: str) -> dict[str, object]:
-    return {
-        "type": "USER_INPUT",
-        "created_at": at,
-        "content": request_content(text),
-        "_sent_key": key,
-        "_sent_text": text,
-    }
-
-
-def _planner(text: str, at: str) -> dict[str, object]:
-    return {"type": "PLANNER_RESPONSE", "created_at": at, "content": text}
-
-
-def _inbound(window: HarnessTimelineWindow) -> list[tuple[int | None, str]]:
-    return [(i.inbound_id, i.payload) for i in window.items if i.kind == "inbound_chat"]
-
-
-def _read_agy(
-    pool: ConnectionPool, agent: int, home: Path, tmp_path: Path, **fields: object
-) -> HarnessTimelineWindow:
-    return read_harness_timeline(
-        _request(agent, harness="antigravity", **fields),
-        pool=pool,
-        home=home,
-        unread=UnreadRows(),
-        environ={"HOME": str(tmp_path)},
-    )
-
-
 def test_agy_ledger_matching_preserves_uploads_notes_and_page_identity(
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
 ) -> None:
     agent = create_agent(db_conn)
     other = create_agent(db_conn)
-    first = _claimed(db_conn, agent, "hello attachments", "batch")
-    _ = _claimed(db_conn, other, "hello attachments", "batch")
-    note = _claimed(db_conn, agent, "memory instruction", "batch")
-    hidden = _claimed(db_conn, agent, "restart note", "batch")
+    first = claimed_row(db_conn, agent, "hello attachments", "batch")
+    _ = claimed_row(db_conn, other, "hello attachments", "batch")
+    note = claimed_row(db_conn, agent, "memory instruction", "batch")
+    hidden = claimed_row(db_conn, agent, "restart note", "batch")
     upload = {
         "name": "paper.txt",
         "size": 12,
@@ -510,15 +425,15 @@ def test_agy_ledger_matching_preserves_uploads_notes_and_page_identity(
     at = "2026-11-12T08:57:00Z"
     text = "hello attachments memory instruction restart note"
     rows = [
-        _sent("batch", text, at),
-        _planner("first reply", at),
-        _sent("batch", text, at),
-        _planner("second reply", at),
+        sent_input("batch", text, at),
+        planner_row("first reply", at),
+        sent_input("batch", text, at),
+        planner_row("second reply", at),
     ]
-    home = _agy_record(tmp_path, agent, rows, stamp=at)
+    home = agy_record(tmp_path, agent, rows, stamp=at)
 
     def read(before: int | None = None, limit: int = 50):
-        return _read_agy(pool, agent, home, tmp_path, before=before, limit=limit)
+        return read_agy(pool, agent, home, tmp_path, before=before, limit=limit)
 
     full = read()
     inbound = [item for item in full.items if item.kind == "inbound_chat"]
@@ -537,19 +452,19 @@ def test_a_new_agy_input_takes_its_own_row_and_never_an_earlier_one_whose_text_i
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
 ) -> None:
     agent = create_agent(db_conn)
-    one = _claimed(
+    one = claimed_row(
         db_conn, agent, "1", "k-one", "2026-11-26T07:00:16.300Z", "2026-11-26T07:00:16.365Z"
     )
-    two = _claimed(
+    two = claimed_row(
         db_conn, agent, "B", "k-two", "2026-11-26T07:06:52.596Z", "2026-11-26T07:06:52.896Z"
     )
     rows = [
-        _sent("k-one", "1", "2026-11-26T07:00:16Z"),
-        _planner("ok", "2026-11-26T07:00:20Z"),
-        _sent("k-two", "B", "2026-11-26T07:06:52Z"),
+        sent_input("k-one", "1", "2026-11-26T07:00:16Z"),
+        planner_row("ok", "2026-11-26T07:00:20Z"),
+        sent_input("k-two", "B", "2026-11-26T07:06:52Z"),
     ]
-    home = _agy_record(tmp_path, agent, rows)
-    assert _inbound(_read_agy(pool, agent, home, tmp_path)) == [(one, "1"), (two, "B")]
+    home = agy_record(tmp_path, agent, rows)
+    assert inbound_chats(read_agy(pool, agent, home, tmp_path)) == [(one, "1"), (two, "B")]
 
     record = tmp_path / ".gemini/antigravity-cli/brain" / SESSION / ".system_generated/logs"
     file = AntigravityRecordFile(record / "transcript_full.jsonl")
@@ -569,36 +484,72 @@ def test_a_batch_of_agy_rows_sharing_one_key_is_matched_through_the_ledger(
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
 ) -> None:
     agent = create_agent(db_conn)
-    first = _claimed(
+    first = claimed_row(
         db_conn, agent, "first", "batch", "2026-11-26T07:00:00Z", "2026-11-26T07:00:05Z"
     )
-    second = _claimed(
+    second = claimed_row(
         db_conn, agent, "second", "batch", "2026-11-26T07:00:01Z", "2026-11-26T07:00:05Z"
     )
-    rows = [_sent("batch", "first\n\nsecond", "2026-11-26T07:00:06Z")]
-    home = _agy_record(tmp_path, agent, rows)
-    assert _inbound(_read_agy(pool, agent, home, tmp_path)) == [
+    rows = [sent_input("batch", "first\n\nsecond", "2026-11-26T07:00:06Z")]
+    home = agy_record(tmp_path, agent, rows)
+    assert inbound_chats(read_agy(pool, agent, home, tmp_path)) == [
         (first, "first"),
         (second, "second"),
     ]
+
+
+def test_deleting_the_retired_attention_notes_leaves_no_agy_marker(
+    tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
+) -> None:
+    agent = create_agent(db_conn)
+    note = claimed_row(
+        db_conn, agent, "Attention check", "batch", "2026-11-26T07:00:00Z", "2026-11-26T07:00:05Z"
+    )
+    db_conn.execute(
+        "UPDATE inbound_messages SET kind='system_note', source='system:attention', payload=%s::jsonb "
+        "WHERE id=%s",
+        (json.dumps({"harness_input_key": "batch", "note_tag": "attention"}), note),
+    )
+    chat = claimed_row(
+        db_conn, agent, "hello", "batch", "2026-11-26T07:00:01Z", "2026-11-26T07:00:05Z"
+    )
+    rows = [sent_input("batch", "Attention check\n\nhello", "2026-11-26T07:00:06Z")]
+    home = agy_record(tmp_path, agent, rows)
+
+    def kinds() -> list[str]:
+        window = read_agy(pool, agent, home, tmp_path)
+        return [
+            item.kind for item in window.items if item.kind in ("system_marker", "inbound_chat")
+        ]
+
+    assert kinds() == ["system_marker", "inbound_chat"]
+
+    migration = next(MIGRATIONS_DIR.rglob("*_delete-attention-reminder-notes.sql"))
+    _ = db_conn.execute(cast(LiteralString, migration.read_text()))
+    db_conn.commit()
+
+    assert kinds() == ["inbound_chat"]
+    assert inbound_chats(read_agy(pool, agent, home, tmp_path)) == [(chat, "hello")]
 
 
 def test_an_agy_row_the_ledger_does_not_name_shows_no_user_bubble(
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool
 ) -> None:
     agent = create_agent(db_conn)
-    mine = _claimed(db_conn, agent, "B", "k-mine", "2026-11-26T07:06:52Z", "2026-11-26T07:06:53Z")
+    mine = claimed_row(
+        db_conn, agent, "B", "k-mine", "2026-11-26T07:06:52Z", "2026-11-26T07:06:53Z"
+    )
     rows: list[dict[str, object]] = [
         {
             "type": "USER_INPUT",
             "created_at": "2026-11-26T07:06:50Z",
             "content": "<USER_REQUEST>B</USER_REQUEST>",
         },
-        _sent("synthetic-control-key", "context reset", "2026-11-26T07:06:00Z"),
-        _sent("k-mine", "B", "2026-11-26T07:06:54Z"),
+        sent_input("synthetic-control-key", "context reset", "2026-11-26T07:06:00Z"),
+        sent_input("k-mine", "B", "2026-11-26T07:06:54Z"),
     ]
-    home = _agy_record(tmp_path, agent, rows)
-    assert _inbound(_read_agy(pool, agent, home, tmp_path)) == [(mine, "B")]
+    home = agy_record(tmp_path, agent, rows)
+    assert inbound_chats(read_agy(pool, agent, home, tmp_path)) == [(mine, "B")]
 
 
 def _paged_items(read: Callable[[int | None, int], HarnessTimelineWindow]) -> list[TimelineItem]:
@@ -633,12 +584,12 @@ def test_record_body_batch_reads_the_same_anchor_or_keeps_its_identity(
     tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool, mismatch: str | None
 ) -> None:
     agent = create_agent(db_conn)
-    home = _session(tmp_path, agent, write_file=True)
+    home = claude_session(tmp_path, agent, write_file=True)
     [path] = (tmp_path / ".claude/projects").glob("*/*.jsonl")
     environ = {"HOME": str(tmp_path)}
     unread = UnreadRows()
     old = read_harness_timeline(
-        _request(agent), pool=pool, home=home, unread=unread, environ=environ
+        request_for(agent), pool=pool, home=home, unread=unread, environ=environ
     )
     item = next(item for item in old.items if item.kind == "agent_chat")
     offset, block = (int(part) for part in item.item_id[1:].split("."))
@@ -673,7 +624,7 @@ def test_record_body_batch_reads_the_same_anchor_or_keeps_its_identity(
         "locators": [locator],
     }
     _change_bound_record(path, mismatch, offset=offset, row_end=row.end)
-    request = _request(agent + int(mismatch == "agent_id"), body_batch=batch)
+    request = request_for(agent + int(mismatch == "agent_id"), body_batch=batch)
     result = read_harness_body_batch(
         request, pool=pool, home=home, environ=environ, machine="runner", unread=unread
     )
@@ -733,8 +684,8 @@ def test_agy_body_batch_preserves_input_identity_and_healthy_reply_when_ledger_c
 ) -> None:
     agent = create_agent(db_conn)
     at = "2026-11-12T08:57:00Z"
-    inbound = _claimed(db_conn, agent, "hello", "input")
-    home = _agy_record(tmp_path, agent, [_sent("input", "hello", at), _planner("world", at)])
+    inbound = claimed_row(db_conn, agent, "hello", "input")
+    home = agy_record(tmp_path, agent, [sent_input("input", "hello", at), planner_row("world", at)])
     [path] = (tmp_path / ".gemini").glob("**/transcript_full.jsonl")
     end = path.stat().st_size
     binding, seal_anchor = _seal_record(db_conn, agent, "antigravity", path, end)
@@ -751,7 +702,7 @@ def test_agy_body_batch_preserves_input_identity_and_healthy_reply_when_ledger_c
         }
         for index, (row, kind) in enumerate(zip(sealed.rows, ("input", "reply"), strict=True), 1)
     ]
-    request = _request(
+    request = request_for(
         agent,
         harness="antigravity",
         body_batch={

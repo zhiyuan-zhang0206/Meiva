@@ -42,6 +42,8 @@ the agents or otherwise; they want the numbers.
 
 - An `.env` that still sets a removed `MEIVA_ATTENTION_*` key is ignored, not
   rejected, because daemon settings ignore unknown keys.
-- Historic `attention` notes already in agents' histories render as the
-  timeline's unrecognized-marker card. A migration closes any such note still
-  queued or handed to a harness so no claim meets the retired tag.
+- Notes the reminder already delivered are deleted from the inbox by a migration, not kept for
+  history: they were platform-generated nudges with no value afterwards, and an external
+  harness's timeline marker is projected from the inbox row, so the row's deletion removes the
+  marker. A native agent keeps the note inside its checkpoint, where a migration cannot reach
+  it; that card reads as an unrecognized marker.
