@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { groupedModels, isSuperseded, modelLabel, providerLabel, reasoningEffortLabel } from "./models";
+import {
+  groupedModels,
+  isSuperseded,
+  modelLabel,
+  normalizeModelId,
+  providerLabel,
+  reasoningEffortLabel,
+} from "./models";
 import type { ModelsResponse } from "./types";
 
 function modelsResponse(
@@ -44,6 +51,18 @@ describe("providerLabel", () => {
   });
 });
 
+describe("normalizeModelId", () => {
+  it.each([
+    ["claude-fable-5-2[1m]", "claude-fable-5-2"],
+    ["claude-fable-5-2[1M]", "claude-fable-5-2"],
+    [" claude-fable-5-2 ", "claude-fable-5-2"],
+    ["claude-fable-5-2", "claude-fable-5-2"],
+    ["gpt-6.1-sol", "gpt-6.1-sol"],
+  ])("names %s by its canonical ID %s", (raw, canonical) => {
+    expect(normalizeModelId(raw)).toBe(canonical);
+  });
+});
+
 describe("readable execution labels", () => {
   it.each([
     ["gemini-4-argon", "Gemini 4 Argon"],
@@ -51,6 +70,9 @@ describe("readable execution labels", () => {
     ["gemini-4-hydrogen", "Gemini 4 Hydrogen"],
     ["claude-fable-5-1", "Claude Fable 5.1"],
     ["claude-fable-5-2", "Claude Fable 5.2"],
+    ["claude-fable-5-2[1m]", "Claude Fable 5.2"],
+    ["claude-fable-5-2[1M]", "Claude Fable 5.2"],
+    ["claude-fable-5-2-fast", "Claude Fable 5.2 Fast"],
     ["gpt-6.1-sol", "GPT 6.1 Sol"],
     ["gpt-6.1-sol-fast", "GPT 6.1 Sol Fast"],
     ["claude-haiku-4-5-20251001", "Claude Haiku 4.5 20251001"],

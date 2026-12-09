@@ -21,6 +21,7 @@ import {
 } from "react";
 
 import { formatRelativeTime } from "@/lib/agents/sidebar";
+import { modelLabel, reasoningEffortLabel } from "@/lib/contracts/models";
 import { type AgentRow, type AgentStatus } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { cn } from "@/lib/format/utils";
@@ -229,7 +230,7 @@ export function AgentHoverCard({
   // answers "what is this row doing" before the reader opens the inspector. Both arrive resolved
   // from the roster — the pin, else the model's own default, else the selection a subscription
   // harness settled at launch — so a name here is what the provider is asked for, not what
-  // somebody typed. A missing half renders nothing rather than a placeholder: the roster could
+  // somebody typed. Both read through the shared presentation labels the inspector uses. A missing half renders nothing rather than a placeholder: the roster could
   // not resolve it (model catalog unavailable), and the card does not guess.
   // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
   return (
@@ -270,14 +271,14 @@ export function AgentHoverCard({
           {agent.llm_model != null ? (
             <p className={cn("items-center gap-1.5 text-[10.5px] text-muted-foreground", FLEX)} data-testid="agent-hover-model">
               <span className="shrink-0">{t("hoverModel")}</span>
-              <span className="truncate font-mono text-popover-foreground">{agent.llm_model}</span>
+              <span className="truncate text-popover-foreground">{modelLabel(agent.llm_model)}</span>
             </p>
           ) : null}
 
           {agent.reasoning_effort != null ? (
             <p className={cn("items-center gap-1.5 text-[10.5px] text-muted-foreground", FLEX)} data-testid="agent-hover-effort">
               <span className="shrink-0">{t("hoverEffort")}</span>
-              <span className="truncate font-mono text-popover-foreground">{agent.reasoning_effort}</span>
+              <span className="truncate text-popover-foreground">{reasoningEffortLabel(agent.reasoning_effort)}</span>
             </p>
           ) : null}
 

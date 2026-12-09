@@ -624,7 +624,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
       <AgentRow
         {...baseProps}
         label="model-row"
-        agent={ag(181, { llm_model: "claude-opus-5", reasoning_effort: "xhigh" })}
+        agent={ag(181, { llm_model: "claude-fable-5-2[1m]", reasoning_effort: "xhigh" })}
         depth={0}
         ancestorsIsLast={[]}
       />,
@@ -633,9 +633,9 @@ describe("AgentRow single-line truncation and hover peek card", () => {
     await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS));
 
     const model = screen.getByTestId("agent-hover-model");
-    expect(model.textContent).toBe("Modelclaude-opus-5");
+    expect(model.textContent).toBe("ModelClaude Fable 5.2");
     const effort = screen.getByTestId("agent-hover-effort");
-    expect(effort.textContent).toBe("Effortxhigh");
+    expect(effort.textContent).toBe("EffortExtra High");
   });
 
   it("renders no model or effort row when the roster could not resolve them", async () => {
