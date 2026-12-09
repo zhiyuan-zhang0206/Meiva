@@ -29,15 +29,30 @@ timeout without starting a turn or spending model quota:
   `isDefault`.
 - `claude_code`: `claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence`
   (`control_request` `initialize`), reading `resolvedModel` / `value`,
-  `supportsEffort`, `supportedEffortLevels`, and `defaultEffort`. An entry
-  whose selector carries `[1m]` contributes two IDs sharing its effort ladder:
-  the exact selector, so a selection keeps its 1M-token context window when
-  passed back to Claude, and the model behind it (`resolvedModel` with any
-  `[1m]` stripped), which the CLI also runs — Claude Code lists Fable only
-  through `claude-fable-5-2[1m]`, yet `--model claude-fable-5-2` runs.
+  `supportsEffort`, `supportedEffortLevels`, and `defaultEffort`. Each entry
+  contributes one canonical model ID (see below): `resolvedModel`, else its
+  selector unless it is the `default` alias. Claude Code lists Fable only
+  through its `claude-fable-5-2[1m]` selector, and the catalog lists it once,
+  as `claude-fable-5-2`.
 - `antigravity`: `agy models`, reusing stdout from the login check, stripping
   progress output and grouping `<base>-<effort>` suffixes into canonical effort
   ladders while preserving effort-less model IDs verbatim.
+
+A model ID has one canonical form, `normalize_model_id`
+(`base/agents/model/model_id.py`): a trailing `[1m]` is Claude Code's
+context-window selector, not part of the model's name, and is dropped. The
+selector changes nothing a run gets: measured on Claude Code 2.1.322
+(2026-12-09), `--model claude-fable-5-2` and `--model claude-fable-5-2[1m]`
+both report `modelUsage.contextWindow = 1000000` and share one prompt cache, so
+`claude_code` passes the canonical ID to the CLI unchanged. The probe lists only
+canonical IDs, a spawn or restart request's `config.llm_model` is normalized as
+it is parsed (`SpawnAgentRequest` / `RestartAgentRequest`), so an agent row only
+ever stores the canonical ID, and migration
+`20261209T062221_canonical-claude-model-ids` rewrote the pins (agent overlay and
+birth config, the spawn form's `behavior.spawn_model`, unapplied restart
+commands) written while the selector was still listed. The UI names a model
+through the same rule (`normalizeModelId`, see
+[Model presentation](../../../../ui/web/src/docs/frontend-components/creation-availability/model-presentation.md)).
 
 If a signed-in external CLI fails its model probe or returns zero models, its
 probe row degrades to `status="unknown"` with the failure reason and

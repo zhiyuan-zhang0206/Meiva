@@ -191,6 +191,37 @@ def test_a_claude_code_agent_on_the_bare_fable_id_restarts_with_an_unrelated_ove
     assert _harness(db_conn, agent_id) == "claude_code"
 
 
+def test_the_one_million_selector_is_stored_as_the_canonical_model_id(
+    _local_machine: MachineIdentityReader,
+    gateway_local_runner: RunnerOps,
+    db_conn: psycopg.Connection,
+) -> None:
+    selector = {"llm_model": "claude-fable-5-2[1m]", "reasoning_effort": "high"}
+    with gateway_test_client(machine=_local_machine) as client:
+        _seed_claude_code_from_initialize(client, gateway_local_runner.name)
+        spawned = spawn_via_http(client, {"config": {"harness": "claude_code", **selector}})
+        assert spawned.status_code == 201, spawned.text
+        agent_id = spawned.json()["id"]
+        _set_status(db_conn, agent_id, "running")
+
+        answer = client.post(
+            f"/api/agents/{agent_id}/restart", json=_own(agent_id, config_overlay=selector)
+        )
+
+    assert answer.status_code == 200, answer.text
+    db_conn.commit()
+    stored = db_conn.execute(
+        "SELECT config_overlay->>'llm_model' FROM agents_meta WHERE id = %s", (agent_id,)
+    ).fetchone()
+    queued = db_conn.execute(
+        "SELECT payload#>>'{restart_transition,config_overlay,llm_model}' FROM inbound_messages "
+        "WHERE agent_id = %s AND kind = 'restart'",
+        (agent_id,),
+    ).fetchone()
+    assert stored == ("claude-fable-5-2",)
+    assert queued == ("claude-fable-5-2",)
+
+
 def test_only_the_agent_itself_may_queue_its_restart(
     _local_machine: MachineIdentityReader,
     gateway_local_runner: RunnerOps,
