@@ -1,11 +1,17 @@
 # Model Presentation
 
 Model IDs remain the exact stored and request values. A shared presentation
-helper renders human-readable names in both spawn layouts, Control model lists
-and the inspector: `gemini-4-argon` becomes `Gemini 4 Argon`,
-`claude-fable-5-1` becomes `Claude Fable 5.1`, and `gpt-6.1-sol` becomes
-`GPT 6.1 Sol`. Effort is shown as `High`, `Extra High`, or the other readable
-level names; the request still sends `high`, `xhigh`, and the original values.
+helper (`modelLabel`, `ui/web/src/lib/contracts/models.ts`) renders
+human-readable names in both spawn layouts, Control model lists, the inspector
+and the sidebar hover card: `gemini-4-argon` becomes `Gemini 4 Argon`,
+`claude-fable-5-1` becomes `Claude Fable 5.1`, `claude-fable-5-2-fast` becomes
+`Claude Fable 5.2 Fast`, and `gpt-6.1-sol` becomes `GPT 6.1 Sol`. A label names
+the canonical model ID (`normalizeModelId`, the backend's `normalize_model_id`
+rule from [Which models a harness runs](../../../../../../base/agents/docs/harness/harness-models.md)):
+Claude Code's `[1m]` context-window selector is not part of a model's name, so
+`claude-fable-5-2[1m]` reads `Claude Fable 5.2` too. No component renders a raw
+model ID. Effort is shown as `High`, `Extra High`, or the other readable level
+names; the request still sends `high`, `xhigh`, and the original values.
 The model catalog is local registry metadata and its GET does not probe CLIs.
 
 Rates appear only for a **metered** harness. Billing travels with the harness

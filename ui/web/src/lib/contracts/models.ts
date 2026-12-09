@@ -56,12 +56,19 @@ export function providerLabel(provider: string): string {
   );
 }
 
+export function normalizeModelId(model: string): string {
+  const trimmed = model.trim();
+  return trimmed.toLowerCase().endsWith("[1m]") ? trimmed.slice(0, -4) : trimmed;
+}
+
 // meiva:note
-// Labels are presentation only. Version separators become decimals, vendor
-// spellings retain their branding, and every selection still sends its exact ID.
+// Labels are presentation only. A label names the canonical model ID (`normalizeModelId`, the
+// backend's `normalize_model_id` rule: Claude Code's trailing `[1m]` context-window selector is not
+// part of a model's name), version separators become decimals, vendor spellings retain their
+// branding, and every selection still sends its exact ID.
 // meiva:link ui/web/src/docs/frontend-components/creation-availability/model-presentation.md
 export function modelLabel(model: string): string {
-  const parts = model.replace(/(\d)-(\d)(?=-|$)/g, "$1.$2").split("-");
+  const parts = normalizeModelId(model).replace(/(\d)-(\d)(?=-|$)/g, "$1.$2").split("-");
   const [provider, ...words] = parts;
   return [providerLabel(provider), ...words.map((word) => {
     if (/^(?:oss|fp\d+|\d+b|v\d+(?:\.\d+)*)$/i.test(word)) return word.toUpperCase();

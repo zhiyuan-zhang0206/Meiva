@@ -108,34 +108,32 @@ def test_parse_claude_initialize_keeps_uncatalogued_and_effortless_models() -> N
     )
 
 
-def test_parse_claude_initialize_lists_both_the_one_million_selector_and_its_model() -> None:
+def test_parse_claude_initialize_lists_each_model_once_by_its_canonical_id() -> None:
     result = parse_claude_initialize(
         {
             "models": [
                 {"value": "default", "resolvedModel": "claude-sonnet-4-6"},
                 {"value": "sonnet[1M]", "resolvedModel": "claude-sonnet-4-6"},
                 {"value": "claude-fable-5-1[1m]", "resolvedModel": "claude-fable-5-1"},
+                {"value": "claude-haiku-5-5[1m]"},
             ]
         }
     )
 
     assert [model.id for model in result.models] == [
         "claude-sonnet-4-6",
-        "sonnet[1M]",
-        "claude-fable-5-1[1m]",
         "claude-fable-5-1",
+        "claude-haiku-5-5",
     ]
 
 
 # meiva:note
 # The Fable rows as Claude Code 2.1.322 and 2.1.304 report them: the CLI lists Fable only through
-# its `[1m]` selector, yet `--model claude-fable-5-2` runs, so both IDs must be in the catalog.
+# its `[1m]` selector, and the catalog lists it once, under its canonical ID.
 @pytest.mark.parametrize(
     "resolved", ["claude-fable-5-2", "claude-fable-5-2[1m]"], ids=["2.1.322", "2.1.304"]
 )
-def test_parse_claude_initialize_keeps_the_bare_model_behind_a_one_million_selector(
-    resolved: str,
-) -> None:
+def test_parse_claude_initialize_lists_fable_by_its_canonical_id(resolved: str) -> None:
     result = parse_claude_initialize(
         {
             "models": [
@@ -149,13 +147,12 @@ def test_parse_claude_initialize_keeps_the_bare_model_behind_a_one_million_selec
         }
     )
 
-    assert result.models == tuple(
+    assert result.models == (
         ProbedHarnessModel(
-            id=model_id,
+            id="claude-fable-5-2",
             reasoning_effort_options=("low", "medium", "high", "max"),
             reasoning_effort_default="high",
-        )
-        for model_id in ("claude-fable-5-2[1m]", "claude-fable-5-2")
+        ),
     )
 
 

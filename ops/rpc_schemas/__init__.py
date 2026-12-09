@@ -88,6 +88,15 @@ class ForkLocatorResult(BaseModel):
     locator: str | None = Field(min_length=1, max_length=256)
 
 
+def _canonical_model_overlay(config: dict[str, object] | None) -> dict[str, object] | None:
+    from base.agents.model.model_id import normalize_model_id
+
+    model = config.get("llm_model") if config is not None else None
+    if config is None or not isinstance(model, str):
+        return config
+    return {**config, "llm_model": normalize_model_id(model)}
+
+
 class SpawnAgentRequest(BaseModel):
     """POST /api/keyed/v1/agents request body — for frontend / SDK; frontend does
     not need to know checkpoint ids.
@@ -152,6 +161,11 @@ class SpawnAgentRequest(BaseModel):
     @property
     def harness(self) -> Harness | None:
         return self._harness
+
+    @field_validator("config")
+    @classmethod
+    def _canonical_config_model(cls, value: dict[str, object] | None) -> dict[str, object] | None:
+        return _canonical_model_overlay(value)
 
     @model_validator(mode="after")
     def _split_harness(self) -> "SpawnAgentRequest":
@@ -262,6 +276,11 @@ class RestartAgentRequest(BaseModel):
     message: UserContent
     config_overlay: dict[str, object] | None = None
     at_turn_end: bool = False
+
+    @field_validator("config_overlay")
+    @classmethod
+    def _canonical_overlay_model(cls, value: dict[str, object] | None) -> dict[str, object] | None:
+        return _canonical_model_overlay(value)
 
     @field_validator("source")
     @classmethod
