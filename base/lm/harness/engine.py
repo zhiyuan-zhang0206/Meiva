@@ -96,7 +96,7 @@ class HarnessSession(Protocol):
 @dataclass(frozen=True, slots=True)
 class CredentialAuthority:
     revision: Callable[[], Awaitable[str | None]]
-    verify: Callable[[str], Awaitable[str | None]]
+    verify: Callable[[str | None], Awaitable[str | None]]
 
 
 @dataclass(frozen=True, slots=True)

@@ -112,9 +112,11 @@ async def auth_allows_foreground(ctx: MeivaContext, agent_id: int) -> bool:
     receipt = row.receipt
     if receipt is None:
         return False
-    previous = _isolated_revision(receipt, ctx.harness.value, ctx.require_machine().name())
-    if previous is None:
+    target = _isolated_target(receipt, ctx.harness.value, ctx.require_machine().name())
+    if target is None:
         return False
+    recorded = target.get("credential_revision")
+    previous = recorded if isinstance(recorded, str) else None
     bridge = ctx.require_harness_bridge()
     if not isinstance(bridge, HarnessBridge) or bridge.credential_authority is None:
         return False
@@ -128,7 +130,8 @@ async def auth_allows_foreground(ctx: MeivaContext, agent_id: int) -> bool:
         )
 
 
-def _isolated_revision(receipt: object, harness: str, machine: str) -> str | None:
+# meiva:link base/agents/docs/harness/availability.md
+def _isolated_target(receipt: object, harness: str, machine: str) -> dict[str, object] | None:
     if not is_object_dict(receipt):
         return None
     target, close = receipt.get("target"), receipt.get("close")
@@ -141,5 +144,4 @@ def _isolated_revision(receipt: object, harness: str, machine: str) -> str | Non
         or not close_proves_isolation(close, same_machine=receipt.get("machine") == machine)
     ):
         return None
-    value = target.get("credential_revision")
-    return value if isinstance(value, str) else None
+    return target

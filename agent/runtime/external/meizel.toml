@@ -12,4 +12,4 @@ exports = ["harness_activity.py", "harness_foreground.py", "harness_inbox.py", "
 "recovery.py" = ["continuations.py", "harness_foreground.py", "harness_inbox.py", "submission.py"]
 "submission.py" = ["harness_foreground.py"]
 "session.py" = ["auth_retirement.py", "harness_activity.py", "harness_inbox.py", "harness_interrupt.py", "harness_read_sink.py", "harness_run.py", "lost_turn.py", "output_evidence.py", "stop.py", "submission.py", "turn_input.py"]
-"tests" = ["harness_activity.py", "harness_foreground.py", "harness_inbox.py", "harness_interrupt.py", "harness_read_sink.py", "harness_render.py", "lost_turn.py", "session.py", "turn_input.py", "submission.py"]
+"tests" = ["auth_retirement.py", "harness_activity.py", "harness_foreground.py", "harness_inbox.py", "harness_interrupt.py", "harness_read_sink.py", "harness_render.py", "lost_turn.py", "session.py", "turn_input.py", "submission.py"]
