@@ -13,7 +13,8 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from typing import Literal, TypeGuard
 
 from base.host.boundary.untyped import object_of
@@ -22,15 +23,18 @@ __all__ = [
     "KEEPALIVE_MODEL",
     "KEEPALIVE_PROMPT",
     "KEEPALIVE_TIMEOUT_S",
+    "LOGIN_EXPIRY_WARNING",
     "STATUS_TIMEOUT_S",
     "TIMEOUT_EXIT_CODE",
     "KeepaliveDecision",
+    "LoginStatus",
     "WithoutRun",
     "decide_run",
     "decide_without_run",
     "keepalive_argv",
-    "logged_in",
     "login_status_argv",
+    "read_login_status",
+    "warn_on_expiry",
 ]
 
 # meiva:note
@@ -44,6 +48,9 @@ STATUS_TIMEOUT_S = 30.0
 # meiva:note
 # What the process runner reports for a command that outlived its timeout.
 TIMEOUT_EXIT_CODE = 124
+
+# meiva:link schedules/README.md
+LOGIN_EXPIRY_WARNING = timedelta(days=7)
 
 _TAIL_LINES = 5
 _TAIL_CHARS = 800
@@ -67,7 +74,9 @@ Status = Literal["ok", "failed", "skipped"]
 
 # meiva:note
 # The reasons a round ends without having run the keepalive command.
-WithoutRun = Literal["non_production", "claude_not_found", "not_logged_in"]
+WithoutRun = Literal[
+    "non_production", "oauth_token_configured", "claude_not_found", "not_logged_in", "login_expired"
+]
 
 
 @dataclass(frozen=True)
@@ -103,19 +112,38 @@ def login_status_argv(claude_path: str) -> tuple[str, ...]:
     return (claude_path, "auth", "status", "--json")
 
 
+@dataclass(frozen=True)
+class LoginStatus:
+    logged_in: bool | None
+    expires_at: datetime | None
+
+
 # meiva:note
 # `True`/`False` from the status command's `loggedIn` field, `None` when the output says neither
 # (an unparsable or differently shaped answer): an unreadable status is not a verdict, and the
 # round then lets the keepalive command itself find out.
-def logged_in(status_stdout: str) -> bool | None:
+# meiva:link schedules/README.md
+def read_login_status(status_stdout: str) -> LoginStatus:
     try:
         parsed = object_of(json.loads, status_stdout)
     except ValueError:
-        return None
+        return LoginStatus(None, None)
     if not _is_object_dict(parsed):
-        return None
+        return LoginStatus(None, None)
     flag = parsed.get("loggedIn")
-    return flag if isinstance(flag, bool) else None
+    return LoginStatus(
+        flag if isinstance(flag, bool) else None, _zoned(parsed.get("loginExpiresAt"))
+    )
+
+
+def _zoned(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
 
 
 # meiva:note
@@ -132,6 +160,11 @@ def _output_tail(text: str) -> str:
 
 _WITHOUT_RUN: dict[WithoutRun, tuple[Status, str]] = {
     "non_production": ("skipped", "skipped: non-production identity"),
+    "oauth_token_configured": (
+        "skipped",
+        "skipped: sessions sign in with the configured CLAUDE_CODE_OAUTH_TOKEN, which does not "
+        "rotate and needs no refresh",
+    ),
     "claude_not_found": (
         "failed",
         "failed: the claude executable was not found on this machine; nothing to keep alive",
@@ -139,6 +172,11 @@ _WITHOUT_RUN: dict[WithoutRun, tuple[Status, str]] = {
     "not_logged_in": (
         "failed",
         "failed: claude reports it is not logged in on this machine; run `claude auth login`",
+    ),
+    "login_expired": (
+        "failed",
+        "failed: the claude login on this machine has expired; run `claude auth login`, or "
+        "configure a `claude setup-token` token as CLAUDE_CODE_OAUTH_TOKEN",
     ),
 }
 
@@ -168,4 +206,27 @@ def decide_run(exit_code: int, stdout: str, stderr: str) -> KeepaliveDecision:
         reason=reason,
         log_line=f"failed: {reason} (exit code {exit_code}); output tail: {detail or '(none)'}",
         telemetry_payload={"status": "failed", "reason": reason, "exit_code": exit_code},
+    )
+
+
+# meiva:link schedules/README.md
+def warn_on_expiry(
+    decision: KeepaliveDecision, expires_at: datetime | None, *, now: datetime
+) -> KeepaliveDecision:
+    if expires_at is None or expires_at - now > LOGIN_EXPIRY_WARNING:
+        return decision
+    left = max(expires_at - now, timedelta(0))
+    return replace(
+        decision,
+        log_line=(
+            f"WARNING: the claude login on this machine expires at {expires_at.isoformat()} "
+            f"(in {left.days}d {left.seconds // 3600}h) and no refresh extends it; run "
+            f"`claude auth login`, or configure a `claude setup-token` token as "
+            f"CLAUDE_CODE_OAUTH_TOKEN. {decision.log_line}"
+        ),
+        telemetry_payload={
+            **decision.telemetry_payload,
+            "expires_soon": True,
+            "login_expires_at": expires_at.isoformat(),
+        },
     )

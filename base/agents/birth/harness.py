@@ -1,31 +1,29 @@
 from __future__ import annotations
 
-import json
 import subprocess
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
 import psycopg
 
+from base.agents.birth.harness_cli_login import (
+    HARNESS_BINARIES,
+    CliRunner,
+    LoginEvidence,
+    cli_environment,
+    cli_login,
+    iso_timestamp,
+)
 from base.agents.birth.harness_credentials import (
     ANTIGRAVITY_SESSION_FILE,
-    credential_revision,
     credential_value_present,
     nested_credential,
     read_credential_json,
 )
-from base.agents.birth.harness_model_probe import (
-    AGY_MODELS_TIMEOUTS,
-    ModelProber,
-    ProbeTimeouts,
-    probe_cli_models,
-    probe_codex_status,
-    retry_once_on_timeout,
-)
+from base.agents.birth.harness_model_probe import ModelProber, probe_cli_models
 from base.agents.model.harness_models import CatalogProbeResult
 from base.api_contracts.agent_contract import (
     LAUNCHABLE_HARNESSES,
@@ -40,10 +38,8 @@ from base.api_contracts.agent_contract import (
     parse_spawner_agent_id,
 )
 from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import (
     HARNESS_BIN_DIRS,
-    harness_child_path,
     locate_harness_binary,
     resolve_user_home,
 )
@@ -56,13 +52,6 @@ class HarnessProbe(NamedTuple):
     binary: str | None = None
     on_path: bool = False
     models: tuple[ProbedHarnessModel, ...] = ()
-
-
-@dataclass(frozen=True)
-class _LoginEvidence:
-    signed_in: bool | None
-    detail: str
-    cli_stdout: str | None = None
 
 
 # meiva:note
@@ -184,16 +173,6 @@ def _epoch_ms(value: object) -> datetime | None:
         return None
 
 
-def _iso_timestamp(value: object) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
-
-
 # meiva:note
 # A credential store answers the login question only as far as it can be read. A
 # token it holds is evidence; an account name it remembers is not, because that
@@ -205,41 +184,41 @@ def _iso_timestamp(value: object) -> datetime | None:
 # mark an idle machine unavailable. `_session_deadline` takes such a deadline and
 # `_renewable_credential` reports a renewable one as the age of the stored token.
 # meiva:link base/agents/docs/harness/harness.md
-def _session_deadline(deadline: datetime | None, *, where: str, now: datetime) -> _LoginEvidence:
+def _session_deadline(deadline: datetime | None, *, where: str, now: datetime) -> LoginEvidence:
     if deadline is None:
-        return _LoginEvidence(
+        return LoginEvidence(
             signed_in=True, detail=f"a token is stored in {where}, which records no expiry for it"
         )
     if deadline <= now:
-        return _LoginEvidence(
+        return LoginEvidence(
             signed_in=False, detail=f"the credentials in {where} expired at {deadline.isoformat()}"
         )
-    return _LoginEvidence(
+    return LoginEvidence(
         signed_in=True, detail=f"the credentials in {where} are valid until {deadline.isoformat()}"
     )
 
 
 def _renewable_credential(
     deadline: datetime | None, *, where: str, credential: str
-) -> _LoginEvidence:
+) -> LoginEvidence:
     if deadline is None:
-        return _LoginEvidence(signed_in=True, detail=f"a token is stored in {where}")
-    return _LoginEvidence(
+        return LoginEvidence(signed_in=True, detail=f"a token is stored in {where}")
+    return LoginEvidence(
         signed_in=True,
         detail=f"a token is stored in {where}; its {credential} runs out at "
         f"{deadline.isoformat()} and is renewed on use",
     )
 
 
-def _claude_credentials(record: object, *, now: datetime) -> _LoginEvidence:
+def _claude_credentials(record: object, *, now: datetime) -> LoginEvidence:
     where = "~/.claude/.credentials.json"
     oauth = nested_credential(record, "claudeAiOauth")
     if oauth is None:
-        return _LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
+        return LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
     if not credential_value_present(oauth, "accessToken") and not credential_value_present(
         oauth, "refreshToken"
     ):
-        return _LoginEvidence(signed_in=False, detail=f"{where} holds no token")
+        return LoginEvidence(signed_in=False, detail=f"{where} holds no token")
     if credential_value_present(oauth, "refreshToken"):
         return _session_deadline(
             _epoch_ms(oauth.get("refreshTokenExpiresAt")), where=where, now=now
@@ -253,7 +232,7 @@ def _claude_credentials(record: object, *, now: datetime) -> _LoginEvidence:
 # `~/.claude.json` is not that evidence — the record outlives the login — so on its
 # own it reads `unknown`, as does a missing or unreadable store.
 # meiva:link base/agents/docs/harness/harness.md
-def _claude_code_login(home: Path, *, now: datetime, environ: Mapping[str, str]) -> _LoginEvidence:
+def _claude_code_login(home: Path, *, now: datetime, environ: Mapping[str, str]) -> LoginEvidence:
     config_dir = environ.get("CLAUDE_CONFIG_DIR")
     claude_dir = Path(config_dir) if config_dir else home / ".claude"
     credentials = claude_dir / ".credentials.json"
@@ -262,14 +241,14 @@ def _claude_code_login(home: Path, *, now: datetime, environ: Mapping[str, str])
     claude_json = (claude_dir / ".claude.json") if config_dir else (home / ".claude.json")
     account = read_credential_json(claude_json)
     if credential_value_present(account, "oauthAccount"):
-        return _LoginEvidence(
+        return LoginEvidence(
             signed_in=None,
             detail="~/.claude.json names the account that signed in but stores no token, and "
             "that record outlives the login",
         )
     if claude_json.is_file():
-        return _LoginEvidence(signed_in=False, detail="~/.claude.json records no signed-in account")
-    return _LoginEvidence(signed_in=None, detail="no Claude Code configuration found")
+        return LoginEvidence(signed_in=False, detail="~/.claude.json records no signed-in account")
+    return LoginEvidence(signed_in=None, detail="no Claude Code configuration found")
 
 
 # meiva:note
@@ -280,27 +259,27 @@ def _claude_code_login(home: Path, *, now: datetime, environ: Mapping[str, str])
 # age. A missing or unreadable file reads `unknown`; a file holding no token reads
 # `unavailable`.
 # meiva:link base/agents/docs/harness/harness.md
-def _codex_login(home: Path, *, environ: Mapping[str, str]) -> _LoginEvidence:
+def _codex_login(home: Path, *, environ: Mapping[str, str]) -> LoginEvidence:
     codex_dir_env = environ.get("CODEX_HOME")
     where = f"{codex_dir_env}/auth.json" if codex_dir_env else "~/.codex/auth.json"
     auth = (Path(codex_dir_env) if codex_dir_env else home / ".codex") / "auth.json"
     if not auth.is_file():
-        return _LoginEvidence(signed_in=None, detail=f"no {where}")
+        return LoginEvidence(signed_in=None, detail=f"no {where}")
     record = read_credential_json(auth)
     if not is_object_dict(record):
-        return _LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
+        return LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
     data = record
     if credential_value_present(data, "OPENAI_API_KEY"):
-        return _LoginEvidence(signed_in=True, detail=f"an API key is stored in {where}")
+        return LoginEvidence(signed_in=True, detail=f"an API key is stored in {where}")
     tokens = nested_credential(data, "tokens")
     holds_token = credential_value_present(tokens, "access_token") or credential_value_present(
         tokens, "refresh_token"
     )
     if tokens is None or not holds_token:
-        return _LoginEvidence(signed_in=False, detail=f"{where} holds no credentials")
+        return LoginEvidence(signed_in=False, detail=f"{where} holds no credentials")
     refreshed = data.get("last_refresh")
     age = f", last refreshed {refreshed}" if isinstance(refreshed, str) else ""
-    return _LoginEvidence(signed_in=True, detail=f"a ChatGPT token set is stored in {where}{age}")
+    return LoginEvidence(signed_in=True, detail=f"a ChatGPT token set is stored in {where}{age}")
 
 
 # meiva:note
@@ -310,14 +289,14 @@ def _codex_login(home: Path, *, environ: Mapping[str, str]) -> _LoginEvidence:
 # required". Reading it would report that machine available, so the probe asks for the
 # CLI's own file and nothing else.
 # meiva:link base/agents/docs/harness/harness.md
-def _antigravity_session(record: object, where: str) -> _LoginEvidence:
+def _antigravity_session(record: object, where: str) -> LoginEvidence:
     token = nested_credential(record, "token")
     if token is None:
-        return _LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
+        return LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
     if not credential_value_present(token, "access_token"):
-        return _LoginEvidence(signed_in=False, detail=f"{where} holds no access token")
+        return LoginEvidence(signed_in=False, detail=f"{where} holds no access token")
     return _renewable_credential(
-        _iso_timestamp(token.get("expiry")), where=where, credential="access token"
+        iso_timestamp(token.get("expiry")), where=where, credential="access token"
     )
 
 
@@ -328,13 +307,13 @@ def _antigravity_session(record: object, where: str) -> _LoginEvidence:
 # token, so a past access expiry is not a logout. No file, or one that cannot be read,
 # is `unknown`.
 # meiva:link base/agents/docs/harness/harness.md
-def _antigravity_login(home: Path) -> _LoginEvidence:
+def _antigravity_login(home: Path) -> LoginEvidence:
     token_file = home / ANTIGRAVITY_SESSION_FILE
     if token_file.is_file():
         return _antigravity_session(
             read_credential_json(token_file), f"~/{ANTIGRAVITY_SESSION_FILE}"
         )
-    return _LoginEvidence(
+    return LoginEvidence(
         signed_in=None, detail=f"no Antigravity session file found at ~/{ANTIGRAVITY_SESSION_FILE}"
     )
 
@@ -348,7 +327,7 @@ _LOGIN_CHECKED = frozenset({Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAV
 
 def _stored_login(
     harness: Harness, home: Path, *, now: datetime, environ: Mapping[str, str]
-) -> _LoginEvidence:
+) -> LoginEvidence:
     match harness:
         case Harness.CLAUDE_CODE:
             return _claude_code_login(home, now=now, environ=environ)
@@ -360,13 +339,7 @@ def _stored_login(
             raise AssertionError("the built-in runtime has no stored credential to read")
 
 
-_BINARIES = {
-    Harness.CLAUDE_CODE: "claude",
-    Harness.CODEX: "codex",
-    Harness.ANTIGRAVITY: "agy",
-}
-
-_UNPROBED = set(Harness) - {Harness.MEIVA} - set(_BINARIES) - _LOGIN_CHECKED
+_UNPROBED = set(Harness) - {Harness.MEIVA} - set(HARNESS_BINARIES) - _LOGIN_CHECKED
 if _UNPROBED:
     raise RuntimeError(
         "harnesses missing a binary or login probe entry: "
@@ -375,45 +348,18 @@ if _UNPROBED:
 
 
 # meiva:note
-# What the CLI itself says, asked through the same environment a session would be handed
-# (the runner allowlist plus the install directories). The keychain and the CLI's own
-# session store are readable only from the session this probe runs in — the files an
-# installer leaves in the home directory are not evidence either way: a machine can answer
-# with no credentials file (macbook-air, Claude Code) or hold a token file its CLI never
-# reads (company-air, agy).
-# meiva:link base/agents/docs/harness/harness.md
-_CLI_STATUS_ARGS: dict[Harness, tuple[str, ...]] = {
-    Harness.CLAUDE_CODE: ("auth", "status", "--json"),
-    Harness.CODEX: ("login", "status"),
-    Harness.ANTIGRAVITY: ("models",),
-}
-
-# meiva:note
-# `agy models` fetches the catalogue over the network (measured 2-5s); the other two are
-# local reads under a second. Each bound keeps the ops call bounded when a CLI hangs on a
-# login prompt or a dead network, and a timeout reads `unknown`, never "signed in".
-# meiva:link base/agents/docs/harness/harness.md
-_LOGIN_TIMEOUTS: dict[Harness, ProbeTimeouts] = {
-    Harness.CLAUDE_CODE: ProbeTimeouts(first=8.0),
-    Harness.CODEX: ProbeTimeouts(first=8.0),
-    Harness.ANTIGRAVITY: AGY_MODELS_TIMEOUTS,
-}
-
-CliRunner = Callable[..., "subprocess.CompletedProcess[str]"]
-
-# meiva:note
 # The variables a harness CLI reads its own credential from. The launcher passes the configured one
 # through (`base/lm/harness/claude/auth.py:build_env`), but the probe runs the CLI under
 # `child_env`, which blanks every credential — so a CLI that answers "no login" while one of these
 # is set in this process has answered a different question from the one the launch faces. Reading
 # that answer as "signed out" is a claim the probe cannot support; it reports `unknown` instead
 # (#6150: a claude_code agent ran a real turn with a key this probe had already declared absent).
-_CREDENTIAL_ENV_NAMES = (
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "OPENAI_API_KEY",
-)
+# Each CLI is judged only by the variables it reads: a Claude token says nothing about a codex login.
+_CREDENTIAL_ENV_NAMES: dict[Harness, tuple[str, ...]] = {
+    Harness.CLAUDE_CODE: ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"),
+    Harness.CODEX: ("OPENAI_API_KEY",),
+    Harness.ANTIGRAVITY: (),
+}
 
 
 # meiva:note
@@ -423,16 +369,16 @@ _CREDENTIAL_ENV_NAMES = (
 # say. Otherwise the CLI's own answer wins, and the stored credential is read only when it had none.
 def _login_evidence(
     harness: Harness,
-    cli_evidence: _LoginEvidence,
+    cli_evidence: LoginEvidence,
     withheld: Sequence[str],
     *,
     home: Path,
     now: datetime,
     environ: Mapping[str, str],
-) -> _LoginEvidence:
+) -> LoginEvidence:
     if cli_evidence.signed_in is False and withheld:
         names = ", ".join(withheld)
-        return _LoginEvidence(
+        return LoginEvidence(
             signed_in=None,
             detail=f"{names} is set in this process but the CLI probe does not see it, and "
             f"{cli_evidence.detail}",
@@ -445,24 +391,13 @@ def _login_evidence(
 
 
 def _withheld_credentials(
-    environ: Mapping[str, str], probe_environment: Mapping[str, str]
+    harness: Harness, environ: Mapping[str, str], probe_environment: Mapping[str, str]
 ) -> tuple[str, ...]:
     return tuple(
         name
-        for name in _CREDENTIAL_ENV_NAMES
+        for name in _CREDENTIAL_ENV_NAMES[harness]
         if environ.get(name) and not probe_environment.get(name)
     )
-
-
-_PROBE_AUTH_ENV_KEYS = (
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
-    "XDG_CACHE_HOME",
-    "DBUS_SESSION_BUS_ADDRESS",
-)
 
 
 def _resolved_probe_home(home: Path | None, environ: Mapping[str, str]) -> Path:
@@ -474,105 +409,13 @@ def _resolved_probe_home(home: Path | None, environ: Mapping[str, str]) -> Path:
     return resolve_user_home(None)
 
 
-def _cli_environment(
-    environ: Mapping[str, str], *, home: Path, path_env: str | None
-) -> dict[str, str]:
-    from base.host.env.registry import child_env
-
-    environment = child_env(environ)
-    environment["HOME"] = str(home)
-    for key in _PROBE_AUTH_ENV_KEYS:
-        value = environ.get(key)
-        if value:
-            environment[key] = value
-    environment["PATH"] = harness_child_path(path_env=path_env, home=home)
-    return environment
-
-
-def _answered_claude(done: subprocess.CompletedProcess[str]) -> _LoginEvidence:
-    try:
-        record = object_of(json.loads, done.stdout)
-    except json.JSONDecodeError:
-        return _LoginEvidence(signed_in=None, detail="claude auth status printed no JSON")
-    if not is_object_dict(record):
-        return _LoginEvidence(signed_in=None, detail="claude auth status printed no login state")
-    data = record
-    logged_in = data.get("loggedIn")
-    if logged_in is True:
-        return _LoginEvidence(
-            signed_in=True,
-            detail=f"claude auth status reports a login ({data.get('authMethod') or 'unknown'})",
-        )
-    if logged_in is False:
-        return _LoginEvidence(signed_in=False, detail="claude auth status reports no login")
-    return _LoginEvidence(signed_in=None, detail="claude auth status reported no login state")
-
-
-def _answered_codex(done: subprocess.CompletedProcess[str]) -> _LoginEvidence:
-    said = f"{done.stdout}\n{done.stderr}".lower()
-    if done.returncode == 0 and "logged in" in said:
-        return _LoginEvidence(signed_in=True, detail="codex login status reports a login")
-    if done.returncode != 0 and "not logged in" in said:
-        return _LoginEvidence(signed_in=False, detail="codex login status reports no login")
-    return _LoginEvidence(signed_in=None, detail="codex login status reported no login state")
-
-
-def _answered_agy(done: subprocess.CompletedProcess[str]) -> _LoginEvidence:
-    said = f"{done.stdout}\n{done.stderr}".lower()
-    if done.returncode == 0 and done.stdout.strip():
-        return _LoginEvidence(
-            signed_in=True,
-            detail="agy models listed the catalogue, which needs a login",
-            cli_stdout=done.stdout,
-        )
-    if done.returncode != 0 and ("sign in" in said or "authentication required" in said):
-        return _LoginEvidence(signed_in=False, detail="agy models asked for a sign-in")
-    return _LoginEvidence(signed_in=None, detail="agy models reported no login state")
-
-
-_CLI_ANSWERS: dict[Harness, Callable[[subprocess.CompletedProcess[str]], _LoginEvidence]] = {
-    Harness.CLAUDE_CODE: _answered_claude,
-    Harness.CODEX: _answered_codex,
-    Harness.ANTIGRAVITY: _answered_agy,
-}
-
-
-def _cli_login(
-    harness: Harness,
-    binary: str,
-    *,
-    environment: Mapping[str, str],
-    runner: CliRunner = subprocess.run,
-) -> _LoginEvidence:
-    args = _CLI_STATUS_ARGS[harness]
-    env = dict(environment)
-
-    def attempt(budget: float) -> subprocess.CompletedProcess[str]:
-        try:
-            return runner([binary, *args], capture_output=True, text=True, timeout=budget, env=env)
-        except subprocess.TimeoutExpired as exc:
-            raise TimeoutError from exc
-
-    try:
-        done = retry_once_on_timeout(_LOGIN_TIMEOUTS[harness], attempt)
-    except TimeoutError:
-        return _LoginEvidence(
-            signed_in=None, detail=f"`{binary} {' '.join(args)}` did not answer in time"
-        )
-    except OSError as exc:
-        return _LoginEvidence(
-            signed_in=None, detail=f"`{binary} {' '.join(args)}` could not run: {exc}"
-        )
-    return _CLI_ANSWERS[harness](done)
-
-
 def _probe_catalog_and_account(
     harness: Harness,
     path: str,
     *,
     home: Path,
     env: Mapping[str, str],
-    cli_evidence: _LoginEvidence,
+    cli_evidence: LoginEvidence,
     model_prober: ModelProber,
 ) -> CatalogProbeResult:
     if (
@@ -597,7 +440,7 @@ def _signed_in_probe_row(
     *,
     on_path: bool,
     installed: str,
-    evidence: _LoginEvidence,
+    evidence: LoginEvidence,
     probed: CatalogProbeResult,
 ) -> HarnessProbe:
     if probed.signed_in is False:
@@ -639,7 +482,7 @@ def _probe_external(
     cli_runner: CliRunner = subprocess.run,
     model_prober: ModelProber = probe_cli_models,
 ) -> HarnessProbe:
-    binary = _BINARIES[harness]
+    binary = HARNESS_BINARIES[harness]
     path, on_path = locate_harness_binary(binary, home=home, path_env=path_env, bin_dirs=bin_dirs)
     if path is None:
         searched = ", ".join(
@@ -649,9 +492,9 @@ def _probe_external(
             harness, "unavailable", f"the {binary} command was not found on PATH or in {searched}"
         )
     installed = f"installed at {path}" if on_path else f"installed at {path} (not on PATH)"
-    env = _cli_environment(environ, home=home, path_env=path_env)
-    withheld = _withheld_credentials(environ, env)
-    cli_evidence = _cli_login(harness, path, runner=cli_runner, environment=env)
+    env = cli_environment(harness, environ, home=home, path_env=path_env)
+    withheld = _withheld_credentials(harness, environ, env)
+    cli_evidence = cli_login(harness, path, runner=cli_runner, environment=env, now=now)
     evidence = _login_evidence(harness, cli_evidence, withheld, home=home, now=now, environ=environ)
     if evidence.signed_in is True:
         probed = _probe_catalog_and_account(
@@ -730,31 +573,3 @@ def probe_local_harnesses(
         else probed_external[harness]
         for harness in Harness
     ]
-
-
-def verify_harness_login(harness: Harness, *, home: Path, environ: Mapping[str, str]) -> bool:
-    if harness is Harness.MEIVA:
-        return False
-    path_env = environ.get("PATH")
-    binary, _ = locate_harness_binary(_BINARIES[harness], home=home, path_env=path_env)
-    if binary is None:
-        return False
-    cli_env = _cli_environment(environ, home=home, path_env=path_env)
-    if _cli_login(harness, binary, environment=cli_env).signed_in is not True:
-        return False
-    return harness is not Harness.CODEX or (
-        probe_codex_status(binary, home=home, environment=cli_env).signed_in is True
-    )
-
-
-def verified_credential_revision(
-    harness: Harness, *, home: Path, environ: Mapping[str, str], previous: str
-) -> str | None:
-    revision = credential_revision(harness, home=home, environ=environ)
-    if revision is None or revision == previous or harness is Harness.MEIVA:
-        return None
-    if not verify_harness_login(harness, home=home, environ=environ):
-        return None
-    return (
-        revision if credential_revision(harness, home=home, environ=environ) == revision else None
-    )

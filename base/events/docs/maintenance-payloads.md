@@ -12,7 +12,9 @@ the clearing worker, so the failure is never implied away by the worker action.
 
 claude_auth_keepalive_round is one per machine every six hours: status is `ok`, `failed` or
 `skipped`; reason names why a round did not succeed (`claude_not_found`, `not_logged_in`,
-`nonzero_exit`, `timeout`, `non_production`) and exit_code is the keepalive command's own. The
+`login_expired`, `nonzero_exit`, `timeout`, `non_production`, `oauth_token_configured`) and
+exit_code is the keepalive command's own. `expires_soon=true` with `login_expires_at` (ISO 8601)
+marks a round whose interactive login ends within seven days, which no refresh can extend. The
 command's output never enters the payload; the schedule log carries a masked stderr tail.
 
 plugin_collector_cycle reports `outcome="rate_limited"` for a cycle whose probe was answered with

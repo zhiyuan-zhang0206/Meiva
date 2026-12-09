@@ -19,7 +19,7 @@ decides differently from another provider.
 | `options.py` | the keyword values handed to the SDK's option class, including the two that ride only when resolved or supported |
 | `settle.py` | how one result settles a turn: the stream event, the new session id and the running totals |
 | `mapping.py` | pure SDK-message → `BridgeEvent` translation, dispatched by class name |
-| `auth.py` | the credential boundary: OAuth by default, API key only on request, secrets never returned |
+| `auth.py` | the credential boundary: subscription by default (the CLI's login or a configured `claude setup-token` token), API key only on request, secrets never returned |
 | `config.py` | `BridgeConfig` |
 
 The package door (`__init__.py`) re-exports the pure half; `ClaudeSession` and the errors it
@@ -108,9 +108,13 @@ and the CLI reports its end on its own:
   `{**os.environ, **options.env}` — a key left out of the mapping is filled back in
   from the parent, so omission is not removal. The inherited model credentials are
   therefore empty in the session: before this rule a claude session's Bash tool
-  could read the host's `OPENAI_API_KEY` (#5512). The two Claude credential
-  variables stay blanked rather than dropped, and API-key mode restores exactly the
-  one the caller names; the adapter never reads, stores or forwards a secret. The
+  could read the host's `OPENAI_API_KEY` (#5512). The three Claude credential
+  variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`)
+  stay blanked rather than dropped, and each mode restores exactly one from the host:
+  subscription mode the `claude setup-token` token when the cluster configures
+  `CLAUDE_CODE_OAUTH_TOKEN` (otherwise the CLI uses its own stored login), API-key
+  mode the key the caller names. The per-token billing variables never ride in
+  subscription mode ([the subscription token](../../../../agents/docs/harness/availability.md#claude-code-subscription-token)). The
   registration handle and the runner's home ride because they are on the allowlist —
   a tool the CLI spawns needs the handle to attach as the agent it belongs to.
 - **The CLI's own system prompt, chosen explicitly.** `option_values` passes

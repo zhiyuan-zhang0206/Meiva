@@ -19,8 +19,8 @@ from agent.process_boot import boot_agent_scope
 from agent.runtime.external.session import record_harness_exit as record_harness_exit
 from agent.runtime.native_contract import NativeResume
 from agent.runtime.native_contract import StallTiming as StallTiming
-from base.agents.birth.harness import verified_credential_revision
-from base.agents.birth.harness_credentials import credential_revision
+from base.agents.birth.harness_cli_login import credential_authority
+from base.agents.birth.harness_credentials import launch_environ
 from base.agents.context.browser_identity import BrowserAuthority
 from base.agents.inbox.harness_notice import insert_harness_notice
 from base.agents.model.birth_config import uses_harness_model_selection
@@ -39,7 +39,7 @@ from base.lm.harness import (
     UnsolicitedOutput,
     UnsolicitedSink,
 )
-from base.lm.harness.engine import CloseEvidence, CredentialAuthority, TurnEngine
+from base.lm.harness.engine import CloseEvidence, TurnEngine
 from base.lm.harness.handoff import HarnessContribution
 from base.lm.harness.process import CloseResidueError, RetiringProcesses
 from base.lm.harness.registration import RegistrationStore, SecureRandom
@@ -498,6 +498,7 @@ async def build_runtime(
     if harness is not Harness.MEIVA and uses_harness_model_selection(birth_config):
         model = slices.brain.llm_model
         effort = slices.overrides.reasoning_effort or None
+    environ = launch_environ(harness, harness_environ)
     bridge = harness_bridge_for(
         agent_id,
         harness,
@@ -505,7 +506,7 @@ async def build_runtime(
         registrations=registrations,
         registration_ttl_seconds=registration_ttl_seconds,
         machine=machine,
-        environ=harness_environ,
+        environ=environ,
         root=harness_root,
         model=model,
         reasoning_effort=effort,
@@ -517,23 +518,12 @@ async def build_runtime(
         oom_score_adj=oom_score_adj,
     )
     if bridge is not None:
-        credential_home = Path(harness_environ["HOME"]) if harness_environ.get("HOME") else home
-
-        async def read_revision() -> str | None:
-            return await asyncio.to_thread(
-                credential_revision, harness, home=credential_home, environ=harness_environ
-            )
-
-        async def verify_revision(previous: str) -> str | None:
-            return await asyncio.to_thread(
-                verified_credential_revision,
-                harness,
-                home=credential_home,
-                environ=harness_environ,
-                previous=previous,
-            )
-
-        bridge.credential_authority = CredentialAuthority(read_revision, verify_revision)
+        bridge.credential_authority = credential_authority(
+            harness,
+            home=Path(environ["HOME"]) if environ.get("HOME") else home,
+            environ=environ,
+            now=harness_root.clock.now,
+        )
     return AgentRuntime(
         fingerprint=fingerprint,
         llm=llm,

@@ -7,7 +7,9 @@ from pathlib import Path
 
 from base.host.env.agent_env import session_child_env_keys
 
-SECRET_ENV_NAMES: tuple[str, ...] = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+# meiva:link base/lm/harness/claude/docs/claude.md
+OAUTH_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"  # noqa: S105 — a variable name, not a credential
+SECRET_ENV_NAMES: tuple[str, ...] = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", OAUTH_TOKEN_ENV)
 
 
 class MissingApiKeyError(RuntimeError):
@@ -35,11 +37,12 @@ class AuthConfig:
 # into a claude session's Bash tool on a machine whose supervisor was started from a
 # shell carrying `~/.meiva/.env`).
 #
-# "Unset" is an empty value for this CLI, which is why the two credential variables stay
+# "Unset" is an empty value for this CLI, which is why the credential variables stay
 # blanked rather than dropped: a caller that exports a key must not silently move a
-# subscription session onto metered billing, and API-key mode restores exactly the one
-# variable the caller named. Nothing here reads, stores or forwards a secret, which is
-# also why `describe_auth` reports presence only.
+# subscription session onto metered billing. Each mode then restores exactly one
+# variable from `host`: subscription mode the `claude setup-token` token when one is
+# configured (without it the CLI uses its own stored login), API-key mode the key
+# variable the caller named.
 #
 # What the caller hands in still rides, because the delivery adds the session's
 # registration handle (`MEIVA_HARNESS_HANDLE`) and the runner's home allowlist on top of
@@ -63,16 +66,12 @@ def build_env(
                 f"{auth.api_key_env} is empty or unset, so API-key auth cannot be used"
             )
         env[auth.api_key_env] = value
-    elif auth.mode is not AuthMode.OAUTH:
+    elif auth.mode is AuthMode.OAUTH:
+        token = host.get(OAUTH_TOKEN_ENV, "")
+        if token:
+            env[OAUTH_TOKEN_ENV] = token
+    else:
         raise ValueError(f"unknown auth mode: {auth.mode!r}")
     if auth.config_dir is not None:
         env["CLAUDE_CONFIG_DIR"] = str(auth.config_dir)
     return env
-
-
-def describe_auth(auth: AuthConfig, environ: Mapping[str, str]) -> dict[str, object]:
-    return {
-        "mode": auth.mode.value,
-        "config_dir": str(auth.config_dir) if auth.config_dir is not None else "default",
-        "api_key_present": bool(environ.get(auth.api_key_env)),
-    }

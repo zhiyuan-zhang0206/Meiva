@@ -21,6 +21,11 @@ the refresh token that replaces it. A past access-token expiry only schedules th
 next renewal, so it is reported as age. Where the store records no expiry at all
 (Codex keeps opaque tokens), the token is the evidence and the reason its age.
 
+Claude Code's `loggedIn` is a local answer: the CLI reports `true` for any stored
+login, including one whose `loginExpiresAt` has passed. That field is the hard end
+of an interactive `claude auth login` (30-45 days; no refresh moves it), so a past
+`loginExpiresAt` reads as signed out.
+
 The store has to belong to the CLI: Antigravity's IDE writes
 `~/.gemini/jetski-standalone-oauth-token`, the CLI reads only its own
 `antigravity-cli/antigravity-oauth-token`, and an IDE-only machine answers
@@ -30,9 +35,15 @@ The probe asks the CLI, then reads the store. It runs `claude auth status --json
 `codex login status` or `agy models` — the one that belongs to that
 harness — through the environment a session would be handed (preserving caller
 `PATH`, `HOME`, and CLI auth/config directory variables alongside the install
-directories) and under a bounded timeout, falling back to the stored credential
+directories, plus the harness's own subscription token — see below) and under a
+bounded timeout, falling back to the stored credential
 only when the CLI cannot answer: a timeout, a binary that will not run, or
-output that names no login state. If `agy models` (whose answer is both the login evidence and the catalogue) or the
+output that names no login state. The CLI is asked first because only it can read
+its own session store (on macOS, the Keychain): a machine can answer with no
+credentials file (macbook-air, Claude Code) or hold a token file its CLI never
+reads (company-air, agy). `agy models` fetches the catalogue over the network
+(measured 2-5s); the other two are local reads under a second, bounded at 8s, so
+a CLI hanging on a login prompt reads `unknown`, never "signed in". If `agy models` (whose answer is both the login evidence and the catalogue) or the
 `codex` app-server session times out, it is retried once. Both go through
 `retry_once_on_timeout` in `harness_model_probe.py` with a `ProbeTimeouts`
 (`AGY_MODELS_TIMEOUTS` 18s then 8s, `CODEX_APP_SERVER_TIMEOUTS` 10s then 10s), so no
@@ -92,17 +103,43 @@ can therefore be installed and signed in and still not launchable. The form keep
 such a row visible and disabled; creating an agent the machine cannot start
 would only look like success.
 
+## Claude Code subscription token
+
+`claude setup-token` issues a one-year subscription token that the CLI reads from
+`CLAUDE_CODE_OAUTH_TOKEN` and never rotates. Configured once as the cluster-pinned
+setting of that name, it reaches every agent-runner through the bootstrap packet,
+and the launcher hands it to Claude Code sessions in subscription mode
+(`base/lm/harness/claude/auth.py:build_env`) — so no machine depends on its own
+interactive login, which expires on its own and whose single-use refresh token
+cannot be shared between machines. Only the Claude Code launch, its probe and its
+credential checks carry it (`harness_credentials.launch_environ`); codex and agy
+sessions never see it, and a credential a CLI never reads does not make that CLI's
+probe row `unknown`. The per-token billing variables (`ANTHROPIC_API_KEY`,
+`ANTHROPIC_AUTH_TOKEN`) stay blank beside it. With the token configured, the
+`claude-auth-keepalive` schedule skips its round; without it, the round warns
+(`expires_soon`) once the interactive login is within seven days of its end.
+
 ## Resuming after a provider authentication failure
 
-The hosted runner records a rejected credential revision and the original
+The hosted runner records the credential revision that failed and the original
 process identity with the authentication halt. A fresh operator message permits
-an admission check. The runner reads the provider's credential store, asks the
-provider's local CLI to confirm sign-in, and checks that the revision stayed
-stable during the probe. The old process must have a durable isolation receipt
-before the runner opens a new generation. Unobservable isolation or a missing
-credential revision keeps the halt in force. Supported revision sources are
-Claude Code's `.credentials.json`, Codex's `auth.json`, and Antigravity's CLI
-OAuth store. The durable receipt contains a credential digest and process
-facts. Before the authentication retirement migration is explicitly applied,
-a 401 still halts foreground admission and retires the original CLI. An
-authentication halt without a durable isolation receipt stays in force.
+an admission check. The old process must have a durable isolation receipt before
+the runner opens a new generation; unobservable isolation keeps the halt in force.
+The runner then reads the current credential revision, asks the provider's local
+CLI to confirm sign-in, and checks that the revision stayed stable during the
+probe. The halt clears only on a revision different from the failed one, so the
+credential that failed never clears its own halt.
+
+A revision fingerprints every piece of evidence of which login the CLI uses:
+Codex's `auth.json`, Antigravity's CLI OAuth store, and for Claude Code the
+configured `CLAUDE_CODE_OAUTH_TOKEN` (which the CLI prefers), the tokens in
+`.credentials.json`, and the login `claude auth status --json` reports (auth
+method, account, organisation, `loginExpiresAt`). The last is how a macOS login
+kept in the Keychain is seen without reading the Keychain, which could raise an
+authorization prompt: a fresh login changes `loginExpiresAt` even where
+`.credentials.json` is missing or stale. A halt recorded with no revision at all
+(a Keychain-only login before the CLI's report was part of the revision; six
+macmini seats on 2026-12-09) clears on the confirmed login alone, rather than
+staying halted through every re-login and restart. Before the authentication
+retirement migration is explicitly applied, a 401 still halts foreground
+admission and retires the original CLI.
