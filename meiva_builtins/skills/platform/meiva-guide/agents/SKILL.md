@@ -132,7 +132,7 @@ When switching harnesses on restart:
 ### What the timeline shows after a switch
 The agent's timeline (web UI, `GET /api/agents/{id}/timeline/v2`) stays continuous across
 switches: scrolling back past a switch reaches the earlier harness's conversation, with one
-small "Switched harness" item in the work block at the point of the switch. The CLI command above reads one page from the preceding epoch.
+small "Harness switch · <from> → <to>" item in the work block at the point of the switch. The CLI command above reads one page from the preceding epoch.
 Use the returned `older_before_seq` with `--before-seq` and `--epoch previous`
 to continue within that epoch. Content availability depends on the original
 checkpoint or the machine holding the CLI record.

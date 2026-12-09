@@ -78,6 +78,10 @@ class EventRow:
     ended_at: datetime | None
     timed_human_pickup: bool = False
     before_pickup_id: int | None = None
+    from_harness: str | None = None
+    to_harness: str | None = None
+    switch_model: str | None = None
+    switch_reason: str | None = None
 
     @property
     def has_inbox_input(self) -> bool:
@@ -149,9 +153,20 @@ class EventRow:
                     raise ValueError("Incomplete runtime index state")
                 return RuntimeGapBody(reason=GAP_REASONS[self.fact_code])
             case "harness_switch":
-                return RuntimeTextBody(text="Switched harness", source="harness_switch")
+                return RuntimeTextBody(text=self._switch_text(), source="harness_switch")
             case _:
                 return None
+
+    def _switch_text(self) -> str:
+        model = f" ({self.switch_model})" if self.switch_model else ""
+        if self.from_harness and self.to_harness:
+            text = f"Switched harness: {self.from_harness} -> {self.to_harness}{model}"
+        elif self.to_harness:
+            text = f"Switched harness to {self.to_harness}{model}"
+        else:
+            text = "Switched harness"
+        reason = (self.switch_reason or "").strip()
+        return f"{text}\n\n{reason}" if reason else text
 
     def record_locator(self) -> RecordBodyLocator:
         if not (self.start_pos is not None and self.end_pos is not None):
@@ -466,8 +481,17 @@ def page(
                      ORDER BY seq DESC LIMIT 1)
                 )
                 SELECT {output_columns}, r.human_pickup IS TRUE AS timed_human_pickup,
-                       o.before_pickup_id
+                       o.before_pickup_id, h.from_harness, h.to_harness, h.switch_model,
+                       h.switch_reason
                 FROM page_rows r
+                LEFT JOIN LATERAL (
+                    SELECT prev.harness AS from_harness, cur.harness AS to_harness,
+                           cur.model AS switch_model, cur.reason AS switch_reason
+                    FROM agent_harness_epochs cur
+                    LEFT JOIN agent_harness_epochs prev
+                        ON prev.agent_id=cur.agent_id AND prev.seq=cur.seq-1
+                    WHERE r.kind='harness_switch' AND cur.agent_id=r.agent_id AND cur.seq=r.epoch
+                ) h ON true
                 LEFT JOIN LATERAL (
                     SELECT p.fact_ref AS before_pickup_id
                     FROM runtime_source_facts f

@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { NOTE_TAGS } from "@/lib/contracts/constants-generated";
 
-import { EphemeralSystemMarker } from "./markers";
+import { EphemeralSystemMarker, harnessSwitchBody } from "./markers";
 import { classifyMarker, isSilentMarker } from "./model/marker-classify";
 
 // This repo's convention: explicit cleanup (no vitest globals auto-cleanup).
@@ -72,7 +72,14 @@ describe("classifyMarker", () => {
   });
 
   it("gives the harness switch block its own card", () => {
-    expect(classifyMarker("harness_switch", "Switched harness: meiva -> codex")).toEqual({ kind: "harness_switch" });
+    expect(classifyMarker("harness_switch", "Switched harness: meiva -> codex")).toEqual({
+      kind: "harness_switch",
+      transition: { from: "meiva", to: "codex" },
+    });
+    expect(
+      classifyMarker("harness_switch", "[Harness switched from 'antigravity' to 'claude_code' by yourself]\nreason"),
+    ).toEqual({ kind: "harness_switch", transition: { from: "antigravity", to: "claude_code" } });
+    expect(classifyMarker("harness_switch", "Switched harness")).toEqual({ kind: "harness_switch", transition: null });
     expect(isSilentMarker("harness_switch", "cancelled")).toBe(false);
   });
 
@@ -80,6 +87,22 @@ describe("classifyMarker", () => {
     expect(classifyMarker(null)).toEqual({ kind: "unrecognized" });
     expect(classifyMarker("tag_from_a_newer_server")).toEqual({ kind: "unrecognized" });
     expect(classifyMarker("tag_from_a_newer_server", "plain body")).toEqual({ kind: "unrecognized" });
+  });
+});
+
+describe("harnessSwitchBody", () => {
+  it("names both harnesses by display name and keeps the model and reason", () => {
+    expect(
+      harnessSwitchBody("Switched harness: antigravity -> claude_code (claude-opus-5-5)\n\nMove to Claude Code."),
+    ).toBe("Switched harness: Antigravity → Claude Code (claude-opus-5-5)\n\nMove to Claude Code.");
+    expect(harnessSwitchBody("[Harness switched from 'meiva' to 'codex' by yourself]\nreason")).toBe(
+      "Switched harness: Meiva → Codex by yourself\nreason",
+    );
+  });
+
+  it("leaves a payload without named harnesses as it is", () => {
+    expect(harnessSwitchBody("Switched harness")).toBe("Switched harness");
+    expect(harnessSwitchBody("Switched harness to codex")).toBe("Switched harness to codex");
   });
 });
 

@@ -5,6 +5,7 @@
   "resurrected": "Resurrected",
   "forked": "Forked",
   "harnessSwitch": "Harness switch",
+  "harnessSwitchFromTo": "Harness switch · {from} → {to}",
   "memory": "Memory",
   "backgroundTask": "Background task",
   "note": "Note",

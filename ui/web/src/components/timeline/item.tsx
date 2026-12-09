@@ -44,7 +44,7 @@ import { useStreamReveal } from "@/lib/timeline/reveal/use-stream-reveal";
 import { cn, formatFileSize, isRasterImageType } from "@/lib/format/utils";
 
 import { TimelineItemImageBatch } from "./model/image-loading";
-import { ErrorMarkerBody, MarkerBody, UnknownMarkerChip } from "./markers";
+import { ErrorMarkerBody, harnessSwitchBody, MarkerBody, UnknownMarkerChip } from "./markers";
 import { classifyMarker, isSilentMarker, stripStatusPrefix } from "./model/marker-classify";
 import { inboundKind } from "./model/runs";
 import { isLiveReasoning } from "./model/reasoning-clock";
@@ -635,7 +635,10 @@ export const ItemView = memo(function ItemView({
       }
       return (
         <TimelineItemImageBatch>
-          <MarkerBody payload={item.payload} markdown />
+          <MarkerBody
+            payload={cls.kind === "harness_switch" ? harnessSwitchBody(item.payload) : item.payload}
+            markdown
+          />
         </TimelineItemImageBatch>
       );
     }
