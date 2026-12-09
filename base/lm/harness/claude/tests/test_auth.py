@@ -14,7 +14,7 @@ from base.lm.harness.claude.auth import (
 SAMPLE_KEY = "sk-ant-sample-value"
 
 
-SAMPLE_TOKEN = "sk-ant-oat01-sample-subscription-token"  # noqa: S105 — test fixture, not a real credential
+SAMPLE_TOKEN = "fixture-claude-subscription-token"  # noqa: S105 — test fixture, not a real credential
 
 
 def test_oauth_blanks_every_credential_variable() -> None:

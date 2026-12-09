@@ -24,7 +24,7 @@ from base.agents.model.harness_models import CatalogProbeResult
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
 
 _NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
-_TOKEN = "sk-ant-oat01-" + "t" * 40
+_TOKEN = "fixture-claude-subscription-token-" + "t" * 24
 
 
 def _iso(offset: timedelta) -> str:
@@ -72,8 +72,11 @@ def home(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _environ(home: Path, **extra: str) -> dict[str, str]:
-    return {"HOME": str(home), "PATH": "/usr/bin:/bin", **extra}
+def _environ(home: Path, token: str | None = None) -> dict[str, str]:
+    environ = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+    if token is not None:
+        environ["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    return environ
 
 
 def _write_credentials(home: Path, access: str, refresh: str) -> None:
@@ -83,17 +86,17 @@ def _write_credentials(home: Path, access: str, refresh: str) -> None:
     _ = (directory / ".credentials.json").write_text(json.dumps(record), encoding="utf-8")
 
 
-def _revision(home: Path, cli: _Cli, **extra: str) -> str | None:
+def _revision(home: Path, cli: _Cli, token: str | None = None) -> str | None:
     return current_credential_revision(
-        Harness.CLAUDE_CODE, home=home, environ=_environ(home, **extra), now=_NOW, runner=cli
+        Harness.CLAUDE_CODE, home=home, environ=_environ(home, token), now=_NOW, runner=cli
     )
 
 
-def _verified(home: Path, cli: _Cli, previous: str | None, **extra: str) -> str | None:
+def _verified(home: Path, cli: _Cli, previous: str | None, token: str | None = None) -> str | None:
     return verified_credential_revision(
         Harness.CLAUDE_CODE,
         home=home,
-        environ=_environ(home, **extra),
+        environ=_environ(home, token),
         previous=previous,
         now=_NOW,
         runner=cli,
@@ -155,8 +158,8 @@ def test_no_confirmed_login_keeps_a_fingerprintless_halt(
 def test_a_configured_subscription_token_is_the_revision(home: Path) -> None:
     _write_credentials(home, "a" * 32, "r" * 32)
     cli = _Cli(_status(method="oauth_token", expires=""))
-    first = _revision(home, cli, CLAUDE_CODE_OAUTH_TOKEN=_TOKEN)
-    second = _revision(home, cli, CLAUDE_CODE_OAUTH_TOKEN=_TOKEN[:-1] + "u")
+    first = _revision(home, cli, _TOKEN)
+    second = _revision(home, cli, _TOKEN[:-1] + "u")
 
     assert first is not None
     assert first == credential_revision(
@@ -169,14 +172,18 @@ def test_a_configured_subscription_token_is_the_revision(home: Path) -> None:
 
 def test_a_new_subscription_token_clears_the_halt_its_predecessor_caused(home: Path) -> None:
     cli = _Cli(_status(method="oauth_token", expires=""))
-    failed = _revision(home, cli, CLAUDE_CODE_OAUTH_TOKEN=_TOKEN)
+    failed = _revision(home, cli, _TOKEN)
 
-    assert _verified(home, cli, failed, CLAUDE_CODE_OAUTH_TOKEN=_TOKEN) is None
-    assert _verified(home, cli, failed, CLAUDE_CODE_OAUTH_TOKEN=_TOKEN + "2") is not None
+    assert _verified(home, cli, failed, _TOKEN) is None
+    assert _verified(home, cli, failed, _TOKEN + "2") is not None
 
 
 def test_only_claude_code_is_launched_with_the_claude_subscription_token() -> None:
-    environ = {"PATH": "/bin", "CLAUDE_CODE_OAUTH_TOKEN": _TOKEN, "ANTHROPIC_API_KEY": "sk-x"}
+    environ = {
+        "PATH": "/bin",
+        "CLAUDE_CODE_OAUTH_TOKEN": _TOKEN,
+        "ANTHROPIC_API_KEY": "fixture-anthropic-api-key",
+    }
 
     assert subscription_credentials(environ) == {"CLAUDE_CODE_OAUTH_TOKEN": _TOKEN}
     assert launch_environ(Harness.CLAUDE_CODE, environ) == environ
@@ -219,7 +226,7 @@ def test_a_token_only_machine_probes_claude_available(home: Path) -> None:
         home,
         "/usr/bin:/bin",
         now=_NOW,
-        environ=_environ(home, CLAUDE_CODE_OAUTH_TOKEN=_TOKEN),
+        environ=_environ(home, _TOKEN),
         cli_runner=runner,
         model_prober=_prober,
     )
