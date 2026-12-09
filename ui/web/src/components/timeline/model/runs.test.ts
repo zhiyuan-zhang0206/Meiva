@@ -231,6 +231,24 @@ describe("summarizeTurn — server-timestamp definition A", () => {
     expect(s.endedAtMs).toBe(t0 + 9_000);
   });
 
+  it("does not count the idle gap after a harness switch as work", () => {
+    const HOUR = 3_600_000;
+    const run = [
+      item("system_marker", "harness_switch", "e1.sw", {
+        payload: "Switched harness: antigravity -> claude_code (claude-sonnet-5-5)",
+        started_at: iso(-22 * HOUR),
+        ended_at: iso(-22 * HOUR),
+      }),
+      item("agent_reasoning", null, "e1.1.0", { started_at: iso(0), ended_at: iso(3_000) }),
+      item("agent_code", "Bash", "e1.1.1", { started_at: iso(3_000), ended_at: iso(3_300) }),
+      item("code_output", null, "e1.1.2", { started_at: iso(3_300), ended_at: iso(4_000) }),
+    ];
+    const s = summarizeTurn(run);
+    expect(s.startedAtMs).toBe(t0);
+    expect(s.endedAtMs).toBe(t0 + 4_000);
+    expect(s.systemNotes).toBe(1);
+  });
+
   it("never falls back to created_at when started_at / ended_at are absent", () => {
     const legacy = [
       item("agent_reasoning", null, "1.0", { created_at: iso(5_000) }),

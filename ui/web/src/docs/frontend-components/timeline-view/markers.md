@@ -53,13 +53,22 @@ needed.
 
 The gateway-synthesized source `harness_switch` marks a harness epoch's start. It is
 classified by source before the `NoteTag` check, so it renders whether or not the
-generated vocabulary lists it, as a `Harness switch` (`ArrowLeftRight`) card whose body
-is the English switch text (the harness change plus the restart message when there is
-one). It is an ordinary work-level row: it folds into the surrounding Work Block beside
+generated vocabulary lists it, as a `Harness switch` (`ArrowLeftRight`) card. The
+runtime reader (`base/agents/runtime_events/reader.py`) builds the payload from the
+epoch rows on read, so older switches show it too: `Switched harness: a -> b (model)`,
+then a blank line and the restart message when there is one. `parseHarnessSwitch`
+reads the two harnesses from that first line (or from the
+`[Harness switched from 'a' to 'b' ...]` note shape), and the collapsed title becomes
+`Harness switch · A → B` with each harness shown by its display name
+(`lib/harness/harness.ts:harnessDisplayName`; an unknown value is shown as it is). The
+expanded body rewrites that first line the same way (`harnessSwitchBody`) and keeps the
+rest. A payload that names no harnesses keeps the plain `Harness switch` title and its
+own text. It is an ordinary work-level row: it folds into the surrounding Work Block beside
 thinking and tool rows, starts collapsed, and adds no divider and no primary message
 (user ruling 2026-11-25, which keeps the 2026-11-13 decision that a switch draws no
 boundary). It is a wake marker for active-time summaries, so the idle gap between the
-two sessions is not counted as work. A harness switch shares no conversation with the
+two sessions is not counted as work: `runs.ts` treats it as standing context, so it never
+sets either end of a Work Block's span. A harness switch shares no conversation with the
 new harness; the card only records that it happened. An earlier epoch whose record
 cannot be read produces no row at all (user ruling 2026-11-25).
 `tests/e2e/visual/test_harness_switch_block.py` pages a four-epoch history into a real

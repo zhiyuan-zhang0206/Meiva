@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from agent.ownership.hosted import admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
+from base.agents.epochs.write import SwitchFacts, birth_epoch, harness_switch
 from base.agents.history.runtime_locators import source_key
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.runtime_events.model import (
@@ -20,7 +21,7 @@ from base.agents.runtime_events.model import (
     TimelineConflictError,
 )
 from base.agents.runtime_events.reader import EventRow, active_stream, page
-from base.agents.runtime_events.store import acknowledge
+from base.agents.runtime_events.store import acknowledge, append_runtime_batch_locked
 from base.agents.runtime_events.timing import TurnTiming
 from base.api_contracts.runtime_event import (
     ActiveDraftBlock,
@@ -28,6 +29,7 @@ from base.api_contracts.runtime_event import (
     RuntimeEventKind,
     RuntimeEventV2,
     RuntimeProvenance,
+    RuntimeTextBody,
     format_utc_ms,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
@@ -251,6 +253,70 @@ def _seed_active_native_stream(db_conn: psycopg.Connection, machine: str) -> int
         )
     _ = insert(db_conn, agent)
     return agent
+
+
+async def test_harness_switch_rows_name_the_harnesses_model_and_reason(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
+) -> None:
+    agent = create_agent(db_conn)
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "INSERT INTO agents_meta(id,status,machine) VALUES (%s,'idling','switch-text')",
+            (agent,),
+        )
+        for statement, params in (
+            birth_epoch(agent, harness="antigravity", model="gemini-4-neon"),
+            *harness_switch(
+                agent,
+                SwitchFacts(
+                    "claude_code",
+                    "claude-sonnet-5-5",
+                    "user",
+                    "  Move to Claude Code.  ",
+                    None,
+                    None,
+                ),
+            ),
+            *harness_switch(agent, SwitchFacts("codex", None, "self", None, None, None)),
+        ):
+            _ = db_conn.execute(statement, params)
+        _ = db_conn.execute(
+            "INSERT INTO agent_runtime_streams(agent_id,epoch,context_id,active) "
+            "VALUES (%s,0,%s,true)",
+            (agent, uuid4()),
+        )
+    at = datetime(2026, 12, 8, 6, 32, tzinfo=UTC)
+    for epoch in (1, 2):
+        key = source_key(agent, "lifecycle", str(epoch), "harness_switch")
+        marker = IndexedEvent(
+            epoch=epoch,
+            context_id=uuid4(),
+            kind=RuntimeEventKind.HARNESS_SWITCH,
+            visible=True,
+            provenance=RuntimeProvenance.HOST,
+            source_key=key,
+            semantic_digest="ab" * 32,
+            started_at=at,
+            ended_at=at,
+        )
+        async with async_write_transaction(aops_pool) as conn:
+            _ = await append_runtime_batch_locked(
+                conn,
+                agent,
+                SealBatch(epoch=epoch, context_id=marker.context_id, events=(marker,)),
+            )
+
+    stream = active_stream(db_conn, agent)
+    assert stream is not None
+    texts = [
+        body.text
+        for row in page(db_conn, agent, stream, first=1, last=stream.last_seq)
+        if isinstance(body := row.event().body, RuntimeTextBody)
+    ]
+    assert texts == [
+        "Switched harness: antigravity -> claude_code (claude-sonnet-5-5)\n\nMove to Claude Code.",
+        "Switched harness: claude_code -> codex",
+    ]
 
 
 async def test_cross_compaction_native_paging_deduplicates_standing_heads_and_supports_quote(

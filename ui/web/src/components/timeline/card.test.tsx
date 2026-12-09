@@ -242,12 +242,28 @@ describe("messageCardConfig", () => {
     expect(errCfg!.ownQuoteBody).toBe(true);
 
     const switchCfg = messageCardConfig(
-      item("system_marker", { source: "harness_switch", payload: "Switched harness: meiva -> codex" }),
+      item("system_marker", {
+        source: "harness_switch",
+        payload: "Switched harness: antigravity -> claude_code (claude-sonnet-5-5)",
+      }),
     );
-    expect(switchCfg!.title).toBe("Harness switch");
-    expect(switchCfg!.titleKey).toBe("markers.harnessSwitch");
+    expect(switchCfg!.title).toBe("Harness switch · Antigravity → Claude Code");
+    expect(switchCfg!.titleKey).toBe("markers.harnessSwitchFromTo");
+    expect(switchCfg!.titleValues).toEqual({ from: "Antigravity", to: "Claude Code" });
     expect(switchCfg!.fixedDefault).toBe(false);
     expect(switchCfg!.ownQuoteBody).toBe(false);
+
+    const unknownHarnessCfg = messageCardConfig(
+      item("system_marker", { source: "harness_switch", payload: "Switched harness: kimi_code -> meiva" }),
+    );
+    expect(unknownHarnessCfg!.titleValues).toEqual({ from: "kimi_code", to: "Meiva" });
+
+    const bareSwitchCfg = messageCardConfig(
+      item("system_marker", { source: "harness_switch", payload: "Switched harness" }),
+    );
+    expect(bareSwitchCfg!.title).toBe("Harness switch");
+    expect(bareSwitchCfg!.titleKey).toBe("markers.harnessSwitch");
+    expect(bareSwitchCfg!.titleValues).toBeUndefined();
 
     const unrecognizedCfg = messageCardConfig(
       item("system_marker", { source: "future_tag", payload: "raw payload" }),

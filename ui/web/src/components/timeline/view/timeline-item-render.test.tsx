@@ -43,7 +43,7 @@ describe("ItemView: agent_chat", () => {
 });
 
 describe("ItemView: agent_code + agent_reasoning", () => {
-  it("agent_code renders PythonCode below a monochrome 'Code' toggle chip without a line count", () => {
+  it("agent_code renders PythonCode below a monochrome 'Tool call' toggle chip without a line count", () => {
     render(
       <TimelineView
         items={[makeItem({ kind: "agent_code", payload: "print(1)" })]}
@@ -51,7 +51,7 @@ describe("ItemView: agent_code + agent_reasoning", () => {
     );
     revealCollapsedCards();
     expect(screen.getByTestId("python-code").textContent).toBe("print(1)");
-    expect(screen.getByText("Code")).toBeTruthy();
+    expect(screen.getByText("Tool call")).toBeTruthy();
     expect(screen.queryByText(/line of code/)).toBeNull();
   });
   it("keeps the highlighter pending, so a code block stays plain source", async () => {

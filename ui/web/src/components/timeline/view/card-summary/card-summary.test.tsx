@@ -154,7 +154,7 @@ describe("CardHeader rich summaries", () => {
     expect(methods).toEqual(["agents.spawn", "files.read", "files.write", "shell.run"]);
   });
 
-  it("agent_code streaming (partial=true, started_at set) → live 'Writing code for'", () => {
+  it("agent_code streaming (partial=true, started_at set) → live 'Writing tool call for'", () => {
     vi.useFakeTimers();
     vi.setSystemTime(T0_MS + 2_000);
     const cItem = item("agent_code", {
@@ -167,10 +167,10 @@ describe("CardHeader rich summaries", () => {
     const { container } = renderWithQuery(
       <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
     );
-    expect(container.textContent).toContain("Writing code for 2s");
+    expect(container.textContent).toContain("Writing tool call for 2s");
   });
 
-  it("agent_code with started_at and ended_at → past-tense 'Wrote code for'", () => {
+  it("agent_code with started_at and ended_at → past-tense 'Wrote tool call for'", () => {
     const cItem = item("agent_code", {
       payload: "x = 1",
       started_at: T0,
@@ -180,13 +180,13 @@ describe("CardHeader rich summaries", () => {
     const { container } = renderWithQuery(
       <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
     );
-    expect(container.textContent).toContain("Wrote code for 5s");
+    expect(container.textContent).toContain("Wrote tool call for 5s");
   });
 
   it("committed 0ms duration → all three inner blocks show a floored timer", () => {
     const cases: [BackendTimelineItem["kind"], string][] = [
       ["agent_reasoning", "Thought for 0.1s"],
-      ["agent_code", "Wrote code for 0.1s"],
+      ["agent_code", "Wrote tool call for 0.1s"],
       ["code_output", "Ran in 0.1s"],
     ];
     for (const [kind, expected] of cases) {
@@ -199,7 +199,7 @@ describe("CardHeader rich summaries", () => {
     }
   });
 
-  it("agent_code without SDK calls or timing falls back to 'Code' without a line count", () => {
+  it("agent_code without SDK calls or timing falls back to 'Tool call' without a line count", () => {
     const cItem = item("agent_code", {
       payload: "x = 1\ny = 2\nz = 3",
     });
@@ -207,7 +207,7 @@ describe("CardHeader rich summaries", () => {
     const { container } = renderWithQuery(
       <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
     );
-    expect(container.textContent).toContain("Code");
+    expect(container.textContent).toContain("Tool call");
     expect(container.textContent).not.toContain("lines");
   });
 
@@ -219,7 +219,7 @@ describe("CardHeader rich summaries", () => {
     const { container } = renderWithQuery(
       <CardHeader item={cItem} config={cfg} expanded={false} onToggle={noop} />,
     );
-    expect(container.textContent).toContain("Code");
+    expect(container.textContent).toContain("Tool call");
     expect(container.textContent).not.toContain("lines");
     expect(container.textContent).not.toContain("files.read");
     expect(container.textContent).not.toContain("shell.run");
