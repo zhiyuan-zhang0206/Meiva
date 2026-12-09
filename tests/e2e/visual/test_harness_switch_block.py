@@ -164,7 +164,10 @@ def test_epoch_history_pages_in_order_with_switch_blocks_as_work_rows(
             row = page.locator(_item_selector(f"e{seq}.sw"))
             assert row.count() == 1
             assert row.locator("xpath=ancestor::*[@data-turn-id]").count() >= 1
-        assert "Harness switch" in page.locator(_item_selector("e2.sw")).inner_text()
+        assert (
+            "Harness switch · Claude Code → Codex"
+            in page.locator(_item_selector("e2.sw")).inner_text()
+        )
     finally:
         page.context.close()
 

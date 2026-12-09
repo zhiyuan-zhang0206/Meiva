@@ -13,7 +13,7 @@ import { orderSdkCalls, type SdkCall } from "@/lib/format/item-summary";
 import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
 import enMessages from "../../../../messages/en";
 
-import { classifyMarker, isSilentMarker } from "./marker-classify";
+import { classifyMarker, HARNESS_SWITCH_SOURCE, isSilentMarker } from "./marker-classify";
 import { parseServerTimestampMs } from "./reasoning-clock";
 
 export type TurnTranslator = (
@@ -163,7 +163,7 @@ export interface TurnSummary {
 function isStandingContextItem(it: BackendTimelineItem): boolean {
   return (
     it.kind === "system_prompt" ||
-    (it.kind === "system_marker" && !it.show_timestamp)
+    (it.kind === "system_marker" && (!it.show_timestamp || it.source === HARNESS_SWITCH_SOURCE))
   );
 }
 

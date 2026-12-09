@@ -222,6 +222,7 @@ export function messageCardConfig(item: BackendTimelineItem): CardConfig | null 
         icon: v.icon,
         title: v.title,
         titleKey: v.titleKey ? `markers.${v.titleKey}` : undefined,
+        titleValues: v.titleValues,
         fixedDefault: false,
         showTimestamp: item.show_timestamp,
         copy: false,

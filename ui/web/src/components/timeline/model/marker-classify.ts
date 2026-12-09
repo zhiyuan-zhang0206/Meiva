@@ -31,9 +31,35 @@ export const MEMORY_SOURCES: ReadonlySet<NoteTag> = new Set<NoteTag>([
   "inherited_memory",
 ]);
 
+export interface HarnessSwitch {
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface ParsedHarnessSwitch extends HarnessSwitch {
+  readonly tail: string;
+  readonly rest: string;
+}
+
+const SWITCH_LINE = /^Switched harness: (\S+) -> (\S+)(.*)$/u;
+const SWITCH_NOTE_LINE = /^\[Harness switched from '([^']+)' to '([^']+)'(.*)\]$/u;
+
+export function parseHarnessSwitch(payload: string): ParsedHarnessSwitch | null {
+  const lineEnd = payload.indexOf("\n");
+  const first = lineEnd === -1 ? payload : payload.slice(0, lineEnd);
+  const match = SWITCH_LINE.exec(first) ?? SWITCH_NOTE_LINE.exec(first);
+  if (!match) return null;
+  return {
+    from: match[1],
+    to: match[2],
+    tail: match[3],
+    rest: lineEnd === -1 ? "" : payload.slice(lineEnd),
+  };
+}
+
 export type MarkerClass =
   | { readonly kind: "lifecycle"; readonly tag: LifecycleTag }
-  | { readonly kind: "harness_switch" }
+  | { readonly kind: "harness_switch"; readonly transition: HarnessSwitch | null }
   | { readonly kind: "memory" }
   | { readonly kind: "background_task" }
   | { readonly kind: "note" }
@@ -51,7 +77,13 @@ export function classifyMarker(source: string | null, payload?: string): MarkerC
   if (source === "background_task" || source === "task-notification") {
     return { kind: "background_task" };
   }
-  if (source === HARNESS_SWITCH_SOURCE) return { kind: "harness_switch" };
+  if (source === HARNESS_SWITCH_SOURCE) {
+    const parsed = parseHarnessSwitch(payload ?? "");
+    return {
+      kind: "harness_switch",
+      transition: parsed && { from: parsed.from, to: parsed.to },
+    };
+  }
   if (source === ARCHIVED_TASK_NOTE) return { kind: "note" };
   if (source !== null && isNoteTag(source)) {
     if (isLifecycleTag(source)) return { kind: "lifecycle", tag: source };

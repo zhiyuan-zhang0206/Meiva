@@ -191,9 +191,9 @@ function CodeSummary({
   const startedAt = itemStartedAtMs(item);
   const duration = itemDurationMs(item);
   if (live && isLiveCode(item) && startedAt !== null) {
-    timing = t("writingCodeFor", { duration: formatDuration(Math.max(0, now - startedAt)) });
+    timing = t("writingToolCallFor", { duration: formatDuration(Math.max(0, now - startedAt)) });
   } else if (duration !== null) {
-    timing = t("wroteCodeFor", { duration: formatDuration(duration) });
+    timing = t("wroteToolCallFor", { duration: formatDuration(duration) });
   }
 
   if (isExternalTool) {
@@ -223,7 +223,7 @@ function CodeSummary({
             ))}
           </>
         ) : (
-          timing ?? t("code")
+          timing ?? t("toolCall")
         )}
       </span>
     </>

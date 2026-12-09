@@ -16,14 +16,22 @@ import { useTranslations } from "next-intl";
 
 import { ChatMarkdown } from "@/components/content/markdown";
 import { cn } from "@/lib/format/utils";
+import { harnessDisplayName } from "@/lib/harness/harness";
 
-import { isSilentEphemeralPayload, type LifecycleTag, type MarkerClass } from "./model/marker-classify";
+import {
+  isSilentEphemeralPayload,
+  parseHarnessSwitch,
+  type HarnessSwitch,
+  type LifecycleTag,
+  type MarkerClass,
+} from "./model/marker-classify";
 
 
 export interface MarkerVisual {
   readonly icon: LucideIcon;
   readonly title: string;
   readonly titleKey?: string;
+  readonly titleValues?: Record<string, string>;
 }
 
 const LIFECYCLE_META: Record<
@@ -42,6 +50,26 @@ const HARNESS_SWITCH_META: MarkerVisual = {
   title: "Harness switch",
   titleKey: "harnessSwitch",
 };
+function harnessSwitchVisual(transition: HarnessSwitch | null): MarkerVisual {
+  if (transition === null) return HARNESS_SWITCH_META;
+  const from = harnessDisplayName(transition.from);
+  const to = harnessDisplayName(transition.to);
+  return {
+    icon: ArrowLeftRight,
+    title: `Harness switch · ${from} → ${to}`,
+    titleKey: "harnessSwitchFromTo",
+    titleValues: { from, to },
+  };
+}
+
+export function harnessSwitchBody(payload: string): string {
+  const parsed = parseHarnessSwitch(payload);
+  if (parsed === null) return payload;
+  const from = harnessDisplayName(parsed.from);
+  const to = harnessDisplayName(parsed.to);
+  return `Switched harness: ${from} → ${to}${parsed.tail}${parsed.rest}`;
+}
+
 const MEMORY_META: MarkerVisual = { icon: NotebookText, title: "Memory", titleKey: "memory" };
 const BACKGROUND_TASK_META: MarkerVisual = {
   icon: Terminal,
@@ -66,7 +94,7 @@ export function markerVisual(cls: MarkerClass): MarkerVisual {
     case "lifecycle":
       return LIFECYCLE_META[cls.tag];
     case "harness_switch":
-      return HARNESS_SWITCH_META;
+      return harnessSwitchVisual(cls.transition);
     case "memory":
       return MEMORY_META;
     case "background_task":

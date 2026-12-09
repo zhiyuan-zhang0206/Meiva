@@ -229,8 +229,32 @@ describe("detail-block duration display", () => {
     expect(settled.getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("starts a block's Worked time at its first turn, not at an earlier harness switch", () => {
+    const t0 = Date.parse("2026-12-09T04:22:00.000Z");
+    const iso = (offsetMs: number) => new Date(t0 + offsetMs).toISOString();
+    render(
+      <TimelineView
+        items={[
+          makeItem({
+            item_id: "e1.sw",
+            kind: "system_marker",
+            source: "harness_switch",
+            payload: "Switched harness: antigravity -> claude_code (claude-sonnet-5-5)",
+            started_at: iso(-22 * 3_600_000),
+            ended_at: iso(-22 * 3_600_000),
+          }),
+          makeItem({ item_id: "e1.1.0", kind: "agent_reasoning", payload: "x", started_at: iso(0), ended_at: iso(3_000) }),
+          makeItem({ item_id: "e1.1.1", kind: "agent_code", source: "Bash", payload: "ls", started_at: iso(3_000), ended_at: iso(3_300) }),
+          makeItem({ item_id: "e1.1.2", kind: "code_output", payload: "ok", started_at: iso(3_300), ended_at: iso(4_000) }),
+          makeItem({ item_id: "e1.1.3", kind: "agent_chat", payload: "done" }),
+        ]}
+      />,
+    );
+    expect(screen.getByTestId("turn-toggle").textContent).toContain("Worked for 4s");
+  });
+
   const runToggle = () => screen.getByTestId("turn-toggle");
-  it("streaming code block inside the active last turn shows a live 'Writing code for'", () => {
+  it("streaming code block inside the active last turn shows a live 'Writing tool call for'", () => {
     setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
@@ -250,7 +274,7 @@ describe("detail-block duration display", () => {
       />,
     );
     expect(runToggle().getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText(/Writing code for/)).toBeTruthy();
+    expect(screen.getByText(/Writing tool call for/)).toBeTruthy();
   });
   it("active last turn header shows the unified 'Working' header and no inner scrollport", () => {
     setUserSettings({ "display.expand_working_block": true });

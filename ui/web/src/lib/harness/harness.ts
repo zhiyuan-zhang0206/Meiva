@@ -32,6 +32,11 @@ export function harnessLabel(harness: Harness): string {
   }
 }
 
+export function harnessDisplayName(value: string): string {
+  const harness = HARNESSES.find((known) => known === value);
+  return harness === undefined ? value : harnessLabel(harness);
+}
+
 // meiva:note
 // The probe's rows completed to one row per known harness. A harness the gateway did not answer for is `unknown` - never `unavailable` - and the built-in runtime stays selectable because the process that would run it is the one asking.
 // meiva:link ui/web/src/docs/frontend-components/creation-availability/creation-availability.md
