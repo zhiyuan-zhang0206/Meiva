@@ -20,8 +20,8 @@ from typing import Protocol
 
 from base.daemon.schedules.inputs import ScheduleInputs
 from base.host.env.harness.convergence import CommandResult
-from base.lm.harness.claude import SECRET_ENV_NAMES
 from base.host.env.harness_binaries import locate_harness_binary, with_harness_path
+from base.lm.harness.claude import OAUTH_TOKEN_ENV, SECRET_ENV_NAMES
 from schedules.jobs.telemetry_event import emit_system_event
 from schedules.plans.harness.claude_keepalive import (
     KEEPALIVE_PROMPT,
@@ -32,18 +32,13 @@ from schedules.plans.harness.claude_keepalive import (
     decide_run,
     decide_without_run,
     keepalive_argv,
-    logged_in,
     login_status_argv,
+    read_login_status,
+    warn_on_expiry,
 )
 
 PROCESS_NAME = "claude-auth-keepalive"
 _EVENT_NAME = "claude_auth_keepalive_round"
-
-# meiva:note
-# The credential variables the claude launcher already names (`SECRET_ENV_NAMES`) plus the one it
-# does not: `ANTHROPIC_AUTH_TOKEN`. Any of them in the child environment makes the CLI use it instead
-# of the subscription login, so the keepalive would refresh nothing and bill the API.
-_CREDENTIAL_ENV_NAMES = (*SECRET_ENV_NAMES, "ANTHROPIC_AUTH_TOKEN")
 
 
 class CommandRunner(Protocol):
@@ -96,8 +91,10 @@ def locate_claude(user_home: Path, env: Mapping[str, str]) -> str | None:
     return found
 
 
+# meiva:link schedules/README.md
 def _decide(
     *,
+    now: datetime,
     user_home: Path,
     base_env: Mapping[str, str],
     is_production: bool,
@@ -106,10 +103,12 @@ def _decide(
 ) -> KeepaliveDecision:
     if not is_production:
         return decide_without_run("non_production")
+    if base_env.get(OAUTH_TOKEN_ENV):
+        return decide_without_run("oauth_token_configured")
     env = {
         name: value
         for name, value in with_harness_path(base_env, home=user_home).items()
-        if name not in _CREDENTIAL_ENV_NAMES
+        if name not in SECRET_ENV_NAMES
     }
     claude = locate(user_home, env)
     if claude is None:
@@ -117,8 +116,12 @@ def _decide(
     status = run_command(
         login_status_argv(claude), timeout=STATUS_TIMEOUT_S, env=env, cwd=user_home, stdin=None
     )
-    if logged_in(status.stdout) is False:
+    login = read_login_status(status.stdout)
+    if login.logged_in is False:
         return decide_without_run("not_logged_in")
+    expires_at = login.expires_at
+    if expires_at is not None and expires_at <= now:
+        return warn_on_expiry(decide_without_run("login_expired"), expires_at, now=now)
     result = run_command(
         keepalive_argv(claude),
         timeout=KEEPALIVE_TIMEOUT_S,
@@ -126,7 +129,9 @@ def _decide(
         cwd=user_home,
         stdin=KEEPALIVE_PROMPT,
     )
-    return decide_run(result.exit_code, result.stdout, result.stderr)
+    return warn_on_expiry(
+        decide_run(result.exit_code, result.stdout, result.stderr), expires_at, now=now
+    )
 
 
 def execute_round(
@@ -141,6 +146,7 @@ def execute_round(
     run_command: CommandRunner,
 ) -> None:
     decision = _decide(
+        now=slot,
         user_home=user_home,
         base_env=base_env,
         is_production=is_production,

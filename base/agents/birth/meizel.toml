@@ -1,7 +1,8 @@
-exports = ["creation_identity.py", "fork_source.py", "harness.py", "harness_credentials.py", "harness_model_probe.py", "spawn.py", "transaction.py"]
+exports = ["creation_identity.py", "fork_source.py", "harness.py", "harness_cli_login.py", "harness_credentials.py", "harness_model_probe.py", "spawn.py", "transaction.py"]
 
 [uses]
-"harness.py" = ["harness_credentials.py", "harness_model_probe.py"]
+"harness.py" = ["harness_cli_login.py", "harness_credentials.py", "harness_model_probe.py"]
+"harness_cli_login.py" = ["harness_credentials.py", "harness_model_probe.py"]
 "spawn.py" = ["fork_source.py", "transaction.py"]
 "transaction.py" = ["creation_identity.py", "fork_source.py", "harness.py"]
 

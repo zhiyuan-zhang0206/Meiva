@@ -11,7 +11,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from itertools import pairwise
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -32,8 +32,8 @@ from schedules.plans.harness.claude_keepalive import (
     decide_run,
     decide_without_run,
     keepalive_argv,
-    logged_in,
     login_status_argv,
+    read_login_status,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -102,7 +102,7 @@ def test_the_round_never_names_an_oauth_endpoint_or_a_credentials_path() -> None
     ],
 )
 def test_logged_in_reads_only_the_boolean_flag(stdout: str, expected: bool | None) -> None:
-    assert logged_in(stdout) is expected
+    assert read_login_status(stdout).logged_in is expected
 
 
 def test_failure_log_keeps_the_last_lines_and_masks_credentials() -> None:
@@ -122,8 +122,9 @@ def test_failure_log_keeps_the_last_lines_and_masks_credentials() -> None:
 
 
 def test_decide_without_run_reasons() -> None:
-    assert decide_without_run("non_production").status == "skipped"
-    for reason in ("claude_not_found", "not_logged_in"):
+    for reason in ("non_production", "oauth_token_configured"):
+        assert decide_without_run(reason).status == "skipped"
+    for reason in ("claude_not_found", "not_logged_in", "login_expired"):
         decision = decide_without_run(reason)
         assert decision.status == "failed"
         assert decision.telemetry_payload == {"status": "failed", "reason": reason}
@@ -301,7 +302,7 @@ def test_credential_variables_never_reach_either_child_and_cwd_is_neutral(
             "PATH": "/usr/bin:/bin",
             "ANTHROPIC_API_KEY": "k1",
             "ANTHROPIC_AUTH_TOKEN": "k2",
-            "CLAUDE_CODE_OAUTH_TOKEN": "k3",
+            "CLAUDE_CODE_OAUTH_TOKEN": "",
             "KEEP_ME": "yes",
         },
         is_production=True,
@@ -444,3 +445,125 @@ def test_schedule_script_once_flag_skips_on_a_non_production_home(tmp_path: Path
     )
     assert done.returncode == 0, done.stderr
     assert "claude-auth-keepalive: skipped: non-production identity" in done.stdout
+
+
+def _status_expiring_in(left: timedelta) -> CommandResult:
+    expires = (_SLOT + left).isoformat().replace("+00:00", "Z")
+    return CommandResult(0, json.dumps({"loggedIn": True, "loginExpiresAt": expires}), "")
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        (
+            '{"loggedIn": true, "loginExpiresAt": "2026-12-17T22:36:27.737Z"}',
+            datetime(2026, 12, 17, 22, 36, 27, 737000, tzinfo=UTC),
+        ),
+        ('{"loggedIn": true, "loginExpiresAt": null}', None),
+        ('{"loggedIn": true, "loginExpiresAt": "2026-12-17T22:36:27"}', None),
+        ('{"loggedIn": true, "loginExpiresAt": "soon"}', None),
+        ("not json", None),
+    ],
+)
+def test_login_expiry_reads_only_a_zoned_timestamp(stdout: str, expected: datetime | None) -> None:
+    assert read_login_status(stdout).expires_at == expected
+
+
+def test_a_login_ending_within_seven_days_is_warned_about_and_still_kept_alive(
+    database: Database,
+    machine_identity: MachineIdentityReader,
+    emitted_events: EmittedEvents,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    status = _status_expiring_in(timedelta(days=6, hours=3))
+    calls = _Calls([status, CommandResult(0, "ok", "")])
+    _run(
+        _inputs(database, machine_identity, emitted_events, tmp_path),
+        tmp_path,
+        production=True,
+        locate=_locate_found,
+        calls=calls,
+    )
+
+    assert calls.argvs == [login_status_argv(_CLAUDE), keepalive_argv(_CLAUDE)]
+    out = capsys.readouterr().out
+    assert "WARNING" in out
+    assert "in 6d 3h" in out
+    assert "claude auth login" in out
+    (event,) = emitted_events.named("claude_auth_keepalive_round")
+    assert event.attributes == {
+        "status": "ok",
+        "exit_code": 0,
+        "expires_soon": True,
+        "login_expires_at": (_SLOT + timedelta(days=6, hours=3)).isoformat(),
+    }
+
+
+def test_a_login_further_out_than_seven_days_is_not_warned_about(
+    database: Database,
+    machine_identity: MachineIdentityReader,
+    emitted_events: EmittedEvents,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls = _Calls([_status_expiring_in(timedelta(days=7, seconds=1)), CommandResult(0, "ok", "")])
+    _run(
+        _inputs(database, machine_identity, emitted_events, tmp_path),
+        tmp_path,
+        production=True,
+        locate=_locate_found,
+        calls=calls,
+    )
+
+    assert "WARNING" not in capsys.readouterr().out
+    (event,) = emitted_events.named("claude_auth_keepalive_round")
+    assert event.attributes == {"status": "ok", "exit_code": 0}
+
+
+def test_an_expired_login_fails_the_round_without_a_model_call(
+    database: Database,
+    machine_identity: MachineIdentityReader,
+    emitted_events: EmittedEvents,
+    tmp_path: Path,
+) -> None:
+    calls = _Calls([_status_expiring_in(timedelta(minutes=-1))])
+    _run(
+        _inputs(database, machine_identity, emitted_events, tmp_path),
+        tmp_path,
+        production=True,
+        locate=_locate_found,
+        calls=calls,
+    )
+
+    assert calls.argvs == [login_status_argv(_CLAUDE)]
+    (event,) = emitted_events.named("claude_auth_keepalive_round")
+    assert event.attributes["reason"] == "login_expired"
+    assert event.attributes["expires_soon"] is True
+
+
+def test_a_configured_subscription_token_skips_the_round(
+    database: Database,
+    machine_identity: MachineIdentityReader,
+    emitted_events: EmittedEvents,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls = _Calls([])
+    execute_round(
+        _SLOT,
+        None,
+        inputs=_inputs(database, machine_identity, emitted_events, tmp_path),
+        user_home=tmp_path / "user",
+        base_env={"PATH": "/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN": _FAKE_KEY},
+        is_production=True,
+        locate=_locate_found,
+        run_command=calls,
+    )
+
+    assert calls.argvs == []
+    out = capsys.readouterr().out
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in out
+    assert _FAKE_KEY not in out
+    (event,) = emitted_events.named("claude_auth_keepalive_round")
+    assert event.attributes == {"status": "skipped", "reason": "oauth_token_configured"}

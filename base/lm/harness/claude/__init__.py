@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from base.lm.harness.cancel import CancelReport
 from base.lm.harness.claude.auth import (
+    OAUTH_TOKEN_ENV,
     SECRET_ENV_NAMES,
     AuthConfig,
     AuthMode,
     MissingApiKeyError,
     build_env,
-    describe_auth,
 )
 from base.lm.harness.claude.config import DEFAULT_MODEL, BridgeConfig
 from base.lm.harness.session import SessionTotals
@@ -19,6 +19,7 @@ from base.lm.harness.session import SessionTotals
 # meiva:link base/lm/harness/claude/docs/claude.md
 __all__ = [
     "DEFAULT_MODEL",
+    "OAUTH_TOKEN_ENV",
     "SECRET_ENV_NAMES",
     "AuthConfig",
     "AuthMode",
@@ -27,5 +28,4 @@ __all__ = [
     "MissingApiKeyError",
     "SessionTotals",
     "build_env",
-    "describe_auth",
 ]

@@ -8,6 +8,7 @@ from dataclasses import replace
 from functools import cache, partial
 from pathlib import Path
 
+from base.agents.birth.harness_credentials import subscription_credentials
 from base.agents.context.clients import ClientSet
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import Harness
@@ -92,7 +93,10 @@ def host_policy(
         ),
         max_concurrent_turns=daemon.host_max_concurrent_turns,
         provider_keys=keys,
-        harness_environ=child_env(config.process_environment()),
+        harness_environ={
+            **child_env(config.process_environment()),
+            **subscription_credentials(config.process_environment()),
+        },
         environ=config.process_environment(),
         rng=rng,
         pid=pid,

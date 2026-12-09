@@ -88,7 +88,12 @@ and requires both an explicit `MEIVA_TIMEZONE` and at least one recipient; see [
   access token expire (the `meiva_usage` Claude card then waits on it) and eventually lose the login.
   The schedule never calls the OAuth refresh endpoint and never reads or writes a credentials file:
   the refresh token is single-use and a second refresher would race a running CLI for it. It checks
-  `claude auth status --json` first and makes no model call when `loggedIn` is false. Both child processes run in the user home's directory with
+  `claude auth status --json` first and makes no model call when `loggedIn` is false or its `loginExpiresAt` has passed (`login_expired`).
+  That expiry is the hard end of the interactive login, which no refresh moves: a round whose login ends within seven days prints a
+  `WARNING` line and emits `expires_soon=true` with `login_expires_at`, so the user hears it before the sessions stop (seven days at the
+  six-hour cadence is 28 warning rounds, enough to reach a user away for most of a week; a fresh login lasts 30-45 days, so it never warns). A machine whose
+  environment carries `CLAUDE_CODE_OAUTH_TOKEN` (the cluster-pinned `claude setup-token` token every session then signs in with) skips the
+  round (`oauth_token_configured`): that token does not rotate, and the interactive login is no longer the one in use. Both child processes run in the user home's directory with
   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` removed from their environment, so the CLI
   uses the subscription login (and bills no API key) and loads no project settings from the schedule's working directory. A round never
   raises: a missing executable (`claude_not_found`), a logged-out machine (`not_logged_in`), a

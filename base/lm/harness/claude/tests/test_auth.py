@@ -9,21 +9,45 @@ from base.lm.harness.claude.auth import (
     AuthMode,
     MissingApiKeyError,
     build_env,
-    describe_auth,
 )
 
 SAMPLE_KEY = "sk-ant-sample-value"
 
 
-def test_oauth_blanks_both_credential_variables() -> None:
+SAMPLE_TOKEN = "sk-ant-oat01-sample-subscription-token"  # noqa: S105 — test fixture, not a real credential
+
+
+def test_oauth_blanks_every_credential_variable() -> None:
     env = build_env(
-        {"ANTHROPIC_API_KEY": SAMPLE_KEY, "CLAUDE_CODE_OAUTH_TOKEN": "tok", "PATH": "/bin"},
+        {
+            "ANTHROPIC_API_KEY": SAMPLE_KEY,
+            "ANTHROPIC_AUTH_TOKEN": "bearer",
+            "CLAUDE_CODE_OAUTH_TOKEN": "tok",
+            "PATH": "/bin",
+        },
         AuthConfig(),
         host={},
     )
     assert env["ANTHROPIC_API_KEY"] == ""
+    assert env["ANTHROPIC_AUTH_TOKEN"] == ""
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
     assert env["PATH"] == "/bin", "the caller's environment view still rides along"
+
+
+# meiva:link base/lm/harness/claude/docs/claude.md
+def test_oauth_hands_the_configured_subscription_token_and_no_billing_key() -> None:
+    env = build_env(
+        {"PATH": "/bin"},
+        AuthConfig(),
+        host={
+            "CLAUDE_CODE_OAUTH_TOKEN": SAMPLE_TOKEN,
+            "ANTHROPIC_API_KEY": SAMPLE_KEY,
+            "ANTHROPIC_AUTH_TOKEN": "bearer",
+        },
+    )
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == SAMPLE_TOKEN
+    assert env["ANTHROPIC_API_KEY"] == ""
+    assert env["ANTHROPIC_AUTH_TOKEN"] == ""
 
 
 # meiva:note
@@ -62,7 +86,7 @@ def test_api_key_mode_passes_exactly_one_secret() -> None:
     env = build_env(
         {"CLAUDE_CODE_OAUTH_TOKEN": "tok"},
         AuthConfig(mode=AuthMode.API_KEY),
-        host={"ANTHROPIC_API_KEY": SAMPLE_KEY},
+        host={"ANTHROPIC_API_KEY": SAMPLE_KEY, "CLAUDE_CODE_OAUTH_TOKEN": SAMPLE_TOKEN},
     )
     assert env["ANTHROPIC_API_KEY"] == SAMPLE_KEY
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
@@ -77,12 +101,6 @@ def test_config_dir_is_forwarded_only_when_asked() -> None:
     assert "CLAUDE_CONFIG_DIR" not in build_env({}, AuthConfig(), host={})
     env = build_env({}, AuthConfig(config_dir=Path("/workspace/claude-config")), host={})
     assert env["CLAUDE_CONFIG_DIR"] == "/workspace/claude-config"
-
-
-def test_describe_never_contains_the_secret() -> None:
-    described = describe_auth(AuthConfig(), {"ANTHROPIC_API_KEY": SAMPLE_KEY})
-    assert described == {"mode": "oauth", "config_dir": "default", "api_key_present": True}
-    assert SAMPLE_KEY not in repr(described)
 
 
 # meiva:note

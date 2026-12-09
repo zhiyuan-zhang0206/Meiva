@@ -604,6 +604,25 @@ class LmSettings(EnvSettings):
         },
     )
 
+    claude_code_oauth_token: SecretStr | None = Field(
+        title="Claude Code subscription token",
+        default=None,
+        alias="CLAUDE_CODE_OAUTH_TOKEN",
+        description=(
+            "The one-year subscription token `claude setup-token` prints. Set = every machine's "
+            "Claude Code sessions sign in with it instead of the machine's own `claude auth "
+            "login`, which expires on its own after 30-45 days. Empty = each machine uses its "
+            "own login."
+        ),
+        json_schema_extra={
+            "help_text": "Run `claude setup-token` once on any machine and paste the token here.",
+            "restart_required": "agent",
+            "writable": True,
+            "sensitive": True,
+            "scope": "cluster-pinned",
+        },
+    )
+
     anthropic_workspace_id: str | None = Field(
         title="Anthropic Workspace ID",
         default=None,
