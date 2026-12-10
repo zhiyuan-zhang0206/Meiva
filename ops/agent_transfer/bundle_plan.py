@@ -115,6 +115,15 @@ def check_workspace_limits(
     return files_count, total_bytes
 
 
+def _describe_bundle_parts(manifest: WorkspaceBundleManifest, tar_bytes: int) -> str:
+    parts = [f"the workspace tar of {tar_bytes} bytes"]
+    for record in manifest.harness_transfers:
+        size = sum(len(file.content_b64) for file in record.files)
+        kind = "history only" if record.history_only else "whole session"
+        parts.append(f"{record.harness} files of {size} bytes ({kind})")
+    return ", ".join(parts)
+
+
 # meiva:note
 # Frame `(manifest, tar_bytes)` into a self-verifying `MEIVA_WS_V1` byte stream:
 # `BUNDLE_MAGIC + uint32_be(len(manifest_json)) + manifest_json + tar_bytes`.
@@ -133,7 +142,9 @@ def encode_bundle(
     check_preparation_journal(manifest, limits=limits)
     manifest_bytes = manifest.model_dump_json().encode("utf-8")
     stream = BUNDLE_MAGIC + len(manifest_bytes).to_bytes(4, "big") + manifest_bytes + tar_bytes
-    check_bundle_stream_size(len(stream), limits=limits)
+    check_bundle_stream_size(
+        len(stream), limits=limits, parts=_describe_bundle_parts(manifest, len(tar_bytes))
+    )
     return stream
 
 

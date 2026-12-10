@@ -34,6 +34,16 @@ and outcome. A committed result remains queryable after later moves.
   matching ticket's private target staging while the original placement and
   expected local generation still hold. A new attempt uses a new key.
 
+A runner keeps working after the gateway stops waiting for it, so a timeout
+says nothing about a step's outcome. Staging and promoting ask a second time
+after a timeout: the repeat queues behind the first run on the runner's
+workspace lock and answers from what it recorded. A step that is still running
+after that leaves the transfer unresolved; `503` then names the state: before
+the cutover, "unresolved", after it, "committed" with the placement already on
+the target. In both, retrying with the same operation key is the poll that reads
+the result, and the CLI says the same when its own wait (120 s) ends without
+an answer.
+
 If an RPC or database commit returns an uncertain result, the gateway consults
 PostgreSQL. A confirmed commit continues forward. A `PREPARED` attempt can
 transition to `ABORTED` only while the original source placement holds and no
@@ -96,9 +106,24 @@ decision, both runners retain what they have and a retry uses the same key.
    intent. Once ready and launched, finalization removes the ticket's target
    backup and retires the matching source workspace and carried registry
    records. Unsupported or missing provider transcripts stay on the source and
-   are included in `harnesses_not_transferred`. Any pending provider-native
-   background work follows the [background-work recovery
-   contract](../../../base/lm/harness/docs/background-work.md).
+   are included in `harnesses_not_transferred`.
+
+   Only the session of the agent's current harness moves whole. The session
+   of any other harness, an earlier epoch, moves as history only: the one
+   record file the timeline reads for it (an Antigravity brain's `logs`
+   directory, Claude Code's transcript, Codex's rollout), so `timeline --epoch
+   previous` reads the same history on the target. Its resume state
+   (conversation databases, scratch and tool output, session subdirectories,
+   Codex's state rows) and its registry record stay on the source, the
+   harness is named in `harnesses_not_transferred`, and the target makes no
+   record for it: a switch back there starts a fresh session. This keeps the
+   bundle to what the target can use; an old Antigravity session of several
+   hundred MB no longer counts against the transfer ceilings. A refusal for
+   size breaks the stream down into the workspace tar and each harness's
+   files.
+
+   Any pending provider-native background work follows the [background-work
+   recovery contract](../../../base/lm/harness/docs/background-work.md).
 
 ## Placement and local action fences
 

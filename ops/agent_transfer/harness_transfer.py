@@ -57,6 +57,8 @@ def _collect_claude_files(
     session_id: str,
     files: list[HarnessTransferFile],
     extra: dict[str, object],
+    *,
+    history_only: bool,
 ) -> None:
     from_slug = claude_project_slug(from_cwd)
     extra["from_slug"] = from_slug
@@ -74,7 +76,7 @@ def _collect_claude_files(
             _log.warning("failed to read claude transcript %s", transcript_file, exc_info=True)
 
     session_sub_dir = claude_projects_dir / session_id
-    if session_sub_dir.is_dir():
+    if session_sub_dir.is_dir() and not history_only:
         for root, _, filenames in os.walk(session_sub_dir):
             for fn in sorted(filenames):
                 fp = Path(root) / fn
@@ -221,19 +223,26 @@ def _collect_codex_files(
     session_id: str,
     files: list[HarnessTransferFile],
     extra: dict[str, object],
+    *,
+    history_only: bool,
 ) -> None:
     root = (u_home / ".codex").resolve()
     if not root.exists():
         return
     try:
         with _codex_session_lock(root, session_id):
-            _seal_codex_session(root, session_id, files, extra)
+            _seal_codex_session(root, session_id, files, extra, history_only=history_only)
     except (OSError, UnicodeError, sqlite3.Error) as exc:
         raise WorkspaceTransferError(f"Cannot seal Codex session {session_id}: {exc}") from exc
 
 
 def _seal_codex_session(
-    root: Path, session_id: str, files: list[HarnessTransferFile], extra: dict[str, object]
+    root: Path,
+    session_id: str,
+    files: list[HarnessTransferFile],
+    extra: dict[str, object],
+    *,
+    history_only: bool,
 ) -> None:
     thread = _query_codex_thread_row(root / "state_5.sqlite", session_id)
     rollout = _find_codex_rollout(root, session_id, thread)
@@ -247,6 +256,8 @@ def _seal_codex_session(
         )
     )
     extra["rel_rollout"] = relative
+    if history_only:
+        return
     if thread is not None:
         extra["thread_row"] = thread
     index = _read_codex_index(root / "session_index.jsonl")
@@ -263,14 +274,21 @@ def _seal_codex_session(
 # ($MEIVA_HOME/harness/sessions/{agent_id}.{harness}.json) with the transcript files of its CLI
 # from the user's home directory, one immutable `HarnessTransferPayload` per harness, for the
 # workspace transfer bundle. A record is carried only when its transcript was found: a pointer to a
-# transcript that did not come along would resume nothing. The other harnesses, those with no
-# transcript support (`_TRANSFERABLE` names the ones with a collector) or whose transcript is
-# missing, are returned by name so the transfer can say they stayed behind, and their records stay
-# where they are.
+# transcript that did not come along would resume nothing.
+#
+# Only the session of `current_harness` is carried whole, because only it is resumed on the target.
+# The session of any other harness (the agent's earlier epochs) is carried as `history_only`: just the
+# record file the timeline reads for that epoch, so `timeline --epoch previous` still shows it on the
+# target, without the CLI's resume state (the conversation databases, scratch and tool output, which
+# can be hundreds of MB and are the bulk of an old Antigravity session). Its registry record stays on
+# the source with that resume state, so it is also named in the second list, as are the harnesses
+# with no transcript support (`_TRANSFERABLE` names the ones with a collector) or whose transcript
+# is missing.
 def collect_harness_transfers(
     *,
     home: Path,
     agent_id: int,
+    current_harness: str,
     user_home: Path | None = None,
 ) -> tuple[list[HarnessTransferPayload], list[str]]:
     try:
@@ -283,10 +301,11 @@ def collect_harness_transfers(
     carried: list[HarnessTransferPayload] = []
     left_behind: list[str] = []
     for record in records:
-        payload = _collect_one(record, home=home, u_home=u_home)
-        if payload is None:
+        history_only = record.harness != current_harness
+        payload = _collect_one(record, home=home, u_home=u_home, history_only=history_only)
+        if payload is None or history_only:
             left_behind.append(record.harness)
-        else:
+        if payload is not None:
             carried.append(payload)
     return carried, left_behind
 
@@ -295,7 +314,7 @@ _TRANSFERABLE = ("claude_code", "antigravity", "codex")
 
 
 def _collect_one(
-    record: SessionRecord, *, home: Path, u_home: Path
+    record: SessionRecord, *, home: Path, u_home: Path, history_only: bool
 ) -> HarnessTransferPayload | None:
     if record.harness not in _TRANSFERABLE or not record.session_id:
         return None
@@ -307,16 +326,22 @@ def _collect_one(
     files: list[HarnessTransferFile] = []
     extra: dict[str, object] = {}
     if record.harness == "claude_code":
-        _collect_claude_files(u_home, from_cwd, record.session_id, files, extra)
+        _collect_claude_files(
+            u_home, from_cwd, record.session_id, files, extra, history_only=history_only
+        )
     elif record.harness == "antigravity":
-        collect_antigravity_files(u_home, record.session_id, files)
+        collect_antigravity_files(u_home, record.session_id, files, history_only=history_only)
     else:
-        _collect_codex_files(u_home, record.session_id, files, extra)
+        _collect_codex_files(u_home, record.session_id, files, extra, history_only=history_only)
     if not files and not extra:
         return None
     _ = extra.setdefault("from_cwd", from_cwd)
     return HarnessTransferPayload(
-        harness=record.harness, session_record=session_record, files=files, extra=extra
+        harness=record.harness,
+        session_record=session_record,
+        files=files,
+        extra=extra,
+        history_only=history_only,
     )
 
 
@@ -663,7 +688,8 @@ def _dispatch_harness_apply(
 # meiva:note
 # Restore an external harness session record and its transcript files on `to_machine`,
 # rewriting workspace paths in `cwd`, directory slugs, and index references so the external
-# CLI seamlessly resumes history from its new location.
+# CLI seamlessly resumes history from its new location. A `history_only` payload restores the
+# transcript files and no record: there is nothing on the target to resume, so no pointer is made.
 def apply_harness_transfer(
     *,
     home: Path,
@@ -685,6 +711,8 @@ def apply_harness_transfer(
     u_home = user_home if user_home is not None else home.parent
 
     _dispatch_harness_apply(payload.harness, u_home, payload, from_cwd, to_cwd)
+    if payload.history_only:
+        return
     registry = FileSessionRegistry(paths.harness_sessions_dir(home=home))
     registry.save(replace(record, cwd=to_cwd))
     fsync_parent(registry.path(record.agent_id, record.harness))

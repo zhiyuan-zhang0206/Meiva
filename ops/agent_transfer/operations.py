@@ -89,6 +89,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 class _ExportFence:
     machine: str
     status: str
+    harness: str
     session_index: int
     fork_harness: str | None
 
@@ -103,7 +104,7 @@ def _verify_export_fence(
         fence = query_one(
             conn,
             _ExportFence,
-            "SELECT machine, status, session_index, "
+            "SELECT machine, status, harness, session_index, "
             "CASE WHEN to_jsonb(m)->>'fork_source_kind' = 'external' "
             "THEN to_jsonb(m)->>'fork_source_harness' "
             "WHEN starts_with(m.fork_source_checkpoint_id, %s) THEN "
@@ -170,7 +171,7 @@ def _pack_source_export(
             "the retained PTY daemon does not support it"
         )
     harness_transfers, not_transferred = collect_harness_transfers(
-        home=home, agent_id=request.agent_id
+        home=home, agent_id=request.agent_id, current_harness=fence.harness
     )
     if fence.fork_harness is not None and not any(
         transfer.harness == fence.fork_harness and transfer.files for transfer in harness_transfers
@@ -404,7 +405,11 @@ def import_workspace_op(
                 (
                     ticket.bound_staging_digest(),
                     Jsonb(receipt.model_dump(mode="json")),
-                    [record.harness for record in manifest.harness_transfers],
+                    [
+                        record.harness
+                        for record in manifest.harness_transfers
+                        if not record.history_only
+                    ],
                     ticket.transfer_id,
                 ),
             )
@@ -439,7 +444,14 @@ def promote_workspace_op(
         manifest = local.promote(ticket.transfer_id, digest=ticket.source_digest, limits=limits)
         restored = local.restored_harnesses(ticket.transfer_id)
         for harness_transfer in manifest.harness_transfers:
-            if harness_transfer.harness not in restored:
+            if harness_transfer.history_only:
+                apply_harness_transfer(
+                    home=runner.home,
+                    payload=harness_transfer,
+                    to_machine=runner.machine,
+                    agent_id=payload.agent_id,
+                )
+            elif harness_transfer.harness not in restored:
                 apply_harness_transfer(
                     home=runner.home,
                     payload=harness_transfer,
