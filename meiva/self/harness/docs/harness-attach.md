@@ -101,9 +101,8 @@ The reason is kept in the install slot (`mark_load_failed`), the SDK's existing
 "attempted and failed, do not retry" memory, so a dead session is not re-probed
 on every attribute read. Two concurrent first reads cannot build two attachments
 either: `ExternalAttachment.open` holds a process-wide non-blocking lock and
-refuses the second. `ExternalAttachment.close()` runs from `atexit`: it flushes
-the turn's events, seals the participant, delivers telemetry, and only then
-detaches.
+refuses the second. `ExternalAttachment.close()` runs from `atexit`: it closes
+admission, seals the participant, delivers telemetry, and only then detaches.
 
 ## What admission checks
 

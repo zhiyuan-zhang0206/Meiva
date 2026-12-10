@@ -27,7 +27,6 @@ _NATIVE = (
     "agent.checkpoint",
     "agent.state",
     "agent.hooks",
-    "base.agents.context.external_attachment.plugin_state_codec",
     "base.agents.context.external_attachment.state_schema",
     "langgraph",
 )
