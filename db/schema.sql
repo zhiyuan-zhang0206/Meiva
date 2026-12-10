@@ -379,10 +379,25 @@ CREATE TABLE runtime_source_facts (
     fact_key TEXT NOT NULL,
     content_digest TEXT NOT NULL,
     source_offset BIGINT NOT NULL CHECK (source_offset >= 0),
+    retired_record_witness BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (binding_id, source_kind, fact_key),
     FOREIGN KEY (binding_id, source_kind)
         REFERENCES public.runtime_source_watermarks (binding_id, source_kind) ON DELETE CASCADE
 );
+
+CREATE TABLE public.runtime_record_input_bindings (
+    binding_id UUID NOT NULL REFERENCES public.runtime_record_bindings(binding_id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    original_offset BIGINT NOT NULL CHECK (original_offset >= 0),
+    current_offset BIGINT CHECK (current_offset >= 0),
+    row_digest TEXT CHECK (length(row_digest) = 64),
+    pending BOOLEAN NOT NULL DEFAULT TRUE,
+    PRIMARY KEY (binding_id, key, original_offset),
+    CHECK ((current_offset IS NULL) = (row_digest IS NULL))
+);
+
+CREATE INDEX runtime_record_input_bindings_pending
+    ON public.runtime_record_input_bindings (binding_id) WHERE pending;
 
 CREATE TABLE runtime_record_usage_pending (
     binding_id UUID NOT NULL REFERENCES public.runtime_record_bindings(binding_id) ON DELETE CASCADE,
@@ -411,9 +426,11 @@ BEGIN
         GRANT SELECT, INSERT, UPDATE ON
             public.runtime_record_bindings, public.runtime_source_watermarks TO meiva_runner;
         GRANT SELECT, INSERT ON public.runtime_source_seals, public.runtime_source_facts TO meiva_runner;
-        GRANT UPDATE (content_digest) ON public.runtime_source_facts TO meiva_runner;
+        GRANT UPDATE (content_digest, source_offset, retired_record_witness) ON public.runtime_source_facts TO meiva_runner;
         GRANT SELECT, INSERT, DELETE ON public.runtime_record_usage_pending TO meiva_runner;
+        GRANT UPDATE (cut_position, fact_offsets) ON public.runtime_record_usage_pending TO meiva_runner;
         GRANT SELECT, INSERT, DELETE ON public.runtime_record_refresh_intents TO meiva_runner;
+        GRANT SELECT, INSERT, UPDATE ON public.runtime_record_input_bindings TO meiva_runner;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'meiva_gateway') THEN
         GRANT SELECT, INSERT, UPDATE, DELETE ON
@@ -421,6 +438,8 @@ BEGIN
             public.runtime_source_seals, public.runtime_source_facts,
             public.runtime_record_refresh_intents TO meiva_gateway;
         GRANT SELECT, INSERT, UPDATE, DELETE ON public.runtime_record_usage_pending TO meiva_gateway;
+        REVOKE INSERT, UPDATE, DELETE ON public.runtime_record_input_bindings FROM meiva_gateway;
+        GRANT SELECT ON public.runtime_record_input_bindings TO meiva_gateway;
     END IF;
 END $$;
 
@@ -518,6 +537,7 @@ CREATE TABLE IF NOT EXISTS public.agent_runtime_events (
     started_at TIMESTAMPTZ,
     ended_at TIMESTAMPTZ,
     turn_anchor JSONB,
+    record_body_unavailable BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (agent_id, seq),
     UNIQUE (agent_id, source_key),
     FOREIGN KEY (agent_id, epoch) REFERENCES public.agent_harness_epochs(agent_id, seq)
@@ -679,9 +699,11 @@ BEGIN
        AND OLD.status <> 'pending' THEN
         RAISE EXCEPTION 'runtime usage evidence can be resolved once for its original call';
     END IF;
-    IF OLD.seal_id IS NOT NULL
-       AND (OLD.binding_id, OLD.seal_id, OLD.record_start)
-           IS DISTINCT FROM (NEW.binding_id, NEW.seal_id, NEW.record_start) THEN
+    IF OLD.seal_id IS NOT NULL AND (
+        (OLD.binding_id, OLD.seal_id) IS DISTINCT FROM (NEW.binding_id, NEW.seal_id)
+        OR (OLD.record_start IS DISTINCT FROM NEW.record_start
+            AND (OLD.status <> 'pending' OR NEW.status <> 'pending'))
+    ) THEN
         RAISE EXCEPTION 'runtime usage evidence already belongs to a seal';
     END IF;
     RETURN NEW;
@@ -751,6 +773,8 @@ BEGIN
             public.agent_runtime_effects TO meiva_runner;
         GRANT UPDATE (last_no, contiguous_acked) ON public.agent_runtime_effect_cursors TO meiva_runner;
         GRANT UPDATE (state) ON public.agent_runtime_effects TO meiva_runner;
+        GRANT UPDATE (start_pos, end_pos, record_body_unavailable, turn_anchor)
+            ON public.agent_runtime_events TO meiva_runner;
     END IF;
     IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'meiva_timeline_staging') THEN
         GRANT USAGE ON SCHEMA public TO meiva_timeline_staging;

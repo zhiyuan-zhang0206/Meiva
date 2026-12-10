@@ -68,18 +68,32 @@ async def enqueue_usage(conn: AsyncConnection, work: PendingRecordUsage) -> None
 
 async def claim_usage(
     conn: AsyncConnection, agent: int, machine: str, work: PendingRecordUsage
-) -> bool:
+) -> PendingRecordUsage | None:
     if not await _queue_available(conn):
-        return False
-    result = await conn.execute(
+        return None
+    binding = await (
+        await conn.execute(
+            "SELECT 1 FROM runtime_record_bindings "
+            "WHERE binding_id=%s AND agent_id=%s AND machine=%s FOR UPDATE",
+            (work.binding_id, agent, machine),
+        )
+    ).fetchone()
+    if binding is None:
+        return None
+    rows = await aquery_all(
+        conn,
+        PendingRecordUsage,
         """
-        DELETE FROM runtime_record_usage_pending q USING runtime_record_bindings b
+        DELETE FROM runtime_record_usage_pending q
+        USING runtime_record_bindings b, runtime_source_watermarks w
         WHERE q.binding_id=b.binding_id AND b.agent_id=%s AND b.machine=%s
-          AND q.binding_id=%s AND q.seal_id=%s
+          AND q.binding_id=%s AND q.seal_id=%s AND w.binding_id=q.binding_id
+          AND w.source_kind='record' AND q.cut_position<=w.complete_position
+        RETURNING q.binding_id,q.seal_id,q.cut_position,q.fact_keys,q.fact_offsets,q.fact_digests
         """,
         (agent, machine, work.binding_id, work.seal_id),
     )
-    return result.rowcount == 1
+    return next(iter(rows), None)
 
 
 async def usage_work(

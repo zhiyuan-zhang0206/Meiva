@@ -15,7 +15,12 @@ from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.deploy.schema.forward_markers import RUNTIME_TIMELINE_INDEX
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
-from services.agent_runner.agent_host.scheduling.record_recovery.files import SourceCut
+from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    BYTES_PREFIX,
+    IDENTITY_PREFIX,
+    RowWitness,
+    SourceCut,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     BindingSpec,
@@ -146,6 +151,28 @@ async def sources_for(conn: AsyncConnection, binding_ids: list[UUID]) -> list[So
         WHERE binding_id=ANY(%s) ORDER BY source_kind DESC
         """,
         (binding_ids,),
+    )
+
+
+async def row_witnesses(conn: AsyncConnection, source: SourceWatermark) -> list[RowWitness]:
+    return await aquery_all(
+        conn,
+        RowWitness,
+        """
+        SELECT fact_key, content_digest, source_offset
+        FROM runtime_source_facts
+        WHERE binding_id=%s AND source_kind='record' AND NOT retired_record_witness
+          AND source_offset >= %s
+          AND (fact_key=source_offset::text OR starts_with(fact_key,%s)
+               OR starts_with(fact_key,%s))
+        ORDER BY source_offset
+        """,
+        (
+            source.binding_id,
+            source.epoch_start,
+            IDENTITY_PREFIX,
+            BYTES_PREFIX,
+        ),
     )
 
 

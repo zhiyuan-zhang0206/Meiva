@@ -28,7 +28,8 @@ def test_dequeue_migration_preserves_only_unannounced_refreshes(
     marker = next(m for m in FORWARD_MIGRATIONS if m.name.endswith("_runtime-record-bindings"))
     assert marker.compatible_release == "8ff7f242b82ac8ff172a3026a637f1d13b2463af"
     dequeue = "20261205T081400_dequeue-record-refresh-intents"
-    assert {marker.name, dequeue} <= applied_migration_names(db_conn)
+    input_locations = "20261210T211700_record-input-bindings"
+    assert {marker.name, dequeue, input_locations} <= applied_migration_names(db_conn)
     _ = db_conn.execute("DROP TABLE agent_runtime_usage_receipts")
     _ = db_conn.execute("DROP FUNCTION guard_runtime_usage_receipt()")
     _ = db_conn.execute(
@@ -47,11 +48,13 @@ def test_dequeue_migration_preserves_only_unannounced_refreshes(
                 "20261204T125900_runtime-record-usage-pending",
                 marker.name,
                 dequeue,
+                input_locations,
             ],
         ),
     )
     _ = db_conn.execute(
-        "DROP TABLE public.runtime_record_usage_pending, public.runtime_record_refresh_intents, "
+        "DROP TABLE public.runtime_record_input_bindings, public.runtime_record_usage_pending, "
+        "public.runtime_record_refresh_intents, "
         "public.runtime_source_facts, public.runtime_source_seals, "
         "public.runtime_source_watermarks, public.runtime_record_bindings"
     )
@@ -59,11 +62,13 @@ def test_dequeue_migration_preserves_only_unannounced_refreshes(
     apply_forward_sql(db_conn, marker, migration)
     binding = _stage_legacy_refreshes(db_conn, agent)
 
-    assert dequeue in apply_pending_migrations(
-        db_conn,
-        machine_name=lambda: "test-runner",
-        migrations_dir=MIGRATIONS_DIR,
-        home=MIGRATIONS_DIR.parent,
+    assert {dequeue, input_locations} <= set(
+        apply_pending_migrations(
+            db_conn,
+            machine_name=lambda: "test-runner",
+            migrations_dir=MIGRATIONS_DIR,
+            home=MIGRATIONS_DIR.parent,
+        )
     )
     check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
     assert db_conn.execute(

@@ -265,6 +265,13 @@ def test_authority_matches_owner_login_privileges_and_is_idempotent(plane: Plane
         if table == "runtime_external_preparation"
     }
     assert preparation == {"SELECT", "INSERT", "UPDATE"}
+    with psycopg.connect(plane.admin_on(current)) as conn:
+        assert conn.execute(
+            "SELECT has_table_privilege('meiva_runner','runtime_record_input_bindings','UPDATE'), "
+            "has_table_privilege('meiva_gateway','runtime_record_input_bindings','UPDATE'), "
+            "has_column_privilege('meiva_runner','runtime_record_usage_pending','fact_offsets','UPDATE'), "
+            "has_column_privilege('meiva_runner','agent_runtime_events','turn_anchor','UPDATE')"
+        ).fetchone() == (True, False, True, True)
     assert _foreign_owned(plane.admin_on(current), current) == []
     unstamped_forward = {marker.name for marker in FORWARD_MIGRATIONS} - set(
         schema_sql_stamped_migration_names()

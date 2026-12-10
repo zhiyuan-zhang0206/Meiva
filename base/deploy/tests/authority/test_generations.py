@@ -152,6 +152,7 @@ def test_gateway_group_holds_the_full_dml_surface(authority_postgres: AuthorityC
             "agent_runtime_effect_cursors": required["table"],
             "agent_runtime_effects": {"INSERT", "UPDATE", "DELETE"},
             "agent_runtime_usage_receipts": required["table"],
+            "runtime_record_input_bindings": {"INSERT", "UPDATE", "DELETE"},
         }
     )
     missing = [

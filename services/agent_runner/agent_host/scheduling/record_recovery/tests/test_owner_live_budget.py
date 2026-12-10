@@ -55,6 +55,9 @@ class _FakeScanner:
     locator: str
     binding_id: UUID = field(default_factory=uuid4)
 
+    def note_seal_result(self, prepared: PreparedSource, error: Exception | None = None) -> None:
+        del prepared, error
+
     async def prepare(
         self,
         incarnation: RuntimeIncarnation,

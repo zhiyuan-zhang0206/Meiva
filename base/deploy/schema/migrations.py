@@ -93,6 +93,7 @@ from base.deploy.schema.forward_fence import (
 )
 from base.deploy.schema.forward_markers import (
     FORWARD_MIGRATIONS,
+    RUNTIME_RECORD_USAGE_PENDING,
     RUNTIME_TIMELINE_INDEX,
     ForwardMigration,
     forward_by_name,
@@ -142,6 +143,13 @@ from base.paths.home import home_checkout_error
 # (see `schema_mutation_lock`). Arbitrary but stable cluster-wide; ASCII "AVMI".
 MIGRATION_LOCK_KEY = 0x41564D49
 RUNTIME_EFFECTS_GATEWAY_READ = "20261204T111951_gateway-read-runtime-effects"
+RECORD_COORDINATES = "20261210T200915_reanchor-record-coordinates"
+_RUNTIME_EVENT_TIMESTAMPS = "20261204T052113_runtime-event-timestamps"
+_ORDINARY_EXPANSION_DEPENDENCIES = {
+    _RUNTIME_EVENT_TIMESTAMPS: RUNTIME_TIMELINE_INDEX,
+    RUNTIME_EFFECTS_GATEWAY_READ: RUNTIME_TIMELINE_INDEX,
+    RECORD_COORDINATES: RUNTIME_RECORD_USAGE_PENDING,
+}
 
 
 def _schema_migrations_shape(conn: psycopg.Connection) -> str:
@@ -197,9 +205,11 @@ def _applicable_migration_names(
 
 
 def _required_ordinary_migrations(names: set[str], applied: set[str]) -> set[str]:
-    if RUNTIME_TIMELINE_INDEX in applied or RUNTIME_EFFECTS_GATEWAY_READ in applied:
-        return names
-    return names - {RUNTIME_EFFECTS_GATEWAY_READ}
+    return names - {
+        name
+        for name, dependency in _ORDINARY_EXPANSION_DEPENDENCIES.items()
+        if name not in applied and dependency not in applied
+    }
 
 
 def schema_migration_sets(
@@ -506,6 +516,7 @@ def _apply_migration(
     squash: set[str],
     *,
     proof: str | None = None,
+    already_stamped: bool = False,
 ) -> None:
     content = path.read_bytes()
     if proof is not None and sha256(content).hexdigest() != proof:
@@ -517,13 +528,13 @@ def _apply_migration(
             # A tracked SQL file may carry multiple statements. Use the simple
             # protocol even on connections configured to prepare the first call.
             cur.execute(body, prepare=False)  # type: ignore[arg-type]
-            if proof is None:
-                cur.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
-            else:
+            if proof is not None:
                 cur.execute(
                     "INSERT INTO schema_migrations (name, rollback_safe) VALUES (%s, true)",
                     (name,),
                 )
+            elif not already_stamped:
+                cur.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
             if squash:
                 # The anchor and deletion must commit together.
                 _squash_reset_history(conn, squash)
@@ -600,14 +611,19 @@ def apply_forward_migration(
             unnamed_retry_delay_s=unnamed_retry_delay_s,
             sleep=sleep,
         )
-        grant_path = paths.get(RUNTIME_EFFECTS_GATEWAY_READ)
-        if (
-            name != RUNTIME_TIMELINE_INDEX
-            or RUNTIME_EFFECTS_GATEWAY_READ in applied
-            or grant_path is None
-        ):
+        followups = [
+            ordinary
+            for ordinary, dependency in _ORDINARY_EXPANSION_DEPENDENCIES.items()
+            if dependency == name
+            and ordinary in paths
+            and (ordinary not in applied or ordinary == _RUNTIME_EVENT_TIMESTAMPS)
+        ]
+        if not followups:
             apply_forward_sql(conn, marker, path)
             return
         with conn.transaction():
             apply_forward_sql(conn, marker, path)
-            _apply_migration(conn, RUNTIME_EFFECTS_GATEWAY_READ, grant_path, set())
+            for ordinary in followups:
+                _apply_migration(
+                    conn, ordinary, paths[ordinary], set(), already_stamped=ordinary in applied
+                )

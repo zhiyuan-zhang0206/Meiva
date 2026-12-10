@@ -137,13 +137,17 @@ def row_version(raw: Mapping[str, object]) -> str | None:
     return version if isinstance(version, str) else None
 
 
+def is_bookkeeping(row_type: object) -> bool:
+    return isinstance(row_type, str) and row_type in _BOOKKEEPING
+
+
 def parse_row(
     state: ParseState, raw: Mapping[str, object], *, line: int
 ) -> tuple[ParseState, tuple[AnyEntry, ...]]:
     row_type = raw.get("type")
     if not isinstance(row_type, str):
         return state, (_anomaly(raw, line, AnomalyKind.MISSING_FIELD, "type"),)
-    if row_type in _BOOKKEEPING:
+    if is_bookkeeping(row_type):
         return state, ()
     if row_type == "attachment":
         return _attachment(state, raw, line)

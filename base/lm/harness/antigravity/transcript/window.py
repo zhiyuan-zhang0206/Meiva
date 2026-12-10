@@ -292,8 +292,8 @@ def _unknown(key: str, order: Order, detail: str) -> Anomaly:
 
 def _input_wire(row: Mapping[str, object]) -> str | None:
     key, content = row.get(ROW_KEY), row.get("content")
-    if isinstance(key, str):
-        return wire_id(key)
+    if ROW_KEY in row:
+        return wire_id(key) if isinstance(key, str) else None
     digest = legacy_marker_digest(content) if isinstance(content, str) else None
     return None if digest is None else f"{_INPUT_WIRE}{digest}"
 

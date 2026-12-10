@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from typing import Protocol
 
 import httpx
 from psycopg.types.json import Jsonb
@@ -28,6 +29,10 @@ from base.agents.birth.fork_source import LEGACY_PROVIDER_FORK_PREFIX
 from base.agents.inbox.insert import emit_prepared_event, insert_inbound_message_in_transaction
 from base.agents.inbox.wake import publish_inbound_wake
 from base.agents.lifecycle import release_browser_pages
+from base.agents.runtime_events.input_locations import (
+    InputPublicationError,
+    flush_transfer_input_locations,
+)
 from base.api_contracts.agent_contract import AgentStatus
 from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
 from base.db import Database
@@ -57,7 +62,7 @@ from ops.agent_transfer.harness_transfer import (
 )
 from ops.agent_transfer.local_generation import LockedWorkspaceGeneration, lock_workspace_generation
 from ops.agent_transfer.results import TransferResult, lock_placement
-from ops.cluster_status import agent_shell_sessions, kill_agent_shells, kill_shell
+from ops.cluster_status import ShellCleanup, agent_shell_sessions, kill_agent_shells, kill_shell
 from ops.lifecycle.hosted_turn import (
     LocalAgentHost,
     TransferSourceDrainError,
@@ -81,6 +86,10 @@ from ops.rpc_schemas.transfer import (
 _log = logging.getLogger(__name__)
 _FETCH_TIMEOUT_S = 90.0
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+class _FenceShells(Protocol):
+    def __call__(self, agent_id: int, *, before_session_index: int, home: Path) -> ShellCleanup: ...
 
 
 # meiva:note
@@ -151,6 +160,7 @@ def _pack_source_export(
     local_machine: str,
     home: Path,
     limits: WorkspaceTransferLimits,
+    fence_shells: _FenceShells,
 ) -> bytes:
     fence = _verify_export_fence(pool, request, local_machine=local_machine)
     if fence.fork_harness is not None:
@@ -160,7 +170,7 @@ def _pack_source_export(
                 "An external fork must seal and bind its provider clone before transfer"
             )
     preflight_workspace_budget(paths.workspace_path(home, request.agent_id), limits=limits)
-    cleanup = kill_agent_shells(
+    cleanup = fence_shells(
         request.agent_id,
         before_session_index=fence.session_index,
         home=home,
@@ -260,12 +270,17 @@ def export_workspace_bundle(
     local_machine: str,
     home: Path,
     limits: WorkspaceTransferLimits,
+    fence_shells: _FenceShells = kill_agent_shells,
 ) -> bytes:
     runner = TransferRunner(pool, local_machine, home)
     with runner.claim(request, "export") as (local, ticket):
         if not ticket.sealed:
             raise WorkspaceTransferConflictError("Source writer drain has not been acknowledged")
         source_cut = _verify_export_fence(pool, request, local_machine=local_machine).session_index
+        try:
+            flush_transfer_input_locations(pool, agent_id=request.agent_id, machine=local_machine)
+        except InputPublicationError as exc:
+            raise WorkspaceTransferConflictError(str(exc)) from exc
         stream = local.read_export(ticket.transfer_id, limits=limits)
         if stream is None:
             if ticket.source_digest is not None:
@@ -276,6 +291,7 @@ def export_workspace_bundle(
                 local_machine=local_machine,
                 home=home,
                 limits=limits,
+                fence_shells=fence_shells,
             )
             local.save_export(ticket.transfer_id, stream)
         digest = hashlib.sha256(stream).hexdigest()

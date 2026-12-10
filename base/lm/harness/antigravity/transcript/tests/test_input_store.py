@@ -10,10 +10,12 @@ from base.lm.harness.antigravity.acp import prompt_blocks
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
+    BoundInput,
     Ledger,
     SentInput,
     bind_inputs,
     drop_input,
+    input_row_digest,
     inputs_path,
     inputs_path_for,
     legacy_received_keys,
@@ -31,6 +33,8 @@ from base.lm.harness.antigravity.transcript.input_store import (
 from base.lm.harness.delivery import ImageBlock, TextBlock
 from base.lm.harness.events import InputLost, InputRejected
 from base.lm.harness.session.transcript.record_file import RecordFile
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 
 
 def request(text: str, footer: str = "") -> dict[str, object]:
@@ -80,7 +84,17 @@ def test_a_row_written_before_the_input_was_sent_is_not_its_row() -> None:
 def test_an_earlier_binding_is_kept_and_its_sent_entry_is_not_consumed_again() -> None:
     rows = [request("again"), request("again")]
     entries = (sent("a", "again"), sent("b", "again"))
-    assert resolved(rows, *entries, bound={0: "a"}) == {0: "a", 1: "b"}
+    ledger = Ledger(entries, {0: "a"}, bindings=(BoundInput("a", 0, input_row_digest(rows[0])),))
+    assert resolve_inputs(enumerate(rows), ledger) == {0: "a", 1: "b"}
+
+
+def test_ambiguous_legacy_binding_leaves_rows_unclaimed_and_warns(
+    loguru_records: LogRecords,
+) -> None:
+    rows = [request("again"), request("again")]
+    entries = (sent("a", "again"), sent("b", "again"))
+    assert resolved(rows, *entries, bound={0: "a"}) == {}
+    assert loguru_records.extras(event="antigravity_input_binding_unproven")
 
 
 def test_a_row_with_a_legacy_marker_is_never_taken_by_a_new_input() -> None:
@@ -286,5 +300,8 @@ def test_projection_binding_retains_explicit_legacy_delivery_proof(
 
     assert fresh is not None
     record_bound_inputs(*fresh)
-    assert load_ledger(inputs_path(record)).bound == {file_rows[1].offset: "steer-1"}
+    bindings = load_ledger(inputs_path(record)).bound_entries()
+    assert bindings == (
+        BoundInput("steer-1", file_rows[1].offset, input_row_digest(file_rows[1].row)),
+    )
     assert legacy_received_keys(bound_rows, ["steer-1", "legacy", "spoof"]) == {"legacy"}
