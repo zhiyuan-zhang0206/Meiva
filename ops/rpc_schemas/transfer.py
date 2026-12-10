@@ -112,10 +112,12 @@ class HarnessTransferFile(BaseModel):
 
 # meiva:note
 # Serialized external-harness session record and underlying transcript files packed inside
-# the workspace transfer manifest.
+# the workspace transfer manifest. `history_only` marks an earlier epoch's session: its transcript
+# files come along for the timeline, its record and resume state do not.
 class HarnessTransferPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    history_only: bool = False
     harness: str = Field(min_length=1)
     session_record: dict[str, object]
     files: list[HarnessTransferFile] = Field(default_factory=list[HarnessTransferFile])

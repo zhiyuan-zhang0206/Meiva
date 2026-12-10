@@ -50,14 +50,18 @@ def max_bundle_stream_bytes(limits: WorkspaceTransferLimits) -> int:
 # meiva:note
 # Refuse a framed stream that runs past the ceiling its byte ceiling implies. Every end of a transfer
 # reads the same number: the source while it frames the bundle, the gateway while it holds it, and
-# the target before it extracts anything.
-def check_bundle_stream_size(size: int, *, limits: WorkspaceTransferLimits) -> None:
+# the target before it extracts anything. A caller that knows what the stream is made of passes
+# `parts`, so the refusal says which part to shrink.
+def check_bundle_stream_size(
+    size: int, *, limits: WorkspaceTransferLimits, parts: str = ""
+) -> None:
     stream_limit = max_bundle_stream_bytes(limits)
     if size > stream_limit:
         raise WorkspaceTransferTooLargeError(
             f"workspace bundle stream is {size} bytes, over the {stream_limit}-byte ceiling "
             f"({BUNDLE_STREAM_SLACK_BYTES} bytes of framing above the {limits.max_bytes}-byte "
             f"transfer ceiling, {WORKSPACE_TRANSFER_BYTES_SETTING})"
+            + (f"; the stream holds {parts}" if parts else "")
         )
 
 

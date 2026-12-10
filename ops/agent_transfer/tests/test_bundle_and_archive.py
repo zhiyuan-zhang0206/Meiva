@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import os
@@ -42,7 +43,12 @@ from ops.agent_transfer.errors import (
     WorkspaceTransferTooLargeError,
 )
 from ops.agent_transfer.local_generation import lock_workspace_generation
-from ops.rpc_schemas.transfer import WorkspaceBundleManifest, WorkspaceManifestEntry
+from ops.rpc_schemas.transfer import (
+    HarnessTransferFile,
+    HarnessTransferPayload,
+    WorkspaceBundleManifest,
+    WorkspaceManifestEntry,
+)
 
 # meiva:note
 # A ceiling pair these sample workspaces sit far inside: the numbers a deployment configures are
@@ -381,6 +387,40 @@ def test_the_stream_ceiling_follows_the_byte_ceiling_and_reports_it() -> None:
     assert f"{1025 + BUNDLE_STREAM_SLACK_BYTES} bytes" in str(refused.value)
     assert f"{1024}-byte" in str(refused.value)
     assert WORKSPACE_TRANSFER_BYTES_SETTING in str(refused.value)
+
+
+def test_an_oversize_stream_says_what_it_is_made_of(tmp_path: Path) -> None:
+    home = tmp_path / "src"
+    ws = paths.workspace_path(home, 28)
+    ws.mkdir(parents=True)
+    (ws / "data.txt").write_bytes(b"0123456789")
+    session = HarnessTransferPayload(
+        harness="antigravity",
+        session_record={},
+        files=[
+            HarnessTransferFile(
+                relpath="antigravity-cli/brain/s/big.bin",
+                content_b64=base64.b64encode(bytes(BUNDLE_STREAM_SLACK_BYTES)).decode("ascii"),
+            )
+        ],
+    )
+
+    with pytest.raises(WorkspaceTransferTooLargeError) as refused:
+        _ = pack_workspace(
+            home=home,
+            agent_id=28,
+            transfer_id="55" * 16,
+            source_machine="runner-a",
+            killed_shell_sessions=[],
+            limits=WorkspaceTransferLimits(max_files=1_000, max_bytes=1024),
+            harness_transfers=[session],
+        )
+
+    message = str(refused.value)
+    assert "the stream holds the workspace tar of " in message
+    assert (
+        f"antigravity files of {len(session.files[0].content_b64)} bytes (whole session)" in message
+    )
 
 
 def test_the_refusal_names_the_settings_that_move_the_ceilings() -> None:
