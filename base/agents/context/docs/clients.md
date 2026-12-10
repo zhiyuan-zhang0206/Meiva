@@ -22,8 +22,8 @@ and none of it is a graph-state fact, so `MeivaContext.clients` holds it as a `C
   daemon/exec processes keep their bound process writer.
 
 A failure to build a client raises at the call that needed it; nothing here swallows one.
-A configured builder's result is checked before caching, so an incorrect registration fails at
-the first request and leaves the set able to retry.
+The set calls a rejected builder result's `close()` when available before raising `TypeError`.
+A cleanup exception is chained to the type error.
 An explicit `Database` factory remains the only source of SQL configuration even
 when the process has no configured database URL. The handle retains its own
 connection posture and its entry-owned code-version gate; the set never falls

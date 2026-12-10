@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Never, Protocol
 
 from base.host.boundary.untyped import object_of
 from base.log import guard_default_logging, logger
@@ -100,6 +100,17 @@ class LazyConnection:
         if self._conn is None:
             return f"<lazy {self._name} (not connected)>"
         return repr(self._conn)
+
+
+def _reject_builder_result(factory: type[object], client: object) -> Never:
+    error = TypeError(f"builder for {factory.__qualname__} returned {type(client).__qualname__}")
+    try:
+        close = object_of(getattr, client, "close", None)
+        if callable(close):
+            object_of(close)
+    except Exception as cleanup_error:
+        raise error from cleanup_error
+    raise error
 
 
 class ClientSet:
@@ -212,8 +223,8 @@ class ClientSet:
     def get[T](self, factory: Callable[..., T]) -> T:
         """Build once per factory key and close the result with the set.
 
-        A configured builder supplies constructor inputs for a class key. Reject
-        a mismatched result before adding it to the cache.
+        A configured builder supplies constructor inputs for a class key. Close
+        a mismatched result when possible and reject it before caching.
         """
         with self._lock:
             if factory not in self._made:
@@ -223,9 +234,7 @@ class ClientSet:
                 ):
                     client = builder()
                     if not isinstance(client, factory):
-                        raise TypeError(
-                            f"builder for {factory.__qualname__} returned {type(client).__qualname__}"
-                        )
+                        _reject_builder_result(factory, client)
                 else:
                     client = factory()
                 self._made[factory] = client

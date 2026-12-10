@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import os
 import sys
 import threading
 from pathlib import Path
@@ -102,6 +104,30 @@ def test_a_wrong_builder_result_is_rejected_and_can_be_retried() -> None:
     assert clients.get(_Closable) is valid
     clients.close()
     assert valid.closed
+
+
+@pytest.mark.parametrize("close_fails", [False, True])
+def test_a_rejected_builder_result_releases_its_fd(tmp_path: Path, *, close_fails: bool) -> None:
+    close_error = OSError("builder close failed")
+    with (tmp_path / "builder-resource").open("wb") as handle:
+        fd = handle.fileno()
+
+        class WrongClient:
+            def close(self) -> None:
+                handle.close()
+                if close_fails:
+                    raise close_error
+
+        clients = ClientSet(factories={_Closable: WrongClient})
+        with pytest.raises(
+            TypeError, match=r"builder for _Closable returned .*WrongClient"
+        ) as error:
+            clients.get(_Closable)
+
+        with pytest.raises(OSError) as closed:
+            os.fstat(fd)
+        assert closed.value.errno == errno.EBADF
+        assert error.value.__cause__ is (close_error if close_fails else None)
 
 
 def test_close_closes_the_connections_it_made_and_keeps_going_past_a_failure() -> None:
