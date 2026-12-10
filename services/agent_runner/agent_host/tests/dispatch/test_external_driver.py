@@ -140,6 +140,58 @@ def _open_protocol_turn(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]
     ]
 
 
+async def test_reservation_lock_timeout_preserves_pending_input_and_the_active_turn(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    harness_runtime: RuntimeFixture,
+    loguru_records: LogRecords,
+) -> None:
+    agent_id = _external_agent(db_conn)
+    aops_pool.timeout = 0.25
+    first = insert_row(db_conn, agent_id, "chat", "user", "first request")
+    engine = silent_engine()
+    ctx = harness_runtime(engine, agent_id=agent_id)
+
+    async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
+        node = tasks.create_task(_drive(ctx, agent_id, aops_pool, database_gate))
+        await engine.wait_deliveries(1)
+        first_key = engine.delivered[0][0].key
+        engine.emit(
+            TurnStarted("first", TurnOrigin.INPUT, (first_key,), 1),
+            InputInContext(first_key, "first", 1),
+        )
+        await wait_until(lambda: row_status(db_conn, first) == "done", "first input accepted")
+        queued = insert_row(db_conn, agent_id, "chat", "user", "arrived during work")
+        with db_conn.transaction():
+            _ = db_conn.execute("SELECT id FROM agents_meta WHERE id=%s FOR UPDATE", (agent_id,))
+            engine.notify_inbound()
+            await wait_until(
+                lambda: bool(loguru_records.extras(message="inbox reservation hit a lock timeout")),
+                "reservation timed out while the owner row was locked",
+            )
+            pending = db_conn.execute(
+                "SELECT status, claimed_at FROM inbound_messages WHERE id=%s", (queued,)
+            ).fetchone()
+            assert pending == ("pending", None)
+            assert not node.done()
+        engine.emit(completed("first", "MEIVA_DISPLAY_TO_USER\nfirst answer"))
+        await engine.wait_deliveries(2)
+        second_key = engine.delivered[1][0].key
+        engine.emit(
+            TurnStarted("second", TurnOrigin.INPUT, (second_key,), 1),
+            InputInContext(second_key, "second", 1),
+            completed("second", "MEIVA_DISPLAY_TO_USER\nsecond answer"),
+        )
+        outcome = await node
+
+    assert outcome.completed_idle and not outcome.crashed
+    assert len(engine.delivered) == 2
+    assert "first request" in engine.delivered[0][0].text
+    assert "arrived during work" in engine.delivered[1][0].text
+    assert row_status(db_conn, queued) == "done"
+
+
 @pytest.mark.parametrize("source", ["user", "system:restart"])
 async def test_antigravity_protocol_restart_wakes_with_a_continuation(
     db_conn: psycopg.Connection,

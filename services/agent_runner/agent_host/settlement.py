@@ -16,7 +16,9 @@ from base.agents.recovery.breaker import (
     HALT_REASON_TURN_CRASHED,
     record_permanent_reject_turn,
 )
+from base.api_contracts.agent_contract import Harness
 from base.events.live.bus import EventBus
+from base.events.live.projection import Error
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from services.agent_runner.agent_host.runtime import HarnessCloseFenceError, TurnOutcome
@@ -81,6 +83,19 @@ async def _record_crash_halt(
         )
 
 
+def _external_crash_marker(incarnation: RuntimeIncarnation, outcome: TurnOutcome) -> Error | None:
+    lease = incarnation.write_lease
+    if (
+        lease is None
+        or lease.harness == Harness.MEIVA.value
+        or not outcome.crashed
+        or not outcome.fatal_reason
+        or outcome.failure_report is not None
+    ):
+        return None
+    return Error(agent_id=incarnation.agent_id, content=outcome.fatal_reason)
+
+
 async def close_hosted_turn(
     _pool: AsyncConnectionPool,
     control_pool: AsyncConnectionPool,
@@ -105,13 +120,25 @@ async def close_hosted_turn(
         fatal_reason=outcome.fatal_reason,
         legacy_claims=legacy_claims,
     )
-    if outcome.failure_report is not None:
+    external_crash = _external_crash_marker(incarnation, outcome)
+    if outcome.failure_report is not None or external_crash is not None:
         cut_off = (
             settlement.stamp is not None and settlement.stamp.applied if outcome.crashed else True
         )
         if cut_off and settlement.settled:
             report, outcome.failure_report = outcome.failure_report, None
-            await report()
+            if report is not None:
+                await report()
+            elif external_crash is not None:
+                try:
+                    _ = await bus.publish_best_effort(
+                        external_crash.model_dump_json(), context="settled hosted turn Error"
+                    )
+                except Exception:
+                    logger.opt(exception=True).warning(
+                        "publishing the settled turn Error for agent {} failed",
+                        incarnation.agent_id,
+                    )
         else:
             logger.error(
                 "turn Error withheld: its fatal cutoff or owner settlement is unproven",

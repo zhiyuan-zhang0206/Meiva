@@ -17,7 +17,7 @@ from agent.graph import build_graph
 from agent.graph.exec.tests.process_inputs import live_parent_facts
 from agent.llm.errors import FatalProviderError
 from agent.ownership.hosted import admit_hosted_runtime
-from agent.ownership.tests.ownership_support import PublicationDefectBus
+from agent.ownership.tests.ownership_support import PublicationDefectBus, admit_owner, agent_row
 from agent.state import BaseAgentState
 from agent.turn.hosted import reconcile_failure
 from agent.turn.runloop import PendingTurnFailure, publish_turn_failure
@@ -259,6 +259,31 @@ def _agent_row_fault(conn: psycopg.Connection, fault: str) -> Generator[None]:
     finally:
         conn.execute("DROP TRIGGER fault_agent_row ON agents_meta; DROP FUNCTION fault_agent_row()")
         conn.commit()
+
+
+async def test_external_crash_without_a_report_publishes_one_live_timeline_error(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    event_bus: EventBus,
+    event_tap: EventTap,
+    database_gate: ProcessDbGate,
+) -> None:
+    agent_id = agent_row(db_conn)
+    _ = db_conn.execute("UPDATE agents_meta SET harness='claude_code' WHERE id=%s", (agent_id,))
+    db_conn.commit()
+    incarnation = await admit_owner(aops_pool, agent_id, database_gate)
+    outcome = TurnOutcome(exited=False, crashed=True, fatal_reason="unexpected inbox write failure")
+
+    await _close(aops_pool, event_bus, incarnation, outcome)
+    row = db_conn.execute(
+        "SELECT status,last_turn_fatal_reason FROM agents_meta WHERE id=%s", (agent_id,)
+    ).fetchone()
+    assert row == ("idling", outcome.fatal_reason)
+    await _close(aops_pool, event_bus, incarnation, outcome)
+
+    (event,) = await event_tap.events("error")
+    assert event["agent_id"] == agent_id
+    assert event["content"] == outcome.fatal_reason
 
 
 @pytest.mark.parametrize("fault", ["stamp_refused", "settle_skipped", "ownership_replaced"])

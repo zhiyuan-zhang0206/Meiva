@@ -1,0 +1,21 @@
+# Hosted inbox lock timeout and missing failure marker
+
+[#9634](https://github.com/zhiyuan-zhang0206/Meiva/issues/9634) exposed a
+failure during a second inbox reservation, after the first input was already
+executing. On December 10, 2026 at 17:55 UTC, inbound 619591 was claimed at
+17:55:18 and reached Claude Code. A reservation lock timeout at 17:55:33
+aborted the active harness. The timeline recovered its opening, tool activity
+and closing from the CLI record, with no reply or failure reason. The fatal
+timestamp shown by the CLI was from the earlier 17:52 crash.
+
+Retry at the reservation boundary. PostgreSQL aborts the timed-out reservation
+transaction, so retrying can pick up the same pending head. Keeping the
+foreground alive also preserves the work already executing inside the
+harness. A new whole-turn attempt cannot safely repeat a delivered input.
+The existing live Error marker can report an unexpected crash after the fatal
+stamp and owner settlement have succeeded.
+
+Production traces show flush timeouts and failed rollback attempts on runner
+connections in the affected windows. The historical evidence lacks a
+blocking backend PID and query. The transaction holding the owner row remains
+unidentified.

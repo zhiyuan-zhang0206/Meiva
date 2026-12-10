@@ -34,8 +34,17 @@ change committed while the owner lock was waiting is visible to the
 fence. After matching the lease, the same transaction reserves the
 ordered head, clears wake suppression if rows were reserved, and
 commits in a second exchange. The pooled connection is restored on
-borrow before either exchange. A connection loss after reserve commit
-leaves the unsent reservation for the existing reconciliation path.
+borrow before either exchange. A lock timeout during reservation leaves the
+head pending. The foreground retries the reservation after backing off and
+continues reading events from the active harness turn. A connection loss
+after reserve commit leaves the unsent reservation for the existing
+reconciliation path.
+
+If an unexpected exception aborts a hosted external turn, the host publishes
+the existing live timeline Error marker after stamping the failure and
+settling the owning runtime. The marker carries the sanitized failure
+reason. The timeline's durable turn boundaries still come from the harness
+record.
 
 
 One wake's batch is one input, one harness turn, made of blocks: a text block for each synthetic input first (a
