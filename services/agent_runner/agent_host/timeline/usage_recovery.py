@@ -22,11 +22,11 @@ from base.db.transaction import AsyncConnectionSource
 from base.lm.harness import Usage
 from base.lm.harness.session.transcript.record_file import (
     MAX_BLOCK_BYTES,
-    FileRow,
     RecordReadBudgetError,
 )
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from base.lm.pricing.usage_snapshot import UsagePricing
+from base.log import logger
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ReadBudget,
     SourceUnprovenError,
@@ -35,7 +35,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     record_fact_key,
 )
 from services.agent_runner.agent_host.timeline.usage import recover_checkpoint_usage
-from services.agent_runner.agent_host.timeline.usage_provider import read_provider_usage
+from services.agent_runner.agent_host.timeline.usage_provider import (
+    WitnessedRow,
+    read_provider_usage,
+)
 
 
 class RecoveryStatus(Enum):
@@ -130,6 +133,14 @@ async def _external_usage(pool: AsyncConnectionSource, receipt: StagedUsage) -> 
     report = read_provider_usage(receipt.harness, rows)
     if not report.closed:
         return RecoveryStatus.MISSING if source.retired or more else RecoveryStatus.WAITING
+    if report.identityless_units:
+        logger.warning(
+            "Antigravity usage recovery used exact record bytes for planner rows without provider identity",
+            event="runtime_usage_identityless_planner",
+            agent_id=receipt.agent_id,
+            receipt_id=str(receipt.receipt_id),
+            count=report.identityless_units,
+        )
     prefix, _, suffix = receipt.business_key.rpartition(":")
     index = int(suffix) if suffix.isascii() and suffix.isdecimal() else -1
     if not 0 <= index < len(report.units) or receipt.pricing is None:
@@ -147,7 +158,7 @@ async def _external_usage(pool: AsyncConnectionSource, receipt: StagedUsage) -> 
 
 async def _verified_rows(
     pool: AsyncConnectionSource, source: _OriginRecord, harness: str
-) -> tuple[list[FileRow], bool] | RecoveryStatus:
+) -> tuple[list[WitnessedRow], bool] | RecoveryStatus:
     try:
         candidates, more = await asyncio.to_thread(
             read_sealed_rows,
@@ -179,12 +190,12 @@ async def _verified_rows(
             (source.binding_id, list(keys)),
         )
     expected = {(row.source_offset, row.content_digest) for row in digests}
-    rows: list[FileRow] = []
+    rows: list[WitnessedRow] = []
     for row in candidates:
         start, end = row.main_offset, row.record_end
         if start is None or end is None or (start, row.content_digest) not in expected:
             return RecoveryStatus.MISSING if source.retired else RecoveryStatus.WAITING
-        rows.append(FileRow(start, end, row.data))
+        rows.append(WitnessedRow(start, end, row.data, row.content_digest))
     return rows, more
 
 

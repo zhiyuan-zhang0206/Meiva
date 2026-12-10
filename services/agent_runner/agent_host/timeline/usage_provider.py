@@ -18,15 +18,22 @@ from base.lm.harness.session.transcript.entries import (
     TurnEnd,
 )
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
+from services.agent_runner.agent_host.scheduling.record_recovery.files import record_identity
+
+
+@dataclass(frozen=True, slots=True)
+class WitnessedRow(FileRow):
+    content_digest: str
 
 
 @dataclass(frozen=True, slots=True)
 class RecordUsage:
     units: tuple[tuple[Usage, int], ...]
     closed: bool
+    identityless_units: int = 0
 
 
-def read_provider_usage(harness: str, rows: Sequence[FileRow]) -> RecordUsage:
+def read_provider_usage(harness: str, rows: Sequence[WitnessedRow]) -> RecordUsage:
     if not rows:
         return RecordUsage((), closed=False)
     if harness == "antigravity":
@@ -97,31 +104,62 @@ def _metered(usage: Usage) -> bool:
     return bool(usage.input_tokens or usage.output_tokens)
 
 
-def _antigravity_usage(rows: Sequence[FileRow]) -> RecordUsage:
-    planner: list[Usage] = []
-    missing = False
+def _antigravity_usage(rows: Sequence[WitnessedRow]) -> RecordUsage:
+    planner, closed = _antigravity_planner_rows(rows)
+    identityless = sum(is_identityless for is_identityless, _ in planner)
+    units: list[tuple[Usage, int]] = []
+    for revisions in planner.values():
+        _, usage = max(
+            (_antigravity_metering(step) for step in reversed(revisions)),
+            key=lambda sample: sample[0],
+        )
+        if usage is None:
+            return RecordUsage((), closed, identityless)
+        if _metered(usage):
+            units.append((usage, 1))
+    return RecordUsage(tuple(units), closed, identityless)
+
+
+def _antigravity_planner_rows(
+    rows: Sequence[WitnessedRow],
+) -> tuple[dict[tuple[bool, str], list[dict[str, object]]], bool]:
+    opening, *following = rows
+    opening_id = record_identity("antigravity", opening.row)
+    seen = {opening.content_digest}
+    planner: dict[tuple[bool, str], list[dict[str, object]]] = {}
     closed = False
-    for row in rows[1:]:
-        raw = row.row
-        if raw.get("type") == "USER_INPUT" or (
-            raw.get("type") == "SYSTEM_MESSAGE"
-            and any(
-                isinstance(entry, Notice)
-                for entry in entry_reader("antigravity", UnreadRows()).entries((row,))
-            )
-        ):
-            closed = True
-            break
-        if raw.get("type") != "PLANNER_RESPONSE" or raw.get("status") != "DONE":
+    for row in following:
+        if row.content_digest in seen:
             continue
-        step = dict(raw)
-        if has_planner_tokens(step):
-            usage = planner_tokens(step)
-            if usage.input_tokens or usage.output_tokens:
-                planner.append(usage)
-        else:
-            missing = True
-        if PlannerRow(row.offset, step, None, None, 0).terminal:
-            closed = True
-            break
-    return RecordUsage(() if missing else tuple((step, 1) for step in planner), closed)
+        seen.add(row.content_digest)
+        identity = record_identity("antigravity", row.row)
+        if _antigravity_turn_opening(row):
+            if identity is None or identity != opening_id:
+                return planner, True
+            continue
+        if row.row.get("type") != "PLANNER_RESPONSE" or row.row.get("status") != "DONE":
+            continue
+        key = (identity is None, identity or row.content_digest)
+        if closed and key not in planner:
+            continue
+        step = dict(row.row)
+        planner.setdefault(key, []).append(step)
+        closed = closed or PlannerRow(row.offset, step, None, None, 0).terminal
+    return planner, closed
+
+
+def _antigravity_turn_opening(row: FileRow) -> bool:
+    kind = row.row.get("type")
+    return kind == "USER_INPUT" or (
+        kind == "SYSTEM_MESSAGE"
+        and any(
+            isinstance(entry, Notice)
+            for entry in entry_reader("antigravity", UnreadRows()).entries((row,))
+        )
+    )
+
+
+def _antigravity_metering(step: dict[str, object]) -> tuple[int, Usage | None]:
+    if not has_planner_tokens(step):
+        return 0, None
+    return 1 + int(type(step.get("cache_read_tokens")) is int), planner_tokens(step)

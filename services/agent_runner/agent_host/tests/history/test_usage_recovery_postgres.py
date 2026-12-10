@@ -632,58 +632,48 @@ def _multistep_rows(harness: str) -> tuple[dict[str, object], ...]:
     return (first_step, *terminal)
 
 
-@pytest.mark.parametrize("growth", ["same-length", "grown", "grown-twice"])
-@pytest.mark.parametrize("replay", [False, True], ids=["control", "replayed-step"])
-async def test_reanchor_matches_main_usage_for_the_same_appended_rows(
+@pytest.mark.parametrize(
+    "rewrites",
+    [
+        pytest.param((), id="append"),
+        pytest.param(("rewritte",), id="same-length"),
+        pytest.param(("a longer prelude",), id="grown"),
+        pytest.param(("a longer prelude", "an even longer second prelude"), id="grown-twice"),
+    ],
+)
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "control",
+        "replayed-step",
+        "enriched-step",
+        "replayed-opening",
+        "next-opening",
+        "identityless-step",
+        "replayed-stale-sample",
+        "terminal-revision",
+    ],
+)
+async def test_antigravity_usage_recovers_each_model_call_once(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     model_catalog: ModelCatalog,
     tmp_path: Path,
-    replay: bool,
-    growth: str,
+    loguru_records: LogRecords,
+    rewrites: tuple[str, ...],
+    variant: str,
 ) -> None:
-    appended = await _billed_antigravity_rows(
-        db_conn,
-        aops_pool,
-        database,
-        model_catalog,
-        tmp_path / "append.jsonl",
-        rewrite=None,
-        replay=replay,
-    )
-    repaired = await _billed_antigravity_rows(
-        db_conn,
-        aops_pool,
-        database,
-        model_catalog,
-        tmp_path / "repair.jsonl",
-        rewrite=growth,
-        replay=replay,
-    )
-    expected = [(201, 17), (201, 17), (850, 13)] if replay else [(201, 17), (850, 13)]
-    assert appended == expected
-    assert repaired == appended
-
-
-async def _billed_antigravity_rows(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    model_catalog: ModelCatalog,
-    path: Path,
-    *,
-    rewrite: str | None,
-    replay: bool,
-) -> list[tuple[object, ...]]:
     case = await create_usage_case("antigravity", db_conn, aops_pool, database)
+    path = tmp_path / "parent.jsonl"
     _, opening = provider_turn_open("antigravity", "turn-2")
     step, final = _multistep_rows("antigravity")
     prelude: dict[str, object] = {"type": "GENERIC", "step_index": 0, "content": "original"}
     opening, step, final = (
         {**row, "step_index": index} for index, row in enumerate((opening, step, final), 1)
     )
-    _ = path.write_text(_lines(prelude, opening, step))
+    original_step, tail = _antigravity_usage_rows(variant, opening, step, final)
+    _ = path.write_text(_lines(prelude, opening, original_step))
     scanner = await _scanner(aops_pool, case, path)
     ledger = UsageLedger(
         usage_writer(database.connect), lambda: USAGE_MACHINE, USAGE_CLUSTER, lambda: uuid4().hex
@@ -693,30 +683,78 @@ async def _billed_antigravity_rows(
     await _stage_pending(aops_pool, case, pricing=pricing)
     recovery = OwnerRecordRecovery(scanner, reduce_without_effects, uuid4)
     await recovery.recover(case.incarnation, USAGE_MACHINE)
-    if rewrite == "same-length":
-        prelude = {**prelude, "content": "rewritte"}
-    if rewrite == "grown-twice":
-        prelude = {**prelude, "content": "first growth"}
-        _ = path.write_text(_lines(prelude, opening, step))
+    # meiva:link docs/history/2026-12-11/antigravity-recovered-usage-idempotency.md
+    append_tail = not rewrites or variant == "identityless-step"
+    for index, content in enumerate(rewrites, 1):
+        prelude["content"] = content
+        sealed_tail = tail if index == len(rewrites) and not append_tail else ()
+        _ = path.write_text(_lines(prelude, opening, original_step, *sealed_tail))
         await recovery.recover(case.incarnation, USAGE_MACHINE)
-    if rewrite in ("grown", "grown-twice"):
-        prelude = {**prelude, "content": "rewritten with extra bytes before the metered turn"}
-    replayed = (step,) if replay else ()
-    _ = path.write_text(_lines(prelude, opening, step, *replayed, final))
-    await recovery.recover(case.incarnation, USAGE_MACHINE)
+    if append_tail:
+        with path.open("a") as stream:
+            _ = stream.write(_lines(*tail))
+        await recovery.recover(case.incarnation, USAGE_MACHINE)
     assert db_conn.execute(
         "SELECT record_start FROM agent_runtime_usage_receipts WHERE agent_id=%s",
         (case.agent,),
     ).fetchone() == (len(_lines(prelude).encode()),)
-    db_conn.commit()
-
-    await _settle_after_restart(case, aops_pool, db_conn, database, before_recovery=1)
-    billed = db_conn.execute(
-        "SELECT tokens_in, tokens_out FROM llm_usage_ledger WHERE agent_id=%s ORDER BY call_id",
+    assert db_conn.execute(
+        "SELECT count(*) FROM audit_events WHERE agent_id=%s AND event_name='record_recovery_reanchored'",
         (case.agent,),
-    ).fetchall()
+    ).fetchone() == (len(rewrites),)
     db_conn.commit()
-    return billed
+    await _settle_after_restart(case, aops_pool, db_conn, database, before_recovery=1)
+    expected = {
+        "next-opening": [(201, 17, None)],
+        "replayed-stale-sample": [(302, 21, 2), (850, 13, None)],
+        "terminal-revision": [(201, 17, None), (851, 14, None)],
+    }.get(variant, [(201, 17, None), (850, 13, None)])
+    assert db_conn.execute(
+        "SELECT call_id,tokens_in,tokens_out,cache_read FROM llm_usage_ledger "
+        "WHERE agent_id=%s ORDER BY call_id",
+        (case.agent,),
+    ).fetchall() == [(case.call(index), *tokens) for index, tokens in enumerate(expected)]
+    assert db_conn.execute(
+        "SELECT business_key,status FROM agent_runtime_usage_receipts "
+        "WHERE agent_id=%s ORDER BY business_key",
+        (case.agent,),
+    ).fetchall() == [(case.call(index), "complete") for index in range(len(expected))]
+    audits = loguru_records.extras(event="runtime_usage_identityless_planner")
+    assert [(audit["agent_id"], audit["count"]) for audit in audits] == (
+        [(case.agent, 1)] if variant == "identityless-step" else []
+    )
+
+
+def _antigravity_usage_rows(
+    variant: str,
+    opening: dict[str, object],
+    step: dict[str, object],
+    final: dict[str, object],
+) -> tuple[dict[str, object], tuple[dict[str, object], ...]]:
+    if variant == "identityless-step":
+        step = {key: value for key, value in step.items() if key != "step_index"}
+    if variant in ("replayed-step", "identityless-step"):
+        return step, (step, final)
+    if variant == "enriched-step":
+        incomplete = {
+            key: value
+            for key, value in step.items()
+            if key not in ("input_tokens", "output_tokens")
+        }
+        return incomplete, (step, final)
+    if variant == "replayed-opening":
+        return step, (opening, final)
+    if variant == "next-opening":
+        _, next_opening = provider_turn_open("antigravity", "turn-3")
+        return step, ({**next_opening, "step_index": 3}, {**final, "step_index": 4})
+    if variant == "replayed-stale-sample":
+        revised = {**step, "input_tokens": 300, "output_tokens": 21, "cache_read_tokens": 2}
+        without_cache = {**step, "input_tokens": 999}
+        return step, (revised, step, without_cache, final)
+    if variant == "terminal-revision":
+        return step, (final, {**final, "input_tokens": 851, "output_tokens": 14})
+    assert variant == "control"
+    return step, (final,)
 
 
 async def test_reanchor_defers_when_pending_usage_opening_was_erased(
