@@ -141,6 +141,20 @@ def test_restart_only_agent_host_takes_no_tree_choice(capsys: pytest.CaptureFixt
     assert "--only agent-host excludes" in capsys.readouterr().err
 
 
+def test_restart_only_service_help_describes_the_host_roster(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        build_parser().parse_args(["restart", "--help"])
+    assert raised.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "select the named services for this invocation's target roster" in help_text
+    assert (
+        "units registered on the live root are omitted by both the selection and the keep choices"
+        in help_text
+    )
+
+
 def test_start_requires_one_selection(capsys: pytest.CaptureFixture[str]) -> None:
     for argv in (["start"], ["start", "--all-services", "--only-service", "gateway"]):
         with pytest.raises(SystemExit) as raised:

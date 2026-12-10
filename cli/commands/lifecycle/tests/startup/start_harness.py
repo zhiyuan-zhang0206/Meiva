@@ -168,6 +168,12 @@ class StartRun:
     def generation(
         self, roles: MachineRoles, roster: tuple[ServiceSpec, ...], *, venv: Path | None = None
     ) -> Generation:
+        manifest = self.manifest(roles, roster, venv=venv)
+        return Generation(str(manifest["launch_digest"]), root_driver.unit_digests(manifest))
+
+    def manifest(
+        self, roles: MachineRoles, roster: tuple[ServiceSpec, ...], *, venv: Path | None = None
+    ) -> dict[str, object]:
         config = read_start_config(self.command.config)
         inputs = RootLaunchInputs(
             delivery=read_launch_delivery(
@@ -177,14 +183,13 @@ class StartRun:
             ),
             service_path=config.service_path,
         )
-        manifest = root_driver.launch_manifest(
+        return root_driver.launch_manifest(
             roster,
             self.runtime.code_root,
             roles=roles,
             env=managed_service_env(inputs.service_path, environ=inputs.environment, venv=venv),
             inputs=inputs,
         )
-        return Generation(str(manifest["launch_digest"]), root_driver.unit_digests(manifest))
 
     # meiva:note
     # `cmd_start_body` with one explicit selection form (all services when none is named).

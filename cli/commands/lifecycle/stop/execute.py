@@ -30,6 +30,7 @@ from cli.commands.data_plane.bringup import stop_cluster_instance
 from cli.commands.data_plane.config import data_plane_config_from_boot
 from cli.commands.data_plane.stop_waits import remaining
 from cli.commands.lifecycle import root_driver
+from cli.commands.lifecycle.root_control.snapshot import RootStopTarget
 from cli.commands.lifecycle.stop import browser, extras, shell_sessions
 from cli.commands.lifecycle.stop.announce import announce_stopping
 from cli.commands.lifecycle.stop.force_outcome import DataPlaneStopError, data_plane_failure
@@ -67,6 +68,7 @@ class StopEnvironment:
     producer: Callable[[], EventPipeline]
     stdin: TextIO | None
     shell_cleanup_wait_s: float = shell_sessions.SHELL_SESSION_STOP_WAIT_S
+    root_target: RootStopTarget | None = None
 
 
 # meiva:note
@@ -76,6 +78,7 @@ class StopEnvironment:
 class StopRun:
     deadline: Deadline
     phases: list[tuple[str, float]]
+    root_retired: bool = False
 
 
 # meiva:note
@@ -130,13 +133,15 @@ def execute_plan(
 
 
 def _stop_services_step(step: StopServices, env: StopEnvironment, run: StopRun) -> None:
+    if env.root_target is not None and run.root_retired:
+        return
     command = env.command
     if step.phase == "services":
         if step.force:
             clear_host_exit_message(command.home)
         else:
             write_host_exit_message(command.home, step.message)
-    root_driver.stop_root_service_tree(
+    run.root_retired = root_driver.stop_root_service_tree(
         preserve=step.preserve,
         timeout_s=remaining(run.deadline),
         force=step.force,
@@ -147,6 +152,7 @@ def _stop_services_step(step: StopServices, env: StopEnvironment, run: StopRun) 
         timers=command.timers,
         environ=command.config.process_environment(),
         pid=command.pid,
+        target=env.root_target,
     )
     if step.phase == "services" and not step.force:
         clear_host_exit_message(command.home)

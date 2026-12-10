@@ -495,7 +495,8 @@ def add_service_selection(parser: argparse.ArgumentParser, *, required: bool = T
         "--only-service",
         action="append",
         metavar="SERVICE",
-        help="run only these services (repeatable; bare service names)",
+        help="select the named services for this invocation's target roster "
+        "(repeatable; bare service names; host capability and service gates apply)",
     )
     selection.add_argument(
         "--disable-service",
@@ -665,6 +666,9 @@ def add_restart_parser(
         "--mode, --timeout, --start-timeout and --message/--no-message apply) or a service "
         "selection (--all-services, --only-service, --disable-service) that the start leg "
         "launches, with every keep-or-restart choice.",
+        description="Restart the selected service tree. The command declines if any units "
+        "registered on the live root are omitted by both the selection and the keep choices. "
+        "A retained root must already contain the selected services and match their launch inputs.",
     )
     restart_p.add_argument(
         "--only",

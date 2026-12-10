@@ -24,6 +24,17 @@ missing argument at once. A host without gateway capability (a pure runner) take
 agent-host` or a start selection plus its own keep-or-restart choices, and `start`
 takes exactly one of `--all-services`, `--only-service NAME…` and `--disable-service NAME…`;
 nothing about the selection is remembered between runs.
+`--only-service` names the target service roster for this invocation, subject to host
+capabilities and service gates. If a service-tree restart keeps the current root through
+a shell-session or browser keep choice, the root must already contain the selected units
+and match their launch inputs. With no units retained, the restart can launch a new
+generation. A service-tree restart declines if any units registered on the live root
+are omitted by both the target roster and the keep choices. Use separate `meiva stop` and
+`meiva start` commands to shrink the roster. Before stopping a selected gateway,
+restart validates its local boot configuration without fetching bootstrap data.
+A change in the host's roles during admission declines the restart. The gateway
+reads the file again when it boots, so finish configuration edits before starting
+a restart.
 
 `--keep-service` is repeatable and accepts the bare service-roster name (the shared
 browser, the pty-sessions service and the extras have their own choices). It is

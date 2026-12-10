@@ -10,7 +10,10 @@ service ([Meiva Root — one application service owner](../../../../services/sup
   roster with a valid id and known state on every row.
 - `client.py` — `RootClient`, one blocking connection per call. A `status`
   reply must name the kernel-reported Unix-socket peer; `root_process` reads
-  the captured native birth and never adopts a current PID occupant. A missing
+  the captured native birth and never adopts a current PID occupant. A stop with
+  an admitted root checks that birth against the connected peer before it sends
+  each unit stop. Reusing the socket path therefore gives a replacement process
+  no authority to receive the old operation's requests. A missing
   or unknown unit state rejects the reply; consumers that read a unit roster
   classify an absent unit, a stopped state, or a positively dead/reused native
   birth as not running.

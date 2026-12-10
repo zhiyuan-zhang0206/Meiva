@@ -32,9 +32,17 @@ notes, pooler clients) that `report.finish_stop` journals, built from the `Maint
 `maintenance_stop.stop` returns. Evidence that cannot be read fails before the journal opens and is
 reported like any incomplete stop (exit 1, no journal row).
 
-Restart over the service tree runs four legs (`restart_plan.Leg`): the preflight probes and
-`start/readiness_preflight` (both refuse before anything stops, with the decline exit code
-[Pre-Stop Start-Readiness Preflight](start-readiness-preflight.md)), the stop leg and the start leg.
+A service-tree restart holds the home lifecycle lock from preflight through startup.
+After gateway probes and the [pre-stop readiness checks](start-readiness-preflight.md),
+it plans the stop, checks that every unit registered on the live root is selected or
+retained, and validates the local boot configuration if the gateway is selected.
+A host role change declines the restart without fetching bootstrap data.
+Stop requests use the admitted root's native identity even if its socket path is reused.
+If the stop will keep the root, start's admission check verifies the selected units and
+launch inputs against that root.
+A conflict declines before stopping anything. The start leg reuses the admitted roster
+and manifest so input edits during the restart cannot invalidate the retained root.
+If the stop will retire the root, the start leg can launch the requested generation cold.
 `restart_plan.settle_leg` says what each result means; `restart_stop_request` is the stop leg
 (the data plane kept on a gateway, no announcement, no prompt, the operator's other choices) and
 `restart_start_leg` its start leg (the operator's explicit service selection, not reconciled to
