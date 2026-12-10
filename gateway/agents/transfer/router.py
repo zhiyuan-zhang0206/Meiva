@@ -96,6 +96,7 @@ _log = logging.getLogger(__name__)
 _PREPARE_TIMEOUT_S = 15.0
 _EXPORT_TIMEOUT_S = 90.0
 _IMPORT_TIMEOUT_S = 90.0
+_LONG_STEP_RETRIES = 1
 
 
 def _query_agent_facts(conn: psycopg.Connection, agent_id: int) -> AgentRowFacts | None:
@@ -377,6 +378,7 @@ async def _dispatch_transfer(
     payload: BaseModel,
     *,
     timeout_s: float = _PREPARE_TIMEOUT_S,
+    retries: int = 0,
 ) -> dict[str, object]:
     try:
         return await deps.rpc.dispatch_to_machine(
@@ -385,7 +387,7 @@ async def _dispatch_transfer(
             kind=kind,
             payload=payload.model_dump(mode="json"),
             timeout_s=timeout_s,
-            retries=0,
+            retries=retries,
         )
     except ClusterOpUnreachable as exc:
         raise HTTPException(503, f"Transfer {kind} on {machine!r} is unreachable: {exc}") from exc
@@ -459,6 +461,7 @@ async def _prepare_cutover(
                     bundle_sha256=ticket.source_digest,
                 ),
                 timeout_s=_IMPORT_TIMEOUT_S,
+                retries=_LONG_STEP_RETRIES,
             )
         except WorkspaceTransferBundleRequiredError:
             await _stage_source_export(deps, ticket)
@@ -516,6 +519,7 @@ async def _stage_source_export(deps: TransferDeps, ticket: TransferResult) -> No
                 bundle_sha256=digest,
             ),
             timeout_s=_IMPORT_TIMEOUT_S,
+            retries=_LONG_STEP_RETRIES,
         )
     imported = WorkspaceTransferImportResult.model_validate(raw)
     if (imported.files_transferred, imported.bytes_transferred) != (
@@ -556,6 +560,7 @@ async def _complete_committed(
                     ticket.to_machine,
                     payload,
                     timeout_s=_IMPORT_TIMEOUT_S,
+                    retries=_LONG_STEP_RETRIES,
                 )
             await _dispatch_transfer(deps, "workspace_transfer_ready", ticket.to_machine, payload)
         if not ticket.launched or ticket.action == "launch":
@@ -576,10 +581,17 @@ async def _complete_committed(
                     ),
                 ),
             )
-    except HTTPException:
+    except HTTPException as exc:
         _, current = await asyncio.to_thread(_read_current, deps.db_pool, ticket)
         if current:
-            raise
+            if exc.status_code < 500:
+                raise
+            raise HTTPException(
+                exc.status_code,
+                f"Transfer {ticket.transfer_id} is committed: placement moved to "
+                f"{ticket.to_machine!r}, but finishing it failed ({exc.detail}). "
+                "Retry with the same operation key to finish it.",
+            ) from exc
         return receipt
     if ticket.action == "finalize_source" or await _cleanup_best_effort(deps, ticket, "target"):
         await _cleanup_best_effort(deps, ticket, "source")

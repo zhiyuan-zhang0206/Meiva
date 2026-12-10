@@ -539,6 +539,7 @@ def cmd_agents_transfer(
     message: str | None = None,
     at: str | None = None,
     scheduled_attempt: bool = False,
+    timeout_s: float = _TRANSFER_TIMEOUT_S,
 ) -> int:
     _require_appointment_source(at, source)
     cleaned_machine = to_machine.strip()
@@ -550,16 +551,25 @@ def cmd_agents_transfer(
         **_explicit_caller(source),
         **({"message": message} if message is not None else {}),
     }
-    resp = http_dial.post(
-        _api(
-            access,
-            f"agents/{agent_id}/transfer" + ("/scheduled-attempt" if scheduled_attempt else ""),
-        ),
-        params={"at": at} if at is not None else None,
-        json=payload,
-        timeout=_TRANSFER_TIMEOUT_S,
-        headers=gateway_auth_headers(access),
-    )
+    try:
+        resp = http_dial.post(
+            _api(
+                access,
+                f"agents/{agent_id}/transfer" + ("/scheduled-attempt" if scheduled_attempt else ""),
+            ),
+            params={"at": at} if at is not None else None,
+            json=payload,
+            timeout=timeout_s,
+            headers=gateway_auth_headers(access),
+        )
+    except httpx.TimeoutException:
+        print(
+            f"meiva: no answer from the gateway within {timeout_s:g}s; the transfer "
+            "may still finish. Run the same command again with "
+            f"--operation-key {operation_key} to read its outcome.",
+            file=sys.stderr,
+        )
+        return 1
     if resp.status_code >= 400:
         print(resp.text, file=sys.stderr)
     resp.raise_for_status()

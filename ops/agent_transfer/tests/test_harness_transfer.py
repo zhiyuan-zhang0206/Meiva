@@ -93,7 +93,7 @@ def test_claude_code_transfer_collect_and_apply(tmp_path: Path) -> None:
     (transcript_dir / f"{session_id}.jsonl").write_text(sample_jsonl, encoding="utf-8")
 
     carried, left_behind = collect_harness_transfers(
-        home=src_home, agent_id=agent_id, user_home=src_user
+        home=src_home, agent_id=agent_id, current_harness="claude_code", user_home=src_user
     )
     assert left_behind == []
     (payload,) = carried
@@ -142,7 +142,9 @@ def test_pending_background_work_travels_and_is_lost_on_the_target(tmp_path: Pat
     transcripts.mkdir(parents=True)
     (transcripts / "claude-session.jsonl").write_text('{"type":"say"}\n', encoding="utf-8")
 
-    carried, _ = collect_harness_transfers(home=src_home, agent_id=agent_id, user_home=src_user)
+    carried, _ = collect_harness_transfers(
+        home=src_home, agent_id=agent_id, current_harness="claude_code", user_home=src_user
+    )
     (payload,) = carried
     apply_harness_transfer(
         home=dst_home, payload=payload, to_machine="dst_runner", user_home=dst_user
@@ -205,7 +207,7 @@ def test_antigravity_transfer_collect_and_apply(tmp_path: Path) -> None:
     (conv_dir / f"{session_id}.pb").write_bytes(b"\x08\x01\x12\x04test")
 
     carried, left_behind = collect_harness_transfers(
-        home=src_home, agent_id=agent_id, user_home=src_user
+        home=src_home, agent_id=agent_id, current_harness="antigravity", user_home=src_user
     )
     assert left_behind == []
     (payload,) = carried
@@ -295,7 +297,7 @@ def test_codex_transfer_collect_and_apply(tmp_path: Path) -> None:
     _seed_codex_projection(dst_user, [("different-thread", 99)])
 
     carried, left_behind = collect_harness_transfers(
-        home=src_home, agent_id=agent_id, user_home=src_user
+        home=src_home, agent_id=agent_id, current_harness="codex", user_home=src_user
     )
     assert left_behind == []
     (payload,) = carried
@@ -371,7 +373,7 @@ async def test_transferred_blocked_codex_session_opens_a_fresh_thread(
         json.dumps({"type": "session_meta", "payload": {"id": original, "cwd": cwd}}) + "\n"
     )
     (payloads, left_behind) = collect_harness_transfers(
-        home=source_home, agent_id=agent, user_home=source_user
+        home=source_home, agent_id=agent, current_harness="codex", user_home=source_user
     )
     assert not left_behind
     [payload] = payloads
@@ -507,7 +509,7 @@ def test_bundle_pack_and_activate_with_harness_transfer(tmp_path: Path) -> None:
     )
 
     harness_payloads, _ = collect_harness_transfers(
-        home=src_home, agent_id=agent_id, user_home=src_user
+        home=src_home, agent_id=agent_id, current_harness="claude_code", user_home=src_user
     )
     assert len(harness_payloads) == 1
 
@@ -577,28 +579,36 @@ def test_every_harness_with_a_transcript_moves_and_the_rest_is_named(tmp_path: P
     transcripts = src_user / ".claude" / "projects" / claude_project_slug(src_cwd)
     transcripts.mkdir(parents=True)
     (transcripts / "claude-session.jsonl").write_text('{"type":"say"}\n', encoding="utf-8")
-    brain = src_user / ".gemini" / "antigravity-cli" / "brain" / "agy-session"
-    brain.mkdir(parents=True)
-    (brain / "transcript.jsonl").write_text("{}\n", encoding="utf-8")
+    logs = src_user / ".gemini/antigravity-cli/brain/agy-session/.system_generated/logs"
+    logs.mkdir(parents=True)
+    (logs / "transcript_full.jsonl").write_text("{}\n", encoding="utf-8")
     _write_record(src_home, agent_id, "antigravity", "agy-session", src_cwd)
     _write_record(src_home, agent_id, "codex", "codex-thread-without-transcript", src_cwd)
     _write_record(src_home, agent_id, "meiva", "not-a-cli-session", src_cwd)
 
     carried, left_behind = collect_harness_transfers(
-        home=src_home, agent_id=agent_id, user_home=src_user
+        home=src_home, agent_id=agent_id, current_harness="claude_code", user_home=src_user
     )
 
     assert sorted(p.harness for p in carried) == ["antigravity", "claude_code"]
-    assert sorted(left_behind) == ["codex", "meiva"]
+    assert sorted(left_behind) == ["antigravity", "codex", "meiva"]
+    assert {p.harness: p.history_only for p in carried} == {
+        "antigravity": True,
+        "claude_code": False,
+    }
 
     for payload in carried:
         apply_harness_transfer(home=dst_home, payload=payload, to_machine="dst", user_home=dst_user)
     dst = FileSessionRegistry(paths.harness_sessions_dir(home=dst_home))
-    assert sorted(r.harness for r in dst.records(agent_id)) == ["antigravity", "claude_code"]
+    assert sorted(r.harness for r in dst.records(agent_id)) == ["claude_code"]
+    assert (
+        dst_user
+        / ".gemini/antigravity-cli/brain/agy-session/.system_generated/logs/transcript_full.jsonl"
+    ).is_file()
 
     src = FileSessionRegistry(paths.harness_sessions_dir(home=src_home))
-    src.delete_harnesses(agent_id, [p.harness for p in carried])
-    assert sorted(r.harness for r in src.records(agent_id)) == ["codex", "meiva"]
+    src.delete_harnesses(agent_id, [p.harness for p in carried if not p.history_only])
+    assert sorted(r.harness for r in src.records(agent_id)) == ["antigravity", "codex", "meiva"]
 
 
 def _pb_varint(value: int) -> bytes:
@@ -740,7 +750,7 @@ def test_antigravity_transfer_rewrites_sqlite_metadata_and_summary_across_differ
     _seed_agy_summary_db(dst_summary_db, session_id, src_uri, src_meta)
 
     carried, left_behind = collect_harness_transfers(
-        home=src_home, agent_id=agent_id, user_home=src_user
+        home=src_home, agent_id=agent_id, current_harness="antigravity", user_home=src_user
     )
     wal_conn.close()
 

@@ -98,28 +98,39 @@ def _collect_conversation_files(
             _log.warning("failed to read agy conv file %s", cp, exc_info=True)
 
 
+def _append_gemini_file(u_home: Path, fp: Path, files: list[HarnessTransferFile]) -> None:
+    try:
+        files.append(
+            HarnessTransferFile(
+                relpath=fp.relative_to(u_home / ".gemini").as_posix(),
+                content_b64=base64.b64encode(fp.read_bytes()).decode("ascii"),
+            )
+        )
+    except OSError:
+        _log.warning("failed to read agy file %s", fp, exc_info=True)
+
+
 def collect_antigravity_files(
     u_home: Path,
     session_id: str,
     files: list[HarnessTransferFile],
+    *,
+    history_only: bool = False,
 ) -> None:
     for dir_name in ("antigravity-cli", "antigravity"):
         agy_root = u_home / ".gemini" / dir_name
         brain_dir = agy_root / "brain" / session_id
+        if history_only:
+            logs_dir = brain_dir / ".system_generated" / "logs"
+            if logs_dir.is_dir():
+                for fp in sorted(logs_dir.iterdir()):
+                    if fp.is_file():
+                        _append_gemini_file(u_home, fp, files)
+            continue
         if brain_dir.is_dir():
             for root, _, filenames in os.walk(brain_dir):
                 for fn in sorted(filenames):
-                    fp = Path(root) / fn
-                    try:
-                        rel = fp.relative_to(u_home / ".gemini").as_posix()
-                        files.append(
-                            HarnessTransferFile(
-                                relpath=rel,
-                                content_b64=base64.b64encode(fp.read_bytes()).decode("ascii"),
-                            )
-                        )
-                    except OSError:
-                        _log.warning("failed to read agy brain file %s", fp, exc_info=True)
+                    _append_gemini_file(u_home, Path(root) / fn, files)
 
         conv_dir = agy_root / "conversations"
         if conv_dir.is_dir():

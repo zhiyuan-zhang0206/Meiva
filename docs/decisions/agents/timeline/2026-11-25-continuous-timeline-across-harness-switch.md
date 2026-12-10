@@ -122,3 +122,5 @@ rebuilt from and what it merged.
 - A second source is read only when the page crosses an epoch boundary, so the cost of a page is unchanged for
   anyone who stays within the current epoch.
 - Earlier epochs' items have no reading locator, so a bookmark cannot point into them yet.
+
+Its decision 6 for a record left behind by a transfer no longer applies to an earlier epoch's record file: [a transfer carries an earlier harness's history, not its resume state](2026-12-10-transfer-carries-earlier-harness-history-only.md) moves it.

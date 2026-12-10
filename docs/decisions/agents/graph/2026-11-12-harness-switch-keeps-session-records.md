@@ -46,3 +46,5 @@ file named `<digits>.json`.
   pointers only, never files under a CLI's own directories.
 - There is no interface for "start this harness over with a fresh session". Terminating an agent
   does not remove records either. Both are left for a separate decision.
+
+Narrowed for transfers by [a transfer carries an earlier harness's history, not its resume state](../timeline/2026-12-10-transfer-carries-earlier-harness-history-only.md).
