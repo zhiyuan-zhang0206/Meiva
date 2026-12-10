@@ -48,6 +48,7 @@ from agent.ownership.lifecycle_plan import (
 )
 from agent.ownership.lifecycle_plan import (
     RestartInputs,
+    StampedTurn,
     restart_apply,
     turn_close,
 )
@@ -76,11 +77,15 @@ from base.agents.incarnation.write_lease import (
 )
 from base.agents.messages.inbound import external_claim_matches_active_epoch
 from base.agents.recovery.breaker import admit_pending_wake_locked
-from base.api_contracts.agent_contract import AgentStatus
+from base.agents.runtime_events.boundaries import append_execution_fault_locked
+from base.api_contracts.agent_contract import AgentStatus, Harness
+from base.api_contracts.runtime_event import EXECUTION_FAULT_REASON
 from base.db.protocols import AsyncConnectionLike, AsyncPool, DatabaseLike
-from base.db.transaction import async_write_transaction
+from base.db.rows import aquery_one
+from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
+from base.events.live.projection import TimelineHead
 from base.lm.harness import sanitize_error_text
 from base.native_process.runtime_incarnation import (
     HOSTED_WRITE_ACTIVATION_VERSION,
@@ -675,34 +680,55 @@ async def settle_hosted_runtime(
 # Record the first unresolved turn failure independently of turn settlement.
 # A completed turn clears the stamp. Further failures preserve the original timestamp.
 async def stamp_turn_fatal(
-    pool: AsyncPool,
+    pool: AsyncConnectionSource,
     incarnation: RuntimeIncarnation,
     *,
     reason: str | None = None,
 ) -> TurnFatalStamp:
-    sanitized = (sanitize_error_text(reason) or None) if reason else None
+    head = None
     async with async_write_transaction(pool) as conn:
         try:
-            _ = await lock_runtime_writer(conn, incarnation)
+            owner = await lock_runtime_writer(conn, incarnation)
         except StaleIncarnationError:
             return TurnFatalStamp(applied=False)
-        cur = await conn.execute(
+        external = owner.harness != Harness.MEIVA.value
+        public_reason = (
+            EXECUTION_FAULT_REASON if external else sanitize_error_text(reason or "") or None
+        )
+        stamped = await aquery_one(
+            conn,
+            StampedTurn,
             "UPDATE agents_meta SET last_turn_fatal_at = "
             "COALESCE(last_turn_fatal_at, clock_timestamp()), "
             "last_turn_fatal_reason = COALESCE(%s, last_turn_fatal_reason) "
             "WHERE id = %s AND status = 'running' "
-            "AND runtime_generation = %s AND runtime_owner = %s RETURNING id",
-            (sanitized, incarnation.agent_id, incarnation.generation, incarnation.owner),
+            "AND runtime_generation = %s AND runtime_owner = %s "
+            "RETURNING last_admission_at AS admitted_at, clock_timestamp() AS failed_at",
+            (public_reason, incarnation.agent_id, incarnation.generation, incarnation.owner),
         )
-        applied = await cur.fetchone() is not None
-    if applied:
+        lease = incarnation.write_lease
+        if (
+            stamped is not None
+            and stamped.admitted_at is not None
+            and external
+            and lease is not None
+            and lease.epoch is not None
+        ):
+            head = await append_execution_fault_locked(
+                conn,
+                incarnation.agent_id,
+                lease.epoch,
+                admitted_at=stamped.admitted_at,
+                failed_at=stamped.failed_at,
+            )
+    if stamped is not None:
         logger.info(
             "hosted turn crashed — fatal timestamp recorded",
             event="host_turn_corpse_marked",
             agent_id=incarnation.agent_id,
-            reason=sanitized,
+            reason=public_reason,
         )
-    return TurnFatalStamp(applied=applied)
+    return TurnFatalStamp(applied=stamped is not None, timeline_head=head)
 
 
 # meiva:note
@@ -731,7 +757,7 @@ async def turn_crash_marked(pool: AsyncPool, agent_id: int) -> bool:
 # Returns both halves to the settlement boundary: the crash stamp and
 # whether the settle reached idling.
 async def settle_and_stamp_turn(
-    pool: AsyncPool,
+    pool: AsyncConnectionSource,
     incarnation: RuntimeIncarnation,
     *,
     bus: EventBus,
@@ -760,4 +786,12 @@ async def settle_and_stamp_turn(
             bus=bus,
             legacy_claims=legacy_claims,
         )
+    if stamp is not None and stamp.timeline_head is not None:
+        event = TimelineHead(
+            agent_id=incarnation.agent_id, head_seq=str(stamp.timeline_head), freshness="fresh"
+        )
+        try:
+            _ = await bus.publish_best_effort(event.model_dump_json(), context="runtime_timeline")
+        except Exception:
+            logger.opt(exception=True).warning("Could not publish the failed turn timeline head")
     return TurnSettlement(stamp=stamp, settled=settled)

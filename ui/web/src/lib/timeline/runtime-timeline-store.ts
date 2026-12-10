@@ -693,6 +693,19 @@ export class RuntimeTimelineStore {
     return restorePrePickupOrder(kept, beforePickup);
   }
 
+  private placeLateBeforeTerminal(items: BackendTimelineItem[]): BackendTimelineItem[] {
+    const bySeq = new Map(items.map((item) => [item.runtimeSeq, item.item_id]));
+    const beforeTerminal = new Map<string, BackendTimelineItem[]>();
+    const kept = items.filter((item) => {
+      const target = this.confirmed.get(item.item_id)?.event.before_terminal_seq;
+      const anchor = target == null ? undefined : bySeq.get(target);
+      if (anchor === undefined) return true;
+      appendTo(beforeTerminal, anchor, item);
+      return false;
+    });
+    return beforeTerminal.size === 0 ? items : restorePrePickupOrder(kept, beforeTerminal);
+  }
+
   private publish(): void {
     const sortedConfirmed = this.orderedConfirmed();
     if (this.errorMarkers.length === 0) {
@@ -723,7 +736,7 @@ export class RuntimeTimelineStore {
       const item = projectRuntimeDraftItem(this.turn, draft, this.deliveryMode);
       if (item !== null) this.rendered.push(item);
     }
-    this.rendered = this.placeLateWork(this.rendered);
+    this.rendered = this.placeLateWork(this.placeLateBeforeTerminal(this.rendered));
     const last = this.rendered.at(-1);
     this.streamingCodeActive = last?.kind === "agent_code" && last.partial === true;
     this.currentSnapshot = {

@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -6,7 +7,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Browser, Page, expect
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
@@ -59,8 +60,14 @@ _DRAFT_MONITOR = """
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
 @pytest.mark.parametrize("ops_proc", ["isolated-provider-home"], indirect=True)
+@pytest.mark.parametrize("late_record", [False, True], ids=["before-crash", "after-crash"])
 def test_external_turn_crash_retains_a_safe_error_card_across_refresh(
-    e2e_env: E2EEnv, database_gate: ProcessDbGate, event_bus: EventBus, tmp_path: Path
+    e2e_env: E2EEnv,
+    database_gate: ProcessDbGate,
+    event_bus: EventBus,
+    tmp_path: Path,
+    late_record: bool,
+    playwright_browser: Browser,
 ) -> None:
     page = e2e_env.page
     page.set_viewport_size({"width": 1440, "height": 950})
@@ -71,7 +78,7 @@ def test_external_turn_crash_retains_a_safe_error_card_across_refresh(
         "claude_code",
         meiva_home(),
     )
-    turn = in_runtime_loop(source.start())
+    turn = in_runtime_loop(source.start(seal_input=True))
     history = f"{e2e_env.gateway_url}/api/agents/{source.agent}/timeline/v2"
     _ = page.goto(e2e_env.agent_url)
     _ = page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
@@ -84,30 +91,50 @@ def test_external_turn_crash_retains_a_safe_error_card_across_refresh(
     )
     error = RuntimeError(" ".join(private))
     with pytest.raises(RuntimeError) as raised:
-        in_runtime_loop(turn.crash_external(event_bus, error))
+        in_runtime_loop(turn.crash_external(event_bus, error, late_record=late_record))
     assert raised.value is error
     durable = _read_page(history)
+    assert all(fragment not in durable.model_dump_json() for fragment in private)
+    fault, work_keys = _assert_failed_work(durable, turn.first.turn_id, late_record=late_record)
+    expect(page.get_by_text("Matrix input", exact=True)).to_be_visible(timeout=15_000)
+    _capture_crash_card(page, fault.source_key, work_keys, tmp_path / "external-crash.png")
+    _ = page.reload(wait_until="domcontentloaded")
+    expect(page.get_by_text("Matrix input", exact=True)).to_be_visible(timeout=15_000)
+    _capture_crash_card(page, fault.source_key, work_keys, tmp_path / "external-crash-reloaded.png")
+    with playwright_browser.new_context(storage_state=page.context.storage_state()) as context:
+        reopened = context.new_page()
+        _ = reopened.goto(e2e_env.agent_url)
+        _capture_crash_card(
+            reopened, fault.source_key, work_keys, tmp_path / "external-crash-reopened.png"
+        )
+
+
+def _assert_failed_work(
+    durable: "_ReadPage", turn_id: str | None, *, late_record: bool
+) -> tuple[RuntimeEventV2, tuple[str, ...]]:
     (fault,) = [event for event in durable.items if event.kind == "fault"]
-    assert fault.turn_id == turn.first.turn_id
+    assert fault.turn_id == turn_id
     assert fault.body == RuntimeFaultBody(
         code="execution", status="failed", reason=EXECUTION_FAULT_REASON
     )
-    assert any(
-        event.kind == "turn_ended" and event.turn_id == fault.turn_id for event in durable.items
-    )
-    assert all(fragment not in durable.model_dump_json() for fragment in private)
-
-    expect(page.get_by_text("Matrix input", exact=True)).to_be_visible(timeout=15_000)
-    _capture_crash_card(page, fault.source_key, tmp_path / "external-crash.png")
-    _ = page.reload(wait_until="domcontentloaded")
-    expect(page.get_by_text("Matrix input", exact=True)).to_be_visible(timeout=15_000)
-    _capture_crash_card(page, fault.source_key, tmp_path / "external-crash-reloaded.png")
+    members = {event.kind.value: event for event in durable.items if event.turn_id == turn_id}
+    expected_anchor = members["turn_ended"].seq if late_record else None
+    work = (members["reasoning"], members["tool_call"])
+    for item in work:
+        assert (int(item.seq) > int(fault.seq)) == late_record
+        assert item.before_terminal_seq == expected_anchor
+        assert item.body is not None, item
+    return fault, tuple(item.source_key for item in work)
 
 
-def _capture_crash_card(page: Page, source_key: str, path: Path) -> None:
+def _capture_crash_card(
+    page: Page, source_key: str, work_keys: tuple[str, ...], path: Path
+) -> None:
     work = page.locator(f'[data-turn-member-ids*="{source_key}"]')
     work_toggle = work.get_by_test_id("turn-toggle")
     expect(work_toggle).to_be_visible(timeout=15_000)
+    members_in_order = re.compile(".*".join(map(re.escape, (*work_keys, source_key))))
+    expect(work).to_have_attribute("data-turn-member-ids", members_in_order, timeout=15_000)
     if work_toggle.get_attribute("aria-expanded") == "false":
         work_toggle.click()
     error_toggle = work.get_by_test_id("card-toggle").filter(has_text="Error")

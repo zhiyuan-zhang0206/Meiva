@@ -13,14 +13,9 @@ from base.clock import Clock
 from base.db.transaction import AsyncConnectionSource
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
-from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources
-from services.agent_runner.agent_host.runtime_timeline import (
-    PendingTurnEnds,
-    TimelineScope,
-    active_scope,
-)
+from services.agent_runner.agent_host.runtime_timeline import PendingTurnEnds, active_scope
 from services.agent_runner.agent_host.timeline.drafts import (
     ExternalDrafts,
     LiveRecordIngest,
@@ -33,7 +28,6 @@ class TurnLiveWiring:
     publisher: AgentEventPublisher
     native_drafts: NativeDrafts | None
     external_drafts: ExternalDrafts | None
-    scope: TimelineScope | None
 
     def bind_context(self, ctx: MeivaContext) -> MeivaContext:
         drafts = self.external_drafts
@@ -58,13 +52,6 @@ class TurnLiveWiring:
     async def lifetime(self) -> AsyncGenerator[None]:
         try:
             yield
-        except Exception:
-            if self.external_drafts is not None and self.scope is not None:
-                try:
-                    await self.external_drafts.record_failure(self.scope)
-                except Exception:
-                    logger.opt(exception=True).warning("Could not record external turn failure")
-            raise
         finally:
             if self.native_drafts is not None:
                 await self.native_drafts.finish()
@@ -136,5 +123,4 @@ async def build_turn_live_wiring(
         publisher=publisher,
         native_drafts=native_drafts,
         external_drafts=external_drafts,
-        scope=scope,
     )

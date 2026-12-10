@@ -79,6 +79,7 @@ class EventRow:
     ended_at: datetime | None
     timed_human_pickup: bool = False
     before_pickup_id: int | None = None
+    before_terminal_seq: int | None = None
     from_harness: str | None = None
     to_harness: str | None = None
     switch_model: str | None = None
@@ -127,6 +128,7 @@ class EventRow:
             body=body,
             source_identity=source_identity,
             before_pickup_id=self.before_pickup_id,
+            before_terminal_seq=str(self.before_terminal_seq) if self.before_terminal_seq else None,
         )
 
     def _control_body(self) -> RuntimeEventBody | None:
@@ -486,7 +488,7 @@ def page(
                 )
                 SELECT {output_columns}, r.human_pickup IS TRUE AS timed_human_pickup,
                        o.before_pickup_id, h.from_harness, h.to_harness, h.switch_model,
-                       h.switch_reason
+                       h.switch_reason, terminal.seq AS before_terminal_seq
                 FROM page_rows r
                 LEFT JOIN LATERAL (
                     SELECT prev.harness AS from_harness, cur.harness AS to_harness,
@@ -513,6 +515,20 @@ def page(
                       AND p.epoch=r.epoch AND p.context_id=r.context_id
                     ORDER BY f.fact_key LIMIT 1
                 ) o ON true
+                LEFT JOIN LATERAL (
+                    SELECT t.seq FROM agent_runtime_events t
+                    WHERE r.provenance='provider' AND r.turn_id IS NOT NULL
+                      AND r.kind IN ('reasoning','tool_call','tool_result','reply','attachment')
+                      AND t.agent_id=r.agent_id AND t.epoch=r.epoch AND t.context_id=r.context_id
+                      AND t.turn_id=r.turn_id AND t.visible AND t.seq>%s AND t.seq<r.seq
+                      AND t.kind IN ('turn_ended','fault')
+                      AND EXISTS (
+                          SELECT 1 FROM agent_runtime_events f
+                          WHERE f.agent_id=t.agent_id AND f.epoch=t.epoch AND f.context_id=t.context_id
+                            AND f.turn_id=t.turn_id AND f.kind='fault' AND f.visible AND f.seq<=%s
+                      )
+                    ORDER BY t.seq LIMIT 1
+                ) terminal ON true
                 ORDER BY r.seq
                 """
             ).format(
@@ -536,6 +552,8 @@ def page(
                 include_pickup_order,
                 first,
                 stream.retention_floor,
+                stream.retention_floor,
+                stream.last_seq,
             ),
         )
         return cur.fetchall()

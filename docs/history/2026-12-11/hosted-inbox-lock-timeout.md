@@ -26,3 +26,11 @@ the timeline after a crash. The existing live marker did not survive that
 test. The runner now seals the existing execution fault fact with the
 turn end when it has an observed opening. The gateway derives fixed user
 copy from the reason code so exception text cannot leak into the timeline.
+
+
+Independent review found that the external driver returned provider failures
+as crashed outcomes and that provider work could arrive after the fault.
+The fatal stamp is now the common durable boundary for both raised and
+returned failures. The Gateway publishes a display position for late
+provider work. Waiting for the file to finish would leave users without a
+failure marker whenever the CLI failed before writing its final rows.

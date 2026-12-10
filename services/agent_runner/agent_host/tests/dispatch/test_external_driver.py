@@ -419,7 +419,7 @@ async def test_a_blocked_request_is_retried_with_backoff_until_the_egress_return
     else:
         assert outcome.aborted
         assert attempts == [1, 2, 3, 4]
-        assert "Request not allowed" in str(outcome.fatal_reason)
+        assert outcome.fatal_reason is None and outcome.failure_report is None
 
 
 @pytest.mark.parametrize("with_chat", [False, True])

@@ -40,12 +40,12 @@ continues reading events from the active harness turn. A connection loss
 after reserve commit leaves the unsent reservation for the existing
 reconciliation path.
 
-An unexpected external turn crash emits the existing timeline fault
-record with execution as its reason code. The browser renders that
-record as an Error card, including after a refresh. The runner records
-the fault against the active provider turn when its opening is known.
-The timeline derives the public reason from the code. Exception details
-remain in internal logs.
+The hosted fatal stamp writes the existing timeline execution fault
+for any external turn that ends as crashed. The fatal metadata and
+timeline both expose fixed copy. Exception details remain in internal
+diagnostics. The browser renders the fault as an Error card, including
+after refresh. The fault is attached to the provider turn when its
+opening was recorded during the admission.
 
 
 One wake's batch is one input, one harness turn, made of blocks: a text block for each synthetic input first (a

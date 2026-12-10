@@ -389,12 +389,27 @@ class RuntimeEventV2(BaseModel):
         ),
     )
 
+    before_terminal_seq: ConfirmedSeq | None = Field(
+        default=None,
+        exclude_if=_omitted_when_none,
+        description=(
+            "Place this recovered work before this terminal event for display. "
+            "Pagination and incremental delivery use the original seq."
+        ),
+    )
+
     @model_validator(mode="after")
-    def validate_pickup_order(self) -> Self:
+    def validate_display_order(self) -> Self:
         if self.before_pickup_id is not None and (
             self.provenance is not RuntimeProvenance.PROVIDER or self.turn_id is None
         ):
             raise ValueError("Only a provider row inside a turn can precede a later input pickup")
+        if self.before_terminal_seq is not None and (
+            self.provenance is not RuntimeProvenance.PROVIDER
+            or self.turn_id is None
+            or int(self.before_terminal_seq) >= int(self.seq)
+        ):
+            raise ValueError("Late work must reference an earlier terminal event")
         return self
 
     @model_validator(mode="after")

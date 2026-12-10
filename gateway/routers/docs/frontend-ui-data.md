@@ -35,3 +35,8 @@ The counts are independent of list display limits. There is no persisted
 aggregate; lifecycle, question and publication-state hints, plus reconnect,
 prompt a new read. This total is not an
 Inbox or a desktop navigation surface.
+
+Runtime timeline `seq` is the durable arrival order and cursor. A provider can
+backfill work after its turn has already failed. The API supplies
+`before_terminal_seq` so display consumers can place those rows before the
+same turn's terminal records while preserving replay and pagination.
