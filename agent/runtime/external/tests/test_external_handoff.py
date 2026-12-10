@@ -207,6 +207,7 @@ def test_grounded_handoff_selects_conduct_for_the_launched_harness_and_model(
         assert ("match confidence to the evidence" in instruction) is gemini_calibration
         assert ("carry forward the findings it leaves intact" in instruction) is gemini_calibration
         assert ("trusted peer" in instruction) is gemini_calibration
+        assert ("[description](/absolute/path)" in instruction) is gemini_calibration
         assert "Do or delegate authorized next steps this turn" in instruction
 
 
