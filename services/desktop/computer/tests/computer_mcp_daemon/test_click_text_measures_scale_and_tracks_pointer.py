@@ -343,7 +343,8 @@ async def test_release_control_hands_over(
     await asyncio.sleep(0.02)  # agent 8 queues up
     rel = await call(d, "release_control", {}, agent_id=7)
     assert rel["ok"] is True
-    assert await t  # agent 8's queued action then runs
+    queued = await t
+    assert queued["ok"] is True  # Error responses are truthy too.
     assert any(c[0] == "click" and c[1]["x"] == 1.5 for c in fake_helper.calls)
 
 

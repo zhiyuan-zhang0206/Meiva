@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import os
 import sys
 import threading
 from pathlib import Path
@@ -88,6 +90,73 @@ def test_explicit_builder_failure_is_not_replaced_by_a_default() -> None:
         clients.get(_Closable)
     assert observed.value is error
     assert not clients._made
+
+
+def test_a_wrong_builder_result_is_rejected_and_can_be_retried() -> None:
+    valid = _Closable()
+    results = iter((object(), valid))
+    clients = ClientSet(factories={_Closable: lambda: next(results)})
+
+    with pytest.raises(TypeError, match="builder for _Closable returned object"):
+        clients.get(_Closable)
+
+    assert clients.get(_Closable) is valid
+    assert clients.get(_Closable) is valid
+    clients.close()
+    assert valid.closed
+
+
+@pytest.mark.parametrize("close_fails", [False, True])
+def test_a_rejected_builder_result_releases_its_fd(tmp_path: Path, *, close_fails: bool) -> None:
+    close_error = OSError("builder close failed")
+    with (tmp_path / "builder-resource").open("wb") as handle:
+        fd = handle.fileno()
+
+        class WrongClient:
+            def close(self) -> None:
+                handle.close()
+                if close_fails:
+                    raise close_error
+
+        clients = ClientSet(factories={_Closable: WrongClient})
+        with pytest.raises(
+            TypeError, match=r"builder for _Closable returned .*WrongClient"
+        ) as error:
+            clients.get(_Closable)
+
+        with pytest.raises(OSError) as closed:
+            os.fstat(fd)
+        assert closed.value.errno == errno.EBADF
+        assert error.value.__cause__ is (close_error if close_fails else None)
+
+
+def test_rejecting_a_builder_alias_preserves_the_cached_client(tmp_path: Path) -> None:
+    with (tmp_path / "cached-client").open("wb") as handle:
+        fd = handle.fileno()
+        close_calls = 0
+
+        class OpenClient:
+            def close(self) -> None:
+                nonlocal close_calls
+                close_calls += 1
+                handle.close()
+
+        shared = OpenClient()
+        clients = ClientSet(factories={OpenClient: lambda: shared, _Closable: lambda: shared})
+        assert clients.get(OpenClient) is shared
+
+        with pytest.raises(TypeError, match=r"builder for _Closable returned .*OpenClient"):
+            _ = clients.get(_Closable)
+
+        assert clients.get(OpenClient) is shared
+        _ = os.fstat(fd)
+        assert close_calls == 0
+
+        clients.close()
+        assert close_calls == 1
+        with pytest.raises(OSError) as closed:
+            _ = os.fstat(fd)
+        assert closed.value.errno == errno.EBADF
 
 
 def test_close_closes_the_connections_it_made_and_keeps_going_past_a_failure() -> None:

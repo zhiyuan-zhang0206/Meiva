@@ -15,7 +15,7 @@ import httpx
 import psycopg
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
-from langgraph.checkpoint.base import CheckpointMetadata, empty_checkpoint
+from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg.types.json import Jsonb
 
@@ -169,7 +169,7 @@ def _put_checkpoint(thread_id: str, messages: list[Any]) -> None:
         saver.put(
             config={"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}},
             checkpoint=checkpoint,
-            metadata=cast(CheckpointMetadata, {"source": "input", "step": 1, "parents": {}}),
+            metadata={"source": "input", "step": 1, "parents": {}},
             new_versions={"messages": "1"},
         )
 
