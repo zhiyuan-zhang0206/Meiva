@@ -33,6 +33,8 @@ from scripts.data_plane_ops.tests.alert_rules.rule_helpers import (
 from tests.scripts.test_alert_rules_signals import SIGNALS
 
 _EXPECTED_UIDS = {
+    "meiva-ops-claude-keepalive-failed",
+    "meiva-ops-claude-keepalive-expiring",
     "meiva-ops-alert-pipeline-watchdog",
     "meiva-ops-alert-pipeline-silent",
     "meiva-ops-grafana-rule-evaluation-failed",

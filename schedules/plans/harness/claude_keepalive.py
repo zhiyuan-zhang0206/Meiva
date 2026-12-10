@@ -228,5 +228,8 @@ def warn_on_expiry(
             **decision.telemetry_payload,
             "expires_soon": True,
             "login_expires_at": expires_at.isoformat(),
+            "login_expiry_timestamp_seconds": (
+                0.0 if decision.reason == "login_expired" else expires_at.timestamp()
+            ),
         },
     )

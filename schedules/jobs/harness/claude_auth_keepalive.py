@@ -154,9 +154,13 @@ def execute_round(
         run_command=run_command,
     )
     print(f"[{slot.isoformat()}] {PROCESS_NAME}: {decision.log_line}")
+    attributes = dict(decision.telemetry_payload)
+    if is_production:
+        attributes.setdefault("login_expiry_timestamp_seconds", 0.0)
+        attributes["slot_timestamp_seconds"] = slot.timestamp()
     emit_system_event(
         _EVENT_NAME,
-        decision.telemetry_payload,
+        attributes,
         process=PROCESS_NAME,
         producer=inputs.producer,
         machine_reader=inputs.machine.name,

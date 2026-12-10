@@ -283,7 +283,12 @@ def test_a_healthy_round_runs_the_status_check_then_one_keepalive(
     assert calls.stdins == [None, KEEPALIVE_PROMPT]
     assert "claude-auth-keepalive: ok" in capsys.readouterr().out
     (event,) = emitted_events.named("claude_auth_keepalive_round")
-    assert event.attributes == {"status": "ok", "exit_code": 0}
+    assert event.attributes == {
+        "status": "ok",
+        "exit_code": 0,
+        "slot_timestamp_seconds": _SLOT.timestamp(),
+        "login_expiry_timestamp_seconds": 0.0,
+    }
 
 
 def test_credential_variables_never_reach_either_child_and_cwd_is_neutral(
@@ -338,7 +343,12 @@ def test_a_missing_binary_is_recorded_and_nothing_runs(
     assert calls.argvs == []
     assert "not found" in capsys.readouterr().out
     (event,) = emitted_events.named("claude_auth_keepalive_round")
-    assert event.attributes == {"status": "failed", "reason": "claude_not_found"}
+    assert event.attributes == {
+        "status": "failed",
+        "reason": "claude_not_found",
+        "slot_timestamp_seconds": _SLOT.timestamp(),
+        "login_expiry_timestamp_seconds": 0.0,
+    }
 
 
 def test_a_logged_out_machine_is_recorded_and_no_model_call_is_made(
@@ -360,7 +370,12 @@ def test_a_logged_out_machine_is_recorded_and_no_model_call_is_made(
     assert calls.argvs == [login_status_argv(_CLAUDE)]
     assert "not logged in" in capsys.readouterr().out
     (event,) = emitted_events.named("claude_auth_keepalive_round")
-    assert event.attributes == {"status": "failed", "reason": "not_logged_in"}
+    assert event.attributes == {
+        "status": "failed",
+        "reason": "not_logged_in",
+        "slot_timestamp_seconds": _SLOT.timestamp(),
+        "login_expiry_timestamp_seconds": 0.0,
+    }
 
 
 def test_an_unreadable_status_still_attempts_the_keepalive(
@@ -401,7 +416,13 @@ def test_a_failing_command_is_logged_with_exit_code_and_does_not_raise(
     assert "stack end" in out
     assert _FAKE_KEY not in out
     (event,) = emitted_events.named("claude_auth_keepalive_round")
-    assert event.attributes == {"status": "failed", "reason": "nonzero_exit", "exit_code": 3}
+    assert event.attributes == {
+        "status": "failed",
+        "reason": "nonzero_exit",
+        "exit_code": 3,
+        "slot_timestamp_seconds": _SLOT.timestamp(),
+        "login_expiry_timestamp_seconds": 0.0,
+    }
 
 
 def test_a_non_production_identity_skips_without_running_anything(
@@ -497,6 +518,8 @@ def test_a_login_ending_within_seven_days_is_warned_about_and_still_kept_alive(
         "exit_code": 0,
         "expires_soon": True,
         "login_expires_at": (_SLOT + timedelta(days=6, hours=3)).isoformat(),
+        "slot_timestamp_seconds": _SLOT.timestamp(),
+        "login_expiry_timestamp_seconds": (_SLOT + timedelta(days=6, hours=3)).timestamp(),
     }
 
 
@@ -518,7 +541,12 @@ def test_a_login_further_out_than_seven_days_is_not_warned_about(
 
     assert "WARNING" not in capsys.readouterr().out
     (event,) = emitted_events.named("claude_auth_keepalive_round")
-    assert event.attributes == {"status": "ok", "exit_code": 0}
+    assert event.attributes == {
+        "status": "ok",
+        "exit_code": 0,
+        "slot_timestamp_seconds": _SLOT.timestamp(),
+        "login_expiry_timestamp_seconds": 0.0,
+    }
 
 
 def test_an_expired_login_fails_the_round_without_a_model_call(
@@ -539,6 +567,7 @@ def test_an_expired_login_fails_the_round_without_a_model_call(
     assert calls.argvs == [login_status_argv(_CLAUDE)]
     (event,) = emitted_events.named("claude_auth_keepalive_round")
     assert event.attributes["reason"] == "login_expired"
+    assert event.attributes["login_expiry_timestamp_seconds"] == 0.0
     assert event.attributes["expires_soon"] is True
 
 
@@ -566,4 +595,9 @@ def test_a_configured_subscription_token_skips_the_round(
     assert "CLAUDE_CODE_OAUTH_TOKEN" in out
     assert _FAKE_KEY not in out
     (event,) = emitted_events.named("claude_auth_keepalive_round")
-    assert event.attributes == {"status": "skipped", "reason": "oauth_token_configured"}
+    assert event.attributes == {
+        "status": "skipped",
+        "reason": "oauth_token_configured",
+        "slot_timestamp_seconds": _SLOT.timestamp(),
+        "login_expiry_timestamp_seconds": 0.0,
+    }

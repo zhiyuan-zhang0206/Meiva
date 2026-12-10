@@ -142,6 +142,8 @@ class ClaudeAuthKeepaliveRound(TypedDict):
     exit_code: NotRequired[int]
     expires_soon: NotRequired[bool]
     login_expires_at: NotRequired[str]
+    slot_timestamp_seconds: NotRequired[float]
+    login_expiry_timestamp_seconds: NotRequired[float]
 
 
 class RuntimeInvariantWatchRound(TypedDict):
