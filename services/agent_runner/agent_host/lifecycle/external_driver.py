@@ -6,7 +6,7 @@ from dataclasses import replace
 from psycopg_pool import AsyncConnectionPool
 
 from agent.db import ClaimedInbound, claim_inbound_batch
-from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError, HarnessTurnRetryError
 from agent.llm.user_delivery import delivery_baseline
 from agent.ownership.hosted import LifecycleApplyAttempt, PrepareLifecycle, turn_crash_marked
 from agent.ownership.inbound import RuntimeOwnershipLostError
@@ -19,7 +19,9 @@ from agent.runtime.external.harness_inbox import (
     peek_head_batch,
 )
 from agent.runtime.external.session import (
+    REQUEST_BLOCKED_RETRY_WAITS_SECONDS,
     ExternalQueueChangedError,
+    ExternalTurnResult,
     external_foreground_allowed,
     run_external_turn,
 )
@@ -34,6 +36,7 @@ from base.agents.messages.inbound import (
 from base.db.protocols import AsyncPool
 from base.deploy.lifecycle.host_exit_message import HOST_RESTART_SOURCE
 from base.events.live.projection import Error
+from base.events.live.publisher import AgentEventPublisher
 from base.lm.harness import HarnessBridge, format_fatal_reason
 from base.log import logger
 from base.telemetry.tracing import link_inbox_input, turn_span
@@ -107,6 +110,38 @@ def _failed_turn(ctx: MeivaContext, agent_id: int, error: FatalLLMStreamError) -
     return TurnOutcome(
         exited=False, crashed=not blocked, aborted=True, fatal_reason=detail, failure_report=report
     )
+
+
+# meiva:link agent/graph/docs/harness-foreground.md
+async def _run_turn(
+    inputs: ForegroundInput,
+    ctx: MeivaContext,
+    agent_id: int,
+    publisher: AgentEventPublisher,
+    *,
+    waits: Sequence[float],
+) -> ExternalTurnResult:
+    retries = 0
+    resume: dict[str, object] | None = None
+    while True:
+        try:
+            return await run_external_turn(inputs, ctx, agent_id, publisher)
+        except HarnessTurnRetryError as blocked:
+            if retries >= len(waits):
+                raise FatalLLMStreamError(str(blocked)) from blocked
+            logger.warning(
+                "external turn request blocked before the API; retrying in {wait}s "
+                "(retry {retry}/{limit})",
+                wait=waits[retries],
+                retry=retries + 1,
+                limit=len(waits),
+                agent_id=agent_id,
+            )
+            await ctx.require_clock().asleep(waits[retries])
+            retries += 1
+            kept = (item for item in inputs.harness_inputs if item is not resume)
+            resume = blocked.resume_input
+            inputs = replace(inputs, harness_inputs=(*kept, resume), check_ordinary_queue=False)
 
 
 async def _foreground_input(
@@ -183,6 +218,7 @@ async def drive_external(
     wake_resumed: Callable[[int], object],
     join_session: Callable[[int], Awaitable[None]],
     prepare_lifecycle: PrepareLifecycle | None = None,
+    blocked_retry_waits: Sequence[float] = REQUEST_BLOCKED_RETRY_WAITS_SECONDS,
 ) -> TurnOutcome:
     pool = ctx.ops_pool
     publisher = ctx.event_publisher
@@ -220,7 +256,9 @@ async def drive_external(
                 _refresh_handoff(ctx, agent_id)
             with turn_span(agent_id=agent_id, turn=turn):
                 try:
-                    result = await run_external_turn(inputs, ctx, agent_id, publisher)
+                    result = await _run_turn(
+                        inputs, ctx, agent_id, publisher, waits=blocked_retry_waits
+                    )
                 except ExternalQueueChangedError:
                     turn -= 1
                     continue

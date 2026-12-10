@@ -27,9 +27,9 @@ from base.lm.harness.events import TurnCompleted
 __all__ = [
     "ERROR_SUMMARY_LIMIT",
     "fault_is_quota_exhaustion",
+    "fault_is_request_blocked",
     "fault_message",
     "format_fatal_reason",
-    "requires_session_recycle",
     "sanitize_error_text",
     "session_recycle_reason",
 ]
@@ -101,7 +101,7 @@ def fault_message(harness: str, turn: HarnessTurn) -> str:
 # recycled. Only declared error fields (never assistant reply prose) can trigger retirement so a
 # turn that merely discusses auth errors is never mistaken for a broken session.
 def session_recycle_reason(turn: HarnessTurn | TurnCompleted) -> str | None:
-    if not turn.is_error or turn.interrupted:
+    if not turn.is_error or turn.interrupted or _request_blocked_before_api(turn):
         return None
     if turn.error_code is not None and turn.error_code.strip().lower() == "authentication_failed":
         return "session authentication failed"
@@ -112,10 +112,6 @@ def session_recycle_reason(turn: HarnessTurn | TurnCompleted) -> str | None:
         if any(phrase in lowered for phrase in _AUTH_RECYCLE_PHRASES):
             return "session authentication failed"
     return None
-
-
-def requires_session_recycle(turn: HarnessTurn | TurnCompleted) -> bool:
-    return session_recycle_reason(turn) is not None
 
 
 # meiva:note
@@ -244,3 +240,20 @@ def fault_is_quota_exhaustion(
         or code_match
         or any(_is_quota_error_text(text) for text in candidates)
     )
+
+
+_BLOCKED_REQUEST_PHRASES = ("request not allowed", "blocked before reaching")
+
+
+# meiva:link agent/graph/docs/harness-foreground.md
+def _request_blocked_before_api(turn: HarnessTurn | TurnCompleted) -> bool:
+    if turn.api_error_status != 403:
+        return False
+    return any(
+        phrase in text.lower() for text in turn.errors for phrase in _BLOCKED_REQUEST_PHRASES
+    )
+
+
+# meiva:link agent/graph/docs/harness-foreground.md
+def fault_is_request_blocked(outcome: HarnessTurn | None) -> bool:
+    return outcome is not None and outcome.is_error and _request_blocked_before_api(outcome)

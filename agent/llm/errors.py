@@ -65,6 +65,13 @@ class HarnessTurnHaltedError(FatalLLMStreamError):
         self.requeued_inbound_ids = requeued_inbound_ids
 
 
+# meiva:link agent/graph/docs/harness-foreground.md
+class HarnessTurnRetryError(LLMStreamError):
+    def __init__(self, message: str, *, resume_input: dict[str, object]) -> None:
+        super().__init__(message)
+        self.resume_input = resume_input
+
+
 class FatalProviderError(Exception):
     """Provider permanently rejected the request — a `base.lm.errors.classify_error`
     `PERMANENT` class (HTTP 400 bad request / context length / schema, 401 auth,
