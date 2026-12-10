@@ -93,6 +93,11 @@ _GEMINI_EVIDENCE_CALIBRATION = (
     "When revising a conclusion, name the new evidence, corrected assumption, or reasoning error, "
     "identify the claim it changes, and carry forward the findings it leaves intact."
 )
+_GEMINI_FILE_LINKS = (
+    "To show the user an image or file, write a Markdown link to its absolute path, "
+    "`[description](/absolute/path)`: the chat opens it, and an image renders inline. "
+    "Do not host it on a preview-site URL (`http://<host>:<port>/_preview/...`)."
+)
 
 
 def user_tone_section(inputs: SectionInputs) -> str:
@@ -105,7 +110,7 @@ def user_tone_section(inputs: SectionInputs) -> str:
         return ""
     body = _STRONG_USER_TONE
     if inputs.harness is Harness.ANTIGRAVITY:
-        body = f"{body}\n\n{_GEMINI_EVIDENCE_CALIBRATION}"
+        body = f"{body}\n\n{_GEMINI_EVIDENCE_CALIBRATION}\n\n{_GEMINI_FILE_LINKS}"
     return f"# Communicating with the user\n\n{body}"
 
 
