@@ -75,6 +75,7 @@ class TimelineNotifications:
         self._agent_id = agent_id
         self._pending = asyncio.Queue[TimelineEffect | None]()
         self._applying = False
+        self.drain_timed_out = False
         self._terminals: deque[Callable[[], None]] = deque()
 
     def post(self, effect: TimelineEffect) -> None:
@@ -127,6 +128,7 @@ class TimelineNotifications:
         _ = worker.cancel()
         if not queued and not self._applying:
             return
+        self.drain_timed_out = reason == "timeout"
         logger.warning(
             "harness timeline drain {reason}; stopping unfinished projection work",
             event="harness_live_timeline_failed",

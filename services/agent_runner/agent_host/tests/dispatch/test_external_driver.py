@@ -60,6 +60,7 @@ from base.lm.harness import (
 )
 from base.lm.harness.handoff import instructions_path
 from base.lm.harness.tests.roots import bridge_root_values
+from base.log.tests.log_records import LogRecords
 from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
 from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions, PromptSection
 from services.agent_runner.agent_host import TurnOutcome
@@ -598,5 +599,83 @@ async def test_drive_external_sets_handoff_on_cold_session_and_refreshes_disk_wh
         assert ongoing not in on_disk
         assert "one brief visible confirmation" in on_disk
         assert "Skip low-information opening acknowledgements" not in on_disk
+    finally:
+        await bridge.close()
+
+
+async def test_claude_reopens_projection_after_drain_timeout(
+    unit_home: Path,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    harness_runtime: RuntimeFixture,
+    loguru_records: LogRecords,
+) -> None:
+    harness = Harness.CLAUDE_CODE
+    agent_id = _external_agent(db_conn, harness=harness.value)
+    sid = "recover-after-drain"
+    sessions: list[_StubSession] = []
+    projected: list[TurnStarted] = []
+    cancelled = asyncio.Event()
+
+    def make_session(_handle: str) -> _StubSession:
+        session = _StubSession(sid)
+        sessions.append(session)
+        return session
+
+    async def observe(event: BridgeEvent, session_id: str | None) -> bool:
+        assert session_id == sid
+        if isinstance(event, TurnStarted):
+            projected.append(event)
+        if isinstance(event, TurnCompleted) and len(projected) == 1:
+            try:
+                _ = await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        return False
+
+    async def flush() -> bool:
+        return True
+
+    roots = bridge_root_values()
+    bridge = HarnessBridge(
+        harness,
+        agent_id,
+        make_session,
+        timestamp_prefix=roots.timestamp_prefix,
+        registration_ttl_seconds=30,
+        clock=Clock.from_settings(),
+        handle_rng=roots.handle_rng,
+        controller_pid=roots.controller_pid,
+    )
+    workspace = paths.workspace_dir(agent_id, home=unit_home)
+    ctx = replace(
+        harness_runtime(None, agent_id=agent_id),
+        meiva_home=unit_home,
+        environ=_seed_stub_record(unit_home, workspace, harness, sid),
+        harness=harness,
+        harness_bridge=bridge,
+        observe_external_timeline=observe,
+        flush_external_timeline=flush,
+    )
+    try:
+        _ = insert_row(db_conn, agent_id, "chat", "user", "before the timeout")
+        async with asyncio.timeout(10):
+            first = await _drive(ctx, agent_id, aops_pool, database_gate)
+        assert first.completed_idle
+        assert cancelled.is_set()
+        (warning,) = loguru_records.extras(event="harness_live_timeline_failed")
+        assert warning["reason"] == "timeout"
+        assert warning["notification_in_flight"] is True
+
+        _ = insert_row(db_conn, agent_id, "chat", "user", "after the timeout")
+        async with asyncio.timeout(10):
+            second = await _drive(ctx, agent_id, aops_pool, database_gate)
+        assert second.completed_idle
+        assert len(projected) == 2
+        assert projected[0].keys != projected[1].keys
+        assert len(sessions) == 2
+        assert len(sessions[0].delivered) == len(sessions[1].delivered) == 1
+        assert bridge.session_id == sid
     finally:
         await bridge.close()
