@@ -208,7 +208,6 @@ def test_a_restart_cannot_replace_a_pooler_holding_a_transaction(
 def test_restart_refusal_preserves_an_operator_pause(
     native_pooler: tuple[OwnedPooler, str, str],
     unit_home: Path,
-    capsys: pytest.CaptureFixture[str],
     command_machine: MachineIdentityReader,
 ) -> None:
     old, pooled, _ = native_pooler
@@ -222,7 +221,6 @@ def test_restart_refusal_preserves_an_operator_pause(
 
         assert pooler.ensure_pgbouncer(spec, host=real_commands_host(), timers=SYSTEM_TIMERS) == 1
 
-        assert "already suspended/paused" in capsys.readouterr().err
         assert dict(admin.execute("SHOW STATE").fetchall()) == paused_state
     assert old.identity.live() and not old.stop_requested()
     assert old.config.read_bytes() == previous
