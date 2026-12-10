@@ -13,3 +13,8 @@ The migration establishes order for existing witness rows from their last
 committed coordinates at upgrade. Earlier relocations that predate this
 metadata cannot be reconstructed from those coordinates. Frozen receipts
 and ledger rows retain their original evidence.
+
+Migration-history reset may replay the migration over an already folded
+schema. The replay recognizes the identity column and retains both the
+stored order and the sequence's current position. Fresh upgrade still
+initializes both in one transaction.
