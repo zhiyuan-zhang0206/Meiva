@@ -191,11 +191,13 @@ Application layer — the Loki event stream plus the LLM latency histogram:
 | `meiva-ops-recovery-drill-failed` | scheduled recovery drill failed | `recovery_drill_failed` (level=error) by drill in 1h > 0 (Loki) | 0m | error |
 | `meiva-ops-backup-dump-failed` | scheduled logical dump failed | `backup_dump_failed` (level=error) in 24h > 0 (Loki) | 0m | error |
 | `meiva-ops-llm-rate-limit` | LLM provider rate-limit burst | HTTP 429s by vendor in 5m > 5 (Loki) | 0m | warning |
-| `meiva-ops-claude-keepalive-failed` | Claude Code keepalive failure | newest round per machine in 7h failed (Loki) | 0m | error |
-| `meiva-ops-claude-keepalive-expiring` | Claude Code login expiry | newest round per machine in 7h reported an expiry less than 48h away, with an explicit expired-login failure handled by the error rule (Loki) | 0m | warning |
+| `meiva-ops-claude-keepalive-failed` | Claude Code keepalive failure | newest round per machine in 7h failed (Prometheus) | 0m | error |
+| `meiva-ops-claude-keepalive-expiring` | Claude Code login expiry | newest round per machine in 7h reported an expiry less than 48h away, with an explicit expired-login failure handled by the error rule (Prometheus) | 0m | warning |
 
 Keepalive alerts use seven hours to bridge the six-hour cron cadence with
-room for schedule and telemetry delays. A new successful or skipped round
+room for schedule and telemetry delays. The two Prometheus gauges come from
+the round event, and the round timestamp selects the latest emitter instance.
+A new successful or skipped round
 clears a previous failure, and a newer round without an expiry clears a
 previous expiry warning, subject to Grafana's recovery grace. Expiry comes
 from the login status sampled before the keepalive command, so a refresh

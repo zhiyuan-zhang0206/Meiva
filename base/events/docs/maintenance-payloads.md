@@ -16,6 +16,9 @@ claude_auth_keepalive_round is one per machine every six hours: status is `ok`, 
 exit_code is the keepalive command's own. `expires_soon=true` with `login_expires_at` (ISO 8601)
 marks a round whose interactive login ends within seven days, which no refresh can extend. The
 command's output never enters the payload; the schedule log carries a masked stderr tail.
+Production rounds also emit the scheduled slot and login expiry as Unix timestamps for
+alerting. A zero expiry clears an older warning when the latest round has no expiry to
+warn about or has already reported an expired login as a failure.
 
 plugin_collector_cycle reports `outcome="rate_limited"` for a cycle whose probe was answered with
 HTTP 429, so a collector that is alive but throttled is distinguishable from a healthy one.

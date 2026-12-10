@@ -60,10 +60,6 @@ SIGNALS: dict[str, Signal] = {
     "meiva-ops-llm-usage-unpriced": Signal("llm_usage_unpriced", "0m", "error"),
     "meiva-ops-exec-node-timeout": Signal("exec_node_timeout", "0m", "warning"),
     "meiva-ops-exec-subprocess-killed": Signal("exec_subprocess_killed", "0m", "warning"),
-    "meiva-ops-claude-keepalive-failed": Signal("claude_auth_keepalive_round", "0m", "error"),
-    "meiva-ops-claude-keepalive-expiring": Signal(
-        "claude_auth_keepalive_round", "0m", "warning", 48 * 3600
-    ),
 }
 
 
