@@ -35,3 +35,9 @@ The counts are independent of list display limits. There is no persisted
 aggregate; lifecycle, question and publication-state hints, plus reconnect,
 prompt a new read. This total is not an
 Inbox or a desktop navigation surface.
+
+Runtime timeline `seq` is the durable arrival order and cursor. The Gateway
+projects each scanned window into display order. Provider work recorded after
+its turn ended appears before that turn's terminal records. Consumers merge
+windows by the Gateway's lexicographic `display_key` and use the original
+`scanned_through` and `older_before_seq` to advance their cursors.

@@ -14,19 +14,23 @@ from langgraph.checkpoint.base import ChannelVersions, empty_checkpoint
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from agent.ownership.hosted import admit_hosted_runtime
+from agent.ownership.hosted import admit_hosted_runtime, settle_and_stamp_turn
 from agent.runtime.native.seal import NATIVE_TIMELINE_TURN
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.history.transcript_timeline.record.harness import wire_id
+from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.boundaries import turn_event
 from base.agents.runtime_events.live_drafts import read_live_drafts
 from base.agents.runtime_events.model import SealBatch
+from base.agents.runtime_events.timing import MAX_TIMELINE_OBSERVATIONS, ObservationLedger
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.tests.fakes import clock_at, system_clock
 from base.db import Database
+from base.db.transaction import async_write_transaction
 from base.events.live.bus import EventBus
-from base.events.live.projection import ChatDelta, ChatStart, TimelineDraft
+from base.events.live.projection import ChatDelta, ChatStart, TimelineDraft, TimelineHead
 from base.lm.harness import (
     ReasoningDelta as HarnessReasoningDelta,
 )
@@ -48,6 +52,7 @@ from base.paths import harness_sessions_dir
 from services.agent_runner.agent_host.daemon import build_checkpointer
 from services.agent_runner.agent_host.runtime_timeline import (
     NativeTimelineSeal,
+    PendingTurnEnds,
     active_scope,
     timeline_id,
 )
@@ -66,6 +71,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.store import Re
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import RecordTimeline
 from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts, NativeDrafts
 from services.agent_runner.agent_host.timeline.native import NativeTimelineWriter
+from services.agent_runner.agent_host.timeline.turn_wiring import build_turn_live_wiring
 
 Runtime = Literal["meiva", "codex", "claude_code", "antigravity"]
 
@@ -129,7 +135,7 @@ class MatrixTurn:
             )
         return cls(database, dsn, agent, harness, home, machine, context, session)
 
-    async def start(self) -> "StartedTurn":
+    async def start(self, *, seal_input: bool = False) -> "StartedTurn":
         host = uuid4()
         async with AsyncConnectionPool[AsyncConnection](
             self.dsn, min_size=0, max_size=2, open=False
@@ -156,7 +162,7 @@ class MatrixTurn:
             if self.session is None:
                 drafts = await self._open_native(pool, owner)
             else:
-                drafts = await self._open_external(pool, owner, self.session)
+                drafts = await self._open_external(pool, owner, self.session, seal_input=seal_input)
         reply_drafts = [
             draft
             for draft in map(TimelineDraft.model_validate_json, drafts)
@@ -206,11 +212,17 @@ class MatrixTurn:
         return payloads
 
     async def _open_external(
-        self, pool: AsyncConnectionPool, owner: RuntimeIncarnation, session: str
+        self,
+        pool: AsyncConnectionPool,
+        owner: RuntimeIncarnation,
+        session: str,
+        *,
+        seal_input: bool,
     ) -> list[str]:
         record = self._record_path(session)
         record.parent.mkdir(parents=True, exist_ok=True)
-        key = self._record_input()
+        inbound_id = self._record_input()
+        key = row_input_key(inbound_id, None)
         row, opening, _, block = self._record_rows(key)
         _append_rows(record, row)
         FileSessionRegistry(harness_sessions_dir(home=self.home)).save(
@@ -245,6 +257,10 @@ class MatrixTurn:
         _append_rows(record, opening)
         payloads: list[str] = []
         observer = ExternalDrafts(pool, owner, _MODE, payloads.append, None, clock=system_clock())
+        if seal_input:
+            async with async_write_transaction(pool) as conn:
+                _ = await lock_runtime_writer(conn, owner)
+                _ = await observer.seal_external_input_pickup(conn, (inbound_id,), "live")
         await observer.observe(
             TurnStarted(
                 _LIVE_TURN,
@@ -259,7 +275,7 @@ class MatrixTurn:
             await observer.observe(TextDelta(_LIVE_TURN, fragment, block), session)
         return payloads
 
-    def _record_input(self) -> str:
+    def _record_input(self) -> int:
         with psycopg.connect(self.dsn) as conn:
             row = conn.execute(
                 """
@@ -270,7 +286,7 @@ class MatrixTurn:
                 (self.agent, _INPUT, _STAMP, _STAMP),
             ).fetchone()
             assert row is not None and isinstance(row[0], int)
-            return row_input_key(row[0], None)
+            return row[0]
 
     def _record_path(self, session: str) -> Path:
         provider_home = self.home / "provider-records"
@@ -308,6 +324,109 @@ class StartedTurn:
     owner: RuntimeIncarnation
     first: TimelineDraft
     delayed: TimelineDraft
+
+    async def crash_external(self, bus: EventBus, error: Exception, *, late_record: bool) -> None:
+        source = self.source
+        session = source.session
+        assert session is not None
+        async with AsyncConnectionPool[AsyncConnection](
+            source.dsn, min_size=0, max_size=2, open=False
+        ) as pool:
+
+            async def publish_head(agent_id: int, head: int) -> None:
+                event = TimelineHead(agent_id=agent_id, head_seq=str(head), freshness="fresh")
+                _ = await bus.publish_best_effort(event.model_dump_json())
+
+            async def ingest(_settled: object) -> bool:
+                return True
+
+            live = await build_turn_live_wiring(
+                control_pool=pool,
+                incarnation=self.owner,
+                resources=None,
+                harness=Harness(source.harness),
+                delivery_mode=_MODE,
+                bus=bus,
+                clock=system_clock(),
+                observations=ObservationLedger(MAX_TIMELINE_OBSERVATIONS),
+                pending_ends=PendingTurnEnds(),
+                ingest=ingest,
+                publish_timeline_head=publish_head,
+            )
+            assert live.external_drafts is not None
+            async with pool.connection() as conn:
+                row = await (
+                    await conn.execute(
+                        "SELECT id FROM inbound_messages WHERE agent_id=%s AND content=%s",
+                        (source.agent, _INPUT),
+                    )
+                ).fetchone()
+                assert row is not None and isinstance(row[0], int)
+            key = row_input_key(row[0], None)
+            _append_rows(
+                source._record_path(session),
+                {
+                    "type": "assistant",
+                    "uuid": str(uuid4()),
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "message": {
+                        "id": "failure-work",
+                        "role": "assistant",
+                        "model": "claude",
+                        "content": [
+                            {"type": "thinking", "thinking": "Checking the input before failure"},
+                            {
+                                "type": "tool_use",
+                                "id": "failure-call",
+                                "name": "Bash",
+                                "input": {"command": "printf fixture-work"},
+                            },
+                        ],
+                    },
+                },
+            )
+            recovery = _record_recovery(pool)
+            try:
+                async with live.lifetime():
+                    await live.external_drafts.observe(
+                        TurnStarted(_LIVE_TURN, TurnOrigin.INPUT, (key,), _GENERATION), session
+                    )
+                    await live.external_drafts.observe(
+                        HarnessReasoningDelta(
+                            _LIVE_TURN, "Checking the input before failure", "failure-work:0"
+                        ),
+                        session,
+                    )
+                    await live.external_drafts.observe(
+                        ToolUse(
+                            _LIVE_TURN,
+                            "failure-call",
+                            "Bash",
+                            {"command": "printf fixture-work"},
+                            block="failure-work:1",
+                        ),
+                        session,
+                    )
+                    live.close_open_blocks()
+                    if not late_record:
+                        await _seal_record(recovery, self.owner, source.machine)
+                    raise error
+            finally:
+                settled = await settle_and_stamp_turn(
+                    pool, self.owner, bus=bus, exited=False, crashed=True, fatal_reason=str(error)
+                )
+                assert settled.settled and settled.stamp is not None and settled.stamp.applied
+                if late_record:
+                    await _seal_record(recovery, self.owner, source.machine)
+                    async with pool.connection() as conn:
+                        scope = await (
+                            await conn.execute(
+                                "SELECT last_seq FROM agent_runtime_streams WHERE agent_id=%s",
+                                (source.agent,),
+                            )
+                        ).fetchone()
+                    assert scope is not None and isinstance(scope[0], int)
+                    await publish_head(source.agent, scope[0])
 
     async def confirm(self) -> None:
         source = self.source

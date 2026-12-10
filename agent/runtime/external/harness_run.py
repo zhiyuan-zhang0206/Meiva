@@ -6,6 +6,7 @@ from contextlib import suppress
 from dataclasses import replace
 from functools import partial
 
+from psycopg.errors import LockNotAvailable
 from psycopg_pool import PoolTimeout
 
 from agent.db import ClaimedInbound
@@ -84,7 +85,7 @@ from base.telemetry.tracing import link_inbox_input
 
 DELIVERY_FALLBACK_SECONDS = 15.0
 REDELIVER_BACKOFF_SECONDS = 2.0
-POOL_RETRY_SECONDS = 1.0
+DELIVERY_RETRY_SECONDS = 1.0
 
 
 class ForegroundRun:
@@ -486,9 +487,9 @@ class ForegroundRun:
                     event="harness_delivery_pool_timeout",
                     agent_id=self._agent_id,
                     error=str(exc),
-                    retry_after_seconds=POOL_RETRY_SECONDS,
+                    retry_after_seconds=DELIVERY_RETRY_SECONDS,
                 )
-                self._backoff_until = asyncio.get_running_loop().time() + POOL_RETRY_SECONDS
+                self._backoff_until = asyncio.get_running_loop().time() + DELIVERY_RETRY_SECONDS
                 continue
             if delivered:
                 self._resumed = any((self._resumed, self._kept, self._continuation_work))
@@ -606,7 +607,15 @@ class ForegroundRun:
             self._synthetic[:0] = self._folded.pop(entry.key, ())
 
     async def _reserve(self) -> list[ClaimedInbound] | None:
-        rows = await reserve_head_batch(self._ctx, self._agent_id, direct=self._direct)
+        try:
+            rows = await reserve_head_batch(self._ctx, self._agent_id, direct=self._direct)
+        except LockNotAvailable:
+            logger.warning(
+                "harness inbox reservation hit a lock timeout, retrying for agent {}",
+                self._agent_id,
+            )
+            self._backoff_until = asyncio.get_running_loop().time() + DELIVERY_RETRY_SECONDS
+            return None
         if self._stop_requested or asyncio.get_running_loop().time() < self._backoff_until:
             await self._give_back(rows)
             return None

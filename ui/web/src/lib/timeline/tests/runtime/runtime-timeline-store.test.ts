@@ -122,6 +122,35 @@ function draft(
 }
 
 describe("RuntimeTimelineStore", () => {
+  it("merges separate windows by Gateway display keys while advancing the scan once", () => {
+    const store = new RuntimeTimelineStore(42);
+    function row(
+      seq: string, display_key: string, kind: RuntimeTimelinePage["items"][number]["kind"],
+    ): RuntimeTimelinePage["items"][number] {
+      return {
+        schema_version: 2, agent_id: 42, seq, display_key, epoch: 0, context_id: "context",
+        kind, source_key: "key-" + seq, turn_id: "turn", block_id: null,
+        provenance: "host", started_at: SERVER_T0, ended_at: SERVER_T0, body_state: "no_body",
+      };
+    }
+    const fault = {
+      ...row("3", "0000000000000000003:~", "fault"),
+      body_state: "available" as const,
+      body: { type: "fault" as const, status: "failed" as const, code: "execution" as const, reason: "Turn failed" },
+    };
+    const reasoning = row("4", "0000000000000000002:0000000000000000004", "reasoning");
+    const tool = row("5", "0000000000000000002:0000000000000000005", "tool_call");
+    const ended = row("2", "0000000000000000002:~", "turn_ended");
+
+    store.acceptPage(page({ head_seq: "3", scanned_through: "3", items: [fault] }), "tail");
+    store.acceptPage(page({ head_seq: "5", scanned_through: "5", items: [reasoning, tool] }), "after");
+    store.acceptPage(page({ scanned_through: "2", items: [ended] }), "older");
+    store.acceptPage(page({ items: [reasoning] }), "around");
+
+    expect(store.scan).toBe("5");
+    expect(store.items().map((item) => item.runtimeSeq)).toEqual(["4", "5", "2", "3"]);
+  });
+
   it("shows a picked-up input once when provider history arrives", () => {
     const store = new RuntimeTimelineStore(42);
     const loaded = page({

@@ -3291,7 +3291,6 @@
   "services/agent_runner/agent_host/tests/agent_host/stored_config_import_child.py": 1,
   "services/agent_runner/agent_host/tests/agent_host/test_claude_turn_failure.py": 1,
   "services/agent_runner/agent_host/tests/agent_host/test_config_rebind.py": 27,
-  "services/agent_runner/agent_host/tests/agent_host/test_harness_crash_reason.py": 1,
   "services/agent_runner/agent_host/tests/agent_host/test_personal_dream.py": 2,
   "services/agent_runner/agent_host/tests/agent_host/test_personal_dream_policy.py": 1,
   "services/agent_runner/agent_host/tests/agent_host/test_rejected_model_config.py": 23,

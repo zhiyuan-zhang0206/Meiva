@@ -14555,6 +14555,19 @@
             ],
             "title": "Before Pickup Id",
             "description": "Inbound input whose pickup was indexed before this provider row although the provider record places the row before the model read that input."
+          },
+          "display_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{19}:(?:[0-9]{19}|~)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Key",
+            "description": "Gateway-assigned lexicographic position for merging display pages. Pagination and incremental delivery use seq."
           }
         },
         "additionalProperties": false,
@@ -14583,6 +14596,23 @@
             "const": "fault",
             "title": "Type",
             "default": "fault"
+          },
+          "status": {
+            "type": "string",
+            "const": "failed",
+            "title": "Status",
+            "default": "failed"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           },
           "code": {
             "type": "string",

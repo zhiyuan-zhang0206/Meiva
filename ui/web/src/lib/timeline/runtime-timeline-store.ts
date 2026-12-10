@@ -65,6 +65,7 @@ const itemKind: Partial<Record<Event["kind"], ItemKind>> = {
   compact: "inbound_compact_summary",
   harness_switch: "system_marker",
   history_gap: "system_marker",
+  fault: "system_marker",
 };
 
 function unavailableText(state: Event["body_state"]): string {
@@ -80,6 +81,15 @@ function gapText(reason: "withdrawn" | "expired" | "unrecoverable"): string {
 export function compareSeq(a: string, b: string): number {
   if (a === b) return 0;
   return BigInt(a) < BigInt(b) ? -1 : 1;
+}
+
+const sequencePosition = (seq: string): string => seq.padStart(19, "0") + ":~";
+const displayPosition = (event: Event): string => event.display_key ?? sequencePosition(event.seq);
+
+function compareDisplayPosition(a: Event, b: Event): number {
+  const left = displayPosition(a);
+  const right = displayPosition(b);
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function isPickup(event: Event, input: { source?: string | null; inbound_id?: number | null }): boolean {
@@ -539,6 +549,14 @@ export class RuntimeTimelineStore {
             show_timestamp: event.kind === "prompt" ? false : event.body.show_timestamp,
             user_facing: mappedKind === "agent_chat",
           };
+        case "fault":
+          return {
+            ...base,
+            kind: "system_marker",
+            payload: `error:${event.body.reason ?? "The turn failed."}`,
+            runtimeQuoteEligible: false,
+            show_timestamp: true,
+          };
         case "history_gap":
           return {
             ...base,
@@ -558,7 +576,7 @@ export class RuntimeTimelineStore {
 
   private orderedConfirmed() {
     return visibleConfirmedItems(
-      Array.from(this.confirmed.values()).sort((a, b) => compareSeq(a.event.seq, b.event.seq)),
+      Array.from(this.confirmed.values()).sort((a, b) => compareDisplayPosition(a.event, b.event)),
     );
   }
 
@@ -691,18 +709,14 @@ export class RuntimeTimelineStore {
     } else {
       const merged: BackendTimelineItem[] = [];
       let markerIndex = 0;
-      for (let i = 0; i < sortedConfirmed.length; i += 1) {
-        const current = sortedConfirmed[i];
-        merged.push(current.item);
-        const nextSeq = i + 1 < sortedConfirmed.length ? sortedConfirmed[i + 1].event.seq : null;
+      for (const current of sortedConfirmed) {
         while (markerIndex < this.errorMarkers.length) {
           const marker = this.errorMarkers[markerIndex];
-          if (marker.anchorSeq === null) break;
-          if (compareSeq(marker.anchorSeq, current.event.seq) < 0) break;
-          if (nextSeq !== null && compareSeq(marker.anchorSeq, nextSeq) >= 0) break;
+          if (marker.anchorSeq === null || sequencePosition(marker.anchorSeq) >= displayPosition(current.event)) break;
           merged.push(marker.item);
           markerIndex += 1;
         }
+        merged.push(current.item);
       }
       while (markerIndex < this.errorMarkers.length) {
         merged.push(this.errorMarkers[markerIndex].item);

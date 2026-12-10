@@ -278,10 +278,15 @@ class RuntimeTimingBody(BaseModel):
     duration_ms: int = Field(strict=True, ge=0, le=MAX_SEQ)
 
 
+EXECUTION_FAULT_REASON = "An unexpected error interrupted this turn."
+
+
 class RuntimeFaultBody(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     type: Literal["fault"] = "fault"
+    status: Literal["failed"] = "failed"
+    reason: str | None = None
     code: Literal["auth", "quota", "transport", "rejected", "delivery_unknown", "execution"]
 
 
@@ -381,6 +386,16 @@ class RuntimeEventV2(BaseModel):
         description=(
             "Inbound input whose pickup was indexed before this provider row although the "
             "provider record places the row before the model read that input."
+        ),
+    )
+
+    display_key: str | None = Field(
+        default=None,
+        pattern=r"^[0-9]{19}:(?:[0-9]{19}|~)$",
+        exclude_if=_omitted_when_none,
+        description=(
+            "Gateway-assigned lexicographic position for merging display pages. "
+            "Pagination and incremental delivery use seq."
         ),
     )
 

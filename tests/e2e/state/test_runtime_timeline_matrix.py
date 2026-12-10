@@ -1,16 +1,24 @@
 import os
+import re
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
+from pathlib import Path
 
 import psycopg
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Browser, Page, expect
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
 from agent.ownership.hosted import settle_hosted_runtime
-from base.api_contracts.runtime_event import RuntimeEventV2, RuntimeInputBody, RuntimeReplyBody
+from base.api_contracts.runtime_event import (
+    EXECUTION_FAULT_REASON,
+    RuntimeEventV2,
+    RuntimeFaultBody,
+    RuntimeInputBody,
+    RuntimeReplyBody,
+)
 from base.config import settings
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
@@ -48,6 +56,144 @@ _DRAFT_MONITOR = """
       }
     };
 """
+
+
+@pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
+@pytest.mark.parametrize("ops_proc", ["isolated-provider-home"], indirect=True)
+@pytest.mark.parametrize("late_record", [False, True], ids=["before-crash", "after-crash"])
+def test_external_turn_crash_retains_a_safe_error_card_across_refresh(
+    e2e_env: E2EEnv,
+    database_gate: ProcessDbGate,
+    event_bus: EventBus,
+    tmp_path: Path,
+    late_record: bool,
+    playwright_browser: Browser,
+) -> None:
+    page = e2e_env.page
+    page.set_viewport_size({"width": 1440, "height": 950})
+    source = MatrixTurn.prepare(
+        Database.from_settings(gate=database_gate),
+        settings.data_plane.db_url,
+        e2e_env.agent_id,
+        "claude_code",
+        meiva_home(),
+    )
+    turn = in_runtime_loop(source.start(seal_input=True))
+    history = f"{e2e_env.gateway_url}/api/agents/{source.agent}/timeline/v2"
+    _ = page.goto(e2e_env.agent_url)
+    _ = page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
+    assert _read_page(history).active_turn_id == turn.first.turn_id
+
+    private = (
+        "SELECT secret FROM internal_table",
+        "/private/example/session.json",
+        "token=preview-secret",
+    )
+    error = RuntimeError(" ".join(private))
+    with pytest.raises(RuntimeError) as raised:
+        in_runtime_loop(turn.crash_external(event_bus, error, late_record=late_record))
+    assert raised.value is error
+    durable = _read_page(history)
+    assert all(fragment not in durable.model_dump_json() for fragment in private)
+    fault, work_keys = _assert_failed_work(durable, turn.first.turn_id, late_record=late_record)
+    expect(page.get_by_text("Matrix input", exact=True)).to_be_visible(timeout=15_000)
+    _capture_crash_card(page, fault.source_key, work_keys, tmp_path / "external-crash.png")
+    _ = page.reload(wait_until="domcontentloaded")
+    expect(page.get_by_text("Matrix input", exact=True)).to_be_visible(timeout=15_000)
+    _capture_crash_card(page, fault.source_key, work_keys, tmp_path / "external-crash-reloaded.png")
+    with playwright_browser.new_context(storage_state=page.context.storage_state()) as context:
+        reopened = context.new_page()
+        _ = reopened.goto(e2e_env.agent_url)
+        _capture_crash_card(
+            reopened, fault.source_key, work_keys, tmp_path / "external-crash-reopened.png"
+        )
+
+    if late_record:
+        _assert_crash_cursors(history, durable, fault)
+        _assert_cli_crash_order(source, durable)
+
+
+def _assert_crash_cursors(history: str, durable: "_ReadPage", fault: RuntimeEventV2) -> None:
+    scanned = fault.seq
+    recovered: list[RuntimeEventV2] = []
+    for expected in range(int(scanned) + 1, int(durable.scanned_through) + 1):
+        delta = _read_page(f"{history}?after_seq={scanned}&limit=1")
+        assert delta.scanned_through == str(expected)
+        recovered.extend(delta.items)
+        scanned = delta.scanned_through
+    assert [row.kind for row in recovered] == ["reasoning", "tool_call"]
+    assert _read_page(f"{history}?after_seq={scanned}").items == []
+
+    tail = _read_page(f"{history}?limit=1")
+    older = _read_page(f"{history}?before_seq={tail.older_before_seq}")
+    combined = sorted(older.items + tail.items, key=lambda row: row.display_key or "")
+    assert [row.seq for row in combined] == [row.seq for row in durable.items]
+
+
+def _assert_cli_crash_order(source: MatrixTurn, durable: "_ReadPage") -> None:
+    agent = str(source.agent)
+    expected = [(item.kind, item.seq) for item in durable.items]
+    current = _cli_timeline(agent)
+    assert [(item.kind, item.seq) for item in current.items] == expected
+
+    with psycopg.connect(source.dsn) as conn:
+        _ = conn.execute(
+            "UPDATE agent_harness_epochs SET ended_at=clock_timestamp() "
+            "WHERE agent_id=%s AND seq=0",
+            (source.agent,),
+        )
+        _ = conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
+            "VALUES (%s,1,'meiva','user')",
+            (source.agent,),
+        )
+        _ = conn.execute(
+            "UPDATE agent_runtime_streams SET epoch=1, context_id=gen_random_uuid() WHERE agent_id=%s",
+            (source.agent,),
+        )
+
+    previous = _cli_timeline(agent, "--epoch", "previous")
+    assert previous.active_epoch == 1
+    assert [(item.kind, item.seq) for item in previous.items] == expected
+
+
+def _assert_failed_work(
+    durable: "_ReadPage", turn_id: str | None, *, late_record: bool
+) -> tuple[RuntimeEventV2, tuple[str, ...]]:
+    (fault,) = [event for event in durable.items if event.kind == "fault"]
+    assert fault.turn_id == turn_id
+    assert fault.body == RuntimeFaultBody(
+        code="execution", status="failed", reason=EXECUTION_FAULT_REASON
+    )
+    members = [
+        event
+        for event in durable.items
+        if event.turn_id == turn_id
+        and event.kind in {"reasoning", "tool_call", "turn_ended", "fault"}
+    ]
+    assert [item.kind for item in members] == ["reasoning", "tool_call", "turn_ended", "fault"]
+    work = members[:2]
+    for item in work:
+        assert (int(item.seq) > int(fault.seq)) == late_record
+        assert item.body is not None, item
+    return fault, tuple(item.source_key for item in work)
+
+
+def _capture_crash_card(
+    page: Page, source_key: str, work_keys: tuple[str, ...], path: Path
+) -> None:
+    work = page.locator(f'[data-turn-member-ids*="{source_key}"]')
+    work_toggle = work.get_by_test_id("turn-toggle")
+    expect(work_toggle).to_be_visible(timeout=15_000)
+    members_in_order = re.compile(".*".join(map(re.escape, (*work_keys, source_key))))
+    expect(work).to_have_attribute("data-turn-member-ids", members_in_order, timeout=15_000)
+    if work_toggle.get_attribute("aria-expanded") == "false":
+        work_toggle.click()
+    error_toggle = work.get_by_test_id("card-toggle").filter(has_text="Error")
+    if error_toggle.get_attribute("data-expanded") == "false":
+        error_toggle.click()
+    expect(work.get_by_test_id("marker-error")).to_have_text(f"[error] {EXECUTION_FAULT_REASON}")
+    _ = page.screenshot(path=path)
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
@@ -150,20 +296,7 @@ def test_switch_note_command_reads_the_departing_harness(
 
     poll_until(switched, what="host commits the switch and queues the CLI command")
 
-    env = {
-        **os.environ,
-        "MEIVA_PROCESS_PROFILE": "gateway",
-        "MEIVA_API_TOKEN": current_credentials().secret,
-    }
-    result = run_bounded(
-        [sys.executable, "-I", "-m", "cli", *command.split()[1:]],
-        env=env,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    page = _ReadPage.model_validate_json(result.stdout)
+    page = _cli_timeline(str(agent), "--epoch", "previous", "--limit", "50")
     assert page.active_epoch == 1
     assert {item.epoch for item in page.items} == {0}
     assert any(
@@ -176,10 +309,29 @@ def test_switch_note_command_reads_the_departing_harness(
     )
 
 
+def _cli_timeline(*args: str) -> "_ReadPage":
+    env = {
+        **os.environ,
+        "MEIVA_PROCESS_PROFILE": "gateway",
+        "MEIVA_API_TOKEN": current_credentials().secret,
+    }
+    result = run_bounded(
+        [sys.executable, "-I", "-m", "cli", "agents", "timeline", *args],
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    return _ReadPage.model_validate_json(result.stdout)
+
+
 class _ReadPage(BaseModel):
     active_epoch: int | None
     active_context_id: str | None
     active_turn_id: str | None
+    scanned_through: str
+    older_before_seq: str | None
     items: list[RuntimeEventV2]
 
 

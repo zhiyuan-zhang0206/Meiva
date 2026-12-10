@@ -3189,9 +3189,12 @@ export interface components {
             body?: (components["schemas"]["RuntimeTextBody"] | components["schemas"]["RuntimeInputBody"] | components["schemas"]["RuntimeReplyBody"] | components["schemas"]["RuntimeReasoningBody"] | components["schemas"]["RuntimeToolCallBody"] | components["schemas"]["RuntimeToolResultBody"] | components["schemas"]["RuntimeAttachmentBody"] | components["schemas"]["RuntimeCompactBody"] | components["schemas"]["RuntimeInputAckBody"] | components["schemas"]["RuntimeMembershipBody"] | components["schemas"]["RuntimeTimingBody"] | components["schemas"]["RuntimeFaultBody"] | components["schemas"]["RuntimeGapBody"]) | null;
             source_identity?: components["schemas"]["RuntimeSourceIdentity"] | null;
             before_pickup_id?: number | null;
+            display_key?: string | null;
         };
         RuntimeFaultBody: {
             type: "fault";
+            status: "failed";
+            reason?: string | null;
             code: "auth" | "quota" | "transport" | "rejected" | "delivery_unknown" | "execution";
         };
         RuntimeGapBody: {

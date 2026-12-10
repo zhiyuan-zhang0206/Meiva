@@ -65,9 +65,9 @@ reaped. Nothing here changes lifecycle state — a crashed CLI and a finished tu
 look the same in `status` (task #5616).
 
 Snapshots (`AgentSnapshot`) also carry `last_turn_fatal_at` and `last_turn_fatal_reason`
-when a hosted turn crashes (`stamp_turn_fatal`), holding the sanitized, bounded summary of
-the most recent fatal turn error until a completed turn, normal self-termination, or
-resurrect clears it (task #7348).
+when a hosted turn crashes (`stamp_turn_fatal`). Native crashes carry a bounded
+summary. External crashes carry the fixed public execution fault reason.
+A completed turn, normal self-termination, or resurrect clears it (task #7348).
 
 Directory cards and snapshots carry the recovery breaker's `permanent_reject_streak` and
 `last_permanent_reject_reason`. At the halt threshold the agent is stopped after a permanent
