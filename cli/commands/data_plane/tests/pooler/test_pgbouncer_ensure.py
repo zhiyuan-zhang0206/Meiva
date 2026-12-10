@@ -19,7 +19,7 @@ import socket
 import stat
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -39,7 +39,7 @@ from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.deploy.tests.containers import free_port
 from base.host.db_authority.delivery import POOLER_ADMIN
 from base.host.private_storage import write_private_bytes
-from base.host.system.tests.fake_commands import real_commands_host
+from base.host.system.tests.fake_commands import fake_host, real_commands_host
 from base.paths import meiva_home
 from cli.commands.data_plane import pgbouncer
 from cli.commands.data_plane.tests.native_processes import (
@@ -284,6 +284,78 @@ def test_a_listen_port_change_restarts_the_owned_pool_on_the_new_port(
     assert pgbouncer.ensure_pgbouncer(desired, host=host, timers=SYSTEM_TIMERS) == 0
     assert not first.live()
     assert pooler_files.admin_reachable(port, ADMIN_PASSWORD)
+
+
+@pytest.mark.parametrize(
+    "failure", ["exit", "changed_credentials", "live_replacement", "old_port_taken"]
+)
+def test_failed_replacement_restores_only_an_available_previous_endpoint(
+    unit_home: Path,
+    command_machine: MachineIdentityReader,
+    throwaway_config: ThrowawayConfig,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
+    with (
+        throwaway_postgres(config=throwaway_config) as direct,
+        closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as occupied,
+    ):
+        old = _start_pooler_before_idle_tuning(unit_home, command_machine, direct)
+        _assert_replacement_failure(old, occupied, failure, capsys)
+
+
+def _assert_replacement_failure(
+    old: pgbouncer.PoolerSpec,
+    occupied: socket.socket,
+    failure: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    before = owned_pooler(old.home)
+    assert before is not None
+    ini = pooler_files.ini_path(old.home)
+    previous = ini.read_bytes()
+    port = free_port()
+    desired = replace(old, shape=replace(old.shape, listen_port=port))
+    if failure == "changed_credentials":
+        desired = replace(desired, userlist=old.userlist + b'"new_user" "fixture-only"\n')
+    calls: list[bytes] = []
+    real = real_commands_host()
+
+    def launch(argv: Sequence[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(ini.read_bytes())
+        if len(calls) > 1 or failure == "live_replacement":
+            actual = real.run(
+                argv, capture_output=True, text=True, timeout=5, env=dict(old.daemon_env)
+            )
+            assert actual.returncode == 0, actual.stderr
+            if len(calls) > 1:
+                return actual
+        if failure == "old_port_taken":
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            occupied.bind(("127.0.0.1", old.shape.listen_port))
+            occupied.listen()
+        return subprocess.CompletedProcess(argv, 1, "", "injected replacement launch failure")
+
+    assert (
+        pgbouncer.ensure_pgbouncer(
+            desired,
+            host=fake_host(commands=launch),
+            timers=SYSTEM_TIMERS,
+        )
+        == 1
+    )
+    assert not before.live()
+    err = capsys.readouterr().err
+    assert "injected replacement launch failure" in err
+    if failure == "exit":
+        assert len(calls) == 2 and calls[-1] == previous == ini.read_bytes()
+        assert "Previous PgBouncer endpoint" in err
+        dsn = f"postgresql://meiva:fixture-only@127.0.0.1:{old.shape.listen_port}/meiva_citest"
+        with psycopg.connect(dsn, connect_timeout=2) as client:
+            assert client.execute("SELECT 1").fetchone() == (1,)
+    else:
+        assert len(calls) == 1 and calls[0] == ini.read_bytes()
+        assert "PgBouncer recovery refused" in err
 
 
 # meiva:note

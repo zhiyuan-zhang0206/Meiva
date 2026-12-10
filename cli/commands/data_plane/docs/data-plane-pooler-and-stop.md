@@ -16,9 +16,17 @@ default requires replacement because PgBouncer reload otherwise retains its valu
 Userlist changes require a fresh pooler because reload can still admit a removed
 user who authenticated earlier. A missing reachable listener also requires a
 fresh process. For a restart, convergence checks for attached backends and
-waiting clients before it asks PgBouncer to pause. It resumes a pause that cannot
-complete, so an open transaction can finish on the existing pool. The new
-configuration is published after the old pool exits. If convergence reports a busy
+waiting clients before it asks PgBouncer to pause. If a pause exceeds its
+deadline, convergence closes the query connection and issues RESUME on a
+separate, independently bounded admin connection. PgBouncer can process a
+Postgres CancelRequest by resuming the pool while leaving the original PAUSE
+query waiting for a completion reply.
+
+The new configuration is published after the old pool exits. If the replacement
+fails, convergence tries the previous INI once while holding the convergence
+lock. Recovery requires unchanged userlist bytes, proof the replacement is
+absent, and bindable previous endpoints. The failed update returns an error
+even if the previous endpoint becomes ready. If convergence reports a busy
 pool, resolve the open transactions and retry a gateway start that prepares the
 data plane. Maintenance stop retains its own shutdown contract and can wait for
 transactions during an intentional shutdown.

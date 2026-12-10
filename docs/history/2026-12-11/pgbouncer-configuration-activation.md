@@ -13,3 +13,14 @@ uses PgBouncer's reversible pause to prevent new backend assignments between the
 idle check and shutdown. The old file stays in place until the old process exits.
 The retained-root release path gets an explicit live activation because a healthy
 ordinary restart can skip database preparation.
+
+## Follow-up from native review
+
+PgBouncer resumed on CancelRequest while psycopg kept waiting for the original
+PAUSE response, retaining the convergence lock. The corrected wait closes the
+dedicated query connection before it asks a second console session to resume.
+
+A failed replacement can leave the endpoint unserved after the old process
+exits. Convergence can relaunch the previous INI once after checking process
+absence and old binds. Credential changes leave recovery under operator control
+because restoring an old configuration could undo revocation.

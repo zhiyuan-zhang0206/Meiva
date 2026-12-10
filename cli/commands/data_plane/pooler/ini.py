@@ -18,6 +18,7 @@ __all__ = [
     "IDLE_TRANSACTION_TIMEOUT_S",
     "IniInputs",
     "ini_can_reload",
+    "listen_addresses",
     "listen_port",
     "render_ini",
 ]
@@ -254,3 +255,15 @@ def listen_port(text: str) -> int:
     if not 0 < port < 65536:
         raise ValueError("invalid owned PgBouncer listen port")
     return port
+
+
+def listen_addresses(text: str) -> tuple[str, ...]:
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(text)
+        addresses = tuple(parser["pgbouncer"]["listen_addr"].replace(",", " ").split())
+        if "127.0.0.1" in addresses and not {"*", "0.0.0.0", "::"}.intersection(addresses):  # noqa: S104
+            return addresses
+    except (configparser.Error, KeyError, ValueError):
+        raise ValueError("invalid owned PgBouncer listen addresses") from None
+    raise ValueError("invalid owned PgBouncer listen addresses")

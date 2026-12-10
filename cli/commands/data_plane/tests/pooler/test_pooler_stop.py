@@ -17,7 +17,9 @@ import signal
 import socket
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future
 from pathlib import Path
+from threading import Thread
 
 import psutil
 import psycopg
@@ -203,6 +205,66 @@ def test_a_restart_cannot_replace_a_pooler_holding_a_transaction(
         assert conn.execute("SELECT value FROM pooler_stop_receipt").fetchone() == (5,)
 
 
+class _TransactionAfterPoolCheck(ManualTimers):
+    def __init__(self, client: psycopg.Connection) -> None:
+        super().__init__()
+        self.client = client
+        self.reads = 0
+
+    def monotonic(self) -> float:
+        self.reads += 1
+        if self.reads == 5:
+            _ = self.client.execute("INSERT INTO pooler_stop_receipt VALUES (17)")
+        return super().monotonic()
+
+
+def _converge_with_deadline(spec: pooler.PoolerSpec, timers: ManualTimers) -> int:
+    result: Future[int] = Future()
+
+    def converge() -> None:
+        try:
+            result.set_result(
+                pooler.ensure_pgbouncer(spec, host=real_commands_host(), timers=timers)
+            )
+        except Exception as error:
+            result.set_exception(error)
+
+    Thread(target=converge, daemon=True).start()
+    return result.result(timeout=4)
+
+
+def test_pause_timeout_closes_its_session_resumes_the_old_pool_and_releases_the_lock(
+    native_pooler: tuple[OwnedPooler, str, str],
+    unit_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    command_machine: MachineIdentityReader,
+) -> None:
+    old, pooled, _direct = native_pooler
+    spec = pooler_spec(
+        command_machine,
+        listen_port=old.port,
+        socket_dir=unit_home,
+        stop_wait_s=0.6,
+        ready_wait_s=1,
+    )
+    ini = old.config.read_bytes()
+    users = old.config.with_name("userlist.txt")
+    credentials = users.read_bytes()
+    with psycopg.connect(pooled) as held:
+        assert _converge_with_deadline(spec, _TransactionAfterPoolCheck(held)) == 1
+        assert "pause did not finish within the restart deadline" in capsys.readouterr().err
+        assert old.identity.live() and not old.stop_requested()
+        assert old.config.read_bytes() == ini and users.read_bytes() == credentials
+        with psycopg.connect(pooled, connect_timeout=2) as fresh:
+            assert fresh.execute("SELECT 1").fetchone() == (1,)
+        assert held.execute("SELECT value FROM pooler_stop_receipt").fetchone() == (17,)
+        assert pooler.ensure_pgbouncer(spec, host=real_commands_host(), timers=SYSTEM_TIMERS) == 1
+        assert "active or idle transactions" in capsys.readouterr().err
+    log = old.config.with_name("pgbouncer.log").read_text()
+    assert "PAUSE command issued" in log and "RESUME command issued" in log
+    assert "cancel request for console client" not in log
+
+
 class _SteppingTimers(ManualTimers):
     def __init__(self, readings: Sequence[float]) -> None:
         super().__init__(start=readings[0])
@@ -272,8 +334,8 @@ def test_a_restart_whose_stop_budget_expires_during_listener_scan_can_still_be_s
             command_machine, listen_port=running.port, socket_dir=unit_home, stop_wait_s=3.0
         )
         # meiva:note
-        # Two readings budget the PAUSE, then the native stop expires during its listener scan.
-        expiring = _SteppingTimers((0.0, 0.0, 0.0, 0.0, 4.0))
+        # Five readings budget the admin work and two more enter the native stop.
+        expiring = _SteppingTimers((0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0))
 
         assert pooler.ensure_pgbouncer(spec, host=real_commands_host(), timers=expiring) == 1
 
