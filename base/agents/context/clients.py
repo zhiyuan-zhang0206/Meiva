@@ -102,8 +102,10 @@ class LazyConnection:
         return repr(self._conn)
 
 
-def _reject_builder_result(factory: type[object], client: object) -> Never:
+def _reject_builder_result(factory: type[object], client: object, *, already_cached: bool) -> Never:
     error = TypeError(f"builder for {factory.__qualname__} returned {type(client).__qualname__}")
+    if already_cached:
+        raise error
     try:
         close = object_of(getattr, client, "close", None)
         if callable(close):
@@ -223,8 +225,9 @@ class ClientSet:
     def get[T](self, factory: Callable[..., T]) -> T:
         """Build once per factory key and close the result with the set.
 
-        A configured builder supplies constructor inputs for a class key. Close
-        a mismatched result when possible and reject it before caching.
+        A configured builder supplies constructor inputs for a class key.
+        Reject a mismatched result before caching. Only new results are
+        eligible for cleanup on rejection.
         """
         with self._lock:
             if factory not in self._made:
@@ -234,7 +237,8 @@ class ClientSet:
                 ):
                     client = builder()
                     if not isinstance(client, factory):
-                        _reject_builder_result(factory, client)
+                        already_cached = any(cached is client for cached in self._made.values())
+                        _reject_builder_result(factory, client, already_cached=already_cached)
                 else:
                     client = factory()
                 self._made[factory] = client

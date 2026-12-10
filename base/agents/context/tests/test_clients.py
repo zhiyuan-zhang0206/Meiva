@@ -130,6 +130,35 @@ def test_a_rejected_builder_result_releases_its_fd(tmp_path: Path, *, close_fail
         assert error.value.__cause__ is (close_error if close_fails else None)
 
 
+def test_rejecting_a_builder_alias_preserves_the_cached_client(tmp_path: Path) -> None:
+    with (tmp_path / "cached-client").open("wb") as handle:
+        fd = handle.fileno()
+        close_calls = 0
+
+        class OpenClient:
+            def close(self) -> None:
+                nonlocal close_calls
+                close_calls += 1
+                handle.close()
+
+        shared = OpenClient()
+        clients = ClientSet(factories={OpenClient: lambda: shared, _Closable: lambda: shared})
+        assert clients.get(OpenClient) is shared
+
+        with pytest.raises(TypeError, match=r"builder for _Closable returned .*OpenClient"):
+            _ = clients.get(_Closable)
+
+        assert clients.get(OpenClient) is shared
+        _ = os.fstat(fd)
+        assert close_calls == 0
+
+        clients.close()
+        assert close_calls == 1
+        with pytest.raises(OSError) as closed:
+            _ = os.fstat(fd)
+        assert closed.value.errno == errno.EBADF
+
+
 def test_close_closes_the_connections_it_made_and_keeps_going_past_a_failure() -> None:
     from types import SimpleNamespace
     from typing import cast

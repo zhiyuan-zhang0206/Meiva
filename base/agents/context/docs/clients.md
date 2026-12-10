@@ -22,8 +22,9 @@ and none of it is a graph-state fact, so `MeivaContext.clients` holds it as a `C
   daemon/exec processes keep their bound process writer.
 
 A failure to build a client raises at the call that needed it; nothing here swallows one.
-The set calls a rejected builder result's `close()` when available before raising `TypeError`.
-A cleanup exception is chained to the type error.
+The set calls a newly built, rejected result's `close()` when available before raising
+`TypeError`. A cleanup exception is chained to the type error. If a rejected result is already
+cached under another key, that cache entry retains responsibility for closing it.
 An explicit `Database` factory remains the only source of SQL configuration even
 when the process has no configured database URL. The handle retains its own
 connection posture and its entry-owned code-version gate; the set never falls
