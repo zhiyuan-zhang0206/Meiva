@@ -162,7 +162,7 @@ async def row_witnesses(conn: AsyncConnection, source: SourceWatermark) -> list[
         SELECT fact_key, content_digest, source_offset
         FROM runtime_source_facts
         WHERE binding_id=%s AND source_kind='record'
-          AND source_offset >= %s AND source_offset < %s
+          AND source_offset >= %s
           AND (fact_key=source_offset::text OR starts_with(fact_key,%s)
                OR starts_with(fact_key,%s))
         ORDER BY source_offset
@@ -170,7 +170,6 @@ async def row_witnesses(conn: AsyncConnection, source: SourceWatermark) -> list[
         (
             source.binding_id,
             source.epoch_start,
-            source.complete_position,
             IDENTITY_PREFIX,
             BYTES_PREFIX,
         ),

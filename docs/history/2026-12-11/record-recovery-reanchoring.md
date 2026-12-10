@@ -24,3 +24,6 @@ check if the provider changed or moved the source row.
 A binding with no surviving committed evidence remains eligible for retry.
 The runner reports sustained deferrals after five minutes, about ten scans
 at the default cadence. Grafana owns the resulting cluster alert.
+
+The independent review superseded the anchor selection in
+[sequential record recovery](record-recovery-sequential-review.md).

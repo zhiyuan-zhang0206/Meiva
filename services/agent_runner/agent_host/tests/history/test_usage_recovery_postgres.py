@@ -45,6 +45,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     BindingSpec,
     SourceRegistration,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
 from services.agent_runner.agent_host.tests.history.test_runtime_usage_postgres import (
@@ -626,3 +627,46 @@ def _multistep_rows(harness: str) -> tuple[dict[str, object], ...]:
             "tool_calls": [{"name": "document_lookup", "args": {}}],
         }
     return (first_step, *terminal)
+
+
+@pytest.mark.parametrize("rewrite", [False, True], ids=["append", "reanchor"])
+@pytest.mark.parametrize("replay", [False, True], ids=["control", "replayed-step"])
+async def test_replayed_antigravity_planner_step_is_billed_once(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    model_catalog: ModelCatalog,
+    tmp_path: Path,
+    rewrite: bool,
+    replay: bool,
+) -> None:
+    case = await create_usage_case("antigravity", db_conn, aops_pool, database)
+    path = tmp_path / "parent.jsonl"
+    _, opening = provider_turn_open("antigravity", "turn-2")
+    step, final = _multistep_rows("antigravity")
+    prelude: dict[str, object] = {"type": "GENERIC", "step_index": 0, "content": "original"}
+    opening, step, final = (
+        {**row, "step_index": index} for index, row in enumerate((opening, step, final), 1)
+    )
+    _ = path.write_text(_lines(prelude, opening, step))
+    scanner = await _scanner(aops_pool, case, path)
+    ledger = UsageLedger(
+        usage_writer(database.connect), lambda: USAGE_MACHINE, USAGE_CLUSTER, lambda: uuid4().hex
+    )
+    now = usage_entry(case, 0).occurred_at
+    pricing = UsagePricing.capture(USAGE_MODEL, model_catalog.prices, ledger, now, now).encode()
+    await _stage_pending(aops_pool, case, pricing=pricing)
+    recovery = OwnerRecordRecovery(scanner, reduce_without_effects, uuid4)
+    await recovery.recover(case.incarnation, USAGE_MACHINE)
+    if rewrite:
+        prelude = {**prelude, "content": "rewritte"}
+    replayed = (step,) if replay else ()
+    _ = path.write_text(_lines(prelude, opening, step, *replayed, final))
+    await recovery.recover(case.incarnation, USAGE_MACHINE)
+
+    await _settle_after_restart(case, aops_pool, db_conn, database, before_recovery=1)
+    billed = db_conn.execute(
+        "SELECT tokens_in, tokens_out FROM llm_usage_ledger WHERE agent_id=%s ORDER BY call_id",
+        (case.agent,),
+    ).fetchall()
+    assert billed == [(201, 17), (850, 13)]

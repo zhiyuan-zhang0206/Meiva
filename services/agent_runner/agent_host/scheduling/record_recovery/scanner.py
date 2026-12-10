@@ -285,8 +285,17 @@ class RecordRecovery:
                 return True, None
             self._log_deferral(key, binding, main, source, exc)
             return True, None
-        self._clear_deferral(key)
+        if result is None:
+            self._clear_deferral(key)
         return False, result
+
+    def note_seal_result(self, prepared: PreparedSource, error: Exception | None = None) -> None:
+        source = prepared.watermark
+        key = (source.binding_id, source.source_kind)
+        if error is None:
+            self._clear_deferral(key)
+        else:
+            self._log_deferral(key, prepared.binding, source, source, error)
 
     def _clear_deferral(self, key: tuple[UUID, str]) -> None:
         with self._deferral_lock:
@@ -450,7 +459,8 @@ class RecordRecovery:
         batch, continuation = self._read_source(
             main, source, skip_malformed=repairable and _repairable(binding, source)
         )
-        pending = self._timeline_pending(source) if batch.candidates or batch.stamp else ()
+        ready = batch.checkpoint is None or batch.checkpoint.complete
+        pending = self._timeline_pending(source) if ready and batch.stamp else ()
         return batch, continuation, pending
 
     def _timeline_pending(

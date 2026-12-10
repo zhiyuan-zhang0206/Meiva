@@ -122,9 +122,11 @@ class TimelinePending:
     end: int
     digest: str
     turn_id: UUID
+    identity: str | None = None
 
     def ref(self) -> str:
-        return f"{_TIMELINE_PENDING_PREFIX}{self.start}:{self.end}:{self.digest}:{self.turn_id}"
+        locator = f"{_TIMELINE_PENDING_PREFIX}{self.start}:{self.end}:{self.digest}:{self.turn_id}"
+        return locator if self.identity is None else f"{locator}:{self.identity}"
 
     @staticmethod
     def is_ref(ref: str) -> bool:
@@ -132,8 +134,10 @@ class TimelinePending:
 
     @classmethod
     def parse(cls, ref: str) -> TimelinePending:
-        start, end, digest, turn = ref.removeprefix(_TIMELINE_PENDING_PREFIX).split(":")
-        return cls(int(start), int(end), digest, UUID(turn))
+        start, end, digest, turn, *identity = ref.removeprefix(_TIMELINE_PENDING_PREFIX).split(
+            ":", 4
+        )
+        return cls(int(start), int(end), digest, UUID(turn), next(iter(identity), None))
 
 
 @dataclass(frozen=True, slots=True)

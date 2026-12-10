@@ -1,20 +1,36 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
-from dataclasses import replace
+from collections import Counter
+from collections.abc import Collection, Iterator
+from dataclasses import dataclass, field, replace
+from hashlib import sha256
+from io import BufferedReader
+from itertools import islice, pairwise, tee, zip_longest
 from pathlib import Path
+from typing import Self
 
-from base.lm.harness.session.transcript.record_file import RecordReadBudgetError
+from base.lm.harness.claude.transcript.parse import is_bookkeeping
+from base.lm.harness.session.transcript.record_file import (
+    Position,
+    RecordReadBudgetError,
+    extend_jsonl_anchor,
+    rows_after,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    IDENTITY_PREFIX,
     ZERO_CUT,
     FileBatch,
+    PrefixCheck,
     ReadBudget,
-    ReanchorRequest,
+    RecordRepair,
     RowWitness,
     SourceCandidate,
     SourceCut,
     SourceUnprovenError,
+    file_snapshot,
     pin_cuts,
-    reanchor_record,
+    record_bytes_key,
+    record_identity,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
@@ -69,15 +85,390 @@ def reanchor_source(
         (source.epoch_start, source.start_anchor_digest),
         source.handoff_end,
         {ref.digest for ref in refs},
+        source.legacy_settled_cut,
+        source.handoff_anchor_digest,
+        {ref.identity: ref.digest for ref in refs if ref.identity is not None},
     )
     batch, relocated = reanchor_record(
         Path(source.locator), request, binding.harness, witnesses, budget, reason
     )
     pending = tuple(
-        (replace(ref, start=row.main_offset, end=row.record_end), row)
+        (
+            replace(
+                ref,
+                start=row.main_offset,
+                end=row.record_end,
+                digest=row.content_digest,
+                identity=record_identity(binding.harness, row.data),
+            ),
+            row,
+        )
         for ref in refs
         if (row := relocated.get(ref.digest)) is not None
         and row.main_offset is not None
         and row.record_end is not None
     )
     return batch, pending
+
+
+@dataclass(frozen=True, slots=True)
+class ReanchorRequest:
+    cursor: SourceCut
+    floor: tuple[int, str]
+    handoff_end: int
+    pending_digests: Collection[str]
+    inherited_end: int = 0
+    handoff_digest: str | None = None
+    pending_identities: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _LocatedLine:
+    cut: SourceCut
+    start: int
+    size: int
+    candidate: SourceCandidate | None
+    malformed: bool
+    bookkeeping: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _LegacyPositions:
+    witnesses: dict[int, RowWitness]
+    following: dict[int, int]
+
+    @classmethod
+    def from_witnesses(cls, witnesses: Collection[RowWitness]) -> Self:
+        offsets = sorted({row.source_offset for row in witnesses})
+        return cls(
+            {row.source_offset: row for row in witnesses if row.fact_key == str(row.source_offset)},
+            dict(pairwise(offsets)),
+        )
+
+
+@dataclass(slots=True)
+class _SettledRows:
+    by_digest: dict[str, RowWitness]
+    locations: set[tuple[str, int]]
+    ambiguous_digests: set[str]
+    by_id: dict[str, RowWitness]
+    pending_ids: dict[str, str]
+    inherited: SourceCut
+    legacy: _LegacyPositions
+    old_cut: SourceCut
+    pending_digests: Collection[str]
+    found_witness: bool = False
+    prefix_proved: bool = True
+    observed_digests: set[str] = field(default_factory=set)
+    recovered: dict[str, RowWitness] = field(default_factory=dict)
+
+    @classmethod
+    def from_witnesses(
+        cls, request: ReanchorRequest, witnesses: Collection[RowWitness], inherited: SourceCut
+    ) -> "_SettledRows":
+        locations = {(row.content_digest, row.source_offset) for row in witnesses}
+        counts = Counter(digest for digest, _ in locations)
+        by_id = {row.fact_key: row for row in witnesses if row.fact_key.startswith(IDENTITY_PREFIX)}
+        return cls(
+            {row.content_digest: row for row in witnesses if counts[row.content_digest] == 1},
+            locations,
+            {digest for digest, count in counts.items() if count > 1},
+            by_id,
+            {
+                **{
+                    key: row.content_digest
+                    for key, row in by_id.items()
+                    if row.content_digest in request.pending_digests
+                },
+                **request.pending_identities,
+            },
+            inherited,
+            _LegacyPositions.from_witnesses(witnesses),
+            request.cursor,
+            request.pending_digests,
+        )
+
+    def learn(self, line: _LocatedLine, identity: str | None) -> None:
+        row = line.candidate
+        if line.cut.position <= self.inherited.position:
+            return
+        if row is None:
+            self.prefix_proved = self.prefix_proved and not line.malformed
+            return
+        digest = row.content_digest
+        self.prefix_proved = (
+            self.prefix_proved
+            and line.cut.position <= self.old_cut.position
+            and (digest, line.start) in self.locations
+        )
+        if line.bookkeeping:
+            return
+        witness = self.by_digest.get(digest)
+        if identity is None:
+            self._learn_digest(digest, witness)
+        elif witness is not None and identity not in self.by_id:
+            _ = self.recovered.setdefault(identity, witness)
+        if witness is not None or (identity is not None and identity in self.by_id):
+            self.found_witness = True
+
+    def learn_antigravity_revision(
+        self, line: _LocatedLine, following: _LocatedLine, after: _LocatedLine, identity: str
+    ) -> None:
+        row = line.candidate
+        if (
+            row is None
+            or not self.prefix_proved
+            or (row.content_digest, line.start) in self.locations
+        ):
+            return
+        if (
+            identity in self.by_id
+            or row.content_digest in self.by_digest
+            or (witness := self.legacy.witnesses.get(line.start)) is None
+        ):
+            return
+        next_offset = self.legacy.following.get(line.start)
+        next_witness = _following_step(row, following, next_offset, self.locations)
+        if next_witness is None or next_offset is None:
+            return
+        if (
+            _following_step(
+                next_witness, after, self.legacy.following.get(next_offset), self.locations
+            )
+            is not None
+        ):
+            self.recovered[identity] = witness
+            if witness.content_digest in self.pending_digests:
+                self.pending_ids[identity] = witness.content_digest
+
+    def _learn_digest(self, digest: str, witness: RowWitness | None) -> None:
+        ambiguous = digest in self.ambiguous_digests or (
+            witness is not None and digest in self.observed_digests
+        )
+        if ambiguous and not self.prefix_proved:
+            raise SourceUnprovenError("ambiguous committed row digest without provider identity")
+        if witness is not None:
+            self.observed_digests.add(digest)
+
+    def was_settled(self, row: SourceCandidate, identity: str | None) -> bool:
+        if identity is None and row.content_digest in self.ambiguous_digests:
+            return (row.content_digest, row.main_offset) in self.locations
+        return row.content_digest in self.by_digest or (
+            identity is not None and (identity in self.by_id or identity in self.recovered)
+        )
+
+    def was_rewritten(self, row: SourceCandidate, identity: str | None) -> bool:
+        if identity is None:
+            return False
+        original = self.by_id.get(identity) or self.recovered.get(identity)
+        return (
+            original is not None
+            and original.content_digest != row.content_digest
+            and self.pending_digest(row, identity) is None
+        )
+
+    def pending_digest(self, row: SourceCandidate, identity: str | None) -> str | None:
+        if identity is not None and (digest := self.pending_ids.get(identity)) is not None:
+            return digest
+        return row.content_digest if row.content_digest in self.pending_digests else None
+
+
+def _following_step(
+    preceding: SourceCandidate,
+    line: _LocatedLine,
+    offset: int | None,
+    locations: set[tuple[str, int]],
+) -> SourceCandidate | None:
+    row = line.candidate
+    if row is None or offset is None or (row.content_digest, offset) not in locations:
+        return None
+    step, following_step = preceding.data.get("step_index"), row.data.get("step_index")
+    if type(step) is int and type(following_step) is int and following_step == step + 1:
+        return row
+    return None
+
+
+@dataclass(slots=True)
+class _SequentialBatch:
+    cut: SourceCut
+    anchor: SourceCut
+    fresh: list[SourceCandidate] = field(default_factory=list)
+    pending: dict[str, SourceCandidate] = field(default_factory=dict)
+    aliases: list[tuple[str, str, int]] = field(default_factory=list)
+    bytes_read: int = 0
+    skipped: int = 0
+    limited: bool = False
+    diverged: bool = False
+
+    def observe(
+        self, line: _LocatedLine, identity: str | None, settled: _SettledRows, budget: ReadBudget
+    ) -> None:
+        row = line.candidate
+        if row is None:
+            self._advance(line, proved=not line.malformed)
+            if line.malformed and not self.limited:
+                self.skipped += line.size
+            return
+        if (digest := settled.pending_digest(row, identity)) is not None:
+            _ = self.pending.setdefault(digest, row)
+        if line.cut.position <= settled.inherited.position:
+            self._advance(line, proved=True)
+        elif line.bookkeeping or settled.was_settled(row, identity):
+            self._settled_line(line, row, identity, settled)
+        else:
+            self._fresh_line(line, row, budget)
+
+    def _advance(self, line: _LocatedLine, *, proved: bool) -> None:
+        if not self.limited:
+            self.cut = line.cut
+        self.diverged = self.diverged or not proved
+        if not self.diverged:
+            self.anchor = line.cut
+
+    def _settled_line(
+        self, line: _LocatedLine, row: SourceCandidate, identity: str | None, settled: _SettledRows
+    ) -> None:
+        unchanged = (row.content_digest, line.start) in settled.locations
+        self._advance(line, proved=unchanged and line.cut.position <= settled.old_cut.position)
+        needs_alias = identity is None if self.limited else not unchanged
+        if needs_alias:
+            self.aliases.append((record_bytes_key(row), row.content_digest, line.start))
+        if not self.limited and settled.was_rewritten(row, identity):
+            self.skipped += line.size
+
+    def _fresh_line(self, line: _LocatedLine, row: SourceCandidate, budget: ReadBudget) -> None:
+        if (
+            self.limited
+            or len(self.fresh) >= budget.max_rows
+            or (self.fresh and self.bytes_read + line.size > budget.max_bytes)
+        ):
+            self.limited = True
+            return
+        self._advance(line, proved=False)
+        self.fresh.append(row)
+        self.bytes_read += line.size
+
+
+def reanchor_record(
+    path: Path,
+    request: ReanchorRequest,
+    harness: str,
+    witnesses: Collection[RowWitness],
+    budget: ReadBudget,
+    reason: str,
+) -> tuple[FileBatch, dict[str, SourceCandidate]]:
+    with file_snapshot(path) as (handle, stamp):
+        inherited = _inherited_prefix(path, request, budget)
+        settled = _SettledRows.from_witnesses(request, witnesses, inherited)
+        floor = SourceCut(request.floor[0], 0, request.floor[1])
+        lines = _owned_lines(handle, request, budget, harness)
+        for line, following, after in _with_following_lines(lines):
+            if line.start == floor.position:
+                floor = replace(floor, ordinal=line.cut.ordinal - 1)
+            identity = record_identity(harness, line.candidate.data) if line.candidate else None
+            if harness == "antigravity" and following and after and identity:
+                settled.learn_antigravity_revision(line, following, after, identity)
+            settled.learn(line, identity)
+        if not settled.found_witness:
+            raise SourceUnprovenError("no committed source row proves the rewritten source")
+        selected = _SequentialBatch(floor, floor)
+        for line in _owned_lines(handle, request, budget, harness):
+            identity = record_identity(harness, line.candidate.data) if line.candidate else None
+            selected.observe(line, identity, settled, budget)
+    return _finish_reanchor(request, selected, settled, stamp, reason)
+
+
+def _with_following_lines(
+    lines: Iterator[_LocatedLine],
+) -> Iterator[tuple[_LocatedLine, _LocatedLine | None, _LocatedLine | None]]:
+    current, next_line, after = tee(lines, 3)
+    for line, following, later in zip_longest(
+        current, islice(next_line, 1, None), islice(after, 2, None)
+    ):
+        if line is not None:
+            yield line, following, later
+
+
+def _inherited_prefix(path: Path, request: ReanchorRequest, budget: ReadBudget) -> SourceCut:
+    if request.inherited_end <= request.floor[0]:
+        return ZERO_CUT
+    cut = pin_cuts(path, (request.handoff_end,), budget)[request.handoff_end]
+    if cut.anchor_digest != request.handoff_digest:
+        raise SourceUnprovenError("the inherited record prefix no longer matches the handoff cut")
+    return cut
+
+
+def _finish_reanchor(
+    request: ReanchorRequest,
+    selected: _SequentialBatch,
+    settled: _SettledRows,
+    stamp: tuple[int, int, int, int, int],
+    reason: str,
+) -> tuple[FileBatch, dict[str, SourceCandidate]]:
+    cut = selected.cut
+    if cut.position < request.handoff_end:
+        raise SourceUnprovenError("re-anchoring would cross the historical handoff boundary")
+    if request.pending_digests and not all(
+        (row := selected.pending.get(digest)) is not None
+        and row.record_end is not None
+        and row.record_end <= cut.position
+        for digest in request.pending_digests
+    ):
+        raise SourceUnprovenError(
+            "a pending timeline row cannot be relocated within the recovered cut"
+        )
+    facts = tuple(
+        (identity, witness.content_digest, witness.source_offset)
+        for identity, witness in settled.recovered.items()
+    )
+    repair = RecordRepair(selected.anchor, selected.skipped, reason, (*facts, *selected.aliases))
+    batch = FileBatch(
+        cut,
+        tuple(selected.fresh),
+        selected.limited,
+        stamp,
+        PrefixCheck(stamp, cut, cut, None),
+        repair=repair,
+    )
+    return batch, selected.pending
+
+
+def _owned_lines(
+    handle: BufferedReader, request: ReanchorRequest, budget: ReadBudget, harness: str
+) -> Iterator[_LocatedLine]:
+    _ = handle.seek(0)
+    cursor = ZERO_CUT
+    floor, floor_digest = request.floor
+    floor_proved = floor == 0
+    while raw := handle.readline(budget.single_row_bytes + 1):
+        if len(raw) > budget.single_row_bytes:
+            raise SourceUnprovenError("a re-anchor search row exceeds the read budget")
+        if not raw.endswith(b"\n"):
+            break
+        start = cursor.position
+        cursor = SourceCut(
+            start + len(raw), cursor.ordinal + 1, extend_jsonl_anchor(cursor.anchor_digest, raw)
+        )
+        if cursor.position == floor:
+            floor_proved = cursor.anchor_digest == floor_digest
+        if floor_proved and start >= floor:
+            yield _decode_line(start, cursor, raw, harness)
+
+
+def _decode_line(start: int, cursor: SourceCut, raw: bytes, harness: str) -> _LocatedLine:
+    decoded = rows_after(Position(0, start, 0, ""), raw)
+    if not decoded:
+        return _LocatedLine(cursor, start, len(raw), None, malformed=False)
+    if (row := decoded[0].row) is None:
+        return _LocatedLine(cursor, start, len(raw), None, malformed=True)
+    candidate = SourceCandidate(
+        str(start), start, sha256(raw).hexdigest(), row, record_end=cursor.position
+    )
+    return _LocatedLine(
+        cursor,
+        start,
+        len(raw),
+        candidate,
+        malformed=False,
+        bookkeeping=harness == "claude_code" and is_bookkeeping(row.get("type")),
+    )

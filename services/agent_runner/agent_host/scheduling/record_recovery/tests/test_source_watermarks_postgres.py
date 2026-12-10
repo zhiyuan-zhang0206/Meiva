@@ -1,4 +1,6 @@
 from collections.abc import Callable
+from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from typing import cast
 from uuid import UUID, uuid4
@@ -28,6 +30,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     pin_cut,
     prefix_observation,
     probe,
+    record_identity,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     LEDGER,
@@ -35,11 +38,15 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     BindingSpec,
     PreparedSource,
     SourceRegistration,
+    TimelinePending,
     TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
-from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
+from services.agent_runner.agent_host.scheduling.record_recovery.store import (
+    RecordStore,
+    StaleSourceError,
+)
 
 _MACHINE = "ledger-recovery-test"
 _SESSION = "antigravity-session"
@@ -644,7 +651,7 @@ async def test_live_recovery_resumes_from_committed_rows(
             (
                 str(binding.binding_id),
                 str(len(committed)),
-                str(len(first + second + last)),
+                "0",
                 str(parent.stat().st_size),
             )
         ]
@@ -681,8 +688,100 @@ async def test_stalled_source_alert_survives_changes_to_the_failure_fingerprint(
     [alert] = loguru_records.extras(event="record_recovery_stalled")
     assert alert["binding_id"] == str(binding.binding_id)
     _ = parent.write_bytes(initial + b'{"type":"GENERIC","step_index":2}\n')
-    assert await scanner.prepare(owner, _MACHINE)
+    resumed = await scanner.prepare(owner, _MACHINE)
+    assert resumed
+    for prepared in resumed:
+        assert await scanner.store.seal(owner, prepared, uuid4(), reduce=_no_effect)
+        scanner.note_seal_result(prepared)
     timers.advance(300)
     _ = parent.write_bytes(b"invalid")
     assert await scanner.prepare(owner, _MACHINE) == []
+    assert loguru_records.extras(event="record_recovery_stalled") == [alert]
+
+
+async def test_reanchor_revises_pending_row_in_place(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+) -> None:
+    parent = tmp_path / "transcript_full.jsonl"
+    before = b'{"type":"GENERIC","step_index":1,"content":"short"}\n'
+    after = before.replace(b"short", b"rewritten and much longer")
+    _ = parent.write_bytes(before)
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_epoch(db_conn, owner, 0, ZERO_CUT)
+    scanner = RecordRecovery(
+        RecordStore(aops_pool), budget=ReadBudget(8192, 32), scan_limit=10, check_interval_s=0
+    )
+    await _register(scanner, owner, binding, parent, ZERO_CUT, ZERO_CUT)
+    turn = uuid4()
+    ref = TimelinePending(0, len(before), sha256(before).hexdigest(), turn)
+    _ = db_conn.execute(
+        "UPDATE runtime_source_watermarks SET pending_refs=%s WHERE binding_id=%s AND source_kind='record'",
+        ([ref.ref()], binding.binding_id),
+    )
+    db_conn.commit()
+
+    _ = parent.write_bytes(after + b'{"type":"GENERIC","step_index":2,"content":"new"}\n')
+    [prepared] = await scanner.prepare(owner, _MACHINE)
+    [(relocated, row)] = prepared.timeline_pending
+    revised = TimelinePending(
+        0, len(after), sha256(after).hexdigest(), turn, record_identity("antigravity", row.data)
+    )
+    assert relocated == revised
+    assert row.data["content"] == "rewritten and much longer"
+    assert [candidate.data["step_index"] for candidate in prepared.batch.candidates] == [2]
+    assert await scanner.store.seal(owner, prepared, uuid4(), reduce=_no_effect)
+    assert db_conn.execute(
+        "SELECT pending_refs FROM runtime_source_watermarks WHERE binding_id=%s AND source_kind='record'",
+        (binding.binding_id,),
+    ).fetchone() == ([revised.ref()],)
+    db_conn.commit()
+
+    third = after.replace(b"much longer", b"longer again")
+    _ = parent.write_bytes(third + b'{"type":"GENERIC","step_index":2,"content":"new"}\n')
+    [prepared] = await scanner.prepare(owner, _MACHINE)
+    [(relocated_again, _)] = prepared.timeline_pending
+    assert relocated_again == replace(revised, end=len(third), digest=sha256(third).hexdigest())
+
+
+async def test_seal_deferrals_alert_and_reset_after_a_commit(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+    loguru_records: LogRecords,
+) -> None:
+    parent = tmp_path / "transcript_full.jsonl"
+    _ = parent.write_bytes(b'{"type":"GENERIC","step_index":1}\n')
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_epoch(db_conn, owner, 0, ZERO_CUT)
+    scanner = _scanner(aops_pool)
+    timers = ManualTimers()
+    scanner.set_timers(timers)
+    await _register(scanner, owner, binding, parent, ZERO_CUT, ZERO_CUT)
+    with parent.open("ab") as handle:
+        _ = handle.write(b'{"type":"GENERIC","step_index":2}\n')
+    blocked = True
+
+    async def reduce(
+        _conn: psycopg.AsyncConnection,
+        _prepared: PreparedSource,
+        _rows: tuple[SourceCandidate, ...],
+    ) -> tuple[str, ...]:
+        if blocked:
+            raise StaleSourceError("seal is contended")
+        return ()
+
+    recovery = OwnerRecordRecovery(scanner, reduce, uuid4)
+    for _ in range(11):
+        await recovery.recover(owner, _MACHINE)
+        timers.advance(30)
+    [alert] = loguru_records.extras(event="record_recovery_stalled")
+    assert alert["binding_id"] == str(binding.binding_id)
+    assert alert["reason"] == "seal is contended"
+    blocked = False
+    await recovery.recover(owner, _MACHINE)
+    blocked = True
+    timers.advance(60)
+    with parent.open("ab") as handle:
+        _ = handle.write(b'{"type":"GENERIC","step_index":3}\n')
+    await recovery.recover(owner, _MACHINE)
     assert loguru_records.extras(event="record_recovery_stalled") == [alert]
