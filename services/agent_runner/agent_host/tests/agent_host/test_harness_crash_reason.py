@@ -5,6 +5,7 @@ import json
 import re
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from base.agents.inbox.insert import insert_inbound_message
 from base.agents.observation.snapshot import select_one
 from base.agents.recovery.breaker import HALT_REASON_QUOTA_EXHAUSTED
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import EXECUTION_FAULT_REASON
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.clock.tests.seeded_rng import seeded_rng
@@ -178,21 +180,15 @@ async def test_startup_failure_persists_sanitized_reason_and_clears_stale_exit(
     aops_pool: AsyncConnectionPool[Any],
     database: Database,
     event_bus: EventBus,
-    rig: Rig,
+    wired_with: BuildWith,
 ) -> None:
     agent_id = 701
     checkpointer = await build_checkpointer(aops_pool, checkpoint_interval=1)
-    graph = build_graph(
-        checkpointer, ExtensionRegistry(), parent=live_parent_facts(), rng=seeded_rng(0)
-    )
-    host = rig.host(
+    host, _, _ = wired_with(
         {agent_id: Row(status="idling", harness="claude_code")},
-        graph,
-        catalog=None,
-        policy=configured_policy(),
+        GatedGraph(),
         checkpointer=checkpointer,
         workload_pool=aops_pool,
-        control_pool=aops_pool,
         bus=event_bus,
     )
     proxy_val = "fixture-proxypass"
@@ -227,19 +223,20 @@ async def test_startup_failure_persists_sanitized_reason_and_clears_stale_exit(
     assert snap is not None
     assert (snap.status.value, snap.harness_exit_code) == ("idling", None)
     assert snap.last_turn_fatal_at is not None
-    reason = snap.last_turn_fatal_reason or ""
-    assert proxy_val not in reason
-    assert bearer_val not in reason
-    assert "proxy connect failed" in reason and "u:***@127.0.0.1:7890" in reason
+    assert snap.last_turn_fatal_reason == EXECUTION_FAULT_REASON
 
 
-_FIXTURE_SK_SECRET = "sk-" + "fixture-key-0002"
+_PRIVATE_500 = "SELECT * FROM internal_fixture_table /tmp/private-fixture token=fixture-secret"
 
 
 def _server_error_deliver(
-    inputs: Sequence[HarnessInput], queue: asyncio.Queue[BridgeEvent | None]
+    inputs: Sequence[HarnessInput], queue: asyncio.Queue[BridgeEvent | None], *, opened: bool
 ) -> None:
-    del inputs
+    if opened:
+        keys = tuple(item.key for item in inputs)
+        queue.put_nowait(TurnStarted("t1", TurnOrigin.INPUT, keys, 1))
+        for key in keys:
+            queue.put_nowait(InputInContext(key, "t1", 1))
     queue.put_nowait(
         TurnCompleted(
             turn_id="t1",
@@ -255,8 +252,9 @@ def _server_error_deliver(
             cost_usd=None,
             cumulative_cost_usd=None,
             permission_denials=(),
-            errors=(f"API Error: 500 upstream failure for {_FIXTURE_SK_SECRET}",),
+            errors=(f"API Error: 500 upstream failure for {_PRIVATE_500}",),
             error_code="server_error",
+            api_error_status=500,
             generation=1,
         )
     )
@@ -311,32 +309,32 @@ def _succeed_deliver(tmp_path: Path, home: Path, agent_id: int) -> Any:
     return _deliver
 
 
-async def test_stream_fault_closes_child_keeps_exit_and_clears_on_recovery(
+@pytest.mark.parametrize("opened", [False, True])
+async def test_stream_fault_records_safe_failure_and_clears_on_recovery(
+    opened: bool,
     tmp_path: Path,
     db_conn: psycopg.Connection[Any],
     aops_pool: AsyncConnectionPool[Any],
     database: Database,
     event_bus: EventBus,
-    rig: Rig,
+    wired_with: BuildWith,
+    event_tap: EventTap,
 ) -> None:
     agent_id = 702
     base_policy = configured_policy()
     policy = replace(base_policy, environ={**base_policy.environ, "HOME": str(tmp_path)})
     checkpointer = await build_checkpointer(aops_pool, checkpoint_interval=1)
-    graph = build_graph(
-        checkpointer, ExtensionRegistry(), parent=live_parent_facts(), rng=seeded_rng(0)
-    )
-    host = rig.host(
+    host, _, _ = wired_with(
         {agent_id: Row(status="idling", harness="claude_code")},
-        graph,
-        catalog=None,
+        GatedGraph(),
         policy=policy,
         checkpointer=checkpointer,
         workload_pool=aops_pool,
-        control_pool=aops_pool,
         bus=event_bus,
     )
-    failing_session = _ScriptedHarnessSession(exit_code=1, on_deliver=_server_error_deliver)
+    failing_session = _ScriptedHarnessSession(
+        exit_code=1, on_deliver=partial(_server_error_deliver, opened=opened)
+    )
     insert_inbound_message(
         db_conn, agent_id, "first task", "agent:1", bus=event_bus, database=database
     )
@@ -345,19 +343,20 @@ async def test_stream_fault_closes_child_keeps_exit_and_clears_on_recovery(
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 15)
         await host._sessions.join(agent_id)
-        await asyncio.sleep(0.05)
-
-        assert failing_session.closed
         snap = select_one(db_conn, agent_id, catalog=None)
-        assert snap is not None
-        assert (snap.status.value, snap.harness_exit_code) == ("idling", 1)
-        assert snap.last_turn_fatal_reason is not None
-        assert "server_error" in snap.last_turn_fatal_reason
-        assert "upstream failure" in snap.last_turn_fatal_reason
-        assert _FIXTURE_SK_SECRET not in snap.last_turn_fatal_reason
+        assert snap is not None and snap.status.value == "idling"
+        if not opened:
+            assert failing_session.closed and snap.harness_exit_code == 1
+        assert snap.last_turn_fatal_reason == EXECUTION_FAULT_REASON
+        assert await event_tap.events("error") == []
+        assert db_conn.execute(
+            "SELECT count(*), count(DISTINCT turn_id) FROM agent_runtime_events "
+            "WHERE agent_id=%s AND kind IN ('turn_opened','turn_ended','fault')",
+            (agent_id,),
+        ).fetchone() == (3 if opened else 1, 1)
 
-        # meiva:note
-        # A fresh message admits the next turn. Successful settlement clears crash diagnostics.
+        host.drop_agent(agent_id)
+        await host._sessions.join(agent_id)
         healthy_session = _ScriptedHarnessSession(
             exit_code=0, on_deliver=_succeed_deliver(tmp_path, host._home, agent_id)
         )
@@ -373,26 +372,23 @@ async def test_stream_fault_closes_child_keeps_exit_and_clears_on_recovery(
         await host.aclose()
 
 
+@pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
 async def test_stream_crash_records_exit_code_immediately(
+    harness: Harness,
     db_conn: psycopg.Connection[Any],
     aops_pool: AsyncConnectionPool[Any],
     database: Database,
     event_bus: EventBus,
-    rig: Rig,
+    wired_with: BuildWith,
+    event_tap: EventTap,
 ) -> None:
     agent_id = 703
     checkpointer = await build_checkpointer(aops_pool, checkpoint_interval=1)
-    graph = build_graph(
-        checkpointer, ExtensionRegistry(), parent=live_parent_facts(), rng=seeded_rng(0)
-    )
-    host = rig.host(
-        {agent_id: Row(status="idling", harness="claude_code")},
-        graph,
-        catalog=None,
-        policy=configured_policy(),
+    host, _, _ = wired_with(
+        {agent_id: Row(status="idling", harness=harness.value)},
+        GatedGraph(),
         checkpointer=checkpointer,
         workload_pool=aops_pool,
-        control_pool=aops_pool,
         bus=event_bus,
     )
 
@@ -406,17 +402,20 @@ async def test_stream_crash_records_exit_code_immediately(
     insert_inbound_message(
         db_conn, agent_id, "first task", "agent:1", bus=event_bus, database=database
     )
-    await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(session, agent_id))
+    await _pin_cached_bridge(host, aops_pool, agent_id, _bridge_for(session, agent_id, harness))
 
     try:
         await asyncio.wait_for(host.run_turn(agent_id), 15)
-        await asyncio.sleep(0.05)
         snap = select_one(db_conn, agent_id, catalog=None)
         assert snap is not None
         assert snap.harness_exit_code == 7
         assert snap.last_turn_fatal_at is not None
-        assert snap.last_turn_fatal_reason is not None
-        assert "EOF from proxy" in snap.last_turn_fatal_reason
+        assert snap.last_turn_fatal_reason == EXECUTION_FAULT_REASON
+        assert await event_tap.events("error") == []
+        assert db_conn.execute(
+            "SELECT count(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='fault'",
+            (agent_id,),
+        ).fetchone() == (1,)
     finally:
         await host.aclose()
 

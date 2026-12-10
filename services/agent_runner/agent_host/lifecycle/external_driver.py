@@ -92,24 +92,24 @@ async def _apply_control(
 
 
 def _failed_turn(ctx: MeivaContext, agent_id: int, error: FatalLLMStreamError) -> TurnOutcome:
-    bus = ctx.require_bus()
-    blocked = isinstance(error, HarnessTurnHaltedError)
     detail = format_fatal_reason(error)
+    logger.warning("external turn aborted: {detail}", detail=detail, agent_id=agent_id)
+    if not isinstance(error, HarnessTurnHaltedError):
+        return TurnOutcome(exited=False, crashed=True, aborted=True)
+
+    bus = ctx.require_bus()
     event = Error(
         agent_id=agent_id,
         content=detail,
         error_class=type(error).__name__,
-        reason=error.reason if blocked else None,
-        blocked=blocked,
+        reason=error.reason,
+        blocked=True,
     ).model_dump_json()
 
     async def report() -> None:
         _ = await bus.publish_best_effort(event, context="settled external turn Error")
 
-    logger.warning("external turn aborted: {detail}", detail=detail, agent_id=agent_id)
-    return TurnOutcome(
-        exited=False, crashed=not blocked, aborted=True, fatal_reason=detail, failure_report=report
-    )
+    return TurnOutcome(exited=False, crashed=False, aborted=True, failure_report=report)
 
 
 # meiva:link agent/graph/docs/harness-foreground.md

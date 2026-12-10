@@ -1,13 +1,15 @@
 from datetime import datetime
 from hashlib import sha256
 from typing import Literal
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from psycopg import AsyncConnection
 from psycopg.rows import TupleRow, class_row
 from pydantic import BaseModel, ConfigDict
 
+from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import (
+    FAULTS,
     IndexedEvent,
     SealBatch,
     SealEvent,
@@ -18,6 +20,7 @@ from base.agents.runtime_events.model import (
 from base.agents.runtime_events.store import append_runtime_batch_locked
 from base.api_contracts.runtime_event import RuntimeEventKind, RuntimeProvenance
 from base.db.protocols import AsyncConnectionLike
+from base.db.rows import aquery_one
 
 
 class DanglingTurn(BaseModel):
@@ -141,4 +144,68 @@ def turn_event(
         started_at=at,
         ended_at=at,
         turn_anchor=anchor,
+    )
+
+
+def execution_fault_event(
+    agent: int, epoch: int, context: UUID, turn: UUID, *, at: datetime
+) -> IndexedEvent:
+    key = source_key(agent, str(context), str(turn), RuntimeEventKind.FAULT.value)
+    return IndexedEvent(
+        epoch=epoch,
+        context_id=context,
+        turn_id=turn,
+        kind=RuntimeEventKind.FAULT,
+        source_key=key,
+        semantic_digest=sha256(key.encode()).hexdigest(),
+        visible=True,
+        provenance=RuntimeProvenance.HOST,
+        started_at=at,
+        ended_at=at,
+        fact_code=FAULTS.index("execution"),
+    )
+
+
+class _FailureTarget(BaseModel):
+    context_id: UUID
+    turn_id: UUID | None
+
+
+async def append_execution_fault_locked(
+    conn: AsyncConnection[TupleRow],
+    agent: int,
+    epoch: int,
+    *,
+    admitted_at: datetime,
+    failed_at: datetime,
+) -> int | None:
+    target = await aquery_one(
+        conn,
+        _FailureTarget,
+        """
+        SELECT s.context_id, opened.turn_id
+        FROM agent_runtime_streams s
+        LEFT JOIN LATERAL (
+            SELECT e.turn_id FROM agent_runtime_events e
+            WHERE e.agent_id=s.agent_id AND e.epoch=s.epoch AND e.context_id=s.context_id
+              AND e.kind='turn_opened' AND e.turn_id IS NOT NULL
+              AND e.started_at>=date_trunc('milliseconds', %s::timestamptz)
+            ORDER BY e.seq DESC LIMIT 1
+        ) opened ON true
+        WHERE s.agent_id=%s AND s.epoch=%s AND s.active
+        """,
+        (admitted_at, agent, epoch),
+    )
+    if target is None:
+        return None
+    context = target.context_id
+    turn = target.turn_id or uuid5(NAMESPACE_URL, f"meiva:failed:{agent}:{admitted_at.isoformat()}")
+    fault = execution_fault_event(agent, epoch, context, turn, at=failed_at)
+    events = (
+        (turn_event(agent, epoch, context, turn, boundary="ended", at=failed_at), fault)
+        if target.turn_id is not None
+        else (fault,)
+    )
+    return await append_runtime_batch_locked(
+        conn, agent, SealBatch(epoch=epoch, context_id=context, events=events)
     )

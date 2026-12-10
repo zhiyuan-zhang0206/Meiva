@@ -596,6 +596,12 @@ def _has_external_pending(
     )
 
 
+def _display_key(row: reader.EventRow) -> str:
+    if row.before_terminal_seq is None:
+        return f"{row.seq:019d}:~"
+    return f"{row.before_terminal_seq:019d}:{row.seq:019d}"
+
+
 def _settled_event(
     row: reader.EventRow,
     entry: ResolvedTimelineBody | None,
@@ -614,6 +620,7 @@ def _settled_event(
         state=entry.body_state if entry is not None else None,
         source_identity=_source_identity(item),
         kind=presented_kind,
+        display_key=_display_key(row),
     )
 
 
@@ -718,7 +725,7 @@ async def get_runtime_timeline(
             resolved.get(row.seq),
             clear_pending=clear_pending,
         )
-        for row in rows
+        for row in sorted(rows, key=_display_key)
     )
     await _attach_active_drafts(request, agent_id, selector, window)
     return TimelinePage.model_validate(

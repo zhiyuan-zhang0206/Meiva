@@ -307,7 +307,7 @@ class AgentHost:
                 outcome = TurnOutcome(
                     exited=False,
                     crashed=True,
-                    fatal_reason=format_fatal_reason(exc),
+                    fatal_reason=format_fatal_reason(exc) if harness is Harness.MEIVA else None,
                 )
                 halt_reason = crash_halt_reason(exc)
                 raise

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from base.agents.epochs.model import SwitchExtents
@@ -54,11 +55,18 @@ class RuntimeOwnershipLostError(RuntimeError):
     pass
 
 
+@dataclass(frozen=True)
+class StampedTurn:
+    admitted_at: datetime | None
+    failed_at: datetime
+
+
 # meiva:note
 # One crash's stamp outcome: `applied` is the CAS result.
 @dataclass(frozen=True)
 class TurnFatalStamp:
     applied: bool
+    timeline_head: int | None = None
 
 
 # meiva:note
