@@ -7,7 +7,9 @@ from psycopg import AsyncConnection
 from psycopg.rows import TupleRow, class_row
 from pydantic import BaseModel, ConfigDict
 
+from base.agents.history.runtime_locators import source_key
 from base.agents.runtime_events.model import (
+    FAULTS,
     IndexedEvent,
     SealBatch,
     SealEvent,
@@ -141,4 +143,23 @@ def turn_event(
         started_at=at,
         ended_at=at,
         turn_anchor=anchor,
+    )
+
+
+def execution_fault_event(
+    agent: int, epoch: int, context: UUID, turn: UUID, *, at: datetime
+) -> IndexedEvent:
+    key = source_key(agent, str(context), str(turn), RuntimeEventKind.FAULT.value)
+    return IndexedEvent(
+        epoch=epoch,
+        context_id=context,
+        turn_id=turn,
+        kind=RuntimeEventKind.FAULT,
+        source_key=key,
+        semantic_digest=sha256(key.encode()).hexdigest(),
+        visible=True,
+        provenance=RuntimeProvenance.HOST,
+        started_at=at,
+        ended_at=at,
+        fact_code=FAULTS.index("execution"),
     )

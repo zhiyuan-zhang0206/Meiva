@@ -2,6 +2,7 @@ import os
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -10,7 +11,13 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
 from agent.ownership.hosted import settle_hosted_runtime
-from base.api_contracts.runtime_event import RuntimeEventV2, RuntimeInputBody, RuntimeReplyBody
+from base.api_contracts.runtime_event import (
+    EXECUTION_FAULT_REASON,
+    RuntimeEventV2,
+    RuntimeFaultBody,
+    RuntimeInputBody,
+    RuntimeReplyBody,
+)
 from base.config import settings
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
@@ -48,6 +55,66 @@ _DRAFT_MONITOR = """
       }
     };
 """
+
+
+@pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")
+@pytest.mark.parametrize("ops_proc", ["isolated-provider-home"], indirect=True)
+def test_external_turn_crash_retains_a_safe_error_card_across_refresh(
+    e2e_env: E2EEnv, database_gate: ProcessDbGate, event_bus: EventBus, tmp_path: Path
+) -> None:
+    page = e2e_env.page
+    page.set_viewport_size({"width": 1440, "height": 950})
+    source = MatrixTurn.prepare(
+        Database.from_settings(gate=database_gate),
+        settings.data_plane.db_url,
+        e2e_env.agent_id,
+        "claude_code",
+        meiva_home(),
+    )
+    turn = in_runtime_loop(source.start())
+    history = f"{e2e_env.gateway_url}/api/agents/{source.agent}/timeline/v2"
+    _ = page.goto(e2e_env.agent_url)
+    _ = page.wait_for_selector('[data-testid="sse-ready"]', state="attached", timeout=15_000)
+    assert _read_page(history).active_turn_id == turn.first.turn_id
+
+    private = (
+        "SELECT secret FROM internal_table",
+        "/private/example/session.json",
+        "token=preview-secret",
+    )
+    error = RuntimeError(" ".join(private))
+    with pytest.raises(RuntimeError) as raised:
+        in_runtime_loop(turn.crash_external(event_bus, error))
+    assert raised.value is error
+    durable = _read_page(history)
+    (fault,) = [event for event in durable.items if event.kind == "fault"]
+    assert fault.turn_id == turn.first.turn_id
+    assert fault.body == RuntimeFaultBody(
+        code="execution", status="failed", reason=EXECUTION_FAULT_REASON
+    )
+    assert any(
+        event.kind == "turn_ended" and event.turn_id == fault.turn_id for event in durable.items
+    )
+    assert all(fragment not in durable.model_dump_json() for fragment in private)
+
+    expect(page.get_by_text("Matrix input", exact=True)).to_be_visible(timeout=15_000)
+    _capture_crash_card(page, fault.source_key, tmp_path / "external-crash.png")
+    _ = page.reload(wait_until="domcontentloaded")
+    expect(page.get_by_text("Matrix input", exact=True)).to_be_visible(timeout=15_000)
+    _capture_crash_card(page, fault.source_key, tmp_path / "external-crash-reloaded.png")
+
+
+def _capture_crash_card(page: Page, source_key: str, path: Path) -> None:
+    work = page.locator(f'[data-turn-member-ids*="{source_key}"]')
+    work_toggle = work.get_by_test_id("turn-toggle")
+    expect(work_toggle).to_be_visible(timeout=15_000)
+    if work_toggle.get_attribute("aria-expanded") == "false":
+        work_toggle.click()
+    error_toggle = work.get_by_test_id("card-toggle").filter(has_text="Error")
+    if error_toggle.get_attribute("data-expanded") == "false":
+        error_toggle.click()
+    expect(work.get_by_test_id("marker-error")).to_have_text(f"[error] {EXECUTION_FAULT_REASON}")
+    _ = page.screenshot(path=path)
 
 
 @pytest.mark.scenario("tests.e2e.fakes.scenarios.message_flow:build")

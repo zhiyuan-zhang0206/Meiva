@@ -3192,6 +3192,8 @@ export interface components {
         };
         RuntimeFaultBody: {
             type: "fault";
+            status: "failed";
+            reason?: string | null;
             code: "auth" | "quota" | "transport" | "rejected" | "delivery_unknown" | "execution";
         };
         RuntimeGapBody: {

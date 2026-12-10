@@ -32,6 +32,7 @@ from base.agents.observation.turn_progress import TurnProgress
 from base.agents.runtime_events.timing import MAX_TIMELINE_OBSERVATIONS, ObservationLedger
 from base.agents.runtime_events.usage import usage_schema
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import EXECUTION_FAULT_REASON
 from base.api_contracts.usage import ScheduledUsageReceipt
 from base.cluster.machine import MachineIdentityReader
 from base.config.agent_pins import resolve_agent_config_pins
@@ -307,7 +308,9 @@ class AgentHost:
                 outcome = TurnOutcome(
                     exited=False,
                     crashed=True,
-                    fatal_reason=format_fatal_reason(exc),
+                    fatal_reason=format_fatal_reason(exc)
+                    if harness is Harness.MEIVA
+                    else EXECUTION_FAULT_REASON,
                 )
                 halt_reason = crash_halt_reason(exc)
                 raise

@@ -40,11 +40,12 @@ continues reading events from the active harness turn. A connection loss
 after reserve commit leaves the unsent reservation for the existing
 reconciliation path.
 
-If an unexpected exception aborts a hosted external turn, the host publishes
-the existing live timeline Error marker after stamping the failure and
-settling the owning runtime. The marker carries the sanitized failure
-reason. The timeline's durable turn boundaries still come from the harness
-record.
+An unexpected external turn crash emits the existing timeline fault
+record with execution as its reason code. The browser renders that
+record as an Error card, including after a refresh. The runner records
+the fault against the active provider turn when its opening is known.
+The timeline derives the public reason from the code. Exception details
+remain in internal logs.
 
 
 One wake's batch is one input, one harness turn, made of blocks: a text block for each synthetic input first (a

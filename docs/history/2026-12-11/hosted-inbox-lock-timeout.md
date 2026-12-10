@@ -19,3 +19,10 @@ Production traces show flush timeouts and failed rollback attempts on runner
 connections in the affected windows. The historical evidence lacks a
 blocking backend PID and query. The transaction holding the owner row remains
 unidentified.
+
+
+The follow-up review required the failure to be visible when someone opens
+the timeline after a crash. The existing live marker did not survive that
+test. The runner now seals the existing execution fault fact with the
+turn end when it has an observed opening. The gateway derives fixed user
+copy from the reason code so exception text cannot leak into the timeline.

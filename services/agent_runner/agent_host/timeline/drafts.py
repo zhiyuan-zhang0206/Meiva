@@ -19,7 +19,7 @@ from base.agents.messages.harness_input_key import (
     EXTERNAL_ACCEPTED_INPUTS,
     external_input_is_confirmed,
 )
-from base.agents.runtime_events.boundaries import turn_event
+from base.agents.runtime_events.boundaries import execution_fault_event, turn_event
 from base.agents.runtime_events.live_drafts import clear_live_drafts
 from base.agents.runtime_events.model import TurnAnchor
 from base.agents.runtime_events.timing import (
@@ -636,6 +636,24 @@ class ExternalDrafts:
                 type(exc).__name__,
             )
 
+    async def record_failure(self, scope: TimelineScope) -> None:
+        now = _now_utc(self._clock)
+        turn = self._turn if self._ended_at is None else None
+        agent = self._incarnation.agent_id
+        if turn is not None:
+            scope = turn.scope
+        turn_id = (
+            turn.event_id
+            if turn
+            else timeline_id(str(self._incarnation.generation), now.isoformat())
+        )
+        event = execution_fault_event(agent, scope.epoch, scope.context_id, turn_id, at=now)
+        self._pending_ends.remember(agent, event)
+        if turn is not None:
+            await self._end_turn(now)
+        else:
+            _ = await self._flush_ends(scope)
+
     async def _end_turn(self, now: datetime) -> None:
         turn = self._turn
         if turn is None or self._end_written:
@@ -658,27 +676,32 @@ class ExternalDrafts:
         self._pending_ends.remember(agent, event)
         if self._observations is not None:
             self._observations.end_turn(str(turn.event_id), ended_at=self._ended_at)
+        self._end_written = await self._flush_ends(turn.scope)
+
+    async def _flush_ends(self, scope: TimelineScope) -> bool:
+        agent = self._incarnation.agent_id
         try:
             async with async_write_transaction(self._pool) as conn:
                 _ = await lock_runtime_writer(conn, self._incarnation)
-                if await active_scope(conn, agent, self._mode) != turn.scope:
+                if await active_scope(conn, agent, self._mode) != scope:
                     logger.warning(
                         "External timeline turn end skipped for agent {}: scope changed",
                         self._incarnation.agent_id,
                     )
-                    return
+                    return False
                 head, pending = await self._pending_ends.flush_locked(
-                    conn, self._incarnation, turn.scope
+                    conn, self._incarnation, scope
                 )
             self._pending_ends.committed(agent, pending)
-            self._end_written = True
             await self.publish_head(head)
+            return True
         except (DatabaseError, PoolTimeout, StaleIncarnationError) as exc:
             logger.warning(
                 "External timeline turn end deferred for agent {}: {}",
                 self._incarnation.agent_id,
                 type(exc).__name__,
             )
+            return False
 
     async def _stage(
         self,

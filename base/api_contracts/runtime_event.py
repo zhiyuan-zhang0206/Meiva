@@ -278,10 +278,15 @@ class RuntimeTimingBody(BaseModel):
     duration_ms: int = Field(strict=True, ge=0, le=MAX_SEQ)
 
 
+EXECUTION_FAULT_REASON = "An unexpected error interrupted this turn."
+
+
 class RuntimeFaultBody(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     type: Literal["fault"] = "fault"
+    status: Literal["failed"] = "failed"
+    reason: str | None = None
     code: Literal["auth", "quota", "transport", "rejected", "delivery_unknown", "execution"]
 
 

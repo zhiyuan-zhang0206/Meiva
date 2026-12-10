@@ -24,6 +24,7 @@ from base.agents.runtime_events.model import (
 )
 from base.agents.runtime_events.pickup_order import BEFORE_PICKUP
 from base.api_contracts.runtime_event import (
+    EXECUTION_FAULT_REASON,
     RuntimeBodyState,
     RuntimeEventBody,
     RuntimeEventKind,
@@ -147,7 +148,10 @@ class EventRow:
             case "fault":
                 if not (self.fact_code is not None):
                     raise ValueError("Incomplete runtime index state")
-                return RuntimeFaultBody(code=FAULTS[self.fact_code])
+                code = FAULTS[self.fact_code]
+                return RuntimeFaultBody(
+                    code=code, reason=EXECUTION_FAULT_REASON if code == "execution" else None
+                )
             case "history_gap":
                 if not (self.fact_code is not None):
                     raise ValueError("Incomplete runtime index state")

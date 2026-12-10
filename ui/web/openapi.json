@@ -14584,6 +14584,23 @@
             "title": "Type",
             "default": "fault"
           },
+          "status": {
+            "type": "string",
+            "const": "failed",
+            "title": "Status",
+            "default": "failed"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
           "code": {
             "type": "string",
             "enum": [

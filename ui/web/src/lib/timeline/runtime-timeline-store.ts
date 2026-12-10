@@ -65,6 +65,7 @@ const itemKind: Partial<Record<Event["kind"], ItemKind>> = {
   compact: "inbound_compact_summary",
   harness_switch: "system_marker",
   history_gap: "system_marker",
+  fault: "system_marker",
 };
 
 function unavailableText(state: Event["body_state"]): string {
@@ -538,6 +539,14 @@ export class RuntimeTimelineStore {
             created_at: event.body.created_at ?? null,
             show_timestamp: event.kind === "prompt" ? false : event.body.show_timestamp,
             user_facing: mappedKind === "agent_chat",
+          };
+        case "fault":
+          return {
+            ...base,
+            kind: "system_marker",
+            payload: `error:${event.body.reason ?? "The turn failed."}`,
+            runtimeQuoteEligible: false,
+            show_timestamp: true,
           };
         case "history_gap":
           return {
