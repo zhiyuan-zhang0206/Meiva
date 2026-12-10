@@ -83,6 +83,15 @@ export function compareSeq(a: string, b: string): number {
   return BigInt(a) < BigInt(b) ? -1 : 1;
 }
 
+const sequencePosition = (seq: string): string => seq.padStart(19, "0") + ":~";
+const displayPosition = (event: Event): string => event.display_key ?? sequencePosition(event.seq);
+
+function compareDisplayPosition(a: Event, b: Event): number {
+  const left = displayPosition(a);
+  const right = displayPosition(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function isPickup(event: Event, input: { source?: string | null; inbound_id?: number | null }): boolean {
   return event.provenance === "inbound" &&
     event.turn_id === null && input.source === "user" && input.inbound_id != null &&
@@ -567,7 +576,7 @@ export class RuntimeTimelineStore {
 
   private orderedConfirmed() {
     return visibleConfirmedItems(
-      Array.from(this.confirmed.values()).sort((a, b) => compareSeq(a.event.seq, b.event.seq)),
+      Array.from(this.confirmed.values()).sort((a, b) => compareDisplayPosition(a.event, b.event)),
     );
   }
 
@@ -693,19 +702,6 @@ export class RuntimeTimelineStore {
     return restorePrePickupOrder(kept, beforePickup);
   }
 
-  private placeLateBeforeTerminal(items: BackendTimelineItem[]): BackendTimelineItem[] {
-    const bySeq = new Map(items.map((item) => [item.runtimeSeq, item.item_id]));
-    const beforeTerminal = new Map<string, BackendTimelineItem[]>();
-    const kept = items.filter((item) => {
-      const target = this.confirmed.get(item.item_id)?.event.before_terminal_seq;
-      const anchor = target == null ? undefined : bySeq.get(target);
-      if (anchor === undefined) return true;
-      appendTo(beforeTerminal, anchor, item);
-      return false;
-    });
-    return beforeTerminal.size === 0 ? items : restorePrePickupOrder(kept, beforeTerminal);
-  }
-
   private publish(): void {
     const sortedConfirmed = this.orderedConfirmed();
     if (this.errorMarkers.length === 0) {
@@ -713,18 +709,14 @@ export class RuntimeTimelineStore {
     } else {
       const merged: BackendTimelineItem[] = [];
       let markerIndex = 0;
-      for (let i = 0; i < sortedConfirmed.length; i += 1) {
-        const current = sortedConfirmed[i];
-        merged.push(current.item);
-        const nextSeq = i + 1 < sortedConfirmed.length ? sortedConfirmed[i + 1].event.seq : null;
+      for (const current of sortedConfirmed) {
         while (markerIndex < this.errorMarkers.length) {
           const marker = this.errorMarkers[markerIndex];
-          if (marker.anchorSeq === null) break;
-          if (compareSeq(marker.anchorSeq, current.event.seq) < 0) break;
-          if (nextSeq !== null && compareSeq(marker.anchorSeq, nextSeq) >= 0) break;
+          if (marker.anchorSeq === null || sequencePosition(marker.anchorSeq) >= displayPosition(current.event)) break;
           merged.push(marker.item);
           markerIndex += 1;
         }
+        merged.push(current.item);
       }
       while (markerIndex < this.errorMarkers.length) {
         merged.push(this.errorMarkers[markerIndex].item);
@@ -736,7 +728,7 @@ export class RuntimeTimelineStore {
       const item = projectRuntimeDraftItem(this.turn, draft, this.deliveryMode);
       if (item !== null) this.rendered.push(item);
     }
-    this.rendered = this.placeLateWork(this.placeLateBeforeTerminal(this.rendered));
+    this.rendered = this.placeLateWork(this.rendered);
     const last = this.rendered.at(-1);
     this.streamingCodeActive = last?.kind === "agent_code" && last.partial === true;
     this.currentSnapshot = {

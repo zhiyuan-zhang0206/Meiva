@@ -108,6 +108,54 @@ def test_external_turn_crash_retains_a_safe_error_card_across_refresh(
             reopened, fault.source_key, work_keys, tmp_path / "external-crash-reopened.png"
         )
 
+    if late_record:
+        _assert_crash_cursors(history, durable, fault)
+        _assert_cli_crash_order(source, durable)
+
+
+def _assert_crash_cursors(history: str, durable: "_ReadPage", fault: RuntimeEventV2) -> None:
+    scanned = fault.seq
+    recovered: list[RuntimeEventV2] = []
+    for expected in range(int(scanned) + 1, int(durable.scanned_through) + 1):
+        delta = _read_page(f"{history}?after_seq={scanned}&limit=1")
+        assert delta.scanned_through == str(expected)
+        recovered.extend(delta.items)
+        scanned = delta.scanned_through
+    assert [row.kind for row in recovered] == ["reasoning", "tool_call"]
+    assert _read_page(f"{history}?after_seq={scanned}").items == []
+
+    tail = _read_page(f"{history}?limit=1")
+    older = _read_page(f"{history}?before_seq={tail.older_before_seq}")
+    combined = sorted(older.items + tail.items, key=lambda row: row.display_key or "")
+    assert [row.seq for row in combined] == [row.seq for row in durable.items]
+
+
+def _assert_cli_crash_order(source: MatrixTurn, durable: "_ReadPage") -> None:
+    agent = str(source.agent)
+    expected = [(item.kind, item.seq) for item in durable.items]
+    current = _cli_timeline(agent)
+    assert [(item.kind, item.seq) for item in current.items] == expected
+
+    with psycopg.connect(source.dsn) as conn:
+        _ = conn.execute(
+            "UPDATE agent_harness_epochs SET ended_at=clock_timestamp() "
+            "WHERE agent_id=%s AND seq=0",
+            (source.agent,),
+        )
+        _ = conn.execute(
+            "INSERT INTO agent_harness_epochs(agent_id,seq,harness,switched_by) "
+            "VALUES (%s,1,'meiva','user')",
+            (source.agent,),
+        )
+        _ = conn.execute(
+            "UPDATE agent_runtime_streams SET epoch=1, context_id=gen_random_uuid() WHERE agent_id=%s",
+            (source.agent,),
+        )
+
+    previous = _cli_timeline(agent, "--epoch", "previous")
+    assert previous.active_epoch == 1
+    assert [(item.kind, item.seq) for item in previous.items] == expected
+
 
 def _assert_failed_work(
     durable: "_ReadPage", turn_id: str | None, *, late_record: bool
@@ -117,12 +165,16 @@ def _assert_failed_work(
     assert fault.body == RuntimeFaultBody(
         code="execution", status="failed", reason=EXECUTION_FAULT_REASON
     )
-    members = {event.kind.value: event for event in durable.items if event.turn_id == turn_id}
-    expected_anchor = members["turn_ended"].seq if late_record else None
-    work = (members["reasoning"], members["tool_call"])
+    members = [
+        event
+        for event in durable.items
+        if event.turn_id == turn_id
+        and event.kind in {"reasoning", "tool_call", "turn_ended", "fault"}
+    ]
+    assert [item.kind for item in members] == ["reasoning", "tool_call", "turn_ended", "fault"]
+    work = members[:2]
     for item in work:
         assert (int(item.seq) > int(fault.seq)) == late_record
-        assert item.before_terminal_seq == expected_anchor
         assert item.body is not None, item
     return fault, tuple(item.source_key for item in work)
 
@@ -244,20 +296,7 @@ def test_switch_note_command_reads_the_departing_harness(
 
     poll_until(switched, what="host commits the switch and queues the CLI command")
 
-    env = {
-        **os.environ,
-        "MEIVA_PROCESS_PROFILE": "gateway",
-        "MEIVA_API_TOKEN": current_credentials().secret,
-    }
-    result = run_bounded(
-        [sys.executable, "-I", "-m", "cli", *command.split()[1:]],
-        env=env,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    page = _ReadPage.model_validate_json(result.stdout)
+    page = _cli_timeline(str(agent), "--epoch", "previous", "--limit", "50")
     assert page.active_epoch == 1
     assert {item.epoch for item in page.items} == {0}
     assert any(
@@ -270,10 +309,29 @@ def test_switch_note_command_reads_the_departing_harness(
     )
 
 
+def _cli_timeline(*args: str) -> "_ReadPage":
+    env = {
+        **os.environ,
+        "MEIVA_PROCESS_PROFILE": "gateway",
+        "MEIVA_API_TOKEN": current_credentials().secret,
+    }
+    result = run_bounded(
+        [sys.executable, "-I", "-m", "cli", "agents", "timeline", *args],
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    return _ReadPage.model_validate_json(result.stdout)
+
+
 class _ReadPage(BaseModel):
     active_epoch: int | None
     active_context_id: str | None
     active_turn_id: str | None
+    scanned_through: str
+    older_before_seq: str | None
     items: list[RuntimeEventV2]
 
 

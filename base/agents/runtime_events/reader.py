@@ -100,6 +100,7 @@ class EventRow:
         state: RuntimeBodyState | None = None,
         source_identity: RuntimeSourceIdentity | None = None,
         kind: RuntimeEventKind | None = None,
+        display_key: str | None = None,
     ) -> RuntimeEventV2:
         if body is None and kind is None:
             body = self._control_body()
@@ -128,7 +129,7 @@ class EventRow:
             body=body,
             source_identity=source_identity,
             before_pickup_id=self.before_pickup_id,
-            before_terminal_seq=str(self.before_terminal_seq) if self.before_terminal_seq else None,
+            display_key=display_key,
         )
 
     def _control_body(self) -> RuntimeEventBody | None:
@@ -520,15 +521,10 @@ def page(
                     WHERE r.provenance='provider' AND r.turn_id IS NOT NULL
                       AND r.kind IN ('reasoning','tool_call','tool_result','reply','attachment')
                       AND t.agent_id=r.agent_id AND t.epoch=r.epoch AND t.context_id=r.context_id
-                      AND t.turn_id=r.turn_id AND t.visible AND t.seq>%s AND t.seq<r.seq
+                      AND t.turn_id=r.turn_id AND t.visible AND t.seq>%s
                       AND t.kind IN ('turn_ended','fault')
-                      AND EXISTS (
-                          SELECT 1 FROM agent_runtime_events f
-                          WHERE f.agent_id=t.agent_id AND f.epoch=t.epoch AND f.context_id=t.context_id
-                            AND f.turn_id=t.turn_id AND f.kind='fault' AND f.visible AND f.seq<=%s
-                      )
                     ORDER BY t.seq LIMIT 1
-                ) terminal ON true
+                ) terminal ON terminal.seq<r.seq
                 ORDER BY r.seq
                 """
             ).format(
@@ -553,7 +549,6 @@ def page(
                 first,
                 stream.retention_floor,
                 stream.retention_floor,
-                stream.last_seq,
             ),
         )
         return cur.fetchall()

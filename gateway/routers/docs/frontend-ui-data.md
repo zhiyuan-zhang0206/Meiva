@@ -36,7 +36,8 @@ aggregate; lifecycle, question and publication-state hints, plus reconnect,
 prompt a new read. This total is not an
 Inbox or a desktop navigation surface.
 
-Runtime timeline `seq` is the durable arrival order and cursor. A provider can
-backfill work after its turn has already failed. The API supplies
-`before_terminal_seq` so display consumers can place those rows before the
-same turn's terminal records while preserving replay and pagination.
+Runtime timeline `seq` is the durable arrival order and cursor. The Gateway
+projects each scanned window into display order. Provider work recorded after
+its turn ended appears before that turn's terminal records. Consumers merge
+windows by the Gateway's lexicographic `display_key` and use the original
+`scanned_through` and `older_before_seq` to advance their cursors.

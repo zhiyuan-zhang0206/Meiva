@@ -14556,18 +14556,18 @@
             "title": "Before Pickup Id",
             "description": "Inbound input whose pickup was indexed before this provider row although the provider record places the row before the model read that input."
           },
-          "before_terminal_seq": {
+          "display_key": {
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^[1-9][0-9]{0,18}$"
+                "pattern": "^[0-9]{19}:(?:[0-9]{19}|~)$"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Before Terminal Seq",
-            "description": "Place this recovered work before this terminal event for display. Pagination and incremental delivery use the original seq."
+            "title": "Display Key",
+            "description": "Gateway-assigned lexicographic position for merging display pages. Pagination and incremental delivery use seq."
           }
         },
         "additionalProperties": false,

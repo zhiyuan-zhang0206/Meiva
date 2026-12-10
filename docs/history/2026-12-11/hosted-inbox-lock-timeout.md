@@ -34,3 +34,9 @@ The fatal stamp is now the common durable boundary for both raised and
 returned failures. The Gateway publishes a display position for late
 provider work. Waiting for the file to finish would leave users without a
 failure marker whenever the CLI failed before writing its final rows.
+
+
+The CLI also reads past epochs after a harness switch. Browser-only
+placement left that history in arrival order. The Gateway now orders
+the page before returning it and gives each row a lexicographic display
+key for merging pages. Cursor progress still follows arrival order.
