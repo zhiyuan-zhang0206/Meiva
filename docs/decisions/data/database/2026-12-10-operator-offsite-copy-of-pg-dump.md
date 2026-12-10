@@ -38,3 +38,5 @@ Agent workspaces are not copied.
   run messages the owning agent.
 - The recovery point is still the last daily dump.
 - A dump copy alone is useless without macmini, and macmini alone holds no data.
+
+Superseded on 2026-12-11 by [2026-12-11-offsite-copy-after-gateway-move](2026-12-11-offsite-copy-after-gateway-move.md), after the gateway moved to macbook-air.
