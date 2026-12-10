@@ -67,6 +67,12 @@ def _wait_for_file(trigger: str) -> None:
         time.sleep(0.01)
 
 
+def _write_streams_then_wait(trigger: str) -> None:
+    sys.stdout.write("stdout from the child\n")
+    sys.stderr.write("stderr from the child\n")
+    _wait_for_file(trigger)
+
+
 def _closes_slowly(ready: str, close_s: str) -> None:
 
     def close(*_: object) -> None:
@@ -224,6 +230,7 @@ _SCENARIOS = {
     "read_config": _read_config,
     "spawn_child": _spawn_child,
     "wait_for_file": _wait_for_file,
+    "write_streams_then_wait": _write_streams_then_wait,
     "closes_slowly": _closes_slowly,
     "closes_recording": _closes_recording,
     "restart_down": _restart_down,
