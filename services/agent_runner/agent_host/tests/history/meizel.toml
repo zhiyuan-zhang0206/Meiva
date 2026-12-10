@@ -1,5 +1,6 @@
 exports = ["test_hosted_compact_failure.py"]
 
 [uses]
+"test_antigravity_usage_revisions_postgres.py" = ["test_runtime_usage_postgres.py", "test_usage_recovery_postgres.py"]
 "test_hosted_compact_failure.py" = ["provider_down_model.py"]
 "test_usage_recovery_postgres.py" = ["test_runtime_usage_postgres.py"]

@@ -1,7 +1,7 @@
 # meiva:link base/lm/usage/README.md
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -22,20 +22,25 @@ from base.db.transaction import AsyncConnectionSource
 from base.lm.harness import Usage
 from base.lm.harness.session.transcript.record_file import (
     MAX_BLOCK_BYTES,
-    FileRow,
     RecordReadBudgetError,
 )
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from base.lm.pricing.usage_snapshot import UsagePricing
+from base.log import logger
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ReadBudget,
+    SourceCandidate,
     SourceUnprovenError,
     read_sealed_rows,
     record_bytes_key,
     record_fact_key,
+    record_identity,
 )
 from services.agent_runner.agent_host.timeline.usage import recover_checkpoint_usage
-from services.agent_runner.agent_host.timeline.usage_provider import read_provider_usage
+from services.agent_runner.agent_host.timeline.usage_provider import (
+    WitnessedRow,
+    read_provider_usage,
+)
 
 
 class RecoveryStatus(Enum):
@@ -57,9 +62,11 @@ class _OriginRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class _Digest:
-    source_offset: int
+class _RecordWitness:
+    fact_key: str
     content_digest: str
+    source_offset: int
+    first_sealed_order: int
 
 
 type CheckpointUsageReader = Callable[[StagedUsage], UsageLedgerEntry | None]
@@ -126,10 +133,18 @@ async def _external_usage(pool: AsyncConnectionSource, receipt: StagedUsage) -> 
     verified = await _verified_rows(pool, source, receipt.harness)
     if isinstance(verified, RecoveryStatus):
         return verified
-    rows, more = verified
-    report = read_provider_usage(receipt.harness, rows)
+    rows, more, earlier_keys = verified
+    report = read_provider_usage(receipt.harness, rows, earlier_keys)
     if not report.closed:
         return RecoveryStatus.MISSING if source.retired or more else RecoveryStatus.WAITING
+    if report.identityless_units:
+        logger.warning(
+            "Antigravity usage recovery used exact record bytes for planner rows without provider identity",
+            event="runtime_usage_identityless_planner",
+            agent_id=receipt.agent_id,
+            receipt_id=str(receipt.receipt_id),
+            count=report.identityless_units,
+        )
     prefix, _, suffix = receipt.business_key.rpartition(":")
     index = int(suffix) if suffix.isascii() and suffix.isdecimal() else -1
     if not 0 <= index < len(report.units) or receipt.pricing is None:
@@ -147,7 +162,7 @@ async def _external_usage(pool: AsyncConnectionSource, receipt: StagedUsage) -> 
 
 async def _verified_rows(
     pool: AsyncConnectionSource, source: _OriginRecord, harness: str
-) -> tuple[list[FileRow], bool] | RecoveryStatus:
+) -> tuple[list[WitnessedRow], bool, set[str]] | RecoveryStatus:
     try:
         candidates, more = await asyncio.to_thread(
             read_sealed_rows,
@@ -162,30 +177,63 @@ async def _verified_rows(
         return RecoveryStatus.MISSING if source.retired else RecoveryStatus.WAITING
     except OSError:
         return RecoveryStatus.WAITING
+    witnesses = await _matching_witnesses(pool, source.binding_id, harness, candidates)
+    expected = {(row.source_offset, row.content_digest) for row in witnesses}
+    earlier_keys = _earlier_record_keys(harness, candidates, witnesses)
+    rows: list[WitnessedRow] = []
+    for row in candidates:
+        start, end = row.main_offset, row.record_end
+        if start is None or end is None or (start, row.content_digest) not in expected:
+            return RecoveryStatus.MISSING if source.retired else RecoveryStatus.WAITING
+        rows.append(WitnessedRow(start, end, row.data, row.content_digest))
+    return rows, more, earlier_keys
+
+
+async def _matching_witnesses(
+    pool: AsyncConnectionSource,
+    binding_id: UUID,
+    harness: str,
+    candidates: Sequence[SourceCandidate],
+) -> list[_RecordWitness]:
     keys = {
         key
         for row in candidates
         for key in (row.key, record_fact_key(harness, row), record_bytes_key(row))
     }
     async with pool.connection() as conn:
-        digests = await aquery_all(
+        return await aquery_all(
             conn,
-            _Digest,
+            _RecordWitness,
             """
-            SELECT source_offset,content_digest FROM runtime_source_facts
+            SELECT fact_key,content_digest,source_offset,first_sealed_order FROM runtime_source_facts
             WHERE binding_id=%s AND source_kind='record' AND fact_key=ANY(%s)
               AND NOT retired_record_witness
             """,
-            (source.binding_id, list(keys)),
+            (binding_id, list(keys)),
         )
-    expected = {(row.source_offset, row.content_digest) for row in digests}
-    rows: list[FileRow] = []
-    for row in candidates:
-        start, end = row.main_offset, row.record_end
-        if start is None or end is None or (start, row.content_digest) not in expected:
-            return RecoveryStatus.MISSING if source.retired else RecoveryStatus.WAITING
-        rows.append(FileRow(start, end, row.data))
-    return rows, more
+
+
+def _earlier_record_keys(
+    harness: str, candidates: Sequence[SourceCandidate], witnesses: Sequence[_RecordWitness]
+) -> set[str]:
+    if harness != "antigravity" or not candidates:
+        return set()
+    opening = candidates[0]
+    identity = record_identity(harness, opening.data)
+    opening_order = min(
+        (
+            w.first_sealed_order
+            for w in witnesses
+            if w.fact_key == identity
+            or (w.source_offset, w.content_digest) == (opening.main_offset, opening.content_digest)
+        ),
+        default=None,
+    )
+    return {
+        witness.fact_key
+        for witness in witnesses
+        if opening_order is not None and witness.first_sealed_order < opening_order
+    }
 
 
 def _external_entry(

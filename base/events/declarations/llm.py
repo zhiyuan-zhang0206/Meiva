@@ -135,6 +135,12 @@ class RuntimeUsageReceiptConflict(TypedDict):
     receipt_id: str
 
 
+class RuntimeUsageIdentitylessPlanner(TypedDict):
+    agent_id: int
+    receipt_id: str
+    count: int
+
+
 EVENTS: dict[str, EventSpec] = {
     "llm_usage": telemetry_event("llm_usage", "LLM call metering", payload=LlmUsage),
     "turn_end": telemetry_event("turn_end", "one turn finished", payload=TurnEnd),
@@ -160,6 +166,12 @@ EVENTS: dict[str, EventSpec] = {
         "runtime_usage_receipt_conflict",
         "two usage reports for the same runtime call disagree with its frozen evidence",
         payload=RuntimeUsageReceiptConflict,
+        tier="anomaly",
+    ),
+    "runtime_usage_identityless_planner": telemetry_event(
+        "runtime_usage_identityless_planner",
+        "recovered Antigravity metering used exact row bytes for planner records without provider identity",
+        payload=RuntimeUsageIdentitylessPlanner,
         tier="anomaly",
     ),
     "llm_usage_unpriced": telemetry_event(
