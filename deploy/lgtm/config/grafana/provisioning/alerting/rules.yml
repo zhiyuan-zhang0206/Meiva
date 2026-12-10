@@ -6161,6 +6161,155 @@ groups:
                   query:
                     params: [C]
 
+      # Seven hours bridges the six-hour cron cadence with room for schedule and ingestion delay.
+      # Use the newest round per machine so a successful or skipped round clears a failure.
+      - uid: meiva-ops-claude-keepalive-failed
+        title: "Claude Code keepalive failed"
+        condition: D
+        for: 0m
+        keepFiringFor: *recovery-window
+        missing_series_evals_to_resolve: *missing-evals
+        noDataState: OK
+        execErrState: OK
+        labels:
+          severity: error
+          ruleUID: meiva-ops-claude-keepalive-failed
+          metric: claude_keepalive_failed
+          event_name: claude_auth_keepalive_round
+          team: meiva-ops
+        annotations:
+          summary: >-
+            {{ $labels.machine }}: Claude Code keepalive failed ({{ if eq $labels.attributes_reason "not_logged_in" }}not logged in{{
+            else if eq $labels.attributes_reason "login_expired" }}login expired{{
+            else if eq $labels.attributes_reason "claude_not_found" }}claude executable missing; install Claude Code first{{
+            else if eq $labels.attributes_reason "timeout" }}command timed out{{
+            else }}{{ $labels.attributes_reason }}{{ end }}).
+            Run claude auth login on this machine or configure the cluster's CLAUDE_CODE_OAUTH_TOKEN.
+        data:
+          - refId: A
+            datasourceUid: loki
+            queryType: ""
+            model:
+              refId: A
+              datasource:
+                type: loki
+                uid: loki
+              editorMode: code
+              expr: >-
+                topk by (machine) (1, last_over_time({event_name="claude_auth_keepalive_round"}
+                | json | cluster=".meiva" | category="telemetry"
+                | label_format round_ms=`{{ unixEpochMillis __timestamp__ }}`
+                | unwrap round_ms | __error__="" [7h]) by (machine, attributes_status, attributes_reason))
+                and sum by (machine, attributes_status, attributes_reason) (count_over_time(
+                {event_name="claude_auth_keepalive_round"}
+                | json | cluster=".meiva" | category="telemetry"
+                | attributes_status="failed" [7h]))
+              instant: true
+              queryType: instant
+            relativeTimeRange:
+              from: 25200
+              to: 0
+          - refId: C
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: C
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: D
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: D
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: threshold
+              expression: C
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+
+      # Recompute the countdown at evaluation time. A round without a usable expiry reports
+      # the 48-hour threshold so it replaces any older warning without firing.
+      - uid: meiva-ops-claude-keepalive-expiring
+        title: "Claude Code login expiring"
+        condition: D
+        for: 0m
+        keepFiringFor: *recovery-window
+        missing_series_evals_to_resolve: *missing-evals
+        noDataState: OK
+        execErrState: OK
+        labels:
+          severity: warning
+          ruleUID: meiva-ops-claude-keepalive-expiring
+          metric: claude_keepalive_expiring
+          event_name: claude_auth_keepalive_round
+          team: meiva-ops
+        annotations:
+          summary: >-
+            {{ $labels.machine }}: Claude Code login {{ if le $values.C.Value 0.0 }}has reached its last reported expiry{{
+            else }}expires in {{ humanizeDuration $values.C.Value }}{{ end }}.
+            Run claude auth login on this machine or configure the cluster's CLAUDE_CODE_OAUTH_TOKEN.
+        data:
+          - refId: A
+            datasourceUid: loki
+            queryType: ""
+            model:
+              refId: A
+              datasource:
+                type: loki
+                uid: loki
+              editorMode: code
+              expr: >-
+                last_over_time({event_name="claude_auth_keepalive_round"}
+                | json | cluster=".meiva" | category="telemetry"
+                | label_format seconds_left=`{{ $expiry := toDateInZone "2006-01-02T15:04:05Z07:00" "UTC" .attributes_login_expires_at }}{{ if and (not $expiry.IsZero) (ne .attributes_reason "login_expired") }}{{ sub (unixEpoch $expiry) (unixEpoch now) }}{{ else }}172800{{ end }}`
+                | unwrap seconds_left | __error__="" [7h]) by (machine)
+              instant: true
+              queryType: instant
+            relativeTimeRange:
+              from: 25200
+              to: 0
+          - refId: C
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: C
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: D
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: D
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: threshold
+              expression: C
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [172800]
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+
       # ── R27: alert-pipeline watchdog (synthetic, always firing) ──
       # meiva:note
       # The heartbeat half of the alert path's dead-man switch. It fires on every evaluation
