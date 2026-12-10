@@ -32,7 +32,11 @@ adapter events supply live timeline drafts until confirmed rows replace them.
 `ReadTimelineSink` coalesces record notices and lets the foreground steer or
 interrupt the turn while the sink waits for the closing row. At turn end the
 consumer drains its queue within a bounded window before terminal events are
-sent.
+sent. When the Claude Code drain times out, the host retires the CLI so the
+next invocation has a fresh turn opening. The process and its event pump can
+be discarded because record recovery seals the original transcript from its
+durable cut on admission, including complete rows the live projection missed.
+Retirement also ends work still running inside that CLI.
 
 - The foreground folds adapter events into `TurnProtocol` for abort handling, input handback,
   wake polarity and reply correction. It commits inbox settlements before notifying the live sink.
