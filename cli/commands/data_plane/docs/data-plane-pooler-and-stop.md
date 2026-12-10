@@ -2,34 +2,36 @@
 
 ## Pooler
 
-PgBouncer starts only after schema and group grants exist, always with SCRAM
-against the generation's verifier userlist; changed userlist or ini bytes
-restart it (a reload never revokes a user). A live pooler with closed listeners
-retains custody: normal start cannot repeat its shutdown signal or escalate to
-force. A graceful stop timeout fails without killing the survivor.
+PgBouncer starts after schema and group grants exist. Run
+`meiva converge --pooler` on the gateway after deploying a release that changes
+reloadable pooler settings. It applies the installed settings to the existing
+local pooler. A regular restart that retains the application root and has no
+pending migrations can skip data-plane completion.
 
-`pgbouncer.py` is the shell. It observes (this home's pooler custody, the ini and
-userlist bytes on disk, the socket table), asks `pooler/convergence.py` what to do and
-executes the returned steps, stopping at the first that fails. The plan is a function of
-three facts: a running pooler whose files are unchanged and whose public listener verifies
-is reloaded and never waited on; changed files restart it; a pooler missing its reachable
-listener is restarted after the reachable address is assigned (a reload does not retry a
-bind that failed at startup); and one that is not running is started after the same wait.
-`pooler/ini.py` renders the configuration, `pooler/text.py` the operator lines,
-`pooler/stop_intent.py` the durable stop intent and `pooler/identity.py` attributes a running
-pgbouncer to a home from its command line. The composition root (`completion.ensure_pooler`)
-hands the shell one `PoolerSpec`: the home it lives under, the ini's shape, the userlist and
-admin credential, the resolved binary, the daemon environment (filtered from the environment the
-pass received) and the waits, and
-`ensure_pgbouncer` takes the completion pass's `Timers` from that same root, so a test starts a
-real pooler under its own home with small waits and a manual clock instead of replacing the code
-that looks for it.
+The reload allowlist follows [PgBouncer 1.25.2's changeable global settings](https://github.com/pgbouncer/pgbouncer/blob/pgbouncer_1_25_2/src/main.c#L262-L366).
+Meiva also routes authentication and config path changes through replacement to
+preserve revocation and file ownership. Removing a setting without an upstream
+default requires replacement because PgBouncer reload otherwise retains its value.
 
-Where the pooler's files live follows the `home` argument everywhere: `ini_path(home)`,
-`pidfile_path(home)` and `pooler_dir(home)` in `base/cluster/dataplane/pooler.py` derive from the home
-they are handed, `PoolerSpec.home` carries it to the shell that writes the ini, the userlist, the
-pidfile and the log, and `stop_pgbouncer(home=...)` and the maintenance stop look for the pooler
-under the same home, so a test home keeps a pooler of its own.
+Userlist changes require a fresh pooler because reload can still admit a removed
+user who authenticated earlier. A missing reachable listener also requires a
+fresh process. For a restart, convergence checks for attached backends and
+waiting clients before it asks PgBouncer to pause. If a pause exceeds its
+deadline, convergence closes the query connection and issues RESUME on a
+separate, independently bounded admin connection. PgBouncer can process a
+Postgres CancelRequest by resuming the pool while leaving the original PAUSE
+query waiting for a completion reply. A server ErrorResponse gives a definitive
+result for the PAUSE. An operator's existing pause stays in effect when the
+server rejects another PAUSE.
+
+The new configuration is published after the old pool exits. If the replacement
+fails, convergence tries the previous INI once while holding the convergence
+lock. Recovery requires unchanged userlist bytes, proof the replacement is
+absent, and bindable previous endpoints. The failed update returns an error
+even if the previous endpoint becomes ready. If convergence reports a busy
+pool, resolve the open transactions and retry a gateway start that prepares the
+data plane. Maintenance stop retains its own shutdown contract and can wait for
+transactions during an intentional shutdown.
 
 A pooler stop signals a recorded birth once (`_pooler_stop.OwnedPooler`): a birth that is already
 gone, or whose pid another process now holds, is reported stopped and never signalled, and an

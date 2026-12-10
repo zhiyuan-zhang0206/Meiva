@@ -3,12 +3,9 @@
 #
 # Outcomes for a pooler that is already running:
 #
-# - **Unchanged and fully bound**: a SIGHUP reload; live connections never bounce, and a
-#   transient blip on the private network must not hold `meiva start` hostage behind a
-#   serving pooler.
-# - **Changed ini or userlist**: restarted, never reloaded. A reload keeps a removed user
-#   that already authenticated and still admits its new sessions, so only a fresh process
-#   revokes it.
+# - **Fully bound with reloadable settings**: reload in place.
+# - **Restart-only ini or userlist change**: restart after verifying the old pool can stop.
+#   A reload retains removed users, so only a fresh process revokes them.
 # - **Degraded** (answering on loopback but missing the reachable listener): restarted. pgbouncer
 #   treats a failed bind on one `listen_addr` entry as a warning and keeps running on the rest,
 #   and a reload does not retry a bind that failed at startup (verified on pgbouncer 1.25.2).
@@ -47,7 +44,7 @@ __all__ = [
 @dataclass(frozen=True)
 class PoolerObservation:
     running: bool
-    files_changed: bool
+    restart_required: bool
     public_listener: bool
 
 
@@ -59,7 +56,7 @@ class WriteFiles:
 
 
 # meiva:note
-# SIGHUP the running pooler and prove its admin console still authenticates.
+# Apply the on-disk configuration through the running pooler's admin console.
 @dataclass(frozen=True)
 class Reload:
     pass
@@ -96,9 +93,7 @@ class AnnounceDegradedRestart:
 
 
 # meiva:note
-# Stop the running pooler with the safe shutdown only. One that will not stop (a client
-# holding a transaction) keeps custody and fails the bring-up rather than being killed
-# underneath an ordinary start.
+# Stop the running pooler after it has quiesced. The config stays on disk until it exits.
 @dataclass(frozen=True)
 class StopRunning:
     pass
@@ -133,12 +128,18 @@ def plan_convergence(observation: PoolerObservation) -> tuple[PoolerStep, ...]:
         return (WriteFiles(), *start)
     if not observation.public_listener:
         return (
-            WriteFiles(),
             AwaitReachableBind(BindContext.RESTART_OF_DEGRADED),
             AnnounceDegradedRestart(),
             StopRunning(),
-            *start,
+            WriteFiles(),
+            Launch(),
         )
-    if observation.files_changed:
-        return (WriteFiles(), AnnounceChangedRestart(), StopRunning(), *start)
+    if observation.restart_required:
+        return (
+            AwaitReachableBind(BindContext.FRESH_START),
+            AnnounceChangedRestart(),
+            StopRunning(),
+            WriteFiles(),
+            Launch(),
+        )
     return (WriteFiles(), Reload())

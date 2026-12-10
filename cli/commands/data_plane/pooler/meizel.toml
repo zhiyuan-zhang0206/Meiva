@@ -1,4 +1,4 @@
-exports = ["convergence.py", "identity.py", "ini.py", "stop_intent.py", "text.py"]
+exports = ["admin.py", "convergence.py", "identity.py", "ini.py", "stop_intent.py", "text.py"]
 
 [uses]
 "text.py" = ["convergence.py"]

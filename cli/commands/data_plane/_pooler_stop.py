@@ -48,7 +48,7 @@ class OwnedPooler:
     def from_config(cls, identity: OwnedProcess, config: Path) -> OwnedPooler:
         return cls(identity, listen_port(config.read_text()), config)
 
-    def _stop_requested(self) -> bool:
+    def stop_requested(self) -> bool:
         try:
             text = self.config.with_name("stop-intent.json").read_text()
         except FileNotFoundError:
@@ -59,7 +59,7 @@ class OwnedPooler:
     # Preparation cannot rewrite or reload an already-stopping native birth.
     def require_accepting(self) -> None:
         port_preflight.require_listener(self.identity, self.port)
-        if self._stop_requested():
+        if self.stop_requested():
             raise RuntimeError("PgBouncer stop was already requested; custody retained")
 
     # meiva:note
@@ -95,7 +95,7 @@ class OwnedPooler:
             listeners = self._listeners()
             if listeners is None:
                 return
-            requested = self._stop_requested()
+            requested = self.stop_requested()
             if requested:
                 return
             # meiva:note

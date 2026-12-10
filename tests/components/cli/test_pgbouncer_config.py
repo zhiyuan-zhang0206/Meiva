@@ -103,6 +103,17 @@ def _assert_quiet_connection_logs_and_userlist_only_console(ini: str) -> None:
     assert console <= set(ini.splitlines())
 
 
+def _assert_stuck_or_vanished_clients_release_their_backend(ini: str) -> None:
+    lines = set(ini.splitlines())
+    assert "idle_transaction_timeout = 300" in lines
+    assert {
+        "tcp_keepalive = 1",
+        "tcp_keepidle = 60",
+        "tcp_keepintvl = 10",
+        "tcp_keepcnt = 6",
+    } <= lines
+
+
 def test_render_ini_is_transaction_scram_and_socket_server(
     machine_identity: MachineIdentityReader,
 ) -> None:
@@ -112,6 +123,7 @@ def test_render_ini_is_transaction_scram_and_socket_server(
     _assert_backends_born_with_statement_ceiling(ini)
     _assert_release_reset_is_one_unquoted_discard_all(ini)
     _assert_quiet_connection_logs_and_userlist_only_console(ini)
+    _assert_stuck_or_vanished_clients_release_their_backend(ini)
 
 
 def test_render_ini_authenticates_and_binds_loopback_on_a_single_box(

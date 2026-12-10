@@ -507,20 +507,23 @@ def test_pooler_restart_revokes_a_removed_user_a_reload_would_keep(
     )
 
 
-def test_unchanged_userlist_reloads_without_restart(
-    born: Born,
-    operator_database: OperatorDatabaseFactory,
-    *,
-    command_runtime: CommandRuntime,
+def test_explicit_pooler_converge_uses_the_active_generation(
+    born: Born, *, command_runtime: CommandRuntime
 ) -> None:
-    before = ownership.pooler(
-        base_pooler.ini_path(meiva_home()), base_pooler.pidfile_path(meiva_home())
+    ini, pidfile = base_pooler.ini_path(born.home), base_pooler.pidfile_path(born.home)
+    before = ownership.pooler(ini, pidfile)
+    command_runtime.machine.set(role=("gateway",))
+    plane = command_runtime.config.view.data_plane
+    plane.db_url, plane.redis_url = born.plane.db_url, born.plane.redis_url
+    plane.pgbouncer_enabled = True
+    plane.pooler_max_client_conn = born.plane.pooler_max_client_conn
+    original = ini.read_text()
+    ini.write_text(
+        original.replace("idle_transaction_timeout = 300", "idle_transaction_timeout = 0")
     )
-    _complete(born, operator_database=operator_database, command_runtime=command_runtime)
-    after = ownership.pooler(
-        base_pooler.ini_path(meiva_home()), base_pooler.pidfile_path(meiva_home())
-    )
-    assert before is not None and after is not None and before.pid == after.pid
+    assert completion.cmd_converge_pooler(command=command_runtime) == 0
+    assert "idle_transaction_timeout = 300" in ini.read_text()
+    assert before is not None and ownership.pooler(ini, pidfile) == before
 
 
 def test_ordinary_start_refuses_a_stray_group_member_and_leaves_it_untouched(
