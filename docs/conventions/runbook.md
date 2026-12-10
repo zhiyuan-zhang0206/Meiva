@@ -148,7 +148,9 @@ The recovery points are the daily encrypted logical dumps (`pg-backup`, due at
 `$MEIVA_HOME/backups/db/`), proved by the weekly isolated logical restore drill.
 They are the only Postgres backup and they stay on the machine: there is no
 off-site copy and no point-in-time recovery
-(`docs/decisions/data/database/2026-11-12-no-offsite-postgres-backup.md`). Never state a
+(`docs/decisions/data/database/2026-11-12-no-offsite-postgres-backup.md`); this
+deployment's operator schedules copies to other cluster machines outside Meiva
+(`docs/decisions/data/database/2026-12-10-operator-offsite-copy-of-pg-dump.md`). Never state a
 recovery point newer than the last published dump unless the latest drill has passed.
 
 Scheduled dumps and logical restore drills use separate private scratch roots

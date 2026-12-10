@@ -44,3 +44,5 @@ because that postmaster keeps its launch arguments until it is launched again).
 - Objects already in the bucket are not touched by any code; deleting them is a manual
   decision.
 - The WAL-G records in `docs/decisions/data/backup/` stay as history and point here.
+
+Followed by [2026-12-10-operator-offsite-copy-of-pg-dump.md](2026-12-10-operator-offsite-copy-of-pg-dump.md): the operator now keeps copies on other cluster machines.
