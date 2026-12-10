@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Never, Protocol
 
 from base.host.boundary.untyped import object_of
 from base.log import guard_default_logging, logger
@@ -102,6 +102,19 @@ class LazyConnection:
         return repr(self._conn)
 
 
+def _reject_builder_result(factory: type[object], client: object, *, already_cached: bool) -> Never:
+    error = TypeError(f"builder for {factory.__qualname__} returned {type(client).__qualname__}")
+    if already_cached:
+        raise error
+    try:
+        close = object_of(getattr, client, "close", None)
+        if callable(close):
+            object_of(close)
+    except Exception as cleanup_error:
+        raise error from cleanup_error
+    raise error
+
+
 class ClientSet:
     """The lazily-built clients of one context (see the module docstring)."""
 
@@ -112,15 +125,15 @@ class ClientSet:
         database: DatabaseFactory | None = None,
         redis: Callable[[], object] | None = None,
         gateway: Callable[[str], httpx.Client] | None = None,
-        factories: Mapping[Callable[..., object], Callable[[], object]] | None = None,
+        factories: Mapping[type[object], Callable[[], object]] | None = None,
         pipeline_factory: Callable[[], EventPipeline] | None = None,
     ) -> None:
         """`database` hands over the cluster database handle, which is the composition root's to
         name (the exec child's is built from its settings, the host passes the one it holds); a set
         without one has no SQL connection to offer. The other builders and endpoint resolver are
         also supplied explicitly; this owner never discovers process configuration.
-        `factories` maps an SDK factory key to its configured zero-argument builder,
-        preserving `get(factory)` identity and the existing close/rebuild lifecycle."""
+        `factories` maps an SDK client class to its configured zero-argument builder.
+        The builder must return an instance of that class."""
         guard_default_logging()
         self._gateway_url = gateway_url
         self._database = database
@@ -210,12 +223,25 @@ class ClientSet:
     # ── the SDK layer's own clients ──────────────────────────────────────
 
     def get[T](self, factory: Callable[..., T]) -> T:
-        """The client `factory` builds for this set, built on first use and closed with the set
-        (its `close()`, when it has one). The factory itself is the key; an explicitly
-        configured builder may supply its constructor inputs without changing that key."""
+        """Build once per factory key and close the result with the set.
+
+        A configured builder supplies constructor inputs for a class key.
+        Reject a mismatched result before caching. Only new results are
+        eligible for cleanup on rejection.
+        """
         with self._lock:
             if factory not in self._made:
-                self._made[factory] = self._factories.get(factory, factory)()
+                if (
+                    isinstance(factory, type)
+                    and (builder := self._factories.get(factory)) is not None
+                ):
+                    client = builder()
+                    if not isinstance(client, factory):
+                        already_cached = any(cached is client for cached in self._made.values())
+                        _reject_builder_result(factory, client, already_cached=already_cached)
+                else:
+                    client = factory()
+                self._made[factory] = client
             return self._made[factory]  # type: ignore[return-value]
 
     def event_pipeline(self) -> EventPipeline:

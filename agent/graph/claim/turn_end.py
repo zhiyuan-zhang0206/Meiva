@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from dataclasses import replace
 
 from langgraph.types import Command
@@ -37,7 +38,7 @@ from base.native_process.runtime_incarnation import NATIVE_CHECKPOINT_CHANNEL
 # Whether this return ends the turn, rather than continuing it into another round. A
 # restart command also ends the invocation, but the loop did not end
 # that turn by running out of input, so it carries no reason of its own.
-def _ends_turn[G](command: Command[G]) -> bool:
+def _ends_turn[G: Hashable](command: Command[G]) -> bool:
     update: dict[str, object] = dict(command.update or {})
     return command.goto == END and not (
         update.get("exit_requested") or update.get("restart_requested")
@@ -49,7 +50,9 @@ def _ends_turn[G](command: Command[G]) -> bool:
 # `command` untouched when the turn has nothing to settle — the common case, and the reason
 # this costs two attribute reads per claim pass. The declaration is spent here: the turn
 # ended with it, or the halt it belonged to has just been emitted.
-def settle_turn_end[G](state: _state.AgentState, command: Command[G], agent_id: int) -> Command[G]:
+def settle_turn_end[G: Hashable](
+    state: _state.AgentState, command: Command[G], agent_id: int
+) -> Command[G]:
     held = state.turn_end_held_seconds
     ending = _ends_turn(command)
     if held is None and not (ending and state.ended_with is not None):
@@ -71,10 +74,10 @@ def settle_turn_end[G](state: _state.AgentState, command: Command[G], agent_id: 
         update["turn_end_held_seconds"] = None
     update["ended_with"] = None
     update["ended_with_reason"] = None
-    return Command(goto=command.goto, update=update)
+    return Command[G](goto=command.goto, update=update)
 
 
-def with_native_checkpoint[G](ctx: MeivaContext, command: Command[G]) -> Command[G]:
+def with_native_checkpoint[G: Hashable](ctx: MeivaContext, command: Command[G]) -> Command[G]:
     turn = ctx.native_turn
     if turn is None:
         return command
@@ -88,7 +91,7 @@ def with_native_checkpoint[G](ctx: MeivaContext, command: Command[G]) -> Command
     return replace(command, update=update)
 
 
-def record_stop_evidence[G](ctx: MeivaContext, command: Command[G]) -> Command[G]:
+def record_stop_evidence[G: Hashable](ctx: MeivaContext, command: Command[G]) -> Command[G]:
     if ctx.native_turn is not None and ctx.native_turn.first_stop is not None:
         return with_native_checkpoint(ctx, command)
     return command
