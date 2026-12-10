@@ -14,6 +14,7 @@ from base.agents.runtime_events.pending_publication import (
 from base.agents.runtime_events.store import append_usage_effects
 from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger
 from base.agents.runtime_events.usage import seal_external_receipts, usage_schema
+from base.db.scan import has_infrastructure_error
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
@@ -321,16 +322,23 @@ class RecordStore:
                 await enqueue_usage(conn, usage)
         return timeline, usage, audit
 
-    async def retry_usage(self, owner: RuntimeIncarnation, machine: str) -> None:
+    async def retry_usage(
+        self, owner: RuntimeIncarnation, machine: str, *, background: bool = False
+    ) -> None:
         async with self.pool.connection() as conn:
             if not await available(conn):
                 return
             work = await usage_work(conn, owner.agent_id, machine, _USAGE_RETRY_BATCH)
         for item in work:
-            await self._settle_usage_after_commit(owner, machine, item)
+            await self._settle_usage_after_commit(owner, machine, item, background=background)
 
     async def _settle_usage_after_commit(
-        self, owner: RuntimeIncarnation, machine: str, work: PendingRecordUsage
+        self,
+        owner: RuntimeIncarnation,
+        machine: str,
+        work: PendingRecordUsage,
+        *,
+        background: bool = False,
     ) -> None:
         try:
             async with async_write_transaction(self.pool) as conn:
@@ -340,6 +348,8 @@ class RecordStore:
                 if claimed is not None:
                     await self._seal_usage(conn, owner.agent_id, claimed)
         except Exception as exc:
+            if background and has_infrastructure_error(exc):
+                raise
             logger.warning(
                 "Usage settlement deferred for agent {} after the record committed: {}",
                 owner.agent_id,

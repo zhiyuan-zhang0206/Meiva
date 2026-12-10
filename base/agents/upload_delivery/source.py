@@ -34,6 +34,7 @@ from base.agents.upload_delivery.staging import claim_for_batch, staged_object
 from base.agents.upload_delivery.storage import lock_agent
 from base.api_contracts.agent_contract import AgentNotFound
 from base.db.rows import IdRow, query_all, query_one
+from base.db.scan import isolated_item
 from base.db.transaction import ConnectionSource, write_transaction
 from base.host.db_authority.unit import UnitIdentity
 from base.lm.attach.files import image_dimensions
@@ -333,6 +334,7 @@ def accepted_object(
 # validated by the reader.
 @dataclass(frozen=True)
 class _DueRow:
+    batch_id: str
     manifest: object
     source_unit: object
     target_unit: object
@@ -363,7 +365,7 @@ def due(
             "SELECT batch_id FROM upload_delivery_batches "
             "WHERE state='pending' AND protocol=%s AND next_attempt_at<=now() AND source_unit=%s "
             "ORDER BY next_attempt_at, batch_id LIMIT %s FOR UPDATE SKIP LOCKED"
-            ") RETURNING manifest, source_unit, target_unit",
+            ") RETURNING batch_id, manifest, source_unit, target_unit",
             (
                 claim_seconds,
                 PROTOCOL,
@@ -371,15 +373,18 @@ def due(
                 limit,
             ),
         )
-    return [
-        ReceiveRequest(
-            version=PROTOCOL,
-            manifest=Manifest.model_validate(row.manifest),
-            source=UnitIdentity.model_validate(row.source_unit),
-            target=UnitIdentity.model_validate(row.target_unit),
-        )
-        for row in rows
-    ]
+    requests: list[ReceiveRequest] = []
+    for row in rows:
+        with isolated_item("upload-delivery", f"batch {row.batch_id}"):
+            requests.append(
+                ReceiveRequest(
+                    version=PROTOCOL,
+                    manifest=Manifest.model_validate(row.manifest),
+                    source=UnitIdentity.model_validate(row.source_unit),
+                    target=UnitIdentity.model_validate(row.target_unit),
+                )
+            )
+    return requests
 
 
 # meiva:note

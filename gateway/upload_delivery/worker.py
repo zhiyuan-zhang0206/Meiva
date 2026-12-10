@@ -20,10 +20,13 @@ from base.agents.upload_delivery.models import (
 )
 from base.agents.upload_delivery.paths import STAGED_FILE_TTL_SECONDS
 from base.api_contracts.agent_contract import AgentNotFound
+from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader
 from base.db import Database
+from base.db.scan import KeysetScan, has_infrastructure_error, isolated_item
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
+from base.telemetry.scan_metrics import report_scan
 from gateway.http.middleware.stopping import is_stopping
 from gateway.upload_delivery.failure_plan import CopyFailure, receiver_failure, terminal_failure
 from ops.cluster.rpc import ClusterOpFailed, ClusterOpTargetAbsent, RpcClient
@@ -50,6 +53,7 @@ class UploadRecovery:
         machine: MachineIdentityReader,
         home: Path,
         claim_seconds: float,
+        clock: Clock,
         rpc: RpcClient,
     ) -> None:
         self.pool_provider, self.db, self.bus = pool_provider, db, bus
@@ -57,10 +61,12 @@ class UploadRecovery:
         self.machine = machine
         self.home = home
         self.claim_seconds = claim_seconds
+        self._clock = clock
         self.stopped = asyncio.Event()
         self.nudged = asyncio.Event()
         self.calls: set[Awaitable[object]] = set()
         self.task: asyncio.Task[None] | None = None
+        self._accepted_scan, self._draft_scan = KeysetScan[str](), KeysetScan[str]()
 
     # meiva:note
     # Every use re-reads the provider: one round may span a swap, and a method that kept the
@@ -134,13 +140,19 @@ class UploadRecovery:
         )
         async with asyncio.TaskGroup() as group:
             for request in requests:
-                group.create_task(self.copy(request))
+                group.create_task(self.copy_claimed(request))
         if not self.stopped.is_set():
             await self.native(
                 staging.release_accepted,
                 pool,
                 local_machine=machine_name,
                 home=self.home,
+                scan=self._accepted_scan,
+            )
+            report_scan(
+                "upload-staging-accepted",
+                self._accepted_scan,
+                now=self._clock.monotonic(),
             )
             await self.native(
                 staging.sweep_unsent,
@@ -148,7 +160,13 @@ class UploadRecovery:
                 local_machine=machine_name,
                 home=self.home,
                 ttl_seconds=STAGED_FILE_TTL_SECONDS,
+                scan=self._draft_scan,
             )
+            report_scan("upload-staging-draft", self._draft_scan, now=self._clock.monotonic())
+
+    async def copy_claimed(self, request: ReceiveRequest) -> None:
+        with isolated_item("upload-delivery", f"batch {request.manifest.batch_id}"):
+            await self.copy(request)
 
     async def wake(self, agent_id: int, inbound_id: int) -> None:
         """Wake the target once after acceptance; a failure is logged and not retried.
@@ -193,6 +211,8 @@ class UploadRecovery:
                 request, terminal_failure(type(exc).__name__, str(exc), conflict=conflict)
             )
         except Exception as exc:
+            if has_infrastructure_error(exc):
+                raise
             await self.failure(request, CopyFailure(type(exc).__name__, hold=False))
         else:
             try:

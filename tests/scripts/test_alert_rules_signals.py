@@ -174,3 +174,13 @@ def test_collector_silence_reads_all_service_identities_and_both_cycle_outcomes(
     assert "service_name=" not in query
     assert "attributes_outcome" not in query
     assert "isPaused" not in rule
+
+
+def test_retryable_scan_alert_uses_oldest_pending_age_per_machine_and_queue() -> None:
+    rule = _rules()["meiva-ops-retryable-scan-backlog"]
+    query = _query(rule)
+    assert "max by (machine, queue)" in query
+    assert "meiva_retryable_scan_oldest_pending_age_seconds" in query
+    assert _threshold(rule) == 300
+    assert rule["labels"]["severity"] == "warning"
+    assert {"queue", "oldest_pending_age_seconds", "skipped"} <= set(payload_keys("retryable_scan"))

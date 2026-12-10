@@ -97,7 +97,15 @@ def _require(*, condition: bool, message: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class HealthConfig:
-    """Timing policy for the health runner (seconds unless noted)."""
+    """Timing policy for the health runner (seconds unless noted).
+
+    `stable_run_s` is how long a generation must have run before an ALIVE probe ends its
+    outage and gives back the restart budget; a generation-less target counts as stable.
+    A first ALIVE alone is not recovery: a host that answers its probe and dies on the
+    same data minutes later would reset the count every cycle and never reach the ladder
+    or the breaker. Ten rounds outlast a boot plus the first pass of every background
+    loop (docs/restart-policy.md).
+    """
 
     interval_s: float = ROOT_HEALTH_INTERVAL_S
     """Delay between completed rounds."""
@@ -111,6 +119,7 @@ class HealthConfig:
     # (see DEFAULT_RESTART_BACKOFF_S) or a dependency-recovery signal.
     max_restart_attempts: int = 3
     restart_backoff_s: tuple[float, ...] = DEFAULT_RESTART_BACKOFF_S
+    stable_run_s: float = 600.0
     # meiva:note
     # How many consecutive rounds a unit whose intent says running and whose process is
     # gone must be seen that way before the absence itself is reported (task #6345).
@@ -143,6 +152,10 @@ class HealthConfig:
             message="operator_stop_alarm_s must be positive",
         )
         _require(
+            condition=math.isfinite(self.stable_run_s) and self.stable_run_s >= 0,
+            message="stable_run_s must be nonnegative",
+        )
+        _require(
             condition=bool(self.restart_backoff_s),
             message="restart_backoff_s must hold at least one delay",
         )
@@ -162,7 +175,7 @@ class UnitHealth:
     """Whether this generation has produced a fresh ALIVE observation."""
     live_timeout_seen: bool = False
     restart_attempts: int = 0
-    """Actual automatic restart calls since ALIVE or an observed operator stop."""
+    """Actual automatic restart calls since a stable ALIVE or an observed operator stop."""
     # meiva:note
     # `next_restart_at` is the monotonic deadline the next attempt waits for.
     # `breaker_open` is the *reported* edge, never the predicate (which is
@@ -475,7 +488,8 @@ class HealthMonitor:
         first_live_timeout = self._first_live_timeout(unit_id, state, result)
 
         if result.alive:
-            self._reset(state)
+            if self._ran_stably(state):
+                self._reset(state)
             state.alarmed_stop_since = None
             _log.debug("[health] unit %s: alive (%s)", unit_id, result.detail)
             return
@@ -571,7 +585,7 @@ class HealthMonitor:
         if breaker_open and recovery:
             _log.warning(
                 "[health] unit %s: down (%s), the database answered — restarting now "
-                "(the breaker closes when a generation is alive)",
+                "(the breaker closes when a generation has run stably)",
                 unit_id,
                 detail,
             )
@@ -717,6 +731,11 @@ class HealthMonitor:
         except UnknownUnitError:
             return None  # Static observers have no startup generation or revival verb.
 
+    def _ran_stably(self, state: UnitHealth) -> bool:
+        if state.generation is None:
+            return True
+        return self._clock.monotonic() - state.generation[1] >= self._config.stable_run_s
+
     def _startup_remaining(self, unit_id: str, state: UnitHealth) -> float:
         if state.generation is None or state.generation_ready:
             return 0.0
@@ -732,7 +751,7 @@ class HealthMonitor:
 
     @staticmethod
     def _reset(state: UnitHealth) -> None:
-        """A healthy observation or expected stop ends the continuous outage."""
+        """A stably healthy observation or expected stop ends the continuous outage."""
         state.restart_attempts = 0
         state.next_restart_at = None
         state.db_recovery_pending = False

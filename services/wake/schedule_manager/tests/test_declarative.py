@@ -248,6 +248,26 @@ def test_at_runs_once_in_owner_workspace_and_completes(
     assert (work_dir / "scheduled.txt").read_text() == runs[0][2].isoformat()
 
 
+def test_failed_launch_leaves_its_run_open_and_the_next_schedule_finishes(
+    db_conn: psycopg.Connection,
+    pool: ConnectionPool[psycopg.Connection],
+    unit_home: Path,
+) -> None:
+    now = datetime.now(UTC)
+    bad = _schedule(db_conn, name="poison", script="raise SystemExit(1)", now=now)
+    good = _schedule(db_conn, name="healthy", script="print('done')", now=now)
+    broken_dir = schedule_directory(unit_home, None, bad)
+    broken_dir.parent.mkdir(parents=True)
+    broken_dir.touch()
+    engine = _engine(pool, unit_home, now)
+
+    _wait_for_status(engine, db_conn, good, "completed")
+
+    assert db_conn.execute(
+        "SELECT schedule_id, ok FROM schedule_runs ORDER BY schedule_id"
+    ).fetchall() == [(bad, None), (good, True)]
+
+
 def test_pending_legacy_sync_does_not_block_declarative_launch(
     db_conn: psycopg.Connection,
     pool: ConnectionPool[psycopg.Connection],

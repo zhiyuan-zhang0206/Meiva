@@ -225,13 +225,11 @@ async def _run_loop(
     )
 
 
-# meiva:note
-# The poll lists the newest agent first: its failing request stops the batch, so the older
-# agent behind it is never attempted and no inbound row is touched.
-async def test_a_failing_generation_stops_the_batch_without_rewriting_inbounds(
+async def test_a_failing_generation_leaves_its_label_unset_and_the_next_agent_runs(
     db_conn: psycopg.Connection,
     event_bus: EventBus,
     model_catalog: ModelCatalog,
+    caplog: pytest.LogCaptureFixture,
     *,
     database_gate: ProcessDbGate,
 ) -> None:
@@ -245,16 +243,25 @@ async def test_a_failing_generation_stops_the_batch_without_rewriting_inbounds(
     db_conn.commit()
 
     p = pool(gate=database_gate)
+    task = asyncio.create_task(
+        _run_loop(
+            p, event_bus, model_catalog, "failif:FAIL:type-error", database_gate=database_gate
+        )
+    )
     try:
-        with pytest.raises(TypeError):
-            await _run_loop(
-                p, event_bus, model_catalog, "failif:FAIL:type-error", database_gate=database_gate
-            )
+        async with asyncio.timeout(10):
+            while _label(db_conn, older) is None:
+                await asyncio.sleep(0.05)
     finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
         p.close()
 
-    assert _label(db_conn, older) is None
     assert _label(db_conn, newer) is None
+    assert any(
+        f"[labeler] agent {newer} skipped this pass: TypeError" in record.getMessage()
+        for record in caplog.records
+    )
     after = db_conn.execute(
         "SELECT agent_id, to_jsonb(im) FROM inbound_messages im ORDER BY id"
     ).fetchall()

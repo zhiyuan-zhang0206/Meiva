@@ -3,6 +3,7 @@
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
 from psycopg import Error as DatabaseError
@@ -10,6 +11,7 @@ from psycopg_pool import PoolTimeout
 
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from base.agents.runtime_events.timing import BlockIdentity
+from base.db.scan import has_infrastructure_error
 from base.deploy.timing import LIVE_SEAL_SOFT_BUDGET_S
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
@@ -29,9 +31,14 @@ class OwnerRecordRecovery:
     new_seal_id: Callable[[], UUID]
 
     async def recover(
-        self, incarnation: RuntimeIncarnation, machine: str, *, frozen: FrozenSources | None = None
+        self,
+        incarnation: RuntimeIncarnation,
+        machine: str,
+        *,
+        frozen: FrozenSources | None = None,
+        background: bool = False,
     ) -> None:
-        _ = await self._seal(incarnation, machine, frozen=frozen)
+        _ = await self._seal(incarnation, machine, frozen=frozen, background=background)
 
     async def seal_live(
         self,
@@ -61,6 +68,7 @@ class OwnerRecordRecovery:
         frozen: FrozenSources | None = None,
         settled: Callable[[tuple[BlockIdentity, ...]], None] | None = None,
         soft_budget_seconds: float | None = None,
+        background: bool = False,
     ) -> bool:
         deadline = None if soft_budget_seconds is None else time.monotonic() + soft_budget_seconds
         while True:
@@ -69,6 +77,8 @@ class OwnerRecordRecovery:
                     incarnation, machine, epoch=epoch, frozen=frozen
                 )
             except (DatabaseError, PoolTimeout) as exc:
+                if background and has_infrastructure_error(exc):
+                    raise
                 logger.warning(
                     "record writer could not load the source cursor: {}", type(exc).__name__
                 )
@@ -78,30 +88,44 @@ class OwnerRecordRecovery:
             progressed = False
             deferred = False
             for source in prepared:
-                try:
-                    sealed = await self.scanner.store.seal(
-                        incarnation, source, self.new_seal_id(), reduce=self.reduce, settled=settled
-                    )
-                except (RuntimeOwnershipLostError, StaleIncarnationError) as exc:
-                    self.scanner.note_seal_result(source, exc)
+                result = await self._seal_source(
+                    incarnation, source, settled=settled, background=background
+                )
+                if result == "lost":
                     return False
-                except (StaleSourceError, DatabaseError, PoolTimeout, ValueError) as exc:
-                    self.scanner.note_seal_result(source, exc)
-                    deferred = True
-                    continue
-                advanced = _made_progress(source, sealed=sealed)
-                if sealed or advanced:
-                    self.scanner.note_seal_result(source)
-                    progressed = progressed or advanced
-                else:
-                    self.scanner.note_seal_result(
-                        source, StaleSourceError("record seal did not commit")
-                    )
-                    deferred = True
+                progressed |= result == "advanced"
+                deferred |= result == "deferred"
             if not progressed:
                 return not deferred
             if deadline is not None and time.monotonic() >= deadline:
                 return False
+
+    async def _seal_source(
+        self,
+        incarnation: RuntimeIncarnation,
+        source: PreparedSource,
+        *,
+        settled: Callable[[tuple[BlockIdentity, ...]], None] | None,
+        background: bool,
+    ) -> Literal["lost", "deferred", "advanced", "settled"]:
+        try:
+            sealed = await self.scanner.store.seal(
+                incarnation, source, self.new_seal_id(), reduce=self.reduce, settled=settled
+            )
+        except (RuntimeOwnershipLostError, StaleIncarnationError) as exc:
+            self.scanner.note_seal_result(source, exc)
+            return "lost"
+        except (StaleSourceError, DatabaseError, PoolTimeout, ValueError) as exc:
+            if background and has_infrastructure_error(exc):
+                raise
+            self.scanner.note_seal_result(source, exc)
+            return "deferred"
+        advanced = _made_progress(source, sealed=sealed)
+        if sealed or advanced:
+            self.scanner.note_seal_result(source)
+            return "advanced" if advanced else "settled"
+        self.scanner.note_seal_result(source, StaleSourceError("record seal did not commit"))
+        return "deferred"
 
 
 def _made_progress(source: PreparedSource, *, sealed: bool) -> bool:

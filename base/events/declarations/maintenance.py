@@ -146,6 +146,12 @@ class ClaudeAuthKeepaliveRound(TypedDict):
     login_expiry_timestamp_seconds: NotRequired[float]
 
 
+class RetryableScan(TypedDict):
+    queue: str
+    oldest_pending_age_seconds: float
+    skipped: int
+
+
 class RuntimeInvariantWatchRound(TypedDict):
     rounds: int
     checked_streams: int
@@ -221,6 +227,12 @@ EVENTS: dict[str, EventSpec] = {
         "daily CI-minute reconciliation totals (C9)",
         payload=CiUsageDaily,
         site="schedules/jobs/c9_report.py:report_day (positional emit)",
+    ),
+    "retryable_scan": telemetry_event(
+        "retryable_scan",
+        "oldest pending age and item failures isolated in a bounded scan",
+        payload=RetryableScan,
+        site="base/telemetry/scan_metrics.py:report_scan",
     ),
     "runtime_invariant_watch_round": telemetry_event(
         "runtime_invariant_watch_round",

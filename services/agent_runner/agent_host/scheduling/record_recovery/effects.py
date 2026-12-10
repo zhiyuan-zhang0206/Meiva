@@ -1,7 +1,7 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
 from dataclasses import asdict, dataclass
-from typing import LiteralString
+from typing import LiteralString, Protocol
 from uuid import UUID
 
 from psycopg import AsyncConnection, sql
@@ -15,9 +15,9 @@ from base.agents.messages.inbound import (
     EXTERNAL_LATE_RECORD_CHECK,
 )
 from base.agents.runtime_events.usage import usage_schema
-from base.db.rows import aquery_all
+from base.db.rows import aquery_all, aquery_one
+from base.db.scan import KeysetScan, PendingAge, isolated_item
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
-from base.events.live.bus import EventBus
 from base.events.live.projection import AgentUpdated
 from services.agent_runner.agent_host.runtime_timeline import external_timeline_origin
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
@@ -96,38 +96,88 @@ class _Refresh:
     binding_id: UUID
     source_kind: str
     source_key: str
+    row_version: str
+
+
+class _RefreshPublisher(Protocol):
+    async def publish_best_effort(self, payload: str, *, context: str) -> int | None: ...
+
+
+type RefreshKey = tuple[UUID, str, str]
 
 
 async def announce_refreshes(
-    pool: AsyncConnectionSource, bus: EventBus, machine: str, limit: int
+    pool: AsyncConnectionSource,
+    bus: _RefreshPublisher,
+    machine: str,
+    limit: int,
+    scan: KeysetScan[RefreshKey],
 ) -> None:
     async with pool.connection() as conn:
         if not await available(conn):
             return
+        age = await aquery_one(
+            conn,
+            PendingAge,
+            """
+            SELECT GREATEST(EXTRACT(EPOCH FROM statement_timestamp() - MIN(i.created_at)), 0)::float8
+                   AS age_seconds
+            FROM runtime_record_refresh_intents i
+            JOIN runtime_record_bindings b USING (binding_id)
+            WHERE b.machine=%s
+            """,
+            (machine,),
+        )
+        scan.oldest_pending_age_seconds = age.age_seconds if age is not None else 0
+        if scan.high is None:
+            high = await aquery_one(
+                conn,
+                _Refresh,
+                """
+                SELECT b.agent_id,i.binding_id,i.source_kind,i.source_key,i.xmin::text AS row_version
+                FROM runtime_record_refresh_intents i
+                JOIN runtime_record_bindings b USING (binding_id)
+                WHERE b.machine=%s
+                ORDER BY i.binding_id DESC, i.source_kind DESC, i.source_key DESC LIMIT 1
+                """,
+                (machine,),
+            )
+            if high is None:
+                return
+            scan.high = (high.binding_id, high.source_kind, high.source_key)
+        after = scan.after or (None, None, None)
         pending = await aquery_all(
             conn,
             _Refresh,
             """
-            SELECT b.agent_id,i.binding_id,i.source_kind,i.source_key
+            SELECT b.agent_id,i.binding_id,i.source_kind,i.source_key,i.xmin::text AS row_version
             FROM runtime_record_refresh_intents i
             JOIN runtime_record_bindings b USING (binding_id)
             WHERE b.machine=%s
+              AND (%s::uuid IS NULL OR (i.binding_id, i.source_kind, i.source_key) > (%s, %s, %s))
+              AND (i.binding_id, i.source_kind, i.source_key) <= (%s, %s, %s)
             ORDER BY i.binding_id, i.source_kind, i.source_key LIMIT %s
             """,
-            (machine, limit),
+            (machine, after[0], *after, *scan.high, limit),
         )
     for entry in pending:
-        event = AgentUpdated(agent_id=entry.agent_id)
-        sent = await bus.publish_best_effort(event.model_dump_json(), context="record_recovery")
-        if sent is not None:
-            async with async_write_transaction(pool) as conn:
-                _ = await conn.execute(
-                    """
-                    DELETE FROM runtime_record_refresh_intents
-                    WHERE binding_id=%s AND source_kind=%s AND source_key=%s
-                    """,
-                    (entry.binding_id, entry.source_kind, entry.source_key),
-                )
+        with isolated_item(
+            "record-refresh",
+            f"binding {entry.binding_id} source {entry.source_kind} key {entry.source_key}",
+            on_skip=scan.skip,
+        ):
+            event = AgentUpdated(agent_id=entry.agent_id)
+            sent = await bus.publish_best_effort(event.model_dump_json(), context="record_recovery")
+            if sent is not None:
+                async with async_write_transaction(pool) as conn:
+                    _ = await conn.execute(
+                        """
+                        DELETE FROM runtime_record_refresh_intents
+                        WHERE binding_id=%s AND source_kind=%s AND source_key=%s AND xmin=%s::xid
+                        """,
+                        (entry.binding_id, entry.source_kind, entry.source_key, entry.row_version),
+                    )
+    scan.advance([(row.binding_id, row.source_kind, row.source_key) for row in pending], limit)
 
 
 @dataclass(frozen=True, slots=True)

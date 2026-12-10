@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
+
+from psycopg import Connection
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from services.upkeep.ttl_reaper.config import TtlReaperConfig
@@ -20,3 +23,9 @@ def reaper_config(**overrides: Any) -> TtlReaperConfig:
         ),
         **overrides,
     )
+
+
+def database_now(conn: Connection) -> datetime:
+    row = conn.execute("SELECT clock_timestamp()").fetchone()
+    assert row is not None and isinstance(row[0], datetime)
+    return row[0]

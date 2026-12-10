@@ -135,14 +135,14 @@ def test_flush_once_delivers_one_digest_and_marks_the_authoritative_events(
         assert cur.fetchone() == (0,)
 
 
-def test_unknown_digest_failure_propagates_to_service(
+def test_a_poison_digest_stays_pending_while_the_next_agent_is_delivered(
+    redis_url: str,
     db_conn: psycopg.Connection,
     *,
     database_gate: ProcessDbGate,
     machine_identity: MachineIdentityReader,
     rpc: RpcClient,
 ) -> None:
-    """An unknown failure ends this round rather than deferring poison work."""
     import base.db
 
     blocked_agent = _agent(db_conn)
@@ -176,16 +176,19 @@ def test_unknown_digest_failure_propagates_to_service(
             ).format(sql.Literal(blocked_agent))
         )
         db_conn.commit()
-        with pytest.raises(psycopg.errors.RaiseException, match="poison digest"):
-            asyncio.run(
-                completion_digest.flush_once(
-                    pool,
-                    Database.from_settings(gate=database_gate),
-                    EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-                    now=datetime(2026, 9, 22, 12, tzinfo=UTC),
-                    machine=machine_identity,
-                    rpc=rpc,
+        for expected in (1, 0):
+            assert (
+                asyncio.run(
+                    completion_digest.flush_once(
+                        pool,
+                        Database.from_settings(gate=database_gate),
+                        EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
+                        now=datetime(2026, 9, 22, 12, tzinfo=UTC),
+                        machine=machine_identity,
+                        rpc=rpc,
+                    )
                 )
+                == expected
             )
     finally:
         pool.close()
@@ -199,7 +202,7 @@ def test_unknown_digest_failure_propagates_to_service(
             "SELECT agent_id, digest_inbound_id IS NOT NULL FROM completion_notice_events "
             "ORDER BY agent_id"
         )
-        assert cur.fetchall() == [(blocked_agent, False), (delivered_agent, False)]
+        assert cur.fetchall() == [(blocked_agent, False), (delivered_agent, True)]
 
 
 def test_digest_postcommit_failure_keeps_events_unmarked_and_recovers_same_inbound(
@@ -212,7 +215,6 @@ def test_digest_postcommit_failure_keeps_events_unmarked_and_recovers_same_inbou
     rpc: RpcClient,
 ) -> None:
     import base.db
-    from base.agents.inbox.chat_delivery import ChatInboundCommittedError
     from ops import lifecycle
 
     agent_id = _agent(db_conn)
@@ -234,7 +236,7 @@ def test_digest_postcommit_failure_keeps_events_unmarked_and_recovers_same_inbou
     with base.db.pool(max_size=2, gate=database_gate) as pool:
         with monkeypatch.context() as patch:
             patch.setattr(lifecycle, "publish_inbound_arrived", fail_publish)
-            with pytest.raises(ChatInboundCommittedError) as failed:
+            assert (
                 asyncio.run(
                     completion_digest.flush_once(
                         pool,
@@ -245,11 +247,16 @@ def test_digest_postcommit_failure_keeps_events_unmarked_and_recovers_same_inbou
                         rpc=rpc,
                     )
                 )
-            assert failed.value.__cause__ is bug
+                == 0
+            )
             assert db_conn.execute(
                 "SELECT digest_inbound_id FROM completion_notice_events WHERE agent_id=%s",
                 (agent_id,),
             ).fetchone() == (None,)
+            receipt = db_conn.execute(
+                "SELECT id FROM inbound_messages WHERE agent_id=%s", (agent_id,)
+            ).fetchone()
+            assert receipt is not None
         assert (
             asyncio.run(
                 completion_digest.flush_once(
@@ -263,10 +270,13 @@ def test_digest_postcommit_failure_keeps_events_unmarked_and_recovers_same_inbou
             )
             == 1
         )
-    assert db_conn.execute(
-        "SELECT digest_inbound_id FROM completion_notice_events WHERE agent_id=%s",
-        (agent_id,),
-    ).fetchone() == (failed.value.receipt.inbound_id,)
+    assert (
+        db_conn.execute(
+            "SELECT digest_inbound_id FROM completion_notice_events WHERE agent_id=%s",
+            (agent_id,),
+        ).fetchone()
+        == receipt
+    )
     assert db_conn.execute(
         "SELECT count(*) FROM inbound_messages WHERE agent_id=%s",
         (agent_id,),

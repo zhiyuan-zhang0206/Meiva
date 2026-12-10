@@ -39,13 +39,15 @@ import logging
 from datetime import datetime, timedelta
 
 import psycopg
+from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 from base import telemetry
 from base.daemon import round_loop
 from base.daemon.loop_health import LoopProgress
 from base.db import Database
-from base.db.rows import query_all
+from base.db.rows import query_all, query_one
+from base.db.scan import KeysetScan, PendingAge, isolated_item
 from base.db.transaction import write_transaction
 from base.events.live.bus import EventBus
 from ops.cluster import rpc as cluster_rpc
@@ -98,17 +100,73 @@ def dispatch_deadline_s(rpc: cluster_rpc.RpcClient) -> float:
 # them, see ``services/wake/schedule_manager/manager.py`` ``_launch``). Each row carries
 # ``expires_at`` and ``created_at`` so the interruption notice can state when the TTL expired
 # and how long it was.
-def expired_shell_rows_blocking(pool: ConnectionPool) -> list[ShellRow]:
+type ShellKey = tuple[int, int]
+
+
+def _shell_page(
+    pool: ConnectionPool,
+    scan: KeysetScan[ShellKey],
+    limit: int,
+    eligible_at: sql.Composable | None,
+    eligibility: sql.Composable,
+    params: tuple[object, ...],
+) -> list[ShellRow]:
+    candidates = (
+        sql.SQL(" FROM agent_shell_ttls t LEFT JOIN agents_meta m ON m.id=t.agent_id WHERE ")
+        + eligibility
+    )
+    fields = sql.SQL("SELECT t.agent_id,t.session_id,t.expires_at,t.created_at,m.machine")
     with pool.connection() as conn:
+        if eligible_at is not None:
+            age = query_one(
+                conn,
+                PendingAge,
+                sql.SQL(
+                    "SELECT GREATEST(EXTRACT(EPOCH FROM statement_timestamp() - MIN({})), 0)::float8 "
+                    "AS age_seconds"
+                ).format(eligible_at)
+                + candidates,
+                params,
+            )
+            scan.oldest_pending_age_seconds = age.age_seconds if age is not None else 0
+        if scan.high is None:
+            high = query_one(
+                conn,
+                ShellRow,
+                fields
+                + candidates
+                + sql.SQL(" ORDER BY t.agent_id DESC,t.session_id DESC LIMIT 1"),
+                params,
+            )
+            if high is None:
+                return []
+            scan.high = (high.agent_id, high.session_id)
+        after = scan.after or (None, None)
         return query_all(
             conn,
             ShellRow,
-            "SELECT t.agent_id, t.session_id, t.expires_at, t.created_at, m.machine "
-            "FROM agent_shell_ttls t LEFT JOIN agents_meta m ON m.id = t.agent_id "
-            "WHERE t.expires_at <= clock_timestamp() "
-            "ORDER BY t.agent_id, t.session_id LIMIT %s",
-            (PASS_BATCH,),
+            fields
+            + candidates
+            + sql.SQL(
+                " AND (%s::bigint IS NULL OR (t.agent_id,t.session_id) > (%s,%s)) "
+                "AND (t.agent_id,t.session_id) <= (%s,%s) "
+                "ORDER BY t.agent_id,t.session_id LIMIT %s"
+            ),
+            (*params, after[0], *after, *scan.high, limit),
         )
+
+
+def expired_shell_rows_blocking(
+    pool: ConnectionPool, scan: KeysetScan[ShellKey], limit: int
+) -> list[ShellRow]:
+    return _shell_page(
+        pool,
+        scan,
+        limit,
+        sql.SQL("t.expires_at"),
+        sql.SQL("t.expires_at <= statement_timestamp()"),
+        (),
+    )
 
 
 def claim_still_expired(cur: psycopg.Cursor, agent_id: int, session_id: int) -> bool:
@@ -302,6 +360,9 @@ async def reap_expired_shells(
     progress: LoopProgress,
     config: TtlReaperConfig,
     rpc: cluster_rpc.RpcClient,
+    *,
+    scan: KeysetScan[ShellKey] | None = None,
+    limit: int = PASS_BATCH,
 ) -> list[tuple[int, int]]:
     """Kill every TTL-expired shell session on its home machine; return the
     (agent, session) pairs whose rows were settled.
@@ -310,7 +371,9 @@ async def reap_expired_shells(
     owner has no usable home machine is left for the next round. All DB work
     runs via to_thread: the event loop never blocks on psycopg.
     """
-    plan = shell_plan.plan_round(await asyncio.to_thread(expired_shell_rows_blocking, pool))
+    scan = scan if scan is not None else KeysetScan[ShellKey]()
+    rows = await asyncio.to_thread(expired_shell_rows_blocking, pool, scan, limit)
+    plan = shell_plan.plan_round(rows)
     for shell in plan.unplaced:
         _log.warning(
             "[ttl-reaper] shell %s of agent %s has unknown machine — deferring",
@@ -321,9 +384,12 @@ async def reap_expired_shells(
 
     async def reclaim_machine(batch: shell_plan.MachineBatch) -> None:
         for shell in batch.shells:
-            settled = await reclaim_row(pool, db, bus, batch.machine, shell, config, rpc)
-            if settled is not None:
-                reaped.append(settled)
+            with isolated_item(
+                "ttl-expired", f"agent {shell.agent_id} shell {shell.session_id}", on_skip=scan.skip
+            ):
+                settled = await reclaim_row(pool, db, bus, batch.machine, shell, config, rpc)
+                if settled is not None:
+                    reaped.append(settled)
             progress.beat()
 
     await round_loop.fan_out(
@@ -331,6 +397,7 @@ async def reap_expired_shells(
         concurrency=_MACHINE_CONCURRENCY,
         progress=progress,
     )
+    scan.advance([(row.agent_id, row.session_id) for row in rows], limit)
     return reaped
 
 
@@ -342,19 +409,54 @@ async def reap_expired_shells(
 # path above, and the sweep is the only reader of the rest. A row whose owner has no usable machine
 # is filtered out here rather than returned for a later round — it cannot be swept at all, and
 # letting it into the batch would fill every sweep with rows that can never settle.
-def stale_shell_rows_blocking(pool: ConnectionPool) -> list[ShellRow]:
+_STALE_ELIGIBILITY = sql.SQL(
+    "t.expires_at > statement_timestamp() AND t.created_at < statement_timestamp() - %s "
+    "AND m.machine IS NOT NULL AND m.machine <> %s"
+)
+
+
+def stale_shell_rows_blocking(
+    pool: ConnectionPool, scan: KeysetScan[ShellKey] | None = None, limit: int = PASS_BATCH
+) -> list[ShellRow]:
+    return _shell_page(
+        pool,
+        scan if scan is not None else KeysetScan[ShellKey](),
+        limit,
+        None,
+        _STALE_ELIGIBILITY,
+        (STALE_ROW_GRACE, shell_plan.UNKNOWN_MACHINE),
+    )
+
+
+# meiva:link services/docs/gateway_side/ttl_reaper.md
+def _oldest_absent_shell_age(pool: ConnectionPool, now: datetime) -> float:
     with pool.connection() as conn:
-        return query_all(
+        age = query_one(
             conn,
-            ShellRow,
-            "SELECT t.agent_id, t.session_id, t.expires_at, t.created_at, m.machine "
-            "FROM agent_shell_ttls t LEFT JOIN agents_meta m ON m.id = t.agent_id "
-            "WHERE t.expires_at > clock_timestamp() "
-            "AND t.created_at < clock_timestamp() - %s "
-            "AND m.machine IS NOT NULL AND m.machine <> %s "
-            "ORDER BY t.agent_id, t.session_id LIMIT %s",
-            (STALE_ROW_GRACE, shell_plan.UNKNOWN_MACHINE, PASS_BATCH),
+            PendingAge,
+            sql.SQL("""
+            SELECT GREATEST(EXTRACT(EPOCH FROM %s::timestamptz
+                - MIN(GREATEST(t.created_at, p.last_probe_at)) - %s::interval), 0)::float8
+                AS age_seconds
+            FROM agent_shell_ttls t
+            JOIN agents_meta m ON m.id=t.agent_id
+            LEFT JOIN machines registered ON registered.name=m.machine
+            LEFT JOIN machine_probe p ON p.machine_name=m.machine
+            WHERE registered.name IS NULL
+              AND (p.last_probe_at IS NULL OR p.last_probe_at < %s::timestamptz - %s::interval)
+              AND
+            """)
+            + _STALE_ELIGIBILITY,
+            (
+                now,
+                STALE_ROW_GRACE,
+                now,
+                STALE_ROW_GRACE,
+                STALE_ROW_GRACE,
+                shell_plan.UNKNOWN_MACHINE,
+            ),
         )
+    return age.age_seconds if age is not None else 0
 
 
 # meiva:note
@@ -452,8 +554,13 @@ async def reap_stale_shells(
     progress: LoopProgress,
     config: TtlReaperConfig,
     rpc: cluster_rpc.RpcClient,
+    *,
+    scan: KeysetScan[ShellKey] | None = None,
+    limit: int = PASS_BATCH,
 ) -> list[tuple[int, int]]:
-    plan = stale_plan.plan_stale(await asyncio.to_thread(stale_shell_rows_blocking, pool))
+    scan = scan if scan is not None else KeysetScan[ShellKey]()
+    rows = await asyncio.to_thread(stale_shell_rows_blocking, pool, scan, limit)
+    plan = stale_plan.plan_stale(rows)
     candidates = sum(len(agent.rows) for probes in plan.machines for agent in probes.agents)
     pairs = sum(len(probes.agents) for probes in plan.machines)
     dropped: list[tuple[int, int]] = []
@@ -462,9 +569,12 @@ async def reap_stale_shells(
     absent = 0
 
     async def drop(row: ShellRow, machine: str, evidence: str) -> None:
-        if await asyncio.to_thread(delete_stale_row, pool, row):
-            dropped.append((row.agent_id, row.session_id))
-            emit_stale_dropped(row, machine=machine, evidence=evidence)
+        with isolated_item(
+            "ttl-stale", f"agent {row.agent_id} shell {row.session_id}", on_skip=scan.skip
+        ):
+            if await asyncio.to_thread(delete_stale_row, pool, row):
+                dropped.append((row.agent_id, row.session_id))
+                emit_stale_dropped(row, machine=machine, evidence=evidence)
 
     async def sweep_machine(probes: stale_plan.MachineProbes) -> None:
         nonlocal answered, deferred, absent
@@ -531,4 +641,8 @@ async def reap_stale_shells(
         deferred,
         absent,
     )
+    scan.oldest_pending_age_seconds = await asyncio.to_thread(
+        _oldest_absent_shell_age, pool, config.clock.now()
+    )
+    scan.advance([(row.agent_id, row.session_id) for row in rows], limit)
     return dropped

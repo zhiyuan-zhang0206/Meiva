@@ -9,6 +9,7 @@ from uuid import UUID
 
 from base.agents.runtime_events.usage import unsealed_bindings
 from base.clock import Timers
+from base.db.scan import isolated_item
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import InputBindingLocation
 from base.lm.harness.registry import SessionRecord
@@ -774,22 +775,23 @@ def _changed_agents(
 ) -> list[int]:
     changed: dict[int, None] = {}
     for binding in bindings:
-        sources = grouped.get(binding.binding_id, {})
-        main = sources.get(RECORD)
-        if main is None:
-            continue
-        for source in sources.values():
-            try:
-                signature = _signature(main, source)
-                if _should_prepare(
-                    source,
-                    signature,
-                    usage=source.source_kind == RECORD and binding.binding_id in usage,
-                    verify_prefix=False,
-                ):
+        with isolated_item("record-source-scan", f"binding {binding.binding_id}"):
+            sources = grouped.get(binding.binding_id, {})
+            main = sources.get(RECORD)
+            if main is None:
+                continue
+            for source in sources.values():
+                try:
+                    signature = _signature(main, source)
+                    if _should_prepare(
+                        source,
+                        signature,
+                        usage=source.source_kind == RECORD and binding.binding_id in usage,
+                        verify_prefix=False,
+                    ):
+                        changed[binding.agent_id] = None
+                        break
+                except (OSError, SourceUnprovenError):
                     changed[binding.agent_id] = None
                     break
-            except (OSError, SourceUnprovenError):
-                changed[binding.agent_id] = None
-                break
     return list(changed)

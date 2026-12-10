@@ -416,6 +416,7 @@ CREATE TABLE runtime_record_refresh_intents (
     binding_id UUID NOT NULL,
     source_kind TEXT NOT NULL,
     source_key TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (binding_id, source_kind, source_key),
     FOREIGN KEY (binding_id, source_kind)
         REFERENCES public.runtime_source_watermarks (binding_id, source_kind) ON DELETE CASCADE
@@ -2369,6 +2370,10 @@ CREATE INDEX IF NOT EXISTS notification_events_pending_idx
     ON notification_events (created_at)
     WHERE announced_at IS NULL;
 
+CREATE INDEX IF NOT EXISTS notification_events_pending_id_idx
+    ON notification_events (id)
+    WHERE announced_at IS NULL;
+
 -- meiva_runner surface: the hosted runtime settles a turn and records the
 -- delivery itself. Append-only apart from the one mark that says its live event
 -- was published: `announced_at` is the only column the runner may update, and
@@ -2469,6 +2474,7 @@ END $$;
 INSERT INTO schema_migrations (name) VALUES ('20261130T064808_runtime-timeline-index');
 INSERT INTO schema_migrations (name) VALUES ('20261130T064809_runtime-publication-reference');
 INSERT INTO schema_migrations (name) VALUES ('20261130T064810_runtime-publication-reference-feed-index');
+INSERT INTO schema_migrations (name) VALUES ('20261210T224342_notification-outbox-pending-index');
 INSERT INTO schema_migrations (name) VALUES ('20261130T113100_runtime-usage-receipts');
 
 -- The human user's attention, one row per change of what the web console shows them: the agent

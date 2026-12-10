@@ -66,3 +66,39 @@ runner stays open so a wedged executor cannot delay process exit.
 must be idempotent, since more signals can arrive during cleanup. The context
 restores the preceding handler on normal return and ignores later SIGTERM once
 it has received a stop signal.
+
+## Per-item isolation in scanning loops
+
+An independent record owns its own failure boundary. In a database-backed
+scan, `base.db.scan.isolated_item` logs the record identity and reason, then
+lets the next record run. Acquire or roll back each record's write transaction
+inside that boundary. Settle it only after its work succeeds, so a later scan
+can retry a skipped record. Database connection failures reach the round
+owner and cancellation reaches the task owner.
+
+The supervisor's stable-run window (`HealthConfig.stable_run_s`) keeps a
+startup crash loop on the restart ladder even if a replacement answers a
+health probe before it fails.
+
+Where a worker's records are ordered, the item is the ordered batch. The agent
+host's publication effects of one agent settle in order, and the first failure
+stops that agent's batch, so a later publication never lands ahead of an earlier
+one. The effects already settled are acknowledged before the failure propagates
+to the item, so the next pass does not settle them again.
+
+Limited scans of independent work keep a process-local keyset cursor. They fix
+the last pending key as a high-water mark at the start of a traversal, advance
+past the selected page even if its items failed, and wrap after the tail.
+Transient database failures defer the page. Pending state, claims and receipts
+continue to own retry and deduplication across restarts.
+
+The `retryable_scan` event exports a gauge for the age of the oldest
+eligible pending item and a counter for isolated failures. The worker reports
+at most once a minute to aggregate fast passes. Grafana warns when the oldest
+item reaches five minutes, which spans several rounds of the slowest scan.
+Refresh-intent timestamps begin at insertion, or at migration time for the
+intents already present when the timestamp column is introduced.
+A refresh announcement acknowledges the key and the observed PostgreSQL row
+version, so a queued replacement with the same key survives a delayed
+acknowledgement. The stale-shell backlog samples work that still awaits cleanup
+on machines absent from the registry beyond the probe grace window.

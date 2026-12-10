@@ -8,13 +8,14 @@ import psycopg
 from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 
+from base.db.scan import isolated_item
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from services.upkeep.events_maintenance.ledger_repricing_plan import (
     PRICE_SOURCE,
     RowPrice,
     UnpricedRow,
-    plan_repricing,
+    price_row,
 )
 
 BATCH_SIZE = 1_000
@@ -66,7 +67,11 @@ def reprice_unpriced_ledger(
             rows = _read_page(conn, after, batch_size)
             if not rows:
                 break
-            planned = plan_repricing(rows, prices)
+            planned: list[RowPrice] = []
+            for row in rows:
+                with isolated_item("ledger-repricing", f"call {row.call_id}"):
+                    if (price := price_row(row, prices)) is not None:
+                        planned.append(price)
             written = _write(conn, planned)
         counts = RepricingCounts(
             counts.scanned + len(rows),

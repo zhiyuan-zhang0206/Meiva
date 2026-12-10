@@ -1,7 +1,6 @@
 # meiva:link base/lm/usage/README.md
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -41,16 +40,7 @@ class RowPrice:
     price_snapshot: dict[str, str]
 
 
-def plan_repricing(rows: Iterable[UnpricedRow], prices: PriceBook) -> list[RowPrice]:
-    planned: list[RowPrice] = []
-    for row in rows:
-        priced = _price(row, prices)
-        if priced is not None:
-            planned.append(priced)
-    return planned
-
-
-def _price(row: UnpricedRow, prices: PriceBook) -> RowPrice | None:
+def price_row(row: UnpricedRow, prices: PriceBook) -> RowPrice | None:
     canonical = resolve_harness_catalog_model(row.model, prices)
     quoted = quote(
         canonical,

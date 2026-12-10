@@ -20,6 +20,7 @@ from base import telemetry
 from base.clock import Clock
 from base.daemon.schedules.watcher import next_fire
 from base.db.rows import query_all, query_one
+from base.db.scan import isolated_item
 from base.db.transaction import write_transaction
 from base.deploy.schedule_timing import (
     SCHEDULE_LAUNCH_GRACE_S,
@@ -181,14 +182,16 @@ class DeclarativeScheduleEngine:
         custody_blocked: set[int] = set()
         leader_lost_ids: set[int] = set()
         for open_run in self._open_runs():
-            self._observe_open_run(
-                open_run,
-                now,
-                custody_blocked=custody_blocked,
-                leader_lost_ids=leader_lost_ids,
-            )
+            with isolated_item("schedule-observe", f"run {open_run.run_id}"):
+                self._observe_open_run(
+                    open_run,
+                    now,
+                    custody_blocked=custody_blocked,
+                    leader_lost_ids=leader_lost_ids,
+                )
         while claimed := self._claim_due(now):
-            self._launch(claimed, now)
+            with isolated_item("schedule-launch", f"run {claimed.run_id}"):
+                self._launch(claimed, now)
         self._publish_state_gauges(
             now,
             custody_blocked=custody_blocked,

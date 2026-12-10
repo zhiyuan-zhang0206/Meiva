@@ -16,7 +16,9 @@ from psycopg_pool import ConnectionPool
 from base.daemon import round_loop
 from base.daemon.loop_health import LoopProgress
 from base.db import Database
+from base.db.scan import KeysetScan
 from base.events.live.bus import EventBus
+from base.telemetry.scan_metrics import report_scan
 from ops.cluster.rpc import RpcClient
 from services.upkeep.ttl_reaper import shells
 from services.upkeep.ttl_reaper.config import TtlReaperConfig
@@ -36,14 +38,20 @@ async def remote_round(
     rpc: RpcClient,
     *,
     sweep: bool = True,
+    expired: KeysetScan[shells.ShellKey] | None = None,
+    stale: KeysetScan[shells.ShellKey] | None = None,
 ) -> None:
-    reaped = await shells.reap_expired_shells(pool, db, bus, progress, config, rpc)
+    expired = expired if expired is not None else KeysetScan[shells.ShellKey]()
+    reaped = await shells.reap_expired_shells(pool, db, bus, progress, config, rpc, scan=expired)
+    report_scan("ttl-expired", expired, now=config.clock.monotonic())
     progress.beat()
     if reaped:
         _log.info("[ttl-reaper] reclaimed %d shell(s)", len(reaped))
     if not sweep:
         return
-    await shells.reap_stale_shells(pool, db, progress, config, rpc)
+    stale = stale if stale is not None else KeysetScan[shells.ShellKey]()
+    await shells.reap_stale_shells(pool, db, progress, config, rpc, scan=stale)
+    report_scan("ttl-stale", stale, now=config.clock.monotonic())
     progress.beat()
 
 
@@ -57,9 +65,12 @@ async def remote_loop(
 ) -> None:
     """The remote-call phases as a resident sequential loop."""
     rounds = itertools.count()
+    expired, stale = KeysetScan[shells.ShellKey](), KeysetScan[shells.ShellKey]()
 
     async def one_round() -> None:
         sweep = next(rounds) % shells.SWEEP_EVERY_ROUNDS == 0
-        await remote_round(pool, db, bus, progress, config, rpc, sweep=sweep)
+        await remote_round(
+            pool, db, bus, progress, config, rpc, sweep=sweep, expired=expired, stale=stale
+        )
 
     await round_loop.run_rounds("remote", progress, config.poll_interval_s, one_round)

@@ -11,7 +11,6 @@ from uuid import UUID
 from psycopg import Connection
 from psycopg.rows import DictRow
 
-from base.agents.history.checkpoint import CheckpointReadError
 from base.agents.history.delta_read_compat import as_messages, reconstruct_delta_messages
 from base.agents.history.postgres.checkpoint_postgres_walks import HistoryPostgresSaver
 from base.agents.runtime_events.usage import StagedUsage
@@ -83,30 +82,23 @@ async def recover_usage(
     return (recovered,) if recovered is not None else RecoveryStatus.MISSING
 
 
-# meiva:link base/lm/usage/README.md
 def read_checkpoint_usage(
     connect: Callable[[], AbstractContextManager[Connection[DictRow]]], receipt: StagedUsage
 ) -> UsageLedgerEntry | None:
     with connect() as conn:
         reader = HistoryPostgresSaver(conn=conn)
-        try:
-            checkpoint = reader.get_tuple(
-                {
-                    "configurable": {
-                        "thread_id": str(receipt.agent_id),
-                        "checkpoint_ns": "",
-                        "checkpoint_id": receipt.native_checkpoint_id,
-                    }
+        checkpoint = reader.get_tuple(
+            {
+                "configurable": {
+                    "thread_id": str(receipt.agent_id),
+                    "checkpoint_ns": "",
+                    "checkpoint_id": receipt.native_checkpoint_id,
                 }
-            )
-            if checkpoint is None:
-                return None
-            _ = reconstruct_delta_messages(reader, checkpoint)
-        except Exception as exc:
-            raise CheckpointReadError(
-                f"usage checkpoint {receipt.native_checkpoint_id} of agent {receipt.agent_id} "
-                f"could not be read: {type(exc).__name__}: {exc}"
-            ) from exc
+            }
+        )
+        if checkpoint is None:
+            return None
+        _ = reconstruct_delta_messages(reader, checkpoint)
         messages = as_messages(checkpoint.checkpoint["channel_values"].get("messages"))
     return recover_checkpoint_usage(receipt, messages)
 

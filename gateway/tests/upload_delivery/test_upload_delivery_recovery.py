@@ -24,6 +24,7 @@ from base.agents.upload_delivery.models import (
 from base.agents.upload_delivery.paths import delivered_upload_dir, staged_path
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
+from base.db.scan import KeysetScan
 from base.paths import WORKSPACES_DIR_NAME, resolve_meiva_home
 from gateway.tests.auth.gateway_config import (
     GatewayTestClient,
@@ -122,6 +123,7 @@ def recovery_for(client: GatewayTestClient, machine: MachineIdentityReader) -> U
         machine=machine,
         home=resolve_meiva_home(),
         claim_seconds=CLAIM_SECONDS,
+        clock=client.app.state.clock,
         rpc=client.app.state.rpc,
     )
 
@@ -572,6 +574,67 @@ def test_due_claims_a_batch_once(
     )
     assert batch_id in [item.manifest.batch_id for item in first]
     assert batch_id not in [item.manifest.batch_id for item in second]
+
+
+def test_due_skips_a_malformed_manifest_and_claims_the_next_batch_once(
+    uploaded_agent: tuple[GatewayTestClient, int],
+    db_conn: psycopg.Connection,
+    *,
+    machine_identity: MachineIdentityReader,
+) -> None:
+    client, agent = uploaded_agent
+    bad = post(client, agent, key="poison")
+    good = post(client, agent, key="healthy")
+    assert (bad.status_code, good.status_code) == (202, 202)
+    bad_id, good_id = bad.json()["batch_id"], good.json()["batch_id"]
+    db_conn.execute("UPDATE upload_delivery_batches SET manifest='{}' WHERE batch_id=%s", (bad_id,))
+    db_conn.commit()
+
+    pool = client.app.state.db_pool
+    machine = machine_identity.name()
+    home = resolve_meiva_home()
+    requests = source.due(pool, local_machine=machine, home=home, claim_seconds=300)
+    assert [request.manifest.batch_id for request in requests] == [good_id]
+    assert source.due(pool, local_machine=machine, home=home, claim_seconds=300) == []
+    assert db_conn.execute(
+        "SELECT state FROM upload_delivery_batches WHERE batch_id=%s", (bad_id,)
+    ).fetchone() == ("pending",)
+
+
+def test_staging_cleanup_advances_past_a_page_of_poisoned_files(
+    uploaded_agent: tuple[GatewayTestClient, int],
+    db_conn: psycopg.Connection,
+    *,
+    machine_identity: MachineIdentityReader,
+) -> None:
+    client, agent = uploaded_agent
+    for key in ("first-draft", "second-draft", "third-draft"):
+        assert stage(client, agent, key=key).status_code == 201
+    first, second, _ = db_conn.execute(
+        "SELECT file_id,storage_directory FROM upload_staged_files WHERE agent_id=%s ORDER BY file_id",
+        (agent,),
+    ).fetchall()
+    for file_id, directory in (first, second):
+        path = staged_path(Path(directory), file_id)
+        path.unlink()
+        path.mkdir()
+    db_conn.commit()
+
+    pool = client.app.state.db_pool
+    machine, home = machine_identity.name(), resolve_meiva_home()
+    scan = KeysetScan[str]()
+    for count in (0, 1):
+        assert (
+            staging.sweep_unsent(
+                pool, local_machine=machine, home=home, ttl_seconds=0, limit=2, scan=scan
+            )
+            == count
+        )
+    assert scan.skipped == 2
+    assert db_conn.execute(
+        "SELECT file_id,storage_directory FROM upload_staged_files WHERE agent_id=%s ORDER BY file_id",
+        (agent,),
+    ).fetchall() == [first, second]
 
 
 # meiva:note

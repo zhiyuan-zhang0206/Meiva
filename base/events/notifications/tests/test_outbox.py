@@ -6,6 +6,7 @@ import psycopg
 from psycopg.rows import TupleRow
 from psycopg_pool import ConnectionPool
 
+from base.db.scan import KeysetScan
 from base.db.tests.identity_rows import create_agent
 from base.db.transaction import write_transaction
 from base.events.notifications.outbox import republish_pending
@@ -123,9 +124,9 @@ def test_the_sweep_announces_a_committed_push_once(
 # publish call, not the `None` it returns for a known Redis failure.
 # meiva:link base/events/notifications/README.md
 class ExplodingBus(RecordingBus):
-    def __init__(self, subject: str) -> None:
+    def __init__(self, *subjects: str) -> None:
         super().__init__()
-        self.subject = subject
+        self.subjects = subjects
 
     def publish_best_effort_sync(
         self,
@@ -137,7 +138,7 @@ class ExplodingBus(RecordingBus):
     ) -> int | None:
         import json
 
-        if json.loads(payload).get("subject") == self.subject:
+        if json.loads(payload).get("subject") in self.subjects:
             raise RuntimeError("transport exploded")
         return super().publish_best_effort_sync(
             payload, channel=channel, decode_responses=decode_responses, context=context
@@ -158,3 +159,28 @@ def test_one_failing_row_does_not_hold_the_rest_of_the_sweep(
         assert _announced_at(db_conn, ids[2]) is not None
         assert republish_pending(pool, RecordingBus(), limit=10) == 1
         assert _announced_at(db_conn, broken) is not None
+
+
+def test_a_poisoned_first_page_cannot_starve_the_next_notification(
+    db_conn: psycopg.Connection, db_url: str
+) -> None:
+    agents = [create_agent(db_conn) for _ in range(4)]
+    db_conn.commit()
+    scan = KeysetScan[int]()
+    bus = ExplodingBus("Question 0?", "Question 1?")
+    with _pool(db_url) as pool:
+        ids = [_stage(pool, agent, i) for i, agent in enumerate(agents[:3])]
+        assert republish_pending(pool, bus, limit=2, scan=scan) == 0
+        assert (scan.after, scan.high, scan.skipped) == (ids[1], ids[2], 2)
+        assert scan.oldest_pending_age_seconds > 0
+
+        later = _stage(pool, agents[3], 3)
+        assert republish_pending(pool, bus, limit=2, scan=scan) == 1
+        assert (scan.after, scan.high) == (None, None)
+        assert _announced_at(db_conn, later) is None
+
+        assert republish_pending(pool, bus, limit=2, scan=scan) == 0
+        assert republish_pending(pool, bus, limit=2, scan=scan) == 1
+        assert [_announced_at(db_conn, item) is not None for item in ids] == [False, False, True]
+        assert _announced_at(db_conn, later) is not None
+    assert [event["notification_id"] for event in bus.notifications()] == [ids[2], later]

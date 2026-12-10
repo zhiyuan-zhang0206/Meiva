@@ -8,7 +8,7 @@ import psycopg
 import pytest
 
 import meiva
-from agent.ownership.hosted import settle_hosted_runtime
+from agent.ownership.hosted import admit_record_writer, settle_hosted_runtime
 from base.api_contracts.agent_contract import Harness
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
@@ -413,3 +413,119 @@ async def test_a_malformed_launch_registry_does_not_block_other_records(
     finally:
         corrupt.unlink(missing_ok=True)
         registry.delete_harnesses(valid, ("codex",))
+
+
+async def test_an_agent_whose_recovery_raises_is_skipped_and_retried(
+    wired: Build,
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    poisoned, valid = create_agent(db_conn), create_agent(db_conn)
+    policy = configured_policy(harness_environ={"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path)})
+    host, _, _ = wired(
+        {
+            poisoned: Row(status="idling", harness="codex"),
+            valid: Row(status="idling", harness="codex"),
+        },
+        policy=policy,
+    )
+    for agent_id in (poisoned, valid):
+        _ = db_conn.execute(
+            "INSERT INTO agent_harness_epochs (agent_id,seq,harness,switched_by) "
+            "VALUES (%s,0,'codex','birth')",
+            (agent_id,),
+        )
+        _ = db_conn.execute(
+            "INSERT INTO runtime_record_bindings "
+            "(binding_id,agent_id,epoch,harness,machine,placement_revision,process_generation,state) "
+            "VALUES (gen_random_uuid(),%s,0,'codex','this-box',0,1,'launch_pending')",
+            (agent_id,),
+        )
+    db_conn.commit()
+    damaged_lock = meiva_home() / "transfer-generations" / f"{poisoned}.lock"
+    damaged_lock.mkdir(parents=True)
+    registry = FileSessionRegistry(harness_sessions_dir(home=meiva_home()))
+    try:
+        for agent_id in (poisoned, valid):
+            registry.save(
+                SessionRecord(agent_id, "recorded", str(tmp_path), "codex", "", "", "codex", 1)
+            )
+        await host._record_recovery.recover_once()
+        _scan_all_now(db_conn, [poisoned, valid])
+        await host._record_recovery.recover_once()
+        assert db_conn.execute(
+            "SELECT agent_id, session_id, process_generation FROM runtime_record_bindings "
+            "WHERE agent_id=ANY(%s) ORDER BY agent_id",
+            ([poisoned, valid],),
+        ).fetchall() == [(poisoned, None, 1), (valid, "recorded", 1)]
+        skipped = [r.getMessage() for r in caplog.records if "skipped this pass" in r.getMessage()]
+        assert len(skipped) == 2
+        assert all(
+            m.startswith(f"[record-recovery] agent {poisoned} skipped this pass: IsADirectoryError")
+            for m in skipped
+        )
+    finally:
+        damaged_lock.rmdir()
+        registry.delete_harnesses(poisoned, ("codex",))
+        registry.delete_harnesses(valid, ("codex",))
+
+
+async def test_attach_connection_failure_defers_background_but_foreground_turn_continues(
+    wired: Build,
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+) -> None:
+    agent = create_agent(db_conn)
+    policy = configured_policy(harness_environ={"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path)})
+    host, _, _ = wired({agent: Row(status="idling", harness="codex")}, policy=policy)
+    _ = db_conn.execute(
+        "INSERT INTO agent_harness_epochs (agent_id,seq,harness,switched_by) "
+        "VALUES (%s,0,'codex','birth')",
+        (agent,),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO runtime_record_bindings "
+        "(binding_id,agent_id,epoch,harness,machine,placement_revision,process_generation,state) "
+        "VALUES (gen_random_uuid(),%s,0,'codex','this-box',0,1,'launch_pending')",
+        (agent,),
+    )
+    _ = db_conn.execute("""
+        CREATE FUNCTION fail_attach_connection() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE SQLSTATE '08006' USING MESSAGE = 'attachment connection unavailable';
+        END; $$;
+        CREATE TRIGGER fail_attach_connection BEFORE UPDATE ON runtime_record_bindings
+        FOR EACH ROW WHEN (OLD.session_id IS NULL AND NEW.session_id IS NOT NULL)
+        EXECUTE FUNCTION fail_attach_connection();
+        """)
+    db_conn.commit()
+    registry = FileSessionRegistry(harness_sessions_dir(home=meiva_home()))
+    registry.save(SessionRecord(agent, "recorded", str(tmp_path), "codex", "", "", "codex", 1))
+    try:
+        with pytest.raises(psycopg.OperationalError, match="attachment connection unavailable"):
+            await host._record_recovery.recover_once()
+
+        incarnation = await admit_record_writer(
+            host._control_pool, agent, "this-box", host._owner, home=meiva_home()
+        )
+        assert incarnation is not None
+        assert await host._record_recovery.before_turn(incarnation, Harness.CODEX)
+        assert db_conn.execute(
+            "SELECT session_id FROM runtime_record_bindings WHERE agent_id=%s",
+            (agent,),
+        ).fetchone() == (None,)
+    finally:
+        db_conn.rollback()
+        _ = db_conn.execute("DROP TRIGGER fail_attach_connection ON runtime_record_bindings")
+        _ = db_conn.execute("DROP FUNCTION fail_attach_connection()")
+        db_conn.commit()
+        registry.delete_harnesses(agent, ("codex",))
+
+
+def _scan_all_now(conn: psycopg.Connection, agents: list[int]) -> None:
+    _ = conn.execute(
+        "UPDATE runtime_record_bindings SET next_check_at='-infinity' WHERE agent_id=ANY(%s)",
+        (agents,),
+    )
+    conn.commit()

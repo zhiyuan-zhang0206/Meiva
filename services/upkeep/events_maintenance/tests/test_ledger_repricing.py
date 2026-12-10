@@ -11,7 +11,7 @@ from services.upkeep.events_maintenance.ledger_repricing import (
     load_price_book,
     reprice_unpriced_ledger,
 )
-from services.upkeep.events_maintenance.ledger_repricing_plan import UnpricedRow, plan_repricing
+from services.upkeep.events_maintenance.ledger_repricing_plan import UnpricedRow, price_row
 
 _AT = datetime(2026, 10, 29, 12, tzinfo=UTC)
 
@@ -29,7 +29,8 @@ def _row(
 
 
 def test_a_row_is_priced_at_its_own_time_with_the_declared_class() -> None:
-    (priced,) = plan_repricing([_row("a", cache_write_30m=3_000)], load_price_book())
+    priced = price_row(_row("a", cache_write_30m=3_000), load_price_book())
+    assert priced is not None
     assert priced.cost_usd == Decimal("0.0187")
     assert priced.price_snapshot["price_write_30m"] == "2.5"
     assert priced.price_snapshot["priced_at"] == _AT.isoformat()
@@ -42,7 +43,8 @@ def test_a_row_the_catalog_still_cannot_price_stays_out_of_the_plan() -> None:
         _row("unknown-model", model="no-such-model"),
         _row("no-token-counts", tokens_in=None),
     ]
-    assert plan_repricing(rows, load_price_book()) == []
+    prices = load_price_book()
+    assert all(price_row(row, prices) is None for row in rows)
 
 
 def _insert(conn: psycopg.Connection, call_id: str, **columns: object) -> None:
@@ -76,6 +78,7 @@ def test_the_pass_prices_what_it_can_once_and_never_touches_a_priced_row(
     db_conn: psycopg.Connection,
 ) -> None:
     _insert(db_conn, "fixable")
+    _insert(db_conn, "bad-counts", tokens_in=1_000)
     _insert(db_conn, "stuck", cache_write_30m=None, cache_write_5m=3_000)
     _insert(
         db_conn,
@@ -87,12 +90,12 @@ def test_the_pass_prices_what_it_can_once_and_never_touches_a_priced_row(
     db_conn.commit()
     prices = load_price_book()
 
-    first = reprice_unpriced_ledger(db_conn, prices=prices, batch_size=1)
-    assert (first.scanned, first.priced, first.still_unpriced) == (2, 1, 1)
+    first = reprice_unpriced_ledger(db_conn, prices=prices, batch_size=2)
+    assert (first.scanned, first.priced, first.still_unpriced) == (3, 1, 2)
     assert first.added_usd == Decimal("0.0187")
 
     second = reprice_unpriced_ledger(db_conn, prices=prices)
-    assert (second.scanned, second.priced, second.still_unpriced) == (1, 0, 1)
+    assert (second.scanned, second.priced, second.still_unpriced) == (2, 0, 2)
 
     rows = {
         row[0]: row[1:]
@@ -102,6 +105,7 @@ def test_the_pass_prices_what_it_can_once_and_never_touches_a_priced_row(
         ).fetchall()
     }
     assert rows["fixable"] == (Decimal("0.0187"), "historical_catalog", _AT.isoformat())
+    assert rows["bad-counts"] == (None, None, None)
     assert rows["stuck"] == (None, None, None)
     assert rows["already-priced"] == (Decimal("9.5"), "live", None)
 

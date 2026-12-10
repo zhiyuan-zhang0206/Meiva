@@ -20,6 +20,7 @@ from base.agents.history.transcript_timeline.record.fork_floor import fork_floor
 from base.api_contracts.agent_contract import Harness
 from base.clock import Timers
 from base.db.rows import aquery_all, aquery_one
+from base.db.scan import isolated_item
 from base.db.transaction import async_write_transaction
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.log import logger
@@ -680,34 +681,30 @@ class Launches:
     def _ready(self, due: list[LaunchBindingRow]) -> list[int]:
         ready: list[int] = []
         for row in due:
-            spec = row.spec()
-            if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
-                continue
-            record = self._matching_record(spec, warn_mismatch=False, switched=row.switched)
-            if record is not None and (
-                spec.session_id is None or self._locate_ready(spec, record, row.source_start)
-            ):
-                ready.append(spec.agent_id)
+            with isolated_item("record-launch-scan", f"agent {row.agent_id} epoch {row.epoch}"):
+                spec = row.spec()
+                if self._backoff.is_backed_off(spec.agent_id, spec.epoch):
+                    continue
+                record = self._matching_record(spec, warn_mismatch=False, switched=row.switched)
+                if record is not None and (
+                    spec.session_id is None or self._locate_ready(spec, record, row.source_start)
+                ):
+                    ready.append(spec.agent_id)
         return ready
 
     def _ready_unbound(self, epochs: list[UnboundEpochRow]) -> list[int]:
         ready: list[int] = []
         for epoch in epochs:
-            try:
+            with isolated_item("record-launch-scan", f"agent {epoch.agent_id} epoch {epoch.seq}"):
                 record = self._registry.load(epoch.agent_id, harness=epoch.harness)
-                if record is None or (
-                    epoch.session_id is not None and record.session_id != epoch.session_id
+                if record is not None and (
+                    epoch.session_id is None or record.session_id == epoch.session_id
                 ):
-                    self._backoff.record(epoch.agent_id, epoch.seq)
-                    continue
-                local = locate_session(record, environ=self._environ, meiva_home=self._home)
-                if local is not None and local.record.is_file():
-                    ready.append(epoch.agent_id)
-                else:
-                    self._backoff.record(epoch.agent_id, epoch.seq)
-            except (OSError, TypeError, ValueError) as exc:
-                log_registry_failure(epoch.agent_id, exc)
-                self._backoff.record(epoch.agent_id, epoch.seq)
+                    local = locate_session(record, environ=self._environ, meiva_home=self._home)
+                    if local is not None and local.record.is_file():
+                        ready.append(epoch.agent_id)
+                        continue
+            self._backoff.record(epoch.agent_id, epoch.seq)
         return ready
 
     def _locate_ready(

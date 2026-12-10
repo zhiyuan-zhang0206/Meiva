@@ -40,6 +40,7 @@ from base.daemon.shutdown import run_until_shutdown
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import db_config_from_boot
+from base.db.scan import isolated_item
 from base.db.usage_ledger import bind_usage_ledger
 from base.events.live.bus import EventBus, event_bus_config_from_config
 from base.host.env.agent_slices import ModelOverrides
@@ -192,9 +193,9 @@ async def dispatch_loop(
     (`select_unlabeled`, excluding previous attempts) -> grab first prompt ->
     generate label. Each eligible row is attempted once per process; failure leaves its label unset.
 
-    False generation results are logged without scheduling another attempt. Escaping exceptions,
-    including DB failures, reach run/main's existing service failure owner and
-    stop this batch. No task is claimed or acknowledged here. A service restart may attempt an unset label once again; no retry state is persisted.
+    A generation failure leaves the label unset and the rest of the batch runs.
+    Database connectivity failures reach the service failure owner. A service restart
+    can attempt an unset label again.
 
     generate_label_async writes via internal CAS (WHERE label is unset —
     NULL or empty string — AND NOT label_user_set), so user-edited labels
@@ -212,22 +213,23 @@ async def dispatch_loop(
             # per-item: a slow LLM call must not look like a wedge
             liveness.beat()
             attempted.add(tid)
-            result = await generate_label_async(
-                tid,
-                prompt,
-                config,
-                db,
-                bus,
-                catalog=catalog,
-                keys=keys,
-                llm_override=llm_override,
-                overrides=overrides,
-                now=now,
-            )
-            if result is False:
-                _log.warning(
-                    "[labeler] label generation failed for thread %s; leaving label unset", tid
+            with isolated_item("labeler", f"agent {tid}"):
+                result = await generate_label_async(
+                    tid,
+                    prompt,
+                    config,
+                    db,
+                    bus,
+                    catalog=catalog,
+                    keys=keys,
+                    llm_override=llm_override,
+                    overrides=overrides,
+                    now=now,
                 )
+                if result is False:
+                    _log.warning(
+                        "[labeler] label generation failed for thread %s; leaving label unset", tid
+                    )
 
 
 async def run(

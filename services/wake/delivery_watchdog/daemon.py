@@ -33,6 +33,7 @@ from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import db_config_from_boot
 from base.db.rows import count_one, query_all
+from base.db.scan import isolated_item
 from base.host.exit_codes import hard_exit
 from base.host.exit_codes import hard_exit as _hard_exit
 from base.native_process.code_version import CodeVersion
@@ -155,7 +156,9 @@ def scan_once(
     stale = select_stale_pending(pool, threshold_s)
     newly_alerted = 0
     for inbound_id, agent_id, label, age_s in stale:
-        if inbound_id not in alerted:
+        if inbound_id in alerted:
+            continue
+        with isolated_item("delivery-watchdog", f"inbound {inbound_id}"):
             _alert_stalled(inbound_id, agent_id, label, age_s)
             alerted.add(inbound_id)
             newly_alerted += 1
@@ -173,7 +176,7 @@ def _alert_stalled(
     """One alert per stalled row, through the unified event alone (it feeds
     the frontend SSE stream / metrics via the event pipeline); the log line is
     the INFO local trace — the pair read as a second send in the 2026-10-03/04
-    triage. An emit failure is logged, never raised."""
+    triage. The scan marks the row alerted after this returns."""
     _log.info(
         "[delivery] inbound %s to agent %s (%s) still pending after %.0fs — "
         "delivery stalled; pub/sub wake lost or claim not running",
@@ -185,17 +188,14 @@ def _alert_stalled(
     # ts = process clock at enqueue (emitter stamps datetime.now(UTC)) — the
     # old direct agent_events INSERT used DB now(); see services/wake/heartbeat/
     # daemon.py's W7 rewiring note for the same time-source unification.
-    try:
-        telemetry.emit(
-            "telemetry",
-            "delivery_stalled",
-            level="warning",
-            agent_id=agent_id,
-            source="system",
-            attributes={"inbound_id": inbound_id, "age_s": round(age_s)},
-        )
-    except Exception:
-        _log.exception("[delivery] delivery_stalled emit failed for inbound %s", inbound_id)
+    telemetry.emit(
+        "telemetry",
+        "delivery_stalled",
+        level="warning",
+        agent_id=agent_id,
+        source="system",
+        attributes={"inbound_id": inbound_id, "age_s": round(age_s)},
+    )
 
 
 def _write_pidfile(config: ConfigBoot, *, runtime: Path) -> None:

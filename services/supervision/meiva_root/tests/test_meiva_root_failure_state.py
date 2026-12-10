@@ -609,12 +609,16 @@ async def test_a_crashing_unit_reaches_absent_in_real_processes(
 
         clock.advance(60.0)
         await monitor.run_round()
+        assert monitor.snapshot()["worker"].restart_attempts == 3, "a young ALIVE is not recovery"
+
+        clock.advance(HealthConfig().stable_run_s)
+        await monitor.run_round()
         assert monitor.snapshot()["worker"].restart_attempts == 0
         assert monitor.snapshot()["worker"].absent_rounds == 0
         assert len(recorder.events("root_unit_breaker_closed")) == 1
         clock.advance(60.0)
         await monitor.run_round()
-        assert len(recorder.events("root_unit_failure_state")) == 2, "a repaired unit stays silent"
+        assert len(recorder.events("root_unit_failure_state")) == 3, "a repaired unit stays silent"
     finally:
         await owner.shutdown()
 
