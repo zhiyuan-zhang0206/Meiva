@@ -5,20 +5,29 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
+from base.agents.history.transcript_timeline import record_identity
+from base.agents.history.transcript_timeline.record.harness import wire_id
+from base.agents.history.transcript_timeline.record.quote import RecordQuoteQuery, read_record_quote
+from base.agents.history.transcript_timeline.sent import quoted_inbound_matches
+from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
 from base.clock.tests.manual_timers import ManualTimers
 from base.db.tests.identity_rows import create_agent
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
     BoundInput,
+    input_ledger_signature,
     input_row_digest,
     inputs_path,
+    load_ledger,
     record_bound_inputs,
     record_sent_input,
     text_sha256,
 )
+from base.lm.harness.session.transcript.record_file import RecordFile, UnreadRows
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.runtime_incarnation import RuntimeIncarnation
@@ -330,3 +339,117 @@ async def test_reanchor_verifies_antigravity_sidecar_keys_at_the_new_row(
         assert actual is not None and actual.row.row[ROW_KEY] == "first"
     with reader.quote_row(old_offset, inbound=True) as collision:
         assert collision is None or ROW_KEY not in collision.row.row
+
+
+@pytest.mark.parametrize("growth", [0, 42], ids=["same-offset", "shifted"])
+async def test_legacy_input_revocation_survives_the_recovery_seal(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+    loguru_records: LogRecords,
+    growth: int,
+) -> None:
+    path = tmp_path / "transcript_full.jsonl"
+    prelude: dict[str, object] = {"step_index": 1, "type": "GENERIC", "content": "original"}
+    prompt: dict[str, object] = {
+        "step_index": 2,
+        "type": "USER_INPUT",
+        "status": "DONE",
+        "content": "<USER_REQUEST>\nsame prompt\n</USER_REQUEST>",
+        "created_at": "2026-12-10T17:55:02Z",
+    }
+    stable = _line({"step_index": 3, "type": "PLANNER_RESPONSE", "content": "settled"})
+    old_offset = len(_line(prelude))
+    _ = path.write_bytes(_line(prelude) + _line(prompt) + stable)
+    ledger = inputs_path(path)
+    record_sent_input(
+        ledger,
+        key="legacy",
+        min_offset=old_offset,
+        text_sha256=text_sha256("same prompt"),
+        image_count=0,
+    )
+    record_bound_inputs(ledger, {old_offset: "legacy"})
+    original_ledger = ledger.read_bytes()
+    resumed: list[tuple[tuple[int, str], ...]] = []
+
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, source: PreparedSource
+    ) -> TimelineSeal:
+        if source.batch.repair is not None:
+            assert load_ledger(ledger).unproven == frozenset({("legacy", old_offset)})
+            resumed.append(source.timeline_input_keys)
+        return TimelineSeal()
+
+    owner, binding, worker = await _repair_worker(db_conn, aops_pool, path, "antigravity", project)
+    await worker.recover(owner, binding.machine)
+    inbound = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id,kind,source,content,payload,claimed_at) "
+        "VALUES (%s,'chat','user','same prompt',%s,now()) RETURNING id",
+        (owner.agent_id, Jsonb({INPUT_KEY_FIELD: "legacy"})),
+    ).fetchone()
+    assert inbound is not None and isinstance(inbound[0], int)
+    db_conn.commit()
+    cached = AntigravityRecordFile(path)
+    before = cached.rows_after(0).rows
+    assert before[1].row[ROW_KEY] == "legacy"
+
+    prefix = _line({**prelude, "content": "changed!" + "x" * growth})
+    replacement = _line({**prompt, "created_at": "2026-12-10T17:55:09Z"})
+    fresh = _line({"step_index": 4, "type": "PLANNER_RESPONSE", "content": "new reply"})
+    complete = prefix + replacement + stable + fresh
+    _ = path.write_bytes(complete)
+    await worker.recover(owner, binding.machine)
+    assert resumed == [()]
+    assert load_ledger(ledger).unproven == frozenset({("legacy", old_offset)})
+    assert loguru_records.extras(event="antigravity_input_binding_unproven")
+    assert ledger.read_bytes() == original_ledger
+    assert db_conn.execute(
+        "SELECT complete_position FROM runtime_source_watermarks WHERE binding_id=%s",
+        (binding.binding_id,),
+    ).fetchone() == (len(complete),)
+    db_conn.commit()
+
+    durable_signature = input_ledger_signature(ledger)
+    await worker.recover(owner, binding.machine)
+    assert input_ledger_signature(ledger) == durable_signature
+    for reader in (cached, AntigravityRecordFile(path)):
+        _assert_unlabelled_input(reader, path, len(prefix))
+
+    offset = len(prefix)
+    inbound_id = inbound[0]
+    session = binding.session_id
+    assert session is not None
+    inbound_query = RecordQuoteQuery(
+        owner.agent_id,
+        "antigravity",
+        session,
+        record_identity(owner.agent_id, "antigravity", session, offset, inbound_id),
+        inbound_id,
+    )
+    assert (
+        read_record_quote(
+            AntigravityRecordFile(path),
+            inbound_query,
+            inbound_matches=lambda identifier, wanted: quoted_inbound_matches(
+                db_conn,
+                owner.agent_id,
+                identifier,
+                wanted=wanted,
+                wire_id=lambda key: wire_id("antigravity", key),
+            ),
+            unread=UnreadRows(),
+        )
+        is None
+    )
+
+
+def _assert_unlabelled_input(reader: AntigravityRecordFile, path: Path, offset: int) -> None:
+    [ordinary] = [row for row in reader.rows_after(0).rows if row.offset == offset]
+    assert ROW_KEY not in ordinary.row
+    with reader.quote_row(offset, inbound=True) as quote:
+        assert quote is not None and ROW_KEY not in quote.row.row
+    raw = RecordFile(path).sealed_rows(0, path.stat().st_size)
+    assert raw is not None
+    [hydrated] = [row for row in reader.enrich_sealed_rows(raw).rows if row.offset == offset]
+    assert ROW_KEY not in hydrated.row

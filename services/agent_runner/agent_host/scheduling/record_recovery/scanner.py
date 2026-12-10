@@ -426,12 +426,12 @@ class RecordRecovery:
             if routed is None:
                 return None
             batch = routed
-        timeline_input_keys, timeline_reasoning_ms, relocated_inputs = (
+        timeline_input_keys, timeline_reasoning_ms, relocated_inputs, unproven_inputs = (
             agy_timeline_enrichments(source, batch, self._budget)
             if source.source_kind == RECORD
             and binding.state == "active"
             and binding.harness == "antigravity"
-            else ((), (), ())
+            else ((), (), (), ())
         )
         timeline_prefix = (
             self._agy_timeline_prefix(source, (*[row for _, row in pending], *batch.candidates))
@@ -453,6 +453,7 @@ class RecordRecovery:
             pending,
             waiting,
             relocated_inputs,
+            unproven_inputs,
         )
 
     def _read_with_pending(

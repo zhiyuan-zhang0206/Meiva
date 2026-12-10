@@ -21,10 +21,12 @@ from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
     BoundInput,
     DroppedInput,
+    InputBindingRef,
     SentInput,
     decode_ledger_entry,
     inputs_path,
     load_ledger,
+    record_unproven_inputs,
 )
 from base.lm.harness.session.transcript.record_file import (
     Block,
@@ -33,11 +35,13 @@ from base.lm.harness.session.transcript.record_file import (
     RecordReadBudgetError,
     rows_after,
 )
+from base.log import logger
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
     FileBatch,
     PrefixCheck,
     ReadBudget,
+    RecordMove,
     SourceCandidate,
     SourceCut,
     SourceUnprovenError,
@@ -47,7 +51,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     read_jsonl,
     read_sealed_rows,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.model import SourceWatermark
+from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    PreparedSource,
+    SourceWatermark,
+)
 
 
 def _digest(values: tuple[object, ...]) -> str:
@@ -223,18 +230,36 @@ def pin_timing_cut(main_path: Path, *, budget: ReadBudget) -> SourceCut:
         checkpoint = next_check
 
 
+def persist_ledger_revocations(prepared: PreparedSource) -> None:
+    record = Path(prepared.watermark.locator)
+    if prepared.batch.stamp != probe(record):
+        raise SourceUnprovenError("the record changed before its input revocations were persisted")
+    if record_unproven_inputs(inputs_path(record), prepared.unproven_inputs):
+        logger.warning(
+            "Antigravity input binding revoked after record repair could not prove its row",
+            event="antigravity_input_binding_unproven",
+            agent_id=prepared.binding.agent_id,
+        )
+
+
 def agy_timeline_enrichments(
     source: SourceWatermark, batch: FileBatch, budget: ReadBudget
-) -> tuple[tuple[tuple[int, str], ...], tuple[tuple[int, int], ...], tuple[FileRow, ...]]:
+) -> tuple[
+    tuple[tuple[int, str], ...],
+    tuple[tuple[int, int], ...],
+    tuple[FileRow, ...],
+    tuple[InputBindingRef, ...],
+]:
     path = Path(source.locator)
     record = AntigravityRecordFile(path)
     signature = record.watch_signature()
     rows = _timeline_rows(batch)
     original_offsets = set(rows)
     try:
-        relocated = _moved_ledger_rows(path, batch, budget, rows)
+        relocated, unproven = _moved_ledger_rows(path, source, batch, budget, rows)
         if not rows:
-            return (), (), ()
+            _require_same_agy_snapshot(record, signature)
+            return (), (), (), unproven
         block = record.enrich_sealed_rows(
             Block(
                 source.complete_position,
@@ -244,9 +269,29 @@ def agy_timeline_enrichments(
             relocated=relocated,
         )
     except (OSError, RecordReadBudgetError):
-        return (), (), ()
+        if batch.repair is not None:
+            raise SourceUnprovenError(
+                "Antigravity input evidence could not be checked during repair"
+            ) from None
+        return (), (), (), ()
+    _require_same_agy_snapshot(record, signature)
+    input_keys, reasoning_ms = _timeline_input_evidence(block)
+    relocated_inputs = tuple(
+        rows[offset] for offset, _ in input_keys if offset not in original_offsets
+    )
+    return input_keys, reasoning_ms, relocated_inputs, unproven
+
+
+def _require_same_agy_snapshot(
+    record: AntigravityRecordFile, signature: tuple[int, ...] | None
+) -> None:
     if record.watch_signature() != signature:
-        return (), (), ()
+        raise SourceUnprovenError("Antigravity input evidence changed before sealing")
+
+
+def _timeline_input_evidence(
+    block: Block,
+) -> tuple[tuple[tuple[int, str], ...], tuple[tuple[int, int], ...]]:
     input_keys = tuple(
         (row.offset, key)
         for row in block.rows
@@ -258,10 +303,7 @@ def agy_timeline_enrichments(
         for row in block.rows
         if isinstance(ms := row.row.get("meiva_reasoning_ms"), int) and not isinstance(ms, bool)
     )
-    relocated_inputs = tuple(
-        rows[offset] for offset, _ in input_keys if offset not in original_offsets
-    )
-    return input_keys, reasoning_ms, relocated_inputs
+    return input_keys, reasoning_ms
 
 
 def _timeline_rows(batch: FileBatch) -> dict[int, FileRow]:
@@ -275,19 +317,22 @@ def _timeline_rows(batch: FileBatch) -> dict[int, FileRow]:
 
 
 def _moved_ledger_rows(
-    path: Path, batch: FileBatch, budget: ReadBudget, rows: dict[int, FileRow]
-) -> dict[int, int | None]:
+    path: Path,
+    source: SourceWatermark,
+    batch: FileBatch,
+    budget: ReadBudget,
+    rows: dict[int, FileRow],
+) -> tuple[dict[int, int | None], tuple[InputBindingRef, ...]]:
     if batch.repair is None:
-        return {}
+        return {}, ()
     ledger = load_ledger(inputs_path(path), max_bytes=MAX_SCAN_BYTES)
     offsets = {item.offset for item in ledger.bound_entries()}
     if not offsets:
-        return {}
-    relocated: dict[int, int | None] = {
-        item.offset: None
-        for item in ledger.bound_entries()
-        if item.row_digest is None and item.offset >= batch.repair.anchor.position
-    }
+        return {}, ()
+    affected = _affected_legacy_bindings(
+        ledger.bound_entries(), source, batch.repair.anchor.position
+    )
+    relocated: dict[int, int | None] = dict.fromkeys(offset for _, offset in affected)
     for move in batch.repair.moves:
         if not move.input_row:
             continue
@@ -295,8 +340,25 @@ def _moved_ledger_rows(
             relocated[move.old_start] = move.new_start
         if move.new_start + move.length > batch.cut.position:
             continue
-        moved, more = read_sealed_rows(path, move.new_start, move.new_start + move.length, budget)
-        if more or len(moved) != 1 or moved[0].content_digest != move.digest:
-            raise SourceUnprovenError("a relocated Antigravity input row changed before sealing")
-        rows[move.new_start] = FileRow(move.new_start, move.new_start + move.length, moved[0].data)
-    return relocated
+        rows[move.new_start] = _read_moved_input(path, move, budget)
+    return relocated, tuple(
+        ref for ref in affected if relocated[ref[1]] is None and ref not in ledger.unproven
+    )
+
+
+def _read_moved_input(path: Path, move: RecordMove, budget: ReadBudget) -> FileRow:
+    end = move.new_start + move.length
+    moved, more = read_sealed_rows(path, move.new_start, end, budget)
+    if more or len(moved) != 1 or moved[0].content_digest != move.digest:
+        raise SourceUnprovenError("a relocated Antigravity input row changed before sealing")
+    return FileRow(move.new_start, end, moved[0].data)
+
+
+def _affected_legacy_bindings(
+    bindings: tuple[BoundInput, ...], source: SourceWatermark, first_unproved: int
+) -> tuple[InputBindingRef, ...]:
+    return tuple(
+        (item.key, item.offset)
+        for item in bindings
+        if item.row_digest is None and first_unproved <= item.offset < source.complete_position
+    )

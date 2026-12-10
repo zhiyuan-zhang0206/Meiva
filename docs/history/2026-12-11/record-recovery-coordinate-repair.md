@@ -32,3 +32,12 @@ validate the target even without access to the recovery transaction.
 Legacy bounds can use an unambiguous sent-request proof. The scanner also
 uses the current repair's byte proof to recover the input and its time for
 pickup ordering. An unproved association is withheld and emits an alert.
+
+A later review found that a local quote could reattach a legacy key after
+the scanner had rejected the same association. If an unproved old entry
+had only a text signature, a replacement with the same request text
+could pass the standalone reader's fallback. The revocation now lives
+beside the input ledger as a monotone set. Its atomic durable write
+precedes the database cut, so every reader uses the same rejection after
+a successful seal. A retry of the seal does not rewrite an existing
+revocation. The original input ledger bytes remain unchanged.

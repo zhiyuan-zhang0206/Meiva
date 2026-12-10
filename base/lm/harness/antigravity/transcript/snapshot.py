@@ -16,6 +16,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     Ledger,
     bind_inputs,
     fresh_input_bindings,
+    input_ledger_signature,
     inputs_path,
     load_ledger,
     resolve_inputs,
@@ -123,14 +124,6 @@ class TranscriptSnapshot:
         )
 
 
-def _inputs_signature(path: Path) -> tuple[int, ...]:
-    try:
-        stat = path.stat()
-    except OSError:
-        return (0, 0, 0)
-    return (stat.st_ino, stat.st_size, stat.st_mtime_ns)
-
-
 def _format_row(record: FileRow, key: str | None) -> dict[str, object]:
     if key is not None:
         return {**record.row, ROW_KEY: key}
@@ -196,7 +189,7 @@ class IncrementalTranscriptReader:
             file_id = (watch_sig[0], watch_sig[1])
             file_size = watch_sig[2]
             ledger_path = inputs_path(path)
-            inputs_sig = _inputs_signature(ledger_path)
+            inputs_sig = input_ledger_signature(ledger_path)
 
             if (
                 path == self._path

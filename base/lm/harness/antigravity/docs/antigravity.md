@@ -39,8 +39,10 @@ order. The writer appends each association with its input key and a digest
 of the provider row. The recorded offset is a locator hint. An older
 association is resolved with the corresponding sent request only when
 the available record evidence identifies a single row. Recovery can also
-translate the original hint through a byte-proved move. Unproved or
-ambiguous associations stay unlabelled and emit a warning. When the session rejects or loses an unbound input, a
+translate the original hint through a byte-proved move. When record
+recovery cannot prove a legacy association, it updates the input ledger's
+durable revocation companion before advancing the record cut. Readers
+withhold the revoked key and the writer emits a warning. When the session rejects or loses an unbound input, a
 `dropped` line retires its place ahead of later identical text. Matches are
 limited to inputs sent within the last 4 MiB of the transcript. The reader
 consults the ledger when a `USER_INPUT` row could match an unbound input.

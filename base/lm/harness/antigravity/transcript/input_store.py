@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from base.host.atomic_io import write_text_atomic
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_user_home
@@ -49,6 +50,7 @@ class DroppedInput:
 
 type InputLedgerEntry = SentInput | BoundInput | DroppedInput
 type FreshInputBindings = tuple[Path, Mapping[int, BoundInput]]
+type InputBindingRef = tuple[str, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,9 +59,13 @@ class Ledger:
     bound: Mapping[int, str] = field(default_factory=dict[int, str])
     dropped: tuple[str, ...] = ()
     bindings: tuple[BoundInput, ...] = ()
+    unproven: frozenset[InputBindingRef] = frozenset()
 
     def bound_entries(self) -> tuple[BoundInput, ...]:
         return self.bindings or tuple(BoundInput(key, offset) for offset, key in self.bound.items())
+
+    def unproven_keys(self) -> frozenset[str]:
+        return frozenset(key for key, _ in self.unproven)
 
 
 def inputs_path(record: Path) -> Path:
@@ -114,7 +120,66 @@ def load_ledger(path: Path, *, max_bytes: int | None = None) -> Ledger:
             raise
         _read_line(path, number, row, sent, bound, dropped)
     entries = tuple(bound.values())
-    return Ledger(tuple(sent), {item.offset: item.key for item in entries}, tuple(dropped), entries)
+    return Ledger(
+        tuple(sent),
+        {item.offset: item.key for item in entries},
+        tuple(dropped),
+        entries,
+        _read_unproven(path, max_bytes),
+    )
+
+
+def _unproven_path(path: Path) -> Path:
+    return path.with_suffix(".unproven.json")
+
+
+def _file_signature(path: Path) -> tuple[int, int, int]:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return (0, 0, 0)
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def input_ledger_signature(path: Path) -> tuple[int, ...]:
+    return (*_file_signature(path), *_file_signature(_unproven_path(path)))
+
+
+def _read_unproven(path: Path, max_bytes: int | None) -> frozenset[InputBindingRef]:
+    try:
+        raw = object_of(json.loads, _ledger_text(_unproven_path(path), max_bytes))
+    except FileNotFoundError:
+        return frozenset()
+    if not is_object_list(raw):
+        raise ValueError("invalid Antigravity input revocation file")
+    return frozenset(_unproven_ref(item) for item in raw)
+
+
+def _unproven_ref(item: object) -> InputBindingRef:
+    if not is_object_list(item) or len(item) != 2:
+        raise ValueError("invalid Antigravity input revocation")
+    key, offset = item
+    if not isinstance(key, str) or (position := _count(offset)) is None:
+        raise ValueError("invalid Antigravity input revocation coordinates")
+    return key, position
+
+
+def record_unproven_inputs(path: Path, entries: Sequence[InputBindingRef]) -> int:
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ledger = load_ledger(path)
+        legacy = {
+            (item.key, item.offset) for item in ledger.bound_entries() if item.row_digest is None
+        }
+        remembered = ledger.unproven | legacy.intersection(entries)
+        if remembered != ledger.unproven:
+            write_text_atomic(
+                _unproven_path(path),
+                json.dumps(sorted(remembered), separators=(",", ":")) + "\n",
+                mode=0o600,
+                sync_parent=True,
+            )
+        return len(remembered) - len(ledger.unproven)
 
 
 def _ledger_text(path: Path, max_bytes: int | None) -> str:
@@ -237,7 +302,10 @@ def drop_input(home: Path | None, conversation_id: str | None, event: object) ->
 def unbound_inputs(ledger: Ledger) -> list[SentInput]:
     unconsumed = Counter(item.key for item in ledger.bound_entries()) + Counter(ledger.dropped)
     unbound: list[SentInput] = []
+    unproven = ledger.unproven_keys()
     for sent in ledger.sent:
+        if sent.key in unproven:
+            continue
         if unconsumed[sent.key] > 0:
             unconsumed[sent.key] -= 1
         else:
@@ -358,6 +426,8 @@ def _collect_binding_claims(
     withheld: set[int] = set()
     rejected = False
     for binding in ledger.bound_entries():
+        if (binding.key, binding.offset) in ledger.unproven:
+            continue
         match = _bound_matches(indexed, binding, sent.get(binding.key, ()), relocated, minimum)
         if match.cover_proved and len(match.offsets) == 1:
             claimed.setdefault(next(iter(match.offsets)), set()).add(binding.key)

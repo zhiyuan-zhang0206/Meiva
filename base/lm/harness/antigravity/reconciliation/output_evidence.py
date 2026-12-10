@@ -49,10 +49,11 @@ def inspect_antigravity(
 
 def _heuristic(rows: Sequence[RecordRow], ledger: Ledger, key: str) -> HeuristicInputMatch | None:
     bindings = verified_bound_inputs([(row.offset, row.fields) for row in rows], ledger)
+    unproven = ledger.unproven_keys()
     for row in rows:
         if row.fields.get("type") != "USER_INPUT":
             continue
-        candidates = _sent_candidates(row, ledger)
+        candidates = _sent_candidates(row, ledger).difference(unproven)
         if (bound := bindings.get(row.offset)) is not None:
             candidates.add(bound)
         if row_input_key(row.fields, [key]) == key:

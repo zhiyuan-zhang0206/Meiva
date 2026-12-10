@@ -18,6 +18,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     Ledger,
     SentInput,
     answers,
+    input_ledger_signature,
     inputs_path,
     load_ledger,
     matching_pending_inputs,
@@ -73,17 +74,10 @@ class AntigravityRecordFile(RecordFile):
             timing_part = (0, 0, 0)
         else:
             timing_part = (timing.st_ino, timing.st_size, timing.st_mtime_ns)
-        return (*base, *timing_part, *self._inputs_signature())
-
-    def _inputs_signature(self) -> tuple[int, ...]:
-        try:
-            stat = self._inputs.stat()
-        except OSError:
-            return (0, 0, 0)
-        return (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+        return (*base, *timing_part, *input_ledger_signature(self._inputs))
 
     def _ledger(self) -> Ledger:
-        signature = self._inputs_signature()
+        signature = input_ledger_signature(self._inputs)
         if signature != self._ledger_signature or self._ledger_data is None:
             self._ledger_data, self._ledger_signature = load_ledger(self._inputs), signature
         return self._ledger_data

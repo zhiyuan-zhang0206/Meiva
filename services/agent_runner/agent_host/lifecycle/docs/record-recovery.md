@@ -97,8 +97,10 @@ in the source observation until the full snapshot converges). The input
 ledger retains its original append-only observations. Readers verify a
 bound entry against its provider row digest or an unambiguous sent request.
 The scanner uses the repair's byte proof to translate a moved input for
-pickup ordering. A sent entry retains one locator per input key and equivalent content
-digest until a bound or dropped ledger entry supplies terminal evidence. The
+pickup ordering. An unproved legacy association is revoked in a durable
+local companion before its repair cut can commit. A sent entry retains one
+locator per input key and equivalent content digest until a bound or dropped
+ledger entry supplies terminal evidence. The
 seal records that evidence and retires the matching pending locators in one
 commit. A duplicate sent entry cannot reopen an already resolved input. Only
 the original parent interval supplies a bound entry to the reducer. A sidecar's
