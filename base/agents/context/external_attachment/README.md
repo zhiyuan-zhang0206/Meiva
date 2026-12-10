@@ -1,41 +1,27 @@
 # External attachment kernel
 
 An external process acting as a Meiva agent binds one borrowed identity into its
-own Python process. Two identities exist today: a **takeover lease** (a controller
-acting as an agent) and a **harness registration** (a provider runtime acting as
-an agent). They share identity admission and cleanup. A Native-state
-attachment can also provide a codec for plugin-state replay and flush.
+own Python process. The identity in use today is a **harness registration** (a
+provider runtime acting as an agent), implemented by
+`meiva/self/harness/attachment.py` (see
+[Harness attach](../../../../meiva/self/harness/docs/harness-attach.md) for the
+handle and what it proves).
 
-This package owns that shared half:
+This package owns the identity-independent half:
 
 | Step | What it does | Why it matters |
 |---|---|---|
 | refuse | a host runtime, an already-attached process and an exec turn are refused | one process, one borrowed identity |
 | boot | config, machine, database and client set | an independent attachment owns its clients; a nested one reuses the bound context |
-| Native replay | load the agent snapshot, apply the identity's plugin deltas under `applied_version` | a takeover continues native plugin state instead of resetting it |
-| admit | every SDK call passes one gate that revalidates the identity | an expired lease or a closed registration stops the process at its next action |
-| Native flush | write the delta back under optimistic version control | two attachments cannot silently overwrite each other |
+| admit | every SDK call passes one gate that revalidates the identity | an expired registration stops the process at its next action |
 | close | close admission, seal, deliver telemetry, detach, restore the prior context | a later cleanup error never replaces the first failure; an attachment that reused a bound context's clients owns no producer and delivers nothing |
 
-## Identity sources
-
-`IdentitySource` is the whole extension point: `require`, `validate`, `machine`,
-`agent_id`, `delta_version`, `merge_delta`. Implementations:
-
-- `meiva/impersonation/attachment.py` — the lease row, derived from
-  (agent, session, machine) and rechecked on every call.
-- `meiva/self/harness/attachment.py` — a harness registration handle (see
-  [Harness attach](../../../../meiva/self/harness/docs/harness-attach.md) for the handle and what it
-  proves).
+A subclass supplies `_prepare` and `_validate` (how its identity is proved) and
+the context hooks the sequence calls.
 
 ## Failure behaviour
 
-A refusal, an expired identity or a version conflict raises at the call site; the
-kernel never degrades to "an attachment that writes anyway". `close()` runs the
-same three cleanups in the same order for every identity, and preserves the first
-exception while attaching later ones as notes.
-
-When the Native compatibility codec reads a historical checkpoint, it skips root values
-whose exact type is in the retired checkpoint registry. The current state schema
-has no consumer for these values. Supported state, including messages, still
-loads through the normal allowlist.
+A refusal or an expired identity raises at the call site; the kernel never
+degrades to "an attachment that writes anyway". `close()` runs the same cleanups
+in the same order, and preserves the first exception while attaching later ones
+as notes.
