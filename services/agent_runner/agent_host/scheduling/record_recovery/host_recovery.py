@@ -20,7 +20,7 @@ from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Timers
-from base.daemon.round_loop import isolated_item
+from base.db.scan import INFRASTRUCTURE_ERRORS, isolated_item
 from base.events.live.bus import EventBus
 from base.lm.harness import HarnessBridge, TurnEngine
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES
@@ -182,38 +182,26 @@ class HostRecordRecovery:
         while True:
             try:
                 await self.recover_once()
-            except (DatabaseError, PoolTimeout) as exc:
-                logger.warning("record recovery pass deferred: {}", type(exc).__name__)
+            except INFRASTRUCTURE_ERRORS as exc:
+                logger.warning("record recovery pass deferred: {}: {}", type(exc).__name__, exc)
             await timers.asleep(interval)
 
     async def recover_once(self) -> None:
-        try:
-            changed = await self._recovery.scanner.wake_ids(self._machine)
-        except (DatabaseError, PoolTimeout, ValueError) as exc:
-            logger.warning("record recovery scan deferred: {}", type(exc).__name__)
-            changed = []
-        try:
-            opened = await self._launches.wake_ids(
-                self._machine, limit=_SCAN_PAGE, interval_s=_RESCAN_SECONDS
-            )
-        except (DatabaseError, PoolTimeout, ValueError) as exc:
-            logger.warning("record launch scan deferred: {}", type(exc).__name__)
-            opened = []
+        changed = await self._recovery.scanner.wake_ids(self._machine)
+        opened = await self._launches.wake_ids(
+            self._machine, limit=_SCAN_PAGE, interval_s=_RESCAN_SECONDS
+        )
         for agent_id in dict.fromkeys((*changed, *opened)):
             with isolated_item("record-recovery", f"agent {agent_id}"):
                 await self._recover_idle(agent_id)
-        try:
-            with isolated_item("record-recovery", "refresh announcements"):
-                await announce_refreshes(self._pool, self._bus, self._machine, _SCAN_PAGE)
-        except (DatabaseError, PoolTimeout) as exc:
-            logger.warning("record recovery refresh deferred: {}", type(exc).__name__)
+        await announce_refreshes(self._pool, self._bus, self._machine, _SCAN_PAGE)
 
     async def _recover_idle(self, agent_id: int) -> None:
         try:
             incarnation = await admit_record_writer(
                 self._pool, agent_id, self._machine, self._runtime_owner, home=self._home
             )
-        except (DatabaseError, PoolTimeout, StaleIncarnationError, ValueError) as exc:
+        except _OWNERSHIP_ERRORS as exc:
             logger.warning(
                 "idle record writer deferred for agent {}: {}", agent_id, type(exc).__name__
             )

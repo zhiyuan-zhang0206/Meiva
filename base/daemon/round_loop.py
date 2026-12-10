@@ -1,25 +1,18 @@
-"""The sequential round loop, the bounded per-item fan-out and the per-item isolation
-the resident service loops share (delivery watchdog, TTL reaper, schedule manager,
-the agent host's timeline and record workers, ...).
+"""Sequential resident rounds and bounded fan-out within a round.
 
-Each loop runs one round at a time, so an item can never be in two attempts at
-once: single flight needs no registry. Within a round the per-item work runs under
-a `TaskGroup` scoped to that round, bounded by a semaphore. A loop that walks
-durable records runs each under `isolated_item`, so one record's failure is
-logged and left for the next pass while `INFRASTRUCTURE_ERRORS` defer the pass
-(docs/daemon.md, "Per-item isolation in scanning loops").
+Item owners can use `base.db.scan.isolated_item` where a record can be retried
+independently. An infrastructure failure reaches the round, even through a
+fan-out TaskGroup.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Generator, Iterable
-from contextlib import contextmanager
-
-import psycopg
+from collections.abc import Awaitable, Callable, Iterable
 
 from base.daemon.loop_health import LoopProgress
+from base.db.scan import INFRASTRUCTURE_ERRORS
 
 _log = logging.getLogger("base.daemon.round_loop")
 
@@ -30,12 +23,6 @@ _BEAT_STEP_S = 15.0
 # in a row is a persistent fault rather than a blip, and the exit is bounded by
 # the supervisor's own restart budget.
 CONSECUTIVE_ROUND_FAILURE_LIMIT = 5
-
-
-INFRASTRUCTURE_ERRORS: tuple[type[Exception], ...] = (
-    psycopg.OperationalError,
-    psycopg.InterfaceError,
-)
 
 
 class RoundFailureLimitError(RuntimeError):
@@ -63,7 +50,7 @@ class RoundFailureBudget:
         self._failures = 0
 
     def failed(self, error: BaseException) -> None:
-        if isinstance(error, psycopg.OperationalError):
+        if isinstance(error, INFRASTRUCTURE_ERRORS):
             return
         self._failures += 1
         if self._failures < self._limit:
@@ -77,18 +64,6 @@ class RoundFailureBudget:
         raise RoundFailureLimitError(
             f"{self._name}: {self._failures} consecutive rounds failed"
         ) from error
-
-
-@contextmanager
-def isolated_item(loop: str, item: str) -> Generator[None]:
-    try:
-        yield
-    except INFRASTRUCTURE_ERRORS:
-        raise
-    except Exception as exc:
-        _log.warning(
-            "[%s] %s skipped this pass: %s: %s", loop, item, type(exc).__name__, exc, exc_info=exc
-        )
 
 
 async def sleep_with_progress(progress: LoopProgress, total_s: float) -> None:
@@ -117,7 +92,7 @@ async def run_rounds(
     while True:
         try:
             await one_round()
-        except* psycopg.OperationalError as group:
+        except* INFRASTRUCTURE_ERRORS as group:
             progress.mark_error(str(group.exceptions[0]))
             _log.warning("[%s] round skipped: database unavailable", name, exc_info=group)
         else:

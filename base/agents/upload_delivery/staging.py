@@ -26,6 +26,7 @@ from base.agents.upload_delivery.paths import agent_upload_dir, staged_path
 from base.agents.upload_delivery.storage import check_quota, lock_agent
 from base.api_contracts.agent_contract import AgentNotFound
 from base.db.rows import query_all, query_one
+from base.db.scan import isolated_item
 from base.db.transaction import ConnectionSource, write_transaction
 from base.host.db_authority.unit import UnitIdentity
 from base.host.private_storage import create_private_bytes
@@ -280,10 +281,18 @@ def sweep_unsent(
             "ORDER BY created_at LIMIT %s FOR UPDATE SKIP LOCKED",
             (Jsonb(unit.model_dump()), ttl_seconds, limit),
         )
+        removed = 0
         for swept in rows:
-            staged_path(Path(swept.storage_directory), swept.file_id).unlink(missing_ok=True)
-            conn.execute("DELETE FROM upload_staged_files WHERE file_id=%s", (swept.file_id,))
-    return len(rows)
+            with isolated_item("upload-staging", f"file {swept.file_id}"):
+                with conn.transaction():
+                    staged_path(Path(swept.storage_directory), swept.file_id).unlink(
+                        missing_ok=True
+                    )
+                    conn.execute(
+                        "DELETE FROM upload_staged_files WHERE file_id=%s", (swept.file_id,)
+                    )
+                removed += 1
+    return removed
 
 
 # meiva:note
@@ -312,14 +321,20 @@ def release_accepted(
             "ORDER BY s.created_at LIMIT %s FOR UPDATE OF s SKIP LOCKED",
             (Jsonb(unit.model_dump()), batch_id, batch_id, limit),
         )
+        removed = 0
         for released in rows:
-            staged_path(Path(released.storage_directory), released.file_id).unlink(missing_ok=True)
-            conn.execute(
-                "UPDATE upload_staged_files SET state='released', released_at=now() "
-                "WHERE file_id=%s",
-                (released.file_id,),
-            )
-    return len(rows)
+            with isolated_item("upload-staging", f"file {released.file_id}"):
+                with conn.transaction():
+                    staged_path(Path(released.storage_directory), released.file_id).unlink(
+                        missing_ok=True
+                    )
+                    conn.execute(
+                        "UPDATE upload_staged_files SET state='released', released_at=now() "
+                        "WHERE file_id=%s",
+                        (released.file_id,),
+                    )
+                removed += 1
+    return removed
 
 
 def claim_for_batch(

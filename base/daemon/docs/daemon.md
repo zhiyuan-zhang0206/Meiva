@@ -69,16 +69,16 @@ it has received a stop signal.
 
 ## Per-item isolation in scanning loops
 
-A loop that walks durable records (the agent host's usage and publication
-workers, record recovery) runs each record under `round_loop.isolated_item`. A
-record's own exception is logged with its reason, and the pass moves on to the
-next record. The record keeps its durable pending state, so a later pass retries
-it. Only `INFRASTRUCTURE_ERRORS` (an unreachable database or a broken connection)
-leave the item; the loop then defers the whole pass. Without the isolation one
-poison record escapes into the host's `TaskGroup`. The restarted process scans
-into it again within a minute, which loops forever whether the scan cursor is in
-memory or persisted. The supervisor's stable-run window (`HealthConfig.stable_run_s`)
-bounds a crash loop that still gets through.
+An independent record owns its own failure boundary. In a database-backed
+scan, `base.db.scan.isolated_item` logs the record identity and reason, then
+lets the next record run. Acquire or roll back each record's write transaction
+inside that boundary. Settle it only after its work succeeds, so a later scan
+can retry a skipped record. Database connection failures reach the round
+owner and cancellation reaches the task owner.
+
+The supervisor's stable-run window (`HealthConfig.stable_run_s`) keeps a
+startup crash loop on the restart ladder even if a replacement answers a
+health probe before it fails.
 
 Where a worker's records are ordered, the item is the ordered batch. The agent
 host's publication effects of one agent settle in order, and the first failure

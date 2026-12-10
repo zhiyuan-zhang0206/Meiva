@@ -22,6 +22,7 @@ from base.agents.upload_delivery.paths import STAGED_FILE_TTL_SECONDS
 from base.api_contracts.agent_contract import AgentNotFound
 from base.cluster.machine import MachineIdentityReader
 from base.db import Database
+from base.db.scan import INFRASTRUCTURE_ERRORS, isolated_item
 from base.events.live.announce import publish_agent_updated
 from base.events.live.bus import EventBus
 from gateway.http.middleware.stopping import is_stopping
@@ -134,7 +135,7 @@ class UploadRecovery:
         )
         async with asyncio.TaskGroup() as group:
             for request in requests:
-                group.create_task(self.copy(request))
+                group.create_task(self.copy_claimed(request))
         if not self.stopped.is_set():
             await self.native(
                 staging.release_accepted,
@@ -149,6 +150,10 @@ class UploadRecovery:
                 home=self.home,
                 ttl_seconds=STAGED_FILE_TTL_SECONDS,
             )
+
+    async def copy_claimed(self, request: ReceiveRequest) -> None:
+        with isolated_item("upload-delivery", f"batch {request.manifest.batch_id}"):
+            await self.copy(request)
 
     async def wake(self, agent_id: int, inbound_id: int) -> None:
         """Wake the target once after acceptance; a failure is logged and not retried.
@@ -192,6 +197,8 @@ class UploadRecovery:
             await self.failure(
                 request, terminal_failure(type(exc).__name__, str(exc), conflict=conflict)
             )
+        except INFRASTRUCTURE_ERRORS:
+            raise
         except Exception as exc:
             await self.failure(request, CopyFailure(type(exc).__name__, hold=False))
         else:

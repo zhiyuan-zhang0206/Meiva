@@ -222,6 +222,39 @@ async def test_reap_expired_shells_deletes_on_killed(
     assert "interrupting a running task" in message
 
 
+async def test_an_expired_shell_with_a_failed_claim_leaves_the_next_shell_reapable(
+    db_conn: psycopg.Connection,
+    reaper_pool: ConnectionPool,
+    *,
+    database_gate: ProcessDbGate,
+) -> None:
+    agent = _running_agent(db_conn, machine="macmini")
+    _insert_shell_row(db_conn, agent, 3, expires_at=_expired())
+    _insert_shell_row(db_conn, agent, 4, expires_at=_expired())
+    db_conn.execute("""
+        CREATE FUNCTION reject_one_shell_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE check_violation USING MESSAGE = 'shell row cannot be claimed';
+        END; $$;
+        CREATE TRIGGER reject_one_shell_claim BEFORE UPDATE ON agent_shell_ttls
+        FOR EACH ROW WHEN (OLD.session_id = 3) EXECUTE FUNCTION reject_one_shell_claim();
+        """)
+    db_conn.commit()
+
+    try:
+        with runner(db_conn, "macmini", lambda _call: _killed(interrupted=False)) as wire:
+            assert await _reap(reaper_pool, database_gate=database_gate) == [(agent, 4)]
+            assert await _reap(reaper_pool, database_gate=database_gate) == []
+
+        assert [call["payload"] for call in wire.calls] == [{"agent_id": agent, "session_id": 4}]
+        assert _rows(db_conn, agent) == [3]
+    finally:
+        db_conn.rollback()
+        db_conn.execute("DROP TRIGGER reject_one_shell_claim ON agent_shell_ttls")
+        db_conn.execute("DROP FUNCTION reject_one_shell_claim()")
+        db_conn.commit()
+
+
 async def test_reap_expired_shells_keeps_row_on_unreachable(
     db_conn: psycopg.Connection, reaper_pool: ConnectionPool, *, database_gate: ProcessDbGate
 ) -> None:

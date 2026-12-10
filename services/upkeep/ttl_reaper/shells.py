@@ -46,6 +46,7 @@ from base.daemon import round_loop
 from base.daemon.loop_health import LoopProgress
 from base.db import Database
 from base.db.rows import query_all
+from base.db.scan import isolated_item
 from base.db.transaction import write_transaction
 from base.events.live.bus import EventBus
 from ops.cluster import rpc as cluster_rpc
@@ -321,9 +322,10 @@ async def reap_expired_shells(
 
     async def reclaim_machine(batch: shell_plan.MachineBatch) -> None:
         for shell in batch.shells:
-            settled = await reclaim_row(pool, db, bus, batch.machine, shell, config, rpc)
-            if settled is not None:
-                reaped.append(settled)
+            with isolated_item("ttl-expired", f"agent {shell.agent_id} shell {shell.session_id}"):
+                settled = await reclaim_row(pool, db, bus, batch.machine, shell, config, rpc)
+                if settled is not None:
+                    reaped.append(settled)
             progress.beat()
 
     await round_loop.fan_out(
@@ -462,9 +464,10 @@ async def reap_stale_shells(
     absent = 0
 
     async def drop(row: ShellRow, machine: str, evidence: str) -> None:
-        if await asyncio.to_thread(delete_stale_row, pool, row):
-            dropped.append((row.agent_id, row.session_id))
-            emit_stale_dropped(row, machine=machine, evidence=evidence)
+        with isolated_item("ttl-stale", f"agent {row.agent_id} shell {row.session_id}"):
+            if await asyncio.to_thread(delete_stale_row, pool, row):
+                dropped.append((row.agent_id, row.session_id))
+                emit_stale_dropped(row, machine=machine, evidence=evidence)
 
     async def sweep_machine(probes: stale_plan.MachineProbes) -> None:
         nonlocal answered, deferred, absent

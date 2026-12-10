@@ -5,9 +5,8 @@ from functools import partial
 from uuid import UUID
 
 from psycopg import AsyncConnection
-from psycopg import Error as DatabaseError
 from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool, PoolTimeout
+from psycopg_pool import AsyncConnectionPool
 
 from base.agents.runtime_events.model import (
     MAX_SEAL_EFFECTS,
@@ -31,9 +30,9 @@ from base.api_contracts.usage import (
     UsageLedgerConflictError,
     UsageLedgerEntry,
 )
-from base.daemon.round_loop import isolated_item
 from base.db import Database
 from base.db.rows import aquery_all
+from base.db.scan import INFRASTRUCTURE_ERRORS, isolated_item
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.db.usage_ledger import read_usage_row, same_sealed_usage, sealed_usage_writer
 from base.lm.pricing.usage_snapshot import UsagePricing
@@ -242,7 +241,7 @@ async def run_usage_worker(
             while True:
                 try:
                     after = await reconcile_usage_page(pool, machine, after, settle)
-                except (DatabaseError, PoolTimeout) as exc:
+                except INFRASTRUCTURE_ERRORS as exc:
                     logger.warning("Timeline usage scan deferred: {}", type(exc).__name__)
                 await asyncio.sleep(interval)
     finally:

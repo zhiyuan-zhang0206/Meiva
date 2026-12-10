@@ -574,6 +574,60 @@ def test_due_claims_a_batch_once(
     assert batch_id not in [item.manifest.batch_id for item in second]
 
 
+def test_due_skips_a_malformed_manifest_and_claims_the_next_batch_once(
+    uploaded_agent: tuple[GatewayTestClient, int],
+    db_conn: psycopg.Connection,
+    *,
+    machine_identity: MachineIdentityReader,
+) -> None:
+    client, agent = uploaded_agent
+    bad = post(client, agent, key="poison")
+    good = post(client, agent, key="healthy")
+    assert (bad.status_code, good.status_code) == (202, 202)
+    bad_id, good_id = bad.json()["batch_id"], good.json()["batch_id"]
+    db_conn.execute("UPDATE upload_delivery_batches SET manifest='{}' WHERE batch_id=%s", (bad_id,))
+    db_conn.commit()
+
+    pool = client.app.state.db_pool
+    machine = machine_identity.name()
+    home = resolve_meiva_home()
+    requests = source.due(pool, local_machine=machine, home=home, claim_seconds=300)
+    assert [request.manifest.batch_id for request in requests] == [good_id]
+    assert source.due(pool, local_machine=machine, home=home, claim_seconds=300) == []
+    assert db_conn.execute(
+        "SELECT state FROM upload_delivery_batches WHERE batch_id=%s", (bad_id,)
+    ).fetchone() == ("pending",)
+
+
+def test_staging_cleanup_retains_a_poisoned_path_and_removes_the_next_draft(
+    uploaded_agent: tuple[GatewayTestClient, int],
+    db_conn: psycopg.Connection,
+    *,
+    machine_identity: MachineIdentityReader,
+) -> None:
+    client, agent = uploaded_agent
+    bad = stage(client, agent, key="poison-draft")
+    good = stage(client, agent, key="healthy-draft")
+    assert (bad.status_code, good.status_code) == (201, 201)
+    bad_id, good_id = bad.json()["file_id"], good.json()["file_id"]
+    row = db_conn.execute(
+        "SELECT storage_directory FROM upload_staged_files WHERE file_id=%s", (bad_id,)
+    ).fetchone()
+    assert row is not None
+    bad_path = staged_path(Path(row[0]), bad_id)
+    bad_path.unlink()
+    bad_path.mkdir()
+    db_conn.commit()
+
+    pool = client.app.state.db_pool
+    machine, home = machine_identity.name(), resolve_meiva_home()
+    assert staging.sweep_unsent(pool, local_machine=machine, home=home, ttl_seconds=0) == 1
+    assert staging.sweep_unsent(pool, local_machine=machine, home=home, ttl_seconds=0) == 0
+    assert db_conn.execute(
+        "SELECT file_id FROM upload_staged_files WHERE file_id=ANY(%s)", ([bad_id, good_id],)
+    ).fetchall() == [(bad_id,)]
+
+
 # meiva:note
 # Where a delivered copy lives for the agent in these tests: the agent's own workspace on the
 # machine the batch targets, under the cluster's configured directory name.

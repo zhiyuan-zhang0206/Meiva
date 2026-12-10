@@ -246,5 +246,5 @@ Native recovery treats an absent checkpoint row as missing evidence. A row that
 remains but cannot be rebuilt, because its delta ancestry is incomplete or a body
 does not decode, raises. That evidence can return when an archived chain is
 restored, so the effect stays pending: the consumer runs each effect under
-`base.daemon.round_loop.isolated_item`, which logs the skip with its reason and
+`base.db.scan.isolated_item`, which logs the skip with its reason and
 continues with the rest of the page.

@@ -16,6 +16,7 @@ from base.agents.messages.inbound import (
 )
 from base.agents.runtime_events.usage import usage_schema
 from base.db.rows import aquery_all
+from base.db.scan import isolated_item
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.events.live.bus import EventBus
 from base.events.live.projection import AgentUpdated
@@ -117,17 +118,20 @@ async def announce_refreshes(
             (machine, limit),
         )
     for entry in pending:
-        event = AgentUpdated(agent_id=entry.agent_id)
-        sent = await bus.publish_best_effort(event.model_dump_json(), context="record_recovery")
-        if sent is not None:
-            async with async_write_transaction(pool) as conn:
-                _ = await conn.execute(
-                    """
-                    DELETE FROM runtime_record_refresh_intents
-                    WHERE binding_id=%s AND source_kind=%s AND source_key=%s
-                    """,
-                    (entry.binding_id, entry.source_kind, entry.source_key),
-                )
+        with isolated_item(
+            "record-refresh", f"binding {entry.binding_id} source {entry.source_kind}"
+        ):
+            event = AgentUpdated(agent_id=entry.agent_id)
+            sent = await bus.publish_best_effort(event.model_dump_json(), context="record_recovery")
+            if sent is not None:
+                async with async_write_transaction(pool) as conn:
+                    _ = await conn.execute(
+                        """
+                        DELETE FROM runtime_record_refresh_intents
+                        WHERE binding_id=%s AND source_kind=%s AND source_key=%s
+                        """,
+                        (entry.binding_id, entry.source_kind, entry.source_key),
+                    )
 
 
 @dataclass(frozen=True, slots=True)

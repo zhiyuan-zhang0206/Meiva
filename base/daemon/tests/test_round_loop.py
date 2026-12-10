@@ -8,6 +8,7 @@ import pytest
 from base.clock.tests.fakes import system_clock
 from base.daemon import round_loop
 from base.daemon.loop_health import LoopProgress
+from base.db.scan import isolated_item
 
 # meiva:note
 # Generous ceiling for "the loop made the expected progress": it bounds a genuinely stuck
@@ -27,9 +28,12 @@ async def test_a_round_that_raises_ends_the_loop() -> None:
         await round_loop.run_rounds("t", _progress(), 0.01, one_round)
 
 
-async def test_an_unreachable_database_skips_the_round_and_the_loop_goes_on() -> None:
+@pytest.mark.parametrize("failure", [psycopg.OperationalError, psycopg.InterfaceError])
+async def test_an_unreachable_database_skips_the_round_and_the_loop_goes_on(
+    failure: type[psycopg.Error],
+) -> None:
     progress = _progress()
-    outcomes = [psycopg.OperationalError("db down"), None, None]
+    outcomes = [failure("db down"), None, None]
     seen = 0
     third_started = asyncio.Event()
 
@@ -184,7 +188,7 @@ def test_an_isolated_item_failure_is_logged_and_the_pass_goes_on(
 ) -> None:
     done: list[int] = []
     for item in (1, 2, 3):
-        with round_loop.isolated_item("t", f"item {item}"):
+        with isolated_item("t", f"item {item}"):
             if item == 2:
                 raise KeyError("poison")
             done.append(item)
@@ -199,5 +203,5 @@ def test_an_isolated_item_failure_is_logged_and_the_pass_goes_on(
 def test_an_infrastructure_failure_leaves_the_item_for_the_pass(
     error: type[psycopg.Error],
 ) -> None:
-    with pytest.raises(error), round_loop.isolated_item("t", "item 1"):
+    with pytest.raises(error), isolated_item("t", "item 1"):
         raise error("down")
