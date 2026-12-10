@@ -377,7 +377,13 @@ async def test_legacy_input_revocation_survives_the_recovery_seal(
         _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, source: PreparedSource
     ) -> TimelineSeal:
         if source.batch.repair is not None:
-            assert load_ledger(ledger).unproven == frozenset({("legacy", old_offset)})
+            assert not load_ledger(ledger).unproven
+            revoked = await _conn.execute(
+                "SELECT current_offset FROM runtime_record_input_bindings "
+                "WHERE binding_id=%s AND key=%s AND original_offset=%s",
+                (source.binding.binding_id, "legacy", old_offset),
+            )
+            assert await revoked.fetchone() == (None,)
             resumed.append(source.timeline_input_keys)
         return TimelineSeal()
 
@@ -453,3 +459,183 @@ def _assert_unlabelled_input(reader: AntigravityRecordFile, path: Path, offset: 
     assert raw is not None
     [hydrated] = [row for row in reader.enrich_sealed_rows(raw).rows if row.offset == offset]
     assert ROW_KEY not in hydrated.row
+
+
+def _legacy_bound_record(path: Path) -> tuple[bytes, dict[str, object], bytes]:
+    head = _line({"step_index": 1, "type": "GENERIC", "content": "original"})
+    sent: dict[str, object] = {
+        "step_index": 2,
+        "type": "USER_INPUT",
+        "status": "DONE",
+        "content": "<USER_REQUEST>\nkeep this input\n</USER_REQUEST>",
+        "created_at": "2026-12-10T17:55:02Z",
+    }
+    tail = _line({"step_index": 3, "type": "PLANNER_RESPONSE", "content": "settled reply"})
+    path.write_bytes(head + _line(sent) + tail)
+    ledger = inputs_path(path)
+    record_sent_input(
+        ledger,
+        key="legacy",
+        min_offset=len(head),
+        text_sha256=text_sha256("keep this input"),
+        image_count=0,
+    )
+    record_bound_inputs(ledger, {len(head): "legacy"})
+    return head, sent, tail
+
+
+@pytest.mark.parametrize("times", [2, 3])
+async def test_legacy_input_coordinates_compose_across_successive_repairs(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path, times: int
+) -> None:
+    path = tmp_path / "transcript_full.jsonl"
+    head, sent, rest = _legacy_bound_record(path)
+    ledger = inputs_path(path)
+    observations: list[tuple[tuple[int, str], ...]] = []
+
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, source: PreparedSource
+    ) -> TimelineSeal:
+        if source.batch.repair is not None:
+            assert not source.unproven_inputs
+            observations.append(source.timeline_input_keys)
+        return TimelineSeal()
+
+    owner, binding, worker = await _repair_worker(db_conn, aops_pool, path, "antigravity", project)
+    await worker.recover(owner, binding.machine)
+    for step in range(1, times + 1):
+        prefix = _line(
+            {"step_index": 1, "type": "GENERIC", "content": "original" + "x" * (42 * step)}
+        )
+        rest += _line(
+            {"step_index": step + 3, "type": "PLANNER_RESPONSE", "content": f"reply {step}"}
+        )
+        path.write_bytes(prefix + _line(sent) + rest)
+        await worker.recover(owner, binding.machine)
+        [proof] = load_ledger(ledger).locations
+        assert (proof.original_offset, proof.current_offset) == (len(head), len(prefix))
+        assert observations[-1] == ((len(prefix), "legacy"),)
+        assert _input_key_at(path, len(prefix)) == "legacy"
+        [stored] = db_conn.execute(
+            "SELECT current_offset,pending FROM runtime_record_input_bindings WHERE binding_id=%s",
+            (binding.binding_id,),
+        ).fetchall()
+        assert stored == (len(prefix), False)
+        db_conn.commit()
+    assert len(observations) == times
+
+
+@pytest.mark.parametrize(
+    "restored", [False, True], ids=["same-bytes-retry", "original-row-restored"]
+)
+async def test_legacy_input_revocation_is_rolled_back_with_the_repair(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path, restored: bool
+) -> None:
+    path = tmp_path / "transcript_full.jsonl"
+    head, sent, rest = _legacy_bound_record(path)
+    ledger = inputs_path(path)
+
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, _source: PreparedSource
+    ) -> TimelineSeal:
+        return TimelineSeal()
+
+    owner, binding, worker = await _repair_worker(db_conn, aops_pool, path, "antigravity", project)
+    await worker.recover(owner, binding.machine)
+    original = path.read_bytes()
+    old_offset = len(head)
+    assert _input_key_at(path, old_offset) == "legacy"
+    fresh = _line({"step_index": 4, "type": "PLANNER_RESPONSE", "content": "new reply"})
+    replaced = _line({**sent, "created_at": "2026-12-10T17:55:09Z"})
+    path.write_bytes(head + replaced + rest + fresh)
+    source = await _prepared_revocation(worker, owner, binding)
+
+    async def abort(
+        conn: psycopg.AsyncConnection, _source: PreparedSource, _rows: tuple[SourceCandidate, ...]
+    ) -> tuple[str, ...]:
+        staged = await conn.execute(
+            "SELECT current_offset,pending FROM runtime_record_input_bindings WHERE binding_id=%s",
+            (binding.binding_id,),
+        )
+        assert await staged.fetchone() == (None, True)
+        assert not load_ledger(ledger).unproven
+        raise RuntimeError("before cursor commit")
+
+    with pytest.raises(RuntimeError, match="before cursor commit"):
+        await worker.scanner.store.seal(owner, source, uuid4(), reduce=abort)
+    assert not load_ledger(ledger).unproven
+    assert db_conn.execute(
+        "SELECT current_offset,pending FROM runtime_record_input_bindings WHERE binding_id=%s",
+        (binding.binding_id,),
+    ).fetchone() == (old_offset, False)
+    assert db_conn.execute(
+        "SELECT complete_position FROM runtime_source_watermarks WHERE binding_id=%s",
+        (binding.binding_id,),
+    ).fetchone() == (len(original),)
+    db_conn.commit()
+    if restored:
+        path.write_bytes(original + fresh)
+    await worker.recover(owner, binding.machine)
+    assert _input_key_at(path, old_offset) == ("legacy" if restored else None)
+    assert bool(load_ledger(ledger).unproven) is not restored
+
+
+async def _prepared_revocation(
+    worker: OwnerRecordRecovery, owner: RuntimeIncarnation, binding: BindingSpec
+) -> PreparedSource:
+    for _ in range(4):
+        [prepared] = await worker.scanner.prepare(owner, binding.machine)
+        if prepared.unproven_inputs:
+            return prepared
+        assert prepared.batch.checkpoint is not None and not prepared.batch.checkpoint.complete
+        await worker.scanner.store.seal(owner, prepared, uuid4(), reduce=_no_effect)
+    raise AssertionError("record repair did not prepare a revocation")
+
+
+def _input_key_at(path: Path, offset: int) -> object:
+    row = AntigravityRecordFile(path).row_at(offset)
+    assert row is not None
+    return row.row.get(ROW_KEY)
+
+
+async def test_committed_input_revocation_publication_retries_without_new_record_bytes(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+) -> None:
+    path = tmp_path / "transcript_full.jsonl"
+    head, sent, rest = _legacy_bound_record(path)
+    ledger = inputs_path(path)
+
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, _source: PreparedSource
+    ) -> TimelineSeal:
+        return TimelineSeal()
+
+    owner, binding, worker = await _repair_worker(db_conn, aops_pool, path, "antigravity", project)
+    await worker.recover(owner, binding.machine)
+    fresh = _line({"step_index": 4, "type": "PLANNER_RESPONSE", "content": "new reply"})
+    path.write_bytes(head + _line({**sent, "created_at": "2026-12-10T17:55:09Z"}) + rest + fresh)
+    prepared = await _prepared_revocation(worker, owner, binding)
+
+    companion = ledger.with_suffix(".unproven.json")
+    saved = companion.with_suffix(".saved")
+    companion.rename(saved)
+    companion.mkdir()
+    try:
+        assert await worker.scanner.store.seal(owner, prepared, uuid4(), reduce=_no_effect)
+    finally:
+        companion.rmdir()
+        saved.rename(companion)
+
+    assert not load_ledger(ledger).unproven
+    assert _input_key_at(path, len(head)) is None
+    assert db_conn.execute(
+        "SELECT current_offset,pending FROM runtime_record_input_bindings WHERE binding_id=%s",
+        (binding.binding_id,),
+    ).fetchone() == (None, True)
+    db_conn.commit()
+    await worker.recover(owner, binding.machine)
+    assert load_ledger(ledger).unproven == frozenset({("legacy", len(head))})
+    assert db_conn.execute(
+        "SELECT pending FROM runtime_record_input_bindings WHERE binding_id=%s",
+        (binding.binding_id,),
+    ).fetchone() == (False,)

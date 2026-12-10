@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import json
+from asyncio import to_thread
 from collections.abc import Mapping
+from dataclasses import dataclass
 from hashlib import sha256
 from io import BufferedReader
 from pathlib import Path
+from uuid import UUID
 
+from psycopg import AsyncConnection
+
+from base.db.rows import aquery_all, aquery_one
+from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.lm.harness.antigravity.timing_store import (
     MAX_SIDECAR_BYTES,
     TimingRecord,
@@ -21,12 +28,16 @@ from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
     BoundInput,
     DroppedInput,
+    InputBindingLocation,
     InputBindingRef,
+    Ledger,
     SentInput,
+    answers,
     decode_ledger_entry,
+    input_row_digest,
     inputs_path,
     load_ledger,
-    record_unproven_inputs,
+    publish_input_locations,
 )
 from base.lm.harness.session.transcript.record_file import (
     Block,
@@ -230,25 +241,137 @@ def pin_timing_cut(main_path: Path, *, budget: ReadBudget) -> SourceCut:
         checkpoint = next_check
 
 
-def persist_ledger_revocations(prepared: PreparedSource) -> None:
-    record = Path(prepared.watermark.locator)
-    if prepared.batch.stamp != probe(record):
-        raise SourceUnprovenError("the record changed before its input revocations were persisted")
-    if record_unproven_inputs(inputs_path(record), prepared.unproven_inputs):
-        logger.warning(
-            "Antigravity input binding revoked after record repair could not prove its row",
-            event="antigravity_input_binding_unproven",
-            agent_id=prepared.binding.agent_id,
+@dataclass(frozen=True, slots=True)
+class PendingInputPublication:
+    binding_id: UUID
+    agent_id: int
+
+
+async def pending_input_publications(
+    conn: AsyncConnection, machine: str, limit: int, *, agent: int | None = None
+) -> list[PendingInputPublication]:
+    return await aquery_all(
+        conn,
+        PendingInputPublication,
+        """
+        SELECT DISTINCT b.binding_id,b.agent_id
+        FROM runtime_record_input_bindings i JOIN runtime_record_bindings b USING (binding_id)
+        WHERE i.pending AND b.machine=%s AND (%s::bigint IS NULL OR b.agent_id=%s)
+        ORDER BY b.binding_id LIMIT %s
+        """,
+        (machine, agent, agent, limit),
+    )
+
+
+async def committed_input_locations(
+    conn: AsyncConnection, binding_id: UUID
+) -> tuple[InputBindingLocation, ...]:
+    return tuple(
+        await aquery_all(
+            conn,
+            InputBindingLocation,
+            """
+        SELECT key,original_offset,current_offset,row_digest
+        FROM runtime_record_input_bindings WHERE binding_id=%s
+        ORDER BY original_offset,key
+        """,
+            (binding_id,),
         )
+    )
+
+
+async def stage_input_locations(conn: AsyncConnection, prepared: PreparedSource) -> None:
+    locations = prepared.input_locations
+    if not locations:
+        return
+    _ = await conn.execute(
+        """
+        INSERT INTO runtime_record_input_bindings AS old
+            (binding_id,key,original_offset,current_offset,row_digest)
+        SELECT %s,key,original_offset,current_offset,row_digest
+        FROM unnest(%s::text[],%s::bigint[],%s::bigint[],%s::text[])
+            AS binding(key,original_offset,current_offset,row_digest)
+        ON CONFLICT (binding_id,key,original_offset) DO UPDATE
+        SET current_offset=EXCLUDED.current_offset,row_digest=EXCLUDED.row_digest,pending=true
+        WHERE old.current_offset IS NOT NULL AND
+            (old.current_offset,old.row_digest) IS DISTINCT FROM
+            (EXCLUDED.current_offset,EXCLUDED.row_digest)
+        """,
+        (
+            prepared.binding.binding_id,
+            [item.key for item in locations],
+            [item.original_offset for item in locations],
+            [item.current_offset for item in locations],
+            [item.row_digest for item in locations],
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _LedgerPublication:
+    locator: str
+    agent_id: int
+
+
+async def publish_committed_input_locations(pool: AsyncConnectionSource, binding_id: UUID) -> bool:
+    async with async_write_transaction(pool) as conn:
+        binding = await aquery_one(
+            conn,
+            _LedgerPublication,
+            """
+            SELECT w.locator,b.agent_id FROM runtime_record_bindings b
+            JOIN runtime_source_watermarks w USING (binding_id)
+            WHERE b.binding_id=%s AND w.source_kind='record' AND EXISTS (
+                SELECT 1 FROM runtime_record_input_bindings i WHERE i.binding_id=b.binding_id AND i.pending
+            ) FOR UPDATE OF b
+            """,
+            (binding_id,),
+        )
+        if binding is None:
+            return True
+        locations = await committed_input_locations(conn, binding_id)
+        try:
+            revoked = await to_thread(
+                publish_input_locations, inputs_path(Path(binding.locator)), locations
+            )
+        except (OSError, ValueError) as exc:
+            logger.warning(
+                "Could not publish committed Antigravity input locations: {}", type(exc).__name__
+            )
+            return False
+        if revoked:
+            logger.warning(
+                "Antigravity input binding revoked after record repair could not prove its row",
+                event="antigravity_input_binding_unproven",
+                agent_id=binding.agent_id,
+            )
+        _ = await conn.execute(
+            "UPDATE runtime_record_input_bindings SET pending=false WHERE binding_id=%s AND pending",
+            (binding_id,),
+        )
+        return True
+
+
+async def publish_pending_input_locations(
+    pool: AsyncConnectionSource, pending: list[PendingInputPublication]
+) -> set[UUID]:
+    return {
+        item.binding_id
+        for item in pending
+        if not await publish_committed_input_locations(pool, item.binding_id)
+    }
 
 
 def agy_timeline_enrichments(
-    source: SourceWatermark, batch: FileBatch, budget: ReadBudget
+    source: SourceWatermark,
+    batch: FileBatch,
+    budget: ReadBudget,
+    committed: tuple[InputBindingLocation, ...] = (),
 ) -> tuple[
     tuple[tuple[int, str], ...],
     tuple[tuple[int, int], ...],
     tuple[FileRow, ...],
-    tuple[InputBindingRef, ...],
+    tuple[InputBindingLocation, ...],
 ]:
     path = Path(source.locator)
     record = AntigravityRecordFile(path)
@@ -256,17 +379,19 @@ def agy_timeline_enrichments(
     rows = _timeline_rows(batch)
     original_offsets = set(rows)
     try:
-        relocated, unproven = _moved_ledger_rows(path, source, batch, budget, rows)
+        ledger = _input_ledger_for_batch(path, batch, rows)
+        known = {item.ref: item for item in (*ledger.locations, *committed)}
+        changes = _moved_ledger_rows(path, source, batch, budget, rows, ledger, known)
         if not rows:
             _require_same_agy_snapshot(record, signature)
-            return (), (), (), unproven
+            return (), (), (), changes
         block = record.enrich_sealed_rows(
             Block(
                 source.complete_position,
                 batch.cut.position,
                 tuple(sorted(rows.values(), key=lambda row: row.offset)),
             ),
-            relocated=relocated,
+            locations=(*known.values(), *changes),
         )
     except (OSError, RecordReadBudgetError):
         if batch.repair is not None:
@@ -279,7 +404,16 @@ def agy_timeline_enrichments(
     relocated_inputs = tuple(
         rows[offset] for offset, _ in input_keys if offset not in original_offsets
     )
-    return input_keys, reasoning_ms, relocated_inputs, unproven
+    initial = _new_legacy_proofs(input_keys, rows, ledger, known) if batch.repair is None else ()
+    return input_keys, reasoning_ms, relocated_inputs, (*changes, *initial)
+
+
+def _input_ledger_for_batch(path: Path, batch: FileBatch, rows: Mapping[int, FileRow]) -> Ledger:
+    if batch.repair is not None or any(
+        row.row.get("type") == "USER_INPUT" for row in rows.values()
+    ):
+        return load_ledger(inputs_path(path), max_bytes=MAX_SCAN_BYTES)
+    return Ledger()
 
 
 def _require_same_agy_snapshot(
@@ -322,28 +456,81 @@ def _moved_ledger_rows(
     batch: FileBatch,
     budget: ReadBudget,
     rows: dict[int, FileRow],
-) -> tuple[dict[int, int | None], tuple[InputBindingRef, ...]]:
-    if batch.repair is None:
-        return {}, ()
-    ledger = load_ledger(inputs_path(path), max_bytes=MAX_SCAN_BYTES)
-    offsets = {item.offset for item in ledger.bound_entries()}
-    if not offsets:
-        return {}, ()
-    affected = _affected_legacy_bindings(
-        ledger.bound_entries(), source, batch.repair.anchor.position
+    ledger: Ledger,
+    known: Mapping[InputBindingRef, InputBindingLocation],
+) -> tuple[InputBindingLocation, ...]:
+    repair = batch.repair
+    if repair is None or not ledger.bound:
+        return ()
+    moved_inputs = {
+        move.old_start: _read_moved_input(path, move, budget)
+        for move in repair.moves
+        if move.input_row
+    }
+    for row in moved_inputs.values():
+        if row.end <= batch.cut.position:
+            rows[row.offset] = row
+    return _legacy_location_changes(
+        ledger,
+        known,
+        moved_inputs,
+        repair.anchor.position,
+        source.complete_position,
     )
-    relocated: dict[int, int | None] = dict.fromkeys(offset for _, offset in affected)
-    for move in batch.repair.moves:
-        if not move.input_row:
+
+
+def _legacy_location_changes(
+    ledger: Ledger,
+    known: Mapping[InputBindingRef, InputBindingLocation],
+    moved: Mapping[int, FileRow],
+    first: int,
+    last: int,
+) -> tuple[InputBindingLocation, ...]:
+    changes: list[InputBindingLocation] = []
+    for entry in ledger.bound_entries():
+        if entry.row_digest is not None:
             continue
-        if move.old_start in offsets:
-            relocated[move.old_start] = move.new_start
-        if move.new_start + move.length > batch.cut.position:
-            continue
-        rows[move.new_start] = _read_moved_input(path, move, budget)
-    return relocated, tuple(
-        ref for ref in affected if relocated[ref[1]] is None and ref not in ledger.unproven
+        current = known.get((entry.key, entry.offset))
+        coordinate = entry.offset if current is None else current.current_offset
+        if coordinate is not None and first <= coordinate < last:
+            candidate = moved.get(coordinate)
+            proved = _prove_legacy_move(ledger, entry, current, candidate)
+            changes.append(_location_of(entry.key, entry.offset, proved))
+    return tuple(changes)
+
+
+def _prove_legacy_move(
+    ledger: Ledger, entry: BoundInput, current: InputBindingLocation | None, row: FileRow | None
+) -> FileRow | None:
+    if row is None:
+        return None
+    if current is not None:
+        return row if current.row_digest == input_row_digest(row.row) else None
+    matches = any(
+        sent.key == entry.key and sent.min_offset <= entry.offset and answers(row.row, sent)
+        for sent in ledger.sent
     )
+    return row if matches else None
+
+
+def _new_legacy_proofs(
+    keys: tuple[tuple[int, str], ...],
+    rows: Mapping[int, FileRow],
+    ledger: Ledger,
+    known: Mapping[InputBindingRef, InputBindingLocation],
+) -> tuple[InputBindingLocation, ...]:
+    legacy = {(item.key, item.offset) for item in ledger.bound_entries() if item.row_digest is None}
+    return tuple(
+        _location_of(key, offset, rows[offset])
+        for offset, key in keys
+        if (key, offset) in legacy and (key, offset) not in known
+    )
+
+
+def _location_of(key: str, original: int, row: FileRow | None) -> InputBindingLocation:
+    if row is None:
+        return InputBindingLocation(key, original, None, None)
+    return InputBindingLocation(key, original, row.offset, input_row_digest(row.row))
 
 
 def _read_moved_input(path: Path, move: RecordMove, budget: ReadBudget) -> FileRow:
@@ -352,13 +539,3 @@ def _read_moved_input(path: Path, move: RecordMove, budget: ReadBudget) -> FileR
     if more or len(moved) != 1 or moved[0].content_digest != move.digest:
         raise SourceUnprovenError("a relocated Antigravity input row changed before sealing")
     return FileRow(move.new_start, end, moved[0].data)
-
-
-def _affected_legacy_bindings(
-    bindings: tuple[BoundInput, ...], source: SourceWatermark, first_unproved: int
-) -> tuple[InputBindingRef, ...]:
-    return tuple(
-        (item.key, item.offset)
-        for item in bindings
-        if item.row_digest is None and first_unproved <= item.offset < source.complete_position
-    )

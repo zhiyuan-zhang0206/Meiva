@@ -54,12 +54,28 @@ type InputBindingRef = tuple[str, int]
 
 
 @dataclass(frozen=True, slots=True)
+class InputBindingLocation:
+    key: str
+    original_offset: int
+    current_offset: int | None
+    row_digest: str | None
+
+    @property
+    def ref(self) -> InputBindingRef:
+        return self.key, self.original_offset
+
+
+@dataclass(frozen=True, slots=True)
 class Ledger:
     sent: tuple[SentInput, ...] = ()
     bound: Mapping[int, str] = field(default_factory=dict[int, str])
     dropped: tuple[str, ...] = ()
     bindings: tuple[BoundInput, ...] = ()
-    unproven: frozenset[InputBindingRef] = frozenset()
+    locations: tuple[InputBindingLocation, ...] = ()
+
+    @property
+    def unproven(self) -> frozenset[InputBindingRef]:
+        return frozenset(item.ref for item in self.locations if item.current_offset is None)
 
     def bound_entries(self) -> tuple[BoundInput, ...]:
         return self.bindings or tuple(BoundInput(key, offset) for offset, key in self.bound.items())
@@ -125,11 +141,11 @@ def load_ledger(path: Path, *, max_bytes: int | None = None) -> Ledger:
         {item.offset: item.key for item in entries},
         tuple(dropped),
         entries,
-        _read_unproven(path, max_bytes),
+        _read_input_locations(path, max_bytes),
     )
 
 
-def _unproven_path(path: Path) -> Path:
+def _input_locations_path(path: Path) -> Path:
     return path.with_suffix(".unproven.json")
 
 
@@ -142,44 +158,60 @@ def _file_signature(path: Path) -> tuple[int, int, int]:
 
 
 def input_ledger_signature(path: Path) -> tuple[int, ...]:
-    return (*_file_signature(path), *_file_signature(_unproven_path(path)))
+    return (*_file_signature(path), *_file_signature(_input_locations_path(path)))
 
 
-def _read_unproven(path: Path, max_bytes: int | None) -> frozenset[InputBindingRef]:
+def _read_input_locations(path: Path, max_bytes: int | None) -> tuple[InputBindingLocation, ...]:
     try:
-        raw = object_of(json.loads, _ledger_text(_unproven_path(path), max_bytes))
+        raw = object_of(json.loads, _ledger_text(_input_locations_path(path), max_bytes))
     except FileNotFoundError:
-        return frozenset()
+        return ()
     if not is_object_list(raw):
-        raise ValueError("invalid Antigravity input revocation file")
-    return frozenset(_unproven_ref(item) for item in raw)
+        raise ValueError("invalid Antigravity input binding locations")
+    return tuple(_read_location(item) for item in raw)
 
 
-def _unproven_ref(item: object) -> InputBindingRef:
-    if not is_object_list(item) or len(item) != 2:
-        raise ValueError("invalid Antigravity input revocation")
-    key, offset = item
-    if not isinstance(key, str) or (position := _count(offset)) is None:
-        raise ValueError("invalid Antigravity input revocation coordinates")
-    return key, position
+def _read_location(item: object) -> InputBindingLocation:
+    if not is_object_list(item) or len(item) not in (2, 4):
+        raise ValueError("invalid Antigravity input binding location")
+    key, original = item[:2]
+    if not isinstance(key, str) or (origin := _count(original)) is None:
+        raise ValueError("invalid Antigravity input binding identity")
+    current, digest = item[2:] if len(item) == 4 else (None, None)
+    if current is None and digest is None:
+        return InputBindingLocation(key, origin, None, None)
+    if (position := _count(current)) is None or not isinstance(digest, str) or len(digest) != 64:
+        raise ValueError("invalid Antigravity input binding coordinates")
+    return InputBindingLocation(key, origin, position, digest)
+
+
+def publish_input_locations(path: Path, entries: Sequence[InputBindingLocation]) -> int:
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        existing = {item.ref: item for item in _read_input_locations(path, None)}
+        revoked = {item.ref for item in existing.values() if item.current_offset is None}
+        updated = existing | {item.ref: item for item in entries if item.ref not in revoked}
+        if updated == existing:
+            return 0
+        payload = [
+            (item.key, item.original_offset, item.current_offset, item.row_digest)
+            for item in sorted(updated.values(), key=lambda item: item.ref)
+        ]
+        write_text_atomic(
+            _input_locations_path(path),
+            json.dumps(payload, separators=(",", ":")) + "\n",
+            mode=0o600,
+            sync_parent=True,
+        )
+        return sum(
+            item.current_offset is None for item in entries if item != existing.get(item.ref)
+        )
 
 
 def record_unproven_inputs(path: Path, entries: Sequence[InputBindingRef]) -> int:
-    with path.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        ledger = load_ledger(path)
-        legacy = {
-            (item.key, item.offset) for item in ledger.bound_entries() if item.row_digest is None
-        }
-        remembered = ledger.unproven | legacy.intersection(entries)
-        if remembered != ledger.unproven:
-            write_text_atomic(
-                _unproven_path(path),
-                json.dumps(sorted(remembered), separators=(",", ":")) + "\n",
-                mode=0o600,
-                sync_parent=True,
-            )
-        return len(remembered) - len(ledger.unproven)
+    return publish_input_locations(
+        path, [InputBindingLocation(key, offset, None, None) for key, offset in entries]
+    )
 
 
 def _ledger_text(path: Path, max_bytes: int | None) -> str:
@@ -350,13 +382,12 @@ class _InputRows:
         matches = self.by_digest.get(digest, ())
         return {preferred} if preferred in matches else set(matches)
 
-    def sent_matches(self, sent: Sequence[SentInput], moved: int | None) -> set[int]:
+    def sent_matches(self, sent: Sequence[SentInput]) -> set[int]:
         return {
             offset
             for item in sent
             for offset, signature in self.by_text.get(item.text_sha256, ())
-            if (offset == moved if moved is not None else offset >= item.min_offset)
-            and _matches_answer(signature, item)
+            if offset >= item.min_offset and _matches_answer(signature, item)
         }
 
 
@@ -370,36 +401,26 @@ def _bound_matches(
     indexed: _InputRows,
     binding: BoundInput,
     sent: Sequence[SentInput],
-    relocated: Mapping[int, int | None],
     minimum: int,
 ) -> _BoundMatches:
-    moved = relocated.get(binding.offset)
     if binding.row_digest is not None:
-        if moved is None:
-            return _BoundMatches(indexed.digest_matches(binding.row_digest, binding.offset))
-        proven = moved in indexed.by_digest.get(binding.row_digest, ())
-        return _BoundMatches({moved} if proven else set())
+        return _BoundMatches(indexed.digest_matches(binding.row_digest, binding.offset))
     eligible = [item for item in sent if item.min_offset <= binding.offset]
-    matches = indexed.sent_matches(eligible, moved)
-    covered = binding.offset not in relocated and all(
-        item.min_offset >= minimum for item in eligible
+    return _BoundMatches(
+        indexed.sent_matches(eligible), all(item.min_offset >= minimum for item in eligible)
     )
-    return _BoundMatches(matches, moved is not None or covered)
 
 
 def verified_bound_inputs(
     rows: Sequence[tuple[int, Mapping[str, object]]],
     ledger: Ledger,
     *,
-    relocated: Mapping[int, int | None] | None = None,
     blocked: set[int] | None = None,
     minimum_covered: int = 0,
 ) -> dict[int, str]:
     if not rows or not ledger.bound:
         return {}
-    claimed, withheld, rejected = _collect_binding_claims(
-        rows, ledger, relocated or {}, minimum_covered
-    )
+    claimed, withheld, rejected = _collect_binding_claims(rows, ledger, minimum_covered)
     if blocked is not None:
         blocked.update(withheld)
     if rejected or withheld:
@@ -410,10 +431,19 @@ def verified_bound_inputs(
     return {offset: next(iter(keys)) for offset, keys in claimed.items() if offset not in withheld}
 
 
+def _effective_binding(
+    entry: BoundInput, location: InputBindingLocation | None
+) -> BoundInput | None:
+    if location is None:
+        return entry
+    if location.current_offset is None:
+        return None
+    return BoundInput(entry.key, location.current_offset, location.row_digest)
+
+
 def _collect_binding_claims(
     rows: Sequence[tuple[int, Mapping[str, object]]],
     ledger: Ledger,
-    relocated: Mapping[int, int | None],
     minimum: int,
 ) -> tuple[dict[int, set[str]], set[int], bool]:
     indexed = _InputRows.index(rows)
@@ -425,10 +455,13 @@ def _collect_binding_claims(
     claimed: dict[int, set[str]] = {}
     withheld: set[int] = set()
     rejected = False
-    for binding in ledger.bound_entries():
-        if (binding.key, binding.offset) in ledger.unproven:
+    known = {item.ref: item for item in ledger.locations}
+    for entry in ledger.bound_entries():
+        original = entry.key, entry.offset
+        binding = _effective_binding(entry, known.get(original))
+        if binding is None:
             continue
-        match = _bound_matches(indexed, binding, sent.get(binding.key, ()), relocated, minimum)
+        match = _bound_matches(indexed, binding, sent.get(binding.key, ()), minimum)
         if match.cover_proved and len(match.offsets) == 1:
             claimed.setdefault(next(iter(match.offsets)), set()).add(binding.key)
         else:

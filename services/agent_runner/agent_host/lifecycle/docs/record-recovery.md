@@ -96,9 +96,12 @@ original planner row in bounded entry and byte chunks (persisting chunk progress
 in the source observation until the full snapshot converges). The input
 ledger retains its original append-only observations. Readers verify a
 bound entry against its provider row digest or an unambiguous sent request.
-The scanner uses the repair's byte proof to translate a moved input for
-pickup ordering. An unproved legacy association is revoked in a durable
-local companion before its repair cut can commit. A sent entry retains one
+The scanner translates each legacy input's current committed coordinate
+through the next repair for pickup ordering. Revocations and location
+changes commit with the repair cut. The runner then publishes the
+committed state beside the input ledger. Pending publication remains
+eligible for retry, even when the provider file receives no new bytes.
+A sent entry retains one
 locator per input key and equivalent content digest until a bound or dropped
 ledger entry supplies terminal evidence. The
 seal records that evidence and retires the matching pending locators in one

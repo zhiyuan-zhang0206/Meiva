@@ -8,7 +8,7 @@ from uuid import UUID
 
 from base.agents.runtime_events.pending_publication import PendingPublication
 from base.agents.runtime_events.timing import BlockIdentity
-from base.lm.harness.antigravity.transcript.input_store import InputBindingRef
+from base.lm.harness.antigravity.transcript.input_store import InputBindingLocation, InputBindingRef
 from base.lm.harness.session.transcript.record_file import FileRow
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     FileBatch,
@@ -114,7 +114,11 @@ class PreparedSource:
     timeline_pending: tuple[tuple[TimelinePending, SourceCandidate], ...] = ()
     timeline_waiting: tuple[TimelinePending, ...] = ()
     timeline_relocated_inputs: tuple[FileRow, ...] = ()
-    unproven_inputs: tuple[InputBindingRef, ...] = ()
+    input_locations: tuple[InputBindingLocation, ...] = ()
+
+    @property
+    def unproven_inputs(self) -> tuple[InputBindingRef, ...]:
+        return tuple(item.ref for item in self.input_locations if item.current_offset is None)
 
 
 _TIMELINE_PENDING_PREFIX = "timeline-row:"

@@ -1,6 +1,5 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
-from asyncio import to_thread
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from hashlib import sha256
@@ -44,7 +43,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     IDENTITY_PREFIX,
     SourceCandidate,
     SourceCut,
-    SourceUnprovenError,
     record_bytes_key,
     record_fact_key,
 )
@@ -61,7 +59,8 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import (
-    persist_ledger_revocations,
+    publish_committed_input_locations,
+    stage_input_locations,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.usage_records import (
     PendingRecordUsage,
@@ -248,14 +247,14 @@ class RecordStore:
     ) -> bool:
         binding = prepared.binding
         _ = incarnation.require_agent(binding.agent_id)
-        if prepared.unproven_inputs:
-            await self._persist_ledger_revocations(incarnation, prepared, seal_id, timeline_batch)
         committed = await self._commit_record(
             incarnation, prepared, seal_id, reduce, timeline_batch
         )
         if committed is None:
             return False
         timeline, usage, audit = committed
+        if prepared.input_locations:
+            _ = await publish_committed_input_locations(self.pool, binding.binding_id)
         if audit is not None:
             emit_prepared(audit)
         if self._observations is not None:
@@ -282,25 +281,6 @@ class RecordStore:
             await self._settle_usage_after_commit(incarnation, binding.machine, usage)
         return True
 
-    async def _persist_ledger_revocations(
-        self,
-        incarnation: RuntimeIncarnation,
-        prepared: PreparedSource,
-        seal_id: UUID,
-        timeline_batch: SealBatch | None,
-    ) -> None:
-        async with async_write_transaction(self.pool) as conn:
-            await require_writer(conn, incarnation, prepared.binding.machine, self._guard)
-            if await _already_sealed(
-                conn, prepared, seal_id, _timeline_digest(prepared, timeline_batch)
-            ):
-                return
-            await _require_current(conn, prepared.binding, prepared.watermark)
-        try:
-            await to_thread(persist_ledger_revocations, prepared)
-        except (OSError, SourceUnprovenError) as exc:
-            raise StaleSourceError("input revocation was not persisted before sealing") from exc
-
     async def _commit_record(
         self,
         incarnation: RuntimeIncarnation,
@@ -324,6 +304,7 @@ class RecordStore:
                 return None
             await _require_current(conn, prepared.binding, prepared.watermark)
             audit = await _stage_repair(conn, prepared)
+            await stage_input_locations(conn, prepared)
             ledger_pending = await reconcile_ledger(conn, prepared)
             fresh = await _stage_facts(conn, prepared)
             pending = await reduce(conn, prepared, fresh)
@@ -506,8 +487,8 @@ def _batch_digest(prepared: PreparedSource) -> str:
     digest = sha256(repr(observation).encode())
     if prepared.timeline_waiting:
         digest.update(repr(tuple(ref.ref() for ref in prepared.timeline_waiting)).encode())
-    if prepared.unproven_inputs:
-        digest.update(repr(prepared.unproven_inputs).encode())
+    if prepared.input_locations:
+        digest.update(repr(prepared.input_locations).encode())
     if batch.repair is not None:
         digest.update(repr(batch.repair).encode())
     if prepared.timeline_input_keys:

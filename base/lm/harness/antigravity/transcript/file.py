@@ -15,6 +15,7 @@ from base.lm.harness.antigravity.timing_store import (
 from base.lm.harness.antigravity.transcript.input_store import (
     MAX_SCAN_BYTES,
     ROW_KEY,
+    InputBindingLocation,
     Ledger,
     SentInput,
     answers,
@@ -43,8 +44,15 @@ _QUOTE_MATCH_CHECKS = 4096
 
 
 class AntigravityRecordFile(RecordFile):
-    def __init__(self, path: Path, scan_bytes: int = MAX_SCAN_BYTES) -> None:
+    def __init__(
+        self,
+        path: Path,
+        scan_bytes: int = MAX_SCAN_BYTES,
+        *,
+        committed_inputs: Sequence[InputBindingLocation] = (),
+    ) -> None:
         super().__init__(path)
+        self._committed_inputs = committed_inputs
         self._scan_bytes = scan_bytes
         self._record = path
         self._timings = timing_path(path)
@@ -79,8 +87,19 @@ class AntigravityRecordFile(RecordFile):
     def _ledger(self) -> Ledger:
         signature = input_ledger_signature(self._inputs)
         if signature != self._ledger_signature or self._ledger_data is None:
-            self._ledger_data, self._ledger_signature = load_ledger(self._inputs), signature
+            self._ledger_data, self._ledger_signature = self._load_input_ledger(), signature
         return self._ledger_data
+
+    def _load_input_ledger(
+        self, max_bytes: int | None = None, *, staged: Sequence[InputBindingLocation] = ()
+    ) -> Ledger:
+        ledger = load_ledger(self._inputs, max_bytes=max_bytes)
+        if not self._committed_inputs and not staged:
+            return ledger
+        locations = {
+            item.ref: item for item in (*ledger.locations, *self._committed_inputs, *staged)
+        }
+        return replace(ledger, locations=tuple(locations.values()))
 
     def _bindings(self, block: Block, ledger: Ledger) -> Mapping[int, str]:
         blocked: set[int] = set()
@@ -103,16 +122,12 @@ class AntigravityRecordFile(RecordFile):
         block: Block,
         ledger: Ledger,
         blocked: set[int],
-        *,
-        relocated: Mapping[int, int | None] | None = None,
     ) -> dict[int, str]:
         inputs = [file for file in block.rows if file.row.get("type") == "USER_INPUT"]
         if not inputs or not ledger.bound:
             return {}
         rows, minimum = self._binding_window(block, ledger, inputs)
-        verified = verified_bound_inputs(
-            rows, ledger, blocked=blocked, minimum_covered=minimum, relocated=relocated
-        )
+        verified = verified_bound_inputs(rows, ledger, blocked=blocked, minimum_covered=minimum)
         return {file.offset: verified[file.offset] for file in inputs if file.offset in verified}
 
     def _binding_window(
@@ -135,7 +150,12 @@ class AntigravityRecordFile(RecordFile):
 
     @staticmethod
     def _could_match_legacy(ledger: Ledger, inputs: Sequence[FileRow]) -> bool:
-        legacy = {item.key for item in ledger.bound_entries() if item.row_digest is None}
+        proved = {item.ref for item in ledger.locations}
+        legacy = {
+            item.key
+            for item in ledger.bound_entries()
+            if item.row_digest is None and (item.key, item.offset) not in proved
+        }
         return any(
             sent.key in legacy and any(answers(file.row, sent) for file in inputs)
             for sent in ledger.sent
@@ -197,7 +217,7 @@ class AntigravityRecordFile(RecordFile):
         content = file.row.get("content")
         if file.row.get("type") != "USER_INPUT" or not isinstance(content, str):
             return None
-        ledger = load_ledger(self._inputs, max_bytes=_QUOTE_LEDGER_BYTES)
+        ledger = self._load_input_ledger(_QUOTE_LEDGER_BYTES)
         blocked: set[int] = set()
         bound = self._verified_bindings(Block(file.offset, file.end, (file,)), ledger, blocked)
         if file.offset in bound or file.offset in blocked:
@@ -239,7 +259,7 @@ class AntigravityRecordFile(RecordFile):
 
     @override
     def enrich_sealed_rows(
-        self, block: Block, *, relocated: Mapping[int, int | None] | None = None
+        self, block: Block, *, locations: Sequence[InputBindingLocation] = ()
     ) -> Block:
         inputs = frozenset(
             file.offset for file in block.rows if file.row.get("type") == "USER_INPUT"
@@ -247,13 +267,13 @@ class AntigravityRecordFile(RecordFile):
         if not inputs:
             return self._enrich(block, bound={})
         try:
-            ledger = load_ledger(self._inputs, max_bytes=MAX_SCAN_BYTES)
+            ledger = self._load_input_ledger(MAX_SCAN_BYTES, staged=locations)
         except (ValueError, RecursionError):
             return self._enrich(replace(block, unavailable_offsets=inputs), bound={})
         rows = [(file.offset, file.row) for file in block.rows if file.offset in inputs]
         pending = [sent for sent in unbound_inputs(ledger) if sent.min_offset >= block.start]
         blocked: set[int] = set()
-        bound = self._verified_bindings(block, ledger, blocked, relocated=relocated)
+        bound = self._verified_bindings(block, ledger, blocked)
         return self._enrich(block, bound=resolve_unbound(rows, bound, pending, blocked=blocked))
 
     def row_at(self, offset: int) -> FileRow | None:

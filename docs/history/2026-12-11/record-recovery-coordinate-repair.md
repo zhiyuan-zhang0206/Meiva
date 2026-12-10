@@ -41,3 +41,13 @@ beside the input ledger as a monotone set. Its atomic durable write
 precedes the database cut, so every reader uses the same rejection after
 a successful seal. A retry of the seal does not rewrite an existing
 revocation. The original input ledger bytes remain unchanged.
+
+The next review superseded writing a revocation before the database
+transaction. A rollback followed by restoration of the original provider
+row otherwise left a permanent local denial. Each legacy bound entry
+now has a committed current location or revocation. Each repair composes
+that location with its own byte mapping and commits the result with the
+cursor. Committed state is published to the reader's local companion
+afterward and retried by the scanner if publication is interrupted.
+Database-backed record and quote readers also load the authoritative
+state while local publication is pending.

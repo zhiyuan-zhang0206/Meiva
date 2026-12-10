@@ -10,6 +10,7 @@ from uuid import UUID
 from base.agents.runtime_events.usage import unsealed_bindings
 from base.clock import Timers
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
+from base.lm.harness.antigravity.transcript.input_store import InputBindingLocation
 from base.lm.harness.registry import SessionRecord
 from base.lm.harness.session.transcript.record_file import FileRow, RecordReadBudgetError
 from base.log import logger
@@ -61,6 +62,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import (
     agy_timeline_enrichments,
+    committed_input_locations,
+    pending_input_publications,
+    publish_pending_input_locations,
     read_input_ledger,
     read_timings,
 )
@@ -158,11 +162,12 @@ class RecordRecovery:
             if not await available(conn):
                 return []
             pending = await pending_usage_agents(conn, machine, self._limit)
+            ledger = await pending_input_publications(conn, machine, self._limit)
             sources = await sources_for(conn, [binding.binding_id for binding in bindings])
             usage = await unsealed_bindings(conn, [binding.binding_id for binding in bindings])
         grouped = _group_sources(sources)
         changed = await asyncio.to_thread(_changed_agents, bindings, grouped, usage)
-        return list(dict.fromkeys((*pending, *changed)))
+        return list(dict.fromkeys((*pending, *(item.agent_id for item in ledger), *changed)))
 
     async def prepare(
         self,
@@ -176,15 +181,17 @@ class RecordRecovery:
             if not await available(conn):
                 return []
             bindings = await bindings_for(conn, incarnation.agent_id, machine)
-            if frozen is not None:
-                lease = incarnation.write_lease
-                bindings = [
-                    item for item in bindings if lease is not None and item.epoch == lease.epoch
-                ]
-            if epoch is not None:
-                bindings = [item for item in bindings if item.epoch == epoch]
+            bindings = _bindings_in_scope(bindings, incarnation, frozen=frozen, epoch=epoch)
             sources = await sources_for(conn, [binding.binding_id for binding in bindings])
             usage = await unsealed_bindings(conn, [binding.binding_id for binding in bindings])
+            ledger = await pending_input_publications(
+                conn, machine, self._limit, agent=incarnation.agent_id
+            )
+        grouped = _group_sources(sources)
+        blocked = await publish_pending_input_locations(self.store.pool, ledger)
+        if blocked and frozen is not None:
+            raise SourceUnprovenError("the departing record has unpublished input locations")
+        bindings = [binding for binding in bindings if binding.binding_id not in blocked]
 
         repairs: list[tuple[RecoveryBinding, SourceWatermark, SourcePrefixError]] = []
 
@@ -193,7 +200,7 @@ class RecordRecovery:
                 require_frozen_sources(frozen)
             result = self._prepare_all(
                 bindings,
-                _group_sources(sources),
+                grouped,
                 usage,
                 repairs=None if frozen is not None else repairs,
             )
@@ -203,23 +210,42 @@ class RecordRecovery:
 
         prepared = await asyncio.to_thread(prepare_sources)
         for binding, source, error in repairs:
-            async with self.store.pool.connection() as conn:
-                witnesses = await row_witnesses(conn, source)
-            try:
-                _, fixed = await asyncio.to_thread(
-                    self._prepare_binding_source,
-                    binding,
-                    source,
-                    source,
-                    usage=binding.binding_id in usage,
-                    recovery=(witnesses, str(error)),
-                )
-            except AmbiguousRecordDigestError as exc:
-                await self.store.audit_ambiguous_digest(incarnation, binding, source, str(exc))
-                continue
+            fixed = await self._prepare_repair(
+                incarnation, binding, source, error, usage=binding.binding_id in usage
+            )
             if fixed is not None:
                 prepared.append(fixed)
         return prepared
+
+    async def _prepare_repair(
+        self,
+        incarnation: RuntimeIncarnation,
+        binding: RecoveryBinding,
+        source: SourceWatermark,
+        error: SourcePrefixError,
+        *,
+        usage: bool,
+    ) -> PreparedSource | None:
+        async with self.store.pool.connection() as conn:
+            witnesses = await row_witnesses(conn, source)
+            locations = (
+                await committed_input_locations(conn, binding.binding_id)
+                if binding.harness == "antigravity"
+                else ()
+            )
+        try:
+            _, fixed = await asyncio.to_thread(
+                self._prepare_binding_source,
+                binding,
+                source,
+                source,
+                usage=usage,
+                recovery=(witnesses, str(error), locations),
+            )
+        except AmbiguousRecordDigestError as exc:
+            await self.store.audit_ambiguous_digest(incarnation, binding, source, str(exc))
+            return None
+        return fixed
 
     def _prepare_all(
         self,
@@ -270,7 +296,7 @@ class RecordRecovery:
         usage: bool,
         verify_prefix: bool = False,
         repairs: list[tuple[RecoveryBinding, SourceWatermark, SourcePrefixError]] | None = None,
-        recovery: tuple[list[RowWitness], str] | None = None,
+        recovery: tuple[list[RowWitness], str, tuple[InputBindingLocation, ...]] | None = None,
     ) -> tuple[bool, PreparedSource | None]:
         key = (binding.binding_id, source.source_kind)
         try:
@@ -412,7 +438,7 @@ class RecordRecovery:
         usage: bool,
         verify_prefix: bool = False,
         repairable: bool = False,
-        recovery: tuple[list[RowWitness], str] | None = None,
+        recovery: tuple[list[RowWitness], str, tuple[InputBindingLocation, ...]] | None = None,
     ) -> PreparedSource | None:
         signature = _signature(main, source)
         if not _should_prepare(source, signature, usage=usage, verify_prefix=verify_prefix):
@@ -426,8 +452,8 @@ class RecordRecovery:
             if routed is None:
                 return None
             batch = routed
-        timeline_input_keys, timeline_reasoning_ms, relocated_inputs, unproven_inputs = (
-            agy_timeline_enrichments(source, batch, self._budget)
+        timeline_input_keys, timeline_reasoning_ms, relocated_inputs, input_locations = (
+            agy_timeline_enrichments(source, batch, self._budget, recovery[2] if recovery else ())
             if source.source_kind == RECORD
             and binding.state == "active"
             and binding.harness == "antigravity"
@@ -453,7 +479,7 @@ class RecordRecovery:
             pending,
             waiting,
             relocated_inputs,
-            unproven_inputs,
+            input_locations,
         )
 
     def _read_with_pending(
@@ -463,7 +489,7 @@ class RecordRecovery:
         source: SourceWatermark,
         *,
         repairable: bool,
-        recovery: tuple[list[RowWitness], str] | None,
+        recovery: tuple[list[RowWitness], str, tuple[InputBindingLocation, ...]] | None,
     ) -> tuple[
         FileBatch,
         bool,
@@ -471,7 +497,7 @@ class RecordRecovery:
         tuple[TimelinePending, ...],
     ]:
         if recovery is not None:
-            witnesses, reason = recovery
+            witnesses, reason, _locations = recovery
             batch, pending, waiting = reanchor_source(
                 binding, source, witnesses, self._budget, reason
             )
@@ -626,6 +652,21 @@ def _read_extent(source: SourceWatermark) -> tuple[int | None, str | None]:
     if source.complete_position < source.handoff_end:
         return source.handoff_end, source.handoff_anchor_digest
     return source.range_end, source.end_anchor_digest
+
+
+def _bindings_in_scope(
+    bindings: list[RecoveryBinding],
+    incarnation: RuntimeIncarnation,
+    *,
+    frozen: FrozenSources | None,
+    epoch: int | None,
+) -> list[RecoveryBinding]:
+    if frozen is not None:
+        lease = incarnation.write_lease
+        bindings = [item for item in bindings if lease is not None and item.epoch == lease.epoch]
+    if epoch is not None:
+        bindings = [item for item in bindings if item.epoch == epoch]
+    return bindings
 
 
 def _group_sources(sources: list[SourceWatermark]) -> dict[UUID, dict[str, SourceWatermark]]:
