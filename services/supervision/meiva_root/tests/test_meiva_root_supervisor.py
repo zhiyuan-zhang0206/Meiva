@@ -24,7 +24,12 @@ from services.supervision.meiva_root.tests.slices import clock_over, system_cloc
 _CHILD = Path(__file__).with_name("child_unit.py")
 
 
-def root(tmp_path: Path, *scenario: str, env: tuple[tuple[str, str], ...] = ()) -> Supervisor:
+def root(
+    tmp_path: Path,
+    *scenario: str,
+    env: tuple[tuple[str, str], ...] = (),
+    config: SupervisorConfig | None = None,
+) -> Supervisor:
     unit = UnitManifest(
         "worker",
         (sys.executable, "-u", str(_CHILD), *scenario),
@@ -36,7 +41,7 @@ def root(tmp_path: Path, *scenario: str, env: tuple[tuple[str, str], ...] = ()) 
         UnitRegistry([unit]),
         environ=dict(os.environ),
         run_dir=tmp_path,
-        config=SupervisorConfig(stop_timeout_s=0.2),
+        config=config or SupervisorConfig(stop_timeout_s=0.2),
         clock=system_clock(),
         root_pid=os.getpid(),
     )
@@ -161,28 +166,36 @@ async def test_normal_stop_signals_the_known_live_group(tmp_path: Path) -> None:
         await owner.shutdown()
 
 
-async def test_unexpected_exit_can_be_replaced_without_custody_reconciliation(
-    tmp_path: Path,
+async def test_unexpected_exit_locates_the_child_output_and_replacement_rotates_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     trigger = tmp_path / "exit"
+    log = tmp_path / "logs" / "worker" / "output.log"
     owner = root(
         tmp_path,
-        "wait_for_file",
+        "write_streams_then_wait",
         str(trigger),
+        config=SupervisorConfig(stop_timeout_s=0.2, unit_log_max_bytes=1),
     )
     await owner.start()
-    old = (await row(owner))["pid"]
-    trigger.touch()
-    generation = owner._units["worker"].generation
-    assert generation is not None
-    await asyncio.wait_for(generation.exited.wait(), 5)
-    assert owner._units["worker"].generation is None
-    assert owner.revival_deferral("worker") is None
-    trigger.unlink()
     try:
+        old = (await row(owner))["pid"]
+        trigger.touch()
+        generation = owner._units["worker"].generation
+        assert generation is not None
+        await asyncio.wait_for(generation.exited.wait(), 5)
+        assert owner._units["worker"].generation is None
+        assert owner.revival_deferral("worker") is None
+        assert f"unit worker (pid {old}): unexpected exit: exit 0" in caplog.text
+        assert str(log) in caplog.text
+        output = "stdout from the child\nstderr from the child\n"
+        assert log.read_text() == output
+
+        trigger.unlink()
         await owner.up("worker")
         assert (await row(owner))["pid"] != old
         assert (await row(owner))["state"] == "running"
+        assert log.with_suffix(".log.1").read_text() == output
     finally:
         await owner.shutdown()
 

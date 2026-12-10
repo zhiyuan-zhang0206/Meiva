@@ -44,6 +44,14 @@ Each unit's policy fact, who set it, how a stored stop survives a root restart,
 and when an unattended operator stop is reported:
 [Meiva Root — unit intent, recorded failures and unattended stops](intent.md).
 
+## Diagnosing a unit exit
+
+Read `$MEIVA_HOME/run/meiva-root/logs/<unit>/output.log` for the unit's combined
+stdout and stderr. Root's unexpected-exit warning names the child PID, exit
+status or signal, and log path. If a replacement has rotated the log, check
+`output.log.1` and older numbered siblings. Root rotates oversized logs between
+generations so the old generation's last output stays available after replacement.
+
 ## Left-behind generations
 
 Root records the native process birth and boot ID of each unit it spawns

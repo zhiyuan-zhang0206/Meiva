@@ -661,14 +661,16 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
             raise ValueError("rewrite retirement needs at least one failure")
         self._rewrite_retire_after = failures
 
+    def _unit_log_path(self, unit_id: str) -> Path:
+        return self._log_dir / unit_id / "output.log"
+
     async def _spawn(self, runtime: UnitRuntime) -> None:
         """Fork+exec one fresh generation of `runtime`.
 
-        The caller holds the mutation lock. Units are spawned as plain
-        children, each leading its own process group (setpgid, never a new
-        session, so the permission ancestry and session are root's), with
-        `close_fds=True` so the instance lock cannot leak into the tree. The
-        group is the unit's stop scope: see `_stop_posix_generation`.
+        The caller holds the mutation lock. Each child leads its own process
+        group in root's session, preserving permission ancestry. The group
+        is the stop scope (see `_stop_posix_generation`). `close_fds=True`
+        keeps the instance lock out of the child tree.
         """
         self._require_admission()
         manifest = runtime.manifest
@@ -676,7 +678,7 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
         # One directory per unit (G5): the unit owns its log space, so the rotation
         # policy lives inside it. This is the moment to apply it -- nothing holds the
         # file open between generations.
-        log_path = self._log_dir / manifest.id / "output.log"
+        log_path = self._unit_log_path(manifest.id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         rotate_unit_log(
             log_path,
@@ -752,6 +754,13 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
                     runtime.generation = None
                     if not generation.closing:
                         runtime.last_error = f"unexpected exit: {runtime.last_exit}"
+                        _log.warning(
+                            "unit %s (pid %s): %s; output: %s",
+                            runtime.manifest.id,
+                            generation.proc.pid,
+                            runtime.last_error,
+                            self._unit_log_path(runtime.manifest.id),
+                        )
                     if generation.identity is not None:
                         unit_ledger.clear(
                             self._run_dir, runtime.manifest.id, identity=generation.identity
@@ -763,6 +772,7 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
     def _rewrite_failed(
         self, runtime: UnitRuntime, generation: Generation, returncode: int
     ) -> None:
+        log_path = self._unit_log_path(runtime.manifest.id)
         outcome = note_early_exit(
             unit_id=runtime.manifest.id,
             returncode=returncode,
@@ -771,9 +781,7 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
             failures=runtime.rewrite_failures,
             retire_after=self._rewrite_retire_after,
             retired=runtime.rewrite_retired,
-            reason=first_output_line(
-                self._log_dir / runtime.manifest.id / "output.log", generation.log_offset
-            ),
+            reason=first_output_line(log_path, generation.log_offset),
         )
         runtime.rewrite_failures = outcome.failures
         runtime.rewrite_retired = outcome.retired

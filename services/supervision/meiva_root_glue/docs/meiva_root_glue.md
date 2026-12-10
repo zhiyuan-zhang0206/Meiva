@@ -103,15 +103,17 @@ cannot mask missing rounds; the event body also carries the full home path.
 ## Per-generation startup observations
 
 Root observes each selected service immediately. Automatic restart eligibility
-wait until that captured native generation is first observed ALIVE or its startup
+waits until that captured native generation is first observed ALIVE or its startup
 budget expires. The deadline is measured from root's retained monotonic launch
 time; a changed generation starts a new window, and a response spanning a
 replacement is UNAVAILABLE. This is observation of actual readiness, not a claim
 that starting means healthy.
 
-Deployment wiring supplies the same readiness tiers used by start:
-`base.deploy.progress_timeout.CRITICAL_SERVICE_SESSIONS` (Gate, gateway, frontend,
-agent-host) uses 180 seconds; other services use 45 seconds.
-Generic root monitoring has no CLI import. A failed replacement still becomes
-eligible for bounded retry after its window; the spent automatic restart count
-is retained during grace, and a fresh healthy response clears it.
+A service can set `ServiceSpec.startup_grace_s` for startup work such as WAL
+replay. Root uses the shared critical and optional defaults when the roster
+leaves the field unset. See the
+[Loki startup decision](../../../../docs/history/2026-12-10/sidecar-output-and-readiness.md)
+for the replay and ring warm-up budget. CLI startup keeps its existing readiness
+policy. A live but unready generation becomes eligible for bounded retry when
+its window expires. A process that exits loses its startup grace. Grace preserves
+the spent automatic restart count, and a fresh healthy response clears it.

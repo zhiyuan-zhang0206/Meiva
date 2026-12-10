@@ -67,11 +67,10 @@ not `other` days later. `services=-` is the explicit "nothing is unmapped"
 reading. Native archives in the catch-all (`loki.log.<date>` and friends) are not
 services and are never named there.
 
-Local logs have exactly this one lifecycle: `rotate` copies a live or
-day-old stdout log to a dated sibling, and `retention` deletes by family age.
-There is no archive chain, and none is missing -- anything that must be queried
-longer than its family window belongs in Loki or object storage, and anything that
-must be kept longer locally is a deliberate raise of that family's days.
+The daily job manages the rotated files in the roots above. Diagnostic output
+from supervisor-owned units has a separate lifecycle under the root run
+directory. See [Diagnosing a unit exit](../../../../services/supervision/meiva_root/docs/meiva_root.md#diagnosing-a-unit-exit)
+for its location and rotation policy.
 
 Converge registers one low-traffic daily job per machine. macOS launchd and
 Linux cron run rotation followed by retention at 04:40 local time; the second

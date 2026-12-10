@@ -65,6 +65,8 @@ class ServiceSpec:
             restate the number. Root's window for the unit is this plus
             ``services.supervision.meiva_root_glue.manifests.STOP_MARGIN_S``; None = the service
             finishes inside root's default window.
+        startup_grace_s: root's readiness window for a newly spawned generation.
+            None selects the default for the service's readiness tier.
         term_leader_only: root's graceful stop sends TERM to this service's leader pid alone,
             not its process group, then reaps whatever the leader leaves in the group. A
             service whose own shutdown closes children it must be allowed to drain (the agent
@@ -151,6 +153,7 @@ class ServiceSpec:
     home_healthz: bool = False
     plugin_config: tuple[str, BaseModel] | None = None
     listen_binds: Callable[[], tuple[TcpBind, ...]] | None = None
+    startup_grace_s: float | None = None
 
     def __post_init__(self) -> None:
         if self.plugin_config is not None:
@@ -165,6 +168,12 @@ class ServiceSpec:
             raise ValueError(
                 f"service {self.session!r} stop_ceiling_s must be a positive finite number, "
                 f"got {ceiling!r}"
+            )
+        grace = self.startup_grace_s
+        if grace is not None and (not math.isfinite(grace) or grace < 0):
+            raise ValueError(
+                f"service {self.session!r} startup_grace_s must be finite and nonnegative, "
+                f"got {grace!r}"
             )
         db_access(self)  # raises for a database service whose login class cannot be decided
 
