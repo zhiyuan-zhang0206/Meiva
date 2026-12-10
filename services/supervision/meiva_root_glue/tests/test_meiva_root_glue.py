@@ -9,14 +9,16 @@ import logging
 import os
 import sys
 import types
-from dataclasses import dataclass
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from base.clock.tests.fakes import clock_at
+from base.clock import Clock
+from base.clock.tests.fakes import clock_at, clock_over
+from base.clock.tests.manual_timers import ManualTimers
 from base.cluster.dataplane.direct_url import ClusterDirectUrl
 from base.config.tests.configuration import snapshot_process_config
 from base.daemon.health import DaemonProbe
@@ -41,15 +43,14 @@ from services.supervision.meiva_root_glue import drill, glue
 from services.supervision.meiva_root_glue.diagnostic_probes import StationProbe
 from services.supervision.meiva_root_glue.diagnostics import RootHealthRounds
 from services.supervision.meiva_root_glue.tests.slices import probe_config, system_clock
+from services.supervision.roster.composition import build_services
+from services.supervision.roster.service_spec import GATEWAY, ServiceSpec
 
 _SLEEPER = ["/bin/sleep", "60"]
 
 
-@dataclass(slots=True)
-class _Spec:
-    session: str
-    healthcheck_module: str | None
-    identity_probe: Probe | None
+def _spec(session: str, probe: Probe | None) -> ServiceSpec:
+    return ServiceSpec(session, "true", GATEWAY, False, identity_probe=probe)
 
 
 def _registry(unit_ids: tuple[str, ...]) -> UnitRegistry:
@@ -65,20 +66,23 @@ def _registry(unit_ids: tuple[str, ...]) -> UnitRegistry:
     return UnitRegistry(manifests)
 
 
-def _context(tmp_path: Path, registry: UnitRegistry) -> WiringContext:
+def _context(
+    tmp_path: Path, registry: UnitRegistry, *, clock: Clock | None = None
+) -> WiringContext:
     log_dir = tmp_path / "logs"
+    clock = system_clock() if clock is None else clock
     return WiringContext(
         supervisor=Supervisor(
             registry,
             environ=dict(os.environ),
             run_dir=tmp_path,
-            clock=system_clock(),
+            clock=clock,
             root_pid=os.getpid(),
         ),
         registry=registry,
         run_dir=tmp_path,
         log_dir=log_dir,
-        clock=system_clock(),
+        clock=clock,
     )
 
 
@@ -86,9 +90,9 @@ async def test_reference_wiring_registers_gated_specs(tmp_path: Path) -> None:
     registry = _registry(("svc-a",))
     context = _context(tmp_path, registry)
     specs = (
-        _Spec("svc-a", "services.supervision.healthchecks.fake", lambda: DaemonProbe.up("fine")),
-        _Spec("svc-b", None, lambda: DaemonProbe.up("not monitored")),
-        _Spec("svc-c", "services.supervision.healthchecks.fake", None),
+        _spec("svc-a", lambda: DaemonProbe.up("fine")),
+        _spec("svc-b", lambda: DaemonProbe.up("not monitored")),
+        _spec("svc-c", None),
     )
     participants = glue.build_wiring(
         context, config=snapshot_process_config(), diagnostics=(), services=specs
@@ -268,7 +272,7 @@ def test_reference_wiring_refuses_unobserved_manifest_unit(tmp_path: Path) -> No
         )
 
 
-async def test_glue_uses_shared_readiness_tiers_for_native_startup(
+async def test_glue_uses_service_grace_and_shared_readiness_tiers(
     tmp_path: Path,
 ) -> None:
     from base.deploy.progress_timeout import (
@@ -276,9 +280,21 @@ async def test_glue_uses_shared_readiness_tiers_for_native_startup(
         SERVICE_READY_TIMEOUT_S,
     )
 
-    context = _context(tmp_path, _registry(("gate", "labeler")))
-    specs = tuple(
-        _Spec(name, "probe", lambda: DaemonProbe.down("starting")) for name in ("gate", "labeler")
+    timers = ManualTimers()
+    names = ("gate", "labeler", "loki")
+    context = _context(tmp_path, _registry(names), clock=clock_over(timers))
+    loki_ready = False
+
+    def probe_loki() -> DaemonProbe:
+        if loki_ready:
+            return DaemonProbe.up("ingester ready")
+        return DaemonProbe.down("ingester replaying WAL")
+
+    loki = next(spec for spec in build_services(home=tmp_path) if spec.session == "loki")
+    specs = (
+        _spec("gate", lambda: DaemonProbe.down("starting")),
+        _spec("labeler", lambda: DaemonProbe.down("starting")),
+        replace(loki, identity_probe=probe_loki),
     )
     rounds = glue.build_wiring(
         context, config=snapshot_process_config(), diagnostics=(), services=specs
@@ -291,10 +307,27 @@ async def test_glue_uses_shared_readiness_tiers_for_native_startup(
         for name, budget in (
             ("gate", SERVICE_READY_TIMEOUT_S),
             ("labeler", NON_CRITICAL_SERVICE_READY_TIMEOUT_S),
+            ("loki", 180.0),
         ):
-            assert budget - 5 < cast(float, health[name]["startup_remaining_s"]) <= budget
+            assert health[name]["startup_remaining_s"] == budget
             assert health[name]["last_verdict"] == "down"
             assert health[name]["restart_attempts"] == 0
+
+        generation = context.supervisor.health_generation("loki")
+        assert generation is not None
+        timers.advance(61)
+        await rounds.run_round()
+        health = cast("dict[str, dict[str, object]]", rounds.health_snapshot())
+        assert health["loki"]["restart_attempts"] == 0
+        assert context.supervisor.health_generation("loki") == generation
+
+        timers.advance(61)
+        loki_ready = True
+        await rounds.run_round()
+        health = cast("dict[str, dict[str, object]]", rounds.health_snapshot())
+        assert health["loki"]["last_verdict"] == "alive"
+        assert health["loki"]["startup_remaining_s"] == 0
+        assert context.supervisor.health_generation("loki") == generation
     finally:
         await context.supervisor.shutdown()
 

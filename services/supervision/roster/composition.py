@@ -528,6 +528,8 @@ def build_services(
             healthcheck_module="services.supervision.healthchecks.lgtm",
             stop_ceiling_s=_TEMPO_STOP_CEILING_S if name == "tempo" else None,
             term_leader_only=name == "grafana",
+            # meiva:link docs/history/2026-12-10/sidecar-output-and-readiness.md
+            startup_grace_s=180.0 if name == "loki" else None,
         )
         for name in BACKENDS
     )

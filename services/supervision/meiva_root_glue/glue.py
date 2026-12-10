@@ -43,7 +43,7 @@ from base.telemetry import build_pipeline
 from base.telemetry.lgtm_local import LgtmSettings, backend_urls
 from services.desktop.permissions_helper.launchd_job import LaunchdFacts
 from services.supervision.meiva_root.health import HealthConfig, HealthMonitor
-from services.supervision.meiva_root.probes import Probe, ProbeError, ProbeRegistry, ProbeSource
+from services.supervision.meiva_root.probes import Probe, ProbeError, ProbeRegistry
 from services.supervision.meiva_root.supervisor import Supervisor
 from services.supervision.meiva_root.wiring import (
     WiringContext,
@@ -62,6 +62,7 @@ from services.supervision.meiva_root_glue.diagnostics import (
 )
 from services.supervision.roster.composition import build_services, setting
 from services.supervision.roster.field_values import flag, real, text, whole
+from services.supervision.roster.service_spec import ServiceSpec
 
 _log = logging.getLogger(__name__)
 
@@ -393,7 +394,7 @@ def build_wiring(
     config: ConfigBoot | None = None,
     diagnostics: Sequence[Diagnostic] | None = None,
     probe_config: ProbeConfig | None = None,
-    services: Sequence[ProbeSource] | None = None,
+    services: Sequence[ServiceSpec] | None = None,
     static_probes: Mapping[str, str] = STATIC_PROBES,
 ) -> list[WiringParticipant]:
     """The reference participant set: health monitor + tree self-check."""
@@ -441,19 +442,14 @@ def build_wiring(
     )
     registry = ProbeRegistry()
     requested = {unit.id for unit in context.registry.units}
-    raw_specs: Sequence[ProbeSource] = build_services(home=home) if services is None else services
-    registry.register_specs(spec for spec in raw_specs if spec.session in requested)
+    raw_specs = build_services(home=home) if services is None else services
+    specs = [spec for spec in raw_specs if spec.session in requested]
+    registry.register_specs(specs)
     for unit_id, ref in static_probes.items():
         registry.register_ref(unit_id, ref)
     missing = requested - set(registry.unit_ids())
     if missing:
         raise ProbeError(f"root units lack readiness probes: {', '.join(sorted(missing))}")
-    startup_graces = {
-        unit_id: SERVICE_READY_TIMEOUT_S
-        if unit_id in CRITICAL_SERVICE_SESSIONS
-        else NON_CRITICAL_SERVICE_READY_TIMEOUT_S
-        for unit_id in requested
-    }
     resolved_diagnostics = (
         build_diagnostics(
             requested,
@@ -486,8 +482,17 @@ def build_wiring(
             clock=clock,
             home=home,
         ),
-        startup_graces=startup_graces,
+        startup_graces=_startup_graces(requested, specs),
     )
+
+
+def _startup_graces(requested: set[str], specs: Sequence[ServiceSpec]) -> dict[str, float]:
+    return {
+        unit_id: SERVICE_READY_TIMEOUT_S
+        if unit_id in CRITICAL_SERVICE_SESSIONS
+        else NON_CRITICAL_SERVICE_READY_TIMEOUT_S
+        for unit_id in requested
+    } | {spec.session: spec.startup_grace_s for spec in specs if spec.startup_grace_s is not None}
 
 
 # meiva:note
