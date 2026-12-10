@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -97,3 +98,19 @@ def test_usage_capture_confirms_its_workspace_and_submits_only_usage(tmp_path: P
         timeout_s=4,
     )
     assert result == marker
+
+
+@pytest.mark.requires_host("darwin")
+def test_usage_capture_reaps_cli_that_writes_to_pty_on_sigterm(tmp_path: Path) -> None:
+    exit_marker = tmp_path / "terminal-restored"
+    marker = "fixture quota panel ready"
+    result = terminal.capture_usage_panel(
+        (sys.executable, str(_CHILD), "interactive", str(exit_marker)),
+        user_home=tmp_path,
+        environ={},
+        parse=lambda screen: marker if marker in screen else None,
+        timeout_s=4,
+    )
+    assert result == marker
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(exit_marker.read_text()), 0)

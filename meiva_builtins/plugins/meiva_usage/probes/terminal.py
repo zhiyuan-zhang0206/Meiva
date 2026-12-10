@@ -17,6 +17,8 @@ from shutil import which
 from tempfile import TemporaryDirectory
 from typing import Literal
 
+from loguru import logger
+
 from base.deploy.progress_timeout import STOP_KILL_REAP_S
 from base.native_process.os_platform import LockTimeoutError, file_lock
 from base.sessions.posixproc import wait_for_process_group_exit
@@ -123,17 +125,41 @@ def _open_panel(master: int, screen: PtyScreen, deadline: float, directory: str)
     os.write(master, b"\r")
 
 
-def _end_process_group(process: subprocess.Popen[bytes]) -> None:
-    with suppress(ProcessLookupError):
+def _wait_while_draining(process: subprocess.Popen[bytes], master: int, deadline: float) -> None:
+    while process.poll() is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select([master], [], [], remaining)[0]:
+            break
+        try:
+            if not os.read(master, 65536):
+                break
+        except BlockingIOError:
+            continue
+        except OSError as exc:
+            if exc.errno != errno.EIO:
+                raise
+            break
+    _ = process.wait(timeout=max(0.0, deadline - time.monotonic()))
+
+
+def _stop_process_group(process: subprocess.Popen[bytes], master: int) -> None:
+    os.set_blocking(master, False)
+    with suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGTERM)
     with suppress(subprocess.TimeoutExpired):
-        process.wait(timeout=_SIGTERM_WAIT_S)
-    with suppress(ProcessLookupError):
+        _wait_while_draining(process, master, time.monotonic() + _SIGTERM_WAIT_S)
+    with suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGKILL)
+
+
+def _reap_process_group(process: subprocess.Popen[bytes]) -> None:
     deadline = time.monotonic() + STOP_KILL_REAP_S
-    process.wait(timeout=STOP_KILL_REAP_S)
+    try:
+        _ = process.wait(timeout=STOP_KILL_REAP_S)
+    except subprocess.TimeoutExpired:
+        logger.warning("Timed out reaping official CLI process {}", process.pid)
     if not wait_for_process_group_exit(process.pid, timeout=max(0.0, deadline - time.monotonic())):
-        raise UsageProbeError(f"Official CLI process group {process.pid} did not exit")
+        logger.warning("Official CLI process group {} did not exit", process.pid)
 
 
 def _capture[T](
@@ -144,6 +170,7 @@ def _capture[T](
     timeout_s: float,
 ) -> T:
     master, slave = openpty()
+    process = None
     try:
         try:
             termios.tcsetwinsize(slave, (_ROWS, _COLUMNS))
@@ -158,18 +185,21 @@ def _capture[T](
             )
         finally:
             os.close(slave)
-        try:
-            screen = PtyScreen(cols=_COLUMNS, rows=_ROWS, scrollback=0, raw_cap=0)
-            deadline = time.monotonic() + timeout_s
-            _open_panel(master, screen, deadline, directory)
-            result = _wait_for(master, screen, deadline, parse)
-            with suppress(OSError):
-                os.write(master, b"\x1b")
-            return result
-        finally:
-            _end_process_group(process)
+        screen = PtyScreen(cols=_COLUMNS, rows=_ROWS, scrollback=0, raw_cap=0)
+        deadline = time.monotonic() + timeout_s
+        _open_panel(master, screen, deadline, directory)
+        result = _wait_for(master, screen, deadline, parse)
+        with suppress(OSError):
+            os.write(master, b"\x1b")
+        return result
     finally:
-        os.close(master)
+        try:
+            if process is not None:
+                _stop_process_group(process, master)
+        finally:
+            os.close(master)
+        if process is not None:
+            _reap_process_group(process)
 
 
 def capture_usage_panel[T](
