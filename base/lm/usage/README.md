@@ -241,3 +241,11 @@ External recording associates each live turn with its provider turn ID, accepted
 The first pending receipt anchors recovery of the whole external turn. Once the cut proves the terminal record, the consumer freezes all witnessed accounting units with their original numbered business keys and opening snapshot. It registers newly discovered receipts and effects in the same transaction that resolves the first receipt. Each effect then uses the normal ledger writer and acknowledgement path. Claude Code reports one aggregate accounting unit even when its turn contains several model calls.
 
 The usage consumer freezes recovered evidence before calling the ledger owner. Closed sources without sufficient evidence resolve to `missing_evidence` and leave a gap in the contiguous usage watermark. An open range can acquire further verified evidence. A rejected writer never hands accounting to the compatibility receipt queue.
+
+Native recovery treats an absent checkpoint row as missing evidence. A row that
+remains but cannot be rebuilt, because its delta ancestry is incomplete or a body
+does not decode, raises `CheckpointReadError` under the history read contract.
+That evidence can return when an archived chain is restored, so the effect stays
+pending. The consumer logs the skip and continues with the rest of the page.
+An exception that escaped the page would fail the agent host's dispatcher group,
+and the relaunched host would rescan into the same effect.

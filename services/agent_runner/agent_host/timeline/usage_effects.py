@@ -9,6 +9,7 @@ from psycopg import Error as DatabaseError
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
+from base.agents.history.checkpoint import CheckpointReadError
 from base.agents.runtime_events.model import (
     MAX_SEAL_EFFECTS,
     EffectIntent,
@@ -208,7 +209,7 @@ async def _pending_usage(
         )
 
 
-async def _reconcile_page(
+async def reconcile_usage_page(
     pool: AsyncConnectionSource, machine: str, after: tuple[int, int], settle: UsageSettlement
 ) -> tuple[int, int]:
     effects = await _pending_usage(pool, machine, after)
@@ -221,6 +222,13 @@ async def _reconcile_page(
                 effect.agent_id,
                 effect.effect_no,
                 type(exc).__name__,
+            )
+        except CheckpointReadError as exc:
+            logger.warning(
+                "Timeline usage for agent {} effect {} skipped this pass: {}",
+                effect.agent_id,
+                effect.effect_no,
+                exc,
             )
     if len(effects) == MAX_SEAL_EFFECTS:
         return (effects[-1].agent_id, effects[-1].effect_no)
@@ -248,7 +256,7 @@ async def run_usage_worker(
             after = (0, 0)
             while True:
                 try:
-                    after = await _reconcile_page(pool, machine, after, settle)
+                    after = await reconcile_usage_page(pool, machine, after, settle)
                 except (DatabaseError, PoolTimeout) as exc:
                     logger.warning("Timeline usage scan deferred: {}", type(exc).__name__)
                 await asyncio.sleep(interval)

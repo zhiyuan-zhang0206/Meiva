@@ -38,6 +38,8 @@ from base.lm.harness.engine import HarnessTurn
 from base.lm.pricing.archive import load_archive
 from base.lm.pricing.usage_snapshot import UsagePricing
 from base.lm.usage.receipt import UsageReceiptStore
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 from services.agent_runner.agent_host.scheduling.record_recovery.files import ZERO_CUT, ReadBudget
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     BindingSpec,
@@ -66,6 +68,7 @@ from services.agent_runner.agent_host.timeline.usage import stage_external_usage
 from services.agent_runner.agent_host.timeline.usage_effects import (
     UsageSettlement,
     reconcile_usage_effect,
+    reconcile_usage_page,
 )
 from services.agent_runner.agent_host.timeline.usage_recovery import read_checkpoint_usage
 
@@ -320,6 +323,63 @@ async def test_restarted_consumer_reads_original_source_or_records_missing_evide
         )
     else:
         assert entry is None
+
+
+async def test_unreadable_checkpoint_ancestry_skips_its_effect_and_the_page_goes_on(
+    aops_pool: AsyncConnectionPool,
+    db_conn: psycopg.Connection,
+    database: Database,
+    model_catalog: ModelCatalog,
+    loguru_records: LogRecords,
+) -> None:
+    case = await create_usage_case("meiva", db_conn, aops_pool, database)
+    original = usage_entry(case, 0)
+    ledger = UsageLedger(
+        usage_writer(database.connect), lambda: USAGE_MACHINE, USAGE_CLUSTER, lambda: case.call(0)
+    )
+    pricing = UsagePricing.capture(
+        USAGE_MODEL, model_catalog.prices, ledger, original.occurred_at, original.occurred_at
+    )
+    checkpoint = await seal_native_usage_fixture(
+        aops_pool, case, recovery_pricing=pricing.encode(), metered=True
+    )
+    thread = str(case.agent)
+    _ = db_conn.execute(
+        "UPDATE checkpoints SET parent_checkpoint_id='archived-parent', "
+        'metadata=metadata || \'{"counters_since_delta_snapshot": {"messages": [1, 0]}}\' '
+        "WHERE thread_id=%s AND checkpoint_id=%s",
+        (thread, checkpoint),
+    )
+    _ = db_conn.execute(
+        "DELETE FROM checkpoint_blobs WHERE thread_id=%s AND channel='messages'", (thread,)
+    )
+    db_conn.commit()
+    first, second = usage_effects(db_conn, case.agent)
+
+    with database.pool(min_size=0, max_size=1, timeout=2, row_factory=dict_row) as checkpoint_pool:
+        async with database.async_pool(
+            AsyncConnectionPool, min_size=0, max_size=1, timeout=2
+        ) as pool:
+            consumer = UsageSettlement(
+                partial(read_usage_row, database.connect),
+                sealed_usage_writer(checkpoint_pool.connection),
+                USAGE_CLUSTER,
+                checkpoint=partial(read_checkpoint_usage, checkpoint_pool.connection),
+            )
+            assert await reconcile_usage_page(pool, USAGE_MACHINE, (0, 0), consumer) == (0, 0)
+
+    states = dict(
+        db_conn.execute(
+            "SELECT effect_no,state FROM agent_runtime_effects WHERE agent_id=%s AND kind='usage'",
+            (case.agent,),
+        ).fetchall()
+    )
+    db_conn.commit()
+    assert states == {first.effect_no: "pending", second.effect_no: "acked"}
+    skipped = [m for m in loguru_records.messages("WARNING") if "skipped this pass" in m]
+    assert len(skipped) == 1
+    assert f"effect {first.effect_no}" in skipped[0]
+    assert "delta messages ancestry is incomplete" in skipped[0]
 
 
 @pytest.mark.parametrize("fenced", [True, False], ids=["fenced", "compatibility"])
