@@ -25,6 +25,7 @@ from base.deploy.lifecycle.host_exit_message import (
 )
 from base.deploy.progress_timeout import GATEWAY_PREFLIGHT_BUDGET_S
 from base.host.boundary.untyped import object_of
+from base.host.env.bootstrap import CONFIG_FETCH_ENV, CONFIG_FETCH_SKIP
 from base.host.env.process_profile import MEIVA_PROCESS_PROFILE_ENV
 from base.host.exit_codes import RESTART_DECLINED_EXIT_CODE
 from base.host.proc import hosting_exec_domain, run_bounded
@@ -114,16 +115,34 @@ def _stop_root_snapshot(command: CommandRuntime) -> RootSnapshot | None:
     return snapshot
 
 
+_GATEWAY_ROLE_MISMATCH = 2
+_GATEWAY_CONFIG_CHECK = f"""
+import sys
+
+from base.cluster.machine.configured import ConfiguredMachineIdentity
+from base.config import ConfigBoot
+
+config = ConfigBoot()
+config.boot()
+if ConfiguredMachineIdentity(config).role() != frozenset(sys.argv[1:]):
+    sys.exit({_GATEWAY_ROLE_MISMATCH})
+config.ensure_eager()
+"""
+
+
 def _check_gateway_config(prepared: start.StartPreparation, gateway: ServiceSpec) -> None:
     inputs = prepared.launch_inputs
     environ = managed_service_env(inputs.service_path, environ=inputs.environment)
     if (profile := profile_marker(gateway)) is not None:
         environ[MEIVA_PROCESS_PROFILE_ENV] = profile
     environ["MEIVA_HOME"] = str(inputs.home)
+    environ[CONFIG_FETCH_ENV] = CONFIG_FETCH_SKIP
     argv = [
         str(prepared.runtime.interpreter),
+        "-B",
         "-c",
-        "from base.config import ConfigBoot; config = ConfigBoot(); config.boot(); config.ensure_eager()",
+        _GATEWAY_CONFIG_CHECK,
+        *sorted(prepared.roles),
     ]
     try:
         result = run_bounded(
@@ -135,6 +154,10 @@ def _check_gateway_config(prepared: start.StartPreparation, gateway: ServiceSpec
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("gateway boot configuration check timed out") from exc
+    if result.returncode == _GATEWAY_ROLE_MISMATCH:
+        raise ValueError(
+            f"machine roles changed during restart admission; check {inputs.home / '.env'}"
+        )
     if result.returncode != 0:
         raise ValueError(
             f"gateway boot configuration validation failed; check {inputs.home / '.env'}"

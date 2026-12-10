@@ -15,7 +15,7 @@ from __future__ import annotations
 import socketserver
 import threading
 import time
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -120,6 +120,7 @@ class ScriptedRoot:
     # Answers to `resource` requests, by operation name: what a root returns for a registered
     # resource verb such as `admit-inputs`. An operation absent here is refused as unknown.
     resources: dict[str, dict[str, object]] = field(default_factory=dict[str, dict[str, object]])
+    before_status: Callable[[], None] | None = None
     _guard: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def status(self) -> dict[str, object]:
@@ -153,6 +154,8 @@ class ScriptedRoot:
             self.calls.append((verb, name))
             self.asked_at.append(datetime.now(UTC))
             if verb == "status":
+                if self.before_status is not None:
+                    self.before_status()
                 return dict(ok_response(self.status()))
             if verb == "resource":
                 scripted = self.resources.get(name or "")

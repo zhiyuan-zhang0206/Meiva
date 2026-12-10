@@ -17,3 +17,8 @@ disposition for each live unit. Intentional roster reduction uses separate
 stop and start commands. Stop requests bind to the admitted root's native
 identity, and preflight runs the gateway's on-disk configuration validation
 because the child reads that file again when it boots.
+
+A third review observed that a role edit could turn the validation subprocess
+into a runner bootstrap. The subprocess now skips bootstrap transport and
+compares the locally resolved roles to admission before eager validation.
+This keeps the check read-only even when the disk role has changed.

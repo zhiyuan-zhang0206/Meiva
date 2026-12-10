@@ -29,6 +29,7 @@ from base.host.db_authority.model import GenerationSecret
 from base.host.db_authority.tests.generation import (
     seed_write_generation as seed_write_generation,
 )
+from base.host.env.bootstrap import snapshot_path
 from base.host.exit_codes import RESTART_DECLINED_EXIT_CODE
 from base.native_process.os_platform import LockTimeoutError
 from base.paths import root_manifests_path, root_run_dir
@@ -449,6 +450,36 @@ def test_restart_loads_the_gateways_disk_configuration_before_stop(
         else "gateway boot configuration validation failed"
     )
     assert expected in err
+
+
+def test_restart_rejects_disk_role_change_without_bootstrap_delivery(
+    start_run: StartRun, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = start_run
+    with gateway_listener() as gateway:
+        run.declare(gateway=True, agent_runner=False, gateway_url=gateway.url, remote_plane=True)
+        run.command.config.set_field("gateway_port", free_port())
+        selection = (PTY, "gateway")
+        generation = run.generation(GATEWAY, run.roster(GATEWAY, only=selection))
+        rows = [UnitRow(name, manifest_digest=generation.units[name]) for name in selection]
+
+        def edit_after_start_inputs_are_read() -> None:
+            _ = (run.home / ".env").write_text(
+                "MEIVA_MACHINE_SERVE_GATEWAY=false\n"
+                "MEIVA_MACHINE_SERVE_AGENT_RUNNER=true\n"
+                f"MEIVA_GATEWAY_URL={gateway.url}\n"
+            )
+
+        with run.root(rows, launch_digest=generation.launch_digest) as root:
+            root.before_status = edit_after_start_inputs_are_read
+            rc = run.restart(only=selection, keep_shell_sessions=True)
+
+    assert rc == RESTART_DECLINED_EXIT_CODE
+    assert root.calls and _served(root.calls) == []
+    assert gateway.requests == []
+    assert not snapshot_path(run.home).exists()
+    assert "machine roles changed during restart admission" in capsys.readouterr().err
+    assert all(phase.name == "preflight" for phase in _journal(run.home).phases)
 
 
 def test_restart_can_replace_the_root_and_apply_changed_configuration(
