@@ -185,7 +185,7 @@ class RecordRepair:
     anchor: SourceCut
     skipped_bytes: int
     reason: str
-    recovered_ids: tuple[tuple[str, str, int], ...] = ()
+    recovered_facts: tuple[tuple[str, str, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -560,6 +560,14 @@ def record_identity(harness: str, row: Mapping[str, object]) -> str | None:
     return IDENTITY_PREFIX + sha256(repr(value).encode()).hexdigest()
 
 
+def record_fact_key(harness: str, candidate: SourceCandidate) -> str:
+    return record_identity(harness, candidate.data) or record_bytes_key(candidate)
+
+
+def record_bytes_key(candidate: SourceCandidate) -> str:
+    return f"{BYTES_PREFIX}{candidate.key}:{candidate.content_digest}"
+
+
 @dataclass(frozen=True, slots=True)
 class ReanchorRequest:
     cursor: SourceCut
@@ -647,12 +655,25 @@ def reanchor_record(
     }
     if batch.repair is not None:
         skipped += batch.repair.skipped_bytes
-    repair = RecordRepair(anchor, skipped, reason, tuple(evidence.recovered_ids.values()))
-    return replace(
-        batch,
-        candidates=tuple(row for row in batch.candidates if evidence.is_new(harness, row)),
-        repair=repair,
-    ), pending
+    candidates, duplicate_facts = _recovered_tail(batch.candidates, evidence, harness)
+    facts = (*evidence.recovered_ids.values(), *duplicate_facts)
+    repair = RecordRepair(anchor, skipped, reason, facts)
+    return replace(batch, candidates=candidates, repair=repair), pending
+
+
+def _recovered_tail(
+    candidates: tuple[SourceCandidate, ...],
+    evidence: _ReanchorEvidence,
+    harness: str,
+) -> tuple[tuple[SourceCandidate, ...], tuple[tuple[str, str, int], ...]]:
+    fresh: list[SourceCandidate] = []
+    duplicate_facts: list[tuple[str, str, int]] = []
+    for row in candidates:
+        if evidence.is_new(harness, row):
+            fresh.append(row)
+        elif row.main_offset is not None:
+            duplicate_facts.append((record_bytes_key(row), row.content_digest, row.main_offset))
+    return tuple(fresh), tuple(duplicate_facts)
 
 
 def _find_reanchor(

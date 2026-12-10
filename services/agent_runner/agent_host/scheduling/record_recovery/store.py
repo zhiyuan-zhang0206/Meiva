@@ -37,10 +37,11 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
     StaleSourceError as StaleSourceError,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
-    BYTES_PREFIX,
+    IDENTITY_PREFIX,
     SourceCandidate,
     SourceCut,
-    record_identity,
+    record_bytes_key,
+    record_fact_key,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.ledger import reconcile_ledger
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
@@ -512,8 +513,8 @@ async def _stage_repair(conn: AsyncConnection, prepared: PreparedSource) -> Even
     binding, source = prepared.binding, prepared.watermark
     if source.source_kind != RECORD or source.range_end is not None or binding.state != "active":
         raise StaleSourceError("only an active open record can be re-anchored")
-    if repair.recovered_ids:
-        keys, digests, offsets = zip(*repair.recovered_ids, strict=True)
+    if repair.recovered_facts:
+        keys, digests, offsets = zip(*repair.recovered_facts, strict=True)
         _ = await conn.execute(
             """
             INSERT INTO runtime_source_facts
@@ -559,14 +560,11 @@ async def _stage_facts(
             if await _stage_timing(conn, prepared, candidate):
                 fresh.append(candidate)
             continue
-        identity = (
-            record_identity(prepared.binding.harness, candidate.data)
+        key = (
+            record_fact_key(prepared.binding.harness, candidate)
             if source.source_kind == RECORD
-            else None
+            else candidate.key
         )
-        key = candidate.key
-        if source.source_kind == RECORD:
-            key = identity or f"{BYTES_PREFIX}{key}:{candidate.content_digest}"
         result = await (
             await conn.execute(
                 """
@@ -587,7 +585,9 @@ async def _stage_facts(
         ).fetchone()
         if result is not None:
             fresh.append(candidate)
-        elif identity is None:
+        elif source.source_kind == RECORD and key.startswith(IDENTITY_PREFIX):
+            await _stage_duplicate_row(conn, source, candidate)
+        else:
             prior = await (
                 await conn.execute(
                     """
@@ -600,6 +600,24 @@ async def _stage_facts(
             if prior != (candidate.content_digest, candidate.main_offset):
                 raise StaleSourceError("source fact key now refers to different evidence")
     return tuple(fresh)
+
+
+async def _stage_duplicate_row(
+    conn: AsyncConnection, source: SourceWatermark, candidate: SourceCandidate
+) -> None:
+    _ = await conn.execute(
+        """
+        INSERT INTO runtime_source_facts
+            (binding_id,source_kind,fact_key,content_digest,source_offset)
+        VALUES (%s,'record',%s,%s,%s) ON CONFLICT DO NOTHING
+        """,
+        (
+            source.binding_id,
+            record_bytes_key(candidate),
+            candidate.content_digest,
+            candidate.main_offset,
+        ),
+    )
 
 
 async def _stage_timing(
