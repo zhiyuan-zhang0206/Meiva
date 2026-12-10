@@ -49,6 +49,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     TIMING,
     BindingSpec,
     PreparedSource,
+    RecoveryBinding,
     SourceRegistration,
     SourceWatermark,
     TimelinePending,
@@ -183,6 +184,50 @@ class RecordStore:
                 await require_writer(conn, incarnation, spec.machine, self._guard)
                 await close_range(conn, spec, ends[RECORD])
 
+    async def audit_ambiguous_digest(
+        self,
+        incarnation: RuntimeIncarnation,
+        binding: RecoveryBinding,
+        source: SourceWatermark,
+        reason: str,
+    ) -> None:
+        _ = incarnation.require_agent(binding.agent_id)
+        name = "record_recovery_ambiguous_digest"
+        async with async_write_transaction(self.pool) as conn:
+            await require_writer(conn, incarnation, binding.machine, self._guard)
+            try:
+                await _require_current(conn, binding, source)
+            except StaleSourceError:
+                return
+            already_audited = await (
+                await conn.execute(
+                    """
+                    SELECT 1 FROM audit_events WHERE agent_id=%s AND event_name=%s
+                    AND attributes->>'binding_id'=%s AND attributes->>'anchor_digest'=%s LIMIT 1
+                    """,
+                    (binding.agent_id, name, str(binding.binding_id), source.anchor_digest),
+                )
+            ).fetchone()
+            if already_audited is not None:
+                return
+            audit = await record_audit_async(
+                conn,
+                prepare_event_log(
+                    event_type="record_recovery_ambiguous_digest",
+                    agent_id=binding.agent_id,
+                    source="system",
+                    machine_reader=lambda: binding.machine,
+                    payload={
+                        "binding_id": str(binding.binding_id),
+                        "position": source.complete_position,
+                        "ordinal": source.ordinal,
+                        "anchor_digest": source.anchor_digest,
+                        "reason": reason,
+                    },
+                ),
+            )
+        emit_prepared(audit)
+
     async def seal(
         self,
         incarnation: RuntimeIncarnation,
@@ -242,13 +287,13 @@ class RecordStore:
             await require_writer(conn, incarnation, binding.machine, self._guard)
             check = prepared.batch.checkpoint
             if check is not None and not check.complete:
-                await _require_current(conn, prepared)
+                await _require_current(conn, prepared.binding, prepared.watermark)
                 await _persist_prefix_check(conn, prepared)
                 return None
             digest = _timeline_digest(prepared, timeline_batch)
             if await _already_sealed(conn, prepared, seal_id, digest):
                 return None
-            await _require_current(conn, prepared)
+            await _require_current(conn, prepared.binding, prepared.watermark)
             audit = await _stage_repair(conn, prepared)
             ledger_pending = await reconcile_ledger(conn, prepared)
             fresh = await _stage_facts(conn, prepared)
@@ -263,7 +308,7 @@ class RecordStore:
                 pending = (*pending, *refs)
             await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
             usage = (
-                pending_usage(projectable, seal_id)
+                pending_usage(prepared, seal_id)
                 if prepared.watermark.source_kind == RECORD and prepared.batch.stamp is not None
                 else None
             )
@@ -461,8 +506,9 @@ async def _already_sealed(
     return True
 
 
-async def _require_current(conn: AsyncConnection, prepared: PreparedSource) -> None:
-    binding, source = prepared.binding, prepared.watermark
+async def _require_current(
+    conn: AsyncConnection, binding: RecoveryBinding, source: SourceWatermark
+) -> None:
     if source.binding_id != binding.binding_id:
         raise StaleSourceError("source does not belong to this binding")
     match = await (

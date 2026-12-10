@@ -28,3 +28,6 @@ find a corresponding repeated metered step in retained production transcripts.
 A prepared read can still fail while committing the seal. Read and seal
 deferrals share the alert clock, which resets on a successful observation or
 durable progress.
+
+The next review superseded this change's usage idempotency decision.
+See [record recovery's usage scope](record-recovery-billing-scope.md).

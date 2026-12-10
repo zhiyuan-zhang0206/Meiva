@@ -629,19 +629,49 @@ def _multistep_rows(harness: str) -> tuple[dict[str, object], ...]:
     return (first_step, *terminal)
 
 
-@pytest.mark.parametrize("rewrite", [False, True], ids=["append", "reanchor"])
 @pytest.mark.parametrize("replay", [False, True], ids=["control", "replayed-step"])
-async def test_replayed_antigravity_planner_step_is_billed_once(
+async def test_reanchor_matches_main_usage_for_the_same_appended_rows(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     model_catalog: ModelCatalog,
     tmp_path: Path,
-    rewrite: bool,
     replay: bool,
 ) -> None:
+    appended = await _billed_antigravity_rows(
+        db_conn,
+        aops_pool,
+        database,
+        model_catalog,
+        tmp_path / "append.jsonl",
+        rewrite=False,
+        replay=replay,
+    )
+    repaired = await _billed_antigravity_rows(
+        db_conn,
+        aops_pool,
+        database,
+        model_catalog,
+        tmp_path / "repair.jsonl",
+        rewrite=True,
+        replay=replay,
+    )
+    expected = [(201, 17), (201, 17), (850, 13)] if replay else [(201, 17), (850, 13)]
+    assert appended == expected
+    assert repaired == appended
+
+
+async def _billed_antigravity_rows(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    model_catalog: ModelCatalog,
+    path: Path,
+    *,
+    rewrite: bool,
+    replay: bool,
+) -> list[tuple[object, ...]]:
     case = await create_usage_case("antigravity", db_conn, aops_pool, database)
-    path = tmp_path / "parent.jsonl"
     _, opening = provider_turn_open("antigravity", "turn-2")
     step, final = _multistep_rows("antigravity")
     prelude: dict[str, object] = {"type": "GENERIC", "step_index": 0, "content": "original"}
@@ -669,4 +699,5 @@ async def test_replayed_antigravity_planner_step_is_billed_once(
         "SELECT tokens_in, tokens_out FROM llm_usage_ledger WHERE agent_id=%s ORDER BY call_id",
         (case.agent,),
     ).fetchall()
-    assert billed == [(201, 17), (850, 13)]
+    db_conn.commit()
+    return billed

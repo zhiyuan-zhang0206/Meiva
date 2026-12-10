@@ -699,8 +699,9 @@ async def test_stalled_source_alert_survives_changes_to_the_failure_fingerprint(
     assert loguru_records.extras(event="record_recovery_stalled") == [alert]
 
 
+@pytest.mark.parametrize("replay_order", ["none", "before", "after"])
 async def test_reanchor_revises_pending_row_in_place(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path, replay_order: str
 ) -> None:
     parent = tmp_path / "transcript_full.jsonl"
     before = b'{"type":"GENERIC","step_index":1,"content":"short"}\n'
@@ -737,10 +738,21 @@ async def test_reanchor_revises_pending_row_in_place(
     db_conn.commit()
 
     third = after.replace(b"much longer", b"longer again")
-    _ = parent.write_bytes(third + b'{"type":"GENERIC","step_index":2,"content":"new"}\n')
+    leading = before if replay_order == "before" else b""
+    trailing = before if replay_order == "after" else b""
+    _ = parent.write_bytes(
+        leading + third + trailing + b'{"type":"GENERIC","step_index":2,"content":"new"}\n'
+    )
     [prepared] = await scanner.prepare(owner, _MACHINE)
-    [(relocated_again, _)] = prepared.timeline_pending
-    assert relocated_again == replace(revised, end=len(third), digest=sha256(third).hexdigest())
+    [(relocated_again, candidate)] = prepared.timeline_pending
+    assert candidate.data["content"] == "rewritten and longer again"
+    assert relocated_again == replace(
+        revised, start=len(leading), end=len(leading + third), digest=sha256(third).hexdigest()
+    )
+    assert all(row.data["step_index"] != 1 for row in prepared.batch.candidates)
+    assert await scanner.store.seal(owner, prepared, uuid4(), reduce=_no_effect)
+    [retry] = await scanner.prepare(owner, _MACHINE)
+    assert tuple(ref for ref, _ in retry.timeline_pending) == (relocated_again,)
 
 
 async def test_seal_deferrals_alert_and_reset_after_a_commit(

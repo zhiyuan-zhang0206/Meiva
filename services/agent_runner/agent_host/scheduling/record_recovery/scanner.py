@@ -41,8 +41,12 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     timing_observation,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.import_proof import (
+    AmbiguousRecordDigestError,
     reanchor_source,
     registry_cuts_match,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.import_proof import (
+    repairable as can_reanchor,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.locators import locate_session
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
@@ -201,14 +205,18 @@ class RecordRecovery:
         for binding, source, error in repairs:
             async with self.store.pool.connection() as conn:
                 witnesses = await row_witnesses(conn, source)
-            _, fixed = await asyncio.to_thread(
-                self._prepare_binding_source,
-                binding,
-                source,
-                source,
-                usage=binding.binding_id in usage,
-                recovery=(witnesses, str(error)),
-            )
+            try:
+                _, fixed = await asyncio.to_thread(
+                    self._prepare_binding_source,
+                    binding,
+                    source,
+                    source,
+                    usage=binding.binding_id in usage,
+                    recovery=(witnesses, str(error)),
+                )
+            except AmbiguousRecordDigestError as exc:
+                await self.store.audit_ambiguous_digest(incarnation, binding, source, str(exc))
+                continue
             if fixed is not None:
                 prepared.append(fixed)
         return prepared
@@ -279,11 +287,13 @@ class RecordRecovery:
             if (
                 repairs is not None
                 and isinstance(exc, SourcePrefixError)
-                and _repairable(binding, source)
+                and can_reanchor(binding, source)
             ):
                 repairs.append((binding, source, exc))
                 return True, None
             self._log_deferral(key, binding, main, source, exc)
+            if isinstance(exc, AmbiguousRecordDigestError):
+                raise
             return True, None
         if result is None:
             self._clear_deferral(key)
@@ -457,7 +467,7 @@ class RecordRecovery:
             batch, pending = reanchor_source(binding, source, witnesses, self._budget, reason)
             return batch, False, pending
         batch, continuation = self._read_source(
-            main, source, skip_malformed=repairable and _repairable(binding, source)
+            main, source, skip_malformed=repairable and can_reanchor(binding, source)
         )
         ready = batch.checkpoint is None or batch.checkpoint.complete
         pending = self._timeline_pending(source) if ready and batch.stamp else ()
@@ -648,15 +658,6 @@ def _registry_proof_matches(
     main = next(source for source in sources if source.kind == RECORD)
     return spec.clone_floor_ref == str(local.fork_floor_ref) and main.start.position >= (
         local.fork_floor or 0
-    )
-
-
-def _repairable(binding: RecoveryBinding, source: SourceWatermark) -> bool:
-    return (
-        binding.state == "active"
-        and source.source_kind == RECORD
-        and source.range_end is None
-        and source.complete_position >= source.handoff_end
     )
 
 

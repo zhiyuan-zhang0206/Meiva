@@ -114,6 +114,14 @@ class RecordRecoveryReanchored(TypedDict):
     reason: str
 
 
+class RecordRecoveryAmbiguousDigest(TypedDict):
+    binding_id: str
+    position: int
+    ordinal: int
+    anchor_digest: str
+    reason: str
+
+
 EVENTS: dict[str, EventSpec] = {
     "spawn": audit_event(
         "spawn",
@@ -156,6 +164,12 @@ EVENTS: dict[str, EventSpec] = {
         "record_recovery_reanchored",
         "a committed record repair resumed at a verified line boundary",
         payload=RecordRecoveryReanchored,
+        tier="anomaly",
+    ),
+    "record_recovery_ambiguous_digest": audit_event(
+        "record_recovery_ambiguous_digest",
+        "record recovery held its cut because the rewritten record contains an ambiguous row digest",
+        payload=RecordRecoveryAmbiguousDigest,
         tier="anomaly",
     ),
     "status_change": telemetry_audit_event(

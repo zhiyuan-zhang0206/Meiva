@@ -18,7 +18,6 @@ from base.lm.harness.session.transcript.entries import (
     TurnEnd,
 )
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
-from services.agent_runner.agent_host.scheduling.record_recovery.files import record_identity
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,20 +99,21 @@ def _metered(usage: Usage) -> bool:
 
 def _antigravity_usage(rows: Sequence[FileRow]) -> RecordUsage:
     planner: list[Usage] = []
-    seen: set[str] = set()
     missing = False
     closed = False
     for row in rows[1:]:
         raw = row.row
-        if _antigravity_turn_opening(row):
+        if raw.get("type") == "USER_INPUT" or (
+            raw.get("type") == "SYSTEM_MESSAGE"
+            and any(
+                isinstance(entry, Notice)
+                for entry in entry_reader("antigravity", UnreadRows()).entries((row,))
+            )
+        ):
             closed = True
             break
         if raw.get("type") != "PLANNER_RESPONSE" or raw.get("status") != "DONE":
             continue
-        if (identity := record_identity("antigravity", raw)) is not None:
-            if identity in seen:
-                continue
-            seen.add(identity)
         step = dict(raw)
         if has_planner_tokens(step):
             usage = planner_tokens(step)
@@ -125,14 +125,3 @@ def _antigravity_usage(rows: Sequence[FileRow]) -> RecordUsage:
             closed = True
             break
     return RecordUsage(() if missing else tuple((step, 1) for step in planner), closed)
-
-
-def _antigravity_turn_opening(row: FileRow) -> bool:
-    kind = row.row.get("type")
-    return kind == "USER_INPUT" or (
-        kind == "SYSTEM_MESSAGE"
-        and any(
-            isinstance(entry, Notice)
-            for entry in entry_reader("antigravity", UnreadRows()).entries((row,))
-        )
-    )

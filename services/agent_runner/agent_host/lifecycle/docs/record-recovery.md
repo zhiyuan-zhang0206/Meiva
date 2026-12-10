@@ -76,11 +76,12 @@ prefix of an active record can no longer be proved, recovery scans in order
 from the earliest unproved line. It uses committed provider identities or
 unambiguous byte evidence to identify historical rows and seals new records
 in file order. A changed pending timeline row keeps its identity and turn at
-the new locator. The epoch floor and closed ranges retain their original
+the newest eligible locator. An older committed revision cannot replace it. The epoch floor and closed ranges retain their original
 proof requirements. A previously settled historical row may be unavailable
 at its original locator after a rewrite. If recovery cannot distinguish
-historical rows from new ones, it retains the prior cut. Sustained read or
-seal deferrals emit a cluster alert through Grafana after five minutes.
+historical rows from new ones, it retains the prior cut. An ambiguous digest
+writes one audit event per binding and saved cut. Sustained read or seal
+deferrals emit a cluster alert through Grafana after five minutes.
 See [the sequential recovery decision](../../../../../docs/history/2026-12-11/record-recovery-sequential-review.md).
 
 Antigravity timing revisions are independently discoverable and checked against the

@@ -70,6 +70,19 @@ def _source_matches(source: SourceRegistration, main: Path, budget: ReadBudget) 
     return all(observed[cut.position] == cut for cut in cuts)
 
 
+class AmbiguousRecordDigestError(SourceUnprovenError):
+    pass
+
+
+def repairable(binding: RecoveryBinding, source: SourceWatermark) -> bool:
+    return (
+        binding.state == "active"
+        and source.source_kind == RECORD
+        and source.range_end is None
+        and source.complete_position >= source.handoff_end
+    )
+
+
 def reanchor_source(
     binding: RecoveryBinding,
     source: SourceWatermark,
@@ -246,7 +259,9 @@ class _SettledRows:
             witness is not None and digest in self.observed_digests
         )
         if ambiguous and not self.prefix_proved:
-            raise SourceUnprovenError("ambiguous committed row digest without provider identity")
+            raise AmbiguousRecordDigestError(
+                "ambiguous committed row digest without provider identity"
+            )
         if witness is not None:
             self.observed_digests.add(digest)
 
@@ -268,9 +283,14 @@ class _SettledRows:
         )
 
     def pending_digest(self, row: SourceCandidate, identity: str | None) -> str | None:
-        if identity is not None and (digest := self.pending_ids.get(identity)) is not None:
-            return digest
-        return row.content_digest if row.content_digest in self.pending_digests else None
+        observed = row.content_digest
+        if identity is not None and (current := self.pending_ids.get(identity)) is not None:
+            if observed == current or not (
+                observed in self.by_digest or observed in self.ambiguous_digests
+            ):
+                return current
+            return None
+        return observed if observed in self.pending_digests else None
 
 
 def _following_step(
@@ -310,7 +330,13 @@ class _SequentialBatch:
                 self.skipped += line.size
             return
         if (digest := settled.pending_digest(row, identity)) is not None:
-            _ = self.pending.setdefault(digest, row)
+            previous = self.pending.get(digest)
+            if (
+                previous is None
+                or row.content_digest != digest
+                or previous.content_digest == digest
+            ):
+                self.pending[digest] = row
         if line.cut.position <= settled.inherited.position:
             self._advance(line, proved=True)
         elif line.bookkeeping or settled.was_settled(row, identity):
