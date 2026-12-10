@@ -25,6 +25,19 @@ DEFAULT_POOL_SIZE = 25
 # to ignore them. Real GUCs (search_path and the like) are deliberately not here.
 _IGNORE_STARTUP_PARAMETERS = "extra_float_digits,options"
 
+# meiva:note
+# A client that stops talking inside a transaction keeps its pooled backend's locks and xmin
+# for as long as the pooler believes it alive (2026-12-11, #9642: a hung, then crashed, remote
+# agent_host held 64 binding rows FOR UPDATE for 55 minutes while every `SKIP LOCKED` scan
+# silently passed them over). `idle_transaction_timeout` covers a live but stuck client; the
+# keepalive covers a vanished host (about 2 minutes instead of the OS default of 2+ hours).
+# The backend leg is a unix socket, so only the client side needs keepalive. 300 s is far
+# above any legitimate gap between statements (the statement ceiling is 60 s).
+IDLE_TRANSACTION_TIMEOUT_S = 300
+_TCP_KEEPIDLE_S = 60
+_TCP_KEEPINTVL_S = 10
+_TCP_KEEPCNT = 6
+
 
 # meiva:note
 # Everything the rendered file depends on.
@@ -92,6 +105,11 @@ def render_ini(inputs: IniInputs) -> str:
             f"ignore_startup_parameters = {_IGNORE_STARTUP_PARAMETERS}",
             f"admin_users = {inputs.admin_user}",
             f"stats_users = {inputs.admin_user}",
+            f"idle_transaction_timeout = {IDLE_TRANSACTION_TIMEOUT_S}",
+            "tcp_keepalive = 1",
+            f"tcp_keepidle = {_TCP_KEEPIDLE_S}",
+            f"tcp_keepintvl = {_TCP_KEEPINTVL_S}",
+            f"tcp_keepcnt = {_TCP_KEEPCNT}",
             "log_connections = 0",
             "log_disconnections = 0",
             f"logfile = {inputs.logfile}",
