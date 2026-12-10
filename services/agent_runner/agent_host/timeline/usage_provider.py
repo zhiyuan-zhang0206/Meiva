@@ -1,6 +1,6 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 
 from base.agents.history.transcript_timeline.record.harness import entry_reader
@@ -33,11 +33,13 @@ class RecordUsage:
     identityless_units: int = 0
 
 
-def read_provider_usage(harness: str, rows: Sequence[WitnessedRow]) -> RecordUsage:
+def read_provider_usage(
+    harness: str, rows: Sequence[WitnessedRow], earlier_keys: Set[str]
+) -> RecordUsage:
     if not rows:
         return RecordUsage((), closed=False)
     if harness == "antigravity":
-        return _antigravity_usage(rows)
+        return _antigravity_usage(rows, earlier_keys)
     entries = entry_reader(harness, UnreadRows()).entries(rows)
     if harness == "codex":
         return _codex_usage(rows[0], entries)
@@ -104,8 +106,8 @@ def _metered(usage: Usage) -> bool:
     return bool(usage.input_tokens or usage.output_tokens)
 
 
-def _antigravity_usage(rows: Sequence[WitnessedRow]) -> RecordUsage:
-    planner, closed = _antigravity_planner_rows(rows)
+def _antigravity_usage(rows: Sequence[WitnessedRow], earlier_keys: Set[str]) -> RecordUsage:
+    planner, closed = _antigravity_planner_rows(rows, earlier_keys)
     identityless = sum(is_identityless for is_identityless, _ in planner)
     units: list[tuple[Usage, int]] = []
     for revisions in planner.values():
@@ -115,13 +117,12 @@ def _antigravity_usage(rows: Sequence[WitnessedRow]) -> RecordUsage:
         )
         if usage is None:
             return RecordUsage((), closed, identityless)
-        if _metered(usage):
-            units.append((usage, 1))
+        units.append((usage, 1))
     return RecordUsage(tuple(units), closed, identityless)
 
 
 def _antigravity_planner_rows(
-    rows: Sequence[WitnessedRow],
+    rows: Sequence[WitnessedRow], earlier_keys: Set[str]
 ) -> tuple[dict[tuple[bool, str], list[dict[str, object]]], bool]:
     opening, *following = rows
     opening_id = record_identity("antigravity", opening.row)
@@ -133,6 +134,8 @@ def _antigravity_planner_rows(
             continue
         seen.add(row.content_digest)
         identity = record_identity("antigravity", row.row)
+        if identity is not None and identity in earlier_keys:
+            continue
         if _antigravity_turn_opening(row):
             if identity is None or identity != opening_id:
                 return planner, True
@@ -159,7 +162,8 @@ def _antigravity_turn_opening(row: FileRow) -> bool:
     )
 
 
-def _antigravity_metering(step: dict[str, object]) -> tuple[int, Usage | None]:
+def _antigravity_metering(step: dict[str, object]) -> tuple[tuple[bool, bool, bool], Usage | None]:
     if not has_planner_tokens(step):
-        return 0, None
-    return 1 + int(type(step.get("cache_read_tokens")) is int), planner_tokens(step)
+        return (False, False, False), None
+    usage = planner_tokens(step)
+    return (True, _metered(usage), type(step.get("cache_read_tokens")) is int), usage

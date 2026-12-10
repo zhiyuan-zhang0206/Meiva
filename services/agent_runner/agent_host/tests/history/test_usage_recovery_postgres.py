@@ -90,7 +90,7 @@ async def external_usage_case(
     return await create_usage_case(str(request.param), db_conn, aops_pool, database)
 
 
-async def _scanner(
+async def usage_scanner(
     pool: AsyncConnectionPool, case: UsageCase, path: Path, *, timers: ManualTimers | None = None
 ) -> RecordRecovery:
     binding = BindingSpec(
@@ -106,11 +106,11 @@ async def _scanner(
     )
 
 
-def _lines(*rows: dict[str, object]) -> str:
+def record_lines(*rows: dict[str, object]) -> str:
     return "".join(json.dumps(row) + "\n" for row in rows)
 
 
-async def _stage_pending(
+async def stage_pending(
     pool: AsyncConnectionPool,
     case: UsageCase,
     *,
@@ -139,11 +139,11 @@ async def test_b4_only_seals_usage_in_its_original_cut_and_generation(
     path = tmp_path / "parent.jsonl"
     _, first = provider_turn_open(case.harness, "turn-1")
     _, second = provider_turn_open(case.harness, "turn-2")
-    _ = path.write_text(_lines(first))
-    scanner = await _scanner(aops_pool, case, path)
+    _ = path.write_text(record_lines(first))
+    scanner = await usage_scanner(aops_pool, case, path)
     (earlier,) = await scanner.prepare(case.incarnation, USAGE_MACHINE)
-    _ = path.write_text(_lines(first, second))
-    await _stage_pending(aops_pool, case, generation=generation)
+    _ = path.write_text(record_lines(first, second))
+    await stage_pending(aops_pool, case, generation=generation)
     assert await scanner.store.seal(
         case.incarnation, earlier, uuid4(), reduce=reduce_without_effects
     )
@@ -157,7 +157,7 @@ async def test_b4_only_seals_usage_in_its_original_cut_and_generation(
         "SELECT seal_id,record_start FROM agent_runtime_usage_receipts WHERE agent_id=%s",
         (case.agent,),
     ).fetchone()
-    expected = (seal_id, len(_lines(first).encode())) if generation == 7 else (None, None)
+    expected = (seal_id, len(record_lines(first).encode())) if generation == 7 else (None, None)
     assert row == expected
 
 
@@ -224,13 +224,13 @@ async def _seal_recoverable_source(
             db_conn.commit()
         return
     _, opening = provider_turn_open(case.harness, "turn-2")
-    _ = path.write_text(_lines(opening))
-    scanner = await _scanner(pool, case, path)
-    await _stage_pending(pool, case, pricing=pricing)
+    _ = path.write_text(record_lines(opening))
+    scanner = await usage_scanner(pool, case, path)
+    await stage_pending(pool, case, pricing=pricing)
     (first,) = await scanner.prepare(case.incarnation, USAGE_MACHINE)
     assert await scanner.store.seal(case.incarnation, first, uuid4(), reduce=reduce_without_effects)
     with path.open("a") as stream:
-        _ = stream.write(_lines(*_terminal_rows(case.harness, metered=metered)))
+        _ = stream.write(record_lines(*_terminal_rows(case.harness, metered=metered)))
     (second,) = await scanner.prepare(case.incarnation, USAGE_MACHINE)
     assert await scanner.store.seal(
         case.incarnation, second, uuid4(), reduce=reduce_without_effects
@@ -252,7 +252,7 @@ async def _seal_recoverable_source(
         else:
             _, later = provider_turn_open(case.harness, "turn-3")
             with path.open("a") as stream:
-                _ = stream.write(_lines(later))
+                _ = stream.write(record_lines(later))
 
 
 @pytest.mark.parametrize(
@@ -468,8 +468,8 @@ async def test_multistep_recovery_matches_terminal_callback(
     case = await create_usage_case(harness, db_conn, aops_pool, database)
     path = tmp_path / "parent.jsonl"
     _, opening = provider_turn_open(harness, "turn-2")
-    _ = path.write_text(_lines(opening))
-    scanner = await _scanner(aops_pool, case, path)
+    _ = path.write_text(record_lines(opening))
+    scanner = await usage_scanner(aops_pool, case, path)
     ledger = UsageLedger(
         usage_writer(database.connect),
         lambda: USAGE_MACHINE,
@@ -498,7 +498,7 @@ async def test_multistep_recovery_matches_terminal_callback(
     assert await scanner.store.seal(case.incarnation, first, uuid4(), reduce=reduce_without_effects)
 
     with path.open("a") as stream:
-        _ = stream.write(_lines(*_multistep_rows(harness)))
+        _ = stream.write(record_lines(*multistep_rows(harness)))
 
     steps = (Usage(201, 17), Usage(850, 13))
     aggregate = sum(steps, Usage())
@@ -526,7 +526,7 @@ async def test_multistep_recovery_matches_terminal_callback(
     assert await scanner.store.seal(
         case.incarnation, second, uuid4(), reduce=reduce_without_effects
     )
-    await _settle_after_restart(
+    await settle_after_restart(
         case,
         aops_pool,
         db_conn,
@@ -536,7 +536,7 @@ async def test_multistep_recovery_matches_terminal_callback(
     _assert_multistep_ledger(case, db_conn, database, ledger, model_catalog, units)
 
 
-async def _settle_after_restart(
+async def settle_after_restart(
     case: UsageCase,
     aops_pool: AsyncConnectionPool,
     db_conn: psycopg.Connection,
@@ -597,7 +597,7 @@ def _assert_multistep_ledger(
     ).fetchone() == (len(units), len(units))
 
 
-def _multistep_rows(harness: str) -> tuple[dict[str, object], ...]:
+def multistep_rows(harness: str) -> tuple[dict[str, object], ...]:
     terminal = _terminal_rows(harness, metered=True)
     first_step: dict[str, object]
     if harness == "codex":
@@ -667,20 +667,20 @@ async def test_antigravity_usage_recovers_each_model_call_once(
     case = await create_usage_case("antigravity", db_conn, aops_pool, database)
     path = tmp_path / "parent.jsonl"
     _, opening = provider_turn_open("antigravity", "turn-2")
-    step, final = _multistep_rows("antigravity")
+    step, final = multistep_rows("antigravity")
     prelude: dict[str, object] = {"type": "GENERIC", "step_index": 0, "content": "original"}
     opening, step, final = (
         {**row, "step_index": index} for index, row in enumerate((opening, step, final), 1)
     )
     original_step, tail = _antigravity_usage_rows(variant, opening, step, final)
-    _ = path.write_text(_lines(prelude, opening, original_step))
-    scanner = await _scanner(aops_pool, case, path)
+    _ = path.write_text(record_lines(prelude, opening, original_step))
+    scanner = await usage_scanner(aops_pool, case, path)
     ledger = UsageLedger(
         usage_writer(database.connect), lambda: USAGE_MACHINE, USAGE_CLUSTER, lambda: uuid4().hex
     )
     now = usage_entry(case, 0).occurred_at
     pricing = UsagePricing.capture(USAGE_MODEL, model_catalog.prices, ledger, now, now).encode()
-    await _stage_pending(aops_pool, case, pricing=pricing)
+    await stage_pending(aops_pool, case, pricing=pricing)
     recovery = OwnerRecordRecovery(scanner, reduce_without_effects, uuid4)
     await recovery.recover(case.incarnation, USAGE_MACHINE)
     # meiva:link docs/history/2026-12-11/antigravity-recovered-usage-idempotency.md
@@ -688,22 +688,22 @@ async def test_antigravity_usage_recovers_each_model_call_once(
     for index, content in enumerate(rewrites, 1):
         prelude["content"] = content
         sealed_tail = tail if index == len(rewrites) and not append_tail else ()
-        _ = path.write_text(_lines(prelude, opening, original_step, *sealed_tail))
+        _ = path.write_text(record_lines(prelude, opening, original_step, *sealed_tail))
         await recovery.recover(case.incarnation, USAGE_MACHINE)
     if append_tail:
         with path.open("a") as stream:
-            _ = stream.write(_lines(*tail))
+            _ = stream.write(record_lines(*tail))
         await recovery.recover(case.incarnation, USAGE_MACHINE)
     assert db_conn.execute(
         "SELECT record_start FROM agent_runtime_usage_receipts WHERE agent_id=%s",
         (case.agent,),
-    ).fetchone() == (len(_lines(prelude).encode()),)
+    ).fetchone() == (len(record_lines(prelude).encode()),)
     assert db_conn.execute(
         "SELECT count(*) FROM audit_events WHERE agent_id=%s AND event_name='record_recovery_reanchored'",
         (case.agent,),
     ).fetchone() == (len(rewrites),)
     db_conn.commit()
-    await _settle_after_restart(case, aops_pool, db_conn, database, before_recovery=1)
+    await settle_after_restart(case, aops_pool, db_conn, database, before_recovery=1)
     expected = {
         "next-opening": [(201, 17, None)],
         "replayed-stale-sample": [(302, 21, 2), (850, 13, None)],
@@ -767,26 +767,26 @@ async def test_reanchor_defers_when_pending_usage_opening_was_erased(
     case = await create_usage_case("antigravity", db_conn, aops_pool, database)
     path = tmp_path / "erased-opening.jsonl"
     _, opening = provider_turn_open("antigravity", "turn-2")
-    step, final = _multistep_rows("antigravity")
+    step, final = multistep_rows("antigravity")
     prelude: dict[str, object] = {"type": "GENERIC", "step_index": 0, "content": "original"}
     opening, step, final = (
         {**row, "step_index": index} for index, row in enumerate((opening, step, final), 1)
     )
-    original = _lines(prelude, opening, step).encode()
+    original = record_lines(prelude, opening, step).encode()
     _ = path.write_bytes(original)
     timers = ManualTimers()
-    scanner = await _scanner(aops_pool, case, path, timers=timers)
-    await _stage_pending(aops_pool, case)
+    scanner = await usage_scanner(aops_pool, case, path, timers=timers)
+    await stage_pending(aops_pool, case)
     recovery = OwnerRecordRecovery(scanner, reduce_without_effects, uuid4)
     await recovery.recover(case.incarnation, USAGE_MACHINE)
     before = db_conn.execute(
         "SELECT record_start,seal_id FROM agent_runtime_usage_receipts WHERE agent_id=%s",
         (case.agent,),
     ).fetchone()
-    assert before and before[0] == len(_lines(prelude).encode()) and before[1]
+    assert before and before[0] == len(record_lines(prelude).encode()) and before[1]
     db_conn.commit()
 
-    _ = path.write_bytes(_lines(prelude).encode() + b"\x00\n" + _lines(step, final).encode())
+    _ = path.write_text(record_lines(prelude) + "\x00\n" + record_lines(step, final))
     await recovery.recover(case.incarnation, USAGE_MACHINE)
     timers.advance(300)
     await recovery.recover(case.incarnation, USAGE_MACHINE)

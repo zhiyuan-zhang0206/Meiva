@@ -19,3 +19,15 @@ exercises identityless replay appended after a successful prefix repair.
 
 The recovery consumer uses the verified cut available at settlement.
 Previously frozen receipts keep their original accounting evidence.
+
+## Review follow-up
+
+A provider can emit a zero-token revision after a nonzero complete sample.
+Explicit cache fields alone ranked that zero revision higher. Filtering the
+selected zero result then shifted every subsequent call ID. Nonzero metering
+now takes priority, and complete zero-only calls occupy their original slots.
+
+The receipt's byte range can also contain replays of an earlier turn. The
+verified fact lookup already finds the original provider identity, including
+its sealed offset before the receipt's opening. The usage reader uses that
+ownership evidence before classifying an opening or terminal row.
