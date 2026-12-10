@@ -66,3 +66,22 @@ runner stays open so a wedged executor cannot delay process exit.
 must be idempotent, since more signals can arrive during cleanup. The context
 restores the preceding handler on normal return and ignores later SIGTERM once
 it has received a stop signal.
+
+## Per-item isolation in scanning loops
+
+A loop that walks durable records (the agent host's usage and publication
+workers, record recovery) runs each record under `round_loop.isolated_item`. A
+record's own exception is logged with its reason, and the pass moves on to the
+next record. The record keeps its durable pending state, so a later pass retries
+it. Only `INFRASTRUCTURE_ERRORS` (an unreachable database or a broken connection)
+leave the item; the loop then defers the whole pass. Without the isolation one
+poison record escapes into the host's `TaskGroup`. The restarted process scans
+into it again within a minute, which loops forever whether the scan cursor is in
+memory or persisted. The supervisor's stable-run window (`HealthConfig.stable_run_s`)
+bounds a crash loop that still gets through.
+
+Where a worker's records are ordered, the item is the ordered batch. The agent
+host's publication effects of one agent settle in order, and the first failure
+stops that agent's batch, so a later publication never lands ahead of an earlier
+one. The effects already settled are acknowledged before the failure propagates
+to the item, so the next pass does not settle them again.

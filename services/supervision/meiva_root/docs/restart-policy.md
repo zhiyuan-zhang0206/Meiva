@@ -13,8 +13,12 @@ replaces it, and the per-round failure-state signal reports it as
 signal: it is the state an operator must act on, and the only one whose alert
 reaches a machine whose database is down.
 
-An open breaker closes on the first fresh ALIVE observation — of any generation,
-including an operator's `up` — or on an observed operator stop. While it is open,
+An open breaker closes on the first ALIVE observation of a generation that has
+been running for `HealthConfig.stable_run_s` (default 10 minutes) — of any
+generation, including an operator's `up` — or on an observed operator stop. An
+ALIVE from a younger generation is not recovery: a host that boots, answers its
+probe and then dies on the same data again would otherwise reset the count every
+cycle, restart once a round forever and never reach the ladder or the breaker. While it is open,
 the **dependency-recovery path** may replace the unit early: the monitor makes one
 bounded `SELECT 1` against the cluster database per round (only while an open
 breaker belongs to a unit that is not held down), and a usable database grants the
@@ -50,8 +54,8 @@ logs wake-ups at least another half-budget late. That cadence captures a
 probe-budget-length stall regardless of when it began. The task's only
 output is the diagnostic log after the loop resumes.
 
-ALIVE or an observed operator stop resets the count, the pending delay and any
-unspent grant.
+A stable ALIVE (above) or an observed operator stop resets the count, the
+pending delay and any unspent grant.
 UNKNOWN, foreign owners, NEVER policy and probe-only units
 neither spend nor replenish it. A `CODE_BEHIND_MINIMUM_EXIT_CODE` exit requires
 updating the host; root warns without restarting it. The count is process-local

@@ -20,6 +20,7 @@ from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Timers
+from base.daemon.round_loop import isolated_item
 from base.events.live.bus import EventBus
 from base.lm.harness import HarnessBridge, TurnEngine
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES
@@ -179,7 +180,10 @@ class HostRecordRecovery:
         self._recovery.scanner.set_timers(timers)
         self._launches.set_timers(timers)
         while True:
-            await self.recover_once()
+            try:
+                await self.recover_once()
+            except (DatabaseError, PoolTimeout) as exc:
+                logger.warning("record recovery pass deferred: {}", type(exc).__name__)
             await timers.asleep(interval)
 
     async def recover_once(self) -> None:
@@ -196,9 +200,11 @@ class HostRecordRecovery:
             logger.warning("record launch scan deferred: {}", type(exc).__name__)
             opened = []
         for agent_id in dict.fromkeys((*changed, *opened)):
-            await self._recover_idle(agent_id)
+            with isolated_item("record-recovery", f"agent {agent_id}"):
+                await self._recover_idle(agent_id)
         try:
-            await announce_refreshes(self._pool, self._bus, self._machine, _SCAN_PAGE)
+            with isolated_item("record-recovery", "refresh announcements"):
+                await announce_refreshes(self._pool, self._bus, self._machine, _SCAN_PAGE)
         except (DatabaseError, PoolTimeout) as exc:
             logger.warning("record recovery refresh deferred: {}", type(exc).__name__)
 

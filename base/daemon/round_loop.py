@@ -1,16 +1,21 @@
-"""The sequential round loop and the bounded per-item fan-out the resident service
-loops share (delivery watchdog, TTL reaper, schedule manager, ...).
+"""The sequential round loop, the bounded per-item fan-out and the per-item isolation
+the resident service loops share (delivery watchdog, TTL reaper, schedule manager,
+the agent host's timeline and record workers, ...).
 
 Each loop runs one round at a time, so an item can never be in two attempts at
 once: single flight needs no registry. Within a round the per-item work runs under
-a `TaskGroup` scoped to that round, bounded by a semaphore.
+a `TaskGroup` scoped to that round, bounded by a semaphore. A loop that walks
+durable records runs each under `isolated_item`, so one record's failure is
+logged and left for the next pass while `INFRASTRUCTURE_ERRORS` defer the pass
+(docs/daemon.md, "Per-item isolation in scanning loops").
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Generator, Iterable
+from contextlib import contextmanager
 
 import psycopg
 
@@ -25,6 +30,12 @@ _BEAT_STEP_S = 15.0
 # in a row is a persistent fault rather than a blip, and the exit is bounded by
 # the supervisor's own restart budget.
 CONSECUTIVE_ROUND_FAILURE_LIMIT = 5
+
+
+INFRASTRUCTURE_ERRORS: tuple[type[Exception], ...] = (
+    psycopg.OperationalError,
+    psycopg.InterfaceError,
+)
 
 
 class RoundFailureLimitError(RuntimeError):
@@ -66,6 +77,18 @@ class RoundFailureBudget:
         raise RoundFailureLimitError(
             f"{self._name}: {self._failures} consecutive rounds failed"
         ) from error
+
+
+@contextmanager
+def isolated_item(loop: str, item: str) -> Generator[None]:
+    try:
+        yield
+    except INFRASTRUCTURE_ERRORS:
+        raise
+    except Exception as exc:
+        _log.warning(
+            "[%s] %s skipped this pass: %s: %s", loop, item, type(exc).__name__, exc, exc_info=exc
+        )
 
 
 async def sleep_with_progress(progress: LoopProgress, total_s: float) -> None:

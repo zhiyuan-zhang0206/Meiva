@@ -177,3 +177,27 @@ def test_a_completed_round_clears_the_failure_count() -> None:
         budget.failed(ValueError("a"))
         budget.failed(ValueError("b"))
         budget.succeeded()
+
+
+def test_an_isolated_item_failure_is_logged_and_the_pass_goes_on(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    done: list[int] = []
+    for item in (1, 2, 3):
+        with round_loop.isolated_item("t", f"item {item}"):
+            if item == 2:
+                raise KeyError("poison")
+            done.append(item)
+
+    assert done == [1, 3]
+    assert [r.getMessage() for r in caplog.records] == [
+        "[t] item 2 skipped this pass: KeyError: 'poison'"
+    ]
+
+
+@pytest.mark.parametrize("error", [psycopg.OperationalError, psycopg.InterfaceError])
+def test_an_infrastructure_failure_leaves_the_item_for_the_pass(
+    error: type[psycopg.Error],
+) -> None:
+    with pytest.raises(error), round_loop.isolated_item("t", "item 1"):
+        raise error("down")
