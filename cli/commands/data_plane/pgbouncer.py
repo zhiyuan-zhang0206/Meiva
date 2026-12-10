@@ -23,8 +23,7 @@
 #   userlist verifier equals `pg_authid.rolpassword`, so the client's SCRAM keys authenticate
 #   the backend hop (`local all all scram-sha-256`); the pooler holds no server credential.
 # - **userlist change means restart**: a SIGHUP reload keeps a removed user that already
-#   authenticated and still admits its new sessions, so changed userlist (or ini) bytes restart
-#   the pooler; unchanged bytes only reload.
+#   authenticated and still admits its new sessions. A changed userlist needs a fresh pooler.
 #
 # `pool_mode = transaction`: agent and daemon client pools collapse onto a small set of real
 # Postgres backends. Every pooled consumer connects with `prepare_threshold=None` (no
@@ -39,7 +38,6 @@
 from __future__ import annotations
 
 import shutil
-import signal
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -47,6 +45,7 @@ from pathlib import Path
 from typing import Literal, assert_never
 
 import psutil
+import psycopg
 
 from base.clock import Deadline, Timers
 from base.cluster import ownership, port_preflight
@@ -57,12 +56,12 @@ from base.host.db_authority.delivery import POOLER_ADMIN
 from base.host.private_storage import write_private_bytes
 from base.host.proc import process_alive
 from base.host.system.hostport import Host
-from base.native_process.os_platform import LockTimeoutError
-from base.native_process.ownership import OwnedProcess
+from base.native_process.os_platform import LockTimeoutError, file_lock
 from cli.commands.converge.spec import ConvergeCtx
 from cli.commands.data_plane._pooler_stop import OwnedPooler
 from cli.commands.data_plane.config import DataPlaneConfig, data_plane_config_from_boot
 from cli.commands.data_plane.native.start_bounds import wait_for_reachable_bind
+from cli.commands.data_plane.pooler.admin import PoolerBusyError, PoolerConsole
 from cli.commands.data_plane.pooler.convergence import (
     AnnounceChangedRestart,
     AnnounceDegradedRestart,
@@ -76,7 +75,7 @@ from cli.commands.data_plane.pooler.convergence import (
     plan_convergence,
 )
 from cli.commands.data_plane.pooler.identity import anchored_ini, ini_argument
-from cli.commands.data_plane.pooler.ini import IniInputs
+from cli.commands.data_plane.pooler.ini import IDLE_TRANSACTION_TIMEOUT_S, IniInputs, ini_can_reload
 from cli.commands.data_plane.pooler.ini import render_ini as render_ini_text
 from cli.commands.data_plane.pooler.text import (
     PoolerText,
@@ -114,6 +113,7 @@ class PoolerShape:
     machine: MachineIdentityReader
     max_client_conn: int
     socket_dir: Path
+    idle_transaction_timeout_s: int = IDLE_TRANSACTION_TIMEOUT_S
 
 
 # meiva:note
@@ -167,6 +167,7 @@ def render_ini(shape: PoolerShape, *, home: Path) -> str:
             max_client_conn=shape.max_client_conn,
             admin_user=POOLER_ADMIN,
             statement_timeout_sql=PG_STATEMENT_TIMEOUT_SET_SQL,
+            idle_transaction_timeout_s=shape.idle_transaction_timeout_s,
         )
     )
 
@@ -178,26 +179,30 @@ def _desired_files(spec: PoolerSpec) -> tuple[tuple[Path, bytes], ...]:
     )
 
 
-def _stale_files(spec: PoolerSpec) -> tuple[tuple[Path, bytes], ...]:
-    stale: list[tuple[Path, bytes]] = []
+@dataclass(frozen=True)
+class _FileChange:
+    path: Path
+    current: bytes | None = field(repr=False)
+    desired: bytes = field(repr=False)
+
+    def can_reload(self) -> bool:
+        return (
+            self.path.name == "pgbouncer.ini"
+            and self.current is not None
+            and ini_can_reload(self.current, self.desired)
+        )
+
+
+def _stale_files(spec: PoolerSpec) -> tuple[_FileChange, ...]:
+    stale: list[_FileChange] = []
     for path, body in _desired_files(spec):
         try:
             current = path.read_bytes()
         except FileNotFoundError:
             current = None
         if current != body:
-            stale.append((path, body))
+            stale.append(_FileChange(path, current, body))
     return tuple(stale)
-
-
-# meiva:note
-# Write pgbouncer.ini and userlist.txt (0600) where their bytes changed; True when either
-# did, which requires a pooler restart (a reload never revokes a user).
-def write_config(spec: PoolerSpec) -> bool:
-    stale = _stale_files(spec)
-    for path, body in stale:
-        write_private_bytes(path, body)
-    return bool(stale)
 
 
 # meiva:note
@@ -284,6 +289,7 @@ class _Run:
     spec: PoolerSpec
     text: PoolerText
     custodian: OwnedPooler | None
+    changes: tuple[_FileChange, ...]
     # meiva:note
     # The machine this pass acts on: the launch runs as its child, and the ready probes dial it.
     host: Host
@@ -298,21 +304,62 @@ class _Run:
         return self.custodian
 
 
-# meiva:note
-# SIGHUP the pooler birth that was observed. A birth that is gone or replaced since is never
-# signalled: the pid may name a stranger now.
-def reload_pooler(owner: OwnedProcess) -> None:
-    if not owner.send_signal(signal.SIGHUP):
-        raise RuntimeError("PgBouncer identity changed before reload")
-
-
 def _reload(run: _Run) -> int:
-    reload_pooler(run.running().identity)
-    if not pooler_files.admin_reachable(run.spec.shape.listen_port, run.spec.admin_password):
-        print(run.text.admin_refused(), file=sys.stderr)
+    custodian = run.running()
+    custodian.require_accepting()
+    console = PoolerConsole(custodian.port, run.spec.admin_password)
+    try:
+        console.execute("RELOAD", timeout_s=run.spec.ready_wait_s)
+    except (psycopg.Error, TimeoutError) as error:
+        print(run.text.reload_refused(str(error)), file=sys.stderr)
         return 1
     print(run.text.reloaded())
     return 0
+
+
+def _stop_for_restart(run: _Run) -> int:
+    custodian = run.running()
+    spec = run.spec
+    deadline = Deadline.after(run.timers, spec.stop_wait_s)
+    console = PoolerConsole(custodian.port, spec.admin_password)
+    budget = deadline.left()
+    if budget is None:
+        print(
+            run.text.restart_refused("the restart deadline expired before checking the old pool"),
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        console.pause(timeout_s=budget, resume_wait_s=spec.ready_wait_s)
+    except (PoolerBusyError, psycopg.Error, TimeoutError) as error:
+        reason = str(error) or "the pause did not finish within the restart deadline"
+        print(run.text.restart_refused(reason), file=sys.stderr)
+        return 1
+
+    stopped = False
+    try:
+        # PAUSE prevents new backend assignments after the empty-pool check. Give
+        # native shutdown its own budget now that transactions cannot hold it open.
+        stopped = custodian.stop(deadline=Deadline.after(run.timers, spec.stop_wait_s))
+        reason = "the old pooler did not exit within the stop deadline"
+    except (TimeoutError, LockTimeoutError) as error:
+        reason = str(error)
+    finally:
+        if not stopped and not custodian.stop_requested() and custodian.identity.live():
+            try:
+                console.execute("RESUME", timeout_s=spec.ready_wait_s)
+            except (TimeoutError, psycopg.Error) as error:
+                raise RuntimeError(
+                    "could not resume PgBouncer after a refused restart. Check SHOW STATE "
+                    "and run RESUME on the PgBouncer admin console if paused"
+                ) from error
+    if stopped:
+        return 0
+    if custodian.stop_requested():
+        print(run.text.stop_survived(custodian.identity.pid), file=sys.stderr)
+    else:
+        print(run.text.restart_refused(reason), file=sys.stderr)
+    return 1
 
 
 def _launch(run: _Run) -> int:
@@ -357,15 +404,16 @@ def _launch(run: _Run) -> int:
 
 
 def _perform(step: PoolerStep, run: _Run) -> int:
-    spec, text = run.spec, run.text
+    text = run.text
     match step:
         case WriteFiles():
-            write_config(spec)
+            for change in run.changes:
+                write_private_bytes(change.path, change.desired)
         case Reload():
             return _reload(run)
         case AwaitReachableBind(context):
             if not wait_for_reachable_bind(
-                host=text.host, timeout_s=spec.bind_wait_s, timers=run.timers
+                host=text.host, timeout_s=run.spec.bind_wait_s, timers=run.timers
             ):
                 print(text.bind_missing(context), file=sys.stderr)
                 return 1
@@ -374,18 +422,7 @@ def _perform(step: PoolerStep, run: _Run) -> int:
         case AnnounceDegradedRestart():
             print(text.degraded_restart(), file=sys.stderr)
         case StopRunning():
-            custodian = run.running()
-            # meiva:note
-            # A budget spent before the stop reaches the pooler (the lock, the listener scans) is
-            # the same outcome as a drain that outlasts it: the pooler keeps custody and the call
-            # fails cleanly instead of raising out of bring-up.
-            try:
-                stopped = custodian.stop(deadline=Deadline.after(run.timers, spec.stop_wait_s))
-            except (TimeoutError, LockTimeoutError):
-                stopped = False
-            if not stopped:
-                print(text.stop_survived(custodian.identity.pid), file=sys.stderr)
-                return 1
+            return _stop_for_restart(run)
         case Launch():
             return _launch(run)
         case _:
@@ -393,34 +430,45 @@ def _perform(step: PoolerStep, run: _Run) -> int:
     return 0
 
 
-# meiva:note
-# Bring up (or reload) this cluster's PgBouncer on the shape's `listen_port`, pooling in front
-# of the local Postgres. Idempotent. Returns 0 on success.
-#
-# What happens to a running pooler is decided by `plan_convergence`. A restart uses the safe
-# shutdown only: a pooler that will not stop (a client holding a transaction) keeps custody and
-# fails this call rather than being killed underneath an ordinary start. After any (re)start the
-# pooler must prove it listens on the reachable address too; the wait for that address guards
-# only the paths that (re)start a pooler.
-#
-# A pooler that is not installed fails fast and is never silently replaced by a direct
-# connection: the operator asked for pooling. A listener the pooler's custody cannot account for
-# refuses before any file is written or signal sent.
-#
-# Only called when MEIVA_PGBOUNCER_ENABLED (gated by the caller in
-# `complete_gateway_data_plane`).
-def ensure_pgbouncer(spec: PoolerSpec, *, host: Host, timers: Timers) -> int:
-    shape = spec.shape
+def ensure_pgbouncer(
+    spec: PoolerSpec,
+    *,
+    host: Host,
+    timers: Timers,
+    reload_only: bool = False,
+) -> int:
+    """Converge one owned pool. Explicit live activation permits only RELOAD."""
     if not binary_installed(spec.binary):
         print(not_installed_error(spec.binary, _install_hint(macos=spec.macos)), file=sys.stderr)
         return 1
-    custodian = accepting_pooler(shape.listen_port, home=spec.home)
+    directory = pooler_files.pooler_dir(spec.home)
+    try:
+        with file_lock(directory / "converge.lock", timeout_s=spec.ready_wait_s):
+            return _ensure_pgbouncer(spec, host=host, timers=timers, reload_only=reload_only)
+    except LockTimeoutError:
+        print(
+            "PgBouncer convergence is already in progress. Retry after it completes.",
+            file=sys.stderr,
+        )
+        return 1
+
+
+def _ensure_pgbouncer(spec: PoolerSpec, *, host: Host, timers: Timers, reload_only: bool) -> int:
+    shape = spec.shape
+    ini = pooler_files.ini_path(spec.home)
+    owner = ownership.pooler(ini, pooler_files.pidfile_path(spec.home))
+    custodian = OwnedPooler.from_config(owner, ini) if owner is not None else None
+    if custodian is not None:
+        custodian.require_accepting()
+    if custodian is None or custodian.port != shape.listen_port:
+        port_preflight.require_listener(None, shape.listen_port, required=False)
+    changes = _stale_files(spec)
     public = custodian is not None and pooler_files.pgbouncer_public_listener_reachable(
-        shape.listen_port, POOLER_ADMIN, machine=shape.machine
+        custodian.port, POOLER_ADMIN, machine=shape.machine
     )
     observation = PoolerObservation(
         running=custodian is not None,
-        files_changed=bool(_stale_files(spec)),
+        restart_required=any(not change.can_reload() for change in changes),
         public_listener=public,
     )
     text = PoolerText(
@@ -429,7 +477,10 @@ def ensure_pgbouncer(spec: PoolerSpec, *, host: Host, timers: Timers) -> int:
         listen_port=shape.listen_port,
         logfile=str(pooler_files.logfile_path(spec.home)),
     )
-    run = _Run(spec, text, custodian, host, timers)
+    if reload_only and (custodian is None or not public or observation.restart_required):
+        print(text.reload_requires_restart(), file=sys.stderr)
+        return 1
+    run = _Run(spec, text, custodian, changes, host, timers)
     for step in plan_convergence(observation):
         if failure := _perform(step, run):
             return failure

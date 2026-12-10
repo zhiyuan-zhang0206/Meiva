@@ -53,7 +53,7 @@ def test_a_survivor_of_the_graceful_stop_is_named_and_no_second_pooler_is_promis
     line = _TEXT.stop_survived(4242)
 
     assert "could not stop the running pooler (pid 4242)" in line
-    assert "custody retained, not starting a second pooler on the same port" in line
+    assert "retry the start once the old process exits" in line
 
 
 def test_a_failed_launch_carries_the_exit_status_the_log_and_the_stderr() -> None:
@@ -66,7 +66,7 @@ def test_the_success_lines_name_the_loopback_port() -> None:
     assert _TEXT.started() == "  ✓ pgbouncer started (127.0.0.1:6433, transaction pooling)"
     assert _TEXT.reloaded() == "  ✓ pgbouncer already running (127.0.0.1:6433), reloaded"
     assert "6433" in _TEXT.not_ready() and "/h/pgbouncer.log" in _TEXT.not_ready()
-    assert "refused its admin credential" in _TEXT.admin_refused()
+    assert "admin login failed" in _TEXT.reload_refused("admin login failed")
 
 
 def test_the_install_hint_is_brew_on_macos_and_the_pinned_provisioner_elsewhere() -> None:

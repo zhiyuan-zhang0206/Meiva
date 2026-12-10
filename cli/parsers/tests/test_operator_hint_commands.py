@@ -9,6 +9,7 @@ from cli.parsers import build_parser
     "command",
     [
         ["start", "--all-services"],
+        ["converge", "--pooler"],
         ["start", "--only-service", "gateway"],
         [
             "stop",
@@ -36,3 +37,9 @@ def test_bare_start_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None
         build_parser().parse_args(["start"])
     assert raised.value.code == 2
     assert "--all-services" in capsys.readouterr().err
+
+
+def test_pooler_activation_is_exclusive_with_host_convergence() -> None:
+    with pytest.raises(SystemExit) as raised:
+        build_parser().parse_args(["converge", "--pooler", "--all-services"])
+    assert raised.value.code == 2

@@ -27,7 +27,7 @@ _FRESH_START = AwaitReachableBind(BindContext.FRESH_START)
 # earlier degrades to loopback-only while a loopback probe reads it as healthy.
 def test_a_pooler_that_is_not_running_waits_for_the_address_and_starts() -> None:
     plan = plan_convergence(
-        PoolerObservation(running=False, files_changed=True, public_listener=False)
+        PoolerObservation(running=False, restart_required=True, public_listener=False)
     )
 
     assert plan == (WriteFiles(), _FRESH_START, Launch())
@@ -39,7 +39,7 @@ def test_a_pooler_that_is_not_running_waits_for_the_address_and_starts() -> None
 # serving pooler.
 def test_a_healthy_unchanged_pooler_is_reloaded_without_waiting() -> None:
     plan = plan_convergence(
-        PoolerObservation(running=True, files_changed=False, public_listener=True)
+        PoolerObservation(running=True, restart_required=False, public_listener=True)
     )
 
     assert plan == (WriteFiles(), Reload())
@@ -48,12 +48,12 @@ def test_a_healthy_unchanged_pooler_is_reloaded_without_waiting() -> None:
 # meiva:note
 # A changed userlist or ini restarts a healthy pooler: a reload keeps a removed user that
 # already authenticated.
-def test_changed_files_restart_a_healthy_pooler_never_reload_it() -> None:
+def test_restart_only_changes_replace_a_healthy_pooler_before_writing() -> None:
     plan = plan_convergence(
-        PoolerObservation(running=True, files_changed=True, public_listener=True)
+        PoolerObservation(running=True, restart_required=True, public_listener=True)
     )
 
-    assert plan == (WriteFiles(), AnnounceChangedRestart(), StopRunning(), _FRESH_START, Launch())
+    assert plan == (_FRESH_START, AnnounceChangedRestart(), StopRunning(), WriteFiles(), Launch())
 
 
 # meiva:note
@@ -62,33 +62,33 @@ def test_changed_files_restart_a_healthy_pooler_never_reload_it() -> None:
 # replaces, so a pooler that cannot be reborn healthy is left serving.
 def test_a_degraded_pooler_is_restarted_after_the_address_is_there() -> None:
     plan = plan_convergence(
-        PoolerObservation(running=True, files_changed=False, public_listener=False)
+        PoolerObservation(running=True, restart_required=False, public_listener=False)
     )
 
     assert plan == (
-        WriteFiles(),
         AwaitReachableBind(BindContext.RESTART_OF_DEGRADED),
         AnnounceDegradedRestart(),
         StopRunning(),
-        _FRESH_START,
+        WriteFiles(),
         Launch(),
     )
 
 
 def test_a_degraded_pooler_restarts_whether_or_not_its_files_changed() -> None:
-    unchanged = PoolerObservation(running=True, files_changed=False, public_listener=False)
-    changed = PoolerObservation(running=True, files_changed=True, public_listener=False)
+    unchanged = PoolerObservation(running=True, restart_required=False, public_listener=False)
+    changed = PoolerObservation(running=True, restart_required=True, public_listener=False)
 
     assert plan_convergence(unchanged) == plan_convergence(changed)
 
 
 # meiva:note
-# Whatever the state, the files are written first and the plan ends in the step that proves the
-# outcome: a reload or a launch.
-def test_every_plan_writes_first_and_ends_in_a_reload_or_a_launch() -> None:
+# A restart preserves the old files until the old process quits.
+def test_every_plan_writes_before_reload_or_launch_and_after_stop() -> None:
     for running, changed, public in itertools.product((False, True), repeat=3):
         plan = plan_convergence(PoolerObservation(running, changed, public))
 
-        assert plan[0] == WriteFiles()
+        assert plan.index(WriteFiles()) < len(plan) - 1
+        if StopRunning() in plan:
+            assert plan.index(StopRunning()) < plan.index(WriteFiles())
         assert plan[-1] in (Reload(), Launch())
         assert (StopRunning() in plan) == (running and not (public and not changed))

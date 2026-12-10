@@ -9,7 +9,7 @@ import dataclasses
 
 import pytest
 
-from cli.commands.data_plane.pooler.ini import IniInputs, listen_port, render_ini
+from cli.commands.data_plane.pooler.ini import IniInputs, ini_can_reload, listen_port, render_ini
 
 _INPUTS = IniInputs(
     db_name="meiva_main",
@@ -122,3 +122,28 @@ def test_a_port_outside_the_valid_range_is_refused(text: str) -> None:
 def test_a_file_that_names_no_port_is_refused(text: str) -> None:
     with pytest.raises(ValueError, match="invalid owned PgBouncer listen port"):
         listen_port(text)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reloadable"),
+    [
+        (b"", b"idle_transaction_timeout = 300", True),
+        (b"", b"tcp_keepalive=1\ntcp_keepidle=60\ntcp_keepintvl=10\ntcp_keepcnt=6", True),
+        (b"max_client_conn=500", b"max_client_conn=1000", True),
+        (b"listen_port=6432", b"listen_port=25222", False),
+        (b"listen_addr=127.0.0.1", b"listen_addr=127.0.0.2", False),
+        (b"admin_users=old", b"admin_users=new", False),
+        (b"auth_file=old", b"auth_file=new", False),
+        (b"[users]\nold=pool_mode=session", b"[users]\nnew=pool_mode=session", False),
+        (b"[databases]\nold=dbname=old", b"[databases]\nold=dbname=new", False),
+        (b"[databases]\nApp=dbname=app", b"[databases]\napp=dbname=app", False),
+        (b"verbose=1", b"verbose=0", True),
+        (b"verbose=1", b"", False),
+        (b"", b"unrecognized_setting=1", False),
+        (b"", b"%include /extra.ini", False),
+    ],
+)
+def test_only_allowlisted_pgbouncer_options_can_change_in_place(
+    before: bytes, after: bytes, reloadable: bool
+) -> None:
+    assert ini_can_reload(b"[pgbouncer]\n" + before, b"[pgbouncer]\n" + after) is reloadable

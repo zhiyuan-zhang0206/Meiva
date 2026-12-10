@@ -340,6 +340,10 @@ def _h_converge(args: argparse.Namespace) -> int:
     from cli.database import database_factory_of, producer_of
     from cli.database.runtime import runtime_of
 
+    if raw(args, "pooler") is True:
+        from cli.commands.data_plane.completion import cmd_converge_pooler
+
+        return cmd_converge_pooler(command=runtime_of(args))
     selection = options(args, ServiceSelection)
     return cmd_converge(
         repo=repo_root(),
@@ -484,13 +488,21 @@ def add_start_parser(
     )
 
 
-def add_service_selection(parser: argparse.ArgumentParser, *, required: bool = True) -> None:
+def add_service_selection(
+    parser: argparse.ArgumentParser, *, required: bool = True, include_pooler: bool = False
+) -> None:
     # meiva:note
     # The start selection: exactly one of the three forms; nothing is persisted.
     selection = parser.add_mutually_exclusive_group(required=required)
     selection.add_argument(
         "--all-services", action="store_true", help="select this unit's entire roster"
     )
+    if include_pooler:
+        selection.add_argument(
+            "--pooler",
+            action="store_true",
+            help="reload the running local PgBouncer with the installed configuration",
+        )
     selection.add_argument(
         "--only-service",
         action="append",
@@ -733,7 +745,7 @@ def add_converge_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
         "normally run automatically by meiva start. The service selection names the services "
         "whose wiring (and boot job) it converges, exactly as `meiva start` takes it",
     )
-    add_service_selection(converge_p)
+    add_service_selection(converge_p, include_pooler=True)
     converge_p.set_defaults(func=_h_converge)
 
 
