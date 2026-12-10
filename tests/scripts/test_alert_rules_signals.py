@@ -54,6 +54,7 @@ SIGNALS: dict[str, Signal] = {
     # Five events the 2026-11-06 audit found declared and unheard (#6400). They sit in the
     # group because each is "one occurrence is the signal", and none of them reads `service_name`:
     # that value is a by-product of how a process got a telemetry pipeline, not of what happened.
+    "meiva-ops-record-recovery-stalled": Signal("record_recovery_stalled", "0m", "warning"),
     "meiva-ops-schedule-not-progressing": Signal("schedule_not_progressing", "0m", "warning"),
     "meiva-ops-llm-turn-aborted": Signal("llm_turn_aborted", "0m", "warning"),
     "meiva-ops-llm-usage-metering-failed": Signal("llm_usage_metering_failed", "0m", "warning"),

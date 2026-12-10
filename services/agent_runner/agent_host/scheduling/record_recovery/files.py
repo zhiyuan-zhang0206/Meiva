@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Generator, Mapping
+from collections import Counter
+from collections.abc import Callable, Collection, Generator, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from io import BufferedReader
 from os import fstat, stat_result
 from pathlib import Path
 from stat import S_ISREG
 
+from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.session.transcript.record_file import (
     Position,
     RecordReadBudgetError,
@@ -22,6 +24,10 @@ type SourceStamp = tuple[int, int, int, int, int]
 
 
 class SourceUnprovenError(ValueError):
+    pass
+
+
+class SourcePrefixError(SourceUnprovenError):
     pass
 
 
@@ -175,6 +181,14 @@ class SourceCandidate:
 
 
 @dataclass(frozen=True, slots=True)
+class RecordRepair:
+    anchor: SourceCut
+    skipped_bytes: int
+    reason: str
+    recovered_ids: tuple[tuple[str, str, int], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class FileBatch:
     cut: SourceCut
     candidates: tuple[SourceCandidate, ...]
@@ -182,6 +196,7 @@ class FileBatch:
     stamp: SourceStamp | None
     checkpoint: PrefixCheck | None = None
     timing_check: TimingCheck | None = None
+    repair: RecordRepair | None = None
 
 
 type CandidateDecoder = Callable[[int, Mapping[str, object], bytes], SourceCandidate]
@@ -416,13 +431,19 @@ def _record_candidate(offset: int, row: Mapping[str, object], raw: bytes) -> Sou
     )
 
 
-def _candidates(start: int, data: bytes, decode: CandidateDecoder) -> tuple[SourceCandidate, ...]:
+def _candidates(
+    start: int, data: bytes, decode: CandidateDecoder, *, skip_malformed: bool = False
+) -> tuple[tuple[SourceCandidate, ...], int]:
     items: list[SourceCandidate] = []
+    skipped = 0
     for row in rows_after(Position(start=0, offset=start, lines=0, sha256=""), data):
         if row.row is None:
+            if skip_malformed:
+                skipped += row.end - row.start
+                continue
             raise SourceUnprovenError(f"malformed complete source row at {row.start}: {row.bad}")
         items.append(decode(row.start, row.row, data[row.start - start : row.end - start]))
-    return tuple(items)
+    return tuple(items), skipped
 
 
 def _read_tail(
@@ -462,21 +483,30 @@ def read_jsonl(
     end_anchor: str | None = None,
     checkpoint: PrefixCheck | None = None,
     decode: CandidateDecoder = _record_candidate,
+    skip_malformed: bool = False,
 ) -> FileBatch:
     try:
         with file_snapshot(path) as (handle, stamp):
             extent = (end, end_anchor) if end is not None and end_anchor is not None else None
-            checked = _check_prefix(handle, stamp, cut, extent, checkpoint, budget)
+            try:
+                checked = _check_prefix(handle, stamp, cut, extent, checkpoint, budget)
+            except SourceUnprovenError as exc:
+                raise SourcePrefixError(str(exc)) from exc
             if not checked.complete:
                 return FileBatch(cut, (), more=True, stamp=stamp, checkpoint=checked)
             _ = handle.seek(cut.position)
             data, more = _read_tail(handle, stamp[2], cut.position, end, budget)
-            candidates = _candidates(cut.position, data, decode)
+            candidates, skipped = _candidates(
+                cut.position, data, decode, skip_malformed=skip_malformed
+            )
             next_cut = _extend(cut, data)
             checked = PrefixCheck(
                 stamp, next_cut, checked.checked if extent is not None else next_cut, extent
             )
-            return FileBatch(next_cut, candidates, more, stamp, checked)
+            repair = (
+                RecordRepair(cut, skipped, "malformed complete source rows") if skipped else None
+            )
+            return FileBatch(next_cut, candidates, more, stamp, checked, repair=repair)
     except FileNotFoundError:
         if cut != ZERO_CUT or end not in (None, 0):
             raise SourceUnprovenError("a previously anchored source is missing") from None
@@ -492,4 +522,187 @@ def read_sealed_rows(
         stamp = _file_stamp(fstat(handle.fileno()))
         _ = handle.seek(start)
         data, more = _read_tail(handle, stamp[2], start, end, budget)
-        return _candidates(start, data, _record_candidate), more
+        candidates, _ = _candidates(start, data, _record_candidate)
+        return candidates, more
+
+
+IDENTITY_PREFIX = "record-id:"
+BYTES_PREFIX = "record-bytes:"
+
+
+@dataclass(frozen=True, slots=True)
+class RowWitness:
+    fact_key: str
+    content_digest: str
+    source_offset: int
+
+
+def record_identity(harness: str, row: Mapping[str, object]) -> str | None:
+    if harness in ("claude_code", "codex") and isinstance(uid := row.get("uuid"), str) and uid:
+        value = (uid,)
+    elif harness == "codex":
+        ordinal, payload = row.get("ordinal"), row.get("payload")
+        if (
+            row.get("type") == "response_item"
+            and is_object_dict(payload)
+            and isinstance(item := payload.get("id"), str)
+            and item
+        ):
+            value = ("response_item", payload.get("type"), item)
+        elif type(ordinal) is int and ordinal >= 0:
+            value = ("ordinal", ordinal)
+        else:
+            return None
+    elif harness == "antigravity" and type(step := row.get("step_index")) is int and step >= 0:
+        value = (step, row.get("type"), row.get("created_at"))
+    else:
+        return None
+    return IDENTITY_PREFIX + sha256(repr(value).encode()).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class ReanchorRequest:
+    cursor: SourceCut
+    floor: SourceExtent
+    handoff_end: int
+    pending_digests: Collection[str]
+
+
+@dataclass(slots=True)
+class _ReanchorEvidence:
+    by_digest: dict[str, RowWitness]
+    by_id: dict[str, RowWitness]
+    pending_digests: Collection[str]
+    pending_rows: dict[str, SourceCandidate] = field(default_factory=dict)
+    recovered_ids: dict[str, tuple[str, str, int]] = field(default_factory=dict)
+
+    @classmethod
+    def from_witnesses(
+        cls, witnesses: Collection[RowWitness], pending_digests: Collection[str]
+    ) -> _ReanchorEvidence:
+        digest_counts = Counter(row.content_digest for row in witnesses)
+        return cls(
+            {
+                row.content_digest: row
+                for row in witnesses
+                if digest_counts[row.content_digest] == 1
+            },
+            {row.fact_key: row for row in witnesses if row.fact_key.startswith(IDENTITY_PREFIX)},
+            pending_digests,
+        )
+
+    def match(
+        self, harness: str, end: int, raw: bytes, row: Mapping[str, object]
+    ) -> RowWitness | None:
+        start = end - len(raw)
+        digest = sha256(raw).hexdigest()
+        identity = record_identity(harness, row)
+        if digest in self.pending_digests:
+            _ = self.pending_rows.setdefault(
+                digest, SourceCandidate(str(start), start, digest, row, record_end=end)
+            )
+        matched_bytes = self.by_digest.get(digest)
+        if matched_bytes is not None and identity is not None and identity not in self.by_id:
+            _ = self.recovered_ids.setdefault(
+                identity, (identity, digest, matched_bytes.source_offset)
+            )
+        return matched_bytes or self.by_id.get(identity or "")
+
+    def is_new(self, harness: str, row: SourceCandidate) -> bool:
+        identity = record_identity(harness, row.data)
+        return row.content_digest not in self.by_digest and (
+            identity is None or (identity not in self.by_id and identity not in self.recovered_ids)
+        )
+
+
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
+def reanchor_record(
+    path: Path,
+    source: ReanchorRequest,
+    harness: str,
+    witnesses: Collection[RowWitness],
+    budget: ReadBudget,
+    reason: str,
+) -> tuple[FileBatch, dict[str, SourceCandidate]]:
+    evidence = _ReanchorEvidence.from_witnesses(witnesses, source.pending_digests)
+    last_witness = max((row.source_offset for row in witnesses), default=-1)
+    with file_snapshot(path) as (handle, stamp):
+        anchor, skipped = _find_reanchor(handle, source, harness, budget, last_witness, evidence)
+    batch = read_jsonl(
+        path,
+        anchor,
+        end=None,
+        budget=budget,
+        checkpoint=PrefixCheck(stamp, anchor, anchor, None),
+        skip_malformed=True,
+    )
+    if batch.stamp != stamp:
+        raise SourceUnprovenError("the source changed during re-anchoring")
+    if batch.cut.position < source.handoff_end:
+        raise SourceUnprovenError("re-anchoring would cross the historical handoff boundary")
+    pending = {
+        digest: row
+        for digest, row in evidence.pending_rows.items()
+        if row.record_end is not None and row.record_end <= anchor.position
+    }
+    if batch.repair is not None:
+        skipped += batch.repair.skipped_bytes
+    repair = RecordRepair(anchor, skipped, reason, tuple(evidence.recovered_ids.values()))
+    return replace(
+        batch,
+        candidates=tuple(row for row in batch.candidates if evidence.is_new(harness, row)),
+        repair=repair,
+    ), pending
+
+
+def _find_reanchor(
+    handle: BufferedReader,
+    source: ReanchorRequest,
+    harness: str,
+    budget: ReadBudget,
+    last_witness: int,
+    evidence: _ReanchorEvidence,
+) -> tuple[SourceCut, int]:
+    anchor = ZERO_CUT
+    latest = -1
+    skipped = 0
+    skipped_at_anchor = 0
+    for cursor, raw in _owned_lines(handle, source, budget):
+        start = cursor.position - len(raw)
+        decoded = rows_after(Position(0, start, 0, ""), raw)
+        if not decoded:
+            continue
+        if (row := decoded[0].row) is None:
+            skipped += max(0, min(cursor.position, source.cursor.position) - start)
+            continue
+        witness = evidence.match(harness, cursor.position, raw, row)
+        if witness is not None and witness.source_offset > latest:
+            latest = witness.source_offset
+            anchor = cursor
+            skipped_at_anchor = skipped
+            if latest == last_witness:
+                break
+    if latest < 0:
+        raise SourceUnprovenError("no committed source row proves a re-anchor boundary")
+    return anchor, skipped_at_anchor + max(0, anchor.position - source.cursor.position)
+
+
+def _owned_lines(
+    handle: BufferedReader, source: ReanchorRequest, budget: ReadBudget
+) -> Iterator[tuple[SourceCut, bytes]]:
+    cursor = ZERO_CUT
+    floor, floor_digest = source.floor
+    floor_proved = floor == 0
+    while raw := handle.readline(budget.single_row_bytes + 1):
+        if len(raw) > budget.single_row_bytes:
+            raise SourceUnprovenError("a re-anchor search row exceeds the read budget")
+        if not raw.endswith(b"\n"):
+            break
+        start = cursor.position
+        cursor = SourceCut(
+            start + len(raw), cursor.ordinal + 1, extend_jsonl_anchor(cursor.anchor_digest, raw)
+        )
+        if cursor.position == floor:
+            floor_proved = cursor.anchor_digest == floor_digest
+        if floor_proved and start >= floor:
+            yield cursor, raw

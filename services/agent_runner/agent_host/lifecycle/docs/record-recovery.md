@@ -71,11 +71,14 @@ the required anchor once outside the owner transaction and needs a stable file
 during that read, including the bounded tail read that follows. Appends between
 rounds can therefore make progress without treating inode growth as proof.
 Verification-only writes leave the cursor and effects untouched. A replacement
-with an equivalent complete prefix can continue at the same cut. Unreadable
-sources and conflicting rewrites retain their cut, and repeated unchanged
-deferrals for the same binding, source, file state, and failure reason are
-deduplicated to a first warning plus periodic summaries until the source
-recovers or changes.
+with an equivalent complete prefix can continue at the same cut. When the
+prefix of an active record can no longer be proved, recovery uses a surviving
+committed row to locate a new complete line boundary and seals the suffix from
+there. The epoch floor and closed ranges retain their original proof
+requirements. A previously settled historical row may be unavailable at its
+original locator after a rewrite. If recovery cannot establish a boundary,
+it retains the prior cut. Sustained deferrals emit a cluster alert through
+Grafana after five minutes. See [the re-anchoring decision](../../../../../docs/history/2026-12-11/record-recovery-reanchoring.md).
 
 Antigravity timing revisions are independently discoverable and checked against the
 original planner row in bounded entry and byte chunks (persisting chunk progress

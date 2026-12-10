@@ -19,13 +19,16 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
     available,
     bindings_for,
     due_bindings,
+    row_witnesses,
     sources_for,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
     FileBatch,
     ReadBudget,
+    RowWitness,
     SourceCandidate,
+    SourcePrefixError,
     SourceStamp,
     SourceUnprovenError,
     observed_signature,
@@ -38,6 +41,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     timing_observation,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.import_proof import (
+    reanchor_source,
     registry_cuts_match,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.locators import locate_session
@@ -66,12 +70,15 @@ from services.agent_runner.agent_host.scheduling.record_recovery.usage_records i
 
 _DEFERRAL_SUMMARY_SECONDS = 3600.0
 _MAX_TRACKED_DEFERRALS = 4096
+# meiva:link docs/history/2026-12-11/record-recovery-reanchoring.md
+_DEFERRAL_ALERT_SECONDS = 300.0
 
 
 @dataclass(slots=True)
 class _DeferralState:
     fingerprint: tuple[object, ...]
     logged_at: float | None
+    stalled_report_at: float | None
     suppressed: int = 0
 
 
@@ -175,21 +182,43 @@ class RecordRecovery:
             sources = await sources_for(conn, [binding.binding_id for binding in bindings])
             usage = await unsealed_bindings(conn, [binding.binding_id for binding in bindings])
 
+        repairs: list[tuple[RecoveryBinding, SourceWatermark, SourcePrefixError]] = []
+
         def prepare_sources() -> list[PreparedSource]:
             if frozen is not None:
                 require_frozen_sources(frozen)
-            result = self._prepare_all(bindings, _group_sources(sources), usage)
+            result = self._prepare_all(
+                bindings,
+                _group_sources(sources),
+                usage,
+                repairs=None if frozen is not None else repairs,
+            )
             if frozen is not None:
                 require_frozen_sources(frozen)
             return result
 
-        return await asyncio.to_thread(prepare_sources)
+        prepared = await asyncio.to_thread(prepare_sources)
+        for binding, source, error in repairs:
+            async with self.store.pool.connection() as conn:
+                witnesses = await row_witnesses(conn, source)
+            _, fixed = await asyncio.to_thread(
+                self._prepare_binding_source,
+                binding,
+                source,
+                source,
+                usage=binding.binding_id in usage,
+                recovery=(witnesses, str(error)),
+            )
+            if fixed is not None:
+                prepared.append(fixed)
+        return prepared
 
     def _prepare_all(
         self,
         bindings: list[RecoveryBinding],
         grouped: dict[UUID, dict[str, SourceWatermark]],
         usage: set[UUID],
+        repairs: list[tuple[RecoveryBinding, SourceWatermark, SourcePrefixError]] | None,
     ) -> list[PreparedSource]:
         prepared: list[PreparedSource] = []
         for binding in bindings:
@@ -204,6 +233,7 @@ class RecordRecovery:
                 main,
                 usage=binding.binding_id in usage,
                 verify_prefix=verify_parent,
+                repairs=repairs,
             )
             if main_prepared is not None:
                 prepared.append(main_prepared)
@@ -231,13 +261,28 @@ class RecordRecovery:
         *,
         usage: bool,
         verify_prefix: bool = False,
+        repairs: list[tuple[RecoveryBinding, SourceWatermark, SourcePrefixError]] | None = None,
+        recovery: tuple[list[RowWitness], str] | None = None,
     ) -> tuple[bool, PreparedSource | None]:
         key = (binding.binding_id, source.source_kind)
         try:
             result = self._prepare_one(
-                binding, main, source, usage=usage, verify_prefix=verify_prefix
+                binding,
+                main,
+                source,
+                usage=usage,
+                verify_prefix=verify_prefix,
+                repairable=repairs is not None,
+                recovery=recovery,
             )
         except (OSError, SourceUnprovenError, RecordReadBudgetError) as exc:
+            if (
+                repairs is not None
+                and isinstance(exc, SourcePrefixError)
+                and _repairable(binding, source)
+            ):
+                repairs.append((binding, source, exc))
+                return True, None
             self._log_deferral(key, binding, main, source, exc)
             return True, None
         self._clear_deferral(key)
@@ -266,26 +311,17 @@ class RecordRecovery:
             str(exc),
         )
         now = self._timers.monotonic() if self._timers is not None else None
-        emit_initial = False
-        suppressed_count = 0
         with self._deferral_lock:
-            prior = self._deferrals.get(key)
-            if prior is None or prior.fingerprint != fingerprint:
-                if prior is None and len(self._deferrals) >= _MAX_TRACKED_DEFERRALS:
-                    _ = self._deferrals.pop(next(iter(self._deferrals)))
-                self._deferrals[key] = _DeferralState(fingerprint, now, suppressed=0)
-                emit_initial = True
-            else:
-                prior.suppressed += 1
-                if (
-                    now is not None
-                    and prior.logged_at is not None
-                    and self._deferral_log_interval_s > 0
-                    and now - prior.logged_at >= self._deferral_log_interval_s
-                ):
-                    suppressed_count = prior.suppressed
-                    prior.logged_at = now
-                    prior.suppressed = 0
+            emit_initial, suppressed_count, stalled = self._note_deferral(key, fingerprint, now)
+        if stalled:
+            logger.warning(
+                "Record recovery is stalled",
+                event="record_recovery_stalled",
+                agent_id=binding.agent_id,
+                binding_id=str(binding.binding_id),
+                source_kind=source.source_kind,
+                reason=str(exc),
+            )
         if emit_initial:
             logger.warning(
                 "record recovery deferred for agent {agent}, binding {binding}, source {kind}: {why}",
@@ -314,6 +350,40 @@ class RecordRecovery:
                 why=str(exc),
             )
 
+    def _note_deferral(
+        self, key: tuple[UUID, str], fingerprint: tuple[object, ...], now: float | None
+    ) -> tuple[bool, int, bool]:
+        emit_initial = False
+        suppressed_count = 0
+        stalled = False
+        prior = self._deferrals.get(key)
+        stalled_at = prior.stalled_report_at if prior is not None else now
+        if (
+            now is not None
+            and stalled_at is not None
+            and now - stalled_at >= _DEFERRAL_ALERT_SECONDS
+        ):
+            stalled_at = now
+            stalled = True
+        if prior is None or prior.fingerprint != fingerprint:
+            if prior is None and len(self._deferrals) >= _MAX_TRACKED_DEFERRALS:
+                _ = self._deferrals.pop(next(iter(self._deferrals)))
+            self._deferrals[key] = _DeferralState(fingerprint, now, stalled_at)
+            emit_initial = True
+        else:
+            prior.stalled_report_at = stalled_at
+            prior.suppressed += 1
+            if (
+                now is not None
+                and prior.logged_at is not None
+                and self._deferral_log_interval_s > 0
+                and now - prior.logged_at >= self._deferral_log_interval_s
+            ):
+                suppressed_count = prior.suppressed
+                prior.logged_at = now
+                prior.suppressed = 0
+        return emit_initial, suppressed_count, stalled
+
     def _prepare_one(
         self,
         binding: RecoveryBinding,
@@ -322,11 +392,15 @@ class RecordRecovery:
         *,
         usage: bool,
         verify_prefix: bool = False,
+        repairable: bool = False,
+        recovery: tuple[list[RowWitness], str] | None = None,
     ) -> PreparedSource | None:
         signature = _signature(main, source)
         if not _should_prepare(source, signature, usage=usage, verify_prefix=verify_prefix):
             return None
-        batch, continuation = self._read_source(main, source)
+        batch, continuation, pending = self._read_with_pending(
+            binding, main, source, repairable=repairable, recovery=recovery
+        )
         ledger_entries = batch.candidates if source.source_kind == LEDGER else ()
         if source.source_kind != RECORD:
             routed = route_sidecar(main, batch, self._budget)
@@ -340,7 +414,6 @@ class RecordRecovery:
             and binding.harness == "antigravity"
             else ((), ())
         )
-        pending = self._timeline_pending(source) if batch.candidates or batch.stamp else ()
         timeline_prefix = (
             self._agy_timeline_prefix(source, (*[row for _, row in pending], *batch.candidates))
             if source.source_kind == RECORD and binding.harness == "antigravity"
@@ -360,6 +433,25 @@ class RecordRecovery:
             timeline_prefix,
             pending,
         )
+
+    def _read_with_pending(
+        self,
+        binding: RecoveryBinding,
+        main: SourceWatermark,
+        source: SourceWatermark,
+        *,
+        repairable: bool,
+        recovery: tuple[list[RowWitness], str] | None,
+    ) -> tuple[FileBatch, bool, tuple[tuple[TimelinePending, SourceCandidate], ...]]:
+        if recovery is not None:
+            witnesses, reason = recovery
+            batch, pending = reanchor_source(binding, source, witnesses, self._budget, reason)
+            return batch, False, pending
+        batch, continuation = self._read_source(
+            main, source, skip_malformed=repairable and _repairable(binding, source)
+        )
+        pending = self._timeline_pending(source) if batch.candidates or batch.stamp else ()
+        return batch, continuation, pending
 
     def _timeline_pending(
         self, source: SourceWatermark
@@ -427,7 +519,7 @@ class RecordRecovery:
         return targets
 
     def _read_source(
-        self, main: SourceWatermark, source: SourceWatermark
+        self, main: SourceWatermark, source: SourceWatermark, *, skip_malformed: bool = False
     ) -> tuple[FileBatch, bool]:
         if source.source_kind == TIMING:
             batch = read_timings(
@@ -443,15 +535,26 @@ class RecordRecovery:
         end, anchor = _read_extent(source)
         if end is not None and anchor is None:
             raise SourceUnprovenError("the declared source cut has no anchor")
-        read = read_input_ledger if source.source_kind == LEDGER else read_jsonl
-        batch = read(
-            path,
-            source.cut,
-            end=end,
-            end_anchor=anchor,
-            budget=self._budget,
-            checkpoint=prefix_checkpoint(source.observation),
-        )
+        checkpoint = prefix_checkpoint(source.observation)
+        if source.source_kind == LEDGER:
+            batch = read_input_ledger(
+                path,
+                source.cut,
+                end=end,
+                end_anchor=anchor,
+                budget=self._budget,
+                checkpoint=checkpoint,
+            )
+        else:
+            batch = read_jsonl(
+                path,
+                source.cut,
+                end=end,
+                end_anchor=anchor,
+                budget=self._budget,
+                checkpoint=checkpoint,
+                skip_malformed=skip_malformed,
+            )
         return batch, end != source.range_end
 
 
@@ -535,6 +638,15 @@ def _registry_proof_matches(
     main = next(source for source in sources if source.kind == RECORD)
     return spec.clone_floor_ref == str(local.fork_floor_ref) and main.start.position >= (
         local.fork_floor or 0
+    )
+
+
+def _repairable(binding: RecoveryBinding, source: SourceWatermark) -> bool:
+    return (
+        binding.state == "active"
+        and source.source_kind == RECORD
+        and source.range_end is None
+        and source.complete_position >= source.handoff_end
     )
 
 
@@ -635,10 +747,10 @@ def _parent_prefix_is_current(source: SourceWatermark, budget: ReadBudget) -> bo
 
 
 def _has_change(source: SourceWatermark, signature: str | None) -> bool:
-    return signature != observed_signature(source.observation) or (
-        signature is not None
-        and source.source_kind != TIMING
-        and source.complete_position < source.handoff_end
+    return (
+        signature != observed_signature(source.observation)
+        or (signature is None and source.cut != ZERO_CUT)
+        or (source.source_kind != TIMING and source.complete_position < source.handoff_end)
     )
 
 
@@ -665,5 +777,6 @@ def _changed_agents(
                     changed[binding.agent_id] = None
                     break
             except (OSError, SourceUnprovenError):
-                continue
+                changed[binding.agent_id] = None
+                break
     return list(changed)

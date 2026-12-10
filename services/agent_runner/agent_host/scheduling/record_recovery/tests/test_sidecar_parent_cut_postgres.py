@@ -715,8 +715,9 @@ async def test_repeated_unchanged_deferrals_emit_one_warning_until_summary_or_re
     clock.now += 3600.0
     with _capture_warnings() as summary_warnings:
         _ = await scanner.prepare(owner, _MACHINE)
-    assert len(summary_warnings) == 1
-    assert "3 suppressed repeats" in summary_warnings[0]
+    stalled, summary = summary_warnings
+    assert stalled == "Record recovery is stalled"
+    assert "3 suppressed repeats" in summary
 
     clock.now += 30.0
     with _capture_warnings() as quiet_after_summary:

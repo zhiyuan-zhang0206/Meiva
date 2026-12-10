@@ -1,19 +1,28 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
+from dataclasses import replace
 from pathlib import Path
 
 from base.lm.harness.session.transcript.record_file import RecordReadBudgetError
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
+    FileBatch,
     ReadBudget,
+    ReanchorRequest,
+    RowWitness,
+    SourceCandidate,
     SourceCut,
     SourceUnprovenError,
     pin_cuts,
+    reanchor_record,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     TIMING,
+    RecoveryBinding,
     SourceRegistration,
+    SourceWatermark,
+    TimelinePending,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import pin_timing_cut
 
@@ -43,3 +52,32 @@ def _source_matches(source: SourceRegistration, main: Path, budget: ReadBudget) 
     except FileNotFoundError:
         return source.kind != RECORD and all(cut == ZERO_CUT for cut in cuts)
     return all(observed[cut.position] == cut for cut in cuts)
+
+
+def reanchor_source(
+    binding: RecoveryBinding,
+    source: SourceWatermark,
+    witnesses: list[RowWitness],
+    budget: ReadBudget,
+    reason: str,
+) -> tuple[FileBatch, tuple[tuple[TimelinePending, SourceCandidate], ...]]:
+    refs = tuple(
+        TimelinePending.parse(ref) for ref in source.pending_refs if TimelinePending.is_ref(ref)
+    )
+    request = ReanchorRequest(
+        source.cut,
+        (source.epoch_start, source.start_anchor_digest),
+        source.handoff_end,
+        {ref.digest for ref in refs},
+    )
+    batch, relocated = reanchor_record(
+        Path(source.locator), request, binding.harness, witnesses, budget, reason
+    )
+    pending = tuple(
+        (replace(ref, start=row.main_offset, end=row.record_end), row)
+        for ref in refs
+        if (row := relocated.get(ref.digest)) is not None
+        and row.main_offset is not None
+        and row.record_end is not None
+    )
+    return batch, pending

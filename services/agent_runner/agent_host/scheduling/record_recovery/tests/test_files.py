@@ -14,6 +14,8 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
     PrefixCheck,
     ReadBudget,
+    ReanchorRequest,
+    RowWitness,
     SourceCandidate,
     SourceCut,
     SourceUnprovenError,
@@ -22,6 +24,8 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     prefix_observation,
     probe,
     read_jsonl,
+    reanchor_record,
+    record_identity,
 )
 
 _BUDGET = ReadBudget(max_bytes=128, max_rows=4, max_prefix_bytes=512)
@@ -340,3 +344,43 @@ def test_extend_jsonl_anchor_matches_line_sha256_chain_across_edge_cases() -> No
         assert extend_jsonl_anchor(ZERO_CUT.anchor_digest, sample) == reference(
             ZERO_CUT.anchor_digest, sample
         )
+
+
+@pytest.mark.parametrize(
+    ("harness", "identity_fields", "rewritten_fields"),
+    [
+        ("claude_code", b'"uuid":"row-1"', b'"uuid":"row-1"'),
+        ("codex", b'"ordinal":8', b'"ordinal":8'),
+        (
+            "codex",
+            b'"type":"response_item","ordinal":8,"payload":{"type":"message","id":"msg-1"}',
+            b'"type":"response_item","ordinal":9,"payload":{"type":"message","id":"msg-1"}',
+        ),
+        (
+            "antigravity",
+            b'"step_index":8,"type":"GENERIC","created_at":"2026-12-11","status":"RUNNING"',
+            b'"step_index":8,"type":"GENERIC","created_at":"2026-12-11","status":"DONE"',
+        ),
+    ],
+)
+def test_reanchor_uses_identity_when_the_final_committed_row_was_rewritten(
+    tmp_path: Path, harness: str, identity_fields: bytes, rewritten_fields: bytes
+) -> None:
+    record = tmp_path / "provider.jsonl"
+    original = b"{" + identity_fields + b',"value":"old"}\n'
+    rewritten = b"{" + rewritten_fields + b',"value":"longer changed"}\n'
+    _ = record.write_bytes(original)
+    batch = read_jsonl(record, ZERO_CUT, end=None, budget=ReadBudget(512, 8))
+    [row] = batch.candidates
+    identity = record_identity(harness, row.data)
+    assert identity is not None
+    witness = RowWitness(identity, row.content_digest, 0)
+
+    _ = record.write_bytes(rewritten + b'{"value":"new"}\n')
+    request = ReanchorRequest(batch.cut, (0, ZERO_CUT.anchor_digest), 0, ())
+    recovered, _ = reanchor_record(
+        record, request, harness, (witness,), ReadBudget(512, 8), "prefix changed"
+    )
+    assert recovered.repair is not None
+    assert recovered.repair.anchor.position == len(rewritten)
+    assert [candidate.data["value"] for candidate in recovered.candidates] == ["new"]
