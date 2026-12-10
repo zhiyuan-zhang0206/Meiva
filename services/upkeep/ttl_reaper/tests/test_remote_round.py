@@ -28,7 +28,7 @@ from ops.rpc_schemas import ShellInfo, ShellKillResult, ShellProbeResult
 from ops.tests.rpc_support import rpc_client
 from services.upkeep.ttl_reaper.remote import remote_round
 from services.upkeep.ttl_reaper.tests.runner_stub import Reply, completed, runner
-from services.upkeep.ttl_reaper.tests.slices import reaper_config
+from services.upkeep.ttl_reaper.tests.slices import database_now, reaper_config
 
 
 # meiva:note
@@ -164,7 +164,7 @@ async def test_healthy_active_shell_keeps_stale_backlog_at_zero_across_rounds(
     database_gate: ProcessDbGate,
 ) -> None:
     agent_id = _agent(db_conn)
-    now = datetime.now(UTC)
+    now = database_now(db_conn)
     _shell(
         db_conn,
         agent_id,
@@ -173,7 +173,9 @@ async def test_healthy_active_shell_keeps_stale_backlog_at_zero_across_rounds(
         created_at=now - timedelta(minutes=15),
     )
     timers = ManualTimers(wall_start=now)
-    config = reaper_config(clock=Clock(ClockConfig("UTC", "UTC", False), timers=timers))
+    config = reaper_config(
+        clock=Clock(ClockConfig("UTC", "UTC", False), timers=timers, now=timers.now)
+    )
     stale = KeysetScan[tuple[int, int]]()
     db = Database.from_settings(gate=database_gate)
     with runner(db_conn, "macmini", lambda _call: completed(_probed(6))) as wire:
@@ -201,7 +203,7 @@ async def test_stale_backlog_counts_rows_only_after_missing_machine_grace(
     database_gate: ProcessDbGate,
 ) -> None:
     agent_id = _agent(db_conn)
-    now = datetime.now(UTC)
+    now = database_now(db_conn)
     _shell(
         db_conn,
         agent_id,

@@ -55,7 +55,7 @@ from services.upkeep.ttl_reaper.tests.runner_stub import (
     register_url,
     runner,
 )
-from services.upkeep.ttl_reaper.tests.slices import reaper_config
+from services.upkeep.ttl_reaper.tests.slices import database_now, reaper_config
 
 
 def _progress() -> LoopProgress:
@@ -234,9 +234,9 @@ async def test_expired_shells_advance_past_a_page_of_failed_claims(
     database_gate: ProcessDbGate,
 ) -> None:
     agent = _running_agent(db_conn, machine="macmini")
-    _insert_shell_row(db_conn, agent, 3, expires_at=_expired())
-    _insert_shell_row(db_conn, agent, 4, expires_at=_expired())
-    _insert_shell_row(db_conn, agent, 5, expires_at=_expired())
+    expires_at = database_now(db_conn) - timedelta(minutes=1)
+    for session_id in (3, 4, 5):
+        _insert_shell_row(db_conn, agent, session_id, expires_at=expires_at)
     db_conn.execute("""
         CREATE FUNCTION reject_one_shell_claim() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
