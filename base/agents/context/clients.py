@@ -112,15 +112,15 @@ class ClientSet:
         database: DatabaseFactory | None = None,
         redis: Callable[[], object] | None = None,
         gateway: Callable[[str], httpx.Client] | None = None,
-        factories: Mapping[Callable[..., object], Callable[[], object]] | None = None,
+        factories: Mapping[type[object], Callable[[], object]] | None = None,
         pipeline_factory: Callable[[], EventPipeline] | None = None,
     ) -> None:
         """`database` hands over the cluster database handle, which is the composition root's to
         name (the exec child's is built from its settings, the host passes the one it holds); a set
         without one has no SQL connection to offer. The other builders and endpoint resolver are
         also supplied explicitly; this owner never discovers process configuration.
-        `factories` maps an SDK factory key to its configured zero-argument builder,
-        preserving `get(factory)` identity and the existing close/rebuild lifecycle."""
+        `factories` maps an SDK client class to its configured zero-argument builder.
+        The builder must return an instance of that class."""
         guard_default_logging()
         self._gateway_url = gateway_url
         self._database = database
@@ -210,12 +210,25 @@ class ClientSet:
     # ── the SDK layer's own clients ──────────────────────────────────────
 
     def get[T](self, factory: Callable[..., T]) -> T:
-        """The client `factory` builds for this set, built on first use and closed with the set
-        (its `close()`, when it has one). The factory itself is the key; an explicitly
-        configured builder may supply its constructor inputs without changing that key."""
+        """Build once per factory key and close the result with the set.
+
+        A configured builder supplies constructor inputs for a class key. Reject
+        a mismatched result before adding it to the cache.
+        """
         with self._lock:
             if factory not in self._made:
-                self._made[factory] = self._factories.get(factory, factory)()
+                if (
+                    isinstance(factory, type)
+                    and (builder := self._factories.get(factory)) is not None
+                ):
+                    client = builder()
+                    if not isinstance(client, factory):
+                        raise TypeError(
+                            f"builder for {factory.__qualname__} returned {type(client).__qualname__}"
+                        )
+                else:
+                    client = factory()
+                self._made[factory] = client
             return self._made[factory]  # type: ignore[return-value]
 
     def event_pipeline(self) -> EventPipeline:

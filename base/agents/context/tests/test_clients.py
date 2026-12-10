@@ -90,6 +90,20 @@ def test_explicit_builder_failure_is_not_replaced_by_a_default() -> None:
     assert not clients._made
 
 
+def test_a_wrong_builder_result_is_rejected_and_can_be_retried() -> None:
+    valid = _Closable()
+    results = iter((object(), valid))
+    clients = ClientSet(factories={_Closable: lambda: next(results)})
+
+    with pytest.raises(TypeError, match="builder for _Closable returned object"):
+        clients.get(_Closable)
+
+    assert clients.get(_Closable) is valid
+    assert clients.get(_Closable) is valid
+    clients.close()
+    assert valid.closed
+
+
 def test_close_closes_the_connections_it_made_and_keeps_going_past_a_failure() -> None:
     from types import SimpleNamespace
     from typing import cast
