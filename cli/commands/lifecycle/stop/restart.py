@@ -36,6 +36,7 @@ from cli.commands.data_plane.stop_waits import deadline_after
 from cli.commands.lifecycle import root_driver, root_readiness, start
 from cli.commands.lifecycle.root_control.snapshot import root_units
 from cli.commands.lifecycle.start import readiness_preflight
+from cli.commands.lifecycle.start.start_config import read_start_config
 from cli.commands.lifecycle.stop import do_stop, refuse_hosted_stop
 from cli.commands.lifecycle.stop.execute import StopEnvironment
 from cli.commands.lifecycle.stop.restart_plan import (
@@ -87,6 +88,36 @@ class _Invocation:
     converge_steps: tuple[ConvergeStep, ...] | None = None
 
 
+def _preflight_live_generation(run: _Invocation) -> int:
+    command = run.command
+    launch = restart_start_leg(run.request)
+    try:
+        roles = command.machine.role()
+        roster = start.launch_roster(
+            roles,
+            only_services=launch.only_services,
+            disabled_services=launch.disabled_services,
+            all_services=launch.all_services,
+            machine=command.machine,
+            host=command.host,
+            home=command.home,
+        )
+        inputs = start.read_launch_inputs(command, read_start_config(command.config))
+        root_driver.admit_live_start(
+            roster,
+            run.runtime.code_root,
+            roles,
+            reconcile=True,
+            helper=command.helper,
+            inputs=inputs,
+            pid=command.pid,
+        )
+    except (RuntimeError, OSError, ValueError) as exc:
+        print(f"  ✗ start admission preflight failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _run_leg(leg: Leg, run: _Invocation, retained_children: list[subprocess.Popen[bytes]]) -> int:
     request, runtime, command = run.request, run.runtime, run.command
     match leg:
@@ -111,6 +142,8 @@ def _run_leg(leg: Leg, run: _Invocation, retained_children: list[subprocess.Pope
                 machine=command.machine,
                 host=command.host,
             )
+        case Leg.ADMISSION:
+            return _preflight_live_generation(run)
         case Leg.STOP:
             # meiva:note
             # Every restart uses the shared hosted stop kernel; a timeout never silently

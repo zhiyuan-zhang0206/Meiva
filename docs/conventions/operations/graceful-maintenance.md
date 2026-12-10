@@ -24,6 +24,10 @@ missing argument at once. A host without gateway capability (a pure runner) take
 agent-host` or a start selection plus its own keep-or-restart choices, and `start`
 takes exactly one of `--all-services`, `--only-service NAME…` and `--disable-service NAME…`;
 nothing about the selection is remembered between runs.
+`--only-service` selects the host's entire service roster. A restart against a live root
+requires the same roster and launch inputs. To replace either, first run `meiva stop` with
+`--close-shell-sessions --keep-no-services` and the other choices for this host, then run
+`meiva start` with the intended selection.
 
 `--keep-service` is repeatable and accepts the bare service-roster name (the shared
 browser, the pty-sessions service and the extras have their own choices). It is

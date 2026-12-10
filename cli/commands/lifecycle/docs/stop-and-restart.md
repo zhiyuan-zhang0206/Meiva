@@ -32,9 +32,11 @@ notes, pooler clients) that `report.finish_stop` journals, built from the `Maint
 `maintenance_stop.stop` returns. Evidence that cannot be read fails before the journal opens and is
 reported like any incomplete stop (exit 1, no journal row).
 
-Restart over the service tree runs four legs (`restart_plan.Leg`): the preflight probes and
-`start/readiness_preflight` (both refuse before anything stops, with the decline exit code
-[Pre-Stop Start-Readiness Preflight](start-readiness-preflight.md)), the stop leg and the start leg.
+Before stopping the service tree, restart probes the gateway, runs the
+[pre-stop readiness checks](start-readiness-preflight.md), and checks the requested launch
+against the live root with start's admission check. A different roster or different launch
+inputs decline the restart before any stop. To apply those changes, stop the root with no
+services or shell sessions retained, then start with the intended service selection.
 `restart_plan.settle_leg` says what each result means; `restart_stop_request` is the stop leg
 (the data plane kept on a gateway, no announcement, no prompt, the operator's other choices) and
 `restart_start_leg` its start leg (the operator's explicit service selection, not reconciled to

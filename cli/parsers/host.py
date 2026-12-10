@@ -495,7 +495,8 @@ def add_service_selection(parser: argparse.ArgumentParser, *, required: bool = T
         "--only-service",
         action="append",
         metavar="SERVICE",
-        help="run only these services (repeatable; bare service names)",
+        help="set this host's service roster to only the selected services "
+        "(repeatable; bare service names)",
     )
     selection.add_argument(
         "--disable-service",

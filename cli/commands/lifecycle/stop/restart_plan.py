@@ -1,9 +1,8 @@
 # meiva:note
 # What `meiva restart` refuses, in what order it runs its legs, and what each leg's result means.
 #
-# A restart is four legs: the preflight probes and the start-readiness preflight (both refuse
-# before anything stops), the stop leg and the start leg. The shell runs a leg and asks
-# `settle_leg` what its result means; the choices the stop leg runs with are decided here.
+# The probes, readiness check and live generation admission all precede the stop and start.
+# `settle_leg` decides whether each leg's result allows the restart to proceed.
 
 from __future__ import annotations
 
@@ -61,6 +60,7 @@ class Leg(Enum):
         "preflight",
         "\n→ start readiness preflight (validate-before-kill, local state)",
     )
+    ADMISSION = ("preflight", "\n→ start admission preflight (live root generation)")
     STOP = ("stop", "")
     START = ("start", "")
 
@@ -226,6 +226,17 @@ def settle_leg(leg: Leg, rc: int) -> Continue | Finish:
                 "start-readiness preflight failed",
                 "  ✗ refusing restart: start-readiness preflight failed — host still serving; "
                 "nothing was stopped. Fix the findings above, then retry.",
+            )
+        case Leg.ADMISSION:
+            if rc == 0:
+                return Continue()
+            return Finish(
+                RESTART_DECLINED_EXIT_CODE,
+                "start admission preflight failed",
+                "  ✗ refusing restart: start admission preflight failed — nothing was stopped. "
+                "To change the running generation, run `meiva stop` with "
+                "`--close-shell-sessions --keep-no-services`, then `meiva start` with "
+                "the requested service selection.",
             )
         case Leg.STOP:
             return Continue() if rc == 0 else Finish(rc, "stop leg failed", None)

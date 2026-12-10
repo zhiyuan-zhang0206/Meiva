@@ -23,6 +23,7 @@ from base.host.db_authority.model import GenerationSecret
 from base.host.db_authority.tests.generation import (
     seed_write_generation as seed_write_generation,
 )
+from base.host.exit_codes import RESTART_DECLINED_EXIT_CODE
 from cli.commands.lifecycle.tests.scripted_root import UnitRow
 from cli.commands.lifecycle.tests.startup.start_harness import (
     STATUS_PATH,
@@ -39,6 +40,8 @@ pytestmark = pytest.mark.real_service_readiness_gate
 
 RUNNER = frozenset({"agent-runner"})
 GATEWAY = frozenset({"gateway"})
+PTY = "pty-sessions"
+SELECTION = (PTY, "otel-collector")
 
 
 # meiva:note
@@ -60,47 +63,26 @@ def _result(journal: LifecycleOp) -> dict[str, object]:
     return journal.result
 
 
-# meiva:note
-# A runner whose tree runs pty-sessions, the service the restart selects, a service outside the
-# selection and the browser, which the restart's stop leg keeps.
 def _tree(run: StartRun) -> tuple[list[UnitRow], str]:
-    generation = run.generation(RUNNER, run.roster(RUNNER, only=("pty-sessions",)))
-    rows = [
-        UnitRow(
-            "pty-sessions",
-            manifest_digest=generation.units["pty-sessions"],
-        ),
-        UnitRow("outside-the-selection"),
-        UnitRow("browser"),
-    ]
-    return rows, generation.launch_digest
+    generation = run.generation(RUNNER, run.roster(RUNNER, only=SELECTION))
+    return [
+        UnitRow(name, manifest_digest=generation.units[name]) for name in SELECTION
+    ], generation.launch_digest
 
 
-def test_a_restart_stops_the_tree_but_the_browser_and_brings_the_selection_back(
+def test_a_restart_of_the_same_roster_keeps_pty_and_restarts_the_other_unit(
     start_run: StartRun, capsys: pytest.CaptureFixture[str]
 ) -> None:
     run = start_run
-    run.command.config.set_field("browser_cdp_port", free_port())
     with gateway_listener() as gateway:
         run.declare(gateway=False, agent_runner=True, gateway_url=gateway.url)
         rows, launch_digest = _tree(run)
 
         with run.root(rows, launch_digest=launch_digest) as root:
-            assert run.restart(only=("pty-sessions",)) == 0
+            assert run.restart(only=SELECTION, keep_shell_sessions=True) == 0
 
-    served = _served(root.calls)
-    assert ("down", "browser") not in served, "the stop leg keeps the browser"
-    assert [call for call in served if call[0] == "up"] == [("up", "pty-sessions")]
-    stop_leg = served[: served.index(("up", "pty-sessions"))]
-    assert set(stop_leg) == {("down", "outside-the-selection"), ("down", "pty-sessions")}
-    assert stop_leg.index(("down", "outside-the-selection")) < stop_leg.index(
-        ("down", "pty-sessions")
-    ), "the pty-sessions unit goes down after the services it hosted shells for"
-    assert {row.unit_id: row.state for row in rows} == {
-        "pty-sessions": "running",
-        "outside-the-selection": "stopped",
-        "browser": "running",
-    }
+    assert _served(root.calls) == [("down", "otel-collector"), ("up", "otel-collector")]
+    assert all(row.state == "running" for row in rows)
     assert gateway.requests == [STATUS_PATH] * 3, (
         "the gateway was dialled by the preflight probe before anything stopped, by the start "
         "leg's own probe and by the start leg's status block"
@@ -111,12 +93,11 @@ def test_a_restart_stops_the_tree_but_the_browser_and_brings_the_selection_back(
     assert [phase.name for phase in journal.phases] == [
         "preflight",
         "preflight",
+        "preflight",
         "stop",
         "services",
-        "shell-sessions",
-        "pty-sessions",
         "start",
-    ], "services first, then the shell sessions, then the pty-sessions unit itself, then the start"
+    ]
     out = capsys.readouterr().out
     assert "[meiva restart]" in out and "preflight: probe gateway" in out
 
@@ -125,10 +106,8 @@ def test_a_restart_stops_the_tree_but_the_browser_and_brings_the_selection_back(
 # The restart's start leg waits for readiness within the budget the operator gave it, and its
 # result is the restart's: a gate that the root accepts and that exits again at once never
 # becomes ready, so the leg fails when its own `start_timeout` runs out, not the start's default
-# wait, and the journal says the start leg is what failed. The gate is a core service: an
-# optional one that misses its window is only reported. The browser stays up (the restart keeps
-# it) so the root, which this test process stands in for, has a unit to host and is never asked to
-# exit; the gateway host's own data plane is a real Redis the restart must leave running.
+# wait, and the journal says the start leg is what failed. PTY sessions keep this root alive
+# across the stop, and the gateway host's own data plane is a real Redis.
 def test_the_start_leg_waits_only_as_long_as_the_operators_start_timeout(
     start_run: StartRun,
     tmp_path: Path,
@@ -142,14 +121,15 @@ def test_the_start_leg_waits_only_as_long_as_the_operators_start_timeout(
         run.declare(gateway=True, agent_runner=False)
         run.command.config.set_field("redis_url", f"redis://127.0.0.1:{port}")
         run.command.config.set_field("redis_admin_password", REDIS_ADMIN_AUTH)
-        generation = run.generation(GATEWAY, run.roster(GATEWAY, only=("gate",)))
+        selection = (PTY, "gate")
+        generation = run.generation(GATEWAY, run.roster(GATEWAY, only=selection))
         rows = [
             UnitRow("gate", manifest_digest=generation.units["gate"], stays_down=True),
-            UnitRow("browser"),
+            UnitRow(PTY, manifest_digest=generation.units[PTY]),
         ]
         started = time.monotonic()
         with run.root(rows, launch_digest=generation.launch_digest) as root:
-            rc = run.restart(only=("gate",), start_timeout=0.2)
+            rc = run.restart(only=selection, keep_shell_sessions=True, start_timeout=0.2)
         elapsed = time.monotonic() - started
 
     assert rc != 0
@@ -187,9 +167,9 @@ def test_a_launcher_the_restart_never_execs_does_not_refuse_it(
         rows, launch_digest = _tree(run)
 
         with run.root(rows, launch_digest=launch_digest) as root:
-            assert run.restart(only=("pty-sessions",)) == 0
+            assert run.restart(only=SELECTION, keep_shell_sessions=True) == 0
 
-    assert [call for call in _served(root.calls) if call[0] == "up"] == [("up", "pty-sessions")]
+    assert [call for call in _served(root.calls) if call[0] == "up"] == [("up", "otel-collector")]
     assert "launcher" not in capsys.readouterr().err
 
 
@@ -208,16 +188,57 @@ def test_a_restart_that_the_probes_decline_stops_nothing_and_leaves_the_root_alo
     assert rc != 0
     assert "refusing restart: preflight probes failed" in capsys.readouterr().err
     assert _served(root.calls) == [], "nothing was stopped, and nothing was started"
-    assert {row.unit_id: row.state for row in rows} == {
-        "pty-sessions": "running",
-        "outside-the-selection": "running",
-        "browser": "running",
-    }
+    assert all(row.state == "running" for row in rows)
     journal = _journal(run.home)
     assert journal.complete and journal.result == {
         "rc": rc,
         "error": "preflight probes failed",
     }
+
+
+@pytest.mark.parametrize(
+    ("change", "diagnosis"),
+    [("configuration", "root launch inputs"), ("roster", "otel-collector")],
+)
+def test_a_changed_live_generation_refuses_restart_before_the_stop(
+    start_run: StartRun,
+    capsys: pytest.CaptureFixture[str],
+    change: str,
+    diagnosis: str,
+) -> None:
+    run = start_run
+    with gateway_listener() as gateway:
+        run.declare(gateway=False, agent_runner=True, gateway_url=gateway.url)
+        rows, launch_digest = _tree(run)
+        selection = SELECTION
+        if change == "configuration":
+            _ = (run.home / ".env").write_text(
+                "MEIVA_EMBEDDINGGEMMA_LITERT_PATH=/different/runtime\n"
+            )
+        else:
+            selection = (PTY,)
+
+        with run.root(rows, launch_digest=launch_digest) as root:
+            assert (
+                run.restart(only=selection, keep_shell_sessions=True) == RESTART_DECLINED_EXIT_CODE
+            )
+
+    assert root.calls and _served(root.calls) == []
+    assert all(row.state == "running" for row in rows)
+    journal = _journal(run.home)
+    assert journal.complete and _result(journal) == {
+        "rc": RESTART_DECLINED_EXIT_CODE,
+        "error": "start admission preflight failed",
+    }
+    assert [(phase.name, phase.ok) for phase in journal.phases] == [
+        ("preflight", True),
+        ("preflight", True),
+        ("preflight", False),
+    ]
+    err = capsys.readouterr().err
+    assert f"immutable root generation: {diagnosis}" in err
+    assert "nothing was stopped" in err
+    assert "`meiva stop`" in err and "`meiva start`" in err
 
 
 # meiva:note
@@ -235,15 +256,14 @@ def test_a_restart_on_a_gateway_host_leaves_its_data_plane_running(
         run.declare(gateway=True, agent_runner=False)
         run.command.config.set_field("redis_url", f"redis://127.0.0.1:{port}")
         run.command.config.set_field("redis_admin_password", REDIS_ADMIN_AUTH)
-        generation = run.generation(GATEWAY, run.roster(GATEWAY, only=("pty-sessions",)))
-        rows = [
-            UnitRow("pty-sessions", manifest_digest=generation.units["pty-sessions"]),
-            UnitRow("browser"),
-        ]
+        (run.home / "lgtm-host").touch()
+        selection = SELECTION
+        generation = run.generation(GATEWAY, run.roster(GATEWAY, only=selection))
+        rows = [UnitRow(name, manifest_digest=generation.units[name]) for name in selection]
 
         with run.root(rows, launch_digest=generation.launch_digest) as root:
-            assert run.restart(only=("pty-sessions",)) == 0
+            assert run.restart(only=selection, keep_shell_sessions=True) == 0
 
         assert redis_answers(port), "the restart did not stop the cluster's own redis"
-    assert _served(root.calls) == [("down", "pty-sessions"), ("up", "pty-sessions")]
+    assert _served(root.calls) == [("down", "otel-collector"), ("up", "otel-collector")]
     assert "stopping per-cluster data plane" not in capsys.readouterr().out

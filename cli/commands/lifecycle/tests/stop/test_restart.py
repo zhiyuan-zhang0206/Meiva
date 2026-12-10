@@ -227,6 +227,7 @@ def test_a_failed_start_leg_is_not_ok_and_keeps_the_words_it_printed(
     assert [(phase.name, phase.ok) for phase in journal.phases] == [
         ("preflight", True),
         ("preflight", True),
+        ("preflight", True),
         ("stop", True),
         ("start", False),
     ], "a leg that returned non-zero never records ok"

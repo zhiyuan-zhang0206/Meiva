@@ -1680,7 +1680,7 @@
   "cli/commands/lifecycle/tests/startup/test_gateway_consumer_guard.py": 1,
   "cli/commands/lifecycle/tests/startup/test_lgtm_toggle.py": 4,
   "cli/commands/lifecycle/tests/startup/test_login_link.py": 3,
-  "cli/commands/lifecycle/tests/startup/test_restart_legs.py": 8,
+  "cli/commands/lifecycle/tests/startup/test_restart_legs.py": 7,
   "cli/commands/lifecycle/tests/startup/test_start_config.py": 1,
   "cli/commands/lifecycle/tests/startup/test_start_health_port_gate.py": 10,
   "cli/commands/lifecycle/tests/startup/test_start_live_path.py": 16,
