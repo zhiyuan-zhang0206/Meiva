@@ -32,7 +32,6 @@ from cli.commands.lifecycle import root_driver
 from cli.commands.lifecycle.stop.admission import CONFIRM_PROMPT, confirmed, hosted_stop_refusal
 from cli.commands.lifecycle.stop.choices import (
     BROWSER_SESSION,
-    StopChoices,
     StopHost,
     StopRequest,
     StopRoster,
@@ -100,37 +99,53 @@ def do_stop(
     env: StopEnvironment,
     retained_children: list[subprocess.Popen[bytes]] | None,
 ) -> int:
-    choices: StopChoices = request.choices
-    require_consistent(choices, pty_unit=SERVICE_UNIT)
-    require_valid_timeout(request.timeout)
     with resource_lock(
         home=env.command.home,
         pid=env.command.pid,
         purpose="cli.do_stop",
         now=env.command.clock.now(),
     ):
-        if not choices.force:
-            refuse_hosted_stop(env.command.home)
-        host = _host(env, force=choices.force)
-        plan = plan_stop(choices, host, request.window)
-        if not choices.force:
-            # meiva:note
-            # Positive first-start evidence turns the stop into the close of an attempt that never
-            # admitted work; it is read-only, so it precedes the confirm gate.
-            try:
-                unstarted = require_unstarted_initialization(env.command.home)
-            except _STOP_FAILURES as exc:
-                report_incomplete(
-                    exc, [], home=env.command.home, owns_journal=False, journal_opened=False
-                )
-                return 1
-            if unstarted:
-                plan = plan_stop(choices, replace(host, unstarted=True), request.window)
-        if not _admitted(plan, request, env):
-            return 0
-        if choices.force:
-            return _run_force(plan, request, env, retained_children)
-        return _run_normal(plan, request, env, retained_children)
+        plan = prepare_stop(request, env)
+        if isinstance(plan, int):
+            return plan
+        return execute_stop(plan, request, env, retained_children)
+
+
+def prepare_stop(request: StopRequest, env: StopEnvironment) -> StopPlan | int:
+    choices = request.choices
+    require_consistent(choices, pty_unit=SERVICE_UNIT)
+    require_valid_timeout(request.timeout)
+    if not choices.force:
+        refuse_hosted_stop(env.command.home)
+    host = _host(env, force=choices.force)
+    plan = plan_stop(choices, host, request.window)
+    if not choices.force:
+        # meiva:note
+        # Positive first-start evidence turns the stop into the close of an attempt that never
+        # admitted work; it is read-only, so it precedes the confirm gate.
+        try:
+            unstarted = require_unstarted_initialization(env.command.home)
+        except _STOP_FAILURES as exc:
+            report_incomplete(
+                exc, [], home=env.command.home, owns_journal=False, journal_opened=False
+            )
+            return 1
+        if unstarted:
+            plan = plan_stop(choices, replace(host, unstarted=True), request.window)
+    return plan
+
+
+def execute_stop(
+    plan: StopPlan,
+    request: StopRequest,
+    env: StopEnvironment,
+    retained_children: list[subprocess.Popen[bytes]] | None,
+) -> int:
+    if not _admitted(plan, request, env):
+        return 0
+    if request.choices.force:
+        return _run_force(plan, request, env, retained_children)
+    return _run_normal(plan, request, env, retained_children)
 
 
 # meiva:note

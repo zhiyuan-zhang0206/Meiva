@@ -9,13 +9,19 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from base.clock import SYSTEM_TIMERS
 from base.deploy.lifecycle import status_journal
+from base.deploy.lifecycle.home_lifecycle_locks import resource_lock
 from base.deploy.lifecycle.status_journal import LifecycleOp
 from base.deploy.tests.containers import free_port
 from base.host.boundary.json_values import is_object_list
@@ -24,11 +30,17 @@ from base.host.db_authority.tests.generation import (
     seed_write_generation as seed_write_generation,
 )
 from base.host.exit_codes import RESTART_DECLINED_EXIT_CODE
+from base.native_process.os_platform import LockTimeoutError
+from base.paths import root_manifests_path
+from cli.commands.lifecycle import root_driver
+from cli.commands.lifecycle.stop.restart import LegRunner, run_restart
+from cli.commands.lifecycle.stop.restart_plan import Leg, RestartRequest
 from cli.commands.lifecycle.tests.scripted_root import UnitRow
 from cli.commands.lifecycle.tests.startup.start_harness import (
     STATUS_PATH,
     StartRun,
     gateway_listener,
+    host_steps,
 )
 from cli.commands.lifecycle.tests.stop.stop_support import (
     REDIS_ADMIN_AUTH,
@@ -70,8 +82,9 @@ def _tree(run: StartRun) -> tuple[list[UnitRow], str]:
     ], generation.launch_digest
 
 
-def test_a_restart_of_the_same_roster_keeps_pty_and_restarts_the_other_unit(
-    start_run: StartRun, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("selection", [SELECTION, ("otel-collector",)])
+def test_a_restart_keeps_pty_even_when_only_the_other_unit_is_selected(
+    start_run: StartRun, capsys: pytest.CaptureFixture[str], selection: tuple[str, ...]
 ) -> None:
     run = start_run
     with gateway_listener() as gateway:
@@ -79,7 +92,7 @@ def test_a_restart_of_the_same_roster_keeps_pty_and_restarts_the_other_unit(
         rows, launch_digest = _tree(run)
 
         with run.root(rows, launch_digest=launch_digest) as root:
-            assert run.restart(only=SELECTION, keep_shell_sessions=True) == 0
+            assert run.restart(only=selection, keep_shell_sessions=True) == 0
 
     assert _served(root.calls) == [("down", "otel-collector"), ("up", "otel-collector")]
     assert all(row.state == "running" for row in rows)
@@ -198,7 +211,11 @@ def test_a_restart_that_the_probes_decline_stops_nothing_and_leaves_the_root_alo
 
 @pytest.mark.parametrize(
     ("change", "diagnosis"),
-    [("configuration", "root launch inputs"), ("roster", "otel-collector")],
+    [
+        ("configuration", "root launch inputs"),
+        ("missing unit", "otel-collector"),
+        ("unit manifest", "otel-collector"),
+    ],
 )
 def test_a_changed_live_generation_refuses_restart_before_the_stop(
     start_run: StartRun,
@@ -210,18 +227,18 @@ def test_a_changed_live_generation_refuses_restart_before_the_stop(
     with gateway_listener() as gateway:
         run.declare(gateway=False, agent_runner=True, gateway_url=gateway.url)
         rows, launch_digest = _tree(run)
-        selection = SELECTION
         if change == "configuration":
             _ = (run.home / ".env").write_text(
                 "MEIVA_EMBEDDINGGEMMA_LITERT_PATH=/different/runtime\n"
             )
+        elif change == "missing unit":
+            _ = rows.pop()
         else:
-            selection = (PTY,)
+            rows[1].manifest_digest = "b" * 64
 
         with run.root(rows, launch_digest=launch_digest) as root:
-            assert (
-                run.restart(only=selection, keep_shell_sessions=True) == RESTART_DECLINED_EXIT_CODE
-            )
+            rc = run.restart(only=SELECTION, keep_shell_sessions=True)
+            assert rc == RESTART_DECLINED_EXIT_CODE
 
     assert root.calls and _served(root.calls) == []
     assert all(row.state == "running" for row in rows)
@@ -239,6 +256,140 @@ def test_a_changed_live_generation_refuses_restart_before_the_stop(
     assert f"immutable root generation: {diagnosis}" in err
     assert "nothing was stopped" in err
     assert "`meiva stop`" in err and "`meiva start`" in err
+
+
+def test_launch_inputs_changed_at_stop_are_deferred_until_the_next_restart(
+    start_run: StartRun,
+) -> None:
+    run = start_run
+    request = RestartRequest(
+        only_services=SELECTION,
+        disabled_services=(),
+        all_services=False,
+        keep_shell_sessions=True,
+        keep_browser=True,
+        restart_extras=False,
+        force=False,
+        timeout=15.0,
+        start_timeout=0.2,
+    )
+    command = run.command
+
+    def edit_at_stop(leg: Leg, execute: LegRunner) -> int:
+        if leg in {Leg.ADMISSION, Leg.STOP, Leg.START}:
+            with (
+                pytest.raises(LockTimeoutError),
+                resource_lock(
+                    home=run.home,
+                    pid=command.pid,
+                    purpose="competing start",
+                    now=command.clock.now(),
+                    timeout_s=0.01,
+                ),
+            ):
+                pytest.fail("a competing lifecycle operation acquired the restart's lock")
+        if leg is Leg.STOP:
+            _ = (run.home / ".env").write_text(
+                "MEIVA_EMBEDDINGGEMMA_LITERT_PATH=/different/runtime\n"
+            )
+        return execute(leg)
+
+    with gateway_listener() as gateway:
+        run.declare(gateway=False, agent_runner=True, gateway_url=gateway.url)
+        rows, launch_digest = _tree(run)
+        with run.root(rows, launch_digest=launch_digest) as root:
+            assert (
+                run_restart(
+                    request,
+                    runtime=run.runtime,
+                    command=command,
+                    database_factory=run.database_factory,
+                    producer=run.producer,
+                    retained_children=run.children,
+                    converge_steps=host_steps(),
+                    legs=edit_at_stop,
+                )
+                == 0
+            )
+            assert run.serving_published
+            assert _served(root.calls) == [("down", "otel-collector"), ("up", "otel-collector")]
+            assert (
+                run.restart(only=SELECTION, keep_shell_sessions=True) == RESTART_DECLINED_EXIT_CODE
+            )
+            assert _served(root.calls) == [("down", "otel-collector"), ("up", "otel-collector")]
+    assert all(row.state == "running" for row in rows)
+
+
+def _scripted_root_interpreter(run: StartRun, tmp_path: Path) -> Path:
+    executable = tmp_path / "scripted-root"
+    identity = run.runtime.loaded.model_dump_json()
+    _ = executable.write_text(
+        f"""#!{sys.executable}
+import signal
+import sys
+from pathlib import Path
+from threading import Event
+
+from base.host.runtime_interpreter import LoadedRuntimeIdentity
+from base.paths import root_run_dir
+from cli.commands.lifecycle.tests.scripted_root import UnitRow, scripted_root
+from services.supervision.meiva_root.manifest import load_manifests
+
+home = Path({str(run.home)!r})
+registry = load_manifests(Path(sys.argv[sys.argv.index("--manifests") + 1]))
+identity = LoadedRuntimeIdentity.model_validate_json({identity!r})
+shutdown = Event()
+signal.signal(signal.SIGTERM, lambda *_: shutdown.set())
+rows = [UnitRow(unit.id, manifest_digest=unit.digest()) for unit in registry.units]
+with scripted_root(home, rows, launch_digest=registry.launch_digest, runtime=identity):
+    print("ready", flush=True)
+    shutdown.wait(60)
+(root_run_dir(home) / "meiva-root.sock").unlink(missing_ok=True)
+"""
+    )
+    executable.chmod(0o755)
+    return executable
+
+
+def test_restart_can_replace_the_root_and_apply_changed_configuration(
+    start_run: StartRun, tmp_path: Path
+) -> None:
+    run = replace(start_run, command=replace(start_run.command, timers=SYSTEM_TIMERS))
+    run.command.config.set_field("browser_cdp_port", free_port())
+    with gateway_listener() as gateway:
+        run.declare(gateway=False, agent_runner=True, gateway_url=gateway.url, remote_plane=True)
+        manifest_path = root_manifests_path(run.home)
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        roster = run.roster(RUNNER, only=SELECTION)
+        old_manifest = run.manifest(RUNNER, roster)
+        _ = manifest_path.write_text(json.dumps(old_manifest))
+        executable = _scripted_root_interpreter(run, tmp_path)
+        run = replace(run, runtime=replace(run.runtime, interpreter=executable))
+
+        with subprocess.Popen(
+            [str(executable), "--manifests", str(manifest_path)], stdout=subprocess.PIPE
+        ) as old_root:
+            try:
+                assert old_root.stdout is not None and old_root.stdout.readline() == b"ready\n"
+                _ = (run.home / ".env").write_text(
+                    "MEIVA_EMBEDDINGGEMMA_LITERT_PATH=/different/runtime\n"
+                )
+                expected = run.generation(RUNNER, roster)
+                assert expected.launch_digest != old_manifest["launch_digest"]
+
+                assert run.restart(only=SELECTION, keep_browser=False) == 0
+                assert old_root.wait(timeout=5.0) == 0
+                assert run.serving_published
+                client = root_driver.root_client(run.home, environ={}, pid=run.command.pid)
+                snapshot = root_driver.root_status(client)
+                assert snapshot is not None
+                assert snapshot["root"]["pid"] != old_root.pid
+                assert snapshot["root"]["launch_digest"] == expected.launch_digest
+            finally:
+                for process in [old_root, *run.children]:
+                    if process.poll() is None:
+                        process.terminate()
+                        _ = process.wait(timeout=5.0)
 
 
 # meiva:note

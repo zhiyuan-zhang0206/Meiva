@@ -513,8 +513,6 @@ def reconcile_units(
     return refreshed if refreshed is not None else snapshot
 
 
-# meiva:note
-# The launch verdict: units that should run but could not be spawned.
 def _launch_outcome(roster: tuple[ServiceSpec, ...], snapshot: RootSnapshot) -> LaunchOutcome:
     problems = classify_launch([spec.session for spec in roster], snapshot)
     for problem in problems:
@@ -522,8 +520,6 @@ def _launch_outcome(roster: tuple[ServiceSpec, ...], snapshot: RootSnapshot) -> 
     return LaunchOutcome(roster, tuple(session_name(problem.unit_id) for problem in problems))
 
 
-# meiva:note
-# Refuse a running root whose generation differs from the requested launch.
 def require_same_generation(
     manifest: Mapping[str, object], snapshot: RootSnapshot, *, reconcile: bool
 ) -> None:
@@ -540,6 +536,7 @@ def admit_live_start(
     helper: HelperFactory | None,
     inputs: RootLaunchInputs,
     pid: int,
+    manifest: Mapping[str, object] | None = None,
 ) -> bool:
     """Observe before any converge/schema write; reuse only identical inputs."""
     snapshot = root_status(root_client(inputs.home, environ=inputs.environment, pid=pid))
@@ -547,8 +544,9 @@ def admit_live_start(
         require_root_absent(inputs.home)
         return False
     require_root_owner(snapshot, helper=helper, home=inputs.home)
-    env = managed_service_env(inputs.service_path, environ=inputs.environment)
-    manifest = launch_manifest(roster, repo, roles=roles, env=env, inputs=inputs)
+    if manifest is None:
+        env = managed_service_env(inputs.service_path, environ=inputs.environment)
+        manifest = launch_manifest(roster, repo, roles=roles, env=env, inputs=inputs)
     require_same_generation(manifest, snapshot, reconcile=reconcile)
     return True
 
@@ -595,11 +593,13 @@ def launch_service_tree(
     inputs: RootLaunchInputs,
     timers: Timers,
     pid: int,
+    manifest: dict[str, object] | None = None,
 ) -> LaunchOutcome:
     home = inputs.home
     env = managed_service_env(inputs.service_path, environ=inputs.environment)
-    with start_trace.phase("launch manifest"):
-        manifest = launch_manifest(roster, repo, roles=roles, env=env, inputs=inputs)
+    if manifest is None:
+        with start_trace.phase("launch manifest"):
+            manifest = launch_manifest(roster, repo, roles=roles, env=env, inputs=inputs)
     launch = plan_root_launch(
         interpreter=runtime.interpreter,
         cwd=runtime.cwd,

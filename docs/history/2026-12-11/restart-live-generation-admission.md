@@ -9,3 +9,8 @@ The operator now chooses a separate stop and start to change generations. We mov
 the existing admission check ahead of the stop and kept the start-time check so it
 can still catch changes after preflight. Checking only after the stop could strand
 the gateway even though admission had enough information to refuse while it served.
+
+## Review update
+
+[Post-stop admission and launch inputs](restart-post-stop-admission.md) replaces the
+separate-stop requirement with a check against the root the stop plan leaves behind.

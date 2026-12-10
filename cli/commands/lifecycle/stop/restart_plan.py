@@ -234,8 +234,9 @@ def settle_leg(leg: Leg, rc: int) -> Continue | Finish:
                 RESTART_DECLINED_EXIT_CODE,
                 "start admission preflight failed",
                 "  ✗ refusing restart: start admission preflight failed — nothing was stopped. "
-                "To change the running generation, run `meiva stop` with "
-                "`--close-shell-sessions --keep-no-services`, then `meiva start` with "
+                "If the requested launch conflicts with a retained root, restart with "
+                "`--close-shell-sessions --restart-browser`, or run `meiva stop` with "
+                "`--close-shell-sessions --keep-no-services` and then `meiva start` with "
                 "the requested service selection.",
             )
         case Leg.STOP:

@@ -148,7 +148,11 @@ def test_restart_only_service_help_describes_the_host_roster(
         build_parser().parse_args(["restart", "--help"])
     assert raised.value.code == 0
     help_text = " ".join(capsys.readouterr().out.split())
-    assert "set this host's service roster to only the selected services" in help_text
+    assert "select the named services for this invocation's target roster" in help_text
+    assert (
+        "that root must already contain the selected services and match their launch inputs"
+        in help_text
+    )
 
 
 def test_start_requires_one_selection(capsys: pytest.CaptureFixture[str]) -> None:
