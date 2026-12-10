@@ -23,20 +23,22 @@ from base.deploy.lifecycle.host_exit_message import (
     clear_host_exit_message,
     write_host_exit_message,
 )
+from base.deploy.progress_timeout import GATEWAY_PREFLIGHT_BUDGET_S
 from base.host.boundary.untyped import object_of
+from base.host.env.process_profile import MEIVA_PROCESS_PROFILE_ENV
 from base.host.exit_codes import RESTART_DECLINED_EXIT_CODE
-from base.host.proc import hosting_exec_domain
-from base.native_process.ownership import OwnedProcess
-from base.native_process.root_control.client import RootClient, native_identity
+from base.host.proc import hosting_exec_domain, run_bounded
+from base.native_process.root_control.client import RootClient
 from base.native_process.root_control.ipc import ResponsePayload
 from base.paths.home import home_checkout_error
+from base.sessions.env_forwarding import managed_service_env
 from base.sessions.hosting import hosting_supervised_session
 from base.telemetry import EventPipeline
 from cli.commands import _repo
 from cli.commands.converge.spec import ConvergeStep
 from cli.commands.data_plane.stop_waits import deadline_after
 from cli.commands.lifecycle import root_driver, root_readiness, start
-from cli.commands.lifecycle.root_control.snapshot import RootSnapshot, root_units
+from cli.commands.lifecycle.root_control.snapshot import RootSnapshot, RootStopTarget, root_units
 from cli.commands.lifecycle.start import readiness_preflight
 from cli.commands.lifecycle.stop import execute_stop, prepare_stop, refuse_hosted_stop
 from cli.commands.lifecycle.stop.choices import StopRequest
@@ -61,7 +63,7 @@ from cli.database.lifecycle_audit import operator_lifecycle_audit, record_lifecy
 from cli.database.runtime import CommandRuntime
 from cli.start_runtime import StartRuntime
 from services.supervision.roster.composition import build_services
-from services.supervision.roster.service_spec import ServiceSpec
+from services.supervision.roster.service_spec import ServiceSpec, profile_marker
 
 
 # meiva:note
@@ -82,7 +84,7 @@ class _Admission:
     request: StopRequest
     env: StopEnvironment
     start: start.StartPreparation
-    root: OwnedProcess | None
+    root_target: RootStopTarget
     pinned: start.PinnedLaunch | None
 
 
@@ -110,6 +112,33 @@ def _stop_root_snapshot(command: CommandRuntime) -> RootSnapshot | None:
     else:
         root_driver.require_root_owner(snapshot, helper=command.helper, home=command.home)
     return snapshot
+
+
+def _check_gateway_config(prepared: start.StartPreparation, gateway: ServiceSpec) -> None:
+    inputs = prepared.launch_inputs
+    environ = managed_service_env(inputs.service_path, environ=inputs.environment)
+    if (profile := profile_marker(gateway)) is not None:
+        environ[MEIVA_PROCESS_PROFILE_ENV] = profile
+    environ["MEIVA_HOME"] = str(inputs.home)
+    argv = [
+        str(prepared.runtime.interpreter),
+        "-c",
+        "from base.config import ConfigBoot; config = ConfigBoot(); config.boot(); config.ensure_eager()",
+    ]
+    try:
+        result = run_bounded(
+            argv,
+            cwd=prepared.runtime.cwd,
+            env=environ,
+            capture_output=True,
+            timeout=GATEWAY_PREFLIGHT_BUDGET_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("gateway boot configuration check timed out") from exc
+    if result.returncode != 0:
+        raise ValueError(
+            f"gateway boot configuration validation failed; check {inputs.home / '.env'}"
+        )
 
 
 def _prepare_restart(run: _Invocation) -> _Admission | int:
@@ -141,16 +170,27 @@ def _prepare_restart(run: _Invocation) -> _Admission | int:
         if isinstance(plan, int):
             return plan
         snapshot = _stop_root_snapshot(command)
-        root = None if snapshot is None else native_identity(snapshot["root"])
+        live_units = frozenset[str]() if snapshot is None else frozenset(root_units(snapshot))
+        omitted = live_units - plan.retained_units - {spec.session for spec in roster}
+        if omitted:
+            print(
+                f"  ✗ the restart would stop units it will not bring back: {', '.join(sorted(omitted))}; "
+                "to change the roster, run `meiva stop` followed by `meiva start` with the target selection",
+                file=sys.stderr,
+            )
+            return 1
+        gateway = next((spec for spec in roster if spec.session == "gateway"), None)
+        if gateway is not None:
+            _check_gateway_config(prepared, gateway)
         pinned = (
             start.pin_live_launch(prepared, roster, snapshot)
-            if snapshot is not None and plan.retained_units.intersection(root_units(snapshot))
+            if snapshot is not None and plan.retained_units.intersection(live_units)
             else None
         )
     except (RuntimeError, OSError, ValueError) as exc:
         print(f"  ✗ start admission preflight failed: {exc}", file=sys.stderr)
         return 1
-    return _Admission(plan, request, env, prepared, root, pinned)
+    return _Admission(plan, request, env, prepared, RootStopTarget(snapshot), pinned)
 
 
 def _run_leg(leg: Leg, run: _Invocation, retained_children: list[subprocess.Popen[bytes]]) -> int:
@@ -185,15 +225,13 @@ def _run_leg(leg: Leg, run: _Invocation, retained_children: list[subprocess.Pope
             return 0
         case Leg.STOP:
             admitted = _admitted(run)
-            try:
-                snapshot = _stop_root_snapshot(command)
-                root = None if snapshot is None else native_identity(snapshot["root"])
-                if root != admitted.root:
-                    raise root_driver.RootDriverError("meiva-root changed after admission")
-            except (RuntimeError, OSError) as exc:
-                print(f"  ✗ refusing restart before stop: {exc}", file=sys.stderr)
-                return RESTART_DECLINED_EXIT_CODE
-            return execute_stop(admitted.stop, admitted.request, admitted.env, retained_children)
+            return execute_stop(
+                admitted.stop,
+                admitted.request,
+                admitted.env,
+                retained_children,
+                root_target=admitted.root_target,
+            )
         case Leg.START:
             admitted = _admitted(run)
             _ = start.check_stand_down(command.home, boot_attempt=False, now=command.clock.now())

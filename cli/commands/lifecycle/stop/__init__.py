@@ -29,6 +29,7 @@ from base.sessions.pty.paths import SERVICE_UNIT
 from cli.commands.data_plane.stop_budget import require_valid_timeout
 from cli.commands.data_plane.stop_waits import deadline_after
 from cli.commands.lifecycle import root_driver
+from cli.commands.lifecycle.root_control.snapshot import RootStopTarget, root_units
 from cli.commands.lifecycle.stop.admission import CONFIRM_PROMPT, confirmed, hosted_stop_refusal
 from cli.commands.lifecycle.stop.choices import (
     BROWSER_SESSION,
@@ -140,7 +141,11 @@ def execute_stop(
     request: StopRequest,
     env: StopEnvironment,
     retained_children: list[subprocess.Popen[bytes]] | None,
+    *,
+    root_target: RootStopTarget | None = None,
 ) -> int:
+    if root_target is not None:
+        env = replace(env, root_target=root_target)
     if not _admitted(plan, request, env):
         return 0
     if request.choices.force:
@@ -152,10 +157,14 @@ def execute_stop(
 # Show the stop's scope and, when the operator asked for it, wait for a yes.
 def _admitted(plan: StopPlan, request: StopRequest, env: StopEnvironment) -> bool:
     tree = plan.scope.tree_preserve
-    sessions = (
-        ()
-        if tree is None
-        else tuple(
+    if tree is None:
+        sessions = ()
+    elif env.root_target is not None:
+        snapshot = env.root_target.snapshot
+        units = set[str]() if snapshot is None else set(root_units(snapshot))
+        sessions = tuple(sorted(session_name(unit) for unit in units - tree))
+    else:
+        sessions = tuple(
             root_driver.root_tree_plan(
                 tree,
                 home=env.command.home,
@@ -163,7 +172,6 @@ def _admitted(plan: StopPlan, request: StopRequest, env: StopEnvironment) -> boo
                 pid=env.command.pid,
             )
         )
-    )
     for line in preview_lines(plan.scope, sessions, session_name(BROWSER_SESSION)):
         print(line)
     if request.require_confirmation and not _agrees(env.stdin):

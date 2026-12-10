@@ -1576,7 +1576,7 @@
   "cli/commands/lifecycle/root_control/poll_plan.py": 13,
   "cli/commands/lifecycle/root_control/reconcile_plan.py": 12,
   "cli/commands/lifecycle/root_control/snapshot.py": 8,
-  "cli/commands/lifecycle/root_driver.py": 34,
+  "cli/commands/lifecycle/root_driver.py": 32,
   "cli/commands/lifecycle/root_readiness.py": 3,
   "cli/commands/lifecycle/root_units.py": 3,
   "cli/commands/lifecycle/stand_down.py": 6,

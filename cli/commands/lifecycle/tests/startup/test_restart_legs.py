@@ -31,9 +31,9 @@ from base.host.db_authority.tests.generation import (
 )
 from base.host.exit_codes import RESTART_DECLINED_EXIT_CODE
 from base.native_process.os_platform import LockTimeoutError
-from base.paths import root_manifests_path
+from base.paths import root_manifests_path, root_run_dir
 from cli.commands.lifecycle import root_driver
-from cli.commands.lifecycle.stop.restart import LegRunner, run_restart
+from cli.commands.lifecycle.stop.restart import LegHook, LegRunner, run_restart
 from cli.commands.lifecycle.stop.restart_plan import Leg, RestartRequest
 from cli.commands.lifecycle.tests.scripted_root import UnitRow
 from cli.commands.lifecycle.tests.startup.start_harness import (
@@ -258,10 +258,7 @@ def test_a_changed_live_generation_refuses_restart_before_the_stop(
     assert "`meiva stop`" in err and "`meiva start`" in err
 
 
-def test_launch_inputs_changed_at_stop_are_deferred_until_the_next_restart(
-    start_run: StartRun,
-) -> None:
-    run = start_run
+def _restart_with_leg_hook(run: StartRun, hook: LegHook) -> int:
     request = RestartRequest(
         only_services=SELECTION,
         disabled_services=(),
@@ -273,6 +270,22 @@ def test_launch_inputs_changed_at_stop_are_deferred_until_the_next_restart(
         timeout=15.0,
         start_timeout=0.2,
     )
+    return run_restart(
+        request,
+        runtime=run.runtime,
+        command=run.command,
+        database_factory=run.database_factory,
+        producer=run.producer,
+        retained_children=run.children,
+        converge_steps=host_steps(),
+        legs=hook,
+    )
+
+
+def test_launch_inputs_changed_at_stop_are_deferred_until_the_next_restart(
+    start_run: StartRun,
+) -> None:
+    run = start_run
     command = run.command
 
     def edit_at_stop(leg: Leg, execute: LegRunner) -> int:
@@ -298,19 +311,7 @@ def test_launch_inputs_changed_at_stop_are_deferred_until_the_next_restart(
         run.declare(gateway=False, agent_runner=True, gateway_url=gateway.url)
         rows, launch_digest = _tree(run)
         with run.root(rows, launch_digest=launch_digest) as root:
-            assert (
-                run_restart(
-                    request,
-                    runtime=run.runtime,
-                    command=command,
-                    database_factory=run.database_factory,
-                    producer=run.producer,
-                    retained_children=run.children,
-                    converge_steps=host_steps(),
-                    legs=edit_at_stop,
-                )
-                == 0
-            )
+            assert _restart_with_leg_hook(run, edit_at_stop) == 0
             assert run.serving_published
             assert _served(root.calls) == [("down", "otel-collector"), ("up", "otel-collector")]
             assert (
@@ -349,6 +350,105 @@ with scripted_root(home, rows, launch_digest=registry.launch_digest, runtime=ide
     )
     executable.chmod(0o755)
     return executable
+
+
+def test_restart_never_sends_down_to_a_replacement_at_the_same_socket(
+    start_run: StartRun, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = start_run
+    with gateway_listener() as gateway:
+        run.declare(gateway=False, agent_runner=True, gateway_url=gateway.url)
+        rows, digest = _tree(run)
+        manifest_path = root_manifests_path(run.home)
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        _ = manifest_path.write_text(
+            json.dumps(run.manifest(RUNNER, run.roster(RUNNER, only=SELECTION)))
+        )
+        executable = _scripted_root_interpreter(run, tmp_path)
+        children: list[subprocess.Popen[bytes]] = []
+
+        def replace_at_stop(leg: Leg, execute: LegRunner) -> int:
+            if leg is Leg.STOP:
+                socket_path = root_run_dir(run.home) / "meiva-root.sock"
+                _ = socket_path.rename(socket_path.with_name("admitted.sock"))
+                child = subprocess.Popen(
+                    [str(executable), "--manifests", str(manifest_path)], stdout=subprocess.PIPE
+                )
+                children.append(child)
+                assert child.stdout is not None and child.stdout.readline() == b"ready\n"
+            return execute(leg)
+
+        with run.root(rows, launch_digest=digest) as original:
+            try:
+                assert _restart_with_leg_hook(run, replace_at_stop) != 0
+                assert _served(original.calls) == []
+                client = root_driver.root_client(run.home, environ={}, pid=run.command.pid)
+                snapshot = root_driver.root_status(client)
+                assert snapshot is not None and snapshot["root"]["pid"] == children[0].pid
+                assert all(row["state"] == "running" for row in snapshot["units"])
+            finally:
+                for child in children:
+                    child.terminate()
+                    _ = child.wait(timeout=5.0)
+    assert "the connected root is not the admitted native process" in capsys.readouterr().err
+
+
+def test_a_narrow_restart_cannot_drop_the_live_gateway(
+    start_run: StartRun, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = start_run
+    run.command.config.set_field("browser_cdp_port", free_port())
+    with cluster_redis(tmp_path / "redis", refuse_shutdown=False) as port:
+        run.declare(gateway=True, agent_runner=False, remote_plane=True)
+        run.command.config.set_field("redis_url", f"redis://127.0.0.1:{port}")
+        run.command.config.set_field("redis_admin_password", REDIS_ADMIN_AUTH)
+        (run.home / "lgtm-host").touch()
+        selection = (PTY, "gateway", "otel-collector")
+        generation = run.generation(GATEWAY, run.roster(GATEWAY, only=selection))
+        rows = [UnitRow(name, manifest_digest=generation.units[name]) for name in selection]
+
+        with run.root(rows, launch_digest=generation.launch_digest) as root:
+            rc = run.restart(only=("otel-collector",), keep_shell_sessions=True)
+
+    assert rc == RESTART_DECLINED_EXIT_CODE
+    assert root.calls and _served(root.calls) == []
+    assert all(row.state == "running" for row in rows)
+    assert all(phase.name == "preflight" for phase in _journal(run.home).phases)
+    err = capsys.readouterr().err
+    assert "would stop units it will not bring back: gateway" in err
+    assert "`meiva stop` followed by `meiva start`" in err
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_restart_loads_the_gateways_disk_configuration_before_stop(
+    start_run: StartRun, capsys: pytest.CaptureFixture[str], valid: bool
+) -> None:
+    run = start_run
+    run.declare(gateway=True, agent_runner=False, remote_plane=True)
+    gateway_port = free_port()
+    run.command.config.set_field("gateway_port", gateway_port)
+    port = str(gateway_port) if valid else "not-a-port"
+    selection = (PTY, "gateway")
+    generation = run.generation(GATEWAY, run.roster(GATEWAY, only=selection))
+    rows = [UnitRow(name, manifest_digest=generation.units[name]) for name in selection]
+    _ = (run.home / ".env").write_text(
+        "MEIVA_MACHINE_SERVE_GATEWAY=true\n"
+        "MEIVA_TIMEZONE=UTC\n"
+        "MEIVA_DB_URL=postgresql://fixture:fixture@db.invalid:5432/meiva\n"
+        "MEIVA_REDIS_URL=rediss://cache.invalid:6380/0\n"
+        f"MEIVA_GATEWAY_PORT={port}\n"
+    )
+    with run.root(rows, launch_digest=generation.launch_digest) as root:
+        assert run.restart(only=selection, keep_shell_sessions=True) == RESTART_DECLINED_EXIT_CODE
+    assert root.calls and _served(root.calls) == []
+    assert all(phase.name == "preflight" for phase in _journal(run.home).phases)
+    err = capsys.readouterr().err
+    expected = (
+        "immutable root generation: root launch inputs"
+        if valid
+        else "gateway boot configuration validation failed"
+    )
+    assert expected in err
 
 
 def test_restart_can_replace_the_root_and_apply_changed_configuration(

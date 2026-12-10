@@ -34,7 +34,9 @@ reported like any incomplete stop (exit 1, no journal row).
 
 A service-tree restart holds the home lifecycle lock from preflight through startup.
 After gateway probes and the [pre-stop readiness checks](start-readiness-preflight.md),
-it plans the stop and reads the start's launch inputs. If the stop will keep the root,
+it plans the stop, checks that every live unit is selected or retained, and validates
+the boot configuration if the gateway is selected. Stop requests use the admitted
+root's native identity even if its socket path is reused. If the stop will keep the root,
 start's admission check verifies the selected units and launch inputs against that root.
 A conflict declines before stopping anything. The start leg reuses the admitted roster
 and manifest so input edits during the restart cannot invalidate the retained root.

@@ -28,7 +28,11 @@ nothing about the selection is remembered between runs.
 capabilities and service gates. If a service-tree restart keeps the current root through
 a shell-session or browser keep choice, the root must already contain the selected units
 and match their launch inputs. With no units retained, the restart can launch a new
-generation. A conflicting launch declines before stopping services.
+generation. A service-tree restart refuses to stop any live unit omitted by
+both the target roster and the keep choices. Use separate `meiva stop` and
+`meiva start` commands to shrink the roster. Before stopping a selected gateway,
+restart validates its on-disk boot configuration. The gateway reads the file again
+when it boots, so finish configuration edits before starting a restart.
 
 `--keep-service` is repeatable and accepts the bare service-roster name (the shared
 browser, the pty-sessions service and the extras have their own choices). It is

@@ -150,7 +150,7 @@ def test_restart_only_service_help_describes_the_host_roster(
     help_text = " ".join(capsys.readouterr().out.split())
     assert "select the named services for this invocation's target roster" in help_text
     assert (
-        "that root must already contain the selected services and match their launch inputs"
+        "refuses to stop running services omitted by both the selection and the keep choices"
         in help_text
     )
 

@@ -10,3 +10,10 @@ their manifest through launch. One lifecycle lock prevents concurrent CLI operat
 from replacing the root between legs. The manifest also covers file edits that the
 lifecycle lock cannot serialize. When no units survive, cold-start preparation still
 owns building the replacement generation.
+
+A second review reproduced a subset restart that stopped an omitted gateway
+and still published serving. Restart now requires a selected or retained
+disposition for each live unit. Intentional roster reduction uses separate
+stop and start commands. Stop requests bind to the admitted root's native
+identity, and preflight runs the gateway's on-disk configuration validation
+because the child reads that file again when it boots.
