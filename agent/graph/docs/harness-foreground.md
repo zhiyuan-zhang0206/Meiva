@@ -269,6 +269,12 @@ on it (`harness_handed_keys`), so the timeline still finds the row under the ear
 
 Parent: [Harness turn](harness-turn.md).
 
+## Blocked requests
+
+A Claude turn that fails with HTTP 403 carrying the edge's own sentence ("Request not allowed", "blocked before reaching") never reached the API: a direct connection refused by region while the egress proxy is down. `base/lm/harness/faults.py::fault_is_request_blocked` recognises it, `session_recycle_reason` does not read it as an authentication failure, and a 403 with the API's own reason stays a fatal abort. With nothing delivered, `_finish_harness_abort` settles the inputs like a halted turn but records no breaker and keeps the session, then raises `HarnessTurnRetryError` carrying a synthetic continue input (`RETRY_AFTER_BLOCKED_REQUEST`, keyed by the blocked turn). `drive_external` sleeps the next of `REQUEST_BLOCKED_RETRY_WAITS_SECONDS` and runs the turn again with that input; when the waits run out the turn fails as a fatal stream error.
+
+The waits double from 15 s to 240 s (465 s in all). The proxy comes back within about two minutes of a boot, so the schedule covers that with margin; a block that outlasts it is an outage a retry cannot clear.
+
 ## Hosted provider handoff
 
 The inbox records a before-send reservation and then the actual provider input key under

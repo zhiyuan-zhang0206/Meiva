@@ -53,8 +53,10 @@ from base.lm.harness import (
     InputInContext,
     Reconciliation,
     SessionStarted,
+    TurnCompleted,
     TurnOrigin,
     TurnStarted,
+    Usage,
 )
 from base.lm.harness.handoff import instructions_path
 from base.lm.harness.tests.roots import bridge_root_values
@@ -111,6 +113,7 @@ async def _drive(
     database_gate: ProcessDbGate,
     *,
     wake_resumed: Callable[[int], object] = lambda _aid: None,
+    blocked_retry_waits: Sequence[float] = (15.0,),
 ) -> TurnOutcome:
     owner = ctx.original_incarnation or await admit_owner(pool, agent_id, database_gate)
 
@@ -124,6 +127,7 @@ async def _drive(
         drop_agent=lambda _aid: None,
         wake_resumed=wake_resumed,
         join_session=join_session,
+        blocked_retry_waits=blocked_retry_waits,
     )
 
 
@@ -294,6 +298,75 @@ async def test_a_timer_turn_while_the_agent_is_idle_is_entered_and_shown(
     assert len(chats) == 1
     second = await _drive(ctx, agent_id, aops_pool, database_gate)
     assert not second.completed_idle
+
+
+def _blocked_turn(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
+    keys = tuple(i.key for i in inputs)
+    return [
+        TurnStarted("blocked", TurnOrigin.INPUT, keys, 1),
+        *(InputInContext(key, "blocked", 1) for key in keys),
+        TurnCompleted(
+            turn_id="blocked",
+            session_id=None,
+            text="",
+            subtype="success",
+            is_error=True,
+            interrupted=False,
+            stop_reason=None,
+            num_turns=1,
+            duration_ms=1,
+            usage=Usage(input_tokens=1, output_tokens=0),
+            cost_usd=None,
+            cumulative_cost_usd=None,
+            permission_denials=(),
+            api_error_status=403,
+            errors=("Please run /login · API Error: 403 Request not allowed",),
+            error_code="authentication_failed",
+            generation=1,
+        ),
+    ]
+
+
+@pytest.mark.parametrize("blocked_attempts", [2, 4])
+async def test_a_blocked_request_is_retried_with_backoff_until_the_egress_returns_or_the_waits_run_out(
+    blocked_attempts: int,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    harness_runtime: RuntimeFixture,
+) -> None:
+    agent_id = _external_agent(db_conn, harness="claude_code")
+    chat_id = insert_row(db_conn, agent_id, "chat", "user", "please check this")
+    attempts: list[int] = []
+
+    def script(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
+        attempts.append(len(attempts) + 1)
+        if len(attempts) <= blocked_attempts:
+            return _blocked_turn(inputs)
+        return in_a_turn([i.key for i in inputs], _REPLY)
+
+    engine = FakeEngine(script=script)
+    ctx = harness_runtime(engine, agent_id=agent_id)
+
+    async with asyncio.timeout(30):
+        outcome = await _drive(
+            ctx, agent_id, aops_pool, database_gate, blocked_retry_waits=(0.01, 0.01, 0.01)
+        )
+
+    retry_prompts = [
+        batch[0].key
+        for batch in engine.delivered
+        if batch[0].key.startswith("request-blocked-retry")
+    ]
+    if blocked_attempts <= 3:
+        assert not outcome.aborted
+        assert attempts == [1, 2, 3]
+        assert len(retry_prompts) == 2
+        assert row_status(db_conn, chat_id) == "done"
+    else:
+        assert outcome.aborted
+        assert attempts == [1, 2, 3, 4]
+        assert "Request not allowed" in str(outcome.fatal_reason)
 
 
 @pytest.mark.parametrize("with_chat", [False, True])
