@@ -215,10 +215,12 @@ class RootClient:
         *,
         caller: CallerPayload | None = None,
         timeout: float = _DEFAULT_TIMEOUT_S,
+        expected_peer: OwnedProcess | None = None,
     ) -> None:
         self._socket_path = socket_path
         self._caller = caller
         self._timeout = timeout
+        self._expected_peer = expected_peer
 
     def call(self, verb: str, name: str | None = None) -> ResponsePayload:
         """Send one verb and return the parsed response."""
@@ -282,10 +284,18 @@ class RootClient:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                 sock.settimeout(self._timeout)
                 sock.connect(str(self._socket_path))
-                peer = OwnedProcess.capture(psutil.Process(peer_pid(sock))) if status else None
+                peer = (
+                    OwnedProcess.capture(psutil.Process(peer_pid(sock)))
+                    if status or self._expected_peer is not None
+                    else None
+                )
+                if self._expected_peer is not None and (
+                    peer is None or not self._expected_peer.same_birth(peer) or not peer.live()
+                ):
+                    raise RootClientError("the connected root is not the admitted native process")
                 sock.sendall(payload)
                 raw = _read_line(sock)
-                if peer is not None:
+                if status and peer is not None:
                     validate_status_peer(raw, peer)
                 return raw
         except (OSError, psutil.Error, ProtocolError, ValueError) as exc:

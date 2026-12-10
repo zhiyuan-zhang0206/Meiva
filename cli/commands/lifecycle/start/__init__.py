@@ -32,6 +32,7 @@ from base.deploy.progress_timeout import CRITICAL_SERVICE_SESSIONS, SERVICE_READ
 from base.host.system.hostport import Host
 from base.native_process.os_platform import raise_fd_limit
 from base.paths.home import home_checkout_error
+from base.sessions.env_forwarding import managed_service_env
 from base.telemetry import EventPipeline
 from cli.commands import _repo, _setup, probe
 from cli.commands._setup import SetupValues
@@ -41,6 +42,7 @@ from cli.commands.lifecycle import root_driver, root_readiness, stand_down
 from cli.commands.lifecycle.converge_host import live_root_steps
 from cli.commands.lifecycle.root_control.generation import record_running_sha
 from cli.commands.lifecycle.root_control.launch_plan import RootLaunchInputs
+from cli.commands.lifecycle.root_control.snapshot import RootSnapshot
 from cli.commands.lifecycle.start.admission import (
     capability_refusal,
     guard_refusal,
@@ -120,7 +122,7 @@ class _Selection:
 # meiva:note
 # What every phase of one start reads: the invocation's values, resolved once.
 @dataclass(frozen=True)
-class _Start:
+class StartPreparation:
     command: CommandRuntime
     database_factory: OperatorDatabaseFactory
     producer: Callable[[], EventPipeline]
@@ -139,7 +141,13 @@ class _Start:
         return self.runtime.code_root
 
 
-def _stand_down(home: Path, *, boot_attempt: bool, now: datetime) -> int | None:
+@dataclass(frozen=True)
+class PinnedLaunch:
+    roster: tuple[ServiceSpec, ...]
+    manifest: dict[str, object]
+
+
+def check_stand_down(home: Path, *, boot_attempt: bool, now: datetime) -> int | None:
     # meiva:note
     # A stop that says "stopped" outranks this start when the OS boot job is the
     # caller: the boot job exists for an accidental death, not to undo an
@@ -159,8 +167,6 @@ def _stand_down(home: Path, *, boot_attempt: bool, now: datetime) -> int | None:
     return 0 if step.skip else None
 
 
-# meiva:note
-# Refuse a destroyed home or a disposable prod checkout.
 def _guard(command: CommandRuntime, runtime: StartRuntime) -> int | None:
     refusal = guard_refusal(
         destroy_intent=(command.home / "destroy-intent.json").exists(),
@@ -244,7 +250,7 @@ def launch_roster(
     return root_driver.start_roster(annotated, launch_skip)
 
 
-def _roster_for(start: _Start) -> tuple[ServiceSpec, ...]:
+def selected_roster(start: StartPreparation) -> tuple[ServiceSpec, ...]:
     return launch_roster(
         start.roles,
         only_services=start.selection.only_services,
@@ -256,7 +262,19 @@ def _roster_for(start: _Start) -> tuple[ServiceSpec, ...]:
     )
 
 
-def _check_schema(start: _Start, *, live: bool) -> int | None:
+def pin_live_launch(
+    start: StartPreparation, roster: tuple[ServiceSpec, ...], snapshot: RootSnapshot
+) -> PinnedLaunch:
+    inputs = start.launch_inputs
+    env = managed_service_env(inputs.service_path, environ=inputs.environment)
+    manifest = root_driver.launch_manifest(
+        roster, start.repo, roles=start.roles, env=env, inputs=inputs
+    )
+    root_driver.require_same_generation(manifest, snapshot, reconcile=start.selection.reconcile)
+    return PinnedLaunch(roster, manifest)
+
+
+def _check_schema(start: StartPreparation, *, live: bool) -> int | None:
     # meiva:note
     # A live generation is only inspected here: the migrations a gateway's live start applies
     # (`prepare_live_migrations`) ran just before, so a database still behind is refused.
@@ -277,10 +295,15 @@ def _check_schema(start: _Start, *, live: bool) -> int | None:
 
 # meiva:note
 # Admit the start (or prepare a cold one) and check the schema before anything launches.
-def _admit(start: _Start, *, retained_children: list[subprocess.Popen[bytes]]) -> int | None:
+def _admit(
+    start: StartPreparation,
+    *,
+    retained_children: list[subprocess.Popen[bytes]],
+    pinned: PinnedLaunch | None,
+) -> int | None:
     command = start.command
     with start_trace.phase("roster resolve"):
-        roster = _roster_for(start)
+        roster = selected_roster(start) if pinned is None else pinned.roster
     try:
         with start_trace.phase("live generation check"):
             live = root_driver.admit_live_start(
@@ -291,6 +314,7 @@ def _admit(start: _Start, *, retained_children: list[subprocess.Popen[bytes]]) -
                 helper=command.helper,
                 inputs=start.launch_inputs,
                 pid=command.pid,
+                manifest=None if pinned is None else pinned.manifest,
             )
         # meiva:note
         # Both paths converge the host before anything launches. A cold start then prepares the
@@ -342,7 +366,7 @@ def _admit(start: _Start, *, retained_children: list[subprocess.Popen[bytes]]) -
 
 # meiva:note
 # Register this host centrally, and (pure runner) probe the gateway before bring-up.
-def _register_and_probe(start: _Start) -> int | None:
+def _register_and_probe(start: StartPreparation) -> int | None:
     # meiva:note
     # UPSERT this host into the machines table. The table is informational for ops
     # (`meiva cluster status`) and drives agent-runner self-update orchestration;
@@ -380,7 +404,7 @@ def _critical_names() -> frozenset[str]:
 
 
 def _report_running_tree(
-    start: _Start, *, started: tuple[ServiceSpec, ...], wait: probe.ReadinessWait
+    start: StartPreparation, *, started: tuple[ServiceSpec, ...], wait: probe.ReadinessWait
 ) -> None:
     # meiva:note
     # The snapshot and the reach-me hint stay one unit so the status block keeps one
@@ -402,7 +426,7 @@ def _report_running_tree(
 # The browser's restore proof, in two counts: URL restoration and the pin/group
 # reapply fail independently, so one number would hide the second.
 # meiva:link services/desktop/browser/docs/browser-session-restore.md
-def _report_browser_session(start: _Start) -> None:
+def _report_browser_session(start: StartPreparation) -> None:
     from services.desktop.browser import session_restore
 
     with start_trace.phase("browser session"):
@@ -452,11 +476,12 @@ def _report_pause_markers(home: Path) -> None:
 
 
 def _launch(
-    start: _Start,
+    start: StartPreparation,
     roster: tuple[ServiceSpec, ...],
     *,
     retained_children: list[subprocess.Popen[bytes]],
     boot_attempt: bool,
+    pinned: PinnedLaunch | None,
 ) -> root_driver.LaunchOutcome:
     with start_trace.phase("launch service tree"):
         launch = root_driver.launch_service_tree(
@@ -471,6 +496,7 @@ def _launch(
             inputs=start.launch_inputs,
             timers=start.command.timers,
             pid=start.command.pid,
+            manifest=None if pinned is None else pinned.manifest,
         )
     # meiva:note
     # Hand the launch failures to whoever runs this start from another process. Written
@@ -484,7 +510,7 @@ def _launch(
 
 
 def _wait_ready(
-    start: _Start, launch: root_driver.LaunchOutcome, *, ready_timeout: float
+    start: StartPreparation, launch: root_driver.LaunchOutcome, *, ready_timeout: float
 ) -> probe.ReadinessWait:
     # meiva:note
     # Success requires real readiness for every launched service, frontend included.
@@ -500,7 +526,7 @@ def _wait_ready(
         )
 
 
-def _finalize(start: _Start, serving_generation: str) -> int:
+def _finalize(start: StartPreparation, serving_generation: str) -> int:
     with start_trace.phase("finalize"):
         if not start_serving.mark_serving(
             start.command.home, serving_generation, runtime=start.runtime.identity_now()
@@ -509,6 +535,92 @@ def _finalize(start: _Start, serving_generation: str) -> int:
             return 1
         mark_phase(start.command.home, "ready")
     return 0
+
+
+def prepare_start(
+    database_factory: OperatorDatabaseFactory,
+    *,
+    disabled_services: tuple[str, ...],
+    only_services: tuple[str, ...],
+    all_services: bool,
+    reconcile: bool,
+    runtime: StartRuntime,
+    producer: Callable[[], EventPipeline],
+    command: CommandRuntime,
+    converge_steps: tuple[ConvergeStep, ...] | None,
+) -> StartPreparation | int:
+    with start_trace.phase("admission"):
+        refused = _guard(command, runtime)
+    if refused is not None:
+        return refused
+    with start_trace.phase("identity"):
+        identity = _resolve_identity(command)
+    if isinstance(identity, int):
+        return identity
+    resolved, roles = identity
+    config = read_start_config(command.config)
+    return StartPreparation(
+        command=command,
+        database_factory=database_factory,
+        producer=producer,
+        runtime=runtime,
+        selection=_Selection(only_services, disabled_services, all_services, reconcile),
+        resolved=resolved,
+        roles=roles,
+        config=config,
+        launch_inputs=read_launch_inputs(command, config),
+        converge_steps=converge_steps,
+    )
+
+
+def start_prepared(
+    start: StartPreparation,
+    *,
+    retained_children: list[subprocess.Popen[bytes]],
+    ready_timeout: float,
+    boot_attempt: bool = False,
+    pinned: PinnedLaunch | None = None,
+) -> int:
+    command = start.command
+    admitted = _admit(start, retained_children=retained_children, pinned=pinned)
+    if admitted is not None:
+        return admitted
+    registered = _register_and_probe(start)
+    if registered is not None:
+        return registered
+
+    # meiva:note
+    # Preparation may materialize plugins on a cold start; resolve the launch roster now.
+    with start_trace.phase("roster resolve (launch)"):
+        roster = selected_roster(start) if pinned is None else pinned.roster
+
+    # meiva:note
+    # Probe before binding: refuse to launch a daemon onto a health port another unit already
+    # answers on. This is the last point at which nothing has been spawned, and the roster is
+    # knowable only after the skip resolves.
+    with start_trace.phase("health-port preflight"):
+        rc = refuse_occupied_health_ports(roster)
+    if rc != 0:
+        return rc
+
+    # meiva:note
+    # Failed start attempts must leave recovery actions gated.
+    with start_trace.phase("serving generation"):
+        serving_generation = start_serving.begin_start(command.home, command.rng)
+        record_running_sha(start.repo, home=command.home)
+    launch = _launch(
+        start, roster, retained_children=retained_children, boot_attempt=boot_attempt, pinned=pinned
+    )
+    wait = _wait_ready(start, launch, ready_timeout=ready_timeout)
+    _report_running_tree(start, started=tuple(launch.started), wait=wait)
+
+    # meiva:note
+    # Readiness verdict last: its exit code and printed snapshot describe the same run.
+    verdict = readiness_verdict(launch, wait, ready_timeout=ready_timeout)
+    if verdict is not None:
+        return verdict
+    _report_pause_markers(command.home)
+    return _finalize(start, serving_generation)
 
 
 def cmd_start_body(
@@ -529,76 +641,31 @@ def cmd_start_body(
     with resource_lock(
         home=command.home, pid=command.pid, purpose="cli.cmd_start_body", now=command.clock.now()
     ):
-        # meiva:note
-        # Core start logic, shared by cmd_start and cmd_restart.
-        #
-        # The caller names exactly one service selection; nothing is persisted, so no
-        # later start inherits it. ``reconcile`` is off only for restart's start leg.
         with start_trace.phase("stand-down"):
-            ended = _stand_down(command.home, boot_attempt=boot_attempt, now=command.clock.now())
+            ended = check_stand_down(
+                command.home, boot_attempt=boot_attempt, now=command.clock.now()
+            )
         if ended is not None:
             return ended
-        with start_trace.phase("admission"):
-            refused = _guard(command, runtime)
-        if refused is not None:
-            return refused
-        with start_trace.phase("identity"):
-            identity = _resolve_identity(command)
-        if isinstance(identity, int):
-            return identity
-        resolved, roles = identity
-        config = read_start_config(command.config)
-        start = _Start(
-            command=command,
-            database_factory=database_factory,
-            producer=producer,
+        prepared = prepare_start(
+            database_factory,
+            disabled_services=disabled_services,
+            only_services=only_services,
+            all_services=all_services,
+            reconcile=reconcile,
             runtime=runtime,
-            selection=_Selection(only_services, disabled_services, all_services, reconcile),
-            resolved=resolved,
-            roles=roles,
-            config=config,
-            launch_inputs=read_launch_inputs(command, config),
+            producer=producer,
+            command=command,
             converge_steps=converge_steps,
         )
-        admitted = _admit(start, retained_children=retained_children)
-        if admitted is not None:
-            return admitted
-        registered = _register_and_probe(start)
-        if registered is not None:
-            return registered
-
-        # meiva:note
-        # Preparation may materialize plugins on a cold start; resolve the launch roster now.
-        with start_trace.phase("roster resolve (launch)"):
-            roster = _roster_for(start)
-
-        # meiva:note
-        # Probe before binding: refuse to launch a daemon onto a health port another unit already
-        # answers on. This is the last point at which nothing has been spawned, and the roster is
-        # knowable only after the skip resolves.
-        with start_trace.phase("health-port preflight"):
-            rc = refuse_occupied_health_ports(roster)
-        if rc != 0:
-            return rc
-
-        # meiva:note
-        # Failed start attempts must leave recovery actions gated.
-        with start_trace.phase("serving generation"):
-            serving_generation = start_serving.begin_start(command.home, command.rng)
-            record_running_sha(runtime.code_root, home=command.home)
-        launch = _launch(
-            start, roster, retained_children=retained_children, boot_attempt=boot_attempt
+        if isinstance(prepared, int):
+            return prepared
+        return start_prepared(
+            prepared,
+            retained_children=retained_children,
+            ready_timeout=ready_timeout,
+            boot_attempt=boot_attempt,
         )
-        wait = _wait_ready(start, launch, ready_timeout=ready_timeout)
-        _report_running_tree(start, started=tuple(launch.started), wait=wait)
-
-        # meiva:note
-        # Readiness verdict last: its exit code and printed snapshot describe the same run.
-        verdict = readiness_verdict(launch, wait, ready_timeout=ready_timeout)
-        if verdict is not None:
-            return verdict
-        _report_pause_markers(command.home)
-        return _finalize(start, serving_generation)
 
 
 def cmd_start(

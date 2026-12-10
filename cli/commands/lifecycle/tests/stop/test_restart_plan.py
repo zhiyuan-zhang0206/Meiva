@@ -118,14 +118,14 @@ def test_the_start_leg_launches_the_operators_selection_and_does_not_reconcile_t
 
 
 def test_the_legs_run_in_the_order_that_validates_before_it_kills() -> None:
-    assert list(Leg) == [Leg.PROBES, Leg.READINESS, Leg.STOP, Leg.START]
-    assert [leg.phase for leg in Leg] == ["preflight", "preflight", "stop", "start"]
+    assert list(Leg) == [Leg.PROBES, Leg.READINESS, Leg.ADMISSION, Leg.STOP, Leg.START]
+    assert [leg.phase for leg in Leg] == ["preflight", "preflight", "preflight", "stop", "start"]
     assert Leg.PROBES.heading == "\n→ preflight probes (validate-before-kill)"
     assert "start readiness preflight" in Leg.READINESS.heading
     assert Leg.STOP.heading == Leg.START.heading == ""
 
 
-@pytest.mark.parametrize("leg", [Leg.PROBES, Leg.READINESS, Leg.STOP])
+@pytest.mark.parametrize("leg", [Leg.PROBES, Leg.READINESS, Leg.ADMISSION, Leg.STOP])
 def test_a_leg_that_passes_lets_the_restart_go_on(leg: Leg) -> None:
     assert settle_leg(leg, 0) == Continue()
 
@@ -139,6 +139,7 @@ def test_a_leg_that_passes_lets_the_restart_go_on(leg: Leg) -> None:
     [
         (Leg.PROBES, "preflight probes failed"),
         (Leg.READINESS, "start-readiness preflight failed"),
+        (Leg.ADMISSION, "start admission preflight failed"),
     ],
 )
 def test_a_refusal_before_the_stop_declines_with_its_own_exit_code(leg: Leg, error: str) -> None:
@@ -146,7 +147,8 @@ def test_a_refusal_before_the_stop_declines_with_its_own_exit_code(leg: Leg, err
         outcome = settle_leg(leg, rc)
         assert isinstance(outcome, Finish)
         assert (outcome.rc, outcome.error) == (RESTART_DECLINED_EXIT_CODE, error)
-        assert outcome.notice is not None and "host still serving" in outcome.notice
+        assert outcome.notice is not None
+        assert "host still serving" in outcome.notice or "nothing was stopped" in outcome.notice
         assert outcome.notice.startswith("  ✗ refusing restart:")
 
 

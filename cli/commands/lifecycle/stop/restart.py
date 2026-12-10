@@ -18,25 +18,31 @@ from pathlib import Path
 from typing import TextIO, assert_never
 
 from base.deploy.lifecycle import status_journal
+from base.deploy.lifecycle.home_lifecycle_locks import resource_lock
 from base.deploy.lifecycle.host_exit_message import (
     clear_host_exit_message,
     write_host_exit_message,
 )
+from base.deploy.progress_timeout import GATEWAY_PREFLIGHT_BUDGET_S
 from base.host.boundary.untyped import object_of
+from base.host.env.bootstrap import CONFIG_FETCH_ENV, CONFIG_FETCH_SKIP
+from base.host.env.process_profile import MEIVA_PROCESS_PROFILE_ENV
 from base.host.exit_codes import RESTART_DECLINED_EXIT_CODE
-from base.host.proc import hosting_exec_domain
+from base.host.proc import hosting_exec_domain, run_bounded
 from base.native_process.root_control.client import RootClient
 from base.native_process.root_control.ipc import ResponsePayload
 from base.paths.home import home_checkout_error
+from base.sessions.env_forwarding import managed_service_env
 from base.sessions.hosting import hosting_supervised_session
 from base.telemetry import EventPipeline
 from cli.commands import _repo
 from cli.commands.converge.spec import ConvergeStep
 from cli.commands.data_plane.stop_waits import deadline_after
 from cli.commands.lifecycle import root_driver, root_readiness, start
-from cli.commands.lifecycle.root_control.snapshot import root_units
+from cli.commands.lifecycle.root_control.snapshot import RootSnapshot, RootStopTarget, root_units
 from cli.commands.lifecycle.start import readiness_preflight
-from cli.commands.lifecycle.stop import do_stop, refuse_hosted_stop
+from cli.commands.lifecycle.stop import execute_stop, prepare_stop, refuse_hosted_stop
+from cli.commands.lifecycle.stop.choices import StopRequest
 from cli.commands.lifecycle.stop.execute import StopEnvironment
 from cli.commands.lifecycle.stop.restart_plan import (
     AGENT_HOST,
@@ -52,12 +58,13 @@ from cli.commands.lifecycle.stop.restart_plan import (
     restart_stop_request,
     settle_leg,
 )
+from cli.commands.lifecycle.stop.steps import StopPlan
 from cli.database import OperatorDatabaseFactory
 from cli.database.lifecycle_audit import operator_lifecycle_audit, record_lifecycle_request
 from cli.database.runtime import CommandRuntime
 from cli.start_runtime import StartRuntime
 from services.supervision.roster.composition import build_services
-from services.supervision.roster.service_spec import ServiceSpec
+from services.supervision.roster.service_spec import ServiceSpec, profile_marker
 
 
 # meiva:note
@@ -72,10 +79,17 @@ def restart_runtime(checkout: Path, *, home: Path) -> StartRuntime:
     return StartRuntime.admit(checkout)
 
 
-# meiva:note
-# What one restart's legs share: its request, its runtime and the caller's handles. The caller's
-# registry of spawned processes is a mutable list, so it is passed beside this value, not in it.
 @dataclass(frozen=True)
+class _Admission:
+    stop: StopPlan
+    request: StopRequest
+    env: StopEnvironment
+    start: start.StartPreparation
+    root_target: RootStopTarget
+    pinned: start.PinnedLaunch | None
+
+
+@dataclass
 class _Invocation:
     request: RestartRequest
     runtime: StartRuntime
@@ -85,6 +99,121 @@ class _Invocation:
     # meiva:note
     # The start leg's converge table; `None` is the host's own.
     converge_steps: tuple[ConvergeStep, ...] | None = None
+    admitted: _Admission | None = None
+
+
+def _stop_root_snapshot(command: CommandRuntime) -> RootSnapshot | None:
+    snapshot = root_driver.root_status(
+        root_driver.root_client(
+            command.home, environ=command.config.process_environment(), pid=command.pid
+        )
+    )
+    if snapshot is None:
+        root_driver.require_root_absent(command.home)
+    else:
+        root_driver.require_root_owner(snapshot, helper=command.helper, home=command.home)
+    return snapshot
+
+
+_GATEWAY_ROLE_MISMATCH = 2
+_GATEWAY_CONFIG_CHECK = f"""
+import sys
+
+from base.cluster.machine.configured import ConfiguredMachineIdentity
+from base.config import ConfigBoot
+
+config = ConfigBoot()
+config.boot()
+if ConfiguredMachineIdentity(config).role() != frozenset(sys.argv[1:]):
+    sys.exit({_GATEWAY_ROLE_MISMATCH})
+config.ensure_eager()
+"""
+
+
+def _check_gateway_config(prepared: start.StartPreparation, gateway: ServiceSpec) -> None:
+    inputs = prepared.launch_inputs
+    environ = managed_service_env(inputs.service_path, environ=inputs.environment)
+    if (profile := profile_marker(gateway)) is not None:
+        environ[MEIVA_PROCESS_PROFILE_ENV] = profile
+    environ["MEIVA_HOME"] = str(inputs.home)
+    environ[CONFIG_FETCH_ENV] = CONFIG_FETCH_SKIP
+    argv = [
+        str(prepared.runtime.interpreter),
+        "-B",
+        "-c",
+        _GATEWAY_CONFIG_CHECK,
+        *sorted(prepared.roles),
+    ]
+    try:
+        result = run_bounded(
+            argv,
+            cwd=prepared.runtime.cwd,
+            env=environ,
+            capture_output=True,
+            timeout=GATEWAY_PREFLIGHT_BUDGET_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("gateway boot configuration check timed out") from exc
+    if result.returncode == _GATEWAY_ROLE_MISMATCH:
+        raise ValueError(
+            f"machine roles changed during restart admission; check {inputs.home / '.env'}"
+        )
+    if result.returncode != 0:
+        raise ValueError(
+            f"gateway boot configuration validation failed; check {inputs.home / '.env'}"
+        )
+
+
+def _prepare_restart(run: _Invocation) -> _Admission | int:
+    command = run.command
+    launch = restart_start_leg(run.request)
+    try:
+        prepared = start.prepare_start(
+            run.database_factory,
+            only_services=launch.only_services,
+            disabled_services=launch.disabled_services,
+            all_services=launch.all_services,
+            reconcile=launch.reconcile,
+            runtime=run.runtime,
+            producer=run.producer,
+            command=command,
+            converge_steps=run.converge_steps,
+        )
+        if isinstance(prepared, int):
+            return prepared
+        roster = start.selected_roster(prepared)
+        request = restart_stop_request(run.request, roles=prepared.roles)
+        env = StopEnvironment(
+            command=command,
+            database_factory=run.database_factory,
+            producer=run.producer,
+            stdin=None,
+        )
+        plan = prepare_stop(request, env)
+        if isinstance(plan, int):
+            return plan
+        snapshot = _stop_root_snapshot(command)
+        live_units = frozenset[str]() if snapshot is None else frozenset(root_units(snapshot))
+        omitted = live_units - plan.retained_units - {spec.session for spec in roster}
+        if omitted:
+            print(
+                f"  ✗ the restart would stop units it will not bring back: {', '.join(sorted(omitted))}; "
+                "to change the roster, run `meiva stop` followed by `meiva start` with the target selection",
+                file=sys.stderr,
+            )
+            return 1
+        gateway = next((spec for spec in roster if spec.session == "gateway"), None)
+        if gateway is not None:
+            _check_gateway_config(prepared, gateway)
+        pinned = (
+            start.pin_live_launch(prepared, roster, snapshot)
+            if snapshot is not None and plan.retained_units.intersection(live_units)
+            else None
+        )
+    except (RuntimeError, OSError, ValueError) as exc:
+        print(f"  ✗ start admission preflight failed: {exc}", file=sys.stderr)
+        return 1
+    return _Admission(plan, request, env, prepared, RootStopTarget(snapshot), pinned)
 
 
 def _run_leg(leg: Leg, run: _Invocation, retained_children: list[subprocess.Popen[bytes]]) -> int:
@@ -111,45 +240,42 @@ def _run_leg(leg: Leg, run: _Invocation, retained_children: list[subprocess.Pope
                 machine=command.machine,
                 host=command.host,
             )
+        case Leg.ADMISSION:
+            admitted = _prepare_restart(run)
+            if isinstance(admitted, int):
+                return admitted
+            run.admitted = admitted
+            return 0
         case Leg.STOP:
-            # meiva:note
-            # Every restart uses the shared hosted stop kernel; a timeout never silently
-            # authorizes force.
-            return do_stop(
-                restart_stop_request(request, roles=command.machine.role()),
-                StopEnvironment(
-                    command=command,
-                    database_factory=run.database_factory,
-                    producer=run.producer,
-                    stdin=None,
-                ),
+            admitted = _admitted(run)
+            return execute_stop(
+                admitted.stop,
+                admitted.request,
+                admitted.env,
                 retained_children,
+                root_target=admitted.root_target,
             )
         case Leg.START:
-            # meiva:note
-            # Keep the captured runtime and the operator's selection through startup; neither
-            # is recaptured from a later caller or moving selector.
-            launch = restart_start_leg(request)
-            return start.cmd_start_body(
-                run.database_factory,
-                only_services=launch.only_services,
-                disabled_services=launch.disabled_services,
-                all_services=launch.all_services,
-                reconcile=launch.reconcile,
-                ready_timeout=launch.ready_timeout,
-                runtime=runtime,
+            admitted = _admitted(run)
+            _ = start.check_stand_down(command.home, boot_attempt=False, now=command.clock.now())
+            return start.start_prepared(
+                admitted.start,
                 retained_children=retained_children,
-                producer=run.producer,
-                command=command,
-                converge_steps=run.converge_steps,
+                ready_timeout=request.start_timeout,
+                pinned=admitted.pinned,
             )
         case _:
             assert_never(leg)
 
 
-# meiva:note
-# Run one leg and return its exit code; a restart's own test supplies its legs this way.
+def _admitted(run: _Invocation) -> _Admission:
+    if run.admitted is None:
+        raise AssertionError("restart reached stop or start before admission")
+    return run.admitted
+
+
 LegRunner = Callable[[Leg], int]
+LegHook = Callable[[Leg, LegRunner], int]
 
 
 # meiva:note
@@ -202,8 +328,8 @@ class _Tee:
 
 
 # meiva:note
-# Run the legs in order until one ends the restart. `legs` stands in for them; the real ones are
-# `_run_leg` over the invocation this builds.
+# Hold the home lifecycle lock from preflight through start and journal completion.
+# A test may wrap each real leg through `legs`.
 def run_restart(
     request: RestartRequest,
     *,
@@ -212,10 +338,22 @@ def run_restart(
     database_factory: OperatorDatabaseFactory,
     producer: Callable[[], EventPipeline],
     retained_children: list[subprocess.Popen[bytes]],
-    legs: LegRunner | None = None,
+    legs: LegHook | None = None,
     converge_steps: tuple[ConvergeStep, ...] | None = None,
 ) -> int:
     run = _Invocation(request, runtime, command, database_factory, producer, converge_steps)
+    with resource_lock(
+        home=command.home, pid=command.pid, purpose="cli.run_restart", now=command.clock.now()
+    ):
+        return _run_restart(run, retained_children, legs=legs)
+
+
+def _run_restart(
+    run: _Invocation,
+    retained_children: list[subprocess.Popen[bytes]],
+    *,
+    legs: LegHook | None,
+) -> int:
     print(f"[meiva restart] cwd = {run.runtime.code_root}")
     # meiva:note
     # When an outer operation's journal is still running, this restart records phases into it
@@ -242,7 +380,6 @@ def run_restart(
     def real_leg(leg: Leg) -> int:
         return _run_leg(leg, run, retained_children)
 
-    run_leg: LegRunner = real_leg if legs is None else legs
     for leg in Leg:
         if leg.heading:
             print(leg.heading)
@@ -252,7 +389,7 @@ def run_restart(
                 capture.enter_context(redirect_stdout(_Tee(sys.stdout, tail)))
                 capture.enter_context(redirect_stderr(_Tee(sys.stderr, tail)))
             with status_journal.phase(home, leg.phase, pid=run.command.pid) as span:
-                rc = run_leg(leg)
+                rc = real_leg(leg) if legs is None else legs(leg, real_leg)
                 span.ok = rc == 0
         outcome = settle_leg(leg, rc)
         match outcome:
@@ -497,22 +634,30 @@ def cmd_restart_agent_host(
     ) as audit:
         try:
             refuse_hosted_stop(command.home)
-            client = admit_agent_host_restart(command, timeout=timeout)
-            if client is None:
-                code = 1
-            else:
-                spec = next(
-                    spec for spec in build_services(home=command.home) if spec.session == AGENT_HOST
-                )
-                code = restart_agent_host(
-                    command,
-                    client,
-                    spec,
-                    force=force,
-                    timeout=timeout,
-                    start_timeout=start_timeout,
-                    message=message,
-                )
+            with resource_lock(
+                home=command.home,
+                pid=command.pid,
+                purpose="cli.cmd_restart_agent_host",
+                now=command.clock.now(),
+            ):
+                client = admit_agent_host_restart(command, timeout=timeout)
+                if client is None:
+                    code = 1
+                else:
+                    spec = next(
+                        spec
+                        for spec in build_services(home=command.home)
+                        if spec.session == AGENT_HOST
+                    )
+                    code = restart_agent_host(
+                        command,
+                        client,
+                        spec,
+                        force=force,
+                        timeout=timeout,
+                        start_timeout=start_timeout,
+                        message=message,
+                    )
         except (RuntimeError, OSError) as exc:
             print(f"  ✗ restart of {AGENT_HOST} incomplete: {exc}", file=sys.stderr)
             code = 1

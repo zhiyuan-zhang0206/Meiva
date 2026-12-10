@@ -68,6 +68,7 @@ from cli.commands.lifecycle.root_control.reconcile_plan import (
 )
 from cli.commands.lifecycle.root_control.snapshot import (
     RootSnapshot,
+    RootStopTarget,
     SnapshotError,
     parse_snapshot,
     root_units,
@@ -174,28 +175,24 @@ def start_roster(
 
 
 # meiva:note
-# A blocking client bound to `home`'s root control socket.
-#
 # The client carries the caller block of this process, which the root records beside every
-# state verb it serves (`base/native_process/root_control/docs/lifecycle-caller.meiva.okf.md`):
-# pid, working directory and argv are facts of the process; `environ` is the mapping handed in.
+# state verb it serves.
 def root_client(
-    home: Path, *, environ: Mapping[str, str], pid: int, timeout: float = 5.0
+    home: Path,
+    *,
+    environ: Mapping[str, str],
+    pid: int,
+    timeout: float = 5.0,
+    expected_peer: OwnedProcess | None = None,
 ) -> RootClient:
     return RootClient(
         root_run_dir(home) / _ROOT_SOCKET_NAME,
         caller=caller_identity(environ, pid=pid),
         timeout=timeout,
+        expected_peer=expected_peer,
     )
 
 
-# meiva:note
-# The daemon's validated status snapshot, or None when no root answers (yet).
-#
-# A root that answers with a snapshot the commands cannot read is not "no root": it is a
-# `RootDriverError`, so every shell that already reports a failed root call (a launch, a stop,
-# a restart) reports this one, and the shells that must run on a broken host (`meiva status`,
-# the readiness poll) catch it where they read the snapshot.
 def root_status(client: RootClient) -> RootSnapshot | None:
     try:
         response = client.status()
@@ -513,8 +510,6 @@ def reconcile_units(
     return refreshed if refreshed is not None else snapshot
 
 
-# meiva:note
-# The launch verdict: units that should run but could not be spawned.
 def _launch_outcome(roster: tuple[ServiceSpec, ...], snapshot: RootSnapshot) -> LaunchOutcome:
     problems = classify_launch([spec.session for spec in roster], snapshot)
     for problem in problems:
@@ -522,8 +517,6 @@ def _launch_outcome(roster: tuple[ServiceSpec, ...], snapshot: RootSnapshot) -> 
     return LaunchOutcome(roster, tuple(session_name(problem.unit_id) for problem in problems))
 
 
-# meiva:note
-# Refuse a running root whose generation differs from the requested launch.
 def require_same_generation(
     manifest: Mapping[str, object], snapshot: RootSnapshot, *, reconcile: bool
 ) -> None:
@@ -540,6 +533,7 @@ def admit_live_start(
     helper: HelperFactory | None,
     inputs: RootLaunchInputs,
     pid: int,
+    manifest: Mapping[str, object] | None = None,
 ) -> bool:
     """Observe before any converge/schema write; reuse only identical inputs."""
     snapshot = root_status(root_client(inputs.home, environ=inputs.environment, pid=pid))
@@ -547,8 +541,9 @@ def admit_live_start(
         require_root_absent(inputs.home)
         return False
     require_root_owner(snapshot, helper=helper, home=inputs.home)
-    env = managed_service_env(inputs.service_path, environ=inputs.environment)
-    manifest = launch_manifest(roster, repo, roles=roles, env=env, inputs=inputs)
+    if manifest is None:
+        env = managed_service_env(inputs.service_path, environ=inputs.environment)
+        manifest = launch_manifest(roster, repo, roles=roles, env=env, inputs=inputs)
     require_same_generation(manifest, snapshot, reconcile=reconcile)
     return True
 
@@ -595,11 +590,13 @@ def launch_service_tree(
     inputs: RootLaunchInputs,
     timers: Timers,
     pid: int,
+    manifest: dict[str, object] | None = None,
 ) -> LaunchOutcome:
     home = inputs.home
     env = managed_service_env(inputs.service_path, environ=inputs.environment)
-    with start_trace.phase("launch manifest"):
-        manifest = launch_manifest(roster, repo, roles=roles, env=env, inputs=inputs)
+    if manifest is None:
+        with start_trace.phase("launch manifest"):
+            manifest = launch_manifest(roster, repo, roles=roles, env=env, inputs=inputs)
     launch = plan_root_launch(
         interpreter=runtime.interpreter,
         cwd=runtime.cwd,
@@ -659,8 +656,6 @@ def _ensure_frontend_deps(
     ensure_frontend_deps(repo, environ=environment, install_argv=_PNPM_FROZEN_ARGV)
 
 
-# meiva:note
-# Positive proof that no root holds `home`'s instance lock.
 def require_root_absent(home: Path) -> None:
     fd = instance_lock.acquire_instance_lock(root_run_dir(home))
     instance_lock.release_instance_lock(fd)
@@ -728,21 +723,21 @@ def down_units(
     home: Path,
     environ: Mapping[str, str],
     pid: int,
+    expected_peer: OwnedProcess | None = None,
 ) -> None:
     def stop_one(unit_id: str) -> str:
         remaining_s = deadline.left()
         if remaining_s is None:
             raise RootDriverError("service stop deadline expired; custody retained")
-        client = root_client(home, environ=environ, pid=pid, timeout=remaining_s)
+        client = root_client(
+            home, environ=environ, pid=pid, timeout=remaining_s, expected_peer=expected_peer
+        )
         _call_ok(client.force_down(unit_id) if force else client.down(unit_id), f"down {unit_id}")
         return session_name(unit_id)
 
     run_stop_waves(((unit_id,) for unit_id in unit_ids) if waves is None else waves, stop_one)
 
 
-# meiva:note
-# `preserve` holds bare service names (restart's browser, `--keep-service`): stopping every
-# unit also stops root itself, while keeping at least one unit leaves root running to host it.
 def stop_root_service_tree(
     *,
     preserve: frozenset[str],
@@ -755,22 +750,25 @@ def stop_root_service_tree(
     timers: Timers,
     environ: Mapping[str, str],
     pid: int,
-) -> None:
+    target: RootStopTarget | None = None,
+) -> bool:
+    """Take down the admitted tree and report whether its root has retired."""
     deadline = Deadline.after(timers, timeout_s)
     client = root_client(home, environ=environ, pid=pid, timeout=timeout_s)
-    snapshot = root_status(client)
+    snapshot = root_status(client) if target is None else target.snapshot
     if snapshot is None:
         require_root_absent(home)
         stop_dormant_helper_root(
             deadline.at, helper=helper, home=home, facts=facts, run=run, timers=timers
         )
         print("  meiva-root: no live owner or retained service custody")
-        return
+        return True
     require_root_owner(snapshot, helper=helper, home=home)
     tree_stop = plan_tree_stop(root_units(snapshot), preserve)
     match tree_stop:
         case LeaveTree():
             print("  meiva-root: every unit is preserved — tree left running")
+            return False
         case StopUnits(unit_ids=unit_ids, stop_root=stop_root):
             record_lifecycle_request("force-down" if force else "down", unit_ids)
             down_units(
@@ -781,6 +779,7 @@ def stop_root_service_tree(
                 home=home,
                 environ=environ,
                 pid=pid,
+                expected_peer=native_identity(snapshot["root"]),
             )
             if stop_root:
                 print(
@@ -795,5 +794,6 @@ def stop_root_service_tree(
                     timers=timers,
                 )
                 print("  ✓ meiva-root stopped (tree down, root exited)")
+            return stop_root
         case _:
             assert_never(tree_stop)

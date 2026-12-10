@@ -146,6 +146,13 @@ class StopPlan:
     steps: tuple[StopStep, ...]
     scope: StopScope
 
+    @property
+    def retained_units(self) -> frozenset[str]:
+        return next(
+            (step.preserve for step in reversed(self.steps) if isinstance(step, StopServices)),
+            frozenset[str](),
+        )
+
 
 # meiva:note
 # The timed phase a normal stop records `step` under, or None for an untimed step.

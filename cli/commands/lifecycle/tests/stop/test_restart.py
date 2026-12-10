@@ -23,6 +23,7 @@ from base.native_process.kernel_identity import pid_starttime_ticks
 from base.sessions.record import SessionRecord
 from base.telemetry import EventPipeline
 from cli.commands.lifecycle.stop.restart import (
+    LegRunner,
     cmd_restart,
     cmd_restart_agent_host,
     conclude,
@@ -193,7 +194,7 @@ def test_a_failed_start_leg_is_not_ok_and_keeps_the_words_it_printed(
 ) -> None:
     refusal = "  \u2717 start refused: a stand-down marker is in force"
 
-    def legs(leg: Leg) -> int:
+    def legs(leg: Leg, _run: LegRunner) -> int:
         if leg is Leg.START:
             print(refusal, file=sys.stderr)
             return 1
@@ -225,6 +226,7 @@ def test_a_failed_start_leg_is_not_ok_and_keeps_the_words_it_printed(
 
     journal = finished_journal(home)
     assert [(phase.name, phase.ok) for phase in journal.phases] == [
+        ("preflight", True),
         ("preflight", True),
         ("preflight", True),
         ("stop", True),

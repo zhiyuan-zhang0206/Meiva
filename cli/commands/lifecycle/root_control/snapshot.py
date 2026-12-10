@@ -9,12 +9,14 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import NotRequired, TypedDict, TypeGuard
 
 __all__ = [
     "HealthRow",
     "RootBlock",
     "RootSnapshot",
+    "RootStopTarget",
     "SnapshotError",
     "UnitRow",
     "parse_snapshot",
@@ -74,6 +76,11 @@ class RootSnapshot(TypedDict):
     root: RootBlock
     units: list[UnitRow]
     health: NotRequired[dict[str, HealthRow]]
+
+
+@dataclass(frozen=True)
+class RootStopTarget:
+    snapshot: RootSnapshot | None
 
 
 # meiva:note
