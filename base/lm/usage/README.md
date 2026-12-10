@@ -240,6 +240,17 @@ External recording associates each live turn with its provider turn ID, accepted
 
 The first pending receipt anchors recovery of the whole external turn. Once the cut proves the terminal record, the consumer freezes all witnessed accounting units with their original numbered business keys and opening snapshot. It registers newly discovered receipts and effects in the same transaction that resolves the first receipt. Each effect then uses the normal ledger writer and acknowledgement path. Claude Code reports one aggregate accounting unit even when its turn contains several model calls.
 
+Antigravity recovery preserves a call slot for each complete planner unit,
+including a confirmed zero-token call. Complete nonzero metering takes
+priority over a zero sample of the same record identity. Within the sealed
+binding, initial seal order determines whether an identity predates the
+receipt's opening. Repairs can change where the record is read while that
+order remains stable. Earlier records cannot create a current-turn boundary
+or supply current-turn usage. Replaying the receipt's
+own opening also leaves the boundary unchanged. Exact sealed bytes identify
+replays of planner rows that lack provider identity, with a telemetry event
+for that fallback.
+
 The usage consumer freezes recovered evidence before calling the ledger owner. Closed sources without sufficient evidence resolve to `missing_evidence` and leave a gap in the contiguous usage watermark. An open range can acquire further verified evidence. A rejected writer never hands accounting to the compatibility receipt queue.
 
 Native recovery treats an absent checkpoint row as missing evidence. A row that

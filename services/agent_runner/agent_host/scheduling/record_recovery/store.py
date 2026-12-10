@@ -582,20 +582,6 @@ async def _stage_repair(conn: AsyncConnection, prepared: PreparedSource) -> Even
     binding, source = prepared.binding, prepared.watermark
     if source.source_kind != RECORD or source.range_end is not None or binding.state != "active":
         raise StaleSourceError("only an active open record can be re-anchored")
-    if repair.recovered_facts:
-        keys, digests, offsets = zip(*repair.recovered_facts, strict=True)
-        _ = await conn.execute(
-            """
-            INSERT INTO runtime_source_facts
-                (binding_id,source_kind,fact_key,content_digest,source_offset)
-            SELECT %s,'record',fact_key,digest,offset_bytes
-            FROM unnest(%s::text[],%s::text[],%s::bigint[]) AS row(fact_key,digest,offset_bytes)
-            ON CONFLICT (binding_id,source_kind,fact_key)
-            DO UPDATE SET retired_record_witness=false
-            WHERE runtime_source_facts.retired_record_witness
-            """,
-            (binding.binding_id, list(keys), list(digests), list(offsets)),
-        )
     unavailable = await relocate_record_offsets(conn, prepared)
     return await record_audit_async(
         conn,
