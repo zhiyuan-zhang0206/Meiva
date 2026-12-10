@@ -50,9 +50,11 @@ class AntigravityRecordFile(RecordFile):
         scan_bytes: int = MAX_SCAN_BYTES,
         *,
         committed_inputs: Sequence[InputBindingLocation] = (),
+        input_binding_authorized: bool = True,
     ) -> None:
         super().__init__(path)
         self._committed_inputs = committed_inputs
+        self._input_binding_authorized = input_binding_authorized
         self._scan_bytes = scan_bytes
         self._record = path
         self._timings = timing_path(path)
@@ -93,6 +95,8 @@ class AntigravityRecordFile(RecordFile):
     def _load_input_ledger(
         self, max_bytes: int | None = None, *, staged: Sequence[InputBindingLocation] = ()
     ) -> Ledger:
+        if not self._input_binding_authorized:
+            return Ledger()
         ledger = load_ledger(self._inputs, max_bytes=max_bytes)
         if not self._committed_inputs and not staged:
             return ledger
@@ -206,10 +210,7 @@ class AntigravityRecordFile(RecordFile):
             yield None
             return
         key = self._quote_input_key(row) if inbound else None
-        fields = {**row.row}
-        _ = fields.pop(ROW_KEY, None)
-        if key is not None:
-            fields[ROW_KEY] = key
+        fields = self._with_input_key(row.row, key)
         row = FileRow(row.offset, row.end, fields)
         yield QuoteRow(row, lambda: row.end == self.complete_record_end())
 
@@ -229,6 +230,15 @@ class AntigravityRecordFile(RecordFile):
         if not candidates:
             return None
         return self._quote_reconcile(file, ledger, unbound, candidates)
+
+    def _with_input_key(self, row: Mapping[str, object], key: str | None) -> dict[str, object]:
+        fields = dict(row)
+        _ = fields.pop(ROW_KEY, None)
+        if row.get("type") == "USER_INPUT" and (
+            key is not None or not self._input_binding_authorized
+        ):
+            fields[ROW_KEY] = key
+        return fields
 
     def _quote_reconcile(
         self,
@@ -292,7 +302,7 @@ class AntigravityRecordFile(RecordFile):
     def _enrich(self, block: Block, *, bound: Mapping[int, str] | None = None) -> Block:
         if bound is None:
             data = self._load()
-            bound = self._bindings(block, self._ledger())
+            bound = self._bindings(block, self._ledger()) if self._input_binding_authorized else {}
         else:
             data = load_timings(self._record)
         rows: list[FileRow] = []
@@ -300,12 +310,7 @@ class AntigravityRecordFile(RecordFile):
             row = file.row
             value = None if data is None else measurement_for_row(data, file.offset, row)
             ms = value.ms if value is not None else None
-            key = bound.get(file.offset)
-            enriched = {**row, "meiva_reasoning_ms": ms}
-            _ = enriched.pop(ROW_KEY, None)
-            rows.append(
-                FileRow(
-                    file.offset, file.end, enriched if key is None else {**enriched, ROW_KEY: key}
-                )
-            )
+            enriched = self._with_input_key(row, bound.get(file.offset))
+            enriched["meiva_reasoning_ms"] = ms
+            rows.append(FileRow(file.offset, file.end, enriched))
         return replace(block, rows=tuple(rows))

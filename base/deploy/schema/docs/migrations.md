@@ -171,10 +171,12 @@ entry and can verify the resulting schema.
 The ordinary start applier defers manifest entries even if the checkout carries
 their SQL. Schema startup and fleet readiness accept each applied forward marker
 only after checking its dependencies and schema contract. The ordinary gateway
-runtime-effects grant waits for the runtime timeline marker. A fresh database
-gets the marker from the baseline. On an older database, the explicit timeline
-expansion commits the table, pending grant, and both markers together. This
-leaves the database ready for a retry or the next forward step. A historical
+runtime-effects grant and runtime event timestamps wait for the runtime timeline
+marker. A fresh database gets the marker from the baseline. On an older database,
+the explicit timeline expansion commits the table, timestamp columns and pending
+grant together. It also restores the timestamp columns if an older start stamped
+their migration before the timeline existed. The record-coordinate migration
+follows the usage-queue expansion and commits with that step. A historical
 grant stamp from a run without a gateway group remains valid. The normal
 authority convergence reconciles its permissions once that role and the table
 both exist. An unrecognized marker without a rollback-safety proof

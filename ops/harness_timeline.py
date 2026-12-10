@@ -76,6 +76,7 @@ def read_harness_timeline(
     home: Path,
     environ: Mapping[str, str],
     unread: UnreadRows,
+    machine: str | None = None,
 ) -> HarnessTimelineWindow:
     _require_legacy_record(request)
     record = _session_of(request, home)
@@ -85,7 +86,7 @@ def read_harness_timeline(
     file: RecordFile
     if path is not None:
         file = _provider_record_file(
-            pool, request.agent_id, request.harness, record.session_id, path
+            pool, request.agent_id, request.harness, record.session_id, path, machine=machine
         )
     else:
         packed = compressed_file(request.harness, environ, record.session_id)
@@ -142,6 +143,12 @@ def read_harness_timeline(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _InputBindingScope:
+    managed: bool
+    local_bindings: list[UUID]
+
+
 def _provider_record_file(
     pool: ConnectionPool,
     agent_id: int,
@@ -150,6 +157,7 @@ def _provider_record_file(
     path: Path,
     *,
     binding_id: UUID | None = None,
+    machine: str | None = None,
 ) -> RecordFile:
     if harness != "antigravity":
         return record_file(harness, path)
@@ -159,6 +167,32 @@ def _provider_record_file(
         ).fetchone()
         if present != (True,):
             return AntigravityRecordFile(path)
+        scope = query_one(
+            conn,
+            _InputBindingScope,
+            """
+            WITH placement AS (
+                SELECT machine, to_jsonb(m)->>'workspace_generation' AS generation
+                FROM agents_meta m WHERE id=%s
+            ), session_bindings AS (
+                SELECT binding_id, machine FROM runtime_record_bindings
+                WHERE agent_id=%s AND harness='antigravity' AND session_id=%s
+            )
+            SELECT (EXISTS (SELECT 1 FROM session_bindings) OR
+                    EXISTS (SELECT 1 FROM placement WHERE generation IS NOT NULL)) AS managed,
+                   ARRAY(
+                       SELECT b.binding_id FROM session_bindings b
+                       JOIN runtime_source_watermarks w USING (binding_id)
+                       WHERE w.source_kind='record' AND w.locator=%s
+                         AND b.machine=COALESCE(%s, (SELECT machine FROM placement), b.machine)
+                         AND (%s::uuid IS NULL OR b.binding_id=%s)
+                   ) AS local_bindings
+            """,
+            (agent_id, agent_id, session_id, str(path), machine, binding_id, binding_id),
+        )
+        if scope is None or not scope.local_bindings:
+            authorized = scope is not None and not scope.managed and binding_id is None
+            return AntigravityRecordFile(path, input_binding_authorized=authorized)
         locations = query_all(
             conn,
             InputBindingLocation,
@@ -167,13 +201,10 @@ def _provider_record_file(
                 i.key,i.original_offset,i.current_offset,i.row_digest
             FROM runtime_record_input_bindings i
             JOIN runtime_record_bindings b USING (binding_id)
-            JOIN runtime_source_watermarks w USING (binding_id)
-            WHERE b.agent_id=%s AND b.harness='antigravity' AND b.session_id=%s
-              AND w.source_kind='record' AND w.locator=%s
-              AND (%s::uuid IS NULL OR b.binding_id=%s)
+            WHERE b.binding_id=ANY(%s)
             ORDER BY i.key,i.original_offset,b.epoch DESC,b.process_generation DESC,b.revision DESC
             """,
-            (agent_id, session_id, str(path), binding_id, binding_id),
+            (scope.local_bindings,),
         )
     return AntigravityRecordFile(path, committed_inputs=locations)
 
@@ -222,6 +253,7 @@ def read_harness_body_batch(
             batch.session_id,
             plain,
             binding_id=batch.binding_id,
+            machine=machine,
         )
     else:
         packed = compressed_file(batch.harness, environ, batch.session_id)

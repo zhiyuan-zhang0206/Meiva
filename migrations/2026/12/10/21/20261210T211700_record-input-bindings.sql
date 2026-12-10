@@ -18,6 +18,7 @@ BEGIN
         GRANT SELECT, INSERT, UPDATE ON public.runtime_record_input_bindings TO meiva_runner;
     END IF;
     IF to_regrole('meiva_gateway') IS NOT NULL THEN
+        REVOKE INSERT, UPDATE, DELETE ON public.runtime_record_input_bindings FROM meiva_gateway;
         GRANT SELECT ON public.runtime_record_input_bindings TO meiva_gateway;
     END IF;
 END $$;

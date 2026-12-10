@@ -4128,10 +4128,9 @@ groups:
               editorMode: code
               expr: >-
                 sum by (agent_id, attributes_binding_id) (
-                  count_over_time({event_name="record_recovery_stalled"}
-                    | json | cluster=".meiva" | category="telemetry" [10m]) or
-                  count_over_time({event_name="record_recovery_reanchored"}
-                    | json | cluster=".meiva" | category="audit" | attributes_unavailable_locators > 0 [10m])
+                  count_over_time({event_name=~"record_recovery_stalled|record_recovery_reanchored"}
+                    | json | cluster=".meiva"
+                    | (category="telemetry" or (category="audit" and attributes_unavailable_locators=~"[1-9][0-9]*")) [10m])
                 )
               instant: true
               queryType: instant
@@ -4168,7 +4167,7 @@ groups:
                   query:
                     params: [C]
 
-      - uid: meiva-ops-antigravity-input-binding-unproven
+      - uid: meiva-ops-agy-input-binding-unproven
         title: "Antigravity input binding could not be verified"
         condition: D
         for: 0m
@@ -4178,14 +4177,15 @@ groups:
         execErrState: OK
         labels:
           severity: warning
-          ruleUID: meiva-ops-antigravity-input-binding-unproven
+          ruleUID: meiva-ops-agy-input-binding-unproven
           metric: antigravity_input_binding_unproven
           team: meiva-ops
         annotations:
           summary: "Unproved Antigravity input binding on {{ $labels.machine }}"
           description: >-
-            An input-ledger association was withheld after its provider row could not be
-            identified uniquely. Inspect antigravity_input_binding_unproven events.
+            An input-ledger association lacked a verified provider row, or a transfer was blocked
+            because committed input locations could not be published. Inspect
+            antigravity_input_binding_unproven events.
         data:
           - refId: A
             datasourceUid: loki

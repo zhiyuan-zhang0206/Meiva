@@ -51,3 +51,20 @@ cursor. Committed state is published to the reader's local companion
 afterward and retried by the scanner if publication is interrupted.
 Database-backed record and quote readers also load the authoritative
 state while local publication is pending.
+
+Transfer review found that a committed revocation could still be pending
+on disk when the source exported the ledger. The target could then use
+legacy text matching on an edited input because its transcript had a new
+locator. Export now requires every input-location publication for the
+agent to finish, across both current and previous harness sessions.
+The target requires a matching local source binding before attaching a
+key to a managed Antigravity input. This also protects reads of historical
+bundles created before the publication check.
+
+CI exercised upgrade and fresh-install configurations. The coordinate
+migration follows the usage-queue expansion because it writes both timeline
+and usage references. Applying that expansion and its dependent migration
+in one transaction lets each intermediate schema retain a valid migration
+ledger. Group convergence reinstates the same input-location and coordinate
+grants as schema installation, including read-only access for the gateway
+on the input-location table.

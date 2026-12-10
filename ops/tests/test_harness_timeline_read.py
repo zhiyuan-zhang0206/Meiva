@@ -20,6 +20,7 @@ from psycopg_pool import ConnectionPool
 
 from base.agents.history.runtime_locators import anchor_digest, source_key
 from base.agents.history.timeline_item import TimelineItem
+from base.agents.history.transcript_timeline import record_identity
 from base.agents.history.transcript_timeline.sent import (
     BATCH_ROWS,
     MAX_ROWS,
@@ -677,6 +678,46 @@ def _seal_record(
     )
     db_conn.commit()
     return binding, seal_anchor
+
+
+@pytest.mark.parametrize("embedded", [False, True], ids=["legacy-ledger", "embedded-marker"])
+def test_transferred_agy_input_without_local_binding_cannot_be_attributed_or_quoted(
+    tmp_path: Path, db_conn: psycopg.Connection, pool: ConnectionPool, embedded: bool
+) -> None:
+    agent = create_agent(db_conn)
+    inbound = claimed_row(db_conn, agent, "same text", "legacy")
+    at = "2026-11-12T08:57:00Z"
+    sent = sent_input("legacy", "same text", at)
+    if embedded:
+        digest = sha256(b"legacy").hexdigest()
+        sent["content"] = (
+            f"<USER_REQUEST>\n<!-- meiva-input:{digest} -->\nsame text\n</USER_REQUEST>"
+        )
+    home = agy_record(tmp_path, agent, [sent, planner_row("reply", at)])
+    [target] = (tmp_path / ".gemini").glob("**/transcript_full.jsonl")
+    with inputs_path(target).open("a") as ledger:
+        _ = ledger.write('{"kind":"bound","key":"legacy","offset":0}\n')
+    old = tmp_path / "source-record.jsonl"
+    _ = old.write_bytes(target.read_bytes())
+    binding, _ = _seal_record(db_conn, agent, "antigravity", old, old.stat().st_size)
+    _ = db_conn.execute(
+        "INSERT INTO runtime_record_input_bindings (binding_id,key,original_offset) VALUES (%s,'legacy',0)",
+        (binding,),
+    )
+    db_conn.commit()
+
+    window = read_agy(pool, agent, home, tmp_path)
+    assert not inbound_chats(window)
+    assert any(item.kind == "agent_chat" and item.payload == "reply" for item in window.items)
+    evidence = read_agy(
+        pool,
+        agent,
+        home,
+        tmp_path,
+        quote_inbound_id=inbound,
+        quote_identity=record_identity(agent, "antigravity", SESSION, 0, inbound),
+    )
+    assert evidence.quote_applied and evidence.quote_evidence is None
 
 
 def test_agy_body_batch_preserves_input_identity_and_healthy_reply_when_ledger_cannot_be_read(

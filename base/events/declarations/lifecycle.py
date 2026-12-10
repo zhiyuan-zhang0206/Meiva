@@ -349,7 +349,7 @@ EVENTS: dict[str, EventSpec] = {
     ),
     "antigravity_input_binding_unproven": telemetry_event(
         "antigravity_input_binding_unproven",
-        "an Antigravity input sidecar binding could not be matched to a verified provider row",
+        "an Antigravity input association lacked row proof or its committed state blocked export",
         tier="anomaly",
     ),
     "runtime_publication_unattributed": telemetry_event(

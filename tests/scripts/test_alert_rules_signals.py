@@ -55,7 +55,7 @@ SIGNALS: dict[str, Signal] = {
     # group because each is "one occurrence is the signal", and none of them reads `service_name`:
     # that value is a by-product of how a process got a telemetry pipeline, not of what happened.
     "meiva-ops-record-recovery-stalled": Signal("record_recovery_stalled", "0m", "warning"),
-    "meiva-ops-antigravity-input-binding-unproven": Signal(
+    "meiva-ops-agy-input-binding-unproven": Signal(
         "antigravity_input_binding_unproven", "0m", "warning"
     ),
     "meiva-ops-schedule-not-progressing": Signal("schedule_not_progressing", "0m", "warning"),
@@ -100,7 +100,10 @@ def test_the_rule_carries_the_pinned_debounce_severity_and_threshold(uid: str) -
 @pytest.mark.parametrize("uid", sorted(SIGNALS))
 def test_the_rule_reads_its_declared_telemetry_event_in_the_prod_cluster(uid: str) -> None:
     query = _query(_rules()[uid])
-    assert f'event_name="{SIGNALS[uid].event}"' in query
+    if uid == "meiva-ops-record-recovery-stalled":
+        assert 'event_name=~"record_recovery_stalled|record_recovery_reanchored"' in query
+    else:
+        assert f'event_name="{SIGNALS[uid].event}"' in query
     spec = EVENTS[SIGNALS[uid].event]
     assert spec.category == "telemetry"
     assert '| json | cluster=".meiva"' in query
@@ -115,8 +118,7 @@ def test_the_rule_only_groups_and_filters_by_fields_the_event_carries(uid: str) 
     if uid == "meiva-ops-record-recovery-stalled":
         repair = "record_recovery_reanchored"
         assert EVENTS[repair].category == "audit"
-        assert f'event_name="{repair}"' in query
-        assert 'category="audit" | attributes_unavailable_locators > 0' in query
+        assert 'category="audit" and attributes_unavailable_locators=~"[1-9][0-9]*"' in query
         declared.update(payload_keys(repair))
     used = set(re.findall(r"attributes_(\w+)", query))
     assert used <= declared, f"{uid} reads {used - declared}, not in {signal.event}'s payload"

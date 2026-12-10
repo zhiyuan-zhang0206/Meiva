@@ -119,6 +119,13 @@ def _grant_gateway(conn: Conn, owner: str, gateway: str) -> None:
         _grant(conn, "GRANT SELECT ON {} TO {}", "agent_runtime_effects", gateway)
     if _usage_receipts_exist(conn):
         _grant(conn, "REVOKE ALL ON {} FROM {}", "agent_runtime_usage_receipts", gateway)
+    if _input_locations_exist(conn):
+        _grant(
+            conn,
+            "REVOKE INSERT, UPDATE, DELETE ON {} FROM {}",
+            "runtime_record_input_bindings",
+            gateway,
+        )
     default = "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public GRANT "
     _grant(conn, default + "SELECT, INSERT, UPDATE, DELETE ON TABLES TO {}", owner, gateway)
     _grant(conn, default + "USAGE, SELECT, UPDATE ON SEQUENCES TO {}", owner, gateway)
@@ -142,6 +149,20 @@ def _grant_runtime_tables(conn: Conn, runner: str) -> None:
         _grant(
             conn, "GRANT SELECT, INSERT, DELETE ON {} TO {}", "runtime_record_usage_pending", runner
         )
+        _grant(
+            conn,
+            "GRANT UPDATE (cut_position, fact_offsets) ON {} TO {}",
+            "runtime_record_usage_pending",
+            runner,
+        )
+
+    if _input_locations_exist(conn):
+        _grant(
+            conn,
+            "GRANT SELECT, INSERT, UPDATE ON {} TO {}",
+            "runtime_record_input_bindings",
+            runner,
+        )
 
     if conn.execute(
         "SELECT to_regclass('public.runtime_external_preparation') IS NOT NULL"
@@ -164,6 +185,17 @@ def _grant_runtime_tables(conn: Conn, runner: str) -> None:
             "runtime_record_refresh_intents",
             runner,
         )
+        if conn.execute(
+            "SELECT EXISTS (SELECT FROM pg_attribute "
+            "WHERE attrelid='public.runtime_source_facts'::regclass "
+            "AND attname='retired_record_witness' AND NOT attisdropped)"
+        ).fetchone() == (True,):
+            _grant(
+                conn,
+                "GRANT UPDATE (source_offset, retired_record_witness) ON {} TO {}",
+                "runtime_source_facts",
+                runner,
+            )
         for table in ("runtime_source_seals", "runtime_source_facts"):
             _grant(conn, "GRANT SELECT, INSERT ON {} TO {}", table, runner)
         _grant(
@@ -186,6 +218,12 @@ def _usage_receipts_exist(conn: Conn) -> bool:
     ).fetchone() == (True,)
 
 
+def _input_locations_exist(conn: Conn) -> bool:
+    return conn.execute(
+        "SELECT to_regclass('public.runtime_record_input_bindings') IS NOT NULL"
+    ).fetchone() == (True,)
+
+
 def _grant_timeline_runner(conn: Conn, runner: str) -> None:
     if not _timeline_exists(conn):
         return
@@ -193,6 +231,17 @@ def _grant_timeline_runner(conn: Conn, runner: str) -> None:
         _grant(conn, "REVOKE ALL ON {} FROM {}", table, runner)
     for table in ("agent_runtime_events", "agent_runtime_effect_cursors", "agent_runtime_effects"):
         _grant(conn, "GRANT INSERT ON {} TO {}", table, runner)
+    if conn.execute(
+        "SELECT EXISTS (SELECT FROM pg_attribute "
+        "WHERE attrelid='public.agent_runtime_events'::regclass "
+        "AND attname='record_body_unavailable' AND NOT attisdropped)"
+    ).fetchone() == (True,):
+        _grant(
+            conn,
+            "GRANT UPDATE (start_pos, end_pos, record_body_unavailable, turn_anchor) ON {} TO {}",
+            "agent_runtime_events",
+            runner,
+        )
     _grant(
         conn,
         "GRANT UPDATE (last_seq, epoch, context_id) ON {} TO {}",
@@ -228,7 +277,7 @@ def _grant_timeline_runner(conn: Conn, runner: str) -> None:
         _grant(conn, "GRANT INSERT ON {} TO {}", "agent_runtime_usage_receipts", runner)
         _grant(
             conn,
-            "GRANT UPDATE (binding_id, seal_id, status, payload) ON {} TO {}",
+            "GRANT UPDATE (binding_id, seal_id, record_start, status, payload) ON {} TO {}",
             "agent_runtime_usage_receipts",
             runner,
         )

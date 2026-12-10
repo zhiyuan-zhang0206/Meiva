@@ -13,6 +13,11 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
+from base.agents.runtime_events.input_locations import (
+    ACK_INPUT_LOCATIONS,
+    READ_INPUT_LOCATIONS,
+    report_revoked_input_locations,
+)
 from base.db.rows import aquery_all, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.lm.harness.antigravity.timing_store import (
@@ -270,11 +275,7 @@ async def committed_input_locations(
         await aquery_all(
             conn,
             InputBindingLocation,
-            """
-        SELECT key,original_offset,current_offset,row_digest
-        FROM runtime_record_input_bindings WHERE binding_id=%s
-        ORDER BY original_offset,key
-        """,
+            READ_INPUT_LOCATIONS,
             (binding_id,),
         )
     )
@@ -340,26 +341,29 @@ async def publish_committed_input_locations(pool: AsyncConnectionSource, binding
             )
             return False
         if revoked:
-            logger.warning(
-                "Antigravity input binding revoked after record repair could not prove its row",
-                event="antigravity_input_binding_unproven",
-                agent_id=binding.agent_id,
-            )
-        _ = await conn.execute(
-            "UPDATE runtime_record_input_bindings SET pending=false WHERE binding_id=%s AND pending",
-            (binding_id,),
-        )
+            report_revoked_input_locations(binding.agent_id)
+        _ = await conn.execute(ACK_INPUT_LOCATIONS, (binding_id,))
         return True
 
 
 async def publish_pending_input_locations(
-    pool: AsyncConnectionSource, pending: list[PendingInputPublication]
+    pool: AsyncConnectionSource, pending: list[PendingInputPublication], *, required: bool
 ) -> set[UUID]:
-    return {
-        item.binding_id
-        for item in pending
-        if not await publish_committed_input_locations(pool, item.binding_id)
-    }
+    blocked: set[UUID] = set()
+    for item in pending:
+        if await publish_committed_input_locations(pool, item.binding_id):
+            continue
+        blocked.add(item.binding_id)
+        if required:
+            logger.warning(
+                "Cannot seal departing Antigravity history while input locations remain unpublished: {}",
+                item.binding_id,
+                event="antigravity_input_binding_unproven",
+                agent_id=item.agent_id,
+            )
+    if blocked and required:
+        raise SourceUnprovenError("the departing record has unpublished input locations")
+    return blocked
 
 
 def agy_timeline_enrichments(

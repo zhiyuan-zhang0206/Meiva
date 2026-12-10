@@ -23,6 +23,7 @@ from base.db.pooled_session import restore_pooled_session
 from base.deploy.schema.forward_markers import (
     RUNTIME_PUBLICATION_FEED_INDEX,
     RUNTIME_PUBLICATION_REFERENCE,
+    RUNTIME_RECORD_USAGE_PENDING,
     RUNTIME_TIMELINE_INDEX,
     RUNTIME_USAGE_RECEIPTS,
     ConcurrentIndex,
@@ -33,6 +34,7 @@ from base.deploy.schema.migrations import (
     BASELINE_NAME,
     MIGRATION_LOCK_KEY,
     MIGRATIONS_DIR,
+    RECORD_COORDINATES,
     RUNTIME_EFFECTS_GATEWAY_READ,
     CodeBehindSchema,
     MigrationAuthorityMismatch,
@@ -143,6 +145,14 @@ def runtime_timeline_owner(
     return owner
 
 
+def _assert_timeline_expansion_pending(conn: psycopg.Connection, *, grant_recorded: bool) -> None:
+    assert conn.execute("SELECT to_regclass('agent_runtime_streams')").fetchone() == (None,)
+    assert conn.execute("SELECT to_regclass('agent_runtime_usage_receipts')").fetchone() == (None,)
+    applied = applied_migration_names(conn)
+    assert (RUNTIME_EFFECTS_GATEWAY_READ in applied) is grant_recorded
+    assert RECORD_COORDINATES not in applied
+
+
 @pytest.mark.parametrize("grant_recorded", (False, True), ids=("pending-grant", "historical-stamp"))
 @pytest.mark.parametrize("retry_timeline", (False, True), ids=("next-step", "retry"))
 def test_timeline_forward_can_retry_and_continue_without_ordinary_start(
@@ -155,6 +165,7 @@ def test_timeline_forward_can_retry_and_continue_without_ordinary_start(
         RUNTIME_PUBLICATION_REFERENCE,
         RUNTIME_PUBLICATION_FEED_INDEX,
         RUNTIME_USAGE_RECEIPTS,
+        RUNTIME_RECORD_USAGE_PENDING,
     )
     gateway_can_read = (
         "SELECT has_table_privilege('meiva_gateway', 'public.agent_runtime_effects', 'SELECT')"
@@ -175,7 +186,7 @@ def test_timeline_forward_can_retry_and_continue_without_ordinary_start(
                 [
                     *names,
                     RUNTIME_EFFECTS_GATEWAY_READ,
-                    "20261204T125900_runtime-record-usage-pending",
+                    RECORD_COORDINATES,
                 ],
             ),
         )
@@ -186,11 +197,7 @@ def test_timeline_forward_can_retry_and_continue_without_ordinary_start(
         apply_pending_migrations(
             conn, machine_name=lambda: "test-runner", migrations_dir=root, home=root.parent
         )
-        assert conn.execute("SELECT to_regclass('agent_runtime_streams')").fetchone() == (None,)
-        assert conn.execute("SELECT to_regclass('agent_runtime_usage_receipts')").fetchone() == (
-            None,
-        )
-        assert (RUNTIME_EFFECTS_GATEWAY_READ in applied_migration_names(conn)) is grant_recorded
+        _assert_timeline_expansion_pending(conn, grant_recorded=grant_recorded)
         check_schema_version(conn, migrations_dir=root)
         old_floor = read_minimum_code_version(conn)
         fleet_checks: list[str] = []
@@ -219,6 +226,7 @@ def test_timeline_forward_can_retry_and_continue_without_ordinary_start(
             gate.observe_minimum(read_minimum_code_version(conn))
         assert len(ended) == 1
         assert RUNTIME_EFFECTS_GATEWAY_READ in applied_migration_names(conn)
+        assert RECORD_COORDINATES in applied_migration_names(conn)
         if not grant_recorded and conn.execute(
             "SELECT to_regrole('meiva_gateway') IS NOT NULL"
         ).fetchone() == (True,):

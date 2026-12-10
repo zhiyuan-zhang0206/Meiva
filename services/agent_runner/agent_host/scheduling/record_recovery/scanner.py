@@ -188,9 +188,9 @@ class RecordRecovery:
                 conn, machine, self._limit, agent=incarnation.agent_id
             )
         grouped = _group_sources(sources)
-        blocked = await publish_pending_input_locations(self.store.pool, ledger)
-        if blocked and frozen is not None:
-            raise SourceUnprovenError("the departing record has unpublished input locations")
+        blocked = await publish_pending_input_locations(
+            self.store.pool, ledger, required=frozen is not None
+        )
         bindings = [binding for binding in bindings if binding.binding_id not in blocked]
 
         repairs: list[tuple[RecoveryBinding, SourceWatermark, SourcePrefixError]] = []

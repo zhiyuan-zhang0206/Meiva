@@ -438,6 +438,7 @@ BEGIN
             public.runtime_source_seals, public.runtime_source_facts,
             public.runtime_record_refresh_intents TO meiva_gateway;
         GRANT SELECT, INSERT, UPDATE, DELETE ON public.runtime_record_usage_pending TO meiva_gateway;
+        REVOKE INSERT, UPDATE, DELETE ON public.runtime_record_input_bindings FROM meiva_gateway;
         GRANT SELECT ON public.runtime_record_input_bindings TO meiva_gateway;
     END IF;
 END $$;
