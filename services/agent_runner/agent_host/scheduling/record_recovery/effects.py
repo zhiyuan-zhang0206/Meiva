@@ -165,11 +165,14 @@ WITH moves AS (
 
 async def relocate_record_offsets(conn: AsyncConnection, prepared: PreparedSource) -> int:
     repair = prepared.batch.repair
-    if repair is None or repair.anchor == prepared.watermark.cut:
+    if repair is None:
         return 0
     coordinates = _RecordCoordinates(
         prepared.binding.binding_id, repair.anchor.position, repair.moves
     )
+    await _stage_repaired_witnesses(conn, coordinates, repair.recovered_facts)
+    if repair.anchor == prepared.watermark.cut:
+        return 0
     with_usage = await usage_schema(conn)
     await _relocate_live_record_facts(conn, coordinates, with_usage=with_usage)
     if with_usage:
@@ -180,6 +183,43 @@ async def relocate_record_offsets(conn: AsyncConnection, prepared: PreparedSourc
     await _refresh_late_checks(conn, prepared)
     anchors = await _relocate_turn_anchors(conn, prepared, coordinates)
     return anchors + await _relocate_runtime_events(conn, coordinates)
+
+
+async def _stage_repaired_witnesses(
+    conn: AsyncConnection,
+    coordinates: _RecordCoordinates,
+    aliases: tuple[tuple[str, str, int], ...],
+) -> None:
+    if not aliases:
+        return
+    keys, digests, offsets = zip(*aliases, strict=True)
+    _ = await conn.execute(
+        _MOVE_ROWS
+        + sql.SQL("""
+        INSERT INTO runtime_source_facts
+            (binding_id,source_kind,fact_key,content_digest,source_offset,first_sealed_order)
+        SELECT %(binding)s,'record',a.fact_key,a.digest,a.source_offset,
+               coalesce(min(w.first_sealed_order),
+                        nextval('public.runtime_source_facts_first_sealed_order_seq'))
+        FROM unnest(%(keys)s::text[],%(digests)s::text[],%(offsets)s::bigint[])
+             AS a(fact_key,digest,source_offset)
+        LEFT JOIN moves m ON m.new_start=a.source_offset AND m.digest=a.digest
+        LEFT JOIN runtime_source_facts w
+          ON w.binding_id=%(binding)s AND w.source_kind='record'
+         AND w.source_offset=coalesce(m.old_start,a.source_offset) AND w.content_digest=a.digest
+         AND NOT w.retired_record_witness
+        GROUP BY a.fact_key,a.digest,a.source_offset
+        ON CONFLICT (binding_id,source_kind,fact_key)
+        DO UPDATE SET retired_record_witness=false
+        WHERE runtime_source_facts.retired_record_witness
+        """),
+        {
+            **coordinates.parameters(),
+            "keys": list(keys),
+            "digests": list(digests),
+            "offsets": list(offsets),
+        },
+    )
 
 
 async def _relocate_identity_witnesses(

@@ -10,6 +10,7 @@ from base.db import Database
 from base.db.usage_ledger import usage_writer
 from base.lm.catalog import ModelCatalog
 from base.lm.pricing.usage_snapshot import UsagePricing
+from services.agent_runner.agent_host.scheduling.record_recovery.files import record_identity
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.tests.history.test_runtime_usage_postgres import (
     USAGE_CLUSTER,
@@ -32,10 +33,23 @@ from services.agent_runner.agent_host.tests.history.test_usage_recovery_postgres
 )
 
 
-@pytest.mark.parametrize("repair", [False, True], ids=["append", "repaired-prefix"])
 @pytest.mark.parametrize(
-    "variant",
-    ["zero-revision", "zero-only", "prior-opening-replay", "prior-terminal-replay"],
+    ("repair", "variant"),
+    [
+        *(
+            pytest.param(repair, variant, id=f"{variant}-{mode}")
+            for repair, mode in ((False, "append"), (True, "repaired-prefix"))
+            for variant in (
+                "zero-revision",
+                "zero-only",
+                "prior-opening-replay",
+                "prior-terminal-replay",
+            )
+        ),
+        pytest.param(True, "relocated-opening", id="relocated-opening"),
+        pytest.param(True, "relocated-terminal", id="relocated-terminal"),
+        pytest.param(True, "identityless-opening", id="relocated-terminal-identityless-opening"),
+    ],
 )
 async def test_antigravity_usage_preserves_current_turn_call_slots(
     db_conn: psycopg.Connection,
@@ -56,6 +70,8 @@ async def test_antigravity_usage_preserves_current_turn_call_slots(
         {**row, "step_index": index}
         for index, row in enumerate((prior_opening, prior_final, opening, step, final), 1)
     )
+    if variant == "identityless-opening":
+        _ = opening.pop("step_index")
     zero = {**step, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0}
     stage = zero if variant == "zero-only" else step
     replay = {
@@ -63,6 +79,9 @@ async def test_antigravity_usage_preserves_current_turn_call_slots(
         "zero-only": zero,
         "prior-opening-replay": prior_opening,
         "prior-terminal-replay": {**prior_final, "content": "revised earlier answer"},
+        "relocated-opening": prior_opening,
+        "relocated-terminal": prior_final,
+        "identityless-opening": prior_final,
     }[variant]
 
     prelude: dict[str, object] = {"type": "GENERIC", "step_index": 0, "content": "original"}
@@ -78,13 +97,23 @@ async def test_antigravity_usage_preserves_current_turn_call_slots(
     await recovery.recover(case.incarnation, USAGE_MACHINE)
     if repair:
         prelude["content"] = "a much longer first source record"
-        _ = path.write_text(
-            record_lines(prelude, prior_opening, prior_final, opening, stage, replay, final)
-        )
+        before_opening = _rewritten_prefix(prelude, prior_opening, prior_final, variant)
+        _ = path.write_text(before_opening + record_lines(opening, stage, replay, final))
     else:
         with path.open("a") as stream:
             _ = stream.write(record_lines(replay, final))
     await recovery.recover(case.incarnation, USAGE_MACHINE)
+    if variant in ("relocated-opening", "relocated-terminal", "identityless-opening"):
+        moved = db_conn.execute(
+            "SELECT f.source_offset,u.record_start,w.complete_position "
+            "FROM agent_runtime_usage_receipts u "
+            "JOIN runtime_source_facts f USING (binding_id) "
+            "JOIN runtime_source_watermarks w USING (binding_id,source_kind) "
+            "WHERE u.agent_id=%s AND f.source_kind='record' AND f.fact_key=%s",
+            (case.agent, record_identity("antigravity", replay)),
+        ).fetchone()
+        assert moved is not None and moved[0] > moved[1] and moved[2] == path.stat().st_size
+        db_conn.commit()
     await settle_after_restart(case, aops_pool, db_conn, database, before_recovery=1)
 
     first = (0, 0) if variant == "zero-only" else (201, 17)
@@ -97,3 +126,18 @@ async def test_antigravity_usage_preserves_current_turn_call_slots(
         "WHERE agent_id=%s ORDER BY business_key",
         (case.agent,),
     ).fetchall() == [(case.call(0), "complete"), (case.call(1), "complete")]
+
+
+def _rewritten_prefix(
+    prelude: dict[str, object],
+    prior_opening: dict[str, object],
+    prior_final: dict[str, object],
+    variant: str,
+) -> str:
+    prefix = record_lines(prelude)
+    if variant == "identityless-opening":
+        variant = "relocated-terminal"
+    for row, name in ((prior_opening, "relocated-opening"), (prior_final, "relocated-terminal")):
+        line = record_lines(row)
+        prefix += "\x00" * (len(line.encode()) - 1) + "\n" if variant == name else line
+    return prefix

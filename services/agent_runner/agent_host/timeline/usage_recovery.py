@@ -29,12 +29,12 @@ from base.lm.pricing.usage_snapshot import UsagePricing
 from base.log import logger
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ReadBudget,
-    RowWitness,
     SourceCandidate,
     SourceUnprovenError,
     read_sealed_rows,
     record_bytes_key,
     record_fact_key,
+    record_identity,
 )
 from services.agent_runner.agent_host.timeline.usage import recover_checkpoint_usage
 from services.agent_runner.agent_host.timeline.usage_provider import (
@@ -59,6 +59,14 @@ class _OriginRecord:
     record_start: int
     complete_position: int
     retired: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _RecordWitness:
+    fact_key: str
+    content_digest: str
+    source_offset: int
+    first_sealed_order: int
 
 
 type CheckpointUsageReader = Callable[[StagedUsage], UsageLedgerEntry | None]
@@ -171,7 +179,7 @@ async def _verified_rows(
         return RecoveryStatus.WAITING
     witnesses = await _matching_witnesses(pool, source.binding_id, harness, candidates)
     expected = {(row.source_offset, row.content_digest) for row in witnesses}
-    earlier_keys = {row.fact_key for row in witnesses if row.source_offset < source.record_start}
+    earlier_keys = _earlier_record_keys(harness, candidates, witnesses)
     rows: list[WitnessedRow] = []
     for row in candidates:
         start, end = row.main_offset, row.record_end
@@ -186,7 +194,7 @@ async def _matching_witnesses(
     binding_id: UUID,
     harness: str,
     candidates: Sequence[SourceCandidate],
-) -> list[RowWitness]:
+) -> list[_RecordWitness]:
     keys = {
         key
         for row in candidates
@@ -195,14 +203,37 @@ async def _matching_witnesses(
     async with pool.connection() as conn:
         return await aquery_all(
             conn,
-            RowWitness,
+            _RecordWitness,
             """
-            SELECT fact_key,content_digest,source_offset FROM runtime_source_facts
+            SELECT fact_key,content_digest,source_offset,first_sealed_order FROM runtime_source_facts
             WHERE binding_id=%s AND source_kind='record' AND fact_key=ANY(%s)
               AND NOT retired_record_witness
             """,
             (binding_id, list(keys)),
         )
+
+
+def _earlier_record_keys(
+    harness: str, candidates: Sequence[SourceCandidate], witnesses: Sequence[_RecordWitness]
+) -> set[str]:
+    if harness != "antigravity" or not candidates:
+        return set()
+    opening = candidates[0]
+    identity = record_identity(harness, opening.data)
+    opening_order = min(
+        (
+            w.first_sealed_order
+            for w in witnesses
+            if w.fact_key == identity
+            or (w.source_offset, w.content_digest) == (opening.main_offset, opening.content_digest)
+        ),
+        default=None,
+    )
+    return {
+        witness.fact_key
+        for witness in witnesses
+        if opening_order is not None and witness.first_sealed_order < opening_order
+    }
 
 
 def _external_entry(

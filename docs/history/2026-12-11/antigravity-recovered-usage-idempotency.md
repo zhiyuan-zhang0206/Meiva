@@ -31,3 +31,6 @@ The receipt's byte range can also contain replays of an earlier turn. The
 verified fact lookup already finds the original provider identity, including
 its sealed offset before the receipt's opening. The usage reader uses that
 ownership evidence before classifying an opening or terminal row.
+
+See [stable seal order](antigravity-stable-seal-order.md) for the follow-up
+that replaced the physical-offset comparison.

@@ -243,8 +243,10 @@ The first pending receipt anchors recovery of the whole external turn. Once the 
 Antigravity recovery preserves a call slot for each complete planner unit,
 including a confirmed zero-token call. Complete nonzero metering takes
 priority over a zero sample of the same record identity. Within the sealed
-binding, a replay of a record identified before the receipt's opening cannot
-create a turn boundary or supply current-turn usage. Replaying the receipt's
+binding, initial seal order determines whether an identity predates the
+receipt's opening. Repairs can change where the record is read while that
+order remains stable. Earlier records cannot create a current-turn boundary
+or supply current-turn usage. Replaying the receipt's
 own opening also leaves the boundary unchanged. Exact sealed bytes identify
 replays of planner rows that lack provider identity, with a telemetry event
 for that fallback.
