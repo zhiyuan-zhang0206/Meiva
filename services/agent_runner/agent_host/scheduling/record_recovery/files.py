@@ -180,11 +180,21 @@ class SourceCandidate:
 
 
 @dataclass(frozen=True, slots=True)
+class RecordMove:
+    old_start: int
+    new_start: int
+    length: int
+    digest: str
+    anchor: str
+
+
+@dataclass(frozen=True, slots=True)
 class RecordRepair:
     anchor: SourceCut
     skipped_bytes: int
     reason: str
     recovered_facts: tuple[tuple[str, str, int], ...] = ()
+    moves: tuple[RecordMove, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

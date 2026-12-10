@@ -9,6 +9,7 @@ from itertools import islice, pairwise, tee, zip_longest
 from pathlib import Path
 from typing import Self
 
+from base.agents.history.runtime_locators import anchor_digest
 from base.lm.harness.claude.transcript.parse import is_bookkeeping
 from base.lm.harness.session.transcript.record_file import (
     Position,
@@ -22,19 +23,23 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     FileBatch,
     PrefixCheck,
     ReadBudget,
+    RecordMove,
     RecordRepair,
     RowWitness,
     SourceCandidate,
     SourceCut,
+    SourcePrefixError,
     SourceUnprovenError,
     file_snapshot,
     pin_cuts,
+    read_sealed_rows,
     record_bytes_key,
     record_identity,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     TIMING,
+    PendingRevision,
     RecoveryBinding,
     SourceRegistration,
     SourceWatermark,
@@ -89,7 +94,9 @@ def reanchor_source(
     witnesses: list[RowWitness],
     budget: ReadBudget,
     reason: str,
-) -> tuple[FileBatch, tuple[tuple[TimelinePending, SourceCandidate], ...]]:
+) -> tuple[
+    FileBatch, tuple[tuple[TimelinePending, SourceCandidate], ...], tuple[TimelinePending, ...]
+]:
     refs = tuple(
         TimelinePending.parse(ref) for ref in source.pending_refs if TimelinePending.is_ref(ref)
     )
@@ -105,23 +112,80 @@ def reanchor_source(
     batch, relocated = reanchor_record(
         Path(source.locator), request, binding.harness, witnesses, budget, reason
     )
-    pending = tuple(
-        (
-            replace(
+    moves = {move.old_start: move for move in batch.repair.moves} if batch.repair else {}
+    pending: list[tuple[TimelinePending, SourceCandidate]] = []
+    waiting: list[TimelinePending] = []
+    for ref in refs:
+        row = relocated.get(ref.digest)
+        if row is None or row.main_offset is None or row.record_end is None:
+            raise SourceUnprovenError("a pending timeline row cannot be relocated")
+        identity = record_identity(binding.harness, row.data)
+        if row.record_end > batch.cut.position:
+            following = PendingRevision(row.main_offset, row.record_end, row.content_digest)
+            current = _reposition_pending(ref, moves.get(ref.start))
+            waiting.append(replace(current, identity=identity, following=following))
+        else:
+            revised = replace(
                 ref,
                 start=row.main_offset,
                 end=row.record_end,
                 digest=row.content_digest,
-                identity=record_identity(binding.harness, row.data),
-            ),
-            row,
-        )
-        for ref in refs
-        if (row := relocated.get(ref.digest)) is not None
-        and row.main_offset is not None
-        and row.record_end is not None
-    )
-    return batch, pending
+                identity=identity,
+                following=None,
+            )
+            pending.append((revised, row))
+    return batch, tuple(pending), tuple(waiting)
+
+
+def _reposition_pending(ref: TimelinePending, move: RecordMove | None) -> TimelinePending:
+    if move is None or move.digest != ref.digest or ref.end - ref.start != move.length:
+        return ref
+    return replace(ref, start=move.new_start, end=move.new_start + move.length)
+
+
+def read_timeline_pending(
+    source: SourceWatermark, batch: FileBatch, budget: ReadBudget
+) -> tuple[tuple[tuple[TimelinePending, SourceCandidate], ...], tuple[TimelinePending, ...]]:
+    if source.source_kind != RECORD:
+        return (), ()
+    cut = batch.cut
+    pending: list[tuple[TimelinePending, SourceCandidate]] = []
+    waiting: list[TimelinePending] = []
+    for ref in source.pending_refs:
+        if not TimelinePending.is_ref(ref):
+            continue
+        current = TimelinePending.parse(ref)
+        if (following := current.following) is not None:
+            if following.end > cut.position:
+                if not batch.more:
+                    raise SourcePrefixError("pending timeline revision is missing from the record")
+                waiting.append(current)
+                continue
+            current = replace(
+                current,
+                start=following.start,
+                end=following.end,
+                digest=following.digest,
+                following=None,
+            )
+        limit = cut.position if following is not None else source.complete_position
+        row = _read_pending_row(source, current, limit, budget)
+        pending.append((current, row))
+    return tuple(pending), tuple(waiting)
+
+
+def _read_pending_row(
+    source: SourceWatermark, pending: TimelinePending, limit: int, budget: ReadBudget
+) -> SourceCandidate:
+    if not source.epoch_start <= pending.start < pending.end <= limit:
+        raise SourcePrefixError("pending timeline row lies outside the sealed range")
+    try:
+        rows, more = read_sealed_rows(Path(source.locator), pending.start, pending.end, budget)
+    except SourceUnprovenError as exc:
+        raise SourcePrefixError(str(exc)) from exc
+    if more or len(rows) != 1 or rows[0].content_digest != pending.digest:
+        raise SourcePrefixError("pending timeline row differs from the sealed source")
+    return rows[0]
 
 
 @dataclass(frozen=True, slots=True)
@@ -315,6 +379,7 @@ class _SequentialBatch:
     fresh: list[SourceCandidate] = field(default_factory=list)
     pending: dict[str, SourceCandidate] = field(default_factory=dict)
     aliases: list[tuple[str, str, int]] = field(default_factory=list)
+    moves: dict[int, RecordMove] = field(default_factory=dict)
     bytes_read: int = 0
     skipped: int = 0
     limited: bool = False
@@ -356,6 +421,25 @@ class _SequentialBatch:
     ) -> None:
         unchanged = (row.content_digest, line.start) in settled.locations
         self._advance(line, proved=unchanged and line.cut.position <= settled.old_cut.position)
+        previous = settled.by_digest.get(row.content_digest)
+        if previous is None and identity is not None:
+            previous = settled.by_id.get(identity)
+        if (
+            self.diverged
+            and previous is not None
+            and previous.source_offset >= self.anchor.position
+            and previous.content_digest == row.content_digest
+        ):
+            _ = self.moves.setdefault(
+                previous.source_offset,
+                RecordMove(
+                    previous.source_offset,
+                    line.start,
+                    line.size,
+                    row.content_digest,
+                    anchor_digest(row.data),
+                ),
+            )
         needs_alias = identity is None if self.limited else not unchanged
         if needs_alias:
             self.aliases.append((record_bytes_key(row), row.content_digest, line.start))
@@ -434,20 +518,17 @@ def _finish_reanchor(
     cut = selected.cut
     if cut.position < request.handoff_end:
         raise SourceUnprovenError("re-anchoring would cross the historical handoff boundary")
-    if request.pending_digests and not all(
-        (row := selected.pending.get(digest)) is not None
-        and row.record_end is not None
-        and row.record_end <= cut.position
-        for digest in request.pending_digests
-    ):
-        raise SourceUnprovenError(
-            "a pending timeline row cannot be relocated within the recovered cut"
-        )
     facts = tuple(
         (identity, witness.content_digest, witness.source_offset)
         for identity, witness in settled.recovered.items()
     )
-    repair = RecordRepair(selected.anchor, selected.skipped, reason, (*facts, *selected.aliases))
+    repair = RecordRepair(
+        selected.anchor,
+        selected.skipped,
+        reason,
+        (*facts, *selected.aliases),
+        tuple(selected.moves.values()),
+    )
     batch = FileBatch(
         cut,
         tuple(selected.fresh),

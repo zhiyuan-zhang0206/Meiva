@@ -4098,7 +4098,7 @@ groups:
                     params: [C]
 
       - uid: meiva-ops-record-recovery-stalled
-        title: "External record recovery is stalled"
+        title: "External record recovery needs attention"
         condition: D
         for: 0m
         keepFiringFor: *recovery-window
@@ -4111,10 +4111,11 @@ groups:
           metric: record_recovery_stalled
           team: meiva-ops
         annotations:
-          summary: "Record recovery stalled for agent {{ $labels.agent_id }}"
+          summary: "Record recovery needs attention for agent {{ $labels.agent_id }}"
           description: >-
-            A source for binding {{ $labels.attributes_binding_id }} has been deferred for
-            at least five minutes. Inspect record_recovery_stalled events for the source and reason.
+            Binding {{ $labels.attributes_binding_id }} has deferred for five minutes or
+            a repair found historical bodies whose locations could not be verified. Inspect
+            the record_recovery_stalled and record_recovery_reanchored events.
         data:
           - refId: A
             datasourceUid: loki
@@ -4126,8 +4127,12 @@ groups:
                 uid: loki
               editorMode: code
               expr: >-
-                sum by (agent_id, attributes_binding_id) (count_over_time({event_name="record_recovery_stalled"}
-                | json | cluster=".meiva" | category="telemetry" [10m]))
+                sum by (agent_id, attributes_binding_id) (
+                  count_over_time({event_name="record_recovery_stalled"}
+                    | json | cluster=".meiva" | category="telemetry" [10m]) or
+                  count_over_time({event_name="record_recovery_reanchored"}
+                    | json | cluster=".meiva" | category="audit" | attributes_unavailable_locators > 0 [10m])
+                )
               instant: true
               queryType: instant
             relativeTimeRange:

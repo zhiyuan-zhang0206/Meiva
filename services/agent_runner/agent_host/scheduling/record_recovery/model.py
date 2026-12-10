@@ -111,9 +111,17 @@ class PreparedSource:
     timeline_reasoning_ms: tuple[tuple[int, int], ...] = ()
     timeline_prefix: tuple[FileRow, ...] = ()
     timeline_pending: tuple[tuple[TimelinePending, SourceCandidate], ...] = ()
+    timeline_waiting: tuple[TimelinePending, ...] = ()
 
 
 _TIMELINE_PENDING_PREFIX = "timeline-row:"
+
+
+@dataclass(frozen=True, slots=True)
+class PendingRevision:
+    start: int
+    end: int
+    digest: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,10 +131,15 @@ class TimelinePending:
     digest: str
     turn_id: UUID
     identity: str | None = None
+    following: PendingRevision | None = None
 
     def ref(self) -> str:
         locator = f"{_TIMELINE_PENDING_PREFIX}{self.start}:{self.end}:{self.digest}:{self.turn_id}"
-        return locator if self.identity is None else f"{locator}:{self.identity}"
+        if self.identity is not None:
+            locator = f"{locator}:{self.identity}"
+        if self.following is None:
+            return locator
+        return f"{locator}|{self.following.start}:{self.following.end}:{self.following.digest}"
 
     @staticmethod
     def is_ref(ref: str) -> bool:
@@ -134,10 +147,15 @@ class TimelinePending:
 
     @classmethod
     def parse(cls, ref: str) -> TimelinePending:
-        start, end, digest, turn, *identity = ref.removeprefix(_TIMELINE_PENDING_PREFIX).split(
+        locator, sep, next_locator = ref.partition("|")
+        start, end, digest, turn, *identity = locator.removeprefix(_TIMELINE_PENDING_PREFIX).split(
             ":", 4
         )
-        return cls(int(start), int(end), digest, UUID(turn), next(iter(identity), None))
+        following = None
+        if sep:
+            next_start, next_end, next_digest = next_locator.split(":")
+            following = PendingRevision(int(next_start), int(next_end), next_digest)
+        return cls(int(start), int(end), digest, UUID(turn), next(iter(identity), None), following)
 
 
 @dataclass(frozen=True, slots=True)

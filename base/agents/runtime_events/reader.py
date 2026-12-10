@@ -84,6 +84,7 @@ class EventRow:
     to_harness: str | None = None
     switch_model: str | None = None
     switch_reason: str | None = None
+    record_body_unavailable: bool = False
 
     @property
     def has_inbox_input(self) -> bool:
@@ -91,7 +92,7 @@ class EventRow:
 
     @property
     def can_quote(self) -> bool:
-        return self.quote_eligible or self.has_inbox_input
+        return (self.quote_eligible and not self.record_body_unavailable) or self.has_inbox_input
 
     def event(
         self,
@@ -223,7 +224,12 @@ class RecordBinding:
         end = 0
         for row in sorted(rows, key=lambda row: row.start_pos or 0, reverse=True):
             start, stop = row.start_pos, row.end_pos
-            if start is None or stop is None or not self.floor <= start < stop <= self.sealed_end:
+            if (
+                row.record_body_unavailable
+                or start is None
+                or stop is None
+                or not self.floor <= start < stop <= self.sealed_end
+            ):
                 continue
             high = max(end, stop)
             if chunk and (
@@ -438,7 +444,7 @@ def previous_epoch_extent(conn: Connection, agent_id: int, stream: Stream) -> Ep
 _PAGE_COLUMNS = (
     "agent_id, seq, epoch, context_id, kind, source_key, turn_id, block_id, provenance, "
     "quote_eligible, binding_id, checkpoint_id, start_pos, end_pos, block_pos, anchor_digest, "
-    "fact_ref, fact_code, related_key, member_from, member_to, started_at, ended_at"
+    "fact_ref, fact_code, related_key, member_from, member_to, started_at, ended_at, record_body_unavailable"
 )
 
 
@@ -643,7 +649,7 @@ def publication_events(
                    e.turn_id, e.block_id, e.provenance, e.quote_eligible, e.binding_id, e.checkpoint_id,
                    e.start_pos, e.end_pos, e.block_pos, e.anchor_digest,
                    e.fact_ref, e.fact_code, e.related_key, e.member_from, e.member_to,
-                   e.started_at, e.ended_at
+                   e.started_at, e.ended_at, e.record_body_unavailable
             FROM agent_runtime_events e JOIN agent_runtime_streams s USING (agent_id)
             WHERE e.agent_id=%s AND e.source_key=ANY(%s) AND s.active
                 AND e.visible AND e.kind='reply' AND e.provenance IN ('native','provider')

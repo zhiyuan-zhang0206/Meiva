@@ -30,6 +30,7 @@ from base.api_contracts.usage import (
     UsageReceiptSubmitter,
 )
 from base.clock.tests.fakes import clock_at, system_clock
+from base.clock.tests.manual_timers import ManualTimers
 from base.db import Database
 from base.db.usage_ledger import read_usage_row, sealed_usage_writer, usage_writer
 from base.lm.catalog import CatalogBuilder, ModelCatalog
@@ -89,7 +90,9 @@ async def external_usage_case(
     return await create_usage_case(str(request.param), db_conn, aops_pool, database)
 
 
-async def _scanner(pool: AsyncConnectionPool, case: UsageCase, path: Path) -> RecordRecovery:
+async def _scanner(
+    pool: AsyncConnectionPool, case: UsageCase, path: Path, *, timers: ManualTimers | None = None
+) -> RecordRecovery:
     binding = BindingSpec(
         uuid4(), case.agent, 0, PROVIDER_SESSION, case.harness, USAGE_MACHINE, 0, 7
     )
@@ -99,7 +102,7 @@ async def _scanner(pool: AsyncConnectionPool, case: UsageCase, path: Path) -> Re
     store = RecordStore(pool)
     assert await store.register(case.incarnation, binding, sources=(source,), writer_closed=True)
     return RecordRecovery(
-        store, budget=ReadBudget(4096, 32, 4096), scan_limit=8, check_interval_s=0
+        store, budget=ReadBudget(4096, 32, 4096), scan_limit=8, check_interval_s=0, timers=timers
     )
 
 
@@ -629,6 +632,7 @@ def _multistep_rows(harness: str) -> tuple[dict[str, object], ...]:
     return (first_step, *terminal)
 
 
+@pytest.mark.parametrize("growth", ["same-length", "grown", "grown-twice"])
 @pytest.mark.parametrize("replay", [False, True], ids=["control", "replayed-step"])
 async def test_reanchor_matches_main_usage_for_the_same_appended_rows(
     db_conn: psycopg.Connection,
@@ -637,6 +641,7 @@ async def test_reanchor_matches_main_usage_for_the_same_appended_rows(
     model_catalog: ModelCatalog,
     tmp_path: Path,
     replay: bool,
+    growth: str,
 ) -> None:
     appended = await _billed_antigravity_rows(
         db_conn,
@@ -644,7 +649,7 @@ async def test_reanchor_matches_main_usage_for_the_same_appended_rows(
         database,
         model_catalog,
         tmp_path / "append.jsonl",
-        rewrite=False,
+        rewrite=None,
         replay=replay,
     )
     repaired = await _billed_antigravity_rows(
@@ -653,7 +658,7 @@ async def test_reanchor_matches_main_usage_for_the_same_appended_rows(
         database,
         model_catalog,
         tmp_path / "repair.jsonl",
-        rewrite=True,
+        rewrite=growth,
         replay=replay,
     )
     expected = [(201, 17), (201, 17), (850, 13)] if replay else [(201, 17), (850, 13)]
@@ -668,7 +673,7 @@ async def _billed_antigravity_rows(
     model_catalog: ModelCatalog,
     path: Path,
     *,
-    rewrite: bool,
+    rewrite: str | None,
     replay: bool,
 ) -> list[tuple[object, ...]]:
     case = await create_usage_case("antigravity", db_conn, aops_pool, database)
@@ -688,11 +693,22 @@ async def _billed_antigravity_rows(
     await _stage_pending(aops_pool, case, pricing=pricing)
     recovery = OwnerRecordRecovery(scanner, reduce_without_effects, uuid4)
     await recovery.recover(case.incarnation, USAGE_MACHINE)
-    if rewrite:
+    if rewrite == "same-length":
         prelude = {**prelude, "content": "rewritte"}
+    if rewrite == "grown-twice":
+        prelude = {**prelude, "content": "first growth"}
+        _ = path.write_text(_lines(prelude, opening, step))
+        await recovery.recover(case.incarnation, USAGE_MACHINE)
+    if rewrite in ("grown", "grown-twice"):
+        prelude = {**prelude, "content": "rewritten with extra bytes before the metered turn"}
     replayed = (step,) if replay else ()
     _ = path.write_text(_lines(prelude, opening, step, *replayed, final))
     await recovery.recover(case.incarnation, USAGE_MACHINE)
+    assert db_conn.execute(
+        "SELECT record_start FROM agent_runtime_usage_receipts WHERE agent_id=%s",
+        (case.agent,),
+    ).fetchone() == (len(_lines(prelude).encode()),)
+    db_conn.commit()
 
     await _settle_after_restart(case, aops_pool, db_conn, database, before_recovery=1)
     billed = db_conn.execute(
@@ -701,3 +717,46 @@ async def _billed_antigravity_rows(
     ).fetchall()
     db_conn.commit()
     return billed
+
+
+async def test_reanchor_defers_when_pending_usage_opening_was_erased(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    tmp_path: Path,
+    loguru_records: LogRecords,
+) -> None:
+    case = await create_usage_case("antigravity", db_conn, aops_pool, database)
+    path = tmp_path / "erased-opening.jsonl"
+    _, opening = provider_turn_open("antigravity", "turn-2")
+    step, final = _multistep_rows("antigravity")
+    prelude: dict[str, object] = {"type": "GENERIC", "step_index": 0, "content": "original"}
+    opening, step, final = (
+        {**row, "step_index": index} for index, row in enumerate((opening, step, final), 1)
+    )
+    original = _lines(prelude, opening, step).encode()
+    _ = path.write_bytes(original)
+    timers = ManualTimers()
+    scanner = await _scanner(aops_pool, case, path, timers=timers)
+    await _stage_pending(aops_pool, case)
+    recovery = OwnerRecordRecovery(scanner, reduce_without_effects, uuid4)
+    await recovery.recover(case.incarnation, USAGE_MACHINE)
+    before = db_conn.execute(
+        "SELECT record_start,seal_id FROM agent_runtime_usage_receipts WHERE agent_id=%s",
+        (case.agent,),
+    ).fetchone()
+    assert before and before[0] == len(_lines(prelude).encode()) and before[1]
+    db_conn.commit()
+
+    _ = path.write_bytes(_lines(prelude).encode() + b"\x00\n" + _lines(step, final).encode())
+    await recovery.recover(case.incarnation, USAGE_MACHINE)
+    timers.advance(300)
+    await recovery.recover(case.incarnation, USAGE_MACHINE)
+    [alert] = loguru_records.extras(event="record_recovery_stalled")
+    assert "pending usage receipt" in str(alert["reason"])
+    assert db_conn.execute(
+        "SELECT w.complete_position,u.record_start,u.seal_id "
+        "FROM agent_runtime_usage_receipts u JOIN runtime_source_watermarks w "
+        "ON w.binding_id=u.binding_id AND w.source_kind='record' WHERE u.agent_id=%s",
+        (case.agent,),
+    ).fetchone() == (len(original), *before)

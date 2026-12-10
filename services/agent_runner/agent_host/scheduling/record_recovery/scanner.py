@@ -36,12 +36,12 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     prefix_observation,
     probe,
     read_jsonl,
-    read_sealed_rows,
     timing_checkpoint,
     timing_observation,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.import_proof import (
     AmbiguousRecordDigestError,
+    read_timeline_pending,
     reanchor_source,
     registry_cuts_match,
 )
@@ -417,7 +417,7 @@ class RecordRecovery:
         signature = _signature(main, source)
         if not _should_prepare(source, signature, usage=usage, verify_prefix=verify_prefix):
             return None
-        batch, continuation, pending = self._read_with_pending(
+        batch, continuation, pending, waiting = self._read_with_pending(
             binding, main, source, repairable=repairable, recovery=recovery
         )
         ledger_entries = batch.candidates if source.source_kind == LEDGER else ()
@@ -451,6 +451,7 @@ class RecordRecovery:
             timeline_reasoning_ms,
             timeline_prefix,
             pending,
+            waiting,
         )
 
     def _read_with_pending(
@@ -461,36 +462,28 @@ class RecordRecovery:
         *,
         repairable: bool,
         recovery: tuple[list[RowWitness], str] | None,
-    ) -> tuple[FileBatch, bool, tuple[tuple[TimelinePending, SourceCandidate], ...]]:
+    ) -> tuple[
+        FileBatch,
+        bool,
+        tuple[tuple[TimelinePending, SourceCandidate], ...],
+        tuple[TimelinePending, ...],
+    ]:
         if recovery is not None:
             witnesses, reason = recovery
-            batch, pending = reanchor_source(binding, source, witnesses, self._budget, reason)
-            return batch, False, pending
+            batch, pending, waiting = reanchor_source(
+                binding, source, witnesses, self._budget, reason
+            )
+            return batch, False, pending, waiting
         batch, continuation = self._read_source(
             main, source, skip_malformed=repairable and can_reanchor(binding, source)
         )
         ready = batch.checkpoint is None or batch.checkpoint.complete
-        pending = self._timeline_pending(source) if ready and batch.stamp else ()
-        return batch, continuation, pending
-
-    def _timeline_pending(
-        self, source: SourceWatermark
-    ) -> tuple[tuple[TimelinePending, SourceCandidate], ...]:
-        if source.source_kind != RECORD:
-            return ()
-        path = Path(source.locator)
-        result: list[tuple[TimelinePending, SourceCandidate]] = []
-        for ref in source.pending_refs:
-            if not TimelinePending.is_ref(ref):
-                continue
-            pending = TimelinePending.parse(ref)
-            if not source.epoch_start <= pending.start < pending.end <= source.complete_position:
-                raise SourceUnprovenError("pending timeline row lies outside the sealed range")
-            rows, more = read_sealed_rows(path, pending.start, pending.end, self._budget)
-            if more or len(rows) != 1 or rows[0].content_digest != pending.digest:
-                raise SourceUnprovenError("pending timeline row differs from the sealed source")
-            result.append((pending, rows[0]))
-        return tuple(result)
+        pending, waiting = (
+            read_timeline_pending(source, batch, self._budget)
+            if ready and batch.stamp
+            else ((), ())
+        )
+        return batch, continuation, pending, waiting
 
     def _agy_timeline_prefix(
         self, source: SourceWatermark, candidates: tuple[SourceCandidate, ...]

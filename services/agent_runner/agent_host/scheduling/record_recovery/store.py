@@ -36,6 +36,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     StaleSourceError as StaleSourceError,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
+    relocate_record_offsets,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     IDENTITY_PREFIX,
     SourceCandidate,
@@ -300,12 +303,7 @@ class RecordStore:
             pending = await reduce(conn, prepared, fresh)
             projectable = _projectable_rows(prepared, fresh)
             timeline = await self._append_timeline(conn, incarnation, projectable, timeline_batch)
-            if timeline.pending is not None or prepared.batch.repair is not None:
-                pending = tuple(ref for ref in pending if not TimelinePending.is_ref(ref))
-                refs = timeline.pending
-                if refs is None:
-                    refs = tuple(ref.ref() for ref, _ in projectable.timeline_pending)
-                pending = (*pending, *refs)
+            pending = _timeline_refs(projectable, timeline, pending)
             await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
             usage = (
                 pending_usage(prepared, seal_id)
@@ -329,10 +327,11 @@ class RecordStore:
     ) -> None:
         try:
             async with async_write_transaction(self.pool) as conn:
-                if await usage_schema(conn) and await claim_usage(
-                    conn, owner.agent_id, machine, work
-                ):
-                    await self._seal_usage(conn, owner.agent_id, work)
+                if not await usage_schema(conn):
+                    return
+                claimed = await claim_usage(conn, owner.agent_id, machine, work)
+                if claimed is not None:
+                    await self._seal_usage(conn, owner.agent_id, claimed)
         except Exception as exc:
             logger.warning(
                 "Usage settlement deferred for agent {} after the record committed: {}",
@@ -479,6 +478,8 @@ def _batch_digest(prepared: PreparedSource) -> str:
         tuple(pending.ref() for pending, _ in prepared.timeline_pending),
     )
     digest = sha256(repr(observation).encode())
+    if prepared.timeline_waiting:
+        digest.update(repr(tuple(ref.ref() for ref in prepared.timeline_waiting)).encode())
     if batch.repair is not None:
         digest.update(repr(batch.repair).encode())
     if prepared.timeline_input_keys:
@@ -553,6 +554,19 @@ def _projectable_rows(
     return replace(prepared, batch=replace(prepared.batch, candidates=candidates))
 
 
+def _timeline_refs(
+    prepared: PreparedSource, timeline: TimelineSeal, reducer_refs: tuple[str, ...]
+) -> tuple[str, ...]:
+    if timeline.pending is None and prepared.batch.repair is None and not prepared.timeline_waiting:
+        return reducer_refs
+    retained = tuple(ref for ref in reducer_refs if not TimelinePending.is_ref(ref))
+    projected = timeline.pending
+    if projected is None:
+        projected = tuple(ref.ref() for ref, _ in prepared.timeline_pending)
+    waiting = tuple(ref.ref() for ref in prepared.timeline_waiting)
+    return (*retained, *projected, *waiting)
+
+
 async def _stage_repair(conn: AsyncConnection, prepared: PreparedSource) -> Event | None:
     if (repair := prepared.batch.repair) is None:
         return None
@@ -571,6 +585,7 @@ async def _stage_repair(conn: AsyncConnection, prepared: PreparedSource) -> Even
             """,
             (binding.binding_id, list(keys), list(digests), list(offsets)),
         )
+    unavailable = await relocate_record_offsets(conn, prepared)
     return await record_audit_async(
         conn,
         prepare_event_log(
@@ -586,6 +601,7 @@ async def _stage_repair(conn: AsyncConnection, prepared: PreparedSource) -> Even
                 "new_position": prepared.batch.cut.position,
                 "new_ordinal": prepared.batch.cut.ordinal,
                 "skipped_bytes": repair.skipped_bytes,
+                "unavailable_locators": unavailable,
                 "reason": repair.reason,
             },
         ),

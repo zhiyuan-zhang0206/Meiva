@@ -17,3 +17,6 @@ replay publish old text and clear the reference before the current reply.
 A digest with multiple eligible interpretations keeps the existing cursor and
 writes one audit entry at that cut. The stalled alert still uses the same
 five-minute duration as other continuous deferrals.
+
+The next review found a stale receipt offset and a pending revision beyond the
+batch cut. See [the coordinate repair decision](record-recovery-coordinate-repair.md).

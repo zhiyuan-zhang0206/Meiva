@@ -411,8 +411,9 @@ BEGIN
         GRANT SELECT, INSERT, UPDATE ON
             public.runtime_record_bindings, public.runtime_source_watermarks TO meiva_runner;
         GRANT SELECT, INSERT ON public.runtime_source_seals, public.runtime_source_facts TO meiva_runner;
-        GRANT UPDATE (content_digest) ON public.runtime_source_facts TO meiva_runner;
+        GRANT UPDATE (content_digest, source_offset) ON public.runtime_source_facts TO meiva_runner;
         GRANT SELECT, INSERT, DELETE ON public.runtime_record_usage_pending TO meiva_runner;
+        GRANT UPDATE (cut_position, fact_offsets) ON public.runtime_record_usage_pending TO meiva_runner;
         GRANT SELECT, INSERT, DELETE ON public.runtime_record_refresh_intents TO meiva_runner;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'meiva_gateway') THEN
@@ -518,6 +519,7 @@ CREATE TABLE IF NOT EXISTS public.agent_runtime_events (
     started_at TIMESTAMPTZ,
     ended_at TIMESTAMPTZ,
     turn_anchor JSONB,
+    record_body_unavailable BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (agent_id, seq),
     UNIQUE (agent_id, source_key),
     FOREIGN KEY (agent_id, epoch) REFERENCES public.agent_harness_epochs(agent_id, seq)
@@ -679,9 +681,11 @@ BEGIN
        AND OLD.status <> 'pending' THEN
         RAISE EXCEPTION 'runtime usage evidence can be resolved once for its original call';
     END IF;
-    IF OLD.seal_id IS NOT NULL
-       AND (OLD.binding_id, OLD.seal_id, OLD.record_start)
-           IS DISTINCT FROM (NEW.binding_id, NEW.seal_id, NEW.record_start) THEN
+    IF OLD.seal_id IS NOT NULL AND (
+        (OLD.binding_id, OLD.seal_id) IS DISTINCT FROM (NEW.binding_id, NEW.seal_id)
+        OR (OLD.record_start IS DISTINCT FROM NEW.record_start
+            AND (OLD.status <> 'pending' OR NEW.status <> 'pending'))
+    ) THEN
         RAISE EXCEPTION 'runtime usage evidence already belongs to a seal';
     END IF;
     RETURN NEW;
@@ -751,6 +755,8 @@ BEGIN
             public.agent_runtime_effects TO meiva_runner;
         GRANT UPDATE (last_no, contiguous_acked) ON public.agent_runtime_effect_cursors TO meiva_runner;
         GRANT UPDATE (state) ON public.agent_runtime_effects TO meiva_runner;
+        GRANT UPDATE (start_pos, end_pos, record_body_unavailable, turn_anchor)
+            ON public.agent_runtime_events TO meiva_runner;
     END IF;
     IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'meiva_timeline_staging') THEN
         GRANT USAGE ON SCHEMA public TO meiva_timeline_staging;

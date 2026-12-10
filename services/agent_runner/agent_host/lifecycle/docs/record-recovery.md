@@ -75,14 +75,21 @@ with an equivalent complete prefix can continue at the same cut. When the
 prefix of an active record can no longer be proved, recovery scans in order
 from the earliest unproved line. It uses committed provider identities or
 unambiguous byte evidence to identify historical rows and seals new records
-in file order. A changed pending timeline row keeps its identity and turn at
-the newest eligible locator. An older committed revision cannot replace it. The epoch floor and closed ranges retain their original
-proof requirements. A previously settled historical row may be unavailable
-at its original locator after a rewrite. If recovery cannot distinguish
-historical rows from new ones, it retains the prior cut. An ambiguous digest
-writes one audit event per binding and saved cut. Sustained read or seal
-deferrals emit a cluster alert through Grafana after five minutes.
-See [the sequential recovery decision](../../../../../docs/history/2026-12-11/record-recovery-sequential-review.md).
+in file order. Each seal handles only revisions inside its cut. If the
+latest verified pending timeline revision is beyond this cut, the seal
+commits the eligible fresh rows and retains the pending revision for a later
+batch. An older committed revision cannot replace it. The epoch floor and
+closed ranges retain their original proof requirements.
+
+A repair replaces proved live record coordinates in the seal transaction.
+When a pending usage, timeline or publication locator cannot be proved,
+the binding retains its cut and retries. Historical body locators whose
+rows cannot be verified become unavailable for display or quote until their
+evidence is found again. The repair audit counts the unavailable locations.
+When a digest cannot distinguish settled rows from new ones, recovery writes
+one ambiguity audit per binding and saved cut. Grafana alerts for historical
+locator loss or after five minutes of continuous read or seal deferral.
+See [the recovery coordinate decision](../../../../../docs/history/2026-12-11/record-recovery-coordinate-repair.md).
 
 Antigravity timing revisions are independently discoverable and checked against the
 original planner row in bounded entry and byte chunks (persisting chunk progress

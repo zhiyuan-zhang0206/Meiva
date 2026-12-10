@@ -109,6 +109,12 @@ def test_the_rule_only_groups_and_filters_by_fields_the_event_carries(uid: str) 
     signal = SIGNALS[uid]
     query = _query(_rules()[uid])
     declared = set(payload_keys(signal.event))
+    if uid == "meiva-ops-record-recovery-stalled":
+        repair = "record_recovery_reanchored"
+        assert EVENTS[repair].category == "audit"
+        assert f'event_name="{repair}"' in query
+        assert 'category="audit" | attributes_unavailable_locators > 0' in query
+        declared.update(payload_keys(repair))
     used = set(re.findall(r"attributes_(\w+)", query))
     assert used <= declared, f"{uid} reads {used - declared}, not in {signal.event}'s payload"
     grouped = re.findall(r"by \(([^)]*)\)", query)

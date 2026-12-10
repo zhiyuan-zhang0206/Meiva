@@ -111,6 +111,7 @@ class RecordRecoveryReanchored(TypedDict):
     new_position: int
     new_ordinal: int
     skipped_bytes: int
+    unavailable_locators: int
     reason: str
 
 
