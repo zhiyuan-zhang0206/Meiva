@@ -20,3 +20,15 @@ copy can identify a revision still waiting on the cut. Promoting it before
 the cut reaches it stalls the intervening records. The seal instead commits
 each bounded batch and retains the pending reference until it can read and
 verify the replacement inside an admitted cut.
+
+The next review found two additional coordinate readers. A repair retires
+superseded byte witnesses in the same transaction as the cut. Ambiguity
+requires multiple currently observed copies, since a former offset and
+its repaired offset can describe one logical record.
+
+Antigravity's local input ledger remains append-only. New bounds store a
+provider row digest, which lets standalone record and quote readers
+validate the target even without access to the recovery transaction.
+Legacy bounds can use an unambiguous sent-request proof. The scanner also
+uses the current repair's byte proof to recover the input and its time for
+pickup ordering. An unproved association is withheld and emits an alert.

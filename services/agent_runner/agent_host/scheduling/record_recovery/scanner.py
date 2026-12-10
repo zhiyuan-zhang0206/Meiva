@@ -10,9 +10,8 @@ from uuid import UUID
 from base.agents.runtime_events.usage import unsealed_bindings
 from base.clock import Timers
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
-from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.registry import SessionRecord
-from base.lm.harness.session.transcript.record_file import Block, FileRow, RecordReadBudgetError
+from base.lm.harness.session.transcript.record_file import FileRow, RecordReadBudgetError
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
@@ -61,6 +60,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     TimelinePending,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import (
+    agy_timeline_enrichments,
     read_input_ledger,
     read_timings,
 )
@@ -426,12 +426,12 @@ class RecordRecovery:
             if routed is None:
                 return None
             batch = routed
-        timeline_input_keys, timeline_reasoning_ms = (
-            _agy_timeline_enrichments(source, batch)
+        timeline_input_keys, timeline_reasoning_ms, relocated_inputs = (
+            agy_timeline_enrichments(source, batch, self._budget)
             if source.source_kind == RECORD
             and binding.state == "active"
             and binding.harness == "antigravity"
-            else ((), ())
+            else ((), (), ())
         )
         timeline_prefix = (
             self._agy_timeline_prefix(source, (*[row for _, row in pending], *batch.candidates))
@@ -452,6 +452,7 @@ class RecordRecovery:
             timeline_prefix,
             pending,
             waiting,
+            relocated_inputs,
         )
 
     def _read_with_pending(
@@ -590,40 +591,6 @@ def route_sidecar(main: SourceWatermark, batch: FileBatch, budget: ReadBudget) -
             return None
         raise SourceUnprovenError("the sidecar's parent prefix awaits verification")
     return replace(batch, candidates=tuple(attributed))
-
-
-def _agy_timeline_enrichments(
-    source: SourceWatermark, batch: FileBatch
-) -> tuple[tuple[tuple[int, str], ...], tuple[tuple[int, int], ...]]:
-    if not any(
-        item.data.get("type") in ("USER_INPUT", "PLANNER_RESPONSE") for item in batch.candidates
-    ):
-        return (), ()
-    record = AntigravityRecordFile(Path(source.locator))
-    signature = record.watch_signature()
-    rows = tuple(
-        FileRow(item.main_offset, item.record_end, item.data)
-        for item in batch.candidates
-        if item.main_offset is not None and item.record_end is not None
-    )
-    try:
-        block = record.enrich_sealed_rows(Block(source.complete_position, batch.cut.position, rows))
-    except (OSError, RecordReadBudgetError):
-        return (), ()
-    if record.watch_signature() != signature:
-        return (), ()
-    input_keys = tuple(
-        (row.offset, key)
-        for row in block.rows
-        if row.offset not in block.unavailable_offsets
-        and isinstance(key := row.row.get(ROW_KEY), str)
-    )
-    reasoning_ms = tuple(
-        (row.offset, ms)
-        for row in block.rows
-        if isinstance(ms := row.row.get("meiva_reasoning_ms"), int) and not isinstance(ms, bool)
-    )
-    return input_keys, reasoning_ms
 
 
 def _registry_proof_matches(

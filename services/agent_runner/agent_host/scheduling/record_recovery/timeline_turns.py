@@ -525,7 +525,9 @@ async def order_record_pickups(
         rows=rows,
         input_scope=RecordInputScope(binding.epoch, binding.harness),
     )
-    ledgered = await _ledger_inputs(conn, binding, rows, source.timeline_input_keys)
+    ledgered = await _ledger_inputs(
+        conn, binding, (*rows, *source.timeline_relocated_inputs), source.timeline_input_keys
+    )
     recorded_at = {row.offset: row_ts(row) for row in rows}
     await remember_pickup_order(
         conn,

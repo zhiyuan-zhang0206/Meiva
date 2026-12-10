@@ -186,6 +186,7 @@ class RecordMove:
     length: int
     digest: str
     anchor: str
+    input_row: bool
 
 
 @dataclass(frozen=True, slots=True)

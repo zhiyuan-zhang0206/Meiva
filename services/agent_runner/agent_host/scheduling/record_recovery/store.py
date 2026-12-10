@@ -581,7 +581,9 @@ async def _stage_repair(conn: AsyncConnection, prepared: PreparedSource) -> Even
                 (binding_id,source_kind,fact_key,content_digest,source_offset)
             SELECT %s,'record',fact_key,digest,offset_bytes
             FROM unnest(%s::text[],%s::text[],%s::bigint[]) AS row(fact_key,digest,offset_bytes)
-            ON CONFLICT DO NOTHING
+            ON CONFLICT (binding_id,source_kind,fact_key)
+            DO UPDATE SET retired_record_witness=false
+            WHERE runtime_source_facts.retired_record_witness
             """,
             (binding.binding_id, list(keys), list(digests), list(offsets)),
         )
@@ -671,7 +673,10 @@ async def _stage_duplicate_row(
         """
         INSERT INTO runtime_source_facts
             (binding_id,source_kind,fact_key,content_digest,source_offset)
-        VALUES (%s,'record',%s,%s,%s) ON CONFLICT DO NOTHING
+        VALUES (%s,'record',%s,%s,%s)
+        ON CONFLICT (binding_id,source_kind,fact_key)
+        DO UPDATE SET retired_record_witness=false
+        WHERE runtime_source_facts.retired_record_witness
         """,
         (
             source.binding_id,

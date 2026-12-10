@@ -12,12 +12,15 @@ from base.lm.harness.antigravity.acp import Evidence, planner_block_key
 from base.lm.harness.antigravity.transcript.input_store import (
     MAX_SCAN_BYTES,
     ROW_KEY,
+    FreshInputBindings,
     Ledger,
     bind_inputs,
+    fresh_input_bindings,
     inputs_path,
     load_ledger,
     resolve_inputs,
     unbound_inputs,
+    verified_bound_inputs,
 )
 from base.lm.harness.session.transcript.record_file import FileRow, RecordFile, RecordPrefix
 
@@ -84,7 +87,7 @@ def transcript_path(conversation_id: str, *, home: Path | None = None) -> Path |
 class TranscriptSnapshot:
     rows: list[dict[str, object]]
     offsets: tuple[int, ...]
-    fresh: tuple[Path, Mapping[int, str]] | None = None
+    fresh: FreshInputBindings | None = None
     file_id: tuple[int, int] | None = None
     matches_prefix: bool = False
 
@@ -148,7 +151,7 @@ class IncrementalTranscriptReader:
         self._offset_index: dict[int, int] = {}
         self._applied_keys: dict[int, str] = {}
         self._has_unbound = False
-        self._pending_fresh: tuple[Path, dict[int, str]] | None = None
+        self._pending_fresh: FreshInputBindings | None = None
 
     def reset(self) -> None:
         with self._lock:
@@ -273,7 +276,7 @@ class IncrementalTranscriptReader:
         self._pending_fresh = fresh
         return self._snapshot(fresh)
 
-    def _snapshot(self, fresh: tuple[Path, dict[int, str]] | None) -> TranscriptSnapshot:
+    def _snapshot(self, fresh: FreshInputBindings | None) -> TranscriptSnapshot:
         return TranscriptSnapshot(
             list(self._rows), self._offsets, fresh, self._file_id, matches_prefix=False
         )
@@ -282,7 +285,10 @@ class IncrementalTranscriptReader:
         if watch_sig == self._watch_sig:
             return ()
         try:
-            block = RecordFile(path).rows_after(self._read_end)
+            record = RecordFile(path)
+            if self._file_rows and record.row_at(self._file_rows[-1].offset) != self._file_rows[-1]:
+                return None
+            block = record.rows_after(self._read_end)
         except OSError:
             self._clear()
             return ()
@@ -301,17 +307,20 @@ class IncrementalTranscriptReader:
 
     def _resolve_bindings(
         self, ledger_path: Path, ledger: Ledger
-    ) -> tuple[dict[int, str], tuple[Path, dict[int, str]] | None]:
+    ) -> tuple[dict[int, str], FreshInputBindings | None]:
+        blocked: set[int] = set()
+        resolved = verified_bound_inputs(
+            [(record.offset, record.row) for record in self._file_rows], ledger, blocked=blocked
+        )
         if self._has_unbound and self._file_rows:
             floor = self._file_rows[-1].offset - MAX_SCAN_BYTES
-            scan_rows = (
+            scan_rows = [
                 (record.offset, record.row) for record in self._file_rows if record.offset >= floor
-            )
-            resolved = resolve_inputs(scan_rows, ledger)
-        else:
-            resolved = dict(ledger.bound)
-        fresh_map = {o: k for o, k in resolved.items() if o not in ledger.bound}
-        return resolved, (ledger_path, fresh_map) if fresh_map else None
+            ]
+            for offset, key in resolve_inputs(scan_rows, ledger).items():
+                if offset not in blocked:
+                    _ = resolved.setdefault(offset, key)
+        return resolved, fresh_input_bindings(ledger_path, self._file_rows, resolved, ledger)
 
     def _apply_bindings(self, resolved: Mapping[int, str]) -> None:
         for offset in set(self._applied_keys) | set(resolved):

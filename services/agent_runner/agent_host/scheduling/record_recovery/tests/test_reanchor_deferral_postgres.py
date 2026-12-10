@@ -9,6 +9,16 @@ from psycopg_pool import AsyncConnectionPool
 
 from base.clock.tests.manual_timers import ManualTimers
 from base.db.tests.identity_rows import create_agent
+from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
+from base.lm.harness.antigravity.transcript.input_store import (
+    ROW_KEY,
+    BoundInput,
+    input_row_digest,
+    inputs_path,
+    record_bound_inputs,
+    record_sent_input,
+    text_sha256,
+)
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.runtime_incarnation import RuntimeIncarnation
@@ -27,7 +37,10 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
-from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
+from services.agent_runner.agent_host.scheduling.record_recovery.store import (
+    ProduceTimeline,
+    RecordStore,
+)
 
 
 async def test_ambiguous_digest_preserves_cut_and_emits_audit_and_stalled_alert(
@@ -177,3 +190,143 @@ async def test_pending_revision_ahead_of_the_cut_does_not_stop_recovery(
         "SELECT complete_position,pending_refs FROM runtime_source_watermarks WHERE binding_id=%s",
         (binding.binding_id,),
     ).fetchone() == (path.stat().st_size, [])
+
+
+async def _repair_worker(
+    db_conn: psycopg.Connection,
+    pool: AsyncConnectionPool,
+    path: Path,
+    harness: str,
+    project: ProduceTimeline,
+) -> tuple[RuntimeIncarnation, BindingSpec, OwnerRecordRecovery]:
+    agent = create_agent(db_conn)
+    owner = RuntimeIncarnation(agent, uuid4(), uuid4())
+    machine, session = "coordinate-repair-test", "coordinate-session"
+    _ = db_conn.execute(
+        "INSERT INTO agents_meta (id,status,machine,harness,runtime_generation,runtime_owner) "
+        "VALUES (%s,'running',%s,%s,%s,%s) ON CONFLICT (id) DO UPDATE "
+        "SET status=EXCLUDED.status,machine=EXCLUDED.machine,harness=EXCLUDED.harness,"
+        "runtime_generation=EXCLUDED.runtime_generation,runtime_owner=EXCLUDED.runtime_owner",
+        (agent, machine, harness, owner.generation, owner.owner),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_harness_epochs (agent_id,seq,harness,session_id,switched_by) "
+        "VALUES (%s,0,%s,%s,'birth')",
+        (agent, harness, session),
+    )
+    db_conn.commit()
+    store = RecordStore(pool, produce_timeline=project)
+    binding = BindingSpec(uuid4(), agent, 0, session, harness, machine, 0, 1)
+    cut = SourceRegistration(RECORD, session, path, "jsonl", ZERO_CUT, ZERO_CUT, ZERO_CUT)
+    assert await store.register(owner, binding, sources=(cut,), writer_closed=True)
+    scanner = RecordRecovery(store, budget=ReadBudget(8192, 32), scan_limit=10, check_interval_s=0)
+    return owner, binding, OwnerRecordRecovery(scanner, _no_effect, uuid4)
+
+
+async def _no_effect(
+    _conn: psycopg.AsyncConnection, _prepared: PreparedSource, _rows: tuple[SourceCandidate, ...]
+) -> tuple[str, ...]:
+    return ()
+
+
+def _line(row: dict[str, object]) -> bytes:
+    return (json.dumps(row) + "\n").encode()
+
+
+@pytest.mark.parametrize("reanchors", [2, 3])
+async def test_moving_a_unique_digest_retires_its_previous_byte_witness(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path, reanchors: int
+) -> None:
+    path = tmp_path / "rollout.jsonl"
+    stable = _line({"type": "event_msg", "payload": {"type": "item_completed", "persisted": "one"}})
+    _ = path.write_bytes(stable)
+    delivered: list[int] = []
+    repairs: list[int] = []
+
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, source: PreparedSource
+    ) -> TimelineSeal:
+        for row in source.batch.candidates:
+            if isinstance(reply := row.data.get("ordinal"), int):
+                delivered.append(reply)
+        if source.batch.repair is not None:
+            repairs.append(source.batch.cut.position)
+        return TimelineSeal()
+
+    owner, binding, worker = await _repair_worker(db_conn, aops_pool, path, "codex", project)
+    await worker.recover(owner, binding.machine)
+    suffix = b""
+    for step in range(1, reanchors + 1):
+        suffix += _line({"ordinal": step})
+        prefix = b"\x00" * step + b"\n"
+        raw = prefix + stable + suffix
+        _ = path.write_bytes(raw)
+        await worker.recover(owner, binding.machine)
+        active = db_conn.execute(
+            "SELECT DISTINCT source_offset FROM runtime_source_facts "
+            "WHERE binding_id=%s AND content_digest=%s AND NOT retired_record_witness",
+            (binding.binding_id, sha256(stable).hexdigest()),
+        ).fetchall()
+        assert active == [(len(prefix),)]
+        db_conn.commit()
+        assert repairs[-1] == len(raw)
+    assert len(repairs) == reanchors
+    assert delivered == list(range(1, reanchors + 1))
+
+
+@pytest.mark.parametrize("case", ["shift", "different-input", "equal-text"])
+async def test_reanchor_verifies_antigravity_sidecar_keys_at_the_new_row(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path, case: str
+) -> None:
+    path = tmp_path / "transcript_full.jsonl"
+    before: dict[str, object] = {"step_index": 0, "type": "GENERIC", "content": "original"}
+    opening: dict[str, object] = {
+        "type": "USER_INPUT",
+        "created_at": "2026-12-10T17:55:02Z",
+        "content": "<USER_REQUEST>\nfirst prompt\n</USER_REQUEST>",
+    }
+    stable = _line({"step_index": 2, "type": "PLANNER_RESPONSE", "content": "first reply"})
+    old_offset = len(_line(before))
+    _ = path.write_bytes(_line(before) + _line(opening) + stable)
+    sidecar = inputs_path(path)
+    record_sent_input(
+        sidecar,
+        key="first",
+        min_offset=old_offset,
+        text_sha256=text_sha256("first prompt"),
+        image_count=0,
+    )
+    proof = input_row_digest(opening) if case == "equal-text" else None
+    record_bound_inputs(sidecar, {old_offset: BoundInput("first", old_offset, proof)})
+    original_ledger = sidecar.read_bytes()
+    observed: list[tuple[tuple[int, str], ...]] = []
+
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, source: PreparedSource
+    ) -> TimelineSeal:
+        if source.batch.repair is not None:
+            observed.append(source.timeline_input_keys)
+        return TimelineSeal()
+
+    owner, binding, worker = await _repair_worker(db_conn, aops_pool, path, "antigravity", project)
+    await worker.recover(owner, binding.machine)
+    if case == "shift":
+        prefix = _line({**before, "content": "original" + "x" * 42})
+    else:
+        replacement = {**opening, "created_at": "2026-12-10T17:55:03Z"}
+        if case == "different-input":
+            replacement["content"] = "<USER_REQUEST>\nanother prompt\n</USER_REQUEST>"
+        prefix = _line({**before, "content": "changed!"}) + _line(replacement)
+    fresh = _line({"step_index": 3, "type": "PLANNER_RESPONSE", "content": "new reply"})
+    _ = path.write_bytes(prefix + _line(opening) + stable + fresh)
+    await worker.recover(owner, binding.machine)
+    assert observed == [((len(prefix), "first"),)]
+    assert sidecar.read_bytes() == original_ledger
+    reader = AntigravityRecordFile(path)
+    assert [
+        (row.offset, row.row[ROW_KEY]) for row in reader.rows_after(0).rows if ROW_KEY in row.row
+    ] == [(len(prefix), "first")]
+    with reader.quote_row(len(prefix), inbound=True) as actual:
+        assert actual is not None and actual.row.row[ROW_KEY] == "first"
+    with reader.quote_row(old_offset, inbound=True) as collision:
+        assert collision is None or ROW_KEY not in collision.row.row

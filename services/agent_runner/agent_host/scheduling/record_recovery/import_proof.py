@@ -285,7 +285,11 @@ class _SettledRows:
             self._learn_digest(digest, witness)
         elif witness is not None and identity not in self.by_id:
             _ = self.recovered.setdefault(identity, witness)
-        if witness is not None or (identity is not None and identity in self.by_id):
+        if (
+            witness is not None
+            or digest in self.ambiguous_digests
+            or (identity is not None and identity in self.by_id)
+        ):
             self.found_witness = True
 
     def learn_antigravity_revision(
@@ -319,21 +323,19 @@ class _SettledRows:
                 self.pending_ids[identity] = witness.content_digest
 
     def _learn_digest(self, digest: str, witness: RowWitness | None) -> None:
-        ambiguous = digest in self.ambiguous_digests or (
-            witness is not None and digest in self.observed_digests
-        )
-        if ambiguous and not self.prefix_proved:
+        known = witness is not None or digest in self.ambiguous_digests
+        if known and digest in self.observed_digests and not self.prefix_proved:
             raise AmbiguousRecordDigestError(
                 "ambiguous committed row digest without provider identity"
             )
-        if witness is not None:
+        if known:
             self.observed_digests.add(digest)
 
     def was_settled(self, row: SourceCandidate, identity: str | None) -> bool:
-        if identity is None and row.content_digest in self.ambiguous_digests:
-            return (row.content_digest, row.main_offset) in self.locations
-        return row.content_digest in self.by_digest or (
-            identity is not None and (identity in self.by_id or identity in self.recovered)
+        return (
+            row.content_digest in self.by_digest
+            or row.content_digest in self.ambiguous_digests
+            or (identity is not None and (identity in self.by_id or identity in self.recovered))
         )
 
     def was_rewritten(self, row: SourceCandidate, identity: str | None) -> bool:
@@ -438,6 +440,7 @@ class _SequentialBatch:
                     line.size,
                     row.content_digest,
                     anchor_digest(row.data),
+                    row.data.get("type") == "USER_INPUT",
                 ),
             )
         needs_alias = identity is None if self.limited else not unchanged

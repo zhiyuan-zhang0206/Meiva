@@ -347,6 +347,11 @@ EVENTS: dict[str, EventSpec] = {
         payload=RecordRecoveryStalled,
         tier="anomaly",
     ),
+    "antigravity_input_binding_unproven": telemetry_event(
+        "antigravity_input_binding_unproven",
+        "an Antigravity input sidecar binding could not be matched to a verified provider row",
+        tier="anomaly",
+    ),
     "runtime_publication_unattributed": telemetry_event(
         "runtime_publication_unattributed",
         "visible runtime reply rows held for missing or ambiguous publication attribution",

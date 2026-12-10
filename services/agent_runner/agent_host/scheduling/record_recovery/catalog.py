@@ -161,7 +161,7 @@ async def row_witnesses(conn: AsyncConnection, source: SourceWatermark) -> list[
         """
         SELECT fact_key, content_digest, source_offset
         FROM runtime_source_facts
-        WHERE binding_id=%s AND source_kind='record'
+        WHERE binding_id=%s AND source_kind='record' AND NOT retired_record_witness
           AND source_offset >= %s
           AND (fact_key=source_offset::text OR starts_with(fact_key,%s)
                OR starts_with(fact_key,%s))

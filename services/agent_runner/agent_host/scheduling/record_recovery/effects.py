@@ -25,6 +25,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
     available,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    BYTES_PREFIX,
     IDENTITY_PREFIX,
     RecordMove,
     SourceCandidate,
@@ -175,6 +176,7 @@ async def relocate_record_offsets(conn: AsyncConnection, prepared: PreparedSourc
         await _relocate_pending_receipts(conn, coordinates)
         await _relocate_usage_queue(conn, coordinates)
     await _relocate_identity_witnesses(conn, coordinates)
+    await _retire_moved_byte_witnesses(conn, coordinates)
     await _refresh_late_checks(conn, prepared)
     anchors = await _relocate_turn_anchors(conn, prepared, coordinates)
     return anchors + await _relocate_runtime_events(conn, coordinates)
@@ -193,6 +195,26 @@ async def _relocate_identity_witnesses(
           AND starts_with(f.fact_key,%(identity)s) AND m.old_start<>m.new_start
         """),
         {**coordinates.parameters(), "identity": IDENTITY_PREFIX},
+    )
+
+
+async def _retire_moved_byte_witnesses(
+    conn: AsyncConnection, coordinates: _RecordCoordinates
+) -> None:
+    _ = await conn.execute(
+        _MOVE_ROWS
+        + sql.SQL("""
+        UPDATE runtime_source_facts f SET retired_record_witness=true
+        FROM moves m
+        WHERE f.binding_id=%(binding)s AND f.source_kind='record' AND NOT f.retired_record_witness
+          AND f.source_offset=m.old_start AND f.content_digest=m.digest AND m.old_start<>m.new_start
+          AND (f.fact_key=f.source_offset::text OR starts_with(f.fact_key,%(bytes)s))
+          AND NOT EXISTS (
+              SELECT FROM moves canonical WHERE canonical.new_start=f.source_offset
+                AND canonical.digest=f.content_digest
+          )
+        """),
+        {**coordinates.parameters(), "bytes": BYTES_PREFIX},
     )
 
 

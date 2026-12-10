@@ -25,7 +25,12 @@ from base.api_contracts.runtime_event import RuntimeEventKind
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.tests.identity_rows import create_agent
 from base.db.transaction import async_write_transaction
-from base.lm.harness.antigravity.transcript.input_store import inputs_path, record_bound_inputs
+from base.lm.harness.antigravity.transcript.input_store import (
+    BoundInput,
+    input_row_digest,
+    inputs_path,
+    record_bound_inputs,
+)
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session.transcript.record_file import UnreadRows
 from base.native_process.runtime_incarnation import RuntimeIncarnation
@@ -255,7 +260,10 @@ async def _answer_q1(host: _Host, record: _Record, *, ledgered: bool) -> tuple[i
         )
     )
     if ledgered:
-        record_bound_inputs(inputs_path(record.path), {q1_input: "q1"})
+        digest = input_row_digest(_user_input("QA trajectories?", "03:39:52", 7495))
+        record_bound_inputs(
+            inputs_path(record.path), {q1_input: BoundInput("q1", q1_input, digest)}
+        )
     record.flush()
     host.observe("reasoning", f"agy:{wait}:thinking", "03:40:24.700", "03:40:24.784")
     host.observe("tool_call", f"agy:{wait}:call:0", "03:40:24.784", "03:40:36.364")
@@ -286,7 +294,10 @@ async def _steer_with_q2(
         _ = await recover()
     q2_input = record.stage(_user_input("demos folder?", "03:41:35", 7504))
     if ledgered:
-        record_bound_inputs(inputs_path(record.path), {q2_input: "q2"})
+        digest = input_row_digest(_user_input("demos folder?", "03:41:35", 7504))
+        record_bound_inputs(
+            inputs_path(record.path), {q2_input: BoundInput("q2", q2_input, digest)}
+        )
     demos = record.stage(
         _planner(
             "03:41:43", 7505, thinking="Inventory historical demo PRs.", content="A2: six demo PRs"

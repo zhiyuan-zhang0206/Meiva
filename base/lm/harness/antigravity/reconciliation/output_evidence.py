@@ -4,7 +4,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.lm.harness.antigravity.transcript.input_store import Ledger, answers, row_input_key
+from base.lm.harness.antigravity.transcript.input_store import (
+    Ledger,
+    answers,
+    row_input_key,
+    verified_bound_inputs,
+)
 from base.lm.harness.session.evidence.model import (
     HeuristicInputMatch,
     Indeterminate,
@@ -43,23 +48,23 @@ def inspect_antigravity(
 
 
 def _heuristic(rows: Sequence[RecordRow], ledger: Ledger, key: str) -> HeuristicInputMatch | None:
-    originals = tuple(sent for sent in ledger.sent if sent.key == key)
+    bindings = verified_bound_inputs([(row.offset, row.fields) for row in rows], ledger)
     for row in rows:
         if row.fields.get("type") != "USER_INPUT":
             continue
-        hinted = ledger.bound.get(row.offset) == key or row_input_key(row.fields, [key]) == key
-        if not hinted and not any(
-            row.offset >= sent.min_offset and answers(row.fields, sent) for sent in originals
-        ):
-            continue
-        candidates = {
-            sent.key
-            for sent in ledger.sent
-            if row.offset >= sent.min_offset and answers(row.fields, sent)
-        }
-        bound = ledger.bound.get(row.offset)
-        if bound:
+        candidates = _sent_candidates(row, ledger)
+        if (bound := bindings.get(row.offset)) is not None:
             candidates.add(bound)
-        candidates.add(key)
-        return HeuristicInputMatch(tuple(sorted(candidates)), f"agy:{row.offset}")
+        if row_input_key(row.fields, [key]) == key:
+            candidates.add(key)
+        if key in candidates:
+            return HeuristicInputMatch(tuple(sorted(candidates)), f"agy:{row.offset}")
     return None
+
+
+def _sent_candidates(row: RecordRow, ledger: Ledger) -> set[str]:
+    return {
+        sent.key
+        for sent in ledger.sent
+        if row.offset >= sent.min_offset and answers(row.fields, sent)
+    }

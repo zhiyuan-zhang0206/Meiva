@@ -379,6 +379,7 @@ CREATE TABLE runtime_source_facts (
     fact_key TEXT NOT NULL,
     content_digest TEXT NOT NULL,
     source_offset BIGINT NOT NULL CHECK (source_offset >= 0),
+    retired_record_witness BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (binding_id, source_kind, fact_key),
     FOREIGN KEY (binding_id, source_kind)
         REFERENCES public.runtime_source_watermarks (binding_id, source_kind) ON DELETE CASCADE
@@ -411,7 +412,7 @@ BEGIN
         GRANT SELECT, INSERT, UPDATE ON
             public.runtime_record_bindings, public.runtime_source_watermarks TO meiva_runner;
         GRANT SELECT, INSERT ON public.runtime_source_seals, public.runtime_source_facts TO meiva_runner;
-        GRANT UPDATE (content_digest, source_offset) ON public.runtime_source_facts TO meiva_runner;
+        GRANT UPDATE (content_digest, source_offset, retired_record_witness) ON public.runtime_source_facts TO meiva_runner;
         GRANT SELECT, INSERT, DELETE ON public.runtime_record_usage_pending TO meiva_runner;
         GRANT UPDATE (cut_position, fact_offsets) ON public.runtime_record_usage_pending TO meiva_runner;
         GRANT SELECT, INSERT, DELETE ON public.runtime_record_refresh_intents TO meiva_runner;

@@ -174,6 +174,7 @@ async def _verified_rows(
             """
             SELECT source_offset,content_digest FROM runtime_source_facts
             WHERE binding_id=%s AND source_kind='record' AND fact_key=ANY(%s)
+              AND NOT retired_record_witness
             """,
             (source.binding_id, list(keys)),
         )

@@ -235,6 +235,7 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `runtime_timeline_timing_coverage` | host runtime timeline coverage for one turn, including matched observations and file-derived times | observation | — | — | events |
 | `runtime_timeline_untimed_record_rows` | count of record seal candidates without host observations or bounded file times | observation | — | — | events |
 | `record_recovery_stalled` | a record source has continuously deferred for at least five minutes | anomaly | binding_id, source_kind, reason | — | events |
+| `antigravity_input_binding_unproven` | an Antigravity input sidecar binding could not be matched to a verified provider row | anomaly | — | — | events |
 | `runtime_publication_unattributed` | visible runtime reply rows held for missing or ambiguous publication attribution | anomaly | — | — | events |
 | `runtime_harness_switch_failed` | a harness switch command ended with a failed receipt and kept the current harness | anomaly | — | — | events |
 | `runtime_harness_switch_gap` | a harness switch preserved the verified history cut and reported an unprocessed range | anomaly | — | — | events |

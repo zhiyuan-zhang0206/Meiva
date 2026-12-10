@@ -112,6 +112,7 @@ class PreparedSource:
     timeline_prefix: tuple[FileRow, ...] = ()
     timeline_pending: tuple[tuple[TimelinePending, SourceCandidate], ...] = ()
     timeline_waiting: tuple[TimelinePending, ...] = ()
+    timeline_relocated_inputs: tuple[FileRow, ...] = ()
 
 
 _TIMELINE_PENDING_PREFIX = "timeline-row:"

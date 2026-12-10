@@ -15,13 +15,20 @@ from base.lm.harness.antigravity.timing_store import (
     measurement_for_row,
     timing_path,
 )
+from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import (
+    MAX_SCAN_BYTES,
+    ROW_KEY,
     BoundInput,
     DroppedInput,
     SentInput,
     decode_ledger_entry,
+    inputs_path,
+    load_ledger,
 )
 from base.lm.harness.session.transcript.record_file import (
+    Block,
+    FileRow,
     Position,
     RecordReadBudgetError,
     rows_after,
@@ -38,7 +45,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     file_snapshot,
     probe,
     read_jsonl,
+    read_sealed_rows,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.model import SourceWatermark
 
 
 def _digest(values: tuple[object, ...]) -> str:
@@ -51,8 +60,9 @@ def _ledger_candidate(offset: int, row: Mapping[str, object], _raw: bytes) -> So
             return SourceCandidate(
                 f"sent:{key}", None, _digest((key, minimum, digest, images)), row, offset
             )
-        case BoundInput(key, origin):
-            return SourceCandidate(f"bound:{key}", origin, _digest((key, origin)), row, offset)
+        case BoundInput(key, origin, row_digest):
+            proof = (key, origin) if row_digest is None else (key, origin, row_digest)
+            return SourceCandidate(f"bound:{key}", origin, _digest(proof), row, offset)
         case DroppedInput(key):
             return SourceCandidate(f"dropped:{key}", None, _digest((key,)), row, offset)
         case None:
@@ -211,3 +221,82 @@ def pin_timing_cut(main_path: Path, *, budget: ReadBudget) -> SourceCut:
         ):
             raise SourceUnprovenError("timing verification did not advance")
         checkpoint = next_check
+
+
+def agy_timeline_enrichments(
+    source: SourceWatermark, batch: FileBatch, budget: ReadBudget
+) -> tuple[tuple[tuple[int, str], ...], tuple[tuple[int, int], ...], tuple[FileRow, ...]]:
+    path = Path(source.locator)
+    record = AntigravityRecordFile(path)
+    signature = record.watch_signature()
+    rows = _timeline_rows(batch)
+    original_offsets = set(rows)
+    try:
+        relocated = _moved_ledger_rows(path, batch, budget, rows)
+        if not rows:
+            return (), (), ()
+        block = record.enrich_sealed_rows(
+            Block(
+                source.complete_position,
+                batch.cut.position,
+                tuple(sorted(rows.values(), key=lambda row: row.offset)),
+            ),
+            relocated=relocated,
+        )
+    except (OSError, RecordReadBudgetError):
+        return (), (), ()
+    if record.watch_signature() != signature:
+        return (), (), ()
+    input_keys = tuple(
+        (row.offset, key)
+        for row in block.rows
+        if row.offset not in block.unavailable_offsets
+        and isinstance(key := row.row.get(ROW_KEY), str)
+    )
+    reasoning_ms = tuple(
+        (row.offset, ms)
+        for row in block.rows
+        if isinstance(ms := row.row.get("meiva_reasoning_ms"), int) and not isinstance(ms, bool)
+    )
+    relocated_inputs = tuple(
+        rows[offset] for offset, _ in input_keys if offset not in original_offsets
+    )
+    return input_keys, reasoning_ms, relocated_inputs
+
+
+def _timeline_rows(batch: FileBatch) -> dict[int, FileRow]:
+    return {
+        item.main_offset: FileRow(item.main_offset, item.record_end, item.data)
+        for item in batch.candidates
+        if item.main_offset is not None
+        and item.record_end is not None
+        and item.data.get("type") in ("USER_INPUT", "PLANNER_RESPONSE")
+    }
+
+
+def _moved_ledger_rows(
+    path: Path, batch: FileBatch, budget: ReadBudget, rows: dict[int, FileRow]
+) -> dict[int, int | None]:
+    if batch.repair is None:
+        return {}
+    ledger = load_ledger(inputs_path(path), max_bytes=MAX_SCAN_BYTES)
+    offsets = {item.offset for item in ledger.bound_entries()}
+    if not offsets:
+        return {}
+    relocated: dict[int, int | None] = {
+        item.offset: None
+        for item in ledger.bound_entries()
+        if item.row_digest is None and item.offset >= batch.repair.anchor.position
+    }
+    for move in batch.repair.moves:
+        if not move.input_row:
+            continue
+        if move.old_start in offsets:
+            relocated[move.old_start] = move.new_start
+        if move.new_start + move.length > batch.cut.position:
+            continue
+        moved, more = read_sealed_rows(path, move.new_start, move.new_start + move.length, budget)
+        if more or len(moved) != 1 or moved[0].content_digest != move.digest:
+            raise SourceUnprovenError("a relocated Antigravity input row changed before sealing")
+        rows[move.new_start] = FileRow(move.new_start, move.new_start + move.length, moved[0].data)
+    return relocated
