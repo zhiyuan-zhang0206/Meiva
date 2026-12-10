@@ -21,6 +21,7 @@ from agent.ownership.hosted import (
     LifecycleApplyAttempt,
     PreparedHarnessSwitch,
     admit_hosted_runtime,
+    settle_hosted_runtime,
 )
 from agent.ownership.tests.ownership_support import insert
 from base.agents.epochs.session_facts import record_session_creation, session_is_blocked
@@ -645,6 +646,36 @@ async def test_late_file_uses_epoch_creation_to_choose_its_start(
             "SELECT count(*) FROM agent_runtime_events WHERE agent_id=%s AND kind='history_gap'",
             (agent,),
         ).fetchone() == (int(existing_session),)
+
+
+async def test_cold_claude_admission_recovers_unprojected_record_tail(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
+    agent = create_stream_agent(db_conn, harness=_CLAUDE, mode=UserDeliveryMode.NAIVE)
+    previous = await admit(env, agent)
+    record, missed = await stage_recording(env, previous, _CLAUDE)
+    _ = record.write_bytes(missed)
+    assert await settle_hosted_runtime(aops_pool, previous, bus=event_bus)
+
+    next_owner = await admit(env, agent)
+    assert await env.recovery.before_turn(next_owner, _CLAUDE)
+    await env.recovery.recover(next_owner)
+    await env.settle_publications(agent)
+    with db_conn.transaction():
+        kinds = db_conn.execute(
+            "SELECT kind FROM agent_runtime_events WHERE agent_id=%s ORDER BY seq", (agent,)
+        ).fetchall()
+        assert kinds.count(("tool_call",)) == kinds.count(("tool_result",)) == 1
+        assert kinds.count(("reply",)) == 1
+        assert kinds[-1] == ("turn_ended",)
+    assert env.read_publications_via_prod_reader(agent, UserDeliveryMode.NAIVE) == [
+        (0, recorded_reply(_CLAUDE))
+    ]
 
 
 async def test_previous_turn_end_survives_two_transient_failures(

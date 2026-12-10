@@ -49,6 +49,7 @@ from base.agents.recovery.breaker import (
     HALT_REASON_QUOTA_EXHAUSTED,
     HALT_REASON_TURN_STALLED,
 )
+from base.api_contracts.agent_contract import Harness
 from base.db.protocols import AsyncConnectionLike
 from base.events.live.publisher import AgentEventPublisher
 from base.lm.harness import (
@@ -466,8 +467,13 @@ async def run_external_turn(
         ctx, agent_id, check_ordinary_queue=state.check_ordinary_queue
     ):
         raise ExternalQueueChangedError("the ordinary inbox head requires control or recovery")
-    async with projector.running():
-        return await _run_foreground(ctx, agent_id, bridge, projector, run)
+    try:
+        async with projector.running():
+            return await _run_foreground(ctx, agent_id, bridge, projector, run)
+    finally:
+        if projector.drain_timed_out and ctx.harness is Harness.CLAUDE_CODE:
+            # meiva:link agent/graph/docs/harness-turn.md
+            _ = await _retire_failed_session(bridge, reason="timeline drain timed out")
 
 
 async def _retire_for_clean_exit(
