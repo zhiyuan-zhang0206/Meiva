@@ -129,6 +129,45 @@ def test_publication_expand_times_out_and_can_be_retried(db_url: str) -> None:
         ).fetchone() == (1,)
 
 
+def test_outbox_index_builds_on_the_forward_path_after_refresh_age_migrates(
+    db_url: str,
+    tmp_path: Path,
+) -> None:
+    name = "20261210T224342_notification-outbox-pending-index"
+    age_migration = "20261210T222230_retryable-scan-observation"
+    marker = forward_by_name(FORWARD_MIGRATIONS)[name]
+    path = next(MIGRATIONS_DIR.rglob(f"{name}.sql"))
+    with (
+        throwaway_database("outbox_index_lock") as url,
+        psycopg.connect(url, autocommit=True) as owner,
+    ):
+        _ = owner.execute(cast(LiteralString, SCHEMA_SQL.read_text()))
+        _ = owner.execute("DROP INDEX public.notification_events_pending_id_idx")
+        _ = owner.execute(
+            "ALTER TABLE public.runtime_record_refresh_intents DROP COLUMN created_at"
+        )
+        _ = owner.execute(
+            "DELETE FROM schema_migrations WHERE name=ANY(%s)", ([name, age_migration],)
+        )
+        applied = apply_pending_migrations(
+            owner, machine_name=lambda: "test-runner", migrations_dir=MIGRATIONS_DIR, home=tmp_path
+        )
+        assert age_migration in applied and name not in applied
+        assert owner.execute(
+            "SELECT attnotnull AND atthasdef FROM pg_attribute "
+            "WHERE attrelid='public.runtime_record_refresh_intents'::regclass "
+            "AND attname='created_at' AND NOT attisdropped"
+        ).fetchone() == (True,)
+        assert owner.execute(
+            "SELECT to_regclass('public.notification_events_pending_id_idx')"
+        ).fetchone() == (None,)
+
+        apply_forward_sql(owner, marker, path)
+        verify_forward_contract(owner, marker)
+        assert name in applied_migration_names(owner)
+        check_schema_version(owner, migrations_dir=MIGRATIONS_DIR)
+
+
 def test_runtime_timestamp_migration_accepts_only_empty_or_ordered_pairs(db_url: str) -> None:
     _ = db_url
     name = "20261204T052113_runtime-event-timestamps"

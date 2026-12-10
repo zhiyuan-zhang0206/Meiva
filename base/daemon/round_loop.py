@@ -1,9 +1,8 @@
-"""The sequential round loop and the bounded per-item fan-out the resident service
-loops share (delivery watchdog, TTL reaper, schedule manager, ...).
+"""Sequential resident rounds and bounded fan-out within a round.
 
-Each loop runs one round at a time, so an item can never be in two attempts at
-once: single flight needs no registry. Within a round the per-item work runs under
-a `TaskGroup` scoped to that round, bounded by a semaphore.
+Item owners can use `base.db.scan.isolated_item` where a record can be retried
+independently. An infrastructure failure reaches the round, even through a
+fan-out TaskGroup.
 """
 
 from __future__ import annotations
@@ -12,9 +11,8 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable
 
-import psycopg
-
 from base.daemon.loop_health import LoopProgress
+from base.db.scan import has_infrastructure_error
 
 _log = logging.getLogger("base.daemon.round_loop")
 
@@ -52,7 +50,7 @@ class RoundFailureBudget:
         self._failures = 0
 
     def failed(self, error: BaseException) -> None:
-        if isinstance(error, psycopg.OperationalError):
+        if has_infrastructure_error(error):
             return
         self._failures += 1
         if self._failures < self._limit:
@@ -94,9 +92,11 @@ async def run_rounds(
     while True:
         try:
             await one_round()
-        except* psycopg.OperationalError as group:
-            progress.mark_error(str(group.exceptions[0]))
-            _log.warning("[%s] round skipped: database unavailable", name, exc_info=group)
+        except Exception as exc:
+            if not has_infrastructure_error(exc):
+                raise
+            progress.mark_error(str(exc))
+            _log.warning("[%s] round skipped: database unavailable", name, exc_info=exc)
         else:
             progress.beat()
             progress.mark_success()

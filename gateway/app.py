@@ -384,6 +384,7 @@ async def lifespan(
                 machine=process.machine,
                 home=process.home,
                 claim_seconds=config.view.gateway.upload_recovery_claim_seconds,
+                clock=state.clock,
                 rpc=state.rpc,
             )
             state.upload_recovery = upload_recovery
@@ -431,6 +432,7 @@ async def _background_lifetime(
                     state.bus,
                     interval_seconds=outbox_interval_seconds,
                     batch=outbox_batch,
+                    clock=state.clock,
                 ),
                 name="gateway-notification-outbox",
             )

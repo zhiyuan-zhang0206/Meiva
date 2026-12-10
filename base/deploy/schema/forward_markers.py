@@ -178,6 +178,19 @@ RETIRE_LEGACY_AGENT_SETTINGS = "20261201T010000_retire-legacy-agent-settings"
 
 FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
     ForwardMigration(
+        name="20261210T224342_notification-outbox-pending-index",
+        dependencies=frozenset({RESET_ANCHOR}),
+        sql_sha256="78d53a9e94d1dc1529c6166d9df6e9e25b0da5123f0c2646cc7accacdd12c06b",
+        compatible_release=None,
+        verify="SELECT to_regclass('public.notification_events') IS NOT NULL",
+        index=ConcurrentIndex(
+            schema="public",
+            name="notification_events_pending_id_idx",
+            definition="CREATE INDEX notification_events_pending_id_idx ON public.notification_events USING btree (id) WHERE (announced_at IS NULL)",
+            lock_timeout_ms=500,
+        ),
+    ),
+    ForwardMigration(
         name="20261204T135300_runtime-harness-session-facts",
         dependencies=frozenset(
             {RUNTIME_WRITE_LEASE_MARKER, "20261125T062000_agent-harness-epochs"}

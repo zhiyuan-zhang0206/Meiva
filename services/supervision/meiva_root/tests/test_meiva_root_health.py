@@ -708,37 +708,46 @@ async def test_a_successful_start_resets_the_ladder(clock: FakeClock) -> None:
     assert stub.restart_calls == ["svc", "svc"]
 
 
-async def test_the_breaker_opens_once_then_closes_on_a_healthy_observation(
+async def test_a_unit_that_dies_after_each_boot_opens_the_breaker_until_it_runs_stably(
     clock: FakeClock, recorder: Recorder
 ) -> None:
-    probe = CellProbe(DaemonProbe.down("no"))
+    probe = CellProbe(DaemonProbe.down("exit 1"))
     stub = StubSupervisor()
     stub.failure_facts = UnitFailureFacts(
         intent_running=True, restart_failed=None, last_error="unexpected exit: exit 1"
     )
+
+    def boot() -> None:
+        stub.generation = (OwnedProcess(43, clock.now, None), clock.now)
+        probe.verdict = DaemonProbe.up("ok")
+
+    stub.on_restart = boot
     monitor = HealthMonitor(
         stub, _registry("svc", probe), config=_ladder_config(), clock=clock_over(clock)
     )
-    for wait in (0, 60, 300, 899, 1):
-        _advance(clock, wait)
+    for ladder_wait in (0, 60, 300):
+        _advance(clock, ladder_wait)
         await monitor.run_round()
-    assert stub.restart_calls == ["svc"] * 4
+        _advance(clock, 1)
+        await monitor.run_round()
+        assert probe.verdict.alive, "each replacement answers its first probe"
+        probe.verdict = DaemonProbe.down("exit 1")
     assert monitor.snapshot()["svc"].breaker_open
     opened = recorder.events("root_unit_breaker_open")
     assert len(opened) == 1
     assert (opened[0]["attempts"], opened[0]["detail"]) == (3, "unexpected exit: exit 1")
-    state = recorder.events("root_unit_failure_state")[-1]
-    assert (state["kind"], state["attempts"], state["last_error"]) == (
-        "breaker_open",
-        4,
-        "unexpected exit: exit 1",
-    )
-    probe.verdict = DaemonProbe.up("repaired")
+
+    _advance(clock, 900)
+    await monitor.run_round()
+    _advance(clock, 1)
+    await monitor.run_round()
+    assert monitor.snapshot()["svc"].breaker_open, "a young ALIVE is not recovery"
+    _advance(clock, HealthConfig().stable_run_s)
     await monitor.run_round()
     closed = recorder.events("root_unit_breaker_closed")
     assert len(closed) == 1
     assert closed[0]["unit"] == "svc" and "open_for_s" in closed[0]
-    assert not monitor.snapshot()["svc"].breaker_open
+    assert monitor.snapshot()["svc"].restart_attempts == 0
 
 
 async def test_an_operator_stop_closes_the_breaker(clock: FakeClock, recorder: Recorder) -> None:

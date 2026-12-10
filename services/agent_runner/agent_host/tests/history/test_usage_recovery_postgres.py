@@ -334,7 +334,7 @@ async def test_unreadable_checkpoint_ancestry_skips_its_effect_and_the_page_goes
     db_conn: psycopg.Connection,
     database: Database,
     model_catalog: ModelCatalog,
-    loguru_records: LogRecords,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     case = await create_usage_case("meiva", db_conn, aops_pool, database)
     original = usage_entry(case, 0)
@@ -370,7 +370,8 @@ async def test_unreadable_checkpoint_ancestry_skips_its_effect_and_the_page_goes
                 USAGE_CLUSTER,
                 checkpoint=partial(read_checkpoint_usage, checkpoint_pool.connection),
             )
-            assert await reconcile_usage_page(pool, USAGE_MACHINE, (0, 0), consumer) == (0, 0)
+            for _ in range(2):
+                assert await reconcile_usage_page(pool, USAGE_MACHINE, (0, 0), consumer) == (0, 0)
 
     states = dict(
         db_conn.execute(
@@ -380,10 +381,10 @@ async def test_unreadable_checkpoint_ancestry_skips_its_effect_and_the_page_goes
     )
     db_conn.commit()
     assert states == {first.effect_no: "pending", second.effect_no: "acked"}
-    skipped = [m for m in loguru_records.messages("WARNING") if "skipped this pass" in m]
-    assert len(skipped) == 1
-    assert f"effect {first.effect_no}" in skipped[0]
-    assert "delta messages ancestry is incomplete" in skipped[0]
+    skipped = [r.getMessage() for r in caplog.records if "skipped this pass" in r.getMessage()]
+    assert len(skipped) == 2
+    assert all(f"effect {first.effect_no} " in m for m in skipped)
+    assert all("delta messages ancestry is incomplete" in m for m in skipped)
 
 
 @pytest.mark.parametrize("fenced", [True, False], ids=["fenced", "compatibility"])

@@ -5,8 +5,11 @@ import logging
 
 from psycopg_pool import ConnectionPool
 
+from base.clock import Clock
+from base.db.scan import KeysetScan
 from base.events.live.bus import EventBus
 from base.events.notifications.outbox import republish_pending
+from base.telemetry.scan_metrics import report_scan
 from gateway.http.middleware.stopping import is_stopping
 
 _log = logging.getLogger("gateway.events.notification_outbox")
@@ -23,7 +26,10 @@ _log = logging.getLogger("gateway.events.notification_outbox")
 # unannounced, which is exactly the condition that brings the next sweep back to
 # it. The loop stops with the gateway's background lifetime.
 # meiva:link base/events/notifications/README.md
-async def run(pool: ConnectionPool, bus: EventBus, *, interval_seconds: float, batch: int) -> None:
+async def run(
+    pool: ConnectionPool, bus: EventBus, *, interval_seconds: float, batch: int, clock: Clock
+) -> None:
+    scan = KeysetScan[int]()
     while True:
         try:
             if not is_stopping():
@@ -32,7 +38,9 @@ async def run(pool: ConnectionPool, bus: EventBus, *, interval_seconds: float, b
                     pool,
                     bus,
                     limit=batch,
+                    scan=scan,
                 )
+                report_scan("notification-outbox", scan, now=clock.monotonic())
                 if announced:
                     _log.info("re-announced %d unannounced notification deliveries", announced)
         except asyncio.CancelledError:

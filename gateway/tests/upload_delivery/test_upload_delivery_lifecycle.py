@@ -317,6 +317,7 @@ async def test_a_lost_wake_is_not_repeated(
         machine=machine_identity,
         home=resolve_meiva_home(),
         claim_seconds=CLAIM_SECONDS,
+        clock=client.app.state.clock,
         rpc=client.app.state.rpc,
     )
     healthy = recovery_for(client, machine_identity)
@@ -362,12 +363,18 @@ async def test_failed_copies_hold_after_the_attempt_budget_and_alert_once(
                 assert status.state == (
                     "hold" if attempt == source.MAX_COPY_ATTEMPTS else "pending"
                 )
-            assert [(event.event_name, event.attributes) for event in emitted_events] == [
-                (
-                    "upload_delivery_held",
-                    {"agent_id": agent, "batch_id": batch_id, "reason": "ClusterOpUnreachable"},
-                )
-            ]
+            [held] = emitted_events.named("upload_delivery_held")
+            assert held.attributes == {
+                "agent_id": agent,
+                "batch_id": batch_id,
+                "reason": "ClusterOpUnreachable",
+            }
+            assert {
+                event.attributes["queue"] for event in emitted_events.named("retryable_scan")
+            } == {
+                "upload-staging-accepted",
+                "upload-staging-draft",
+            }
         # Held means held: no later round copies it again.
         with client.app.state.db_pool.connection() as conn:
             conn.execute("UPDATE upload_delivery_batches SET next_attempt_at=now()")

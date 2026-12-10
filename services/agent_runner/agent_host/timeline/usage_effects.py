@@ -5,11 +5,9 @@ from functools import partial
 from uuid import UUID
 
 from psycopg import AsyncConnection
-from psycopg import Error as DatabaseError
 from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool, PoolTimeout
+from psycopg_pool import AsyncConnectionPool
 
-from base.agents.history.checkpoint import CheckpointReadError
 from base.agents.runtime_events.model import (
     MAX_SEAL_EFFECTS,
     EffectIntent,
@@ -31,10 +29,10 @@ from base.api_contracts.usage import (
     UsageEvidenceStatus,
     UsageLedgerConflictError,
     UsageLedgerEntry,
-    UsageLedgerWriteError,
 )
 from base.db import Database
 from base.db.rows import aquery_all
+from base.db.scan import has_infrastructure_error, isolated_item
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.db.usage_ledger import read_usage_row, same_sealed_usage, sealed_usage_writer
 from base.lm.pricing.usage_snapshot import UsagePricing
@@ -214,22 +212,8 @@ async def reconcile_usage_page(
 ) -> tuple[int, int]:
     effects = await _pending_usage(pool, machine, after)
     for effect in effects:
-        try:
+        with isolated_item("timeline-usage", f"agent {effect.agent_id} effect {effect.effect_no}"):
             _ = await reconcile_usage_effect(pool, settle, effect)
-        except (TimelineConflictError, UsageLedgerWriteError) as exc:
-            logger.warning(
-                "Timeline usage for agent {} effect {} awaits reconciliation: {}",
-                effect.agent_id,
-                effect.effect_no,
-                type(exc).__name__,
-            )
-        except CheckpointReadError as exc:
-            logger.warning(
-                "Timeline usage for agent {} effect {} skipped this pass: {}",
-                effect.agent_id,
-                effect.effect_no,
-                exc,
-            )
     if len(effects) == MAX_SEAL_EFFECTS:
         return (effects[-1].agent_id, effects[-1].effect_no)
     return (0, 0)
@@ -257,7 +241,9 @@ async def run_usage_worker(
             while True:
                 try:
                     after = await reconcile_usage_page(pool, machine, after, settle)
-                except (DatabaseError, PoolTimeout) as exc:
+                except Exception as exc:
+                    if not has_infrastructure_error(exc):
+                        raise
                     logger.warning("Timeline usage scan deferred: {}", type(exc).__name__)
                 await asyncio.sleep(interval)
     finally:

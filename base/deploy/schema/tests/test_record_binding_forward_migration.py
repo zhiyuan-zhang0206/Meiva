@@ -29,7 +29,8 @@ def test_dequeue_migration_preserves_only_unannounced_refreshes(
     assert marker.compatible_release == "8ff7f242b82ac8ff172a3026a637f1d13b2463af"
     dequeue = "20261205T081400_dequeue-record-refresh-intents"
     input_locations = "20261210T211700_record-input-bindings"
-    assert {marker.name, dequeue, input_locations} <= applied_migration_names(db_conn)
+    observation = "20261210T222230_retryable-scan-observation"
+    assert {marker.name, dequeue, input_locations, observation} <= applied_migration_names(db_conn)
     _ = db_conn.execute("DROP TABLE agent_runtime_usage_receipts")
     _ = db_conn.execute("DROP FUNCTION guard_runtime_usage_receipt()")
     _ = db_conn.execute(
@@ -49,6 +50,7 @@ def test_dequeue_migration_preserves_only_unannounced_refreshes(
                 marker.name,
                 dequeue,
                 input_locations,
+                observation,
             ],
         ),
     )
@@ -62,7 +64,7 @@ def test_dequeue_migration_preserves_only_unannounced_refreshes(
     apply_forward_sql(db_conn, marker, migration)
     binding = _stage_legacy_refreshes(db_conn, agent)
 
-    assert {dequeue, input_locations} <= set(
+    assert {dequeue, input_locations, observation} <= set(
         apply_pending_migrations(
             db_conn,
             machine_name=lambda: "test-runner",

@@ -1,9 +1,8 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 
-from psycopg import Error as DatabaseError
 from psycopg.rows import class_row, scalar_row
-from psycopg_pool import AsyncConnectionPool, PoolTimeout
+from psycopg_pool import AsyncConnectionPool
 
 from base.agents.runtime_events.model import (
     MAX_SEAL_EFFECTS,
@@ -17,10 +16,10 @@ from base.agents.runtime_events.store import (
     mark_publication_missing_evidence,
 )
 from base.agents.to_user.delivery.reference import PublicationKeyConflictError, record_reference
-from base.agents.to_user.delivery.store import DeliveryConflictError
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Clock
 from base.db import Database
+from base.db.scan import has_infrastructure_error, isolated_item
 from base.db.transaction import (
     AsyncConnectionSource,
     ConnectionSource,
@@ -53,26 +52,38 @@ async def reconcile_effects(
         )
         rows = await cur.fetchall()
     verified: list[tuple[int, bytes]] = []
-    for row in rows:
-        try:
-            receipt = await settle(agent_id, row)
-        except PublicationKeyConflictError as exc:
-            async with async_write_transaction(pool) as conn:
-                await mark_publication_missing_evidence(conn, agent_id, row)
-            logger.warning(
-                "Timeline publication for agent {} effect {} conflicts with publication {}",
-                agent_id,
-                row.effect_no,
-                exc.publication_id,
-            )
-            continue
-        if receipt is not None:
-            verified.append((row.effect_no, receipt))
-    if verified:
-        async with async_write_transaction(pool) as conn:
-            for effect_no, digest in verified:
-                await acknowledge(conn, agent_id, kind, effect_no, digest)
+    try:
+        for row in rows:
+            try:
+                receipt = await settle(agent_id, row)
+            except PublicationKeyConflictError as exc:
+                async with async_write_transaction(pool) as conn:
+                    await mark_publication_missing_evidence(conn, agent_id, row)
+                logger.warning(
+                    "Timeline publication for agent {} effect {} conflicts with publication {}",
+                    agent_id,
+                    row.effect_no,
+                    exc.publication_id,
+                )
+                continue
+            if receipt is not None:
+                verified.append((row.effect_no, receipt))
+    except Exception:
+        await _acknowledge_verified(pool, agent_id, kind, verified)
+        raise
+    await _acknowledge_verified(pool, agent_id, kind, verified)
     return len(verified)
+
+
+# meiva:link base/daemon/docs/daemon.md
+async def _acknowledge_verified(
+    pool: AsyncConnectionSource, agent_id: int, kind: EffectKind, verified: list[tuple[int, bytes]]
+) -> None:
+    if not verified:
+        return
+    async with async_write_transaction(pool) as conn:
+        for effect_no, digest in verified:
+            await acknowledge(conn, agent_id, kind, effect_no, digest)
 
 
 def publication_settler(pool: ConnectionSource, clock: Clock, bus: EventBus) -> SettleEffect:
@@ -134,25 +145,23 @@ async def run_publication_worker(
             after = 0
             while True:
                 try:
-                    agents = await _pending_agents(timeline_pool, machine, after, budget)
-                    after = agents[-1] if agents and len(agents) == budget else 0
-                    await _reconcile_agents(timeline_pool, agents, settle)
-                except (DatabaseError, PoolTimeout) as exc:
+                    after = await reconcile_publication_page(
+                        timeline_pool, machine, after, budget, settle
+                    )
+                except Exception as exc:
+                    if not has_infrastructure_error(exc):
+                        raise
                     logger.warning("Timeline publication scan deferred: {}", type(exc).__name__)
                 await asyncio.sleep(interval)
     finally:
         await asyncio.to_thread(publish_pool.close)
 
 
-async def _reconcile_agents(
-    pool: AsyncConnectionSource, agents: list[int], settle: SettleEffect
-) -> None:
+async def reconcile_publication_page(
+    pool: AsyncConnectionSource, machine: str, after: int, budget: int, settle: SettleEffect
+) -> int:
+    agents = await _pending_agents(pool, machine, after, budget)
     for agent in agents:
-        try:
+        with isolated_item("timeline-publications", f"agent {agent}"):
             _ = await reconcile_effects(pool, agent, EffectKind.PUBLICATION, settle)
-        except (DeliveryConflictError, TimelineConflictError) as exc:
-            logger.warning(
-                "Timeline publication for agent {} awaits reconciliation: {}",
-                agent,
-                type(exc).__name__,
-            )
+    return agents[-1] if agents and len(agents) == budget else 0

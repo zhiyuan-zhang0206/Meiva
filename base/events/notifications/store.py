@@ -7,6 +7,8 @@ import psycopg
 from psycopg.rows import class_row
 from psycopg_pool import ConnectionPool
 
+from base.db.rows import query_one
+from base.db.scan import KeysetScan, PendingAge
 from base.db.transaction import write_transaction
 
 _SELECT_LABEL = "SELECT label FROM agents WHERE id = %s"
@@ -27,7 +29,8 @@ _SELECT_UNANNOUNCED = (
     "FROM notification_events WHERE id = %s AND announced_at IS NULL"
 )
 _SELECT_PENDING = (
-    "SELECT id FROM notification_events WHERE announced_at IS NULL ORDER BY id LIMIT %s"
+    "SELECT id FROM notification_events WHERE announced_at IS NULL "
+    "AND id > %s AND id <= %s ORDER BY id LIMIT %s"
 )
 _MARK_ANNOUNCED = (
     "UPDATE notification_events SET announced_at = now() WHERE id = %s AND announced_at IS NULL"
@@ -101,9 +104,25 @@ def mark_announced_sync(pool: ConnectionPool, notification_id: int) -> bool:
         return conn.execute(_MARK_ANNOUNCED, (notification_id,)).rowcount > 0
 
 
-def pending_sync(pool: ConnectionPool, *, limit: int) -> list[int]:
+def pending_sync(pool: ConnectionPool, scan: KeysetScan[int], *, limit: int) -> list[int]:
     with pool.connection() as conn, conn.cursor(row_factory=class_row(_Id)) as cur:
-        rows = cur.execute(_SELECT_PENDING, (limit,)).fetchall()
+        age = query_one(
+            conn,
+            PendingAge,
+            "SELECT GREATEST(EXTRACT(EPOCH FROM statement_timestamp() - "
+            "MIN(created_at)), 0)::float8 AS age_seconds "
+            "FROM notification_events WHERE announced_at IS NULL",
+            (),
+        )
+        scan.oldest_pending_age_seconds = age.age_seconds if age is not None else 0
+        if scan.high is None:
+            high = cur.execute(
+                "SELECT id FROM notification_events WHERE announced_at IS NULL ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if high is None:
+                return []
+            scan.high = high.id
+        rows = cur.execute(_SELECT_PENDING, (scan.after or 0, scan.high, limit)).fetchall()
     return [row.id for row in rows]
 
 

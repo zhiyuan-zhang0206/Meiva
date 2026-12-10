@@ -4,10 +4,12 @@ import asyncio
 
 import psycopg
 import pytest
+from psycopg_pool import PoolTimeout
 
 from base.clock.tests.fakes import system_clock
 from base.daemon import round_loop
 from base.daemon.loop_health import LoopProgress
+from base.db.scan import KeysetScan, isolated_item
 
 # meiva:note
 # Generous ceiling for "the loop made the expected progress": it bounds a genuinely stuck
@@ -27,9 +29,12 @@ async def test_a_round_that_raises_ends_the_loop() -> None:
         await round_loop.run_rounds("t", _progress(), 0.01, one_round)
 
 
-async def test_an_unreachable_database_skips_the_round_and_the_loop_goes_on() -> None:
+@pytest.mark.parametrize("failure", [psycopg.OperationalError, psycopg.InterfaceError])
+async def test_an_unreachable_database_skips_the_round_and_the_loop_goes_on(
+    failure: type[psycopg.Error],
+) -> None:
     progress = _progress()
-    outcomes = [psycopg.OperationalError("db down"), None, None]
+    outcomes = [failure("db down"), None, None]
     seen = 0
     third_started = asyncio.Event()
 
@@ -177,3 +182,52 @@ def test_a_completed_round_clears_the_failure_count() -> None:
         budget.failed(ValueError("a"))
         budget.failed(ValueError("b"))
         budget.succeeded()
+
+
+def test_an_isolated_item_failure_is_logged_and_the_pass_goes_on(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    done: list[int] = []
+    for item in (1, 2, 3):
+        with isolated_item("t", f"item {item}"):
+            if item == 2:
+                raise KeyError("poison")
+            done.append(item)
+
+    assert done == [1, 3]
+    assert [r.getMessage() for r in caplog.records] == [
+        "[t] item 2 skipped this pass: KeyError: 'poison'"
+    ]
+
+
+@pytest.mark.parametrize("error", [psycopg.OperationalError, psycopg.InterfaceError])
+def test_an_infrastructure_failure_leaves_the_item_for_the_pass(
+    error: type[psycopg.Error],
+) -> None:
+    with pytest.raises(error), isolated_item("t", "item 1"):
+        raise error("down")
+
+
+@pytest.mark.parametrize("error", [psycopg.OperationalError, psycopg.InterfaceError, PoolTimeout])
+def test_mixed_exception_group_reaches_round_owner_intact(
+    error: type[psycopg.Error],
+) -> None:
+    original = ExceptionGroup(
+        "worker children",
+        [ValueError("bad item"), ExceptionGroup("child", [error("database unavailable")])],
+    )
+    scan = KeysetScan[int]()
+    with pytest.raises(ExceptionGroup) as caught, isolated_item("test", "item", on_skip=scan.skip):
+        raise original
+    assert caught.value is original
+    assert scan.skipped == 0
+
+
+def test_only_record_errors_in_a_group_count_as_one_skipped_item() -> None:
+    def fail() -> None:
+        raise ExceptionGroup("record", [ValueError("first error"), TypeError("second error")])
+
+    scan = KeysetScan[int]()
+    with isolated_item("test", "item", on_skip=scan.skip):
+        fail()
+    assert scan.skipped == 1

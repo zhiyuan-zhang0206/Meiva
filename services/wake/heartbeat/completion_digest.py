@@ -5,9 +5,8 @@ rows; once an hour has completed, the loop delivers one digest per agent and hou
 a chat inbound (source `system:completion-digest`) and marks the rows.
 
 The delivery key `completion-digest:<agent>:<hour>` makes a crash between the delivery
-and the mark exactly once: the retry meets the existing receipt. Unknown delivery
-errors propagate through this caller to the heartbeat service's
-`TaskGroup`; a later service restart reconciles the same durable key.
+and the mark exactly once: the retry meets the existing receipt. An item failure
+leaves its events pending for the next round.
 """
 
 from __future__ import annotations
@@ -31,6 +30,7 @@ from base.daemon.schedules.completion_notices import (
     prune_delivered_notices,
 )
 from base.db import Database
+from base.db.scan import isolated_item
 from base.events.live.bus import EventBus
 from ops.cluster.rpc import RpcClient
 from ops.lifecycle.delivery import deliver_chat_inbound
@@ -82,23 +82,26 @@ async def flush_once(
     digests = await asyncio.to_thread(_pending, pool, moment)
     delivered = 0
     for digest in digests:
-        delivery = await deliver_chat_inbound(
-            pool,
-            db,
-            bus,
-            digest.agent_id,
-            prepare=lambda _conn, digest=digest: format_digest(
-                agent_id=digest.agent_id,
-                window_start=digest.window_start,
-                notices=digest.notices,
-            ),
-            source=_SOURCE,
-            client_message_id=_digest_key(digest),
-        )
-        if delivery.inbound_id is None:
-            raise RuntimeError("completion-notice digest delivery returned no inbound receipt")
-        await asyncio.to_thread(_mark_delivered, pool, digest, delivery.inbound_id)
-        delivered += 1
+        with isolated_item(
+            "completion-digest", f"agent {digest.agent_id} window {digest.window_start}"
+        ):
+            delivery = await deliver_chat_inbound(
+                pool,
+                db,
+                bus,
+                digest.agent_id,
+                prepare=lambda _conn, digest=digest: format_digest(
+                    agent_id=digest.agent_id,
+                    window_start=digest.window_start,
+                    notices=digest.notices,
+                ),
+                source=_SOURCE,
+                client_message_id=_digest_key(digest),
+            )
+            if delivery.inbound_id is None:
+                raise RuntimeError("completion-notice digest delivery returned no inbound receipt")
+            await asyncio.to_thread(_mark_delivered, pool, digest, delivery.inbound_id)
+            delivered += 1
     await asyncio.to_thread(_prune_delivered, pool, moment - _EVENT_RETENTION)
     return delivered
 
