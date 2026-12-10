@@ -20,7 +20,9 @@ waiting clients before it asks PgBouncer to pause. If a pause exceeds its
 deadline, convergence closes the query connection and issues RESUME on a
 separate, independently bounded admin connection. PgBouncer can process a
 Postgres CancelRequest by resuming the pool while leaving the original PAUSE
-query waiting for a completion reply.
+query waiting for a completion reply. A server ErrorResponse gives a definitive
+result for the PAUSE. An operator's existing pause stays in effect when the
+server rejects another PAUSE.
 
 The new configuration is published after the old pool exits. If the replacement
 fails, convergence tries the previous INI once while holding the convergence

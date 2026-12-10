@@ -205,6 +205,30 @@ def test_a_restart_cannot_replace_a_pooler_holding_a_transaction(
         assert conn.execute("SELECT value FROM pooler_stop_receipt").fetchone() == (5,)
 
 
+def test_restart_refusal_preserves_an_operator_pause(
+    native_pooler: tuple[OwnedPooler, str, str],
+    unit_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    command_machine: MachineIdentityReader,
+) -> None:
+    old, pooled, _ = native_pooler
+    spec = pooler_spec(command_machine, listen_port=old.port, socket_dir=unit_home)
+    previous = old.config.read_bytes()
+    admin_dsn = pooled.replace("/test", "/pgbouncer")
+    with psycopg.connect(admin_dsn, autocommit=True, connect_timeout=2) as admin:
+        _ = admin.execute("PAUSE")
+        paused_state = dict(admin.execute("SHOW STATE").fetchall())
+        assert paused_state["active"] == "no" and paused_state["paused"] == "yes"
+
+        assert pooler.ensure_pgbouncer(spec, host=real_commands_host(), timers=SYSTEM_TIMERS) == 1
+
+        assert "already suspended/paused" in capsys.readouterr().err
+        assert dict(admin.execute("SHOW STATE").fetchall()) == paused_state
+    assert old.identity.live() and not old.stop_requested()
+    assert old.config.read_bytes() == previous
+    assert "RESUME command issued" not in old.config.with_name("pgbouncer.log").read_text()
+
+
 class _TransactionAfterPoolCheck(ManualTimers):
     def __init__(self, client: psycopg.Connection) -> None:
         super().__init__()

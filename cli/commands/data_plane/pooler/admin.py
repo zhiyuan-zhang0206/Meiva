@@ -106,8 +106,11 @@ class PoolerConsole:
                     async with asyncio.timeout(_remaining(deadline)):
                         pause_sent = True
                         _ = await _command(conn, conn.execute("PAUSE", prepare=False))
-            except (TimeoutError, psycopg.OperationalError, asyncio.CancelledError):
-                if pause_sent:
+            except (TimeoutError, psycopg.OperationalError, asyncio.CancelledError) as error:
+                server_rejected = (
+                    isinstance(error, psycopg.Error) and error.diag.sqlstate is not None
+                )
+                if pause_sent and not server_rejected:
                     await self._resume_interrupted_pause(resume_wait_s)
                 raise
 
