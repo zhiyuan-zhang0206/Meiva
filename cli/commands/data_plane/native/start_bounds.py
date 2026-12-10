@@ -56,14 +56,19 @@ PRODUCTION_TUNING = StartTuning()
 # A Postgres or PgBouncer listener can only bind an address the kernel has on an interface;
 # before the private-network interface comes up, binding its address fails with EADDRNOTAVAIL.
 # Probing with a throwaway bind is the portable check.
-def addr_assigned(addr: str) -> bool:
+def require_bind_available(addr: str, port: int) -> None:
     family = socket.AF_INET6 if ":" in addr else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind((addr, port))
+
+
+def addr_assigned(addr: str) -> bool:
     try:
-        with socket.socket(family, socket.SOCK_STREAM) as s:
-            s.bind((addr, 0))
-        return True
+        require_bind_available(addr, 0)
     except OSError:
         return False
+    return True
 
 
 # meiva:note

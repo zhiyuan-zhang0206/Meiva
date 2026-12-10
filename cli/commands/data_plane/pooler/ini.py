@@ -11,8 +11,17 @@ from __future__ import annotations
 
 import configparser
 from dataclasses import dataclass
+from typing import override
 
-__all__ = ["DEFAULT_POOL_SIZE", "IniInputs", "listen_port", "render_ini"]
+__all__ = [
+    "DEFAULT_POOL_SIZE",
+    "IDLE_TRANSACTION_TIMEOUT_S",
+    "IniInputs",
+    "ini_can_reload",
+    "listen_addresses",
+    "listen_port",
+    "render_ini",
+]
 
 # meiva:note
 # `default_pool_size` is the real Postgres backend pool per (database, user) pair. The
@@ -20,10 +29,136 @@ __all__ = ["DEFAULT_POOL_SIZE", "IniInputs", "listen_port", "render_ini"]
 # the client slot budget belongs to the whole fleet's pool maxima, not to this module.
 DEFAULT_POOL_SIZE = 25
 
-# meiva:note
-# libpq and psycopg send these startup parameters; PgBouncer rejects unknown ones unless told
-# to ignore them. Real GUCs (search_path and the like) are deliberately not here.
 _IGNORE_STARTUP_PARAMETERS = "extra_float_digits,options"
+
+# meiva:note
+# A client that stops talking inside a transaction keeps its pooled backend's locks and xmin
+# for as long as the pooler believes it alive (2026-12-11, #9642: a hung, then crashed, remote
+# agent_host held 64 binding rows FOR UPDATE for 55 minutes while every `SKIP LOCKED` scan
+# silently passed them over). `idle_transaction_timeout` covers a live but stuck client; the
+# keepalive covers a vanished host when TCP probes go unanswered. PgBouncer starts the idle
+# timer when the backend reports idle in a transaction (idle_tx). Running SQL follows its
+# statement timeout. Reloaded TCP settings apply when PgBouncer tunes new sockets.
+IDLE_TRANSACTION_TIMEOUT_S = 300
+_TCP_KEEPIDLE_S = 60
+_TCP_KEEPINTVL_S = 10
+_TCP_KEEPCNT = 6
+
+
+# meiva:link cli/commands/data_plane/docs/data-plane-pooler-and-stop.md
+_RELOADABLE_PARAMETERS = frozenset(
+    {
+        "application_name_add_host",
+        "autodb_idle_timeout",
+        "cancel_wait_timeout",
+        "client_idle_timeout",
+        "client_login_timeout",
+        "client_tls13_ciphers",
+        "client_tls_ca_file",
+        "client_tls_cert_file",
+        "client_tls_ciphers",
+        "client_tls_dheparams",
+        "client_tls_ecdhcurve",
+        "client_tls_key_file",
+        "client_tls_protocols",
+        "client_tls_sslmode",
+        "default_pool_size",
+        "dns_max_ttl",
+        "dns_nxdomain_ttl",
+        "dns_zone_check_period",
+        "idle_transaction_timeout",
+        "ignore_startup_parameters",
+        "log_connections",
+        "log_disconnections",
+        "log_pooler_errors",
+        "log_stats",
+        "logfile",
+        "max_client_conn",
+        "max_db_client_connections",
+        "max_db_connections",
+        "max_packet_size",
+        "max_prepared_statements",
+        "max_user_client_connections",
+        "max_user_connections",
+        "min_pool_size",
+        "peer_id",
+        "pool_mode",
+        "query_timeout",
+        "query_wait_notify",
+        "query_wait_timeout",
+        "reserve_pool_size",
+        "reserve_pool_timeout",
+        "sbuf_loopcnt",
+        "scram_iterations",
+        "server_check_delay",
+        "server_check_query",
+        "server_connect_timeout",
+        "server_fast_close",
+        "server_idle_timeout",
+        "server_lifetime",
+        "server_login_retry",
+        "server_reset_query",
+        "server_reset_query_always",
+        "server_round_robin",
+        "server_tls13_ciphers",
+        "server_tls_ca_file",
+        "server_tls_cert_file",
+        "server_tls_ciphers",
+        "server_tls_key_file",
+        "server_tls_protocols",
+        "server_tls_sslmode",
+        "stats_period",
+        "suspend_timeout",
+        "syslog",
+        "syslog_facility",
+        "syslog_ident",
+        "tcp_defer_accept",
+        "tcp_keepalive",
+        "tcp_keepcnt",
+        "tcp_keepidle",
+        "tcp_keepintvl",
+        "tcp_socket_buffer",
+        "tcp_user_timeout",
+        "transaction_timeout",
+        "verbose",
+    }
+)
+
+_RELOAD_PRESERVES_IF_OMITTED = {"client_tls13_ciphers", "server_tls13_ciphers", "verbose"}
+
+
+class _CaseSensitiveIni(configparser.ConfigParser):
+    @override
+    def optionxform(self, optionstr: str) -> str:
+        return optionstr
+
+
+def ini_can_reload(current: bytes, desired: bytes) -> bool:
+    def sections(body: bytes) -> dict[str, dict[str, str]]:
+        parser = _CaseSensitiveIni(interpolation=None, delimiters=("=",))
+        parser.read_string(body.decode())
+        parsed = {name: dict(parser[name]) for name in parser.sections()}
+        if parser.defaults() or any(
+            "\n" in value for options in parsed.values() for value in options.values()
+        ):
+            raise ValueError("unsupported managed ini syntax")
+        return parsed
+
+    try:
+        before, after = sections(current), sections(desired)
+    except (configparser.Error, ValueError):
+        return False
+    old_options = before.pop("pgbouncer", None)
+    new_options = after.pop("pgbouncer", None)
+    if old_options is None or new_options is None or before != after:
+        return False
+    changed = {
+        key
+        for key in old_options.keys() | new_options.keys()
+        if old_options.get(key) != new_options.get(key)
+    }
+    removed = old_options.keys() - new_options.keys()
+    return changed <= _RELOADABLE_PARAMETERS and not (removed & _RELOAD_PRESERVES_IF_OMITTED)
 
 
 # meiva:note
@@ -48,6 +183,7 @@ class IniInputs:
     max_client_conn: int
     admin_user: str
     statement_timeout_sql: str
+    idle_transaction_timeout_s: int = IDLE_TRANSACTION_TIMEOUT_S
 
 
 # meiva:note
@@ -92,6 +228,11 @@ def render_ini(inputs: IniInputs) -> str:
             f"ignore_startup_parameters = {_IGNORE_STARTUP_PARAMETERS}",
             f"admin_users = {inputs.admin_user}",
             f"stats_users = {inputs.admin_user}",
+            f"idle_transaction_timeout = {inputs.idle_transaction_timeout_s}",
+            "tcp_keepalive = 1",
+            f"tcp_keepidle = {_TCP_KEEPIDLE_S}",
+            f"tcp_keepintvl = {_TCP_KEEPINTVL_S}",
+            f"tcp_keepcnt = {_TCP_KEEPCNT}",
             "log_connections = 0",
             "log_disconnections = 0",
             f"logfile = {inputs.logfile}",
@@ -114,3 +255,15 @@ def listen_port(text: str) -> int:
     if not 0 < port < 65536:
         raise ValueError("invalid owned PgBouncer listen port")
     return port
+
+
+def listen_addresses(text: str) -> tuple[str, ...]:
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(text)
+        addresses = tuple(parser["pgbouncer"]["listen_addr"].replace(",", " ").split())
+        if "127.0.0.1" in addresses and not {"*", "0.0.0.0", "::"}.intersection(addresses):  # noqa: S104
+            return addresses
+    except (configparser.Error, KeyError, ValueError):
+        raise ValueError("invalid owned PgBouncer listen addresses") from None
+    raise ValueError("invalid owned PgBouncer listen addresses")

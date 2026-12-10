@@ -17,10 +17,13 @@ import os
 import signal
 import socket
 import stat
+import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import psutil
 import psycopg
@@ -29,12 +32,14 @@ import pytest
 from base.clock import SYSTEM_TIMERS
 from base.cluster import port_preflight
 from base.cluster.dataplane import pooler as pooler_files
+from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig
+from base.cluster.dataplane.pg_tools import throwaway_postgres
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.deploy.tests.containers import free_port
 from base.host.db_authority.delivery import POOLER_ADMIN
-from base.host.system.tests.fake_commands import real_commands_host
-from base.native_process.ownership import OwnedProcess
+from base.host.private_storage import write_private_bytes
+from base.host.system.tests.fake_commands import fake_host, real_commands_host
 from base.paths import meiva_home
 from cli.commands.data_plane import pgbouncer
 from cli.commands.data_plane.tests.native_processes import (
@@ -42,7 +47,6 @@ from cli.commands.data_plane.tests.native_processes import (
     kill_pooler,
     owned_pooler,
     pooler_spec,
-    sleeping_child,
 )
 from cli.database.tests.command_inputs import command_machine as command_machine
 from cli.database.tests.command_inputs import command_runtime as command_runtime
@@ -137,7 +141,90 @@ def test_an_unchanged_running_pooler_is_reloaded_and_keeps_its_process(
     assert "already running" in capsys.readouterr().out
     assert owned_pooler(unit_home) == first
     log = (unit_home / "pgbouncer" / "pgbouncer.log").read_text()
-    assert "SIGHUP" in log, "the pooler was told to re-read its configuration"
+    assert "RELOAD command issued" in log, "the pooler was told to re-read its configuration"
+
+
+def _start_pooler_before_idle_tuning(
+    unit_home: Path, command_machine: MachineIdentityReader, direct: str
+) -> pgbouncer.PoolerSpec:
+    pg_port = urlsplit(direct).port
+    assert pg_port is not None
+    with psycopg.connect(direct, autocommit=True) as pg:
+        pg.execute("CREATE TABLE reload_receipt (id int)")
+        socket_row = pg.execute("SHOW unix_socket_directories").fetchone()
+        assert socket_row is not None
+    port = free_port()
+    users = f'"{POOLER_ADMIN}" "{ADMIN_PASSWORD}"\n"meiva" "fixture-only"\n'.encode()
+    spec = pooler_spec(
+        command_machine, listen_port=port, socket_dir=Path(str(socket_row[0])), userlist=users
+    )
+    spec = replace(
+        spec,
+        shape=replace(
+            spec.shape, pg_port=pg_port, db_name="meiva_citest", idle_transaction_timeout_s=2
+        ),
+    )
+    ini = pooler_files.ini_path(unit_home)
+    desired = pgbouncer.render_ini(spec.shape, home=unit_home)
+    previous = (
+        "\n".join(
+            line
+            for line in desired.splitlines()
+            if not line.startswith(("idle_transaction_timeout", "tcp_keep"))
+        )
+        + "\n"
+    )
+    write_private_bytes(pgbouncer.userlist_path(unit_home), users)
+    write_private_bytes(ini, previous.encode())
+    subprocess.run([spec.binary, "-d", str(ini)], check=True, capture_output=True, timeout=5)
+    deadline = time.monotonic() + 5
+    while not pooler_files.admin_reachable(port, ADMIN_PASSWORD):
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    return spec
+
+
+def test_reload_applies_idle_limit_to_an_existing_orphaned_transaction(
+    unit_home: Path,
+    command_machine: MachineIdentityReader,
+    throwaway_config: ThrowawayConfig,
+) -> None:
+    with throwaway_postgres(config=throwaway_config) as direct:
+        spec = _start_pooler_before_idle_tuning(unit_home, command_machine, direct)
+        port = spec.shape.listen_port
+        ini = pooler_files.ini_path(unit_home)
+        first = owned_pooler(unit_home)
+        assert first is not None
+        pooled = f"postgresql://meiva:fixture-only@127.0.0.1:{port}/meiva_citest"
+        admin_dsn = f"postgresql://{POOLER_ADMIN}:{ADMIN_PASSWORD}@127.0.0.1:{port}/pgbouncer"
+        with closing(psycopg.connect(pooled)) as orphan:
+            orphan.execute("INSERT INTO reload_receipt VALUES (1)")
+            assert (
+                pgbouncer.ensure_pgbouncer(
+                    spec,
+                    host=real_commands_host(),
+                    timers=SYSTEM_TIMERS,
+                    reload_only=True,
+                )
+                == 0
+            )
+            assert owned_pooler(unit_home) == first
+            assert not (ini.parent / "stop-intent.json").exists()
+            with psycopg.connect(admin_dsn, autocommit=True) as admin:
+                values = {row[0]: row[1] for row in admin.execute("SHOW CONFIG")}
+                assert values["idle_transaction_timeout"] == "2"
+                assert [
+                    values[key]
+                    for key in ("tcp_keepalive", "tcp_keepidle", "tcp_keepintvl", "tcp_keepcnt")
+                ] == ["1", "60", "10", "6"]
+            with psycopg.connect(pooled, autocommit=True, connect_timeout=2) as fresh:
+                assert fresh.execute("SELECT 1").fetchone() == (1,)
+                fresh.execute("BEGIN")
+                fresh.execute("SELECT pg_sleep(3)")
+                fresh.execute("COMMIT")
+                assert fresh.execute("SELECT count(*) FROM reload_receipt").fetchone() == (0,)
+            with pytest.raises(psycopg.Error, match="idle transaction timeout"):
+                orphan.execute("COMMIT")
 
 
 # meiva:note
@@ -161,6 +248,20 @@ def test_a_changed_userlist_restarts_the_pooler_instead_of_reloading_it(
     extra = f'"{POOLER_ADMIN}" "{ADMIN_PASSWORD}"\n"meiva_g1_runner" "other"\n'.encode()
 
     changed = pooler_spec(command_machine, listen_port=port, socket_dir=unit_home, userlist=extra)
+    path = pgbouncer.userlist_path(unit_home)
+    original = path.read_bytes()
+    assert (
+        pgbouncer.ensure_pgbouncer(
+            changed,
+            host=real_commands_host(),
+            timers=SYSTEM_TIMERS,
+            reload_only=True,
+        )
+        == 1
+    )
+    assert path.read_bytes() == original
+    assert owned_pooler(unit_home) == first
+
     assert pgbouncer.ensure_pgbouncer(changed, host=real_commands_host(), timers=SYSTEM_TIMERS) == 0
 
     assert "a reload never revokes" in capsys.readouterr().out
@@ -168,6 +269,93 @@ def test_a_changed_userlist_restarts_the_pooler_instead_of_reloading_it(
     assert second is not None and second.live() and second != first
     assert not first.live(), "the old process was ended, not reloaded"
     assert b"meiva_g1_runner" in (unit_home / "pgbouncer" / "userlist.txt").read_bytes()
+
+
+def test_a_listen_port_change_restarts_the_owned_pool_on_the_new_port(
+    unit_home: Path, command_machine: MachineIdentityReader
+) -> None:
+    old = pooler_spec(command_machine, listen_port=free_port(), socket_dir=unit_home)
+    host = real_commands_host()
+    assert pgbouncer.ensure_pgbouncer(old, host=host, timers=SYSTEM_TIMERS) == 0
+    first = owned_pooler(unit_home)
+    assert first is not None
+    port = free_port()
+    desired = replace(old, shape=replace(old.shape, listen_port=port))
+    assert pgbouncer.ensure_pgbouncer(desired, host=host, timers=SYSTEM_TIMERS) == 0
+    assert not first.live()
+    assert pooler_files.admin_reachable(port, ADMIN_PASSWORD)
+
+
+@pytest.mark.parametrize(
+    "failure", ["exit", "changed_credentials", "live_replacement", "old_port_taken"]
+)
+def test_failed_replacement_restores_only_an_available_previous_endpoint(
+    unit_home: Path,
+    command_machine: MachineIdentityReader,
+    throwaway_config: ThrowawayConfig,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
+    with (
+        throwaway_postgres(config=throwaway_config) as direct,
+        closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as occupied,
+    ):
+        old = _start_pooler_before_idle_tuning(unit_home, command_machine, direct)
+        _assert_replacement_failure(old, occupied, failure, capsys)
+
+
+def _assert_replacement_failure(
+    old: pgbouncer.PoolerSpec,
+    occupied: socket.socket,
+    failure: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    before = owned_pooler(old.home)
+    assert before is not None
+    ini = pooler_files.ini_path(old.home)
+    previous = ini.read_bytes()
+    port = free_port()
+    desired = replace(old, shape=replace(old.shape, listen_port=port))
+    if failure == "changed_credentials":
+        desired = replace(desired, userlist=old.userlist + b'"new_user" "fixture-only"\n')
+    calls: list[bytes] = []
+    real = real_commands_host()
+
+    def launch(argv: Sequence[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(ini.read_bytes())
+        if len(calls) > 1 or failure == "live_replacement":
+            actual = real.run(
+                argv, capture_output=True, text=True, timeout=5, env=dict(old.daemon_env)
+            )
+            assert actual.returncode == 0, actual.stderr
+            if len(calls) > 1:
+                return actual
+        if failure == "old_port_taken":
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            occupied.bind(("127.0.0.1", old.shape.listen_port))
+            occupied.listen()
+        return subprocess.CompletedProcess(argv, 1, "", "injected replacement launch failure")
+
+    assert (
+        pgbouncer.ensure_pgbouncer(
+            desired,
+            host=fake_host(commands=launch),
+            timers=SYSTEM_TIMERS,
+        )
+        == 1
+    )
+    assert not before.live()
+    err = capsys.readouterr().err
+    assert "injected replacement launch failure" in err
+    if failure == "exit":
+        assert len(calls) == 2 and calls[-1] == previous == ini.read_bytes()
+        assert "Previous PgBouncer endpoint" in err
+        dsn = f"postgresql://meiva:fixture-only@127.0.0.1:{old.shape.listen_port}/meiva_citest"
+        with psycopg.connect(dsn, connect_timeout=2) as client:
+            assert client.execute("SELECT 1").fetchone() == (1,)
+    else:
+        assert len(calls) == 1 and calls[0] == ini.read_bytes()
+        assert "PgBouncer recovery refused" in err
 
 
 # meiva:note
@@ -314,25 +502,6 @@ def test_the_pooler_daemon_is_born_with_exactly_the_environment_it_is_given(
     seen = psutil.Process(owner.pid).environ()
     assert seen["PATH"] == "/usr/bin:/bin" and seen["LANG"] == "C.UTF-8"
     assert not [name for name in seen if name.startswith("MEIVA_")]
-
-
-# meiva:note
-# A reload never signals a birth other than the one observed: the pid may name a stranger now.
-# The recorded birth here is a real running process whose start identity was altered, and the
-# process is not signalled (SIGHUP would end it).
-def test_a_reload_refuses_a_birth_that_is_not_the_recorded_one() -> None:
-    with sleeping_child() as child:
-        real = OwnedProcess.capture(psutil.Process(child.pid))
-        replaced = OwnedProcess(
-            real.pid,
-            real.birth + 1,
-            real.starttime + 1 if real.starttime is not None else None,
-        )
-
-        with pytest.raises(RuntimeError, match="identity changed before reload"):
-            pgbouncer.reload_pooler(replaced)
-
-        assert real.live(), "the recorded process was not signalled"
 
 
 # meiva:note

@@ -8,17 +8,12 @@
 # `execute_completion` runs any plan or prefix of one, so a test can stop a birth between two steps
 # without replacing a function.
 #
-# Everything here that names a home takes it as a value, except the pooler's files
-# (`pgbouncer.ini`, `userlist.txt`, the pidfile and the log): they live under the process's
-# `meiva_home()` because `base/cluster/dataplane/pooler.py` derives them from it. So
-# `ensure_pooler` renders the userlist for `home` but writes it under the process home, and
-# `stop_pgbouncer` and the maintenance stop find the pooler there too. Those paths move to `home`
-# when base's `pooler.*` functions take it.
 # meiva:link cli/commands/data_plane/docs/data-plane-pooler-and-stop.md
 
 from __future__ import annotations
 
 import random
+import sys
 from collections.abc import Generator, Mapping, MutableMapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -48,7 +43,7 @@ from cli.commands.converge.health_preflight import probe_postgres, probe_redis
 from cli.commands.data_plane import cluster_instance as instance
 from cli.commands.data_plane import pgbouncer
 from cli.commands.data_plane.bringup import db_endpoint, prepare_memory_vectors
-from cli.commands.data_plane.config import DataPlaneConfig
+from cli.commands.data_plane.config import DataPlaneConfig, data_plane_config_from_boot
 from cli.commands.data_plane.instance.storage_plan import (
     ActivateGeneration,
     AdmitGeneration,
@@ -71,7 +66,7 @@ from cli.commands.data_plane.instance.storage_plan import (
 )
 from cli.commands.data_plane.native import start_bounds
 from cli.database import OperatorDatabaseFactory
-from cli.database.runtime import OsRandom
+from cli.database.runtime import CommandRuntime, OsRandom
 from cli.start_identity import mark_phase, needs_provision
 
 # meiva:note
@@ -94,7 +89,7 @@ def admin_session(
 
 
 # meiva:note
-# Serve exactly `generation` through the owned pooler (restart on change).
+# Serve exactly `generation` through the owned pooler.
 def ensure_pooler(
     config: DataPlaneConfig,
     rec: ClusterRecord,
@@ -107,6 +102,7 @@ def ensure_pooler(
     macos: bool,
     timers: Timers,
     environ: Mapping[str, str],
+    reload_only: bool = False,
 ) -> None:
     if not config.pgbouncer_enabled:
         return
@@ -127,9 +123,45 @@ def ensure_pooler(
         macos=macos,
         bind_wait_s=start_bounds.BIND_WAIT_TIMEOUT_S,
     )
-    rc = pgbouncer.ensure_pgbouncer(spec, host=host, timers=timers)
+    rc = pgbouncer.ensure_pgbouncer(spec, host=host, timers=timers, reload_only=reload_only)
     if rc:
         raise RuntimeError("pooler did not become ready")
+
+
+def cmd_converge_pooler(*, command: CommandRuntime) -> int:
+    if "gateway" not in command.machine.role():
+        print("meiva converge --pooler requires the gateway host.", file=sys.stderr)
+        return 1
+    home = command.home
+    config = data_plane_config_from_boot(command.config)
+    if config.is_remote or not config.pgbouncer_enabled:
+        print("meiva converge --pooler requires a local, enabled PgBouncer.", file=sys.stderr)
+        return 1
+    try:
+        record = cluster.get_record(home)
+        generation = ledger.require_ledger(home).active
+        if record is None or generation is None:
+            print(
+                "meiva converge --pooler requires an initialized local data plane.", file=sys.stderr
+            )
+            return 1
+        ensure_pooler(
+            config,
+            record,
+            cluster.db_identity(config.db_url),
+            home,
+            generation,
+            host=command.host,
+            machine=command.machine,
+            macos=command.host.platform.system == "darwin",
+            timers=command.timers,
+            environ=command.config.process_environment(),
+            reload_only=True,
+        )
+    except RuntimeError as error:
+        print(f"meiva converge --pooler: {error}", file=sys.stderr)
+        return 1
+    return 0
 
 
 # meiva:note

@@ -99,11 +99,26 @@ class PoolerText:
     def stop_survived(self, pid: int) -> str:
         return (
             f"  ✗ could not stop the running pooler (pid {pid}) — it survived the "
-            "graceful stop; custody retained, not starting a second pooler on the same port"
+            "graceful stop after quiescing. Check the pooler log and retry the start once "
+            f"the old process exits. Log: {self.logfile}"
         )
 
-    def admin_refused(self) -> str:
-        return f"  ✗ pgbouncer (127.0.0.1:{self.listen_port}) refused its admin credential"
+    def restart_refused(self, reason: str) -> str:
+        return (
+            f"  ✗ could not stop the running pooler safely: {reason}. "
+            "Finish outstanding queries and commit or roll back open transactions. "
+            "Resolve orphaned transactions through the database operator, then retry the start."
+        )
+
+    def reload_refused(self, reason: str) -> str:
+        return f"  ✗ PgBouncer RELOAD failed: {reason}. Check {self.logfile} and retry."
+
+    def reload_requires_restart(self) -> str:
+        return (
+            "  ✗ Live activation requires an accepting, fully bound PgBouncer "
+            "and reloadable changes. Use a gateway start that prepares the data plane "
+            "during a maintenance window if the pool needs replacement."
+        )
 
     def reloaded(self) -> str:
         return f"  ✓ pgbouncer already running (127.0.0.1:{self.listen_port}), reloaded"

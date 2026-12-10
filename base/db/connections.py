@@ -7,6 +7,8 @@ from typing import TypedDict
 from urllib.parse import urlsplit
 
 import psycopg
+from psycopg.conninfo import make_conninfo
+from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool, ConnectionPool
 
 from base.db.code_version_gate import ProcessDbGate
@@ -352,12 +354,35 @@ def connect_url(
     connect_timeout: int = PG_KEEPALIVE_KWARGS["connect_timeout"],
     dial: Callable[..., psycopg.Connection] = psycopg.connect,
 ) -> psycopg.Connection:
-    _refuse_placeholder(url)
-    transport: dict[str, object] = {
-        **_transport_kwargs(url, unbounded=unbounded),
-        "connect_timeout": connect_timeout,
-    }
+    transport = _explicit_target_transport(
+        url, unbounded=unbounded, connect_timeout=connect_timeout
+    )
     return dial(url, autocommit=autocommit, prepare_threshold=None, **transport)
+
+
+async def connect_url_async(
+    url: str,
+    *,
+    autocommit: bool = False,
+    unbounded: bool = False,
+    connect_timeout: int = PG_KEEPALIVE_KWARGS["connect_timeout"],
+) -> psycopg.AsyncConnection[TupleRow]:
+    transport = _explicit_target_transport(
+        url, unbounded=unbounded, connect_timeout=connect_timeout
+    )
+    target = make_conninfo(url, **{key: str(value) for key, value in transport.items()})
+    return await psycopg.AsyncConnection.connect(
+        target, autocommit=autocommit, prepare_threshold=None
+    )
+
+
+def _explicit_target_transport(
+    url: str, *, unbounded: bool, connect_timeout: int
+) -> PgKeepaliveKwargs | PgStatementKwargs:
+    _refuse_placeholder(url)
+    transport = _transport_kwargs(url, unbounded=unbounded).copy()
+    transport["connect_timeout"] = connect_timeout
+    return transport
 
 
 def _transport_kwargs(url: str, *, unbounded: bool) -> PgKeepaliveKwargs | PgStatementKwargs:
