@@ -16,6 +16,10 @@ METRIC_DISPOSITION: dict[str, dict[str, Literal["counter", "histogram", "gauge"]
         "checkpoints_bytes": "gauge",
         "writes_bytes": "gauge",
     },
+    "claude_auth_keepalive_round": {
+        "slot_timestamp_seconds": "gauge",
+        "login_expiry_timestamp_seconds": "gauge",
+    },
     "event_log_drop": {"last_dropped_at": "gauge"},
     "gateway_latency": {"count": "counter"},
     "llm_usage": {"latency_ms": "histogram"},
@@ -106,6 +110,10 @@ def select_metric_attributes(
         return attrs
     if event_name == "recovery_drill_status" and attributes.get("drill") == "logical_dump":
         return {"drill": "logical_dump"}
+    if event_name == "claude_auth_keepalive_round" and attributes.get("status") == "failed":
+        reason = attributes.get("reason")
+        if isinstance(reason, str):
+            return {"reason": reason}
     if event_name in {"root_health_expected", "root_health_tick"}:
         home_id = attributes.get("home_id")
         if (

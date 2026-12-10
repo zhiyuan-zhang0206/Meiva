@@ -339,6 +339,45 @@ def test_metrics_resource_carries_cluster(tmp_path: Path) -> None:
     assert resource.attributes["cluster"] == ".meiva-preview"
 
 
+def test_claude_keepalive_exports_round_and_expiry_gauges(otlp_backend: OtlpFixture) -> None:
+    backend, _, metric_reader = otlp_backend
+    backend.export_batch(
+        [
+            otlp_test_event(
+                event_name="claude_auth_keepalive_round",
+                attributes={
+                    "status": "failed",
+                    "reason": "not_logged_in",
+                    "slot_timestamp_seconds": 100.0,
+                    "login_expiry_timestamp_seconds": 0.0,
+                },
+            ),
+            otlp_test_event(
+                event_name="claude_auth_keepalive_round",
+                attributes={
+                    "status": "skipped",
+                    "reason": "oauth_token_configured",
+                    "slot_timestamp_seconds": 200.0,
+                    "login_expiry_timestamp_seconds": 0.0,
+                },
+            ),
+        ]
+    )
+    backend.flush()
+
+    metrics = collected_metrics(metric_reader)
+    prefix = "meiva_claude_auth_keepalive_round_"
+    slot = metrics[prefix + "slot_timestamp"]
+    expiry = metrics[prefix + "login_expiry_timestamp"]
+    assert slot.unit == expiry.unit == "s"
+    assert {p.value: dict(p.attributes or {}) for p in slot.data.data_points} == {
+        100.0: {"reason": "not_logged_in"},
+        200.0: {},
+    }
+    assert len(expiry.data.data_points) == 2
+    assert all(p.value == 0.0 for p in expiry.data.data_points)
+
+
 def test_root_health_tick_uses_latest_timestamp_gauge(otlp_backend: OtlpFixture) -> None:
     backend, _, metric_reader = otlp_backend
     backend.export_batch(

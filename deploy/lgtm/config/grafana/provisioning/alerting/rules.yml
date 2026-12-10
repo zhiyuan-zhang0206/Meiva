@@ -6161,6 +6161,153 @@ groups:
                   query:
                     params: [C]
 
+      # Seven hours bridges the six-hour cron cadence with room for schedule and ingestion delay.
+      # Use the newest round per machine so a successful or skipped round clears a failure.
+      - uid: meiva-ops-claude-keepalive-failed
+        title: "Claude Code keepalive failed"
+        condition: D
+        for: 0m
+        keepFiringFor: *recovery-window
+        missing_series_evals_to_resolve: *missing-evals
+        noDataState: OK
+        execErrState: OK
+        labels:
+          severity: error
+          ruleUID: meiva-ops-claude-keepalive-failed
+          metric: claude_keepalive_failed
+          event_name: claude_auth_keepalive_round
+          team: meiva-ops
+        annotations:
+          summary: >-
+            {{ $labels.machine }}: Claude Code keepalive failed ({{ if eq $labels.reason "not_logged_in" }}not logged in{{
+            else if eq $labels.reason "login_expired" }}login expired{{
+            else if eq $labels.reason "claude_not_found" }}claude executable missing; install Claude Code first{{
+            else if eq $labels.reason "timeout" }}command timed out{{
+            else }}{{ $labels.reason }}{{ end }}).
+            Run claude auth login on this machine or configure the cluster's CLAUDE_CODE_OAUTH_TOKEN.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            queryType: ""
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: >-
+                max by (machine, reason) (
+                  topk by (machine) (1, last_over_time(meiva_claude_auth_keepalive_round_slot_timestamp_seconds[7h]))
+                  and last_over_time(meiva_claude_auth_keepalive_round_slot_timestamp_seconds{reason!=""}[7h])
+                )
+              instant: true
+              range: false
+            relativeTimeRange:
+              from: 25200
+              to: 0
+          - refId: C
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: C
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: D
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: D
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: threshold
+              expression: C
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+
+      # Recompute the countdown at evaluation time. Join the expiry to the latest round before
+      # dropping the process instance labels so a new zero expiry clears an older warning.
+      - uid: meiva-ops-claude-keepalive-expiring
+        title: "Claude Code login expiring"
+        condition: D
+        for: 0m
+        keepFiringFor: *recovery-window
+        missing_series_evals_to_resolve: *missing-evals
+        noDataState: OK
+        execErrState: OK
+        labels:
+          severity: warning
+          ruleUID: meiva-ops-claude-keepalive-expiring
+          metric: claude_keepalive_expiring
+          event_name: claude_auth_keepalive_round
+          team: meiva-ops
+        annotations:
+          summary: >-
+            {{ $labels.machine }}: Claude Code login {{ if le $values.C.Value 0.0 }}has reached its last reported expiry{{
+            else }}expires in {{ humanizeDuration $values.C.Value }}{{ end }}.
+            Run claude auth login on this machine or configure the cluster's CLAUDE_CODE_OAUTH_TOKEN.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            queryType: ""
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: >-
+                (
+                  max by (machine) (
+                    last_over_time(meiva_claude_auth_keepalive_round_login_expiry_timestamp_seconds[7h])
+                    and topk by (machine) (1, last_over_time(meiva_claude_auth_keepalive_round_slot_timestamp_seconds[7h]))
+                  ) > 0
+                ) - time()
+              instant: true
+              range: false
+            relativeTimeRange:
+              from: 25200
+              to: 0
+          - refId: C
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: C
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: D
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: D
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: threshold
+              expression: C
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [172800]
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+
       # ── R27: alert-pipeline watchdog (synthetic, always firing) ──
       # meiva:note
       # The heartbeat half of the alert path's dead-man switch. It fires on every evaluation
