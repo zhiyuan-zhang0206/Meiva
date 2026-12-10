@@ -136,7 +136,7 @@ describe("RuntimeTimelineStore", () => {
     const fault = {
       ...row("3", "0000000000000000003:~", "fault"),
       body_state: "available" as const,
-      body: { type: "fault" as const, code: "execution" as const, reason: "Turn failed" },
+      body: { type: "fault" as const, status: "failed" as const, code: "execution" as const, reason: "Turn failed" },
     };
     const reasoning = row("4", "0000000000000000002:0000000000000000004", "reasoning");
     const tool = row("5", "0000000000000000002:0000000000000000005", "tool_call");
