@@ -14,7 +14,9 @@ from base.agents.history.transcript_timeline.record.quote import RecordQuoteQuer
 from base.agents.history.transcript_timeline.sent import quoted_inbound_matches
 from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
 from base.clock.tests.manual_timers import ManualTimers
+from base.db.scan import KeysetScan
 from base.db.tests.identity_rows import create_agent
+from base.events.live.bus import EventBus
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
@@ -31,6 +33,10 @@ from base.lm.harness.session.transcript.record_file import RecordFile, UnreadRow
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.runtime_incarnation import RuntimeIncarnation
+from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
+    RefreshKey,
+    announce_refreshes,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
     ReadBudget,
@@ -232,6 +238,54 @@ async def _repair_worker(
     return owner, binding, OwnerRecordRecovery(scanner, _no_effect, uuid4)
 
 
+async def test_refresh_scan_advances_past_a_page_of_failed_acknowledgements(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    event_bus: EventBus,
+    tmp_path: Path,
+) -> None:
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, _source: PreparedSource
+    ) -> TimelineSeal:
+        return TimelineSeal()
+
+    path = tmp_path / "rollout.jsonl"
+    path.touch()
+    _, binding, _ = await _repair_worker(db_conn, aops_pool, path, "codex", project)
+    _ = db_conn.execute(
+        "INSERT INTO runtime_record_refresh_intents (binding_id,source_kind,source_key,created_at) "
+        "SELECT %s,'record',key,now()-interval '10 minutes' FROM unnest(%s::text[]) AS key",
+        (binding.binding_id, ["a-poison", "b-poison", "c-healthy"]),
+    )
+    _ = db_conn.execute("""
+        CREATE FUNCTION reject_one_refresh_ack() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE check_violation USING MESSAGE = 'refresh intent cannot be acknowledged';
+        END; $$;
+        CREATE TRIGGER reject_one_refresh_ack BEFORE DELETE ON runtime_record_refresh_intents
+        FOR EACH ROW WHEN (OLD.source_key IN ('a-poison','b-poison'))
+        EXECUTE FUNCTION reject_one_refresh_ack();
+        """)
+    db_conn.commit()
+    scan = KeysetScan[RefreshKey]()
+    try:
+        await announce_refreshes(aops_pool, event_bus, binding.machine, 2, scan)
+        assert scan.skipped == 2
+        assert scan.oldest_pending_age_seconds >= 600
+        assert scan.after == (binding.binding_id, RECORD, "b-poison")
+        await announce_refreshes(aops_pool, event_bus, binding.machine, 2, scan)
+        assert scan.after is None
+        assert db_conn.execute(
+            "SELECT source_key FROM runtime_record_refresh_intents WHERE binding_id=%s ORDER BY 1",
+            (binding.binding_id,),
+        ).fetchall() == [("a-poison",), ("b-poison",)]
+    finally:
+        db_conn.rollback()
+        _ = db_conn.execute("DROP TRIGGER reject_one_refresh_ack ON runtime_record_refresh_intents")
+        _ = db_conn.execute("DROP FUNCTION reject_one_refresh_ack()")
+        db_conn.commit()
+
+
 async def _no_effect(
     _conn: psycopg.AsyncConnection, _prepared: PreparedSource, _rows: tuple[SourceCandidate, ...]
 ) -> tuple[str, ...]:
@@ -264,6 +318,16 @@ async def test_moving_a_unique_digest_retires_its_previous_byte_witness(
 
     owner, binding, worker = await _repair_worker(db_conn, aops_pool, path, "codex", project)
     await worker.recover(owner, binding.machine)
+    assert await worker.scanner.wake_ids(binding.machine) == []
+
+    path.unlink()
+    path.mkdir()
+    assert await worker.scanner.wake_ids(binding.machine) == [binding.agent_id]
+    path.rmdir()
+    path.symlink_to(path.name)
+    assert await worker.scanner.wake_ids(binding.machine) == [binding.agent_id]
+    path.unlink()
+
     suffix = b""
     for step in range(1, reanchors + 1):
         suffix += _line({"ordinal": step})

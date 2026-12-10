@@ -4167,6 +4167,70 @@ groups:
                   query:
                     params: [C]
 
+      - uid: meiva-ops-retryable-scan-backlog
+        title: "Retryable scan backlog older than five minutes"
+        condition: D
+        for: 0m
+        keepFiringFor: *recovery-window
+        missing_series_evals_to_resolve: *missing-evals
+        noDataState: OK
+        execErrState: OK
+        labels:
+          severity: warning
+          ruleUID: meiva-ops-retryable-scan-backlog
+          metric: retryable_scan_oldest_pending_age
+          team: meiva-ops
+        annotations:
+          summary: "{{ $labels.queue }} on {{ $labels.machine }} has overdue pending work"
+          description: >-
+            The oldest eligible record has waited more than five minutes. Inspect the
+            retryable_scan skipped counter and the item failures in the worker log.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            queryType: ""
+            model:
+              refId: A
+              datasource:
+                type: prometheus
+                uid: prometheus
+              editorMode: code
+              expr: max by (machine, queue) (meiva_retryable_scan_oldest_pending_age_seconds)
+              instant: true
+              range: false
+            relativeTimeRange:
+              from: 900
+              to: 0
+          - refId: C
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: C
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: D
+            datasourceUid: __expr__
+            queryType: ""
+            model:
+              refId: D
+              datasource:
+                type: __expr__
+                uid: __expr__
+              type: threshold
+              expression: C
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [300]
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+
       - uid: meiva-ops-agy-input-binding-unproven
         title: "Antigravity input binding could not be verified"
         condition: D

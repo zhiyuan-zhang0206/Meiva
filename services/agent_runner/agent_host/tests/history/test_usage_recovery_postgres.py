@@ -39,6 +39,8 @@ from base.lm.harness.engine import HarnessTurn
 from base.lm.pricing.archive import load_archive
 from base.lm.pricing.usage_snapshot import UsagePricing
 from base.lm.usage.receipt import UsageReceiptStore
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 from services.agent_runner.agent_host.scheduling.record_recovery.files import ZERO_CUT, ReadBudget
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     BindingSpec,

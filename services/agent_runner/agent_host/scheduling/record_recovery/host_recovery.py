@@ -20,7 +20,7 @@ from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Timers
-from base.db.scan import INFRASTRUCTURE_ERRORS, isolated_item
+from base.db.scan import KeysetScan, has_infrastructure_error, isolated_item
 from base.events.live.bus import EventBus
 from base.lm.harness import HarnessBridge, TurnEngine
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES
@@ -34,12 +34,14 @@ from base.lm.harness.session.transcript.record_file import (
 )
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
+from base.telemetry.scan_metrics import report_scan
 from services.agent_runner.agent_host.runtime_timeline import (
     PendingTurnEnds,
     close_dangling_turn,
     seal_record_timeline,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
+    RefreshKey,
     announce_refreshes,
     stage_refresh,
 )
@@ -122,6 +124,7 @@ class HostRecordRecovery:
         self._home = home
         self._runtime_owner = runtime_owner
         self._delivery_mode = delivery_mode
+        self._refresh_scan = KeysetScan[RefreshKey]()
         self._publish_head = publish_head
         store = RecordStore(
             pool,
@@ -182,7 +185,10 @@ class HostRecordRecovery:
         while True:
             try:
                 await self.recover_once()
-            except INFRASTRUCTURE_ERRORS as exc:
+                report_scan("record-refresh", self._refresh_scan, now=timers.monotonic())
+            except Exception as exc:
+                if not has_infrastructure_error(exc):
+                    raise
                 logger.warning("record recovery pass deferred: {}: {}", type(exc).__name__, exc)
             await timers.asleep(interval)
 
@@ -194,7 +200,9 @@ class HostRecordRecovery:
         for agent_id in dict.fromkeys((*changed, *opened)):
             with isolated_item("record-recovery", f"agent {agent_id}"):
                 await self._recover_idle(agent_id)
-        await announce_refreshes(self._pool, self._bus, self._machine, _SCAN_PAGE)
+        await announce_refreshes(
+            self._pool, self._bus, self._machine, _SCAN_PAGE, self._refresh_scan
+        )
 
     async def _recover_idle(self, agent_id: int) -> None:
         try:
@@ -207,8 +215,8 @@ class HostRecordRecovery:
             )
             return
         if incarnation is not None:
-            await self.recover(incarnation)
-            _ = await self._close_previous_turn(incarnation)
+            await self.recover(incarnation, background=True)
+            _ = await self._close_previous_turn(incarnation, background=True)
 
     async def before_turn(
         self,
@@ -262,13 +270,17 @@ class HostRecordRecovery:
         except _STEP_ERRORS:
             return False
 
-    async def _close_previous_turn(self, incarnation: RuntimeIncarnation) -> bool:
+    async def _close_previous_turn(
+        self, incarnation: RuntimeIncarnation, *, background: bool = False
+    ) -> bool:
         async def close() -> None:
             head = await close_dangling_turn(self._pool, incarnation, self._delivery_mode)
             if head is not None and self._publish_head is not None:
                 await self._publish_head(incarnation.agent_id, head)
 
-        return await self._run_step(incarnation.agent_id, "close_turn", close)
+        return await self._run_step(
+            incarnation.agent_id, "close_turn", close, background=background
+        )
 
     async def persist_live(
         self, incarnation: RuntimeIncarnation, settled: Callable[[tuple[BlockIdentity, ...]], None]
@@ -285,27 +297,35 @@ class HostRecordRecovery:
             )
             return False
 
-    async def recover(self, incarnation: RuntimeIncarnation) -> None:
+    async def recover(self, incarnation: RuntimeIncarnation, *, background: bool = False) -> None:
         agent_id = incarnation.agent_id
         launch_steps: tuple[tuple[str, Callable[[], Awaitable[object]]], ...] = (
             ("attach", lambda: self._launches.attach(incarnation, self._machine)),
             ("ensure_current", lambda: self._launches.ensure_current(incarnation, self._machine)),
         )
         for step_name, run in launch_steps:
-            if not await self._run_step(agent_id, step_name, run):
+            if not await self._run_step(agent_id, step_name, run, background=background):
                 return
-        await self._recover_sources(incarnation)
+        await self._recover_sources(incarnation, background=background)
 
-    async def _recover_sources(self, incarnation: RuntimeIncarnation) -> None:
+    async def _recover_sources(
+        self, incarnation: RuntimeIncarnation, *, background: bool = False
+    ) -> None:
         agent_id = incarnation.agent_id
         if not await self._run_step(
-            agent_id, "seal", lambda: self._recovery.recover(incarnation, self._machine)
+            agent_id,
+            "seal",
+            lambda: self._recovery.recover(incarnation, self._machine, background=background),
+            background=background,
         ):
             return
         _ = await self._run_step(
             agent_id,
             "usage",
-            lambda: self._recovery.scanner.store.retry_usage(incarnation, self._machine),
+            lambda: self._recovery.scanner.store.retry_usage(
+                incarnation, self._machine, background=background
+            ),
+            background=background,
         )
 
     async def _run_step(
@@ -313,6 +333,8 @@ class HostRecordRecovery:
         agent_id: int,
         step_name: str,
         run: Callable[[], Awaitable[object]],
+        *,
+        background: bool = False,
     ) -> bool:
         try:
             _ = await run()
@@ -324,7 +346,9 @@ class HostRecordRecovery:
                 type(exc).__name__,
             )
             return False
-        except _STEP_ERRORS as exc:
+        except Exception as exc:
+            if background or not isinstance(exc, _STEP_ERRORS):
+                raise
             logger.warning(
                 "record recovery {} deferred for agent {}: {}: {}",
                 step_name,

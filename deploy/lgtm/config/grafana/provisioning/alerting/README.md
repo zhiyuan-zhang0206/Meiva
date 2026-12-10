@@ -537,3 +537,7 @@ Alertmanager. Replaced, with what is *not* covered:
 | `db-write-stall-watch` (#39) | `pgbouncer-write-stall` | none: same 3-minute judgement over the same stats line |
 | `cm-4318-probe` (#149) | `otelcol-receiver-refused`, `otelcol-host-silent` | the :4318 empty-POST reachability probe |
 | host-liveness watchers (`company-air-probe`, `mba-probe`, `monsora-sre-host-liveness-crosscheck` and its watchdogs) | `machine-offline-*`, `machine-stopped-too-long`, `health-probe-*` | an agent host that is dead while its machine's ops endpoint still answers (the heartbeat records `agent_host_online`; no rule reads it) |
+
+The retryable-scan backlog rule groups the newest oldest-pending age sample by
+worker queue and machine. It warns above five minutes. Inspect the queue's
+isolated-failure counter and worker log to identify records that keep failing.

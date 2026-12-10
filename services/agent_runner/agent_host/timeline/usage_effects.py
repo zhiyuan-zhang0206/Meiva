@@ -32,7 +32,7 @@ from base.api_contracts.usage import (
 )
 from base.db import Database
 from base.db.rows import aquery_all
-from base.db.scan import INFRASTRUCTURE_ERRORS, isolated_item
+from base.db.scan import has_infrastructure_error, isolated_item
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.db.usage_ledger import read_usage_row, same_sealed_usage, sealed_usage_writer
 from base.lm.pricing.usage_snapshot import UsagePricing
@@ -241,7 +241,9 @@ async def run_usage_worker(
             while True:
                 try:
                     after = await reconcile_usage_page(pool, machine, after, settle)
-                except INFRASTRUCTURE_ERRORS as exc:
+                except Exception as exc:
+                    if not has_infrastructure_error(exc):
+                        raise
                     logger.warning("Timeline usage scan deferred: {}", type(exc).__name__)
                 await asyncio.sleep(interval)
     finally:

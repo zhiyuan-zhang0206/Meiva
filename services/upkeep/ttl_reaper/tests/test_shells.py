@@ -30,6 +30,7 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.daemon.loop_health import LoopProgress
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
+from base.db.scan import KeysetScan
 from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.telemetry.tests.capture.event_capture import EmittedEvents
@@ -68,6 +69,8 @@ async def _reap(
     bus: EventBus | None = None,
     config: TtlReaperConfig | None = None,
     rpc: RpcClient | None = None,
+    scan: KeysetScan[tuple[int, int]] | None = None,
+    limit: int = shells.PASS_BATCH,
 ) -> list[tuple[int, int]]:
     return await reap_expired_shells(
         pool,
@@ -76,6 +79,8 @@ async def _reap(
         _progress(),
         config or reaper_config(),
         rpc or rpc_client()[0],
+        scan=scan,
+        limit=limit,
     )
 
 
@@ -222,7 +227,7 @@ async def test_reap_expired_shells_deletes_on_killed(
     assert "interrupting a running task" in message
 
 
-async def test_an_expired_shell_with_a_failed_claim_leaves_the_next_shell_reapable(
+async def test_expired_shells_advance_past_a_page_of_failed_claims(
     db_conn: psycopg.Connection,
     reaper_pool: ConnectionPool,
     *,
@@ -231,23 +236,28 @@ async def test_an_expired_shell_with_a_failed_claim_leaves_the_next_shell_reapab
     agent = _running_agent(db_conn, machine="macmini")
     _insert_shell_row(db_conn, agent, 3, expires_at=_expired())
     _insert_shell_row(db_conn, agent, 4, expires_at=_expired())
+    _insert_shell_row(db_conn, agent, 5, expires_at=_expired())
     db_conn.execute("""
         CREATE FUNCTION reject_one_shell_claim() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             RAISE check_violation USING MESSAGE = 'shell row cannot be claimed';
         END; $$;
         CREATE TRIGGER reject_one_shell_claim BEFORE UPDATE ON agent_shell_ttls
-        FOR EACH ROW WHEN (OLD.session_id = 3) EXECUTE FUNCTION reject_one_shell_claim();
+        FOR EACH ROW WHEN (OLD.session_id IN (3, 4)) EXECUTE FUNCTION reject_one_shell_claim();
         """)
     db_conn.commit()
 
+    scan = KeysetScan[tuple[int, int]]()
     try:
         with runner(db_conn, "macmini", lambda _call: _killed(interrupted=False)) as wire:
-            assert await _reap(reaper_pool, database_gate=database_gate) == [(agent, 4)]
-            assert await _reap(reaper_pool, database_gate=database_gate) == []
+            assert await _reap(reaper_pool, database_gate=database_gate, scan=scan, limit=2) == []
+            assert await _reap(reaper_pool, database_gate=database_gate, scan=scan, limit=2) == [
+                (agent, 5)
+            ]
 
-        assert [call["payload"] for call in wire.calls] == [{"agent_id": agent, "session_id": 4}]
-        assert _rows(db_conn, agent) == [3]
+        assert [call["payload"] for call in wire.calls] == [{"agent_id": agent, "session_id": 5}]
+        assert _rows(db_conn, agent) == [3, 4]
+        assert scan.skipped == 2
     finally:
         db_conn.rollback()
         db_conn.execute("DROP TRIGGER reject_one_shell_claim ON agent_shell_ttls")

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import psycopg
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from base.agents.observation.identity import agent_exists
@@ -26,7 +27,7 @@ from base.agents.upload_delivery.paths import agent_upload_dir, staged_path
 from base.agents.upload_delivery.storage import check_quota, lock_agent
 from base.api_contracts.agent_contract import AgentNotFound
 from base.db.rows import query_all, query_one
-from base.db.scan import isolated_item
+from base.db.scan import KeysetScan, PendingAge, isolated_item
 from base.db.transaction import ConnectionSource, write_transaction
 from base.host.db_authority.unit import UnitIdentity
 from base.host.private_storage import create_private_bytes
@@ -264,34 +265,85 @@ def discard(
         conn.execute("DELETE FROM upload_staged_files WHERE file_id=%s", (file_id,))
 
 
+def _cleanup_page(
+    conn: psycopg.Connection,
+    scan: KeysetScan[str],
+    limit: int,
+    pending: sql.Composable,
+    params: tuple[object, ...],
+    eligible_since: sql.Composable,
+) -> list[_PathRow]:
+    age = query_one(
+        conn,
+        PendingAge,
+        sql.SQL(
+            "SELECT GREATEST(EXTRACT(EPOCH FROM statement_timestamp() - MIN({})), 0)::float8 "
+            "AS age_seconds "
+        ).format(eligible_since)
+        + pending,
+        params,
+    )
+    scan.oldest_pending_age_seconds = age.age_seconds if age is not None else 0
+    files = sql.SQL("SELECT s.file_id,s.storage_directory ") + pending
+    if scan.high is None:
+        high = query_one(
+            conn, _PathRow, files + sql.SQL(" ORDER BY s.file_id DESC LIMIT 1"), params
+        )
+        if high is None:
+            return []
+        scan.high = high.file_id
+    return query_all(
+        conn,
+        _PathRow,
+        files
+        + sql.SQL(
+            " AND s.file_id > %s AND s.file_id <= %s ORDER BY s.file_id "
+            "LIMIT %s FOR UPDATE OF s SKIP LOCKED"
+        ),
+        (*params, scan.after or "", scan.high, limit),
+    )
+
+
 # meiva:note
 # Sweep the drafts nobody sent: a staged file no batch has taken, older than `ttl_seconds`
 # by the database clock. Rows another gateway staged are left to it. A row a send holds a
 # lock on is skipped, so a send in progress never loses its file to the sweep.
 def sweep_unsent(
-    pool: ConnectionSource, *, local_machine: str, home: Path, ttl_seconds: float, limit: int = 16
+    pool: ConnectionSource,
+    *,
+    local_machine: str,
+    home: Path,
+    ttl_seconds: float,
+    limit: int = 16,
+    scan: KeysetScan[str] | None = None,
 ) -> int:
     unit = current_unit(local_machine=local_machine, home=home)
+    scan = scan if scan is not None else KeysetScan[str]()
     with write_transaction(pool) as conn:
-        rows = query_all(
+        rows = _cleanup_page(
             conn,
-            _PathRow,
-            "SELECT file_id, storage_directory FROM upload_staged_files WHERE batch_id IS NULL "
-            "AND source_unit=%s AND created_at < now() - make_interval(secs => %s) "
-            "ORDER BY created_at LIMIT %s FOR UPDATE SKIP LOCKED",
-            (Jsonb(unit.model_dump()), ttl_seconds, limit),
+            scan,
+            limit,
+            sql.SQL(
+                "FROM upload_staged_files s WHERE s.batch_id IS NULL "
+                "AND s.source_unit=%s AND s.created_at < now() - make_interval(secs => %s)"
+            ),
+            (Jsonb(unit.model_dump()), ttl_seconds),
+            sql.SQL("s.created_at"),
         )
+        scan.oldest_pending_age_seconds = max(0, scan.oldest_pending_age_seconds - ttl_seconds)
         removed = 0
         for swept in rows:
-            with isolated_item("upload-staging", f"file {swept.file_id}"):
+            with isolated_item("upload-staging-draft", f"file {swept.file_id}", on_skip=scan.skip):
                 with conn.transaction():
                     staged_path(Path(swept.storage_directory), swept.file_id).unlink(
                         missing_ok=True
                     )
-                    conn.execute(
+                    _ = conn.execute(
                         "DELETE FROM upload_staged_files WHERE file_id=%s", (swept.file_id,)
                     )
                 removed += 1
+    scan.advance([row.file_id for row in rows], limit)
     return removed
 
 
@@ -308,32 +360,40 @@ def release_accepted(
     home: Path,
     batch_id: str | None = None,
     limit: int = 16,
+    scan: KeysetScan[str] | None = None,
 ) -> int:
     unit = current_unit(local_machine=local_machine, home=home)
+    scan = scan if scan is not None else KeysetScan[str]()
     with write_transaction(pool) as conn:
-        rows = query_all(
+        rows = _cleanup_page(
             conn,
-            _PathRow,
-            "SELECT s.file_id, s.storage_directory FROM upload_staged_files s "
-            "JOIN upload_delivery_batches b ON b.batch_id = s.batch_id "
-            "WHERE s.state='ready' AND b.state='accepted' AND s.source_unit=%s "
-            "AND (%s::text IS NULL OR s.batch_id=%s) "
-            "ORDER BY s.created_at LIMIT %s FOR UPDATE OF s SKIP LOCKED",
-            (Jsonb(unit.model_dump()), batch_id, batch_id, limit),
+            scan,
+            limit,
+            sql.SQL(
+                "FROM upload_staged_files s JOIN upload_delivery_batches b ON b.batch_id=s.batch_id "
+                "LEFT JOIN inbound_messages m ON m.id=b.inbound_id "
+                "WHERE s.state='ready' AND b.state='accepted' AND s.source_unit=%s "
+                "AND (%s::text IS NULL OR s.batch_id=%s)"
+            ),
+            (Jsonb(unit.model_dump()), batch_id, batch_id),
+            sql.SQL("COALESCE(m.created_at, b.ready_at, s.created_at)"),
         )
         removed = 0
         for released in rows:
-            with isolated_item("upload-staging", f"file {released.file_id}"):
+            with isolated_item(
+                "upload-staging-accepted", f"file {released.file_id}", on_skip=scan.skip
+            ):
                 with conn.transaction():
                     staged_path(Path(released.storage_directory), released.file_id).unlink(
                         missing_ok=True
                     )
-                    conn.execute(
+                    _ = conn.execute(
                         "UPDATE upload_staged_files SET state='released', released_at=now() "
                         "WHERE file_id=%s",
                         (released.file_id,),
                     )
                 removed += 1
+    scan.advance([row.file_id for row in rows], limit)
     return removed
 
 

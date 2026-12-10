@@ -262,6 +262,38 @@ def test_only_explicit_metrics_export_with_fixed_kinds(otlp_backend: OtlpFixture
     assert json.loads(usage.body)["attributes"]["cost_usd"] == 0.125
 
 
+def test_retryable_scan_exports_age_as_gauge_and_skips_as_counter(
+    otlp_backend: OtlpFixture,
+) -> None:
+    backend, _, metric_reader = otlp_backend
+    backend.export_batch(
+        [
+            otlp_test_event(
+                event_name="retryable_scan",
+                attributes={
+                    "queue": "notification-outbox",
+                    "oldest_pending_age_seconds": age,
+                    "skipped": skipped,
+                },
+            )
+            for age, skipped in ((0, 0), (301, 2))
+        ]
+    )
+    backend.flush()
+
+    metrics = collected_metrics(metric_reader)
+    age = metrics["meiva_retryable_scan_oldest_pending_age"]
+    skips = metrics["meiva_retryable_scan_skipped"]
+    assert age.unit == "s"
+    assert age.data.data_points[0].value == 301
+    assert skips.data.is_monotonic
+    assert skips.data.data_points[0].value == 2
+    assert skips.data.data_points[0].attributes == {
+        "queue": "notification-outbox",
+        "process": "test-proc",
+    }
+
+
 def test_usage_ledger_failure_keeps_the_loki_event_without_a_metric(
     otlp_backend: OtlpFixture,
 ) -> None:

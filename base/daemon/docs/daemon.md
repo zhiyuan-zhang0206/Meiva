@@ -85,3 +85,16 @@ host's publication effects of one agent settle in order, and the first failure
 stops that agent's batch, so a later publication never lands ahead of an earlier
 one. The effects already settled are acknowledged before the failure propagates
 to the item, so the next pass does not settle them again.
+
+Limited scans of independent work keep a process-local keyset cursor. They fix
+the last pending key as a high-water mark at the start of a traversal, advance
+past the selected page even if its items failed, and wrap after the tail.
+Transient database failures defer the page. Pending state, claims and receipts
+continue to own retry and deduplication across restarts.
+
+The `retryable_scan` event exports a gauge for the age of the oldest
+eligible pending item and a counter for isolated failures. The worker reports
+at most once a minute to aggregate fast passes. Grafana warns when the oldest
+item reaches five minutes, which spans several rounds of the slowest scan.
+Refresh-intent timestamps begin at insertion, or at migration time for the
+intents already present when the timestamp column is introduced.

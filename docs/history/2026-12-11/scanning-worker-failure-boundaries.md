@@ -17,3 +17,19 @@ item. Where the operation already has a durable lease or receipt, the scan
 continues to rely on it for retry and deduplication. The shared item guard lives
 below daemon orchestration so the gateway and resident services can use the
 same boundary.
+
+## Bounded queues after review
+
+Review found that per-item isolation alone still let a full page of permanent
+failures starve the rest of an unordered queue. Notification delivery, record
+refresh, shell retention, and upload staging now advance an in-memory keyset
+cursor to a fixed high-water mark and then wrap. The queue's existing durable
+pending state still controls retries. Record refresh intents record their
+enqueue timestamp so operators can distinguish a temporary retry from work
+that has accumulated behind a persistent fault.
+
+Review also found that fan-out can wrap infrastructure failures in exception
+groups. The scan boundary inspects the group and hands it intact to the round
+owner when any child is an infrastructure error. Foreground record recovery
+retains best-effort behavior around the turn, while background recovery can
+defer the scan on the same connection failure.

@@ -12,7 +12,7 @@ import logging
 from collections.abc import Awaitable, Callable, Iterable
 
 from base.daemon.loop_health import LoopProgress
-from base.db.scan import INFRASTRUCTURE_ERRORS
+from base.db.scan import has_infrastructure_error
 
 _log = logging.getLogger("base.daemon.round_loop")
 
@@ -50,7 +50,7 @@ class RoundFailureBudget:
         self._failures = 0
 
     def failed(self, error: BaseException) -> None:
-        if isinstance(error, INFRASTRUCTURE_ERRORS):
+        if has_infrastructure_error(error):
             return
         self._failures += 1
         if self._failures < self._limit:
@@ -92,9 +92,11 @@ async def run_rounds(
     while True:
         try:
             await one_round()
-        except* INFRASTRUCTURE_ERRORS as group:
-            progress.mark_error(str(group.exceptions[0]))
-            _log.warning("[%s] round skipped: database unavailable", name, exc_info=group)
+        except Exception as exc:
+            if not has_infrastructure_error(exc):
+                raise
+            progress.mark_error(str(exc))
+            _log.warning("[%s] round skipped: database unavailable", name, exc_info=exc)
         else:
             progress.beat()
             progress.mark_success()

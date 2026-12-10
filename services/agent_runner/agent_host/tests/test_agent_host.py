@@ -8,7 +8,7 @@ import psycopg
 import pytest
 
 import meiva
-from agent.ownership.hosted import settle_hosted_runtime
+from agent.ownership.hosted import admit_record_writer, settle_hosted_runtime
 from base.api_contracts.agent_contract import Harness
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
@@ -471,60 +471,56 @@ async def test_an_agent_whose_recovery_raises_is_skipped_and_retried(
         registry.delete_harnesses(valid, ("codex",))
 
 
-async def test_a_failed_refresh_ack_keeps_its_intent_and_the_next_intent_is_settled(
+async def test_attach_connection_failure_defers_background_but_foreground_turn_continues(
     wired: Build,
     db_conn: psycopg.Connection,
+    tmp_path: Path,
 ) -> None:
     agent = create_agent(db_conn)
-    host, _, _ = wired({agent: Row(status="idling", harness="codex")})
-    db_conn.execute(
+    policy = configured_policy(harness_environ={"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path)})
+    host, _, _ = wired({agent: Row(status="idling", harness="codex")}, policy=policy)
+    _ = db_conn.execute(
         "INSERT INTO agent_harness_epochs (agent_id,seq,harness,switched_by) "
         "VALUES (%s,0,'codex','birth')",
         (agent,),
     )
-    binding = db_conn.execute(
+    _ = db_conn.execute(
         "INSERT INTO runtime_record_bindings "
         "(binding_id,agent_id,epoch,harness,machine,placement_revision,process_generation,state) "
-        "VALUES (gen_random_uuid(),%s,0,'codex','this-box',0,1,'launch_pending') RETURNING binding_id",
+        "VALUES (gen_random_uuid(),%s,0,'codex','this-box',0,1,'launch_pending')",
         (agent,),
-    ).fetchone()
-    assert binding is not None
-    db_conn.execute(
-        "INSERT INTO runtime_source_watermarks "
-        "(binding_id,source_kind,source_identity,locator,record_revision,epoch_start,"
-        "legacy_settled_cut,handoff_end,start_anchor_digest,handoff_anchor_digest,"
-        "complete_position,ordinal,anchor_digest) "
-        "VALUES (%s,'record','test','test','test',0,0,0,'','',0,0,'')",
-        (binding[0],),
     )
-    db_conn.execute(
-        "INSERT INTO runtime_record_refresh_intents (binding_id,source_kind,source_key) "
-        "VALUES (%s,'record','a-poison'), (%s,'record','b-healthy')",
-        (binding[0], binding[0]),
-    )
-    db_conn.execute("""
-        CREATE FUNCTION reject_one_refresh_ack() RETURNS trigger LANGUAGE plpgsql AS $$
+    _ = db_conn.execute("""
+        CREATE FUNCTION fail_attach_connection() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
-            RAISE check_violation USING MESSAGE = 'refresh intent cannot be acknowledged';
+            RAISE SQLSTATE '08006' USING MESSAGE = 'attachment connection unavailable';
         END; $$;
-        CREATE TRIGGER reject_one_refresh_ack BEFORE DELETE ON runtime_record_refresh_intents
-        FOR EACH ROW WHEN (OLD.source_key = 'a-poison') EXECUTE FUNCTION reject_one_refresh_ack();
+        CREATE TRIGGER fail_attach_connection BEFORE UPDATE ON runtime_record_bindings
+        FOR EACH ROW WHEN (OLD.session_id IS NULL AND NEW.session_id IS NOT NULL)
+        EXECUTE FUNCTION fail_attach_connection();
         """)
     db_conn.commit()
-
+    registry = FileSessionRegistry(harness_sessions_dir(home=meiva_home()))
+    registry.save(SessionRecord(agent, "recorded", str(tmp_path), "codex", "", "", "codex", 1))
     try:
-        for _ in range(2):
+        with pytest.raises(psycopg.OperationalError, match="attachment connection unavailable"):
             await host._record_recovery.recover_once()
-            assert db_conn.execute(
-                "SELECT source_key FROM runtime_record_refresh_intents WHERE binding_id=%s",
-                (binding[0],),
-            ).fetchall() == [("a-poison",)]
-            db_conn.commit()
+
+        incarnation = await admit_record_writer(
+            host._control_pool, agent, "this-box", host._owner, home=meiva_home()
+        )
+        assert incarnation is not None
+        assert await host._record_recovery.before_turn(incarnation, Harness.CODEX)
+        assert db_conn.execute(
+            "SELECT session_id FROM runtime_record_bindings WHERE agent_id=%s",
+            (agent,),
+        ).fetchone() == (None,)
     finally:
         db_conn.rollback()
-        db_conn.execute("DROP TRIGGER reject_one_refresh_ack ON runtime_record_refresh_intents")
-        db_conn.execute("DROP FUNCTION reject_one_refresh_ack()")
+        _ = db_conn.execute("DROP TRIGGER fail_attach_connection ON runtime_record_bindings")
+        _ = db_conn.execute("DROP FUNCTION fail_attach_connection()")
         db_conn.commit()
+        registry.delete_harnesses(agent, ("codex",))
 
 
 def _scan_all_now(conn: psycopg.Connection, agents: list[int]) -> None:

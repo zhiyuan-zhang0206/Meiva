@@ -19,7 +19,7 @@ from base.agents.to_user.delivery.reference import PublicationKeyConflictError, 
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock import Clock
 from base.db import Database
-from base.db.scan import INFRASTRUCTURE_ERRORS, isolated_item
+from base.db.scan import has_infrastructure_error, isolated_item
 from base.db.transaction import (
     AsyncConnectionSource,
     ConnectionSource,
@@ -148,7 +148,9 @@ async def run_publication_worker(
                     after = await reconcile_publication_page(
                         timeline_pool, machine, after, budget, settle
                     )
-                except INFRASTRUCTURE_ERRORS as exc:
+                except Exception as exc:
+                    if not has_infrastructure_error(exc):
+                        raise
                     logger.warning("Timeline publication scan deferred: {}", type(exc).__name__)
                 await asyncio.sleep(interval)
     finally:

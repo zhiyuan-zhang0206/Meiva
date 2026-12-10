@@ -415,6 +415,7 @@ CREATE TABLE runtime_record_refresh_intents (
     binding_id UUID NOT NULL,
     source_kind TEXT NOT NULL,
     source_key TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (binding_id, source_kind, source_key),
     FOREIGN KEY (binding_id, source_kind)
         REFERENCES public.runtime_source_watermarks (binding_id, source_kind) ON DELETE CASCADE
@@ -2364,6 +2365,10 @@ CREATE INDEX IF NOT EXISTS notification_events_created_idx
 -- The outbox sweep: the oldest deliveries still owed a live event.
 CREATE INDEX IF NOT EXISTS notification_events_pending_idx
     ON notification_events (created_at)
+    WHERE announced_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS notification_events_pending_id_idx
+    ON notification_events (id)
     WHERE announced_at IS NULL;
 
 -- meiva_runner surface: the hosted runtime settles a turn and records the

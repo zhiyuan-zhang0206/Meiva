@@ -4,11 +4,12 @@ import asyncio
 
 import psycopg
 import pytest
+from psycopg_pool import PoolTimeout
 
 from base.clock.tests.fakes import system_clock
 from base.daemon import round_loop
 from base.daemon.loop_health import LoopProgress
-from base.db.scan import isolated_item
+from base.db.scan import KeysetScan, isolated_item
 
 # meiva:note
 # Generous ceiling for "the loop made the expected progress": it bounds a genuinely stuck
@@ -205,3 +206,28 @@ def test_an_infrastructure_failure_leaves_the_item_for_the_pass(
 ) -> None:
     with pytest.raises(error), isolated_item("t", "item 1"):
         raise error("down")
+
+
+@pytest.mark.parametrize("error", [psycopg.OperationalError, psycopg.InterfaceError, PoolTimeout])
+def test_mixed_exception_group_reaches_round_owner_intact(
+    error: type[psycopg.Error],
+) -> None:
+    original = ExceptionGroup(
+        "worker children",
+        [ValueError("bad item"), ExceptionGroup("child", [error("database unavailable")])],
+    )
+    scan = KeysetScan[int]()
+    with pytest.raises(ExceptionGroup) as caught, isolated_item("test", "item", on_skip=scan.skip):
+        raise original
+    assert caught.value is original
+    assert scan.skipped == 0
+
+
+def test_only_record_errors_in_a_group_count_as_one_skipped_item() -> None:
+    def fail() -> None:
+        raise ExceptionGroup("record", [ValueError("first error"), TypeError("second error")])
+
+    scan = KeysetScan[int]()
+    with isolated_item("test", "item", on_skip=scan.skip):
+        fail()
+    assert scan.skipped == 1

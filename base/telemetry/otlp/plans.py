@@ -25,6 +25,7 @@ METRIC_DISPOSITION: dict[str, dict[str, Literal["counter", "histogram", "gauge"]
     "llm_usage": {"latency_ms": "histogram"},
     "memory_search_stats": {"last_save_seconds": "gauge", "rows": "gauge"},
     "recovery_drill_status": {"last_run_ok": "gauge"},
+    "retryable_scan": {"oldest_pending_age_seconds": "gauge", "skipped": "counter"},
     "root_health_expected": {"expected_since_timestamp_seconds": "gauge"},
     "root_health_tick": {"last_tick_timestamp_seconds": "gauge"},
     "runtime_invariant_watch_round": {
@@ -102,12 +103,8 @@ def select_metric_attributes(
     event_name: str, process: str, attributes: Mapping[str, object]
 ) -> dict[str, str | int | float | bool]:
     """Select the dimensions Grafana uses. The source collector stamps machine."""
-    if event_name == "event_log_drop":
-        queue = attributes.get("queue")
-        attrs: dict[str, str | int | float | bool] = {"process": process}
-        if isinstance(queue, str) and queue in {"emitter", "otlp", "otel-sdk"}:
-            attrs["queue"] = queue
-        return attrs
+    if event_name in {"event_log_drop", "retryable_scan"}:
+        return _queue_metric_attributes(event_name, process, attributes)
     if event_name == "recovery_drill_status" and attributes.get("drill") == "logical_dump":
         return {"drill": "logical_dump"}
     if event_name == "claude_auth_keepalive_round" and attributes.get("status") == "failed":
@@ -124,3 +121,15 @@ def select_metric_attributes(
             return {"process": process, "home_id": home_id}
         return {"process": process}
     return {}
+
+
+def _queue_metric_attributes(
+    event_name: str, process: str, attributes: Mapping[str, object]
+) -> dict[str, str | int | float | bool]:
+    queue = attributes.get("queue")
+    attrs: dict[str, str | int | float | bool] = {"process": process}
+    if isinstance(queue, str) and (
+        event_name == "retryable_scan" or queue in {"emitter", "otlp", "otel-sdk"}
+    ):
+        attrs["queue"] = queue
+    return attrs
