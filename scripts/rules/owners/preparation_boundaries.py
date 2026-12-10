@@ -11,7 +11,6 @@ _NATIVE_DEPS = (
     "agent/hooks/",
     "agent/checkpoint.py",
     "agent/state.py",
-    "base/agents/context/external_attachment/plugin_state_codec.py",
     "base/agents/context/external_attachment/state_schema.py",
     "services/",
     "langgraph/",

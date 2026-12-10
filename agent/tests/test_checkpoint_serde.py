@@ -37,7 +37,6 @@ from agent.state import (
     build_checkpoint_serde,
     checkpoint_msgpack_allowlist,
 )
-from base.agents.context.external_attachment import plugin_state_codec
 from base.agents.history.checkpoint_serializer import PreSplitCheckpointEnvelopeError
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
@@ -224,7 +223,7 @@ def test_allowlist_blocks_unregistered_type_to_dict(caplog: pytest.LogCaptureFix
     assert any("Blocked deserialization" in m for m in _warning_messages(caplog))
 
 
-def test_build_checkpoint_serde_and_attachment_codec_skip_retired_native_work_target(
+def test_build_checkpoint_serde_skips_retired_native_work_target(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     import langgraph.checkpoint.serde.jsonplus as _jsonplus
@@ -252,13 +251,11 @@ def test_build_checkpoint_serde_and_attachment_codec_skip_retired_native_work_ta
         )
     )
 
-    for serde in (build_checkpoint_serde(), plugin_state_codec.serializer()):
-        caplog.clear()
-        with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):
-            assert serde.loads_typed(("msgpack", retired_blob)) is None
-        assert _warning_messages(caplog) == []
-
     serde = build_checkpoint_serde()
+    with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):
+        assert serde.loads_typed(("msgpack", retired_blob)) is None
+    assert _warning_messages(caplog) == []
+
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):
         assert serde.loads_typed(("msgpack", unknown_blob)) == {"x": 7}

@@ -132,7 +132,7 @@ class HarnessInputs:
     clock: Clock
 
 
-class HarnessAttachment(ExternalAttachment[None]):
+class HarnessAttachment(ExternalAttachment):
     def __init__(self, inputs: HarnessInputs) -> None:
         self.handle = inputs.handle
         self.session_id = inputs.registration.external_session_id
@@ -144,7 +144,7 @@ class HarnessAttachment(ExternalAttachment[None]):
         self._database: DatabaseFactory = inputs.boot.database
         self._pid = inputs.pid
         self._clock = inputs.clock
-        super().__init__(identity=_RegistrationIdentity(self))
+        super().__init__()
         boot = self._boot
         match boot:
             case OwnedBoot():
@@ -259,31 +259,6 @@ class HarnessAttachment(ExternalAttachment[None]):
 
     def __enter__(self) -> Self:
         return super().__enter__()
-
-
-class _RegistrationIdentity:
-    def __init__(self, attachment: HarnessAttachment) -> None:
-        self._attachment = attachment
-
-    def require(self) -> Mapping[str, object]:
-        registration = self._attachment._require_registration()
-        return {"agent_id": registration.agent_id, "applied_version": 0, "plugin_delta": []}
-
-    def validate(self) -> int:
-        return self._attachment._validate()
-
-    def machine(self) -> str:
-        return self._attachment._machine.name()
-
-    def agent_id(self) -> int:
-        return self._attachment.agent_id
-
-    def delta_version(self) -> int:
-        return 0
-
-    def merge_delta(self, encoded: dict[str, str], *, expected_version: int) -> int:
-        del encoded, expected_version
-        return 0
 
 
 def resolve_registration(

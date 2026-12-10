@@ -5,34 +5,28 @@
 # retains its original durable capture gate even when another attachment becomes
 # current. Closing admission and marking the attachment closing share one lock:
 # already-admitted calls may drain, later calls are refused. Close attempts
-# plugin-state flush, receipt closure, telemetry delivery and detach; a later
-# cleanup error cannot replace the primary failure.
+# receipt closure, telemetry delivery and detach; a later cleanup error cannot
+# replace the primary failure.
 #
-# What differs per identity — a takeover lease or a harness registration — is the
-# identity itself, its codec and three hooks. The sequence below (boot, replay,
-# validate, open, admit, flush, close, detach) exists once so a second identity
-# cannot drift from the first one's failure handling.
+# A subclass supplies how its identity is proved (`_validate`) and the hooks the
+# sequence below (prepare, validate, open, admit, close, detach) calls.
 # meiva:link base/agents/context/external_attachment/README.md
 
 from __future__ import annotations
 
 import contextlib
 import sys
-from collections.abc import Mapping
 from contextlib import ExitStack
-from threading import Lock, local
+from threading import Lock
 from types import TracebackType
 from typing import Protocol, Self
 
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
-from base.agents.context.external_attachment.identity import AttachmentCodec, IdentitySource
-from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.log import logger
 from base.telemetry import Event
 
 _attachment_lock = Lock()
-_close_flush_permission = local()
 
 
 class _TelemetryDrainResult(Protocol):
@@ -46,10 +40,6 @@ class _TelemetryClients(Protocol):
     def finalize_events(self) -> None: ...
 
     def close(self) -> None: ...
-
-
-def _close_flush_permitted() -> bool:
-    return bool(getattr(_close_flush_permission, "allowed", False))
 
 
 def _deliver_telemetry_before_detach(*, clients: _TelemetryClients) -> None:
@@ -78,12 +68,8 @@ def _deliver_telemetry_before_detach(*, clients: _TelemetryClients) -> None:
         )
 
 
-class ExternalAttachment[StateT]:
-    def __init__(
-        self, *, identity: IdentitySource, codec: AttachmentCodec[StateT] | None = None
-    ) -> None:
-        self.identity = identity
-        self._codec = codec
+class ExternalAttachment:
+    def __init__(self) -> None:
         self._closed = False
         self._closing = False
         self._stack = ExitStack()
@@ -91,8 +77,6 @@ class ExternalAttachment[StateT]:
         self._prior_context: MeivaContext | None = None
         self._bound = False
         self._own_clients: ClientSet | None = None
-        self._state_cls: type[StateT]
-        self._state: StateT | None = None
 
     def open(self, prior_context: MeivaContext | None) -> None:
         self._prior_context = prior_context
@@ -109,49 +93,10 @@ class ExternalAttachment[StateT]:
 
     def _initialize(self) -> None:
         self._prepare()
-        if self._codec is not None:
-            state, overlay, birth = self._codec.load_snapshot(self.identity.agent_id())
-            self._resolve_config(overlay, birth)
-            self._load_plugin_state(state, self._codec)
         self._validate()
         self._open_event_participant()
-        if self._state is not None:
-            self._set_state(self._state)
-
-    def _load_plugin_state(self, state: StateT, codec: AttachmentCodec[StateT]) -> None:
-        self._state_cls = type(state)
-        lease = self.identity.require()
-        applied = self._applied_version(state, lease)
-        deltas = lease["plugin_delta"]
-        if not is_object_list(deltas):
-            raise TypeError("an external lease plugin_delta must be a list")
-        for encoded in deltas[applied:]:
-            if not is_object_dict(encoded):
-                raise TypeError("an external lease plugin delta entry must be an object")
-            codec.apply_plugin_delta(state, codec.decode_plugin_delta(encoded, self._state_cls))
-        self._state = state
 
     def _prepare(self) -> None:
-        raise NotImplementedError
-
-    def _resolve_config(
-        self, overlay: Mapping[str, object] | None, birth: Mapping[str, object] | None
-    ) -> None:
-        raise NotImplementedError
-
-    def _applied_version(self, _state: StateT, lease: Mapping[str, object]) -> int:
-        applied = lease["applied_version"]
-        if not isinstance(applied, int):
-            raise TypeError(f"an external lease applied_version must be an int: {applied!r}")
-        return applied
-
-    def _set_state(self, state: StateT) -> None:
-        raise NotImplementedError
-
-    def _state_update(self) -> object:
-        raise NotImplementedError
-
-    def _clear_state_update(self) -> None:
         raise NotImplementedError
 
     def _open_event_participant(self) -> None:
@@ -164,13 +109,6 @@ class ExternalAttachment[StateT]:
         with self._call_lock:
             self._closing = True
 
-    def native_snapshot(self) -> StateT:
-        self._validate()
-        if self._codec is None:
-            raise RuntimeError("this attachment has no Native state")
-        snapshot, _overlay, _birth = self._codec.load_snapshot(self.identity.agent_id())
-        return snapshot
-
     def admit_sdk_call(self) -> object:
         with self._call_lock:
             if self._closed or self._closing:
@@ -182,24 +120,7 @@ class ExternalAttachment[StateT]:
         return event
 
     def _validate(self) -> int:
-        return self.identity.validate()
-
-    def flush(self) -> None:
-        self._flush(allow_closing=_close_flush_permitted())
-
-    def _flush(self, *, allow_closing: bool) -> None:
-        if self._closing and not allow_closing:
-            raise RuntimeError("external attachment is closing")
-        self._validate()
-        if self._codec is None:
-            return
-        raw_update = self._state_update()
-        if not is_object_dict(raw_update):
-            raise TypeError("external plugin state update must be a dict")
-        if raw_update:
-            encoded = self._codec.encode_plugin_delta(raw_update, self._state_cls)
-            self.identity.merge_delta(encoded, expected_version=self.identity.delta_version())
-            self._clear_state_update()
+        raise NotImplementedError
 
     def close(self) -> None:
         if self._closed:
@@ -210,12 +131,6 @@ class ExternalAttachment[StateT]:
         primary: BaseException | None = None
         try:
             self._begin_event_participant_close()
-            was_permitted = _close_flush_permitted()
-            _close_flush_permission.allowed = True
-            try:
-                self.flush()
-            finally:
-                _close_flush_permission.allowed = was_permitted
         except BaseException as exc:
             primary = exc
 

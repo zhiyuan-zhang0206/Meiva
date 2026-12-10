@@ -1,9 +1,9 @@
 """Compaction boundary stamps on LangGraph checkpoints.
 
-The graph runs on langgraph's default durability ("async" — the agent's
-`graph.ainvoke` never passes `durability="exit"`; per-node checkpointing is a
-deliberate design, see docs/decisions/agents/graph/2026-05-02-self-cycling-langgraph.md), so
-the PostgresSaver writes one checkpoint row per super-step. Every checkpoint is
+A hosted Native turn invokes the graph with `durability="sync"`
+(`agent/runtime/native/execution.py`); per-node checkpointing is a deliberate
+design, see docs/decisions/agents/graph/2026-05-02-self-cycling-langgraph.md, so
+the PostgresSaver commits one checkpoint row per super-step before the next one runs. Every checkpoint is
 retained (never-delete ruling); a compaction instead stamps the newest
 pre-compact checkpoint with `compact_boundary: true`, which anchors the
 compaction segment for history reads and audits.
