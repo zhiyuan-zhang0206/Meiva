@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID
 
 import zstandard
 from psycopg_pool import ConnectionPool
@@ -36,7 +37,9 @@ from base.agents.history.transcript_timeline.sent import (
 )
 from base.api_contracts.agent_contract import reads_timeline_from_record
 from base.api_contracts.runtime_event import RuntimeBodyState
-from base.db.rows import query_one
+from base.db.rows import query_all, query_one
+from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
+from base.lm.harness.antigravity.transcript.input_store import InputBindingLocation
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.entries import InputRow
 from base.lm.harness.session.transcript.record_file import (
@@ -73,6 +76,7 @@ def read_harness_timeline(
     home: Path,
     environ: Mapping[str, str],
     unread: UnreadRows,
+    machine: str | None = None,
 ) -> HarnessTimelineWindow:
     _require_legacy_record(request)
     record = _session_of(request, home)
@@ -81,7 +85,9 @@ def read_harness_timeline(
     path = session_file(request.harness, environ, Path(record.cwd), record.session_id)
     file: RecordFile
     if path is not None:
-        file = record_file(request.harness, path)
+        file = _provider_record_file(
+            pool, request.agent_id, request.harness, record.session_id, path, machine=machine
+        )
     else:
         packed = compressed_file(request.harness, environ, record.session_id)
         if packed is None:
@@ -137,6 +143,72 @@ def read_harness_timeline(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _InputBindingScope:
+    managed: bool
+    local_bindings: list[UUID]
+
+
+def _provider_record_file(
+    pool: ConnectionPool,
+    agent_id: int,
+    harness: str,
+    session_id: str,
+    path: Path,
+    *,
+    binding_id: UUID | None = None,
+    machine: str | None = None,
+) -> RecordFile:
+    if harness != "antigravity":
+        return record_file(harness, path)
+    with pool.connection() as conn:
+        present = conn.execute(
+            "SELECT to_regclass('public.runtime_record_input_bindings') IS NOT NULL"
+        ).fetchone()
+        if present != (True,):
+            return AntigravityRecordFile(path)
+        scope = query_one(
+            conn,
+            _InputBindingScope,
+            """
+            WITH placement AS (
+                SELECT machine, to_jsonb(m)->>'workspace_generation' AS generation
+                FROM agents_meta m WHERE id=%s
+            ), session_bindings AS (
+                SELECT binding_id, machine FROM runtime_record_bindings
+                WHERE agent_id=%s AND harness='antigravity' AND session_id=%s
+            )
+            SELECT (EXISTS (SELECT 1 FROM session_bindings) OR
+                    EXISTS (SELECT 1 FROM placement WHERE generation IS NOT NULL)) AS managed,
+                   ARRAY(
+                       SELECT b.binding_id FROM session_bindings b
+                       JOIN runtime_source_watermarks w USING (binding_id)
+                       WHERE w.source_kind='record' AND w.locator=%s
+                         AND b.machine=COALESCE(%s, (SELECT machine FROM placement), b.machine)
+                         AND (%s::uuid IS NULL OR b.binding_id=%s)
+                   ) AS local_bindings
+            """,
+            (agent_id, agent_id, session_id, str(path), machine, binding_id, binding_id),
+        )
+        if scope is None or not scope.local_bindings:
+            authorized = scope is not None and not scope.managed and binding_id is None
+            return AntigravityRecordFile(path, input_binding_authorized=authorized)
+        locations = query_all(
+            conn,
+            InputBindingLocation,
+            """
+            SELECT DISTINCT ON (i.key,i.original_offset)
+                i.key,i.original_offset,i.current_offset,i.row_digest
+            FROM runtime_record_input_bindings i
+            JOIN runtime_record_bindings b USING (binding_id)
+            WHERE b.binding_id=ANY(%s)
+            ORDER BY i.key,i.original_offset,b.epoch DESC,b.process_generation DESC,b.revision DESC
+            """,
+            (scope.local_bindings,),
+        )
+    return AntigravityRecordFile(path, committed_inputs=locations)
+
+
 def _require_legacy_record(request: HarnessTimelineReadRequest) -> None:
     if request.body_batch is not None:
         raise ValueError("A body batch requires the read-only batch dispatcher")
@@ -173,7 +245,16 @@ def read_harness_body_batch(
 
     plain = session_file(batch.harness, environ, Path(session.cwd), batch.session_id)
     if plain is not None:
-        resolved, file = plain, record_file(batch.harness, plain)
+        resolved = plain
+        file = _provider_record_file(
+            pool,
+            batch.agent_id,
+            batch.harness,
+            batch.session_id,
+            plain,
+            binding_id=batch.binding_id,
+            machine=machine,
+        )
     else:
         packed = compressed_file(batch.harness, environ, batch.session_id)
         if packed is None:

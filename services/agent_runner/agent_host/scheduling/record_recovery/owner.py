@@ -82,18 +82,22 @@ class OwnerRecordRecovery:
                     sealed = await self.scanner.store.seal(
                         incarnation, source, self.new_seal_id(), reduce=self.reduce, settled=settled
                     )
-                except (RuntimeOwnershipLostError, StaleIncarnationError):
+                except (RuntimeOwnershipLostError, StaleIncarnationError) as exc:
+                    self.scanner.note_seal_result(source, exc)
                     return False
-                except StaleSourceError as exc:
+                except (StaleSourceError, DatabaseError, PoolTimeout, ValueError) as exc:
+                    self.scanner.note_seal_result(source, exc)
                     deferred = True
-                    logger.debug("record writer will retry with a fresh source: {}", str(exc))
                     continue
-                except (DatabaseError, PoolTimeout) as exc:
+                advanced = _made_progress(source, sealed=sealed)
+                if sealed or advanced:
+                    self.scanner.note_seal_result(source)
+                    progressed = progressed or advanced
+                else:
+                    self.scanner.note_seal_result(
+                        source, StaleSourceError("record seal did not commit")
+                    )
                     deferred = True
-                    logger.warning("record writer will retry its seal: {}", type(exc).__name__)
-                    continue
-                if _made_progress(source, sealed=sealed):
-                    progressed = True
             if not progressed:
                 return not deferred
             if deadline is not None and time.monotonic() >= deadline:

@@ -108,6 +108,7 @@ SELECT NOT EXISTS (
 
 RUNTIME_STREAM_ADMISSION = "20261204T115350_runtime-stream-admission"
 RUNTIME_TIMELINE_INDEX = "20261130T064808_runtime-timeline-index"
+RUNTIME_RECORD_USAGE_PENDING = "20261204T125900_runtime-record-usage-pending"
 RUNTIME_PUBLICATION_REFERENCE = "20261130T064809_runtime-publication-reference"
 RUNTIME_PUBLICATION_FEED_INDEX = "20261130T064810_runtime-publication-reference-feed-index"
 
@@ -128,6 +129,9 @@ WITH objects AS (
     LEFT JOIN pg_attrdef d ON d.adrelid = o.oid AND d.adnum = a.attnum
     WHERE a.attnum > 0 AND NOT a.attisdropped
       AND NOT (o.relname = 'agent_runtime_streams' AND a.attname = 'native_history_checkpoint_id')
+      AND NOT (o.relname = 'agent_runtime_events' AND a.attname = 'record_body_unavailable'
+               AND a.atttypid = 'boolean'::regtype AND a.attnotnull
+               AND pg_get_expr(d.adbin, d.adrelid) = 'false')
     UNION ALL
     SELECT o.relname, 2, pg_get_constraintdef(c.oid)
     FROM objects o JOIN pg_constraint c ON c.conrelid = o.oid

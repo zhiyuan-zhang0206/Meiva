@@ -1,6 +1,7 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from hashlib import sha256
 from uuid import UUID
 
@@ -16,6 +17,8 @@ from base.agents.runtime_events.usage import seal_external_receipts, usage_schem
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
+from base.telemetry import Event, emit_prepared
+from base.telemetry.audit_events import prepare_event_log, record_audit_async
 from services.agent_runner.agent_host.runtime_timeline import SealTimeline
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     RECOVERABLE_EPOCH_SCOPE,
@@ -33,9 +36,15 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     StaleSourceError as StaleSourceError,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
+    relocate_record_offsets,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    IDENTITY_PREFIX,
     SourceCandidate,
     SourceCut,
+    record_bytes_key,
+    record_fact_key,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.ledger import reconcile_ledger
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
@@ -43,10 +52,15 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     TIMING,
     BindingSpec,
     PreparedSource,
+    RecoveryBinding,
     SourceRegistration,
     SourceWatermark,
     TimelinePending,
     TimelineSeal,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import (
+    publish_committed_input_locations,
+    stage_input_locations,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.usage_records import (
     PendingRecordUsage,
@@ -177,6 +191,50 @@ class RecordStore:
                 await require_writer(conn, incarnation, spec.machine, self._guard)
                 await close_range(conn, spec, ends[RECORD])
 
+    async def audit_ambiguous_digest(
+        self,
+        incarnation: RuntimeIncarnation,
+        binding: RecoveryBinding,
+        source: SourceWatermark,
+        reason: str,
+    ) -> None:
+        _ = incarnation.require_agent(binding.agent_id)
+        name = "record_recovery_ambiguous_digest"
+        async with async_write_transaction(self.pool) as conn:
+            await require_writer(conn, incarnation, binding.machine, self._guard)
+            try:
+                await _require_current(conn, binding, source)
+            except StaleSourceError:
+                return
+            already_audited = await (
+                await conn.execute(
+                    """
+                    SELECT 1 FROM audit_events WHERE agent_id=%s AND event_name=%s
+                    AND attributes->>'binding_id'=%s AND attributes->>'anchor_digest'=%s LIMIT 1
+                    """,
+                    (binding.agent_id, name, str(binding.binding_id), source.anchor_digest),
+                )
+            ).fetchone()
+            if already_audited is not None:
+                return
+            audit = await record_audit_async(
+                conn,
+                prepare_event_log(
+                    event_type="record_recovery_ambiguous_digest",
+                    agent_id=binding.agent_id,
+                    source="system",
+                    machine_reader=lambda: binding.machine,
+                    payload={
+                        "binding_id": str(binding.binding_id),
+                        "position": source.complete_position,
+                        "ordinal": source.ordinal,
+                        "anchor_digest": source.anchor_digest,
+                        "reason": reason,
+                    },
+                ),
+            )
+        emit_prepared(audit)
+
     async def seal(
         self,
         incarnation: RuntimeIncarnation,
@@ -189,16 +247,16 @@ class RecordStore:
     ) -> bool:
         binding = prepared.binding
         _ = incarnation.require_agent(binding.agent_id)
-        usage = (
-            pending_usage(prepared, seal_id)
-            if prepared.watermark.source_kind == RECORD and prepared.batch.stamp is not None
-            else None
+        committed = await self._commit_record(
+            incarnation, prepared, seal_id, reduce, timeline_batch
         )
-        timeline = await self._commit_record(
-            incarnation, prepared, seal_id, reduce, timeline_batch, usage
-        )
-        if timeline is None:
+        if committed is None:
             return False
+        timeline, usage, audit = committed
+        if prepared.input_locations:
+            _ = await publish_committed_input_locations(self.pool, binding.binding_id)
+        if audit is not None:
+            emit_prepared(audit)
         if self._observations is not None:
             self._observations.note_file_timings(dict(timeline.file_derived))
             self._observations.acknowledge(timeline.matched)
@@ -230,8 +288,7 @@ class RecordStore:
         seal_id: UUID,
         reduce: Reducer,
         timeline_batch: SealBatch | None,
-        usage: PendingRecordUsage | None,
-    ) -> TimelineSeal | None:
+    ) -> tuple[TimelineSeal, PendingRecordUsage | None, Event | None] | None:
         binding = prepared.binding
         async with async_write_transaction(self.pool) as conn:
             if not await available(conn):
@@ -239,24 +296,30 @@ class RecordStore:
             await require_writer(conn, incarnation, binding.machine, self._guard)
             check = prepared.batch.checkpoint
             if check is not None and not check.complete:
-                await _require_current(conn, prepared)
+                await _require_current(conn, prepared.binding, prepared.watermark)
                 await _persist_prefix_check(conn, prepared)
                 return None
             digest = _timeline_digest(prepared, timeline_batch)
             if await _already_sealed(conn, prepared, seal_id, digest):
                 return None
-            await _require_current(conn, prepared)
+            await _require_current(conn, prepared.binding, prepared.watermark)
+            audit = await _stage_repair(conn, prepared)
+            await stage_input_locations(conn, prepared)
             ledger_pending = await reconcile_ledger(conn, prepared)
             fresh = await _stage_facts(conn, prepared)
             pending = await reduce(conn, prepared, fresh)
-            timeline = await self._append_timeline(conn, incarnation, prepared, timeline_batch)
-            if timeline.pending is not None:
-                pending = tuple(ref for ref in pending if not TimelinePending.is_ref(ref))
-                pending = (*pending, *timeline.pending)
+            projectable = _projectable_rows(prepared, fresh)
+            timeline = await self._append_timeline(conn, incarnation, projectable, timeline_batch)
+            pending = _timeline_refs(projectable, timeline, pending)
             await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
+            usage = (
+                pending_usage(prepared, seal_id)
+                if prepared.watermark.source_kind == RECORD and prepared.batch.stamp is not None
+                else None
+            )
             if usage is not None:
                 await enqueue_usage(conn, usage)
-        return timeline
+        return timeline, usage, audit
 
     async def retry_usage(self, owner: RuntimeIncarnation, machine: str) -> None:
         async with self.pool.connection() as conn:
@@ -271,10 +334,11 @@ class RecordStore:
     ) -> None:
         try:
             async with async_write_transaction(self.pool) as conn:
-                if await usage_schema(conn) and await claim_usage(
-                    conn, owner.agent_id, machine, work
-                ):
-                    await self._seal_usage(conn, owner.agent_id, work)
+                if not await usage_schema(conn):
+                    return
+                claimed = await claim_usage(conn, owner.agent_id, machine, work)
+                if claimed is not None:
+                    await self._seal_usage(conn, owner.agent_id, claimed)
         except Exception as exc:
             logger.warning(
                 "Usage settlement deferred for agent {} after the record committed: {}",
@@ -421,6 +485,12 @@ def _batch_digest(prepared: PreparedSource) -> str:
         tuple(pending.ref() for pending, _ in prepared.timeline_pending),
     )
     digest = sha256(repr(observation).encode())
+    if prepared.timeline_waiting:
+        digest.update(repr(tuple(ref.ref() for ref in prepared.timeline_waiting)).encode())
+    if prepared.input_locations:
+        digest.update(repr(prepared.input_locations).encode())
+    if batch.repair is not None:
+        digest.update(repr(batch.repair).encode())
     if prepared.timeline_input_keys:
         digest.update(repr(prepared.timeline_input_keys).encode())
     return digest.hexdigest()
@@ -446,8 +516,9 @@ async def _already_sealed(
     return True
 
 
-async def _require_current(conn: AsyncConnection, prepared: PreparedSource) -> None:
-    binding, source = prepared.binding, prepared.watermark
+async def _require_current(
+    conn: AsyncConnection, binding: RecoveryBinding, source: SourceWatermark
+) -> None:
     if source.binding_id != binding.binding_id:
         raise StaleSourceError("source does not belong to this binding")
     match = await (
@@ -479,6 +550,75 @@ async def _require_current(conn: AsyncConnection, prepared: PreparedSource) -> N
         raise StaleSourceError("record binding or source cursor changed while reading")
 
 
+def _projectable_rows(
+    prepared: PreparedSource, fresh: tuple[SourceCandidate, ...]
+) -> PreparedSource:
+    if prepared.watermark.source_kind != RECORD:
+        return prepared
+    offsets = {row.main_offset for row in fresh}
+    settled = set(prepared.watermark.settled_keys)
+    candidates = tuple(
+        row for row in prepared.batch.candidates if row.main_offset in offsets or row.key in settled
+    )
+    return replace(prepared, batch=replace(prepared.batch, candidates=candidates))
+
+
+def _timeline_refs(
+    prepared: PreparedSource, timeline: TimelineSeal, reducer_refs: tuple[str, ...]
+) -> tuple[str, ...]:
+    if timeline.pending is None and prepared.batch.repair is None and not prepared.timeline_waiting:
+        return reducer_refs
+    retained = tuple(ref for ref in reducer_refs if not TimelinePending.is_ref(ref))
+    projected = timeline.pending
+    if projected is None:
+        projected = tuple(ref.ref() for ref, _ in prepared.timeline_pending)
+    waiting = tuple(ref.ref() for ref in prepared.timeline_waiting)
+    return (*retained, *projected, *waiting)
+
+
+async def _stage_repair(conn: AsyncConnection, prepared: PreparedSource) -> Event | None:
+    if (repair := prepared.batch.repair) is None:
+        return None
+    binding, source = prepared.binding, prepared.watermark
+    if source.source_kind != RECORD or source.range_end is not None or binding.state != "active":
+        raise StaleSourceError("only an active open record can be re-anchored")
+    if repair.recovered_facts:
+        keys, digests, offsets = zip(*repair.recovered_facts, strict=True)
+        _ = await conn.execute(
+            """
+            INSERT INTO runtime_source_facts
+                (binding_id,source_kind,fact_key,content_digest,source_offset)
+            SELECT %s,'record',fact_key,digest,offset_bytes
+            FROM unnest(%s::text[],%s::text[],%s::bigint[]) AS row(fact_key,digest,offset_bytes)
+            ON CONFLICT (binding_id,source_kind,fact_key)
+            DO UPDATE SET retired_record_witness=false
+            WHERE runtime_source_facts.retired_record_witness
+            """,
+            (binding.binding_id, list(keys), list(digests), list(offsets)),
+        )
+    unavailable = await relocate_record_offsets(conn, prepared)
+    return await record_audit_async(
+        conn,
+        prepare_event_log(
+            event_type="record_recovery_reanchored",
+            agent_id=binding.agent_id,
+            source="system",
+            machine_reader=lambda: binding.machine,
+            payload={
+                "binding_id": str(binding.binding_id),
+                "old_position": source.complete_position,
+                "old_ordinal": source.ordinal,
+                "anchor_position": repair.anchor.position,
+                "new_position": prepared.batch.cut.position,
+                "new_ordinal": prepared.batch.cut.ordinal,
+                "skipped_bytes": repair.skipped_bytes,
+                "unavailable_locators": unavailable,
+                "reason": repair.reason,
+            },
+        ),
+    )
+
+
 async def _stage_facts(
     conn: AsyncConnection,
     prepared: PreparedSource,
@@ -493,7 +633,11 @@ async def _stage_facts(
             if await _stage_timing(conn, prepared, candidate):
                 fresh.append(candidate)
             continue
-        key = candidate.key
+        key = (
+            record_fact_key(prepared.binding.harness, candidate)
+            if source.source_kind == RECORD
+            else candidate.key
+        )
         result = await (
             await conn.execute(
                 """
@@ -514,6 +658,8 @@ async def _stage_facts(
         ).fetchone()
         if result is not None:
             fresh.append(candidate)
+        elif source.source_kind == RECORD and key.startswith(IDENTITY_PREFIX):
+            await _stage_duplicate_row(conn, source, candidate)
         else:
             prior = await (
                 await conn.execute(
@@ -527,6 +673,27 @@ async def _stage_facts(
             if prior != (candidate.content_digest, candidate.main_offset):
                 raise StaleSourceError("source fact key now refers to different evidence")
     return tuple(fresh)
+
+
+async def _stage_duplicate_row(
+    conn: AsyncConnection, source: SourceWatermark, candidate: SourceCandidate
+) -> None:
+    _ = await conn.execute(
+        """
+        INSERT INTO runtime_source_facts
+            (binding_id,source_kind,fact_key,content_digest,source_offset)
+        VALUES (%s,'record',%s,%s,%s)
+        ON CONFLICT (binding_id,source_kind,fact_key)
+        DO UPDATE SET retired_record_witness=false
+        WHERE runtime_source_facts.retired_record_witness
+        """,
+        (
+            source.binding_id,
+            record_bytes_key(candidate),
+            candidate.content_digest,
+            candidate.main_offset,
+        ),
+    )
 
 
 async def _stage_timing(
@@ -572,7 +739,11 @@ async def _advance(
     pending: tuple[str, ...],
 ) -> None:
     source, cut = prepared.watermark, prepared.batch.cut
-    if source.source_kind != TIMING and cut.position < source.complete_position:
+    if (
+        source.source_kind != TIMING
+        and cut.position < source.complete_position
+        and prepared.batch.repair is None
+    ):
         raise StaleSourceError("append-only source would move backwards")
     if source.range_end is not None and (
         cut.position > source.range_end

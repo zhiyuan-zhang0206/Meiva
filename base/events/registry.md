@@ -78,6 +78,8 @@ Emit sites and consumers: see the comments at each emit point.
 | `transfer` | agent transferred to another machine | business | from_machine, to_machine, files_transferred, bytes_transferred, killed_shell_sessions | events |
 | `compact` | agent context compacted | business | — | events |
 | `circuit_breaker` | heartbeat circuit breaker opened — a permanent provider rejection stopped background model re-fires until the cause is corrected | business | — | events |
+| `record_recovery_reanchored` | a committed record repair resumed at a verified line boundary | anomaly | binding_id, old_position, old_ordinal, anchor_position, new_position, new_ordinal, skipped_bytes, unavailable_locators, reason | events |
+| `record_recovery_ambiguous_digest` | record recovery held its cut because the rewritten record contains an ambiguous row digest | anomaly | binding_id, position, ordinal, anchor_digest, reason | events |
 | `exit` | agent process exited | business | — | events |
 | `label_change` | agent label changed | business | — | events |
 | `skill_invoked` | skill invoked by an agent | business | — | events |
@@ -232,6 +234,8 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `harness_control_not_shown` | a control event of a harness whose timeline is its CLI record (an unconfirmed cancellation) has no place on that timeline and is logged instead | anomaly | — | — | events |
 | `runtime_timeline_timing_coverage` | host runtime timeline coverage for one turn, including matched observations and file-derived times | observation | — | — | events |
 | `runtime_timeline_untimed_record_rows` | count of record seal candidates without host observations or bounded file times | observation | — | — | events |
+| `record_recovery_stalled` | a record source has continuously deferred for at least five minutes | anomaly | binding_id, source_kind, reason | — | events |
+| `antigravity_input_binding_unproven` | an Antigravity input association lacked row proof or its committed state blocked export | anomaly | — | — | events |
 | `runtime_publication_unattributed` | visible runtime reply rows held for missing or ambiguous publication attribution | anomaly | — | — | events |
 | `runtime_harness_switch_failed` | a harness switch command ended with a failed receipt and kept the current harness | anomaly | — | — | events |
 | `runtime_harness_switch_gap` | a harness switch preserved the verified history cut and reported an unprocessed range | anomaly | — | — | events |

@@ -257,6 +257,7 @@ def _timeline_result(
         home=home,
         environ=environ,
         unread=unread,
+        machine=local_machine.name(),
     ).model_dump(mode="json")
 
 

@@ -4,6 +4,7 @@ import json
 import sys
 from collections import Counter
 from collections.abc import Callable
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -173,7 +174,12 @@ def _parent_sample(harness: str) -> tuple[str, str]:
             assert is_object_dict(sample)
             rows = sample["parent_rows"]
             assert is_object_list(rows) and is_object_dict(rows[0])
-            rows[0]["meiva_input_key"] = _AGY_INPUT
+            content = rows[0]["content"]
+            assert isinstance(content, str)
+            digest = sha256(_AGY_INPUT.encode()).hexdigest()
+            rows[0]["content"] = content.replace(
+                "<USER_REQUEST>\n", f"<USER_REQUEST>\n<!-- meiva-input:{digest} -->\n", 1
+            )
             return _AGY_INPUT, "".join(json.dumps(row) + "\n" for row in rows)
         case _:
             raise ValueError(harness)

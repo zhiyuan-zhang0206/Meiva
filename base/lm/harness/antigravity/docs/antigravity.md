@@ -35,8 +35,15 @@ holds the same joined text, so the earliest row at or after `min_offset` that
 no other input has taken and whose whole request text hashes to the same digest
 (an image-only input also compares its `media` count) is a projection candidate
 for that input. Equal texts sent in a row take their rows one to one in file
-order. Each projection association is appended as a `bound` line
-(`offset`, `key`). When the session rejects or loses an unbound input, a
+order. The writer appends each association with its input key and a digest
+of the provider row. The recorded offset is a locator hint. An older
+association is resolved with the corresponding sent request only when
+the available record evidence identifies a single row. Recovery can also
+translate its last proved coordinate through a byte-proved move. Record
+recovery commits that coordinate or its revocation with the record cut.
+The runner publishes committed locations beside the input ledger for
+standalone readers and transfer. Database-backed record and quote
+readers can use the committed locations while local publication is pending. When the session rejects or loses an unbound input, a
 `dropped` line retires its place ahead of later identical text. Matches are
 limited to inputs sent within the last 4 MiB of the transcript. The reader
 consults the ledger when a `USER_INPUT` row could match an unbound input.

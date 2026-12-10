@@ -1,4 +1,4 @@
-exports = ["output_evidence.py", "window.py"]
+exports = ["output_evidence.py", "parse.py", "window.py"]
 
 [uses]
 "output_evidence.py" = ["parse.py"]

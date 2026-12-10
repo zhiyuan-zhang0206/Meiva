@@ -65,6 +65,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     timeline_id,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import StaleSourceError
+from services.agent_runner.agent_host.scheduling.record_recovery.files import record_identity
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     PreparedSource,
@@ -228,7 +229,8 @@ class RecordTimeline:
         )
         settlement = RecordSettlement(
             {c.main_offset: c.content_digest for c in source.batch.candidates}
-            | {pending.start: pending.digest for pending, _ in source.timeline_pending}
+            | {pending.start: pending.digest for pending, _ in source.timeline_pending},
+            harness=binding.harness,
         )
         boundary = await record_publication_start(
             conn,
@@ -444,6 +446,7 @@ def _file_fallback_turns(
 @dataclass(slots=True)
 class RecordSettlement:
     row_digests: dict[int | None, str]
+    harness: str = ""
     matched: set[BlockIdentity] = field(default_factory=set)
     sealed: list[BlockIdentity] = field(default_factory=list)
     pending: set[str] = field(default_factory=set)
@@ -523,7 +526,13 @@ class RecordSettlement:
 
     def defer(self, row: FileRow, turn: UUID) -> None:
         self.pending.add(
-            TimelinePending(row.offset, row.end, self.row_digests[row.offset], turn).ref()
+            TimelinePending(
+                row.offset,
+                row.end,
+                self.row_digests[row.offset],
+                turn,
+                record_identity(self.harness, row.row),
+            ).ref()
         )
 
 

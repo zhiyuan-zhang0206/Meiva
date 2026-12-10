@@ -100,6 +100,7 @@ async def pending_publications(
           ON contradicted.binding_id=f.binding_id AND contradicted.source_kind='record'
           AND contradicted.fact_key=%s || substring(f.fact_key from %s)
         WHERE f.binding_id=%s AND f.source_kind='record' AND f.fact_key LIKE %s
+          AND NOT e.record_body_unavailable
           AND e.start_pos>=w.legacy_settled_cut
           AND NOT EXISTS (
             SELECT 1 FROM agent_runtime_effects p

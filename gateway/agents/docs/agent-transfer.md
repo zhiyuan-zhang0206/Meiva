@@ -64,6 +64,12 @@ decision, both runners retain what they have and a retry uses the same key.
    transfer ID and records its digest with the cutoff. The [file and byte
    ceilings](../../../base/config/docs/workspace-transfer-limits.md) apply
    before reading the source workspace and throughout transfer.
+   Before opening either full or history-only Antigravity history for export,
+   the runner flushes the agent's committed input locations to their local
+   companion files. A publication failure blocks export and raises the
+   input-binding alert. On the target, a managed record requires a matching
+   local source binding before a timeline or quote can associate a USER_INPUT
+   with an inbox message.
 2. Target prepare records the local workspace generation and whether an active
    workspace exists. Import pulls the framed `MEIVA_WS_V1` bundle through the
    gateway, checks its digest against the sealed source export, extracts it in

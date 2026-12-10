@@ -31,6 +31,8 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ReadBudget,
     SourceUnprovenError,
     read_sealed_rows,
+    record_bytes_key,
+    record_fact_key,
 )
 from services.agent_runner.agent_host.timeline.usage import recover_checkpoint_usage
 from services.agent_runner.agent_host.timeline.usage_provider import read_provider_usage
@@ -121,7 +123,7 @@ async def _external_usage(pool: AsyncConnectionSource, receipt: StagedUsage) -> 
         )
     if source is None:
         return RecoveryStatus.MISSING
-    verified = await _verified_rows(pool, source)
+    verified = await _verified_rows(pool, source, receipt.harness)
     if isinstance(verified, RecoveryStatus):
         return verified
     rows, more = verified
@@ -144,7 +146,7 @@ async def _external_usage(pool: AsyncConnectionSource, receipt: StagedUsage) -> 
 
 
 async def _verified_rows(
-    pool: AsyncConnectionSource, source: _OriginRecord
+    pool: AsyncConnectionSource, source: _OriginRecord, harness: str
 ) -> tuple[list[FileRow], bool] | RecoveryStatus:
     try:
         candidates, more = await asyncio.to_thread(
@@ -160,6 +162,11 @@ async def _verified_rows(
         return RecoveryStatus.MISSING if source.retired else RecoveryStatus.WAITING
     except OSError:
         return RecoveryStatus.WAITING
+    keys = {
+        key
+        for row in candidates
+        for key in (row.key, record_fact_key(harness, row), record_bytes_key(row))
+    }
     async with pool.connection() as conn:
         digests = await aquery_all(
             conn,
@@ -167,14 +174,15 @@ async def _verified_rows(
             """
             SELECT source_offset,content_digest FROM runtime_source_facts
             WHERE binding_id=%s AND source_kind='record' AND fact_key=ANY(%s)
+              AND NOT retired_record_witness
             """,
-            (source.binding_id, [row.key for row in candidates]),
+            (source.binding_id, list(keys)),
         )
-    expected = {row.source_offset: row.content_digest for row in digests}
+    expected = {(row.source_offset, row.content_digest) for row in digests}
     rows: list[FileRow] = []
     for row in candidates:
         start, end = row.main_offset, row.record_end
-        if start is None or end is None or expected.get(start) != row.content_digest:
+        if start is None or end is None or (start, row.content_digest) not in expected:
             return RecoveryStatus.MISSING if source.retired else RecoveryStatus.WAITING
         rows.append(FileRow(start, end, row.data))
     return rows, more

@@ -71,17 +71,39 @@ the required anchor once outside the owner transaction and needs a stable file
 during that read, including the bounded tail read that follows. Appends between
 rounds can therefore make progress without treating inode growth as proof.
 Verification-only writes leave the cursor and effects untouched. A replacement
-with an equivalent complete prefix can continue at the same cut. Unreadable
-sources and conflicting rewrites retain their cut, and repeated unchanged
-deferrals for the same binding, source, file state, and failure reason are
-deduplicated to a first warning plus periodic summaries until the source
-recovers or changes.
+with an equivalent complete prefix can continue at the same cut. When the
+prefix of an active record can no longer be proved, recovery scans in order
+from the earliest unproved line. It uses committed provider identities or
+unambiguous byte evidence to identify historical rows and seals new records
+in file order. Each seal handles only revisions inside its cut. If the
+latest verified pending timeline revision is beyond this cut, the seal
+commits the eligible fresh rows and retains the pending revision for a later
+batch. An older committed revision cannot replace it. The epoch floor and
+closed ranges retain their original proof requirements.
+
+A repair replaces proved live record coordinates in the seal transaction.
+When a pending usage, timeline or publication locator cannot be proved,
+the binding retains its cut and retries. Historical body locators whose
+rows cannot be verified become unavailable for display or quote until their
+evidence is found again. The repair audit counts the unavailable locations.
+When a digest cannot distinguish settled rows from new ones, recovery writes
+one ambiguity audit per binding and saved cut. Grafana alerts for historical
+locator loss or after five minutes of continuous read or seal deferral.
+See [the recovery coordinate decision](../../../../../docs/history/2026-12-11/record-recovery-coordinate-repair.md).
 
 Antigravity timing revisions are independently discoverable and checked against the
 original planner row in bounded entry and byte chunks (persisting chunk progress
-in the source observation until the full snapshot converges). Bound input-ledger
-entries use their original parent offset. A sent entry retains one locator per input key and equivalent content
-digest until a bound or dropped ledger entry supplies terminal evidence. The
+in the source observation until the full snapshot converges). The input
+ledger retains its original append-only observations. Readers verify a
+bound entry against its provider row digest or an unambiguous sent request.
+The scanner translates each legacy input's current committed coordinate
+through the next repair for pickup ordering. Revocations and location
+changes commit with the repair cut. The runner then publishes the
+committed state beside the input ledger. Pending publication remains
+eligible for retry, even when the provider file receives no new bytes.
+A sent entry retains one
+locator per input key and equivalent content digest until a bound or dropped
+ledger entry supplies terminal evidence. The
 seal records that evidence and retires the matching pending locators in one
 commit. A duplicate sent entry cannot reopen an already resolved input. Only
 the original parent interval supplies a bound entry to the reducer. A sidecar's

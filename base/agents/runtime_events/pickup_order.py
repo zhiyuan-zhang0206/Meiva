@@ -94,7 +94,7 @@ JOIN agent_runtime_events p ON p.agent_id=%(agent)s AND p.seq=i.pickup_seq
 JOIN agent_runtime_events r ON r.agent_id=p.agent_id AND r.seq>p.seq
     AND r.epoch=p.epoch AND r.context_id=p.context_id
 WHERE r.binding_id=%(binding)s AND r.visible AND r.kind=ANY(%(kinds)s)
-  AND r.provenance='provider' AND r.turn_id IS NOT NULL
+  AND r.provenance='provider' AND r.turn_id IS NOT NULL AND NOT r.record_body_unavailable
   AND (r.start_pos, r.block_pos) < (i.pos, i.block)
 ON CONFLICT DO NOTHING
 """
@@ -114,7 +114,7 @@ sealed AS (
         AS s(source_key, recorded_at, observed_at)
     JOIN agent_runtime_events r ON r.agent_id=%(agent)s AND r.source_key=s.source_key
     WHERE r.binding_id=%(binding)s AND r.visible AND r.kind=ANY(%(kinds)s)
-      AND r.provenance='provider' AND r.turn_id IS NOT NULL
+      AND r.provenance='provider' AND r.turn_id IS NOT NULL AND NOT r.record_body_unavailable
 ),
 opened AS MATERIALIZED (
     SELECT min(o.seq) AS seq FROM agent_runtime_events o

@@ -11,6 +11,7 @@ from os import fstat, stat_result
 from pathlib import Path
 from stat import S_ISREG
 
+from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.session.transcript.record_file import (
     Position,
     RecordReadBudgetError,
@@ -22,6 +23,10 @@ type SourceStamp = tuple[int, int, int, int, int]
 
 
 class SourceUnprovenError(ValueError):
+    pass
+
+
+class SourcePrefixError(SourceUnprovenError):
     pass
 
 
@@ -175,6 +180,25 @@ class SourceCandidate:
 
 
 @dataclass(frozen=True, slots=True)
+class RecordMove:
+    old_start: int
+    new_start: int
+    length: int
+    digest: str
+    anchor: str
+    input_row: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RecordRepair:
+    anchor: SourceCut
+    skipped_bytes: int
+    reason: str
+    recovered_facts: tuple[tuple[str, str, int], ...] = ()
+    moves: tuple[RecordMove, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class FileBatch:
     cut: SourceCut
     candidates: tuple[SourceCandidate, ...]
@@ -182,6 +206,7 @@ class FileBatch:
     stamp: SourceStamp | None
     checkpoint: PrefixCheck | None = None
     timing_check: TimingCheck | None = None
+    repair: RecordRepair | None = None
 
 
 type CandidateDecoder = Callable[[int, Mapping[str, object], bytes], SourceCandidate]
@@ -416,13 +441,19 @@ def _record_candidate(offset: int, row: Mapping[str, object], raw: bytes) -> Sou
     )
 
 
-def _candidates(start: int, data: bytes, decode: CandidateDecoder) -> tuple[SourceCandidate, ...]:
+def _candidates(
+    start: int, data: bytes, decode: CandidateDecoder, *, skip_malformed: bool = False
+) -> tuple[tuple[SourceCandidate, ...], int]:
     items: list[SourceCandidate] = []
+    skipped = 0
     for row in rows_after(Position(start=0, offset=start, lines=0, sha256=""), data):
         if row.row is None:
+            if skip_malformed:
+                skipped += row.end - row.start
+                continue
             raise SourceUnprovenError(f"malformed complete source row at {row.start}: {row.bad}")
         items.append(decode(row.start, row.row, data[row.start - start : row.end - start]))
-    return tuple(items)
+    return tuple(items), skipped
 
 
 def _read_tail(
@@ -462,21 +493,30 @@ def read_jsonl(
     end_anchor: str | None = None,
     checkpoint: PrefixCheck | None = None,
     decode: CandidateDecoder = _record_candidate,
+    skip_malformed: bool = False,
 ) -> FileBatch:
     try:
         with file_snapshot(path) as (handle, stamp):
             extent = (end, end_anchor) if end is not None and end_anchor is not None else None
-            checked = _check_prefix(handle, stamp, cut, extent, checkpoint, budget)
+            try:
+                checked = _check_prefix(handle, stamp, cut, extent, checkpoint, budget)
+            except SourceUnprovenError as exc:
+                raise SourcePrefixError(str(exc)) from exc
             if not checked.complete:
                 return FileBatch(cut, (), more=True, stamp=stamp, checkpoint=checked)
             _ = handle.seek(cut.position)
             data, more = _read_tail(handle, stamp[2], cut.position, end, budget)
-            candidates = _candidates(cut.position, data, decode)
+            candidates, skipped = _candidates(
+                cut.position, data, decode, skip_malformed=skip_malformed
+            )
             next_cut = _extend(cut, data)
             checked = PrefixCheck(
                 stamp, next_cut, checked.checked if extent is not None else next_cut, extent
             )
-            return FileBatch(next_cut, candidates, more, stamp, checked)
+            repair = (
+                RecordRepair(cut, skipped, "malformed complete source rows") if skipped else None
+            )
+            return FileBatch(next_cut, candidates, more, stamp, checked, repair=repair)
     except FileNotFoundError:
         if cut != ZERO_CUT or end not in (None, 0):
             raise SourceUnprovenError("a previously anchored source is missing") from None
@@ -492,4 +532,47 @@ def read_sealed_rows(
         stamp = _file_stamp(fstat(handle.fileno()))
         _ = handle.seek(start)
         data, more = _read_tail(handle, stamp[2], start, end, budget)
-        return _candidates(start, data, _record_candidate), more
+        candidates, _ = _candidates(start, data, _record_candidate)
+        return candidates, more
+
+
+IDENTITY_PREFIX = "record-id:"
+BYTES_PREFIX = "record-bytes:"
+
+
+@dataclass(frozen=True, slots=True)
+class RowWitness:
+    fact_key: str
+    content_digest: str
+    source_offset: int
+
+
+def record_identity(harness: str, row: Mapping[str, object]) -> str | None:
+    if harness in ("claude_code", "codex") and isinstance(uid := row.get("uuid"), str) and uid:
+        value = (uid,)
+    elif harness == "codex":
+        ordinal, payload = row.get("ordinal"), row.get("payload")
+        if (
+            row.get("type") == "response_item"
+            and is_object_dict(payload)
+            and isinstance(item := payload.get("id"), str)
+            and item
+        ):
+            value = ("response_item", payload.get("type"), item)
+        elif type(ordinal) is int and ordinal >= 0:
+            value = ("ordinal", ordinal)
+        else:
+            return None
+    elif harness == "antigravity" and type(step := row.get("step_index")) is int and step >= 0:
+        value = (step, row.get("type"), row.get("created_at"))
+    else:
+        return None
+    return IDENTITY_PREFIX + sha256(repr(value).encode()).hexdigest()
+
+
+def record_fact_key(harness: str, candidate: SourceCandidate) -> str:
+    return record_identity(harness, candidate.data) or record_bytes_key(candidate)
+
+
+def record_bytes_key(candidate: SourceCandidate) -> str:
+    return f"{BYTES_PREFIX}{candidate.key}:{candidate.content_digest}"

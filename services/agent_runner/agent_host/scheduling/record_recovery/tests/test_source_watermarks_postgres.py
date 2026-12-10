@@ -1,4 +1,6 @@
 from collections.abc import Callable
+from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from typing import cast
 from uuid import UUID, uuid4
@@ -7,6 +9,7 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
+from base.clock.tests.manual_timers import ManualTimers
 from base.db.tests.identity_rows import create_agent
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,
@@ -15,6 +18,8 @@ from base.lm.harness.antigravity.transcript.input_store import (
     text_sha256,
 )
 from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, MAX_BLOCK_BYTES
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
@@ -25,6 +30,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     pin_cut,
     prefix_observation,
     probe,
+    record_identity,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     LEDGER,
@@ -32,10 +38,15 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     BindingSpec,
     PreparedSource,
     SourceRegistration,
+    TimelinePending,
+    TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
-from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
+from services.agent_runner.agent_host.scheduling.record_recovery.store import (
+    RecordStore,
+    StaleSourceError,
+)
 
 _MACHINE = "ledger-recovery-test"
 _SESSION = "antigravity-session"
@@ -568,3 +579,221 @@ async def test_record_timeline_seal_clears_external_timeline_pending_and_uses_pa
     ]
     db_conn.commit()
     assert "input" in kinds
+
+
+@pytest.mark.parametrize("damage", ["grown", "nul", "missing-newline", "append"])
+async def test_live_recovery_resumes_from_committed_rows(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+    damage: str,
+) -> None:
+    parent = tmp_path / "transcript_full.jsonl"
+    first = b'{"type":"GENERIC","step_index":1,"content":"before"}\n'
+    second = b'{"type":"GENERIC","step_index":2,"content":"other"}\n'
+    last = b'{"type":"GENERIC","step_index":3,"content":"last committed"}\n'
+    fresh = b'{"type":"GENERIC","step_index":4,"content":"next"}\n'
+    committed = first + second + last
+
+    reduced: list[object] = []
+    indexed: list[object] = []
+
+    async def reduce(
+        _conn: psycopg.AsyncConnection, _prepared: PreparedSource, rows: tuple[SourceCandidate, ...]
+    ) -> tuple[str, ...]:
+        reduced.extend(row.data["step_index"] for row in rows)
+        return ()
+
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, prepared: PreparedSource
+    ) -> TimelineSeal:
+        indexed.extend(row.data["step_index"] for row in prepared.batch.candidates)
+        return TimelineSeal()
+
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_epoch(db_conn, owner, 0, ZERO_CUT)
+    store = RecordStore(aops_pool, produce_timeline=project)
+    scanner = RecordRecovery(store, budget=_BUDGET, scan_limit=10, check_interval_s=0)
+    _ = parent.write_bytes(committed)
+    await _register(scanner, owner, binding, parent, ZERO_CUT, ZERO_CUT)
+    _ = db_conn.execute(
+        "UPDATE runtime_source_facts SET fact_key=source_offset::text "
+        "WHERE binding_id=%s AND fact_key LIKE 'record-id:%%'",
+        (binding.binding_id,),
+    )
+    db_conn.commit()
+
+    if damage == "grown":
+        first = first.replace(b"before", b"after rewrite")
+    elif damage == "nul":
+        first = b"\x00" * len(first)
+    elif damage == "missing-newline":
+        first = first.removesuffix(b"\n")
+    replay = second if damage == "grown" else b""
+    _ = parent.write_bytes(first + second + last + fresh + replay)
+
+    recovery = OwnerRecordRecovery(scanner, reduce, uuid4)
+    await recovery.recover(owner, _MACHINE)
+    await recovery.recover(owner, _MACHINE)
+    assert reduced == [4]
+    assert indexed == [1, 2, 3, 4]
+    audits = db_conn.execute(
+        "SELECT attributes->>'binding_id', attributes->>'old_position', "
+        "attributes->>'anchor_position', attributes->>'new_position' "
+        "FROM audit_events WHERE agent_id=%s AND event_name='record_recovery_reanchored'",
+        (owner.agent_id,),
+    ).fetchall()
+    db_conn.commit()
+    if damage == "append":
+        assert audits == []
+    else:
+        assert audits == [
+            (
+                str(binding.binding_id),
+                str(len(committed)),
+                "0",
+                str(parent.stat().st_size),
+            )
+        ]
+    with parent.open("ab") as handle:
+        if damage == "grown":
+            _ = handle.write(last.replace(b"last committed", b"revised duplicate"))
+        _ = handle.write(b'{"type":"GENERIC","step_index":5,"content":"normal append"}\n')
+    await recovery.recover(owner, _MACHINE)
+    assert reduced == [4, 5]
+    assert indexed == [1, 2, 3, 4, 5]
+
+
+async def test_stalled_source_alert_survives_changes_to_the_failure_fingerprint(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+    loguru_records: LogRecords,
+) -> None:
+    parent = tmp_path / "transcript_full.jsonl"
+    initial = b'{"type":"GENERIC","step_index":1}\n'
+    _ = parent.write_bytes(initial)
+    cut = pin_cut(parent, len(initial), _BUDGET)
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_epoch(db_conn, owner, 0, ZERO_CUT)
+    scanner = _scanner(aops_pool)
+    timers = ManualTimers()
+    scanner.set_timers(timers)
+    await _register(scanner, owner, binding, parent, ZERO_CUT, cut)
+
+    for attempt in range(11):
+        _ = parent.write_bytes(b"x" * (len(initial) + attempt))
+        assert await scanner.prepare(owner, _MACHINE) == []
+        timers.advance(30)
+    [alert] = loguru_records.extras(event="record_recovery_stalled")
+    assert alert["binding_id"] == str(binding.binding_id)
+    _ = parent.write_bytes(initial + b'{"type":"GENERIC","step_index":2}\n')
+    resumed = await scanner.prepare(owner, _MACHINE)
+    assert resumed
+    for prepared in resumed:
+        assert await scanner.store.seal(owner, prepared, uuid4(), reduce=_no_effect)
+        scanner.note_seal_result(prepared)
+    timers.advance(300)
+    _ = parent.write_bytes(b"invalid")
+    assert await scanner.prepare(owner, _MACHINE) == []
+    assert loguru_records.extras(event="record_recovery_stalled") == [alert]
+
+
+@pytest.mark.parametrize("replay_order", ["none", "before", "after"])
+async def test_reanchor_revises_pending_row_in_place(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path, replay_order: str
+) -> None:
+    parent = tmp_path / "transcript_full.jsonl"
+    before = b'{"type":"GENERIC","step_index":1,"content":"short"}\n'
+    after = before.replace(b"short", b"rewritten and much longer")
+    _ = parent.write_bytes(before)
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_epoch(db_conn, owner, 0, ZERO_CUT)
+    scanner = RecordRecovery(
+        RecordStore(aops_pool), budget=ReadBudget(8192, 32), scan_limit=10, check_interval_s=0
+    )
+    await _register(scanner, owner, binding, parent, ZERO_CUT, ZERO_CUT)
+    turn = uuid4()
+    ref = TimelinePending(0, len(before), sha256(before).hexdigest(), turn)
+    _ = db_conn.execute(
+        "UPDATE runtime_source_watermarks SET pending_refs=%s WHERE binding_id=%s AND source_kind='record'",
+        ([ref.ref()], binding.binding_id),
+    )
+    db_conn.commit()
+
+    _ = parent.write_bytes(after + b'{"type":"GENERIC","step_index":2,"content":"new"}\n')
+    [prepared] = await scanner.prepare(owner, _MACHINE)
+    [(relocated, row)] = prepared.timeline_pending
+    revised = TimelinePending(
+        0, len(after), sha256(after).hexdigest(), turn, record_identity("antigravity", row.data)
+    )
+    assert relocated == revised
+    assert row.data["content"] == "rewritten and much longer"
+    assert [candidate.data["step_index"] for candidate in prepared.batch.candidates] == [2]
+    assert await scanner.store.seal(owner, prepared, uuid4(), reduce=_no_effect)
+    assert db_conn.execute(
+        "SELECT pending_refs FROM runtime_source_watermarks WHERE binding_id=%s AND source_kind='record'",
+        (binding.binding_id,),
+    ).fetchone() == ([revised.ref()],)
+    db_conn.commit()
+
+    third = after.replace(b"much longer", b"longer again")
+    leading = before if replay_order == "before" else b""
+    trailing = before if replay_order == "after" else b""
+    _ = parent.write_bytes(
+        leading + third + trailing + b'{"type":"GENERIC","step_index":2,"content":"new"}\n'
+    )
+    [prepared] = await scanner.prepare(owner, _MACHINE)
+    [(relocated_again, candidate)] = prepared.timeline_pending
+    assert candidate.data["content"] == "rewritten and longer again"
+    assert relocated_again == replace(
+        revised, start=len(leading), end=len(leading + third), digest=sha256(third).hexdigest()
+    )
+    assert all(row.data["step_index"] != 1 for row in prepared.batch.candidates)
+    assert await scanner.store.seal(owner, prepared, uuid4(), reduce=_no_effect)
+    [retry] = await scanner.prepare(owner, _MACHINE)
+    assert tuple(ref for ref, _ in retry.timeline_pending) == (relocated_again,)
+
+
+async def test_seal_deferrals_alert_and_reset_after_a_commit(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    tmp_path: Path,
+    loguru_records: LogRecords,
+) -> None:
+    parent = tmp_path / "transcript_full.jsonl"
+    _ = parent.write_bytes(b'{"type":"GENERIC","step_index":1}\n')
+    owner = _put_owner(db_conn, create_agent(db_conn))
+    binding = _activate_epoch(db_conn, owner, 0, ZERO_CUT)
+    scanner = _scanner(aops_pool)
+    timers = ManualTimers()
+    scanner.set_timers(timers)
+    await _register(scanner, owner, binding, parent, ZERO_CUT, ZERO_CUT)
+    with parent.open("ab") as handle:
+        _ = handle.write(b'{"type":"GENERIC","step_index":2}\n')
+    blocked = True
+
+    async def reduce(
+        _conn: psycopg.AsyncConnection,
+        _prepared: PreparedSource,
+        _rows: tuple[SourceCandidate, ...],
+    ) -> tuple[str, ...]:
+        if blocked:
+            raise StaleSourceError("seal is contended")
+        return ()
+
+    recovery = OwnerRecordRecovery(scanner, reduce, uuid4)
+    for _ in range(11):
+        await recovery.recover(owner, _MACHINE)
+        timers.advance(30)
+    [alert] = loguru_records.extras(event="record_recovery_stalled")
+    assert alert["binding_id"] == str(binding.binding_id)
+    assert alert["reason"] == "seal is contended"
+    blocked = False
+    await recovery.recover(owner, _MACHINE)
+    blocked = True
+    timers.advance(60)
+    with parent.open("ab") as handle:
+        _ = handle.write(b'{"type":"GENERIC","step_index":3}\n')
+    await recovery.recover(owner, _MACHINE)
+    assert loguru_records.extras(event="record_recovery_stalled") == [alert]

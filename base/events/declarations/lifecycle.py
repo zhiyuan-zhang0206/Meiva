@@ -36,6 +36,12 @@ class ClaudeOpeningInputRecordConfirmed(TypedDict):
     submit_to_accept_ms: float
 
 
+class RecordRecoveryStalled(TypedDict):
+    binding_id: str
+    source_kind: str
+    reason: str
+
+
 class AgyAcpStartup(TypedDict):
     resumed: bool
     spawn_ms: float
@@ -334,6 +340,17 @@ EVENTS: dict[str, EventSpec] = {
     "runtime_timeline_untimed_record_rows": telemetry_event(
         "runtime_timeline_untimed_record_rows",
         "count of record seal candidates without host observations or bounded file times",
+    ),
+    "record_recovery_stalled": telemetry_event(
+        "record_recovery_stalled",
+        "a record source has continuously deferred for at least five minutes",
+        payload=RecordRecoveryStalled,
+        tier="anomaly",
+    ),
+    "antigravity_input_binding_unproven": telemetry_event(
+        "antigravity_input_binding_unproven",
+        "an Antigravity input association lacked row proof or its committed state blocked export",
+        tier="anomaly",
     ),
     "runtime_publication_unattributed": telemetry_event(
         "runtime_publication_unattributed",

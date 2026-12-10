@@ -103,6 +103,26 @@ class AgentTransfer(TypedDict):
     killed_shell_sessions: list[int]
 
 
+class RecordRecoveryReanchored(TypedDict):
+    binding_id: str
+    old_position: int
+    old_ordinal: int
+    anchor_position: int
+    new_position: int
+    new_ordinal: int
+    skipped_bytes: int
+    unavailable_locators: int
+    reason: str
+
+
+class RecordRecoveryAmbiguousDigest(TypedDict):
+    binding_id: str
+    position: int
+    ordinal: int
+    anchor_digest: str
+    reason: str
+
+
 EVENTS: dict[str, EventSpec] = {
     "spawn": audit_event(
         "spawn",
@@ -140,6 +160,18 @@ EVENTS: dict[str, EventSpec] = {
         "circuit_breaker",
         "heartbeat circuit breaker opened — a permanent provider rejection stopped "
         "background model re-fires until the cause is corrected",
+    ),
+    "record_recovery_reanchored": audit_event(
+        "record_recovery_reanchored",
+        "a committed record repair resumed at a verified line boundary",
+        payload=RecordRecoveryReanchored,
+        tier="anomaly",
+    ),
+    "record_recovery_ambiguous_digest": audit_event(
+        "record_recovery_ambiguous_digest",
+        "record recovery held its cut because the rewritten record contains an ambiguous row digest",
+        payload=RecordRecoveryAmbiguousDigest,
+        tier="anomaly",
     ),
     "status_change": telemetry_audit_event(
         "status_change",
