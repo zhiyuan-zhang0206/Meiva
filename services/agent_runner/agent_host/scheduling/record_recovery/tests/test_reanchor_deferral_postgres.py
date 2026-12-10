@@ -1,3 +1,4 @@
+import asyncio
 import json
 from hashlib import sha256
 from pathlib import Path
@@ -284,6 +285,69 @@ async def test_refresh_scan_advances_past_a_page_of_failed_acknowledgements(
         _ = db_conn.execute("DROP TRIGGER reject_one_refresh_ack ON runtime_record_refresh_intents")
         _ = db_conn.execute("DROP FUNCTION reject_one_refresh_ack()")
         db_conn.commit()
+
+
+async def test_refresh_ack_keeps_a_same_key_intent_replaced_during_publish(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+) -> None:
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, _source: PreparedSource
+    ) -> TimelineSeal:
+        return TimelineSeal()
+
+    class PausedPublisher:
+        def __init__(self) -> None:
+            self.started, self.release = asyncio.Event(), asyncio.Event()
+            self.published = 0
+
+        async def publish_best_effort(self, payload: str, *, context: str) -> int:
+            assert json.loads(payload)["role"] == "agent_updated"
+            assert context == "record_recovery"
+            self.published += 1
+            self.started.set()
+            await self.release.wait()
+            return 1
+
+    path = tmp_path / "rollout.jsonl"
+    path.touch()
+    _, binding, _ = await _repair_worker(db_conn, aops_pool, path, "codex", project)
+    scan = KeysetScan[RefreshKey]()
+    publisher = PausedPublisher()
+    async with aops_pool.connection() as writer:
+        params = (binding.binding_id, RECORD, "same-key")
+        insert = """
+            INSERT INTO runtime_record_refresh_intents (binding_id,source_kind,source_key)
+            VALUES (%s,%s,%s) RETURNING xmin::text
+        """
+        old = await (await writer.execute(insert, params)).fetchone()
+        await writer.commit()
+        reader = asyncio.create_task(
+            announce_refreshes(aops_pool, publisher, binding.machine, 2, scan)
+        )
+        try:
+            await asyncio.wait_for(publisher.started.wait(), timeout=5)
+            async with writer.transaction():
+                _ = await writer.execute(
+                    "DELETE FROM runtime_record_refresh_intents "
+                    "WHERE (binding_id,source_kind,source_key) = (%s,%s,%s)",
+                    params,
+                )
+                new = await (await writer.execute(insert, params)).fetchone()
+                assert old is not None and new is not None and new != old
+            publisher.release.set()
+            await reader
+        finally:
+            if not reader.done():
+                _ = reader.cancel()
+                _ = await asyncio.gather(reader, return_exceptions=True)
+        select = """
+            SELECT xmin::text FROM runtime_record_refresh_intents
+            WHERE (binding_id,source_kind,source_key) = (%s,%s,%s)
+        """
+        assert await (await writer.execute(select, params)).fetchone() == new
+        await announce_refreshes(aops_pool, publisher, binding.machine, 2, scan)
+        assert await (await writer.execute(select, params)).fetchone() is None
+        assert publisher.published == 2
 
 
 async def _no_effect(

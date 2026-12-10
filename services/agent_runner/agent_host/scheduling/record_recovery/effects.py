@@ -1,7 +1,7 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
 from dataclasses import asdict, dataclass
-from typing import LiteralString
+from typing import LiteralString, Protocol
 from uuid import UUID
 
 from psycopg import AsyncConnection, sql
@@ -18,7 +18,6 @@ from base.agents.runtime_events.usage import usage_schema
 from base.db.rows import aquery_all, aquery_one
 from base.db.scan import KeysetScan, PendingAge, isolated_item
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
-from base.events.live.bus import EventBus
 from base.events.live.projection import AgentUpdated
 from services.agent_runner.agent_host.runtime_timeline import external_timeline_origin
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
@@ -97,6 +96,11 @@ class _Refresh:
     binding_id: UUID
     source_kind: str
     source_key: str
+    row_version: str
+
+
+class _RefreshPublisher(Protocol):
+    async def publish_best_effort(self, payload: str, *, context: str) -> int | None: ...
 
 
 type RefreshKey = tuple[UUID, str, str]
@@ -104,7 +108,7 @@ type RefreshKey = tuple[UUID, str, str]
 
 async def announce_refreshes(
     pool: AsyncConnectionSource,
-    bus: EventBus,
+    bus: _RefreshPublisher,
     machine: str,
     limit: int,
     scan: KeysetScan[RefreshKey],
@@ -130,7 +134,7 @@ async def announce_refreshes(
                 conn,
                 _Refresh,
                 """
-                SELECT b.agent_id,i.binding_id,i.source_kind,i.source_key
+                SELECT b.agent_id,i.binding_id,i.source_kind,i.source_key,i.xmin::text AS row_version
                 FROM runtime_record_refresh_intents i
                 JOIN runtime_record_bindings b USING (binding_id)
                 WHERE b.machine=%s
@@ -146,7 +150,7 @@ async def announce_refreshes(
             conn,
             _Refresh,
             """
-            SELECT b.agent_id,i.binding_id,i.source_kind,i.source_key
+            SELECT b.agent_id,i.binding_id,i.source_kind,i.source_key,i.xmin::text AS row_version
             FROM runtime_record_refresh_intents i
             JOIN runtime_record_bindings b USING (binding_id)
             WHERE b.machine=%s
@@ -169,9 +173,9 @@ async def announce_refreshes(
                     _ = await conn.execute(
                         """
                         DELETE FROM runtime_record_refresh_intents
-                        WHERE binding_id=%s AND source_kind=%s AND source_key=%s
+                        WHERE binding_id=%s AND source_kind=%s AND source_key=%s AND xmin=%s::xid
                         """,
-                        (entry.binding_id, entry.source_kind, entry.source_key),
+                        (entry.binding_id, entry.source_kind, entry.source_key, entry.row_version),
                     )
     scan.advance([(row.binding_id, row.source_kind, row.source_key) for row in pending], limit)
 

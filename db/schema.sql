@@ -2471,6 +2471,7 @@ END $$;
 INSERT INTO schema_migrations (name) VALUES ('20261130T064808_runtime-timeline-index');
 INSERT INTO schema_migrations (name) VALUES ('20261130T064809_runtime-publication-reference');
 INSERT INTO schema_migrations (name) VALUES ('20261130T064810_runtime-publication-reference-feed-index');
+INSERT INTO schema_migrations (name) VALUES ('20261210T224342_notification-outbox-pending-index');
 INSERT INTO schema_migrations (name) VALUES ('20261130T113100_runtime-usage-receipts');
 
 -- The human user's attention, one row per change of what the web console shows them: the agent

@@ -33,3 +33,18 @@ groups. The scan boundary inspects the group and hands it intact to the round
 owner when any child is an infrastructure error. Foreground record recovery
 retains best-effort behavior around the turn, while background recovery can
 defer the scan on the same connection failure.
+
+## Backlog evidence and acknowledgement after re-review
+
+The age of a stale-shell scan candidate was not evidence that its shell needed
+cleanup. Sample the backlog after reaping, using the same absent-registry and
+probe-grace evidence as the terminal delete path.
+
+A refresh intent's logical key can recur after the original row is published and
+removed. A publisher now acknowledges the PostgreSQL row version it read; a
+later committed intent remains pending even when its predecessor's
+acknowledgement arrives after the replacement.
+
+Keep the refresh timestamp's fast-default DDL in a short transaction. The
+notification index takes the declared concurrent forward path so an index build
+does not hold up writes or prolong the refresh table's lock.

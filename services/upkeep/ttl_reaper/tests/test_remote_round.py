@@ -13,12 +13,17 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from base.api_contracts.agent_contract import ShellKillMode
+from base.clock import Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
+from base.clock.tests.manual_timers import ManualTimers
 from base.daemon.loop_health import LoopProgress
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
+from base.db.scan import KeysetScan
 from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
+from base.telemetry.tests.capture.event_capture import EmittedEvents
+from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from ops.rpc_schemas import ShellInfo, ShellKillResult, ShellProbeResult
 from ops.tests.rpc_support import rpc_client
 from services.upkeep.ttl_reaper.remote import remote_round
@@ -148,3 +153,107 @@ async def test_remote_round_without_its_sweep_leaves_the_rows_alone(
 
     assert wire.calls == []
     assert _rows(db_conn, agent_id) == [1]
+
+
+async def test_healthy_active_shell_keeps_stale_backlog_at_zero_across_rounds(
+    db_conn: psycopg.Connection,
+    reaper_pool: ConnectionPool,
+    event_bus: EventBus,
+    emitted_events: EmittedEvents,
+    *,
+    database_gate: ProcessDbGate,
+) -> None:
+    agent_id = _agent(db_conn)
+    now = datetime.now(UTC)
+    _shell(
+        db_conn,
+        agent_id,
+        6,
+        expires_at=now + timedelta(days=1),
+        created_at=now - timedelta(minutes=15),
+    )
+    timers = ManualTimers(wall_start=now)
+    config = reaper_config(clock=Clock(ClockConfig("UTC", "UTC", False), timers=timers))
+    stale = KeysetScan[tuple[int, int]]()
+    db = Database.from_settings(gate=database_gate)
+    with runner(db_conn, "macmini", lambda _call: completed(_probed(6))) as wire:
+        for _ in range(3):
+            await remote_round(
+                reaper_pool, db, event_bus, _progress(), config, rpc_client()[0], stale=stale
+            )
+            timers.advance(60)
+
+    assert [call["kind"] for call in wire.calls] == ["shell_probe"] * 3
+    assert _rows(db_conn, agent_id) == [6]
+    assert [
+        (event.attributes["oldest_pending_age_seconds"], event.attributes["skipped"])
+        for event in emitted_events.named("retryable_scan")
+        if event.attributes["queue"] == "ttl-stale"
+    ] == [(0, 0)] * 3
+
+
+async def test_stale_backlog_counts_rows_only_after_missing_machine_grace(
+    db_conn: psycopg.Connection,
+    reaper_pool: ConnectionPool,
+    event_bus: EventBus,
+    emitted_events: EmittedEvents,
+    *,
+    database_gate: ProcessDbGate,
+) -> None:
+    agent_id = _agent(db_conn)
+    now = datetime.now(UTC)
+    _shell(
+        db_conn,
+        agent_id,
+        9,
+        expires_at=now + timedelta(days=1),
+        created_at=now - timedelta(minutes=30),
+    )
+    machine = "missing-shell-runner"
+    _ = db_conn.execute("UPDATE agents_meta SET machine=%s WHERE id=%s", (machine, agent_id))
+    _ = db_conn.execute(
+        "INSERT INTO machine_probe (machine_name, online, last_probe_at) VALUES (%s, false, %s)",
+        (machine, now - timedelta(minutes=1)),
+    )
+    _ = db_conn.execute("""
+        CREATE FUNCTION defer_absent_shell_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE check_violation USING MESSAGE = 'cleanup is still pending';
+        END; $$;
+        CREATE TRIGGER defer_absent_shell_delete BEFORE DELETE ON agent_shell_ttls
+        FOR EACH ROW WHEN (OLD.session_id = 9) EXECUTE FUNCTION defer_absent_shell_delete();
+        """)
+    db_conn.commit()
+    timers = ManualTimers(wall_start=now)
+    config = reaper_config(
+        clock=Clock(ClockConfig("UTC", "UTC", False), timers=timers, now=timers.now)
+    )
+    stale = KeysetScan[tuple[int, int]]()
+    db = Database.from_settings(gate=database_gate)
+    try:
+        await remote_round(
+            reaper_pool, db, event_bus, _progress(), config, rpc_client()[0], stale=stale
+        )
+        _ = db_conn.execute(
+            "UPDATE machine_probe SET last_probe_at=%s WHERE machine_name=%s",
+            (now - timedelta(minutes=12), machine),
+        )
+        db_conn.commit()
+        timers.advance(60)
+        await remote_round(
+            reaper_pool, db, event_bus, _progress(), config, rpc_client()[0], stale=stale
+        )
+
+        assert _rows(db_conn, agent_id) == [9]
+        first, second = [
+            event.attributes
+            for event in emitted_events.named("retryable_scan")
+            if event.attributes["queue"] == "ttl-stale"
+        ]
+        assert (first["oldest_pending_age_seconds"], first["skipped"]) == (0, 0)
+        assert (second["oldest_pending_age_seconds"], second["skipped"]) == (480, 1)
+    finally:
+        db_conn.rollback()
+        _ = db_conn.execute("DROP TRIGGER defer_absent_shell_delete ON agent_shell_ttls")
+        _ = db_conn.execute("DROP FUNCTION defer_absent_shell_delete()")
+        db_conn.commit()

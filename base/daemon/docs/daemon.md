@@ -98,3 +98,7 @@ at most once a minute to aggregate fast passes. Grafana warns when the oldest
 item reaches five minutes, which spans several rounds of the slowest scan.
 Refresh-intent timestamps begin at insertion, or at migration time for the
 intents already present when the timestamp column is introduced.
+A refresh announcement acknowledges the key and the observed PostgreSQL row
+version, so a queued replacement with the same key survives a delayed
+acknowledgement. The stale-shell backlog samples work that still awaits cleanup
+on machines absent from the registry beyond the probe grace window.

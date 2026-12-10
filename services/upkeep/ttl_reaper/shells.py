@@ -107,7 +107,7 @@ def _shell_page(
     pool: ConnectionPool,
     scan: KeysetScan[ShellKey],
     limit: int,
-    eligible_at: sql.Composable,
+    eligible_at: sql.Composable | None,
     eligibility: sql.Composable,
     params: tuple[object, ...],
 ) -> list[ShellRow]:
@@ -117,17 +117,18 @@ def _shell_page(
     )
     fields = sql.SQL("SELECT t.agent_id,t.session_id,t.expires_at,t.created_at,m.machine")
     with pool.connection() as conn:
-        age = query_one(
-            conn,
-            PendingAge,
-            sql.SQL(
-                "SELECT GREATEST(EXTRACT(EPOCH FROM statement_timestamp() - MIN({})), 0)::float8 "
-                "AS age_seconds"
-            ).format(eligible_at)
-            + candidates,
-            params,
-        )
-        scan.oldest_pending_age_seconds = age.age_seconds if age is not None else 0
+        if eligible_at is not None:
+            age = query_one(
+                conn,
+                PendingAge,
+                sql.SQL(
+                    "SELECT GREATEST(EXTRACT(EPOCH FROM statement_timestamp() - MIN({})), 0)::float8 "
+                    "AS age_seconds"
+                ).format(eligible_at)
+                + candidates,
+                params,
+            )
+            scan.oldest_pending_age_seconds = age.age_seconds if age is not None else 0
         if scan.high is None:
             high = query_one(
                 conn,
@@ -408,25 +409,54 @@ async def reap_expired_shells(
 # path above, and the sweep is the only reader of the rest. A row whose owner has no usable machine
 # is filtered out here rather than returned for a later round — it cannot be swept at all, and
 # letting it into the batch would fill every sweep with rows that can never settle.
+_STALE_ELIGIBILITY = sql.SQL(
+    "t.expires_at > statement_timestamp() AND t.created_at < statement_timestamp() - %s "
+    "AND m.machine IS NOT NULL AND m.machine <> %s"
+)
+
+
 def stale_shell_rows_blocking(
     pool: ConnectionPool, scan: KeysetScan[ShellKey] | None = None, limit: int = PASS_BATCH
 ) -> list[ShellRow]:
-    scan = scan if scan is not None else KeysetScan[ShellKey]()
-    rows = _shell_page(
+    return _shell_page(
         pool,
-        scan,
+        scan if scan is not None else KeysetScan[ShellKey](),
         limit,
-        sql.SQL("t.created_at"),
-        sql.SQL(
-            "t.expires_at > statement_timestamp() AND t.created_at < statement_timestamp() - %s "
-            "AND m.machine IS NOT NULL AND m.machine <> %s"
-        ),
+        None,
+        _STALE_ELIGIBILITY,
         (STALE_ROW_GRACE, shell_plan.UNKNOWN_MACHINE),
     )
-    scan.oldest_pending_age_seconds = max(
-        0, scan.oldest_pending_age_seconds - STALE_ROW_GRACE.total_seconds()
-    )
-    return rows
+
+
+# meiva:link services/docs/gateway_side/ttl_reaper.md
+def _oldest_absent_shell_age(pool: ConnectionPool, now: datetime) -> float:
+    with pool.connection() as conn:
+        age = query_one(
+            conn,
+            PendingAge,
+            sql.SQL("""
+            SELECT GREATEST(EXTRACT(EPOCH FROM %s::timestamptz
+                - MIN(GREATEST(t.created_at, p.last_probe_at)) - %s::interval), 0)::float8
+                AS age_seconds
+            FROM agent_shell_ttls t
+            JOIN agents_meta m ON m.id=t.agent_id
+            LEFT JOIN machines registered ON registered.name=m.machine
+            LEFT JOIN machine_probe p ON p.machine_name=m.machine
+            WHERE registered.name IS NULL
+              AND (p.last_probe_at IS NULL OR p.last_probe_at < %s::timestamptz - %s::interval)
+              AND
+            """)
+            + _STALE_ELIGIBILITY,
+            (
+                now,
+                STALE_ROW_GRACE,
+                now,
+                STALE_ROW_GRACE,
+                STALE_ROW_GRACE,
+                shell_plan.UNKNOWN_MACHINE,
+            ),
+        )
+    return age.age_seconds if age is not None else 0
 
 
 # meiva:note
@@ -610,6 +640,9 @@ async def reap_stale_shells(
         len(dropped),
         deferred,
         absent,
+    )
+    scan.oldest_pending_age_seconds = await asyncio.to_thread(
+        _oldest_absent_shell_age, pool, config.clock.now()
     )
     scan.advance([(row.agent_id, row.session_id) for row in rows], limit)
     return dropped
