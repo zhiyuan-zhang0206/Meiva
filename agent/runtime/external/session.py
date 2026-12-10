@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
-from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError, HarnessTurnRetryError
 from agent.preparation.external import (
     ExternalPreparationImportRequiredError,
     activate_external_preparation,
@@ -60,13 +60,21 @@ from base.lm.harness import (
     StreamEndReason,
     TurnEngine,
     fault_is_quota_exhaustion,
+    fault_is_request_blocked,
     sanitize_error_text,
 )
 from base.lm.harness.cancel import CancelReport
-from base.lm.harness.faults import requires_session_recycle
+from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.registry import FileSessionRegistry
 from base.log import logger
 from base.paths import harness_sessions_dir, workspace_dir
+
+REQUEST_BLOCKED_RETRY_WAITS_SECONDS = (15.0, 30.0, 60.0, 120.0, 240.0)
+REQUEST_BLOCKED_REASON = "request_blocked"
+RETRY_AFTER_BLOCKED_REQUEST = (
+    "Your last request was blocked before it reached the API (a network egress outage), so the "
+    "messages above were not processed. Continue from where you stopped."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,7 +236,7 @@ def _authentication_rejected(
     return (
         isinstance(exc, HarnessTurnFaultedError)
         and exc.outcome is not None
-        and requires_session_recycle(exc.outcome)
+        and session_recycle_reason(exc.outcome) is not None
     )
 
 
@@ -267,6 +275,37 @@ async def _apply_transport_failure(
             await finish_auth_retirement(ctx, agent_id, auth_target, bridge, closed=closed)
 
 
+# meiva:link agent/graph/docs/harness-foreground.md
+async def _settle_blocked_request(
+    ctx: MeivaContext,
+    agent_id: int,
+    run: ForegroundRun,
+    exc: HarnessTurnFaultedError,
+) -> HarnessTurnRetryError:
+    settlement = await run.settle_halted_turn(
+        turn_id=exc.turn_id,
+        reason=REQUEST_BLOCKED_REASON,
+        record_breaker=False,
+        keep_session=True,
+    )
+    detail = (
+        sanitize_error_text(f"{ctx.harness.value} request blocked before the API: {exc}")
+        or f"{ctx.harness.value} request blocked before the API"
+    )
+    logger.warning(
+        "harness request blocked before the API; the turn will be retried",
+        event="harness_request_blocked",
+        agent_id=agent_id,
+        harness=ctx.harness.value,
+        requeued_inbound_ids=list(settlement.requeued),
+        reason=detail,
+    )
+    resume_key = f"request-blocked-retry:{exc.turn_id or agent_id}"
+    return HarnessTurnRetryError(
+        detail, resume_input={"key": resume_key, "prompt": RETRY_AFTER_BLOCKED_REQUEST}
+    )
+
+
 async def _finish_harness_abort(
     ctx: MeivaContext,
     agent_id: int,
@@ -274,10 +313,16 @@ async def _finish_harness_abort(
     projector: TimelineNotifications,
     run: ForegroundRun,
     exc: HarnessTurnFaultedError | HarnessClosedError | HarnessSetupError,
-) -> HarnessTurnHaltedError | None:
+) -> HarnessTurnHaltedError | HarnessTurnRetryError | None:
     halt_reason = _halt_reason(exc)
     auth_failure = run.hosted and _authentication_rejected(exc)
     await _apply_transport_failure(ctx, agent_id, bridge, run, exc, auth_failure=auth_failure)
+    if (
+        isinstance(exc, HarnessTurnFaultedError)
+        and fault_is_request_blocked(exc.outcome)
+        and not run.protocol.has_delivered_output
+    ):
+        return await _settle_blocked_request(ctx, agent_id, run, exc)
     if auth_failure:
         halt_reason = HALT_REASON_HARNESS_AUTH
     if halt_reason is not None and not run.protocol.has_delivered_output:

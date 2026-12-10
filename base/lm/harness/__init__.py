@@ -56,6 +56,7 @@ from base.lm.harness.events import (
 )
 from base.lm.harness.faults import (
     fault_is_quota_exhaustion,
+    fault_is_request_blocked,
     format_fatal_reason,
     sanitize_error_text,
 )
@@ -161,6 +162,7 @@ __all__ = [
     "completed_turn",
     "encode_items",
     "fault_is_quota_exhaustion",
+    "fault_is_request_blocked",
     "fault_of_event",
     "format_fatal_reason",
     "handle_digest",

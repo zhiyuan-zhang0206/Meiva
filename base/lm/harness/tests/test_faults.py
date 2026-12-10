@@ -14,8 +14,8 @@ from base.lm.harness.engine import HarnessTurn
 from base.lm.harness.events import Usage
 from base.lm.harness.faults import (
     fault_is_quota_exhaustion,
+    fault_is_request_blocked,
     fault_message,
-    requires_session_recycle,
     sanitize_error_text,
     session_recycle_reason,
 )
@@ -196,21 +196,23 @@ def test_error_code_survives_alongside_http_status_or_empty_errors() -> None:
     )
 
 
-def test_requires_session_recycle_positive_and_negative_controls() -> None:
-    assert requires_session_recycle(turn(error_code="authentication_failed")) is True
+def _recycles(candidate: HarnessTurn) -> bool:
+    return session_recycle_reason(candidate) is not None
+
+
+def test_session_recycle_positive_and_negative_controls() -> None:
+    assert _recycles(turn(error_code="authentication_failed")) is True
     assert session_recycle_reason(turn(error_code="authentication_failed")) == (
         "session authentication failed"
     )
-    assert requires_session_recycle(turn(api_error_status=401)) is True
+    assert _recycles(turn(api_error_status=401)) is True
     assert (
-        requires_session_recycle(
-            turn(errors=("Failed to authenticate: this login reached its time limit",))
-        )
+        _recycles(turn(errors=("Failed to authenticate: this login reached its time limit",)))
         is True
     )
 
     assert (
-        requires_session_recycle(
+        _recycles(
             turn(
                 is_error=False,
                 text="authentication_failed and claude auth login were discussed",
@@ -219,20 +221,10 @@ def test_requires_session_recycle_positive_and_negative_controls() -> None:
         )
         is False
     )
-    assert (
-        requires_session_recycle(turn(interrupted=True, error_code="authentication_failed"))
-        is False
-    )
-    assert (
-        requires_session_recycle(
-            turn(subtype="error_during_execution", text="Failed to authenticate")
-        )
-        is False
-    )
-    assert (
-        requires_session_recycle(turn(api_error_status=400, error_code="invalid_request")) is False
-    )
-    assert requires_session_recycle(turn(error_code="rate_limit")) is False
+    assert _recycles(turn(interrupted=True, error_code="authentication_failed")) is False
+    assert _recycles(turn(subtype="error_during_execution", text="Failed to authenticate")) is False
+    assert _recycles(turn(api_error_status=400, error_code="invalid_request")) is False
+    assert _recycles(turn(error_code="rate_limit")) is False
 
 
 def test_sanitize_error_text_redacts_secrets_and_truncates() -> None:
@@ -292,3 +284,38 @@ def test_quota_classification_ignores_non_quota_errors() -> None:
         outcome=turn(api_error_status=500, errors=("internal server error",))
     )
     assert not fault_is_quota_exhaustion(fallback_text="connection reset by peer")
+
+
+BLOCKED = "Please run /login · API Error: 403 Request not allowed"
+
+
+def test_a_403_the_edge_refused_before_the_api_is_a_blocked_request_not_an_auth_failure() -> None:
+    blocked = turn(api_error_status=403, error_code="authentication_failed", errors=(BLOCKED,))
+
+    assert fault_is_request_blocked(blocked)
+    assert session_recycle_reason(blocked) is None
+    assert not _recycles(blocked)
+
+
+def test_a_403_with_the_apis_own_reason_stays_a_fatal_permission_failure() -> None:
+    forbidden = turn(
+        api_error_status=403,
+        error_code="authentication_failed",
+        errors=("API Error: 403 Your organization does not have access to this model",),
+    )
+
+    assert not fault_is_request_blocked(forbidden)
+    assert session_recycle_reason(forbidden) == "session authentication failed"
+
+
+def test_blocked_request_needs_the_403_status_and_a_failed_turn() -> None:
+    assert not fault_is_request_blocked(turn(api_error_status=401, errors=(BLOCKED,)))
+    assert not fault_is_request_blocked(turn(api_error_status=None, errors=(BLOCKED,)))
+    assert not fault_is_request_blocked(turn(api_error_status=403, errors=()))
+    assert not fault_is_request_blocked(
+        turn(api_error_status=403, errors=(BLOCKED,), is_error=False)
+    )
+    assert not fault_is_request_blocked(
+        turn(api_error_status=403, text=BLOCKED, errors=("unrelated",))
+    )
+    assert not fault_is_request_blocked(None)

@@ -450,6 +450,11 @@ EVENTS: dict[str, EventSpec] = {
         payload=HarnessQuotaExhausted,
         tier="anomaly",
     ),
+    "harness_request_blocked": telemetry_event(
+        "harness_request_blocked",
+        "an external harness turn's request was blocked at the edge before it reached the API (an "
+        "egress outage); the turn is retried with backoff and the agent keeps running",
+    ),
     "harness_turn_stalled": telemetry_event(
         "harness_turn_stalled",
         "an external harness sent no event past the stall threshold while an input or a turn was "

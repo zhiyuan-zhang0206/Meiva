@@ -10,7 +10,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.db import claim_inbound_batch
-from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError
+from agent.llm.errors import FatalLLMStreamError, HarnessTurnHaltedError, HarnessTurnRetryError
 from agent.ownership.tests.ownership_support import admit_owner, agent_row
 from agent.runtime.external.tests.harness_support import (
     FakeEngine,
@@ -282,6 +282,63 @@ async def test_quota_abort_after_input_in_context_requeues_rows_and_halts_the_ag
     extra = quota_logs[0]
     assert extra["requeued_count"] == 2
     assert "Resets in 1h24m27s" in str(extra["reason"])
+
+
+async def test_a_request_blocked_before_the_api_requeues_the_inputs_for_a_retry_without_a_halt(
+    db_conn: psycopg.Connection,
+    harness_runtime: RuntimeFixture,
+    loguru_records: LogRecords,
+) -> None:
+    agent_id = agent_row(db_conn)
+    chat_id = insert_row(db_conn, agent_id, "chat", "user", "please check this")
+
+    def script(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
+        keys = [item.key for item in inputs]
+        return [
+            TurnStarted("t1", TurnOrigin.INPUT, tuple(keys), 1),
+            *(InputInContext(key, "t1", 1) for key in keys),
+            _error_turn(
+                "t1",
+                api_error_status=403,
+                error_code="authentication_failed",
+                errors=("Please run /login · API Error: 403 Request not allowed",),
+            ),
+        ]
+
+    engine = FakeEngine(script=script)
+    rt = harness_runtime(engine, agent_id=agent_id)
+    with pytest.raises(HarnessTurnRetryError):
+        await run_turn(rt, agent_id)
+
+    _assert_requeued_pending(db_conn, (chat_id,), expected_retries=1)
+    assert _halt(db_conn, agent_id) == (0, None, None)
+    assert engine.retired == []
+    blocked_logs = loguru_records.extras(event="harness_request_blocked", level="WARNING")
+    assert len(blocked_logs) == 1
+
+
+async def test_a_403_with_the_apis_own_reason_still_fails_the_turn(
+    db_conn: psycopg.Connection,
+    harness_runtime: RuntimeFixture,
+) -> None:
+    agent_id = agent_row(db_conn)
+    _ = insert_row(db_conn, agent_id, "chat", "user", "please check this")
+
+    def script(inputs: Sequence[HarnessInput]) -> Sequence[BridgeEvent]:
+        return [
+            TurnStarted("t1", TurnOrigin.INPUT, tuple(item.key for item in inputs), 1),
+            _error_turn(
+                "t1",
+                api_error_status=403,
+                errors=("API Error: 403 Your organization does not have access to this model",),
+            ),
+        ]
+
+    rt = harness_runtime(FakeEngine(script=script), agent_id=agent_id)
+    with pytest.raises(FatalLLMStreamError) as failed:
+        await run_turn(rt, agent_id)
+
+    assert not isinstance(failed.value, HarnessTurnHaltedError)
 
 
 async def test_repeated_quota_abort_before_input_in_context_counts_each_attempt(

@@ -71,7 +71,7 @@ from base.lm.harness.events import (
     UnsolicitedOutput,
     eof_reason,
 )
-from base.lm.harness.faults import requires_session_recycle
+from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.process import (
     ChildProbe,
     SdkClient,
@@ -765,7 +765,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         self._session_id = settlement.session_id
         completed = replace(settlement.completed, generation=self.generation)
         self._open = None
-        if requires_session_recycle(completed):
+        if session_recycle_reason(completed) is not None:
             self._auth_invalidated = True
         self._emit(completed)
         if completed.interrupted:
