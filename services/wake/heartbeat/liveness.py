@@ -60,9 +60,11 @@ from base.agents.observation.evidence import (
     LIVENESS_PASS_INTERVAL_S,
     MACHINE_OFFLINE_AFTER_FAILURES,
     MACHINE_STOPPED_TOO_LONG_S,
+    PROBE_LIVENESS_SQL,
 )
 from base.cluster.machines import list_agent_runners, list_roster_agent_runners
 from base.db import Database
+from base.db.code_version_gate import APPLICATION_LOCK_LABEL_SQL
 from base.db.rows import query_all, query_one
 from base.db.transaction import write_transaction
 from base.events.live.announce import publish_agent_updated_sync
@@ -252,36 +254,31 @@ async def _record_probe(
 # registered, from the current machine_probe rows. Return the
 # ids whose user-visible liveness crossed into or out of `offline`.
 #
-# Pure SQL so the merge is one statement, atomic and O(agents) — the same
-# shape the reaper's passes use. An agent stays unknown until its
-# machine has a probe observation.
+# SKIP LOCKED keeps a busy agent from blocking everyone behind the sweep.
+# Freshness comes from machine_probe; a same-state observation needs no owner-row write.
 def merge_liveness(pool: ConnectionPool) -> list[int]:
     with write_transaction(pool) as conn:
+        _ = conn.execute("SELECT " + APPLICATION_LOCK_LABEL_SQL, ("merge_liveness",))
         rows = query_all(
             conn,
             _LivenessRow,
-            "WITH probe AS ("
-            "  SELECT m.name AS machine_name,"
-            "         mp.consecutive_failures AS cf, mp.last_probe_at AS observed_at"
-            "  FROM machines m"
-            "  LEFT JOIN machine_probe mp ON mp.machine_name = m.name"
-            "), desired AS ("
+            "WITH changed AS MATERIALIZED ("  # noqa: S608 — composed from static SQL fragments
             "  SELECT a.id, a.liveness_state AS old_liveness_state,"
-            "    CASE "
-            "      WHEN p.observed_at IS NULL THEN 'unknown' "
-            "      WHEN p.cf >= %s THEN 'offline' "
-            "      ELSE 'online' "
-            "    END AS new_liveness_state, p.observed_at "
+            + PROBE_LIVENESS_SQL
+            + " AS new_liveness_state, mp.last_probe_at AS observed_at "
             "  FROM agents_meta a "
-            "  JOIN probe p ON a.machine = p.machine_name "
+            "  JOIN machines m ON m.name = a.machine "
+            "  LEFT JOIN machine_probe mp ON mp.machine_name = m.name "
+            "  WHERE a.liveness_state IS DISTINCT FROM ("
+            + PROBE_LIVENESS_SQL
+            + ") ORDER BY a.id FOR UPDATE OF a SKIP LOCKED"
             ") "
             "UPDATE agents_meta a "
             "SET liveness_state = d.new_liveness_state, "
             "    last_probe_at = d.observed_at "
-            "FROM desired d "
+            "FROM changed d "
             "WHERE a.id = d.id "
             "RETURNING a.id, d.old_liveness_state, d.new_liveness_state",
-            (OFFLINE_AFTER_FAILURES,),
         )
     # `unknown` is already rendered conservatively as online, so the first
     # judgement unknown -> online is not a user-visible edge and must not emit

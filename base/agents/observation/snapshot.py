@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from base.agents.birth.fork_source import LEGACY_PROVIDER_FORK_PREFIX
 from base.agents.incarnation.visibility import agent_visibility_sql
 from base.agents.observation.evidence import (
+    LIVENESS_PROBE_AT_SQL,
     AgentAvailability,
     AgentObservation,
     availability,
@@ -57,13 +58,13 @@ from base.log import logger
 # and the lateral lookups are per-agent (indexed), so the whole snapshot is
 # O(agents), not O(agents x inbound rows).
 _FULL_COLS = (
-    "a.id, a.spawner, a.fork_source_agent_id, "
+    "a.id, a.spawner, a.fork_source_agent_id, "  # noqa: S608 — static SQL fragments
     "a.fork_source_checkpoint_id, a.status, "
     "a.spawned_at, "
     "COALESCE(a.last_active_at, a.spawned_at) AS last_active_at, "
     "COALESCE(im.last_inbound_at, a.spawned_at) AS last_inbound_at, "
     "t.label, a.machine, "
-    "a.liveness_state, a.last_probe_at, "
+    "a.liveness_state, " + LIVENESS_PROBE_AT_SQL + ", "
     "COALESCE("
     "(SELECT json_agg(json_build_object("
     "'id', n.id, 'title', n.title, 'content', n.content, "

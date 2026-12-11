@@ -192,6 +192,46 @@ async def test_reservation_lock_timeout_preserves_pending_input_and_the_active_t
     assert row_status(db_conn, queued) == "done"
 
 
+async def test_control_claim_lock_timeout_preserves_the_external_turn(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    harness_runtime: RuntimeFixture,
+    loguru_records: LogRecords,
+) -> None:
+    agent_id = _external_agent(db_conn)
+    aops_pool.timeout = 0.25
+    owner = await admit_owner(aops_pool, agent_id, database_gate)
+    control = insert_row(db_conn, agent_id, "compact_request", "user", "control before chat")
+    chat = insert_row(db_conn, agent_id, "chat", "user", "reply after the row lock")
+    engine = FakeEngine(reply=_REPLY)
+    ctx = replace(harness_runtime(engine, agent_id=agent_id), original_incarnation=owner)
+
+    async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
+        with db_conn.transaction():
+            _ = db_conn.execute("SELECT id FROM agents_meta WHERE id=%s FOR UPDATE", (agent_id,))
+            node = tasks.create_task(_drive(ctx, agent_id, aops_pool, database_gate))
+            await wait_until(
+                lambda: bool(loguru_records.extras(message="inbound claim hit a lock timeout")),
+                "control claim timed out while the owner row was locked",
+            )
+            assert not node.done()
+            assert db_conn.execute(
+                "SELECT status, claimed_at FROM inbound_messages WHERE id=%s", (control,)
+            ).fetchone() == ("pending", None)
+        outcome = await node
+
+    assert outcome.completed_idle and not outcome.crashed
+    assert row_status(db_conn, control) == "done"
+    assert row_status(db_conn, chat) == "done"
+    [batch] = engine.delivered
+    assert len(batch) == 1
+    assert "reply after the row lock" in batch[0].text
+    timeline = await _timeline(aops_pool, agent_id)
+    assert sum(kind == "agent_chat" and "the timer fired" in body for kind, body in timeline) == 1
+    assert not any(kind == "fault" for kind, _ in timeline)
+
+
 @pytest.mark.parametrize("source", ["user", "system:restart"])
 async def test_antigravity_protocol_restart_wakes_with_a_continuation(
     db_conn: psycopg.Connection,

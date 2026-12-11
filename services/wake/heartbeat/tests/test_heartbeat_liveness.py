@@ -4,8 +4,13 @@ import asyncio
 
 import psycopg
 import pytest
-from psycopg_pool import ConnectionPool
+from psycopg_pool import AsyncConnectionPool, ConnectionPool
 
+from agent.db import claim_inbound_batch
+from agent.ownership.tests.ownership_support import admit_owner, agent_row
+from agent.runtime.external.harness_inbox import reserve_head_batch
+from base.agents.context import MeivaContext
+from base.agents.observation.snapshot import select_one
 from base.agents.tests.units import spawn_agent
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
@@ -90,6 +95,46 @@ def _state(db: psycopg.Connection, agent_id: int) -> tuple[str, object]:
         row = cur.fetchone()
         assert row is not None
         return (row[0], row[1])
+
+
+async def test_liveness_skips_a_busy_owner_without_blocking_other_inbox_writers(
+    db_url: str,
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+) -> None:
+    register_machine(db_conn)
+    _set_machine_probe(db_conn, MACHINE, online=False, failures=OFFLINE_AFTER_FAILURES)
+    native, busy, external = (agent_row(db_conn) for _ in range(3))
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET machine=%s WHERE id=ANY(%s)", (MACHINE, [native, busy, external])
+    )
+    _ = db_conn.execute("UPDATE agents_meta SET harness='claude_code' WHERE id=%s", (external,))
+    db_conn.commit()
+    native_owner = await admit_owner(aops_pool, native, database_gate, machine=MACHINE)
+    external_owner = await admit_owner(aops_pool, external, database_gate, machine=MACHINE)
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id,kind,source,content) VALUES "
+        "(%s,'chat','user','native claim'), (%s,'chat','user','external reservation')",
+        (native, external),
+    )
+    db_conn.commit()
+    aops_pool.timeout = 0.25
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=external_owner)
+
+    with ConnectionPool[psycopg.Connection](
+        db_url, kwargs={"options": "-c lock_timeout=250ms"}, open=True
+    ) as heartbeat:
+        with db_conn.transaction():
+            _ = db_conn.execute("SELECT id FROM agents_meta WHERE id=%s FOR UPDATE", (busy,))
+            assert sorted(await asyncio.to_thread(merge_liveness, heartbeat)) == [native, external]
+            assert _state(db_conn, busy) == ("unknown", None)
+            [claimed] = await claim_inbound_batch(aops_pool, native, incarnation=native_owner)
+            [reserved] = await reserve_head_batch(ctx, external, direct=True)
+            assert claimed.content == "native claim"
+            assert reserved.content == "external reservation"
+        assert merge_liveness(heartbeat) == [busy]
+        assert _state(db_conn, busy)[0] == "offline"
 
 
 class TestLivenessPass:
@@ -191,6 +236,17 @@ class TestLivenessPass:
         db_conn.commit()
         merge_liveness(pool)
         assert _state(db_conn, aid)[1] == observed
+        latest = db_conn.execute(
+            "UPDATE machine_probe SET last_probe_at=now() "
+            "WHERE machine_name=%s RETURNING last_probe_at",
+            (MACHINE,),
+        ).fetchone()
+        assert latest is not None
+        db_conn.commit()
+        assert merge_liveness(pool) == []
+        assert _state(db_conn, aid) == ("online", observed)
+        detail = select_one(db_conn, aid, catalog=model_catalog)
+        assert detail is not None and detail.last_probe_at == latest[0]
 
     @pytest.mark.usefixtures(pool.__name__)
     def test_probe_timeout_comes_from_config(
