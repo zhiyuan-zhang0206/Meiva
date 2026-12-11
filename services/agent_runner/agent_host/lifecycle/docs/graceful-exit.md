@@ -7,6 +7,17 @@ KeyboardInterrupt route of `base/daemon/shutdown.py` still applies.
 duration of `serve_until_exit`; on leaving, a SIGTERM that arrived leaves the
 signal ignored, so a retry cannot abort the exit it started.
 
+## Live stack diagnostics
+
+On a running release that supports it, send SIGUSR2 to the agent-host leader
+PID to capture the current Python thread stacks and named asyncio task await
+chains. The event loop takes the task snapshot and an independent worker writes
+a private `sigusr2-*.txt` file in the log directory. The ordinary log records
+only the file path or a diagnostic failure. Signals arriving while a dump is
+pending share the in-progress dump. The output contains code locations and
+task names without frame locals or coroutine arguments. A failed dump leaves
+the host running and a later signal can sample again.
+
 ## Who is signalled
 
 Root's graceful stop sends this SIGTERM to the agent-host's **leader pid alone**

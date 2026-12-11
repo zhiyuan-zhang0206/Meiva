@@ -131,6 +131,7 @@ from .lifecycle.configuration import (
     pool_bounds,
     relief_floor_bytes,
 )
+from .lifecycle.diagnostics import stack_diagnostics
 from .lifecycle.graceful_exit import (
     OwedRestart,
     serve_until_exit,
@@ -728,18 +729,19 @@ def main() -> None:
     runner = asyncio.Runner()
     try:
         install_graceful_shutdown("agent_host")
-        runner.run(
-            run(
-                config=config,
-                database=database,
-                machine=machine,
-                home=home,
-                user_home=Path.home(),
-                disabled_entries=disabled_entries,
-                clients=clients,
-                on_clients_owned=hand_off_clients,
+        with stack_diagnostics(runner.get_loop(), logs_dir(home=home), host_log):
+            runner.run(
+                run(
+                    config=config,
+                    database=database,
+                    machine=machine,
+                    home=home,
+                    user_home=Path.home(),
+                    disabled_entries=disabled_entries,
+                    clients=clients,
+                    on_clients_owned=hand_off_clients,
+                )
             )
-        )
     except KeyboardInterrupt as interrupted:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a retry must not abort the bounded exit
         host_log.info("[agent-host] interrupted, shutting down")
