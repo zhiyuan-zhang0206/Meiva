@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -497,12 +497,15 @@ def launch_transfer_op(
     runner: TransferRunner,
     db: Database,
     bus: EventBus,
+    prepare_external: Callable[[int], None],
 ) -> None:
     with runner.claim(payload, "launch") as (local, ticket):
         if not local.is_ready(ticket.transfer_id, harnesses=ticket.harnesses):
             raise WorkspaceTransferConflictError("Target workspace is not locally ready")
         if ticket.launched:
             return
+        if ticket.source_harness != "meiva":
+            prepare_external(payload.agent_id)
 
         with write_transaction(runner.pool) as conn, conn.cursor() as cur:
             placement = lock_placement(conn, payload.agent_id)

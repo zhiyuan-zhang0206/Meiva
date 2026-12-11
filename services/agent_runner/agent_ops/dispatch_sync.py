@@ -2,13 +2,15 @@
 # Config and inventory read-modify-write operations share a thread lock so simultaneous workers cannot overwrite one another's fields or secrets. An event-loop lock cannot serialize these worker threads. This lock is process-local; the runtime config owner retains cross-process file locking. Blocking operations use the daemon-owned executor.
 from __future__ import annotations
 
+import asyncio
 import threading
 from collections.abc import Mapping
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from psycopg_pool import ConnectionPool
+from psycopg_pool import AsyncConnectionPool, ConnectionPool
 
 from base.agents.history.runtime_locators import RECORD_BODY_CAPABILITY, RECORD_BODY_WIRE_VERSION
 from base.agents.observation.shell_counts import write_shell_counts_sync
@@ -76,6 +78,33 @@ def _read_panel_document(
         # meiva:link gateway/agents/docs/to-user-read-failures.md
         return OpStatus.FAILED, read_failure_payload(exc)
     return OpStatus.COMPLETED, document.model_dump(mode="json")
+
+
+async def _prepare_transferred_external(
+    db: Database, home: Path, machine: str, agent_id: int
+) -> None:
+    from agent.preparation.external import install_frozen_seed
+    from agent.runtime.native.legacy_checkpoint import read_frozen_seed
+    from ops.agent_transfer import WorkspaceTransferConflictError
+
+    try:
+        async with (
+            db.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=5) as pool,
+            pool.connection() as conn,
+        ):
+            frozen = await read_frozen_seed(conn, home, agent_id, transfer_target=machine)
+            if frozen is not None:
+                _ = await install_frozen_seed(conn, frozen)
+    except (TypeError, ValueError) as exc:
+        raise WorkspaceTransferConflictError(
+            f"agent {agent_id} requires verified preparation before launch: {exc}"
+        ) from exc
+
+
+def _prepare_transferred_external_sync(
+    db: Database, home: Path, machine: str, agent_id: int
+) -> None:
+    asyncio.run(_prepare_transferred_external(db, home, machine, agent_id))
 
 
 def dispatch_sync(
@@ -449,6 +478,9 @@ def _transfer_arm(
                     runner=runner,
                     db=db,
                     bus=bus,
+                    prepare_external=partial(
+                        _prepare_transferred_external_sync, db, runner.home, runner.machine
+                    ),
                 )
                 return OpStatus.COMPLETED, {}
             case "workspace_transfer_finalize":

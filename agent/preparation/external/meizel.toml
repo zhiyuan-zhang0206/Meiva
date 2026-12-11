@@ -1,6 +1,7 @@
 [uses]
-"__init__.py" = ["calls.py", "legacy.py", "model.py", "skill.py", "store.py"]
+"__init__.py" = ["calls.py", "frozen.py", "legacy.py", "model.py", "skill.py", "store.py"]
 "calls.py" = ["model.py", "skill.py"]
+"frozen.py" = ["legacy.py", "store.py"]
 "legacy.py" = ["model.py", "store.py"]
 "skill.py" = ["model.py"]
 "store.py" = ["model.py"]
@@ -8,6 +9,7 @@
 [purity]
 "__init__.py" = { mode = "off", why = "drives the leased preparation journal and produces the prepared note at provider input admission" }
 "calls.py" = { mode = "off", why = "observes the user's panel and runs the injected gateway recall operation" }
+"frozen.py" = { mode = "off", why = "samples the historical checkpoint with the supplied connection and verifies its owner before importing" }
 "skill.py" = { mode = "off", why = "observes the active skill catalog and executes persisted decision-model plans" }
 "store.py" = { mode = "off", why = "owns preparation's fenced SQL and old-schema local journal IO" }
 "model.py" = "strict"

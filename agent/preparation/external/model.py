@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from hashlib import sha256
 from json import dumps
@@ -112,6 +112,7 @@ class UnresolvedInput:
 type ActivationSource = Literal[
     "birth", "first_provider_epoch", "prior_epoch", "checkpoint", "empty_history"
 ]
+type DiscardedCheckpointChannels = dict[str, int | tuple[str, ...]]
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,7 @@ class Activation:
     source_id: str
     unresolved_attempts: tuple[UnresolvedInput, ...] = ()
     source_digest: str | None = None
+    discarded_channels: DiscardedCheckpointChannels = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

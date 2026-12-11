@@ -1,18 +1,23 @@
 # meiva:link agent/preparation/external/README.md
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import datetime
 from hashlib import sha256
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from base.agents.incarnation.write_lease import lock_owner
-from base.agents.recovery.breaker import clear_preparation_import_halt
+from base.agents.recovery.breaker import (
+    HALT_REASON_PREPARATION_IMPORT,
+    clear_preparation_import_halt,
+)
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.preparation import HookState
 from base.db.protocols import AsyncConnectionLike
 
-from .model import Activation, State
+from .model import Activation, DiscardedCheckpointChannels, State
 from .store import PreparationJournal, Store, active_preparation_epoch
 
 
@@ -44,6 +49,7 @@ class LegacyPreparationSeed(BaseModel):
     panel: LegacyPanel | None = None
     skills: LegacySkills | None = None
     has_assistant_reply: bool = False
+    discarded_channels: DiscardedCheckpointChannels = Field(default_factory=dict)
 
     def state(self) -> State:
         hooks: list[HookState] = []
@@ -89,7 +95,7 @@ class LegacyPreparationSeed(BaseModel):
                 )
             )
         if self.checkpoint_id is None and (
-            self.compact_version or hooks or self.has_assistant_reply
+            self.compact_version or hooks or self.has_assistant_reply or self.discarded_channels
         ):
             raise ValueError("a nonempty historical preparation seed requires its checkpoint ID")
         return State(
@@ -97,19 +103,45 @@ class LegacyPreparationSeed(BaseModel):
         )
 
 
-async def import_legacy_preparation(
-    conn: AsyncConnectionLike, seed: LegacyPreparationSeed, *, journal: PreparationJournal
+@dataclass(frozen=True)
+class HaltedRuntime:
+    lease_id: UUID | None
+    halted_at: datetime
+
+
+async def _require_import_owner(
+    conn: AsyncConnectionLike, seed: LegacyPreparationSeed, halted: HaltedRuntime | None
 ) -> bool:
-    if (journal.agent_id, journal.epoch) != (seed.agent_id, seed.epoch):
-        raise ValueError("legacy preparation journal must match the frozen seed")
     row = await lock_owner(conn, seed.agent_id)
-    if row is None or row.status == "running" or row.lease_id is not None:
+    lease = halted.lease_id if halted is not None else None
+    if row is None or row.status != "idling" or row.lease_id != lease:
         raise ValueError("legacy preparation import requires an idle agent with no active writer")
     if Harness(row.harness) is Harness.MEIVA:
         raise ValueError("legacy preparation import requires an External agent")
     epoch, expanded = await active_preparation_epoch(conn, seed.agent_id)
     if epoch != seed.epoch:
         raise ValueError("legacy preparation seed requires the current External epoch")
+    if halted is not None:
+        halt = await conn.execute(
+            "SELECT 1 FROM agents_meta WHERE id=%s AND last_permanent_reject_reason=%s "
+            "AND recovery_halted_at=%s",
+            (seed.agent_id, HALT_REASON_PREPARATION_IMPORT, halted.halted_at),
+        )
+        if not expanded or await halt.fetchone() is None:
+            raise ValueError("preparation repair requires the same durable halt and SQL store")
+    return expanded
+
+
+async def import_legacy_preparation(
+    conn: AsyncConnectionLike,
+    seed: LegacyPreparationSeed,
+    *,
+    journal: PreparationJournal,
+    halted: HaltedRuntime | None = None,
+) -> bool:
+    if (journal.agent_id, journal.epoch) != (seed.agent_id, seed.epoch):
+        raise ValueError("legacy preparation journal must match the frozen seed")
+    expanded = await _require_import_owner(conn, seed, halted)
     store = Store(conn, postgres=expanded, journal=journal)
     state = await store.state()
     source_kind: Literal["checkpoint", "empty_history"] = (
@@ -120,7 +152,10 @@ async def import_legacy_preparation(
     digest = sha256(TypeAdapter(State).dump_json(incoming)).hexdigest()
     if state.activation is not None:
         if (state.activation.source_kind, state.activation.source_id) == (source_kind, source_id):
-            if state.activation.source_digest != digest:
+            if (
+                state.activation.source_digest != digest
+                or state.activation.discarded_channels != seed.discarded_channels
+            ):
                 raise ValueError("legacy preparation contents disagree with its frozen receipt")
             await clear_preparation_import_halt(conn, seed.agent_id)
             return False
@@ -131,7 +166,11 @@ async def import_legacy_preparation(
         replace(
             incoming,
             activation=Activation(
-                source_kind, source_id, await store.unresolved_attempts(), digest
+                source_kind,
+                source_id,
+                await store.unresolved_attempts(),
+                digest,
+                discarded_channels=seed.discarded_channels,
             ),
         )
     )

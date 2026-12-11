@@ -26,6 +26,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from base import paths
+from base.agents.model import birth_config
 from base.api_contracts.agent_contract import Harness, HarnessBilling
 from base.cluster.machine import MachineFacts
 from base.config.service_read import ConfigAuthority
@@ -447,7 +448,17 @@ def test_transfer_reports_an_external_session_whose_transcript_cannot_move(
     codex_id = seed_transfer_agent(db_conn, machine="runner-a", status="idling", harness="codex")
     db_conn.execute(
         "UPDATE agents_meta SET birth_config = %s WHERE id = %s",
-        (Jsonb({"llm_model": "gpt-6.1-sol"}), codex_id),
+        (
+            Jsonb(
+                {
+                    "llm_model": "gpt-6.1-sol",
+                    birth_config.EXTERNAL_PREPARATION_BIRTH_VERSION_KEY: (
+                        birth_config.EXTERNAL_PREPARATION_BIRTH_VERSION
+                    ),
+                }
+            ),
+            codex_id,
+        ),
     )
     db_conn.commit()
     ws_a = paths.workspace_path(two_runners.home_a, codex_id)
@@ -485,7 +496,6 @@ def test_transfer_reports_an_external_session_whose_transcript_cannot_move(
     ws_b = paths.workspace_path(two_runners.home_b, codex_id)
     assert (ws_b / "solution.py").read_text(encoding="utf-8") == "print('codex transferred')"
     assert not ws_a.exists()
-
     assert resp.json()["harnesses_not_transferred"] == ["codex"]
     assert not (two_runners.home_b / "harness" / "sessions" / f"{codex_id}.codex.json").exists()
     assert sess_file_a.exists()

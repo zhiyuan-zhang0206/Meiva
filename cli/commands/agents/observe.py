@@ -14,7 +14,10 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from base.agents.recovery.breaker import HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS
+from base.agents.recovery.breaker import (
+    HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS,
+    HALT_REASON_PREPARATION_IMPORT,
+)
 from base.cluster.machine import GatewayAccess
 from cli.boundary.gateway_read import fetch, print_json, render_table
 
@@ -76,9 +79,15 @@ def cmd_agents_get(access: GatewayAccess, agent_id: int, *, as_json: bool) -> in
     if agent.last_turn_fatal_reason is not None:
         print(f"last fatal reason: {_one_line(agent.last_turn_fatal_reason)}")
     if agent.permanent_reject_streak >= HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS:
+        reason = agent.last_permanent_reject_reason
+        recovery = (
+            "run the frozen preparation importer before waking the agent"
+            if reason == HALT_REASON_PREPARATION_IMPORT
+            else "a new chat or a restart resumes it"
+        )
         print(
-            f"recovery halted:   {agent.last_permanent_reject_reason or 'unrecorded reason'} "
-            f"(streak {agent.permanent_reject_streak}; a new chat or a restart resumes it)"
+            f"recovery halted:   {reason or 'unrecorded reason'} "
+            f"(streak {agent.permanent_reject_streak}; {recovery})"
         )
     print(f"open questions:    {len(agent.questions_awaiting_response)}")
     return 0

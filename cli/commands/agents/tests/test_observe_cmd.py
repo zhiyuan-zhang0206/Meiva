@@ -94,21 +94,31 @@ def test_get_prints_fatal_turn_diagnostic_when_present(
     )
 
 
+@pytest.mark.parametrize(
+    ("reason", "recovery"),
+    [
+        ("quota_exhausted", "a new chat or a restart resumes it"),
+        (
+            "preparation_import_required",
+            "run the frozen preparation importer before waking the agent",
+        ),
+    ],
+)
 def test_get_prints_the_recovery_halt_when_the_agent_is_stopped(
     capsys: pytest.CaptureFixture[str],
+    reason: str,
+    recovery: str,
 ) -> None:
     body = {
         **_agent(),
         "harness": "claude_code",
         "permanent_reject_streak": 1,
-        "last_permanent_reject_reason": "quota_exhausted",
+        "last_permanent_reject_reason": reason,
     }
     with serving({("GET", "/api/agents/7"): Reply(body=body)}) as gateway:
         assert cmd_agents_get(access_to(gateway.url), 7, as_json=False) == 0
     out = capsys.readouterr().out.splitlines()
-    assert (
-        "recovery halted:   quota_exhausted (streak 1; a new chat or a restart resumes it)" in out
-    )
+    assert f"recovery halted:   {reason} (streak 1; {recovery})" in out
 
 
 def test_get_prints_no_halt_line_for_a_running_agent(capsys: pytest.CaptureFixture[str]) -> None:

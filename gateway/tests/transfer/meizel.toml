@@ -7,3 +7,4 @@
 "test_transfer_fences.py" = ["test_agent_transfer.py"]
 "test_earlier_harness_history.py" = ["test_agent_transfer.py"]
 "test_external_fork_transfer.py" = ["test_agent_transfer.py"]
+"test_transfer_preparation.py" = ["test_agent_transfer.py"]
