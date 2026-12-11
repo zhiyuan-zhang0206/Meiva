@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from base.daemon.health import RouteHandler
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.native_process.runtime_incarnation import StaleIncarnationError
 from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
 from services.agent_runner.agent_host.dispatcher import TurnScheduler
 from services.agent_runner.agent_host.host import AgentHost
@@ -111,7 +112,7 @@ def release_agent_route(
 
         try:
             response = await scheduler.drain_agent(agent_id, finish=finish)
-        except (TimeoutError, HarnessCloseFenceError):
+        except (TimeoutError, HarnessCloseFenceError, StaleIncarnationError):
             response = None
         if response is None:
             return 409, b'{"error":"agent resources did not drain"}', "application/json"

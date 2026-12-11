@@ -19,8 +19,10 @@ from base.clock import SYSTEM_TIMERS
 from base.daemon.health import start_health_server, stop_health_server
 from base.daemon.tests.health_support import unknown_image
 from base.events.live.bus import EventBus
+from base.native_process.runtime_incarnation import StaleIncarnationError
 from base.sessions.pty.tests.pty_service import pty_service as pty_service
 from base.sessions.pty.tests.pty_shells import gone, new, shell_process
+from ops.cluster_status import ShellCleanup
 from ops.lifecycle.hosted_turn import LocalAgentHost, release_agent_on_host
 from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
 from services.agent_runner.agent_host.dispatcher import TurnScheduler
@@ -80,6 +82,47 @@ async def _wake_for_new_chat(
     wakes = await scan_rows(pool, "claim-test")
     assert wakes == [target]
     _ = scheduler.wake(wakes[0])
+
+
+@pytest.mark.parametrize("advance", [False, True])
+async def test_release_fences_shells_outside_owner_transaction(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    event_bus: EventBus,
+    unit_home: Path,
+    advance: bool,
+) -> None:
+    agent, inbound = _seed(db_conn)
+
+    def kill_shells(agent_id: int, *, before_session_index: int, home: Path) -> ShellCleanup:
+        assert (agent_id, before_session_index, home) == (agent, 1, unit_home)
+        with db_conn.transaction():
+            _ = db_conn.execute("SET LOCAL lock_timeout = '250ms'")
+            assert db_conn.execute(
+                "SELECT id FROM agents_meta WHERE id=%s FOR UPDATE", (agent,)
+            ).fetchone() == (agent,)
+            if advance:
+                _ = db_conn.execute("UPDATE agents_meta SET session_index=2 WHERE id=%s", (agent,))
+        return ShellCleanup([], fenced=True)
+
+    release = partial(
+        release_resources,
+        agent,
+        ReleaseAgentRequest(),
+        pool=aops_pool,
+        bus=event_bus,
+        machine="claim-test",
+        home=unit_home,
+        kill_shells=kill_shells,
+    )
+    if advance:
+        with pytest.raises(StaleIncarnationError, match="changed during shell release"):
+            _ = await release()
+    else:
+        assert (await release()).status == "idling"
+    assert db_conn.execute(
+        "SELECT status FROM inbound_messages WHERE id=%s", (inbound,)
+    ).fetchone() == ("pending" if advance else "done",)
 
 
 @pytest.mark.usefixtures("pty_service")

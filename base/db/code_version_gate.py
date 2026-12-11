@@ -11,12 +11,25 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from typing import LiteralString
 
 import psycopg
 from psycopg.rows import tuple_row
 
 from base.host.exit_codes import CODE_BEHIND_MINIMUM_EXIT_CODE
 from base.log import logger
+
+_APPLICATION_NAME_MAX_BYTES: LiteralString = "63"
+_APPLICATION_LOCK_MARKER: LiteralString = " lock="
+
+APPLICATION_LOCK_LABEL_SQL: LiteralString = (
+    "(SELECT set_config('application_name', prefix || CASE "  # noqa: S608
+    f"WHEN {_APPLICATION_NAME_MAX_BYTES} - octet_length(prefix) >= length('{_APPLICATION_LOCK_MARKER}') "
+    f"THEN left('{_APPLICATION_LOCK_MARKER}' || %s, "
+    f"{_APPLICATION_NAME_MAX_BYTES} - octet_length(prefix)) ELSE '' END, true) "
+    f"FROM (SELECT split_part(current_setting('application_name'), '{_APPLICATION_LOCK_MARKER}', 1) "
+    "AS prefix) AS app)"
+)
 
 MINIMUM_CODE_VERSION_SQL = (
     "COALESCE((SELECT min_code_version FROM public.deployment_state WHERE id = 1), 0)"
@@ -26,7 +39,8 @@ MINIMUM_CODE_VERSION_SQL = (
 def application_code_version(application: object) -> int | None:
     if not isinstance(application, str):
         return None
-    match = re.fullmatch(r"meiva:[a-zA-Z0-9_.-]+:v([1-9][0-9]{0,18})", application)
+    prefix = application.partition(_APPLICATION_LOCK_MARKER)[0]
+    match = re.fullmatch(r"meiva:[a-zA-Z0-9_.-]+:v([1-9][0-9]{0,18})", prefix)
     return None if match is None else int(match[1])
 
 

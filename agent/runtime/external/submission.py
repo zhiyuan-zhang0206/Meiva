@@ -8,7 +8,11 @@ from typing import LiteralString
 from psycopg import AsyncConnection
 
 from agent.ownership.inbound import lock_inbound_owner
-from agent.preparation.external import confirm_external
+from agent.preparation.external import (
+    PreparationJournal,
+    confirm_external_locked,
+    confirmation_journal,
+)
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import (
     EXTERNAL_ACCEPTED_INPUTS,
@@ -63,9 +67,19 @@ async def commit_handed(
 ) -> frozenset[int]:
     if not any(entry.row_ids for entry in handed) or (pool := ctx.ops_pool) is None:
         return frozenset()
-    async with async_write_transaction(pool) as conn:
+    attempts = handed_preparation_attempts(handed) if direct else ()
+    async with (
+        confirmation_journal(ctx, agent_id, attempts) as journal,
+        async_write_transaction(pool) as conn,
+    ):
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
-        return await commit_handed_locked(conn, ctx, agent_id, handed, direct=direct)
+        return await commit_handed_locked(
+            conn, ctx, agent_id, handed, direct=direct, journal=journal
+        )
+
+
+def handed_preparation_attempts(handed: Sequence[Handed]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(external_preparation_key(entry.key) for entry in handed))
 
 
 # meiva:link agent/graph/docs/harness-foreground.md
@@ -76,6 +90,7 @@ async def commit_handed_locked(
     handed: Sequence[Handed],
     *,
     direct: bool,
+    journal: PreparationJournal | None,
 ) -> frozenset[int]:
     ids, claims = claim_columns(handed)
     if not ids:
@@ -160,11 +175,12 @@ async def commit_handed_locked(
             agent_id=agent_id,
             unmatched=len(ids) - len(rows),
         )
-    if direct:
-        for key in dict.fromkeys(row.key for row in rows if row.changed):
-            await confirm_external(
-                ctx, agent_id, attempt_id=external_preparation_key(key), connection=conn
-            )
+    if journal is not None:
+        attempts = tuple(
+            dict.fromkeys(external_preparation_key(row.key) for row in rows if row.changed)
+        )
+        if attempts:
+            await confirm_external_locked(ctx, conn, journal, attempts)
     return frozenset(row.id for row in rows)
 
 

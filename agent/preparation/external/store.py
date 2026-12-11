@@ -1,7 +1,9 @@
 # meiva:link agent/preparation/external/README.md
 
-from collections.abc import AsyncGenerator
+import asyncio
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -20,6 +22,7 @@ from base.db.protocols import AsyncConnectionLike
 from base.db.transaction import async_write_transaction
 from base.deploy.schema.forward_markers import EXTERNAL_PREPARATION_MARKER
 from base.host.atomic_io import write_bytes_atomic
+from base.native_process.runtime_incarnation import StaleIncarnationError
 from base.paths import external_preparation_journal_dir
 
 from .model import Attempt, State, UnresolvedInput
@@ -28,34 +31,125 @@ _STATE = TypeAdapter(State)
 _ATTEMPT = TypeAdapter(Attempt)
 
 
+def _journal_path(root: Path, epoch: int, key: str) -> Path:
+    return root / str(epoch) / (sha256(key.encode()).hexdigest() + ".json")
+
+
+type JournalReader = Callable[[Path], bytes | None]
+type JournalStamp = tuple[int, int, int, int]
+
+
+def _journal_stamp(path: Path) -> JournalStamp | None:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+@dataclass(frozen=True)
+class _JournalDocument:
+    stamp: JournalStamp | None
+    content: bytes | OSError | StaleIncarnationError | None
+
+
+def _sample_document(path: Path, read: JournalReader) -> _JournalDocument:
+    stamp = None
+    try:
+        stamp = _journal_stamp(path)
+        content = read(path)
+        current = _journal_stamp(path)
+    except OSError as exc:
+        return _JournalDocument(stamp, exc)
+    if current != stamp or (content is None) != (stamp is None):
+        return _JournalDocument(
+            stamp, StaleIncarnationError("external preparation journal changed while sampling")
+        )
+    return _JournalDocument(stamp, content)
+
+
+def _journal_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+@dataclass
+class PreparationJournal:
+    root: Path
+    agent_id: int
+    epoch: int
+    documents: dict[tuple[int, str], _JournalDocument]
+
+    def read[T](self, epoch: int, key: str, codec: TypeAdapter[T]) -> T | None:
+        entry = (epoch, key)
+        document = self.documents[entry] if epoch == self.epoch else self.documents.get(entry)
+        path = _journal_path(self.root, epoch, key)
+        if _journal_stamp(path) != (document.stamp if document is not None else None):
+            raise StaleIncarnationError(
+                f"external preparation journal changed for agent {self.agent_id}"
+            )
+        content = document.content if document is not None else None
+        if isinstance(content, (OSError, StaleIncarnationError)):
+            raise content
+        return None if content is None else codec.validate_json(content)
+
+    def write(self, key: str, content: bytes) -> None:
+        path = _journal_path(self.root, self.epoch, key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_bytes_atomic(path, content, mode=0o600, sync_parent=True)
+        self.documents[self.epoch, key] = _JournalDocument(_journal_stamp(path), content)
+
+
+def _sample_journal(
+    root: Path,
+    agent_id: int,
+    epoch: int,
+    attempt_ids: Sequence[str],
+    *,
+    history: bool,
+    read: JournalReader,
+) -> PreparationJournal:
+    root = root / str(agent_id)
+    current_keys = ("state", *dict.fromkeys("attempt:" + key for key in attempt_ids))
+    paths = {(epoch, key): _journal_path(root, epoch, key) for key in current_keys}
+    if history and epoch > 0:
+        for path in root.glob(f"*/{paths[epoch, 'state'].name}"):
+            scope = path.parent.name
+            if scope.isascii() and scope.isdecimal() and (prior := int(scope)) < epoch:
+                paths[prior, "state"] = path
+    documents = {key: _sample_document(path, read) for key, path in paths.items()}
+    return PreparationJournal(root, agent_id, epoch, documents)
+
+
+async def sample_preparation_journal(
+    root: Path,
+    agent_id: int,
+    epoch: int,
+    *,
+    attempt_ids: Sequence[str] = (),
+    history: bool = False,
+    read: JournalReader = _journal_bytes,
+) -> PreparationJournal:
+    return await asyncio.to_thread(
+        _sample_journal, root, agent_id, epoch, attempt_ids, history=history, read=read
+    )
+
+
 class Store:
     def __init__(
         self,
         conn: AsyncConnectionLike | None,
         *,
-        agent_id: int,
-        epoch: int,
         postgres: bool,
-        local: Path,
+        journal: PreparationJournal,
     ) -> None:
         self.conn = conn
-        self.agent_id = agent_id
-        self.epoch = epoch
+        self.agent_id = journal.agent_id
+        self.epoch = journal.epoch
         self.postgres = postgres
-        self.local = local / str(agent_id) / str(epoch)
-
-    def _path(self, key: str, *, epoch: int | None = None) -> Path:
-        root = self.local if epoch is None else self.local.parent / str(epoch)
-        return root / (sha256(key.encode()).hexdigest() + ".json")
-
-    def _read_local[T](
-        self, key: str, codec: TypeAdapter[T], *, epoch: int | None = None
-    ) -> T | None:
-        try:
-            content = self._path(key, epoch=epoch).read_bytes()
-        except FileNotFoundError:
-            return None
-        return codec.validate_json(content)
+        self.journal = journal
 
     async def _read[T](self, key: str, codec: TypeAdapter[T]) -> T | None:
         if self.postgres:
@@ -69,7 +163,7 @@ class Store:
             row = await cur.fetchone()
             if row is not None:
                 return codec.validate_python(row[0])
-        return self._read_local(key, codec)
+        return self.journal.read(self.epoch, key, codec)
 
     async def _write[T](self, key: str, value: T, codec: TypeAdapter[T]) -> None:
         if self.postgres:
@@ -87,9 +181,7 @@ class Store:
                 ),
             )
         else:
-            path = self._path(key)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_bytes_atomic(path, codec.dump_json(value), mode=0o600, sync_parent=True)
+            self.journal.write(key, codec.dump_json(value))
 
     async def state(self) -> State:
         return await self._read("state", _STATE) or State()
@@ -178,7 +270,7 @@ class Store:
                     same_session,
                     _STATE.validate_python(document)
                     if document is not None
-                    else self._read_local("state", _STATE, epoch=epoch),
+                    else self.journal.read(epoch, "state", _STATE),
                 )
                 for epoch, same_session, document in pg_rows
             )
@@ -196,7 +288,7 @@ class Store:
         )
         epoch_rows = TypeAdapter(tuple[tuple[int, bool], ...]).validate_python(await cur.fetchall())
         return tuple(
-            (epoch, same_session, self._read_local("state", _STATE, epoch=epoch))
+            (epoch, same_session, self.journal.read(epoch, "state", _STATE))
             for epoch, same_session in epoch_rows
         )
 
@@ -220,16 +312,20 @@ class Store:
         await self._write("attempt:" + attempt_id, attempt, _ATTEMPT)
 
 
-async def _store(ctx: MeivaContext, agent_id: int, conn: AsyncConnectionLike | None) -> Store:
-    local = external_preparation_journal_dir(home=ctx.require_meiva_home())
+async def preparation_store(
+    ctx: MeivaContext, journal: PreparationJournal, conn: AsyncConnectionLike | None
+) -> Store:
     if conn is None:
-        return Store(conn, agent_id=agent_id, epoch=0, postgres=False, local=local)
+        return Store(None, postgres=False, journal=journal)
+    agent_id = journal.agent_id
     incarnation = ctx.original_incarnation
     if incarnation is None:
         raise ValueError("External preparation requires the admitted runtime incarnation")
     _ = await lock_runtime_writer(conn, incarnation.require_agent(agent_id))
     epoch, postgres = await active_preparation_epoch(conn, agent_id)
-    return Store(conn, agent_id=agent_id, epoch=epoch, postgres=postgres, local=local)
+    if epoch != journal.epoch:
+        raise StaleIncarnationError(f"preparation journal epoch changed for agent {agent_id}")
+    return Store(conn, postgres=postgres, journal=journal)
 
 
 async def active_preparation_epoch(conn: AsyncConnectionLike, agent_id: int) -> tuple[int, bool]:
@@ -245,12 +341,49 @@ async def active_preparation_epoch(conn: AsyncConnectionLike, agent_id: int) -> 
             raise RuntimeError("could not read External preparation schema and epoch")
 
 
+async def _journal_epoch(ctx: MeivaContext, agent_id: int) -> int:
+    if (pool := ctx.ops_pool) is None:
+        return 0
+    owner = ctx.require_original_incarnation(agent_id)
+    if owner.write_lease is not None:
+        return owner.write_lease.epoch or 0
+    async with pool.connection() as conn:
+        epoch, _ = await active_preparation_epoch(conn, agent_id)
+    return epoch
+
+
+@asynccontextmanager
+async def preparation_journal(
+    ctx: MeivaContext,
+    agent_id: int,
+    *,
+    attempt_ids: Sequence[str] = (),
+    history: bool = False,
+    read: JournalReader = _journal_bytes,
+) -> AsyncGenerator[PreparationJournal]:
+    # meiva:link agent/preparation/external/README.md
+    root = external_preparation_journal_dir(home=ctx.require_meiva_home())
+    async with ctx.preparation_journal_lock:
+        epoch = await _journal_epoch(ctx, agent_id)
+        yield await sample_preparation_journal(
+            root, agent_id, epoch, attempt_ids=attempt_ids, history=history, read=read
+        )
+
+
 @asynccontextmanager
 async def preparation_transaction(
-    ctx: MeivaContext, agent_id: int, connection: AsyncConnectionLike | None = None
+    ctx: MeivaContext,
+    agent_id: int,
+    *,
+    attempt_ids: Sequence[str] = (),
+    history: bool = False,
+    read_journal: JournalReader = _journal_bytes,
 ) -> AsyncGenerator[Store]:
-    if connection is not None or ctx.ops_pool is None:
-        yield await _store(ctx, agent_id, connection)
-    else:
-        async with async_write_transaction(ctx.ops_pool) as conn:
-            yield await _store(ctx, agent_id, conn)
+    async with preparation_journal(
+        ctx, agent_id, attempt_ids=attempt_ids, history=history, read=read_journal
+    ) as journal:
+        if ctx.ops_pool is None:
+            yield await preparation_store(ctx, journal, None)
+        else:
+            async with async_write_transaction(ctx.ops_pool) as conn:
+                yield await preparation_store(ctx, journal, conn)

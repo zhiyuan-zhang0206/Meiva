@@ -16,6 +16,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from typing import NamedTuple, Protocol
 
 from base.agents.inbox.insert import insert_inbound_message
+from base.agents.incarnation.write_lease import AGENT_LOCK_TARGET, owner_lock_label
 from base.agents.observation.turn_progress import TurnProgress
 from base.daemon.shutdown import sigterm_requests_exit
 from base.db import Database
@@ -64,7 +65,10 @@ def _insert_restart(
     db: Database, bus: EventBus, agent_id: int, message: str | None = None
 ) -> OwedRestart:
     with db.write_transaction() as conn:
-        conn.execute("SELECT 1 FROM agents_meta WHERE id=%s FOR UPDATE", (agent_id,))
+        conn.execute(
+            f"SELECT 1 FROM agents_meta WHERE id={AGENT_LOCK_TARGET} FOR UPDATE",  # noqa: S608
+            (agent_id, owner_lock_label(agent_id)),
+        )
         existing = conn.execute(_OPEN_LIFECYCLE, (agent_id,)).fetchone()
         if existing is not None:
             return OwedRestart(existing[0], written=False)

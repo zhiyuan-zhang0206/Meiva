@@ -63,7 +63,7 @@ from agent.ownership.runtime_stream import PreparedRecordActivation as PreparedR
 from agent.ownership.runtime_stream import (
     ResidentAdmissionNeedsPreflightError as ResidentAdmissionNeedsPreflightError,
 )
-from agent.ownership.runtime_stream import activate_admitted_stream
+from agent.ownership.runtime_stream import activate_admitted_stream, verify_prepared_record
 from agent.ownership.transfer_admission import lock_launchable_placement, lock_local_placement
 from base.agents.epochs.model import RecordExtentReader, SwitchExtents
 from base.agents.incarnation.lifecycle_commands import pending_wake_inbound
@@ -333,14 +333,15 @@ async def admit_hosted_runtime(
     prepared: tuple[UUID, RuntimeIncarnation, Event] | None = None
     with ExitStack() as local:
         try:
-            marker = lock_local_placement(local, home, agent_id)
+            placement = await lock_local_placement(local, home, agent_id)
         except BlockingIOError:
             if admission_attempt_id is not None and check_receipt:
                 raise
             return None
+        await verify_prepared_record(prepared_record)
         try:
             async with async_write_transaction(pool) as conn:
-                if await lock_launchable_placement(conn, agent_id, machine, marker) is None:
+                if await lock_launchable_placement(conn, agent_id, machine, placement) is None:
                     return None
                 row = await lock_owner(conn, agent_id)
                 if admission_attempt_id is not None and check_receipt:
@@ -365,7 +366,7 @@ async def admit_hosted_runtime(
             if prepared is None:
                 raise
             async with async_write_transaction(pool) as conn:
-                if await lock_launchable_placement(conn, agent_id, machine, marker) is None:
+                if await lock_launchable_placement(conn, agent_id, machine, placement) is None:
                     return None
                 receipt = await read_admission_receipt(conn, agent_id, owner, prepared[0])
             if receipt is None:
@@ -392,11 +393,11 @@ async def admit_record_writer(
     """Fence recovery writes for an idle agent without admitting a turn."""
     with ExitStack() as local:
         try:
-            marker = lock_local_placement(local, home, agent_id)
+            placement = await lock_local_placement(local, home, agent_id)
         except BlockingIOError:
             return None
         async with async_write_transaction(pool) as conn:
-            if await lock_launchable_placement(conn, agent_id, machine, marker) != "idling":
+            if await lock_launchable_placement(conn, agent_id, machine, placement) != "idling":
                 return None
             row = await lock_owner(conn, agent_id)
             if row is None:
@@ -495,7 +496,7 @@ async def _admit_locked(
     )
     recorded = await record_audit_async(conn, event)
     if prepared_record is not None:
-        prepared_record.verify()
+        prepared_record.check_stamps()
     return attempt_id, incarnation, recorded
 
 

@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from hashlib import sha256
-from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
@@ -14,7 +13,7 @@ from base.api_contracts.preparation import HookState
 from base.db.protocols import AsyncConnectionLike
 
 from .model import Activation, State
-from .store import Store, active_preparation_epoch
+from .store import PreparationJournal, Store, active_preparation_epoch
 
 
 class LegacyMemory(BaseModel):
@@ -99,8 +98,10 @@ class LegacyPreparationSeed(BaseModel):
 
 
 async def import_legacy_preparation(
-    conn: AsyncConnectionLike, seed: LegacyPreparationSeed, *, journal_root: Path
+    conn: AsyncConnectionLike, seed: LegacyPreparationSeed, *, journal: PreparationJournal
 ) -> bool:
+    if (journal.agent_id, journal.epoch) != (seed.agent_id, seed.epoch):
+        raise ValueError("legacy preparation journal must match the frozen seed")
     row = await lock_owner(conn, seed.agent_id)
     if row is None or row.status == "running" or row.lease_id is not None:
         raise ValueError("legacy preparation import requires an idle agent with no active writer")
@@ -109,7 +110,7 @@ async def import_legacy_preparation(
     epoch, expanded = await active_preparation_epoch(conn, seed.agent_id)
     if epoch != seed.epoch:
         raise ValueError("legacy preparation seed requires the current External epoch")
-    store = Store(conn, agent_id=seed.agent_id, epoch=epoch, postgres=expanded, local=journal_root)
+    store = Store(conn, postgres=expanded, journal=journal)
     state = await store.state()
     source_kind: Literal["checkpoint", "empty_history"] = (
         "checkpoint" if seed.checkpoint_id is not None else "empty_history"

@@ -28,6 +28,7 @@ from base.agents.history.checkpoint import attach_trace_to_checkpoint
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.incarnation.write_lease import (
     begin_locked_runtime_write,
+    lock_owner,
     runtime_write_is_current,
 )
 from base.agents.recovery.breaker import record_permanent_reject_turn
@@ -230,16 +231,28 @@ async def test_saver_waits_on_owner_before_locking_checkpoint_tables(
         {"configurable": {"thread_id": str(agent), "checkpoint_ns": ""}}, a
     )
     async with asyncio.TaskGroup() as tasks, adb_conn.transaction():
-        _ = await adb_conn.execute("SELECT id FROM agents_meta WHERE id=%s FOR UPDATE", (agent,))
+        app_name = await (await adb_conn.execute("SHOW application_name")).fetchone()
+        assert app_name is not None and isinstance(app_name[0], str)
+        baseline = app_name[0]
+        assert await lock_owner(adb_conn, agent) is not None
         task = tasks.create_task(_attempt_checkpoint(saver, config))
         async with asyncio.timeout(10):
             while True:
                 with db_conn.transaction():
                     blocked = db_conn.execute(
-                        "SELECT pid FROM pg_stat_activity WHERE %s = ANY(pg_blocking_pids(pid))",
+                        "SELECT waiter.pid, waiter.application_name, blocker.application_name "
+                        "FROM pg_stat_activity waiter CROSS JOIN pg_stat_activity blocker "
+                        "WHERE blocker.pid=%s AND blocker.pid = ANY(pg_blocking_pids(waiter.pid))",
                         (adb_conn.info.backend_pid,),
                     ).fetchone()
                     if blocked is not None:
+                        assert f" lock={agent}:_" in blocked[1]
+                        assert (
+                            blocked[2]
+                            == (
+                                f"{baseline} lock={agent}:test_saver_waits_on_owner_before_locking_checkpoint_tables"
+                            )[:63]
+                        )
                         assert db_conn.execute(
                             "SELECT count(*) FROM pg_locks WHERE pid=%s AND granted AND "
                             "relation IN ('checkpoints'::regclass, 'checkpoint_blobs'::regclass, "
@@ -252,6 +265,7 @@ async def test_saver_waits_on_owner_before_locking_checkpoint_tables(
             "UPDATE agents_meta SET write_lease_id=gen_random_uuid() WHERE id=%s", (agent,)
         )
     assert task.result()
+    assert await (await adb_conn.execute("SHOW application_name")).fetchone() == (baseline,)
 
 
 async def _attempt_checkpoint(saver: PooledPostgresSaver, config: RunnableConfig) -> bool:
@@ -363,7 +377,7 @@ async def test_resident_admission_samples_only_when_current_proof_needs_it(
 
         async def sample() -> PreparedRecordActivation:
             sampled.append(agent_id)
-            return PreparedRecordActivation(bind, lambda: None)
+            return PreparedRecordActivation(bind, lambda: None, lambda: None)
 
         return sample
 
@@ -397,6 +411,38 @@ async def test_resident_admission_samples_only_when_current_proof_needs_it(
         "SELECT count(*) FROM audit_events WHERE agent_id=%s AND attributes ? 'admission_attempt_id'",
         (agent,),
     ).fetchone() == (2,)
+
+
+async def test_admission_file_verification_leaves_owner_unlocked(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+) -> None:
+    agent = _agent(db_conn, harness="claude_code")
+    verified = False
+
+    def verify() -> None:
+        nonlocal verified
+        with db_conn.transaction():
+            _ = db_conn.execute("SET LOCAL lock_timeout = '250ms'")
+            row = db_conn.execute(
+                "SELECT status FROM agents_meta WHERE id=%s FOR UPDATE", (agent,)
+            ).fetchone()
+        assert row == ("idling",)
+        verified = True
+
+    async def bind(_: AsyncConnectionLike, agent_id: int, lease: RuntimeWriteLease) -> None:
+        assert agent_id == agent and lease.epoch == 0
+
+    incarnation = await admit_hosted_runtime(
+        aops_pool,
+        agent,
+        _MACHINE,
+        uuid4(),
+        db=database,
+        prepared_record=PreparedRecordActivation(bind, verify, lambda: None),
+    )
+    assert incarnation is not None and verified
 
 
 async def test_revoked_bridge_callback_cannot_insert_or_wake(

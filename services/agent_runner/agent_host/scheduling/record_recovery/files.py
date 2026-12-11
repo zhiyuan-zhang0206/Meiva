@@ -20,6 +20,7 @@ from base.lm.harness.session.transcript.record_file import (
 )
 
 type SourceStamp = tuple[int, int, int, int, int]
+type ContentStamp = tuple[int, int, int, int]
 
 
 class SourceUnprovenError(ValueError):
@@ -225,14 +226,25 @@ def probe(path: Path) -> SourceStamp | None:
         return None
 
 
+def content_stamp(stamp: SourceStamp | None) -> ContentStamp | None:
+    return None if stamp is None else stamp[:4]
+
+
 @contextmanager
-def file_snapshot(path: Path) -> Generator[tuple[BufferedReader, SourceStamp]]:
+def file_snapshot(
+    path: Path, *, content_only: bool = False
+) -> Generator[tuple[BufferedReader, SourceStamp]]:
     if probe(path) is None:
         raise FileNotFoundError(path)
     with path.open("rb") as handle:
         stamp = _file_stamp(fstat(handle.fileno()))
         yield handle, stamp
-        if stamp != _file_stamp(fstat(handle.fileno())) or stamp != probe(path):
+        opened, current = _file_stamp(fstat(handle.fileno())), probe(path)
+        if content_only:
+            unchanged = content_stamp(stamp) == content_stamp(opened) == content_stamp(current)
+        else:
+            unchanged = stamp == opened == current
+        if not unchanged:
             raise SourceUnprovenError("the source changed while it was being read")
 
 
@@ -290,12 +302,16 @@ class VerifiedFileEnd:
     tail_digest: str
     cuts: tuple[tuple[int, SourceCut], ...]
 
+    def matches_stamp(self) -> bool:
+        return content_stamp(probe(self.path)) == content_stamp(self.stamp)
+
     def matches(self) -> bool:
-        if probe(self.path) != self.stamp:
+        if not self.matches_stamp():
             return False
-        with file_snapshot(self.path) as (handle, stamp):
+        with file_snapshot(self.path, content_only=True) as (handle, stamp):
             return (
-                stamp == self.stamp and _tail_digest(handle, self.cut.position) == self.tail_digest
+                content_stamp(stamp) == content_stamp(self.stamp)
+                and _tail_digest(handle, self.cut.position) == self.tail_digest
             )
 
 
@@ -313,7 +329,7 @@ def pin_file_end(
     previous: VerifiedFileEnd | None,
     checkpoint: PrefixCheck | None = None,
 ) -> tuple[VerifiedFileEnd, dict[int, SourceCut]]:
-    with file_snapshot(path) as (handle, stamp):
+    with file_snapshot(path, content_only=True) as (handle, stamp):
         end = stamp[2]
         cuts = {0: ZERO_CUT}
         if checkpoint is not None and checkpoint.stamp == stamp:

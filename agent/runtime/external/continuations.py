@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 from pydantic import TypeAdapter
 
 from agent.ownership.inbound import lock_inbound_owner
+from agent.preparation.external import confirmation_journal
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import INPUT_KEY_FIELD
 from base.agents.messages.inbound import (
@@ -31,7 +32,7 @@ from .harness_inbox import (
     due_continuation_row,
     newly_deferred_chat_ids,
 )
-from .submission import commit_handed_locked
+from .submission import commit_handed_locked, handed_preparation_attempts
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,7 +210,10 @@ async def seal_continuation(
 ) -> None:
     if (pool := ctx.ops_pool) is None:
         return
-    async with async_write_transaction(pool) as conn:
+    async with (
+        confirmation_journal(ctx, agent_id, handed_preparation_attempts(confirmed)) as journal,
+        async_write_transaction(pool) as conn,
+    ):
         await lock_inbound_owner(conn, agent_id, incarnation=ctx.original_incarnation)
         updated = await conn.execute(
             "UPDATE inbound_messages SET payload=jsonb_set(payload,ARRAY[%s], payload->%s || "
@@ -234,7 +238,9 @@ async def seal_continuation(
         )
         if updated.rowcount != 1:
             return
-        accepted = await commit_handed_locked(conn, ctx, agent_id, confirmed, direct=True)
+        accepted = await commit_handed_locked(
+            conn, ctx, agent_id, confirmed, direct=True, journal=journal
+        )
         deferred_rows: list[DeferredRow] = []
         for item in work.cohort:
             deferred_rows.extend(

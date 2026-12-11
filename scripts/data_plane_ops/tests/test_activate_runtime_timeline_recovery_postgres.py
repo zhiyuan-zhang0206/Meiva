@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 import psycopg
@@ -10,11 +15,12 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from agent.ownership.hosted import admit_hosted_runtime
+from agent.ownership.hosted import PreparedRecordActivation, admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.store import append_events
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database
 from base.db.tests.identity_rows import create_agent
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES, store_timings, timing_path
@@ -23,15 +29,28 @@ from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, MAX_BLOCK_BYTES
 from base.log import logger
 from base.paths import harness_sessions_dir
+from base.sessions.tests.poll_until import poll_until_async
 from scripts.data_plane_ops.activate_runtime_timeline import ActivationStatus, activate_agent
+from scripts.data_plane_ops.tests.runtime_timeline_activation_support import (
+    BUDGET,
+    provider_record_path,
+    write_external_turn,
+)
 from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
     external_input_pickup_event,
+)
+from services.agent_runner.agent_host.scheduling.admission import (
+    AdmissionAttempts,
+    ReadAdmissionRecord,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ReadBudget,
     SourceCandidate,
     prefix_checkpoint,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
+    prepare_admitted_record,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     TIMING,
@@ -82,6 +101,148 @@ def _insert_done_inbound(db_conn: psycopg.Connection, agent_id: int, content: st
         ).fetchone()
     assert row is not None and isinstance(row[0], int)
     return row[0]
+
+
+def _audit_insert_blocked(conn: psycopg.Connection) -> bool:
+    _ = conn.execute("SELECT pg_stat_clear_snapshot()")
+    return (
+        conn.execute(
+            "SELECT 1 FROM pg_stat_activity "
+            "WHERE query LIKE 'INSERT INTO audit_events %' "
+            "AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+        ).fetchone()
+        is not None
+    )
+
+
+def _change_record_xattr(path: Path) -> None:
+    before = path.stat()
+    _ = subprocess.run(  # noqa: S603
+        ["/usr/bin/xattr", "-w", "com.meiva.admission-regression", "changed", str(path)],
+        check=True,
+    )
+    after = path.stat()
+    assert after.st_ctime_ns != before.st_ctime_ns
+    assert (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == (
+        before.st_dev,
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "after_preflight",
+        "audit_wait",
+        pytest.param(
+            "xattr",
+            marks=pytest.mark.skipif(
+                not Path("/usr/bin/xattr").is_file(), reason="requires the macOS xattr tool"
+            ),
+        ),
+    ],
+)
+async def test_admission_checks_the_provider_record_at_commit(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    tmp_path: Path,
+    change: Literal["after_preflight", "audit_wait", "xattr"],
+) -> None:
+    machine = "legacy-admission"
+    home = tmp_path / "home"
+    cwd = home / "workspaces" / "agent"
+    cwd.mkdir(parents=True)
+    agent = _seed_legacy_agent(db_conn, harness="codex", machine=machine)
+    session = str(uuid4())
+    path = provider_record_path(tmp_path, "codex", session, cwd)
+    stamp = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    registry = FileSessionRegistry(harness_sessions_dir(home=home))
+    registry.save(
+        SessionRecord(
+            agent_id=agent,
+            session_id=session,
+            cwd=str(cwd),
+            model="test",
+            created_at=stamp.isoformat(),
+            updated_at=stamp.isoformat(),
+            harness="codex",
+            generation=1,
+        )
+    )
+    old_input = row_input_key(_insert_done_inbound(db_conn, agent, "Old prompt"), None)
+    write_external_turn(
+        path,
+        harness="codex",
+        session_id=session,
+        cwd=cwd,
+        turn_tag="old",
+        input_key=old_input,
+        prompt="Old prompt",
+        reply="Old reply",
+        stamp=stamp,
+    )
+    original_cut = path.stat().st_size
+    assert original_cut > 0
+    _ = insert(db_conn, agent)
+    attempts = 0
+
+    def prepare(agent_id: int, target_machine: str) -> ReadAdmissionRecord:
+        sample = prepare_admitted_record(
+            agent_id,
+            target_machine,
+            pool=aops_pool,
+            registry=registry,
+            home=home,
+            environ={"HOME": str(tmp_path)},
+            budget=BUDGET,
+            new_id=uuid4,
+        )
+
+        async def before_commit() -> PreparedRecordActivation | None:
+            prepared = await sample()
+            assert prepared is not None
+
+            def verify() -> None:
+                nonlocal attempts
+                attempts += 1
+                if change == "xattr" and attempts == 1:
+                    _change_record_xattr(path)
+                prepared.verify()
+                if change == "after_preflight" and attempts == 1:
+                    _ = path.write_bytes(b"")
+
+            return replace(prepared, verify=verify)
+
+        return before_commit
+
+    admission = AdmissionAttempts(
+        seeded_rng(), aops_pool, home=home, prepare_admitted_record=prepare
+    )
+    claim = partial(admission.claim, agent, machine, uuid4(), db=database, resident=None)
+    if change == "audit_wait":
+        async with asyncio.TaskGroup() as tasks:
+            with db_conn.transaction():
+                _ = db_conn.execute("LOCK TABLE audit_events IN SHARE MODE")
+                pending = tasks.create_task(claim())
+                await poll_until_async(
+                    partial(_audit_insert_blocked, db_conn), what="admission audit insert blocked"
+                )
+                _ = path.write_bytes(b"")
+        admitted = pending.result()
+    else:
+        admitted = await claim()
+    assert admitted is not None
+    assert attempts == (1 if change == "xattr" else 2)
+    cut = original_cut if change == "xattr" else 0
+    assert db_conn.execute(
+        "SELECT w.legacy_settled_cut, w.complete_position, w.handoff_end "
+        "FROM runtime_record_bindings b JOIN runtime_source_watermarks w USING (binding_id) "
+        "WHERE b.agent_id=%s AND b.state='active' AND w.source_kind='record'",
+        (agent,),
+    ).fetchone() == (cut, cut, cut)
 
 
 async def test_activate_antigravity_persists_prefix_checkpoint_and_recovers_timing_cleanly(

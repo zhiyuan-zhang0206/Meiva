@@ -4,9 +4,11 @@ from pathlib import Path
 import psycopg
 import pytest
 
+from base.db.code_version_gate import APPLICATION_LOCK_LABEL_SQL
 from base.deploy.schema.forward_apply import apply_forward_sql
+from base.deploy.schema.forward_fence import require_drained_writers
 from base.deploy.schema.forward_markers import ConcurrentIndex, ForwardMigration
-from base.deploy.schema.migration_errors import MigrationFailed
+from base.deploy.schema.migration_errors import MigrationError, MigrationFailed
 from base.deploy.schema.migrations import BASELINE_NAME, applied_migration_names
 
 
@@ -92,3 +94,23 @@ def test_forward_batch_rejects_unsafe_lock_timeouts(
             None,
         )
         assert marker.name not in applied_migration_names(conn)
+
+
+@pytest.mark.parametrize("process", ["agent_host", "a" * 42])
+async def test_forward_fence_accepts_the_maximum_agent_lock_tag(db_url: str, process: str) -> None:
+    label = f"9223372036854775807:{test_forward_fence_accepts_the_maximum_agent_lock_tag.__name__}"
+    prefix = f"meiva:{process}:v10000000"
+    async with (
+        await psycopg.AsyncConnection.connect(db_url, application_name=prefix) as writer,
+        writer.transaction(),
+    ):
+        _ = await writer.execute("SELECT " + APPLICATION_LOCK_LABEL_SQL, (label,))
+        shown = await (await writer.execute("SHOW application_name")).fetchone()
+        assert shown is not None and isinstance(shown[0], str)
+        suffix = f" lock={label}"
+        budget = 63 - len(prefix)
+        assert shown[0] == prefix + (suffix[:budget] if budget >= len(" lock=") else "")
+        with psycopg.connect(db_url, autocommit=True) as observer:
+            require_drained_writers(observer, minimum=10000000, pooler_clients=())
+            with pytest.raises(MigrationError, match="stale or unverified"):
+                require_drained_writers(observer, minimum=10000001, pooler_clients=())
