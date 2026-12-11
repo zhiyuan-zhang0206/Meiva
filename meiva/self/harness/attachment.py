@@ -42,7 +42,7 @@ from base.host.env.agent_slices import PluginConfigView
 from base.log import guard_default_logging
 from base.packages.plugins.config_view import resolve_agent_plugin_pins
 from base.paths.home import resolve_meiva_home
-from meiva.boot import bind_launched_context
+from meiva.boot import bind_launched_context, harness_failure
 from meiva.boot_external import (
     BorrowedBoot,
     ExternalBoot,
@@ -126,6 +126,7 @@ class _StoredConfig:
 class HarnessInputs:
     handle: str
     registration: HarnessRegistration
+    store: RegistrationStore
     bound: MeivaContext | None
     boot: ExternalBoot
     pid: int
@@ -137,6 +138,7 @@ class HarnessAttachment(ExternalAttachment):
         self.handle = inputs.handle
         self.session_id = inputs.registration.external_session_id
         self._registration = inputs.registration
+        self._store = inputs.store
         self.agent_id = inputs.registration.agent_id
         self.config: tuple[Mapping[str, object], PluginConfigView] | None = None
         self._boot: ExternalBoot = inputs.boot
@@ -186,8 +188,14 @@ class HarnessAttachment(ExternalAttachment):
         return overlay, birth
 
     def _require_registration(self) -> HarnessRegistration:
+        registration = self._store.load(self.agent_id)
+        if registration is not None and (
+            registration.agent_id != self.agent_id
+            or registration.handle_sha256 != self._registration.handle_sha256
+        ):
+            registration = None
         return require_live_registration(
-            self._registration,
+            require_claimed(registration, agent_id=None, session_id=None),
             machine=self._machine.name(),
             lineage=process_lineage(self._pid),
             now=self._clock.now(),
@@ -196,7 +204,10 @@ class HarnessAttachment(ExternalAttachment):
     def _validate(self) -> int:
         if self._closed:
             raise RegistrationError("harness attachment is closed")
-        self._require_registration()
+        try:
+            self._require_registration()
+        except (RegistrationError, OSError) as exc:
+            raise harness_failure(exc) from exc
         return self.agent_id
 
     def _bind_borrowed_context(self) -> None:
@@ -295,11 +306,12 @@ def open_attachment(
 ) -> HarnessAttachment:
     """Build the attachment for one registration handle; the caller owns its lifetime."""
     guard_default_logging()
+    store = registration_store(resolve_meiva_home())
     registration = resolve_registration(
         handle,
         agent_id=agent_id,
         session_id=session_id,
-        store=registration_store(resolve_meiva_home()),
+        store=store,
     )
     bound = attachable_context()
     boot = own_external_process(ConfigBoot()) if bound is None else borrow_external_process(bound)
@@ -308,6 +320,7 @@ def open_attachment(
             HarnessInputs(
                 handle=handle,
                 registration=registration,
+                store=store,
                 bound=bound,
                 boot=boot,
                 pid=os.getpid(),
