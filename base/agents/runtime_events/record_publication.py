@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import LiteralString
 from uuid import UUID
 
 from base.agents.history.transcript_timeline.record.harness import wire_id
@@ -7,8 +8,58 @@ from base.db.protocols import AsyncConnectionLike
 from base.native_process.runtime_incarnation import RuntimeWriteLease
 
 REQUIRED_RECORD_INPUT = "timeline-publication-input-required"
-_RECORDED = "timeline-publication-input-recorded"
+RECORDED_RECORD_INPUT = "timeline-publication-input-recorded"
 _SENT_PREFIX = "timeline-submitted-input:"
+
+
+# meiva:link docs/history/2026-12-11/record-split-publication-attribution.md
+def copy_record_publication_facts(
+    old_binding: UUID,
+    new_binding: UUID,
+    *,
+    old_end: int,
+    new_floor: int,
+    new_end: int,
+    new_anchor: str,
+) -> tuple[LiteralString, tuple[object, ...]]:
+    return (
+        """
+        WITH source AS (
+            SELECT fact_key,content_digest,source_offset FROM runtime_source_facts
+            WHERE binding_id=%s AND source_kind='record'
+              AND (starts_with(fact_key,'timeline-publication-')
+                   OR starts_with(fact_key,'timeline-submitted-input:'))
+        ), safe AS (
+            SELECT NOT EXISTS (
+                SELECT 1 FROM source WHERE fact_key IN (%s,%s) AND source_offset>%s
+            ) AS ok
+        ), copied AS (
+            INSERT INTO runtime_source_facts
+                (binding_id,source_kind,fact_key,content_digest,source_offset)
+            SELECT %s,'record',fact_key,
+                CASE WHEN fact_key=%s OR starts_with(fact_key,'timeline-submitted-input:')
+                     THEN %s ELSE content_digest END,
+                CASE WHEN fact_key=%s THEN %s
+                     WHEN fact_key=%s OR starts_with(fact_key,'timeline-submitted-input:') THEN %s
+                     ELSE source_offset END
+            FROM source CROSS JOIN safe WHERE safe.ok
+        )
+        SELECT ok FROM safe
+        """,
+        (
+            old_binding,
+            REQUIRED_RECORD_INPUT,
+            RECORDED_RECORD_INPUT,
+            old_end,
+            new_binding,
+            REQUIRED_RECORD_INPUT,
+            new_anchor,
+            RECORDED_RECORD_INPUT,
+            new_floor,
+            REQUIRED_RECORD_INPUT,
+            new_end,
+        ),
+    )
 
 
 async def require_record_input(
@@ -55,7 +106,7 @@ async def record_submitted_input_keys(
             agent_id,
             lease.epoch,
             lease.machine,
-            _RECORDED,
+            RECORDED_RECORD_INPUT,
         ),
     )
 
@@ -71,7 +122,13 @@ async def _record_boundaries(
         FROM runtime_source_facts
         WHERE binding_id=%s AND source_kind='record' AND fact_key IN (%s, %s)
         """,
-        (REQUIRED_RECORD_INPUT, _RECORDED, binding_id, REQUIRED_RECORD_INPUT, _RECORDED),
+        (
+            REQUIRED_RECORD_INPUT,
+            RECORDED_RECORD_INPUT,
+            binding_id,
+            REQUIRED_RECORD_INPUT,
+            RECORDED_RECORD_INPUT,
+        ),
     )
     row = await result.fetchone()
     if row is None:
@@ -122,6 +179,6 @@ async def record_publication_start(
         VALUES (%s, 'record', %s, %s, %s)
         ON CONFLICT (binding_id, source_kind, fact_key) DO NOTHING
         """,
-        (binding_id, _RECORDED, inputs[matched][1], matched),
+        (binding_id, RECORDED_RECORD_INPUT, inputs[matched][1], matched),
     )
     return RecordPublicationBoundary(max(legacy_cut, matched), admission=True)
