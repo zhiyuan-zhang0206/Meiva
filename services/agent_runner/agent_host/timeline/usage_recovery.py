@@ -27,6 +27,8 @@ from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from base.lm.pricing.usage_snapshot import UsagePricing
 from base.log import logger
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    BYTES_PREFIX,
+    IDENTITY_PREFIX,
     ReadBudget,
     SourceCandidate,
     SourceUnprovenError,
@@ -38,6 +40,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
 from services.agent_runner.agent_host.timeline.usage import recover_checkpoint_usage
 from services.agent_runner.agent_host.timeline.usage_provider import (
     WitnessedRow,
+    codex_turn_superseded,
     read_provider_usage,
 )
 
@@ -128,7 +131,7 @@ async def _external_usage(pool: AsyncConnectionSource, receipt: StagedUsage) -> 
     rows, more, earlier_keys = verified
     report = read_provider_usage(receipt.harness, rows, earlier_keys)
     if not report.closed:
-        return RecoveryStatus.MISSING if source.retired or more else RecoveryStatus.WAITING
+        return _unclosed_usage(receipt, source, rows, more=more)
     if report.identityless_units:
         logger.warning(
             "Antigravity usage recovery used exact record bytes for planner rows without provider identity",
@@ -150,6 +153,20 @@ async def _external_usage(pool: AsyncConnectionSource, receipt: StagedUsage) -> 
         )
     tokens, calls = report.units[index]
     return (_external_entry(receipt, price, tokens, calls),)
+
+
+def _unclosed_usage(
+    receipt: StagedUsage, source: _OriginRecord, rows: Sequence[WitnessedRow], *, more: bool
+) -> RecoveryStatus:
+    if receipt.harness == "codex" and codex_turn_superseded(rows):
+        logger.warning(
+            "Codex usage evidence missing for agent {} receipt {}: "
+            "the record started another turn without a terminal row for the original turn",
+            receipt.agent_id,
+            receipt.receipt_id,
+        )
+        return RecoveryStatus.MISSING
+    return RecoveryStatus.MISSING if source.retired or more else RecoveryStatus.WAITING
 
 
 async def _verified_rows(
@@ -192,17 +209,48 @@ async def _matching_witnesses(
         for row in candidates
         for key in (row.key, record_fact_key(harness, row), record_bytes_key(row))
     }
+    positions = [row.main_offset for row in candidates if row.main_offset is not None]
+    if not positions:
+        return []
     async with pool.connection() as conn:
-        return await aquery_all(
-            conn,
-            _RecordWitness,
-            """
-            SELECT fact_key,content_digest,source_offset,first_sealed_order FROM runtime_source_facts
-            WHERE binding_id=%s AND source_kind='record' AND fact_key=ANY(%s)
-              AND NOT retired_record_witness
-            """,
-            (binding_id, list(keys)),
-        )
+        witnesses = [
+            proof
+            for proof in await aquery_all(
+                conn,
+                _RecordWitness,
+                """
+                SELECT fact_key,content_digest,source_offset,first_sealed_order
+                FROM runtime_source_facts
+                WHERE binding_id=%s AND source_kind='record' AND NOT retired_record_witness
+                  AND source_offset BETWEEN %s AND %s
+                  AND (fact_key ~ '^[0-9]+$' OR starts_with(fact_key,%s)
+                       OR starts_with(fact_key,%s))
+                """,
+                (binding_id, min(positions), max(positions), IDENTITY_PREFIX, BYTES_PREFIX),
+            )
+            if proof.fact_key in keys
+        ]
+        if harness == "antigravity":
+            missing = {
+                identity
+                for row in candidates
+                if (identity := record_identity(harness, row.data)) is not None
+            } - {proof.fact_key for proof in witnesses}
+            if missing:
+                witnesses.extend(
+                    await aquery_all(
+                        conn,
+                        _RecordWitness,
+                        """
+                        SELECT fact_key,content_digest,source_offset,first_sealed_order
+                        FROM runtime_source_facts
+                        WHERE binding_id=%s AND source_kind='record' AND NOT retired_record_witness
+                          AND fact_key=ANY(%s)
+                        """,
+                        (binding_id, list(missing)),
+                    )
+                )
+        return witnesses
 
 
 def _earlier_record_keys(

@@ -329,6 +329,41 @@ async def test_restarted_consumer_reads_original_source_or_records_missing_evide
         assert entry is None
 
 
+async def test_codex_usage_leaves_pending_after_a_verified_successor_starts(
+    aops_pool: AsyncConnectionPool, db_conn: psycopg.Connection, database: Database, tmp_path: Path
+) -> None:
+    case = await create_usage_case("codex", db_conn, aops_pool, database)
+    path = tmp_path / "provider.jsonl"
+    _, opening = provider_turn_open("codex", "turn-2")
+    _, successor = provider_turn_open("codex", "turn-3")
+    _ = path.write_text(record_lines(opening, *_terminal_rows("codex", metered=True)[:-1]))
+    scanner = await usage_scanner(aops_pool, case, path)
+    await stage_pending(aops_pool, case)
+    owner = case.incarnation
+    recovery = OwnerRecordRecovery(scanner, reduce_without_effects, uuid4)
+    await recovery.recover(owner, USAGE_MACHINE)
+    (effect,) = usage_effects(db_conn, case.agent)
+    settle = UsageSettlement(lambda _: None, lambda _: True, USAGE_CLUSTER)
+    assert not await reconcile_usage_effect(aops_pool, settle, effect)
+    state = (
+        "SELECT e.state,u.status FROM agent_runtime_effects e "
+        "JOIN agent_runtime_usage_receipts u ON u.receipt_id=e.receipt_ref WHERE e.agent_id=%s"
+    )
+    assert db_conn.execute(state, (case.agent,)).fetchone() == ("pending", "pending")
+    db_conn.commit()
+
+    with path.open("a") as stream:
+        _ = stream.write(record_lines(successor))
+    assert not await reconcile_usage_effect(aops_pool, settle, effect)
+    assert db_conn.execute(state, (case.agent,)).fetchone() == ("pending", "pending")
+    db_conn.commit()
+    await recovery.recover(owner, USAGE_MACHINE)
+    assert not await reconcile_usage_effect(aops_pool, settle, effect)
+    assert not await reconcile_usage_effect(aops_pool, settle, effect)
+    assert db_conn.execute(state, (case.agent,)).fetchone() == ("missing_evidence", "missing")
+    assert ledger_count(db_conn, case.agent) == 0
+
+
 async def test_unreadable_checkpoint_ancestry_skips_its_effect_and_the_page_goes_on(
     aops_pool: AsyncConnectionPool,
     db_conn: psycopg.Connection,

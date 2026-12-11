@@ -46,9 +46,30 @@ def read_provider_usage(
     return _claude_usage(rows, entries)
 
 
+def codex_turn_superseded(rows: Sequence[WitnessedRow]) -> bool:
+    if not rows or (turn := _codex_turn_id(rows[0])) is None:
+        return False
+    for row in rows[1:]:
+        payload = row.row.get("payload")
+        if (
+            row.row.get("type") == "event_msg"
+            and is_object_dict(payload)
+            and payload.get("type") == "task_started"
+            and (next_turn := _codex_turn_id(row)) is not None
+            and next_turn != turn
+        ):
+            return True
+    return False
+
+
+def _codex_turn_id(row: FileRow) -> str | None:
+    payload = row.row.get("payload")
+    turn = payload.get("turn_id") if is_object_dict(payload) else None
+    return turn if isinstance(turn, str) and turn else None
+
+
 def _codex_usage(first: FileRow, entries: Sequence[AnyEntry]) -> RecordUsage:
-    payload = first.row.get("payload")
-    if not is_object_dict(payload) or not isinstance(named := payload.get("turn_id"), str):
+    if (named := _codex_turn_id(first)) is None:
         return RecordUsage((), closed=False)
     scoped = [entry for entry in entries if entry.record == MAIN_RECORD and entry.turn == named]
     samples = {
