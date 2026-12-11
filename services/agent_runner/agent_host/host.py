@@ -645,7 +645,11 @@ class AgentHost:
             publish_timeline_head=self._publish_timeline_head,
             observations=self._observations,
             pending_ends=self._record_recovery.pending_ends,
-            ingest=partial(self._record_recovery.persist_live, incarnation),
+            ingest=partial(
+                self._record_recovery.persist_live,
+                incarnation,
+                resident=lambda: host_recovery.ResidentSession.observe(runtime.harness_bridge),
+            ),
         )
         ctx = MeivaContext(
             machine=self._machine_identity,

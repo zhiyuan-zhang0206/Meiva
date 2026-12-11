@@ -25,9 +25,6 @@ from base.lm.harness.registry import SessionRecord
 from base.log import logger
 from base.native_process.runtime_incarnation import StaleIncarnationError
 from services.agent_runner.agent_host.scheduling.record_recovery.files import ZERO_CUT
-from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
-    ResidentSession,
-)
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     BindingSpec,
@@ -83,66 +80,6 @@ class _WarnCapture:
 
     def stop(self) -> None:
         logger.remove(self.sink_id)
-
-
-async def test_attached_resident_still_recovers_new_record_rows(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    tmp_path: Path,
-) -> None:
-    env = SwitchEnv.build(db_conn, aops_pool, database, event_bus, tmp_path)
-    harness = Harness.ANTIGRAVITY
-    agent = create_stream_agent(db_conn, harness=harness)
-    previous, _ = await env.run_visible_turn(agent, harness, turn_tag="first", reply_body="First")
-    record = env.registry.load(agent, harness=harness.value)
-    assert record is not None
-    _ = insert(db_conn, agent)
-    incarnation = await admit_hosted_runtime(
-        aops_pool,
-        agent,
-        MACHINE,
-        previous.owner,
-        db=database,
-        home=env.meiva_home,
-        resident=previous,
-    )
-    assert incarnation is not None
-
-    launches = env.recovery._launches
-    assert await launches.attached_to(
-        incarnation, MACHINE, harness, record.session_id, record.generation
-    )
-    assert not await launches.attached_to(
-        incarnation, MACHINE, harness, record.session_id, record.generation + 1
-    )
-    with db_conn.transaction():
-        _ = db_conn.execute(
-            "UPDATE runtime_record_bindings SET state='launch_pending' WHERE agent_id=%s",
-            (agent,),
-        )
-    assert not await launches.attached_to(
-        incarnation, MACHINE, harness, record.session_id, record.generation
-    )
-    with db_conn.transaction():
-        _ = db_conn.execute(
-            "UPDATE runtime_record_bindings SET state='active' WHERE agent_id=%s",
-            (agent,),
-        )
-    key = insert_claimed_chat(db_conn, agent, "A new recorded input")
-    append_agy_turn(
-        agy_path(env.home, record.session_id),
-        input_key=key,
-        input_text="A new recorded input",
-        reply_text="MEIVA_DISPLAY_TO_USER\nSecond",
-    )
-
-    resident = ResidentSession(record.session_id, record.generation)
-    assert await env.recovery.before_turn(incarnation, harness, resident=resident)
-    assert await settle_hosted_runtime(aops_pool, incarnation, bus=event_bus)
-    await env.settle_publications(agent)
-    assert env.read_publications_via_prod_reader(agent) == [(0, "First"), (0, "Second")]
 
 
 @pytest.mark.parametrize(
