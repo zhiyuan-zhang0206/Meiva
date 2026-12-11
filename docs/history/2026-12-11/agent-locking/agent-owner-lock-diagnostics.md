@@ -45,3 +45,17 @@ after the stream and audit writes, as the last action before commit. The
 check remains best effort for a provider that writes independently of this
 transaction. Compare device, inode, size and mtime. On macOS an xattr write
 changes ctime even while the record contents and mtime stay the same.
+
+## Isolate heartbeat liveness updates from busy agent owners
+
+The December 11 lock watch observed heartbeat retaining agent owner locks as
+it waited on another agent's row. Normal inbox and timeline transactions waited
+behind that sweep even though they belonged to different agents. The sweep
+now skips busy rows. Liveness is a periodically reconciled observation, so the
+next pass can apply a skipped transition from the latest machine probe. A probe
+that confirms an unchanged state only needs to update the machine observation.
+
+An inbound claim handles PostgreSQL lock timeouts by retrying the rolled-back
+transaction. The short, bounded backoff lets a transient owner conflict resolve
+during the same turn and preserves existing fault handling for sustained
+contention.
