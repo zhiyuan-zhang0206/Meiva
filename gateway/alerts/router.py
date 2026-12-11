@@ -13,7 +13,7 @@ from gateway.alerts.agent_webhook import router as agent_webhook_router
 from gateway.alerts.firing import WATCHDOG_METRIC, read_firing_alerts
 from gateway.alerts.schemas import AlertWebhookPayload
 from gateway.http.auth.webhook import authenticate_webhook
-from gateway.http.config import gateway_clock, gateway_config, state_as
+from gateway.http.config import gateway_clock, gateway_config, gateway_state, state_as
 from gateway.routers.proxies.grafana import GrafanaAppState
 from gateway.schemas.alerts import FiringAlerts
 
@@ -61,5 +61,7 @@ async def get_firing_alerts(request: Request) -> FiringAlerts:
     """
 
     return await read_firing_alerts(
-        state_as(request, GrafanaAppState).grafana_client, gateway_config(request).grafana
+        state_as(request, GrafanaAppState).grafana_client,
+        gateway_config(request).grafana,
+        gateway_state(request).db,
     )

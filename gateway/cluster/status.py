@@ -172,7 +172,9 @@ async def get_stats_dashboard(
         )
         declared_cards = frozenset()
     firing = await read_firing_alerts(
-        state_as(request, GrafanaAppState).grafana_client, gateway_config(request).grafana
+        state_as(request, GrafanaAppState).grafana_client,
+        gateway_config(request).grafana,
+        gateway_state(request).db,
     )
     try:
         return await asyncio.to_thread(
