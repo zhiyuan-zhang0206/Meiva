@@ -115,7 +115,7 @@ async def _require_import_owner(
     row = await lock_owner(conn, seed.agent_id)
     lease = halted.lease_id if halted is not None else None
     if row is None or row.status != "idling" or row.lease_id != lease:
-        raise ValueError("legacy preparation import requires the expected idle owner")
+        raise ValueError("legacy preparation import requires an idle agent with no active writer")
     if Harness(row.harness) is Harness.MEIVA:
         raise ValueError("legacy preparation import requires an External agent")
     epoch, expanded = await active_preparation_epoch(conn, seed.agent_id)
