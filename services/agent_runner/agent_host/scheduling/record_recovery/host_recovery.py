@@ -283,11 +283,21 @@ class HostRecordRecovery:
         )
 
     async def persist_live(
-        self, incarnation: RuntimeIncarnation, settled: Callable[[tuple[BlockIdentity, ...]], None]
+        self,
+        incarnation: RuntimeIncarnation,
+        settled: Callable[[tuple[BlockIdentity, ...]], None],
+        *,
+        resident: Callable[[], ResidentSession | None] | None = None,
     ) -> bool:
         try:
-            await self._launches.attach(incarnation, self._machine)
-            await self._launches.ensure_current(incarnation, self._machine)
+            lease = incarnation.write_lease
+            current = resident() if resident is not None else None
+            attached = lease is not None and await self._resident_is_attached(
+                incarnation, Harness(lease.harness), current
+            )
+            if not attached:
+                await self._launches.attach(incarnation, self._machine)
+                await self._launches.ensure_current(incarnation, self._machine)
             return await self._recovery.seal_live(incarnation, self._machine, settled)
         except (*_OWNERSHIP_ERRORS, *_STEP_ERRORS) as exc:
             logger.warning(

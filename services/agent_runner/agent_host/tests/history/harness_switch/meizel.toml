@@ -1,6 +1,7 @@
 exports = []
 
 [uses]
+"test_resident_record_flush_postgres.py" = ["switch_recovery_support.py"]
 "test_hosted_switch_failure_postgres.py" = ["switch_recovery_support.py", "test_hosted_record_switch_postgres.py"]
 "test_hosted_record_switch_postgres.py" = ["switch_recovery_support.py"]
 "test_hosted_record_usage_postgres.py" = ["switch_recovery_support.py", "test_hosted_record_switch_postgres.py"]
