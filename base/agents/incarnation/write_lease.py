@@ -8,6 +8,7 @@ from uuid import UUID
 from psycopg import AsyncClientCursor, AsyncConnection, Connection
 from psycopg.rows import DictRow, TupleRow, class_row
 
+from base.db.code_version_gate import APPLICATION_LOCK_LABEL_SQL
 from base.db.pooled_session import PG_WORK_TRANSACTION_SQL
 from base.db.protocols import AsyncConnectionLike
 from base.deploy.schema.forward_markers import RUNTIME_WRITE_LEASE_MARKER
@@ -50,15 +51,16 @@ _OWNER_COMPATIBLE: LiteralString = (
 )
 # meiva:link base/db/docs/code-version-gate.md
 AGENT_LOCK_TARGET: LiteralString = (
-    "(SELECT %s::bigint WHERE set_config('application_name', "
-    "split_part(current_setting('application_name'), ' lock=', 1) || ' lock=' || %s, true) "
-    "IS NOT NULL)"
+    f"(SELECT %s::bigint WHERE {APPLICATION_LOCK_LABEL_SQL} IS NOT NULL)"
 )
 _OWNER_KEY: LiteralString = f"FROM agents_meta m WHERE m.id = {AGENT_LOCK_TARGET} FOR UPDATE"
 
 
 def owner_lock_label(agent_id: int, *, stacklevel: int = 1) -> str:
-    return f"{agent_id}:{sys._getframe(stacklevel).f_code.co_name}"
+    name = (
+        sys._getframe(stacklevel).f_code.co_name.encode("ascii", errors="replace").decode("ascii")
+    )
+    return f"{agent_id}:{name}"
 
 
 async def lock_owner(

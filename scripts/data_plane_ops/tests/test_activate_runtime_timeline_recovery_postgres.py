@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -10,11 +11,12 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from agent.ownership.hosted import admit_hosted_runtime
+from agent.ownership.hosted import PreparedRecordActivation, admit_hosted_runtime
 from agent.ownership.tests.ownership_support import insert
 from base.agents.messages.harness_input_key import row_input_key
 from base.agents.runtime_events.store import append_events
 from base.api_contracts.user_delivery import UserDeliveryMode
+from base.clock.tests.seeded_rng import seeded_rng
 from base.db import Database
 from base.db.tests.identity_rows import create_agent
 from base.lm.harness.antigravity.timing_store import MAX_SIDECAR_BYTES, store_timings, timing_path
@@ -24,14 +26,26 @@ from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, MAX_BLOC
 from base.log import logger
 from base.paths import harness_sessions_dir
 from scripts.data_plane_ops.activate_runtime_timeline import ActivationStatus, activate_agent
+from scripts.data_plane_ops.tests.runtime_timeline_activation_support import (
+    BUDGET,
+    provider_record_path,
+    write_external_turn,
+)
 from services.agent_runner.agent_host.runtime_timeline import (
     TimelineScope,
     external_input_pickup_event,
+)
+from services.agent_runner.agent_host.scheduling.admission import (
+    AdmissionAttempts,
+    ReadAdmissionRecord,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ReadBudget,
     SourceCandidate,
     prefix_checkpoint,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.launch_sources import (
+    prepare_admitted_record,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     TIMING,
@@ -82,6 +96,88 @@ def _insert_done_inbound(db_conn: psycopg.Connection, agent_id: int, content: st
         ).fetchone()
     assert row is not None and isinstance(row[0], int)
     return row[0]
+
+
+async def test_admission_retries_a_record_truncated_after_preflight(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    tmp_path: Path,
+) -> None:
+    machine = "legacy-admission"
+    home = tmp_path / "home"
+    cwd = home / "workspaces" / "agent"
+    cwd.mkdir(parents=True)
+    agent = _seed_legacy_agent(db_conn, harness="codex", machine=machine)
+    session = str(uuid4())
+    path = provider_record_path(tmp_path, "codex", session, cwd)
+    stamp = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    registry = FileSessionRegistry(harness_sessions_dir(home=home))
+    registry.save(
+        SessionRecord(
+            agent_id=agent,
+            session_id=session,
+            cwd=str(cwd),
+            model="test",
+            created_at=stamp.isoformat(),
+            updated_at=stamp.isoformat(),
+            harness="codex",
+            generation=1,
+        )
+    )
+    old_input = row_input_key(_insert_done_inbound(db_conn, agent, "Old prompt"), None)
+    write_external_turn(
+        path,
+        harness="codex",
+        session_id=session,
+        cwd=cwd,
+        turn_tag="old",
+        input_key=old_input,
+        prompt="Old prompt",
+        reply="Old reply",
+        stamp=stamp,
+    )
+    assert path.stat().st_size > 0
+    _ = insert(db_conn, agent)
+    attempts = 0
+
+    def prepare(agent_id: int, target_machine: str) -> ReadAdmissionRecord:
+        sample = prepare_admitted_record(
+            agent_id,
+            target_machine,
+            pool=aops_pool,
+            registry=registry,
+            home=home,
+            environ={"HOME": str(tmp_path)},
+            budget=BUDGET,
+            new_id=uuid4,
+        )
+
+        async def before_commit() -> PreparedRecordActivation | None:
+            prepared = await sample()
+            assert prepared is not None
+
+            def verify_then_truncate() -> None:
+                nonlocal attempts
+                prepared.verify()
+                attempts += 1
+                if attempts == 1:
+                    _ = path.write_bytes(b"")
+
+            return replace(prepared, verify=verify_then_truncate)
+
+        return before_commit
+
+    admitted = await AdmissionAttempts(
+        seeded_rng(), aops_pool, home=home, prepare_admitted_record=prepare
+    ).claim(agent, machine, uuid4(), db=database, resident=None)
+    assert admitted is not None and attempts == 2
+    assert db_conn.execute(
+        "SELECT w.legacy_settled_cut, w.complete_position, w.handoff_end "
+        "FROM runtime_record_bindings b JOIN runtime_source_watermarks w USING (binding_id) "
+        "WHERE b.agent_id=%s AND b.state='active' AND w.source_kind='record'",
+        (agent,),
+    ).fetchone() == (0, 0, 0)
 
 
 async def test_activate_antigravity_persists_prefix_checkpoint_and_recovers_timing_cleanly(

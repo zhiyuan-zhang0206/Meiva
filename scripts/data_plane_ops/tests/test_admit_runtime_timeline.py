@@ -117,7 +117,7 @@ def _assert_admission_watermark(db_conn: psycopg.Connection, agent: int, cutoff:
             (0, None, "normal"),
             (1, None, "normal"),
             (3, None, "normal"),
-            (0, "after_verify", "normal"),
+            (0, "after_admission", "normal"),
             (0, "before_input", "normal"),
             (0, None, "missing"),
             (0, None, "rewritten"),
@@ -232,8 +232,6 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
                     append_old_reply()
                     cutoff = path.stat().st_size
                 prepared.verify()
-                if late_reply == "after_verify":
-                    append_old_reply()
 
             return replace(prepared, verify=add_late_reply)
 
@@ -262,7 +260,7 @@ async def test_admit_external_cuts_history_even_when_old_reply_clock_is_ahead(
         scan_limit=10,
         check_interval_s=0.0,
     )
-    if late_reply == "before_input":
+    if late_reply in ("after_admission", "before_input"):
         append_old_reply()
         await _seal_record(recovery, owner, machine)
         assert db_conn.execute(

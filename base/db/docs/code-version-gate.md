@@ -24,7 +24,10 @@ backend's `application_name` before taking the agent row lock. Inspect
 `pg_stat_activity.application_name` for both the waiter and blocker during
 contention. The prefix identifies the process and code version. The suffix
 uses the numeric agent ID and a Python function name and lasts until the
-transaction ends.
+transaction ends. PostgreSQL's 63-byte limit is applied to the ASCII suffix
+after reserving the complete prefix. When the delimiter does not fit, the
+session keeps the prefix alone. The forward-migration writer census reads
+the version from the prefix.
 
 ## The session restore schedule
 

@@ -36,6 +36,36 @@ def _journal_path(root: Path, epoch: int, key: str) -> Path:
 
 
 type JournalReader = Callable[[Path], bytes | None]
+type JournalStamp = tuple[int, int, int, int, int]
+
+
+def _journal_stamp(path: Path) -> JournalStamp | None:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@dataclass(frozen=True)
+class _JournalDocument:
+    stamp: JournalStamp | None
+    content: bytes | OSError | StaleIncarnationError | None
+
+
+def _sample_document(path: Path, read: JournalReader) -> _JournalDocument:
+    stamp = None
+    try:
+        stamp = _journal_stamp(path)
+        content = read(path)
+        current = _journal_stamp(path)
+    except OSError as exc:
+        return _JournalDocument(stamp, exc)
+    if current != stamp or (content is None) != (stamp is None):
+        return _JournalDocument(
+            stamp, StaleIncarnationError("external preparation journal changed while sampling")
+        )
+    return _JournalDocument(stamp, content)
 
 
 def _journal_bytes(path: Path) -> bytes | None:
@@ -50,20 +80,26 @@ class PreparationJournal:
     root: Path
     agent_id: int
     epoch: int
-    documents: dict[tuple[int, str], bytes | OSError | None]
+    documents: dict[tuple[int, str], _JournalDocument]
 
     def read[T](self, epoch: int, key: str, codec: TypeAdapter[T]) -> T | None:
         entry = (epoch, key)
-        raw = self.documents[entry] if epoch == self.epoch else self.documents.get(entry)
-        if isinstance(raw, OSError):
-            raise raw
-        return None if raw is None else codec.validate_json(raw)
+        document = self.documents[entry] if epoch == self.epoch else self.documents.get(entry)
+        path = _journal_path(self.root, epoch, key)
+        if _journal_stamp(path) != (document.stamp if document is not None else None):
+            raise StaleIncarnationError(
+                f"external preparation journal changed for agent {self.agent_id}"
+            )
+        content = document.content if document is not None else None
+        if isinstance(content, (OSError, StaleIncarnationError)):
+            raise content
+        return None if content is None else codec.validate_json(content)
 
     def write(self, key: str, content: bytes) -> None:
         path = _journal_path(self.root, self.epoch, key)
         path.parent.mkdir(parents=True, exist_ok=True)
         write_bytes_atomic(path, content, mode=0o600, sync_parent=True)
-        self.documents[self.epoch, key] = content
+        self.documents[self.epoch, key] = _JournalDocument(_journal_stamp(path), content)
 
 
 def _sample_journal(
@@ -83,12 +119,7 @@ def _sample_journal(
             scope = path.parent.name
             if scope.isascii() and scope.isdecimal() and (prior := int(scope)) < epoch:
                 paths[prior, "state"] = path
-    documents: dict[tuple[int, str], bytes | OSError | None] = {}
-    for key, path in paths.items():
-        try:
-            documents[key] = read(path)
-        except OSError as exc:
-            documents[key] = exc
+    documents = {key: _sample_document(path, read) for key, path in paths.items()}
     return PreparationJournal(root, agent_id, epoch, documents)
 
 

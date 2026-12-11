@@ -44,8 +44,11 @@ the same agent/epoch records live in an atomically replaced local journal under
 journal, including the current state and unconfirmed provider-call receipts.
 The runtime snapshots the relevant journal records before taking the owner
 lock. The transaction checks the admitted epoch and uses the snapshot for
-fallback when a PostgreSQL record is absent. The runtime serializes snapshots with pre-expansion writes
-for the same agent. PostgreSQL remains authoritative
+fallback when a PostgreSQL record is absent. Before using fallback, it
+compares the sampled file stamp with the current one. This makes competing
+offline imports conflict when the first one has changed the journal.
+The runtime serializes snapshots with pre-expansion writes for the same agent.
+PostgreSQL remains authoritative
 on the expanded schema, including when confirming the input and its preparation
 in one transaction.
 

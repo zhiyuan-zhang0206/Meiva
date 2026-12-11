@@ -595,6 +595,7 @@ async def _commit_prepared_record(
     sources: tuple[SourceRegistration, ...],
     home: Path,
     new_id: Callable[[], UUID],
+    check_stamps: Callable[[], None],
 ) -> None:
     if lease.epoch is None:
         raise AdmittedRecordChangedError("admission no longer has an external epoch")
@@ -619,6 +620,7 @@ async def _commit_prepared_record(
         )
         cut = sources[0].settled
         await require_record_input(conn, binding_id, cut.position, cut.anchor_digest)
+    check_stamps()
 
 
 def _expected_session(candidate: _Candidate, existing: _Existing | None) -> str | None:
@@ -710,9 +712,15 @@ def _sample_record_files(
         sources=sources,
         home=home,
         new_id=new_id,
+        check_stamps=partial(
+            _verify_files, registry_path, registry_stamp, verified, matches=_matches_stamp
+        ),
     )
     return PreparedRecordActivation(
-        bind, partial(_verify_files, registry_path, registry_stamp, verified)
+        bind,
+        partial(
+            _verify_files, registry_path, registry_stamp, verified, matches=VerifiedFileEnd.matches
+        ),
     )
 
 
@@ -734,12 +742,20 @@ def _validate_session(
         raise SourceUnprovenError("the registry session disagrees with the admitted writer")
 
 
+def _matches_stamp(record: VerifiedFileEnd) -> bool:
+    return probe(record.path) == record.stamp
+
+
 def _verify_files(
-    registry_path: Path, registry_stamp: SourceStamp | None, verified: tuple[VerifiedFileEnd, ...]
+    registry_path: Path,
+    registry_stamp: SourceStamp | None,
+    verified: tuple[VerifiedFileEnd, ...],
+    *,
+    matches: Callable[[VerifiedFileEnd], bool],
 ) -> None:
     try:
         unchanged = probe(registry_path) == registry_stamp and all(
-            item.matches() for item in verified
+            matches(item) for item in verified
         )
     except (OSError, SourceUnprovenError) as exc:
         raise AdmittedRecordChangedError("the external record changed after sampling") from exc

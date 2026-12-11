@@ -2,5 +2,6 @@ exports = ["alert_rules"]
 
 [uses]
 "test_activate_runtime_timeline.py" = ["runtime_timeline_activation_support.py"]
+"test_activate_runtime_timeline_recovery_postgres.py" = ["runtime_timeline_activation_support.py"]
 "test_admit_runtime_timeline.py" = ["runtime_timeline_activation_support.py"]
 "test_rotation_journal_inputs.py" = ["rotation_journal_child.py"]

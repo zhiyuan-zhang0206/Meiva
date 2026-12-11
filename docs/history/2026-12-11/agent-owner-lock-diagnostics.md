@@ -27,3 +27,13 @@ historical state needed by the operation before opening the owner transaction.
 This preserves transactional input confirmation and PostgreSQL precedence over
 legacy journal records. Existing pre-expansion journal writes keep their
 atomic-file and replay semantics.
+
+Review reproduced two stale filesystem snapshots. A provider could truncate
+its record after off-transaction verification, and two offline importers
+could both see an absent local journal before either acquired the owner row.
+The locked transaction now checks file metadata where it commits the
+provider binding or consumes a local journal value. File contents and the
+provider tail digest are still read outside the lock. A changed provider
+record retries admission preflight, and a changed journal rejects the stale
+operation. The writer census recognizes the original version prefix when an
+owner-lock label is present, and the label uses only the remaining bytes.
