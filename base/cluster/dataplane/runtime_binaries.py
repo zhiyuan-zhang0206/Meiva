@@ -67,7 +67,7 @@ _PGVECTOR_SQL = PGVECTOR_SQL
 
 PGVECTOR_ARTIFACTS: dict[str, tuple[str, str]] = {
     "linux-x86_64": (
-        "https://apt.postgresql.org/pub/repos/apt/pool/main/p/pgvector/"
+        "https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/pgvector/"
         "postgresql-17-pgvector_0.8.7-1.pgdg12+1_amd64.deb",
         "acb5569b6a5bb71d5968205a4da15911ff3b2a15a57a2a9d765560882f53e3ea",
     ),
