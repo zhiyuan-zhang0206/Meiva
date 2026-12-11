@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import base64
 from collections.abc import Sequence
 from hashlib import file_digest, sha256
-from io import BufferedReader, BytesIO
+from io import BufferedReader
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import BinaryIO
 from uuid import UUID
 
 import psycopg
@@ -17,19 +17,28 @@ from base.agents.history.transcript_timeline.record.fork_floor import (
 )
 from base.db.rows import query_all
 from base.host.atomic_io import fsync_parent, write_bytes_atomic
-from base.lm.harness.antigravity.timing_store import TimingRecord, load_timings, timing_path
+from base.lm.harness.antigravity.timing_store import TimingRecord, timing_path
 from base.lm.harness.antigravity.transcript.input_store import input_locations_path, inputs_path
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, extend_jsonl_anchor
 from base.paths import historical_record_path
-from ops.agent_transfer.budget import WorkspaceTransferLimits, max_bundle_stream_bytes
 from ops.agent_transfer.errors import (
     WorkspaceTransferConflictError,
     WorkspaceTransferTooLargeError,
 )
+from ops.agent_transfer.history_parts import (
+    FetchHistoryPart,
+    describe_history_file,
+    export_history_part,
+    receive_history_file,
+)
 from ops.rpc_schemas.transfer import (
+    HISTORY_TRANSFER_BYTES,
+    HistoricalFile,
     HistoricalRecordMove,
     HistoricalRecordSnapshot,
     HistoricalRecordSource,
+    HistoryFileKind,
+    HistoryPartRequest,
 )
 
 
@@ -47,6 +56,7 @@ def historical_sources(
         SELECT b.binding_id,b.revision,b.harness,b.session_id,b.clone_floor_ref,
                w.record_revision,w.locator,w.epoch_start,w.start_anchor_digest,
                w.handoff_end,w.handoff_anchor_digest,w.complete_position,w.anchor_digest,
+               w.range_end,w.end_anchor_digest,
                t.locator AS timing_locator,i.locator AS input_locator
         FROM runtime_record_bindings b
         JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
@@ -61,101 +71,125 @@ def historical_sources(
     )
 
 
-def collect_historical_records(
-    sources: Sequence[HistoricalRecordSource], limits: WorkspaceTransferLimits
-) -> list[HistoricalRecordSnapshot]:
-    remaining = max_bundle_stream_bytes(limits)
-    snapshots: list[HistoricalRecordSnapshot] = []
+def _source_record(source: HistoricalRecordSource) -> Path:
+    path = Path(source.locator)
+    if source.harness == "codex" and path.suffix == ".jsonl" and not path.exists():
+        return path.with_suffix(".jsonl.zst")
+    return path
 
-    def encode(raw: bytes) -> str:
-        nonlocal remaining
-        remaining -= 4 * ((len(raw) + 2) // 3)
-        if remaining < 0:
-            raise WorkspaceTransferTooLargeError(
-                "Historical record snapshots exceed the bundle ceiling"
-            )
-        return base64.b64encode(raw).decode("ascii")
 
-    def read(path: Path) -> bytes:
-        with path.open("rb") as stream:
-            return stream.read(remaining // 4 * 3 + 1)
-
-    def companion(path: Path) -> str | None:
-        try:
-            return encode(read(path))
-        except FileNotFoundError:
-            return None
-
-    def read_record(source: HistoricalRecordSource) -> tuple[Path, bool, str]:
-        path = Path(source.locator)
-        if source.harness == "codex" and path.suffix == ".jsonl" and not path.exists():
-            path = path.with_suffix(".jsonl.zst")
-        compressed = source.harness == "codex" and path.suffix == ".zst"
-        try:
-            raw = read(path)
-        except OSError as exc:
-            raise WorkspaceTransferConflictError(
-                f"Historical record for binding {source.binding_id} cannot be read: {exc.strerror}"
-            ) from exc
-        encoded = encode(raw)
-        _verify_record_bytes(source, raw, compressed=compressed)
-        return path, compressed, encoded
-
-    for source in sources:
-        path, compressed, encoded = read_record(source)
-        floor = _snapshot_fork_floor(source)
-        agy = source.harness == "antigravity"
-        timing = load_timings(path, allow_growth=True) if agy else None
-        ledger = inputs_path(path)
-        snapshots.append(
-            HistoricalRecordSnapshot(
-                source=source,
-                record_b64=encoded,
-                compressed=compressed,
-                input_ledger_b64=companion(ledger) if agy else None,
-                input_locations_b64=companion(input_locations_path(ledger)) if agy else None,
-                timing_b64=encode(timing.model_dump_json().encode())
-                if timing is not None
-                else None,
-                fork_floor=floor,
-            )
+def _source_files(source: HistoricalRecordSource) -> dict[HistoryFileKind, Path]:
+    path = _source_record(source)
+    files: dict[HistoryFileKind, Path] = {"record": path}
+    if source.harness == "antigravity":
+        ledger = (
+            Path(source.input_locator) if source.input_locator is not None else inputs_path(path)
         )
+        timing = (
+            Path(source.timing_locator) if source.timing_locator is not None else timing_path(path)
+        )
+        sidecars: dict[HistoryFileKind, Path] = {
+            "timing": timing,
+            "input_ledger": ledger,
+            "input_locations": input_locations_path(ledger),
+        }
+        required = {"timing": source.timing_locator, "input_ledger": source.input_locator}
+        for kind, sidecar in sidecars.items():
+            if sidecar.is_file() or required.get(kind) is not None:
+                files[kind] = sidecar
+    return files
+
+
+def _collect_snapshot(source: HistoricalRecordSource) -> HistoricalRecordSnapshot:
+    paths = _source_files(source)
+    record = paths["record"]
+    compressed = source.harness == "codex" and record.suffix == ".zst"
+    try:
+        _verify_record_file(source, record, compressed=compressed)
+        files: dict[HistoryFileKind, HistoricalFile] = {
+            kind: describe_history_file(path) for kind, path in paths.items()
+        }
+    except OSError as exc:
+        raise WorkspaceTransferConflictError(
+            f"Historical record for binding {source.binding_id} cannot be read: {exc.strerror}"
+        ) from exc
+    return HistoricalRecordSnapshot(
+        source=source,
+        files=files,
+        compressed=compressed,
+        fork_floor=_snapshot_fork_floor(source),
+    )
+
+
+def collect_historical_records(
+    sources: Sequence[HistoricalRecordSource],
+) -> list[HistoricalRecordSnapshot]:
+    snapshots: list[HistoricalRecordSnapshot] = []
+    total = 0
+    for source in sources:
+        snapshot = _collect_snapshot(source)
+        total += sum(file.size for file in snapshot.files.values())
+        _check_history_limit(total)
+        snapshots.append(snapshot)
     return snapshots
 
 
-def _verify_record_bytes(source: HistoricalRecordSource, raw: bytes, *, compressed: bool) -> None:
-    cuts = sorted(
-        (
-            (source.epoch_start, source.start_anchor_digest),
-            (source.handoff_end, source.handoff_anchor_digest),
-            (source.complete_position, source.anchor_digest),
+def _check_history_limit(total: int) -> None:
+    if total > HISTORY_TRANSFER_BYTES:
+        raise WorkspaceTransferTooLargeError(
+            f"Indexed history is {total} bytes, over the {HISTORY_TRANSFER_BYTES}-byte copy limit"
         )
-    )
-    data = BytesIO(raw)
-    stream = (
-        BufferedReader(zstandard.ZstdDecompressor().stream_reader(data, read_across_frames=True))
-        if compressed
-        else data
-    )
+
+
+def read_historical_part(
+    sources: Sequence[HistoricalRecordSource], request: HistoryPartRequest
+) -> bytes:
+    source = next((source for source in sources if source.binding_id == request.binding_id), None)
+    path = _source_files(source).get(request.kind) if source is not None else None
+    if path is None:
+        raise WorkspaceTransferConflictError("Historical file no longer belongs to the source")
+    try:
+        return export_history_part(path, request)
+    except OSError as exc:
+        raise WorkspaceTransferConflictError("Historical file is no longer readable") from exc
+
+
+def _verify_record_file(source: HistoricalRecordSource, path: Path, *, compressed: bool) -> None:
+    with path.open("rb") as raw:
+        if compressed:
+            reader = zstandard.ZstdDecompressor().stream_reader(raw, read_across_frames=True)
+            with BufferedReader(reader) as stream:
+                _verify_record_stream(source, stream)
+        else:
+            _verify_record_stream(source, raw)
+
+
+def _verify_record_stream(source: HistoricalRecordSource, stream: BinaryIO) -> None:
+    cuts = [
+        (source.epoch_start, source.start_anchor_digest),
+        (source.handoff_end, source.handoff_anchor_digest),
+        (source.complete_position, source.anchor_digest),
+    ]
+    if source.range_end is not None and source.end_anchor_digest is not None:
+        cuts.append((source.range_end, source.end_anchor_digest))
     position = 0
     anchor = sha256(b"").hexdigest()
     try:
-        with stream:
-            for cut, expected in cuts:
-                while position < cut:
-                    line = stream.readline(min(cut - position, MAX_BLOCK_BYTES))
-                    if not line.endswith(b"\n"):
-                        raise WorkspaceTransferConflictError(
-                            f"Historical record for binding {source.binding_id} "
-                            f"cannot prove a line boundary at byte {cut}"
-                        )
-                    position += len(line)
-                    anchor = extend_jsonl_anchor(anchor, line)
-                if anchor != expected:
+        for cut, expected in sorted(cuts):
+            while position < cut:
+                line = stream.readline(min(cut - position, MAX_BLOCK_BYTES))
+                if not line.endswith(b"\n"):
                     raise WorkspaceTransferConflictError(
                         f"Historical record for binding {source.binding_id} "
-                        f"does not match its committed anchor at byte {cut}"
+                        f"cannot prove a line boundary at byte {cut}"
                     )
+                position += len(line)
+                anchor = extend_jsonl_anchor(anchor, line)
+            if anchor != expected:
+                raise WorkspaceTransferConflictError(
+                    f"Historical record for binding {source.binding_id} "
+                    f"does not match its committed anchor at byte {cut}"
+                )
     except zstandard.ZstdError as exc:
         raise WorkspaceTransferConflictError(
             f"Historical record for binding {source.binding_id} cannot be decompressed"
@@ -174,8 +208,12 @@ def _snapshot_fork_floor(source: HistoricalRecordSource) -> int | None:
 
 
 def stage_historical_records(
-    home: Path, bundle_id: str, snapshots: Sequence[HistoricalRecordSnapshot]
+    home: Path,
+    bundle_id: str,
+    snapshots: Sequence[HistoricalRecordSnapshot],
+    fetch: FetchHistoryPart,
 ) -> list[HistoricalRecordMove]:
+    _check_history_limit(sum(file.size for item in snapshots for file in item.files.values()))
     moves: list[HistoricalRecordMove] = []
     for snapshot in snapshots:
         source = snapshot.source
@@ -185,7 +223,7 @@ def stage_historical_records(
             bundle_id,
             compressed=snapshot.compressed,
         )
-        _stage_snapshot(path, snapshot)
+        _stage_snapshot(path, snapshot, fetch)
         for directory in path.parents:
             if directory == home:
                 break
@@ -206,32 +244,65 @@ def stage_historical_records(
     return moves
 
 
-def _stage_snapshot(path: Path, snapshot: HistoricalRecordSnapshot) -> None:
-    raw = base64.b64decode(snapshot.record_b64, validate=True)
-    _verify_record_bytes(snapshot.source, raw, compressed=snapshot.compressed)
-    record_digest = sha256(raw).digest()
-    metadata = snapshot.model_dump_json(exclude={"record_b64"}).encode()
-    digest = sha256(record_digest + metadata).hexdigest()
+def _copy_paths(path: Path) -> dict[HistoryFileKind, Path]:
+    ledger = inputs_path(path)
+    return {
+        "record": path,
+        "timing": path.parent / "timing-source.json",
+        "input_ledger": ledger,
+        "input_locations": input_locations_path(ledger),
+    }
+
+
+def _stage_snapshot(
+    path: Path, snapshot: HistoricalRecordSnapshot, fetch: FetchHistoryPart
+) -> None:
+    digest = sha256(snapshot.model_dump_json().encode()).hexdigest()
     directory = path.parent
     directory.parent.mkdir(parents=True, exist_ok=True)
     if not directory.exists():
-        with TemporaryDirectory(dir=directory.parent, prefix=".history-") as temp:
-            pending = Path(temp)
-            _write_snapshot(pending / path.name, snapshot, raw)
-            write_bytes_atomic(pending / "snapshot.sha256", digest.encode(), sync_parent=True)
-            try:
-                _ = pending.rename(directory)
-            except OSError:
-                if not directory.is_dir():
-                    raise
+        _fetch_snapshot(path, snapshot, fetch, digest)
+    _require_existing_snapshot(path, snapshot, digest)
+
+
+def _fetch_snapshot(
+    path: Path, snapshot: HistoricalRecordSnapshot, fetch: FetchHistoryPart, digest: str
+) -> None:
+    directory = path.parent
+    partial = directory.parent / (".partial-" + digest)
+    partial.mkdir(mode=0o700, exist_ok=True)
+    staged_paths = _copy_paths(partial / path.name)
+    for kind, file in snapshot.files.items():
+        receive_history_file(staged_paths[kind], snapshot.source.binding_id, kind, file, fetch)
+    record = staged_paths["record"]
+    _verify_record_file(snapshot.source, record, compressed=snapshot.compressed)
+    with TemporaryDirectory(dir=directory.parent, prefix=".history-") as temp:
+        pending = Path(temp)
+        target_paths = _copy_paths(pending / path.name)
+        for kind in snapshot.files:
+            target_paths[kind].hardlink_to(staged_paths[kind])
+        _write_metadata(target_paths["record"], snapshot)
+        write_bytes_atomic(pending / "snapshot.sha256", digest.encode(), sync_parent=True)
+        try:
+            _ = pending.rename(directory)
+        except OSError:
+            if not directory.is_dir():
+                raise
+    for kind in snapshot.files:
+        staged_paths[kind].unlink()
+    partial.rmdir()
+
+
+def _require_existing_snapshot(path: Path, snapshot: HistoricalRecordSnapshot, digest: str) -> None:
+    try:
+        if (path.parent / "snapshot.sha256").read_text() == digest:
+            paths = _copy_paths(path)
+            for kind, file in snapshot.files.items():
+                with paths[kind].open("rb") as stream:
+                    if file_digest(stream, "sha256").hexdigest() != file.sha256:
+                        break
             else:
                 return
-    try:
-        previous = (directory / "snapshot.sha256").read_text()
-        if previous == digest:
-            with path.open("rb") as existing:
-                if file_digest(existing, "sha256").digest() == record_digest:
-                    return
     except OSError as exc:
         raise WorkspaceTransferConflictError(
             f"Historical record copy for binding {snapshot.source.binding_id} is already staged "
@@ -243,19 +314,12 @@ def _stage_snapshot(path: Path, snapshot: HistoricalRecordSnapshot) -> None:
     )
 
 
-def _write_snapshot(path: Path, snapshot: HistoricalRecordSnapshot, raw: bytes) -> None:
-    write_bytes_atomic(path, raw, sync_parent=True)
-    ledger = inputs_path(path)
-    for location, content in (
-        (ledger, snapshot.input_ledger_b64),
-        (input_locations_path(ledger), snapshot.input_locations_b64),
-    ):
-        if content is not None:
-            write_bytes_atomic(location, base64.b64decode(content, validate=True), sync_parent=True)
-    if snapshot.timing_b64 is not None:
-        timing = TimingRecord.model_validate_json(
-            base64.b64decode(snapshot.timing_b64, validate=True)
-        )
+def _write_metadata(path: Path, snapshot: HistoricalRecordSnapshot) -> None:
+    for kind, file in _copy_paths(path).items():
+        if kind in snapshot.files:
+            file.chmod(0o400)
+    if "timing" in snapshot.files:
+        timing = TimingRecord.model_validate_json((path.parent / "timing-source.json").read_bytes())
         stat = path.stat()
         timing = timing.model_copy(
             update={
@@ -270,6 +334,7 @@ def _write_snapshot(path: Path, snapshot: HistoricalRecordSnapshot, raw: bytes) 
         write_fork_floor(
             floor_path, session_id=snapshot.source.session_id, floor=snapshot.fork_floor
         )
+        floor_path.chmod(0o400)
         fsync_parent(floor_path)
 
 

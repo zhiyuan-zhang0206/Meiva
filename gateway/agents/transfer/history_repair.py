@@ -10,6 +10,7 @@ from base.clock.ids import new_uuid
 from base.cluster.machine import gateway_auth_headers
 from base.db.rows import query_one
 from base.db.transaction import ConnectionSource
+from gateway.agents.transfer.bundle_store import HistoricalSource
 from gateway.agents.transfer.dependencies import TransferDeps, transfer_deps, transfer_principal
 from gateway.agents.transfer.transport import (
     IMPORT_TIMEOUT_S,
@@ -17,7 +18,7 @@ from gateway.agents.transfer.transport import (
     fetch_source_export,
     source_url,
 )
-from ops.agent_transfer import WorkspaceTransferTooLargeError
+from ops.agent_transfer import WorkspaceTransferTooLargeError, decode_bundle
 from ops.agent_transfer.history import historical_sources
 from ops.rpc_schemas.transfer import (
     HistoryRepairRequest,
@@ -100,7 +101,15 @@ async def _copy_history(
         )
     except WorkspaceTransferTooLargeError as exc:
         raise HTTPException(413, str(exc)) from exc
-    with deps.bundles.stage(transfer_id, bundle):
+    manifest, _tar = await asyncio.to_thread(
+        decode_bundle,
+        bundle,
+        expected_agent_id=agent_id,
+        expected_transfer_id=transfer_id,
+        limits=deps.limits,
+    )
+    history = HistoricalSource(agent_id, url, tuple(manifest.historical_records))
+    with deps.bundles.stage(transfer_id, bundle, history=history):
         result = await dispatch_transfer(
             deps,
             "workspace_transfer_import",

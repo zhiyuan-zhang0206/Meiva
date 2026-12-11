@@ -136,6 +136,13 @@ decision, both runners retain what they have and a retry uses the same key.
    Any pending provider-native background work follows the [background-work
    recovery contract](../../../base/lm/harness/docs/background-work.md).
 
+Indexed record bytes travel separately from the workspace bundle as verified,
+fixed-size parts. The bundle carries the sizes and digests used to request those
+parts. A failed copy leaves verified partial data on the target and a retry
+resumes from the first missing or damaged part. The independent history ceiling
+allows 8 GiB per file and 16 GiB per copy. The same source, cut and part digests
+apply to both transfer and history repair.
+
 ## Repair historical bindings after a move
 
 Run `meiva agents repair-history ID --from SOURCE --dry-run` to list the

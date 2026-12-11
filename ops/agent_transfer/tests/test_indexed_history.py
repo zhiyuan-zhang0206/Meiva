@@ -1,4 +1,3 @@
-import base64
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -23,12 +22,14 @@ from base.lm.harness.antigravity.transcript.input_store import (
     publish_input_locations,
 )
 from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
-from ops.agent_transfer.budget import WorkspaceTransferLimits
 from ops.agent_transfer.errors import WorkspaceTransferConflictError
-from ops.agent_transfer.history import collect_historical_records, stage_historical_records
-from ops.rpc_schemas.transfer import HistoricalRecordSource
+from ops.agent_transfer.history import (
+    collect_historical_records,
+    read_historical_part,
+    stage_historical_records,
+)
+from ops.rpc_schemas.transfer import HISTORY_PART_BYTES, HistoricalRecordSource, HistoryPartRequest
 
-_LIMITS = WorkspaceTransferLimits(max_files=50, max_bytes=10_000)
 _COPY_ID = "a" * 32
 _START = sha256(b"").hexdigest()
 
@@ -75,8 +76,12 @@ def test_antigravity_archive_preserves_reanchors_revocations_and_fork_floor(tmp_
         input_locator=str(ledger_path),
     )
 
-    snapshots = collect_historical_records([source], _LIMITS)
-    [move] = stage_historical_records(tmp_path / "target", _COPY_ID, snapshots)
+    snapshots = collect_historical_records([source])
+
+    def fetch(part: HistoryPartRequest) -> bytes:
+        return read_historical_part([source], part)
+
+    [move] = stage_historical_records(tmp_path / "target", _COPY_ID, snapshots, fetch)
     path = Path(move.locator)
     assert path.read_bytes() == original
     assert move.input_locator == str(inputs_path(path))
@@ -96,22 +101,23 @@ def test_codex_archive_can_copy_a_rollout_that_was_compressed_after_binding(tmp_
     _ = packed.write_bytes(zstandard.compress(original))
     source = _codex_source(plain, original)
 
-    snapshots = collect_historical_records([source], _LIMITS)
-    [move] = stage_historical_records(tmp_path / "target", _COPY_ID, snapshots)
+    snapshots = collect_historical_records([source])
+
+    def fetch(part: HistoryPartRequest) -> bytes:
+        return read_historical_part([source], part)
+
+    [move] = stage_historical_records(tmp_path / "target", _COPY_ID, snapshots, fetch)
     assert Path(move.locator).suffix == ".zst"
     assert zstandard.decompress(Path(move.locator).read_bytes()) == original
     first_stat = Path(move.locator).stat()
-    assert stage_historical_records(tmp_path / "target", _COPY_ID, snapshots) == [move]
+    assert stage_historical_records(tmp_path / "target", _COPY_ID, snapshots, fetch) == [move]
     assert Path(move.locator).stat().st_ino == first_stat.st_ino
-    different = snapshots[0].model_copy(
-        update={"record_b64": base64.b64encode(zstandard.compress(original + b"{}\n")).decode()}
-    )
+    _ = packed.write_bytes(zstandard.compress(original + b"{}\n"))
+    different = collect_historical_records([source])
     with pytest.raises(WorkspaceTransferConflictError, match="already staged"):
-        _ = stage_historical_records(tmp_path / "target", _COPY_ID, [different])
+        _ = stage_historical_records(tmp_path / "target", _COPY_ID, different, fetch)
     assert zstandard.decompress(Path(move.locator).read_bytes()) == original
-    [snapshot] = collect_historical_records(
-        [source.model_copy(update={"locator": move.locator})], _LIMITS
-    )
+    [snapshot] = collect_historical_records([source.model_copy(update={"locator": move.locator})])
     assert snapshot == snapshots[0].model_copy(update={"source": snapshot.source})
 
 
@@ -129,15 +135,49 @@ def test_codex_archive_requires_the_committed_uncompressed_anchor(
     _ = path.write_bytes(changed)
     source = _codex_source(path, original)
     with pytest.raises(WorkspaceTransferConflictError):
-        _ = collect_historical_records([source], _LIMITS)
+        _ = collect_historical_records([source])
 
     _ = path.write_bytes(zstandard.compress(original))
-    [snapshot] = collect_historical_records([source], _LIMITS)
-    altered = snapshot.model_copy(update={"record_b64": base64.b64encode(changed).decode()})
+    [snapshot] = collect_historical_records([source])
+    different = tmp_path / "different.jsonl.zst"
+    _ = different.write_bytes(changed)
+    from ops.agent_transfer.history_parts import describe_history_file
+
+    altered = snapshot.model_copy(update={"files": {"record": describe_history_file(different)}})
     target = tmp_path / "target"
     with pytest.raises(WorkspaceTransferConflictError):
-        _ = stage_historical_records(target, _COPY_ID, [altered])
-    assert not target.exists()
+        _ = stage_historical_records(target, _COPY_ID, [altered], lambda _part: changed)
+    assert not any(target.rglob("snapshot.sha256"))
+
+
+def test_interrupted_history_copies_resume_from_checked_parts(tmp_path: Path) -> None:
+    row = b'{"type":"event_msg"}\n'
+    record = tmp_path / "earlier.jsonl"
+    original = row + b"x" * (HISTORY_PART_BYTES * 2)
+    _ = record.write_bytes(original)
+    source = _codex_source(record, row)
+    snapshots = collect_historical_records([source])
+    requested: list[int] = []
+
+    def interrupted(part: HistoryPartRequest) -> bytes:
+        requested.append(part.index)
+        if part.index == 1:
+            raise OSError("link interrupted")
+        return read_historical_part([source], part)
+
+    with pytest.raises(OSError, match="link interrupted"):
+        _ = stage_historical_records(tmp_path / "target", _COPY_ID, snapshots, interrupted)
+    assert requested == [0, 1]
+
+    requested.clear()
+
+    def resume(part: HistoryPartRequest) -> bytes:
+        requested.append(part.index)
+        return read_historical_part([source], part)
+
+    [move] = stage_historical_records(tmp_path / "target", _COPY_ID, snapshots, resume)
+    assert requested == [1, 2]
+    assert Path(move.locator).read_bytes() == original
 
 
 def _codex_source(path: Path, original: bytes) -> HistoricalRecordSource:

@@ -11,6 +11,7 @@ from ops.agent_transfer import (
 )
 from ops.cluster.rpc import ClusterOpFailed, ClusterOpUnreachable
 from ops.rpc_schemas import OpKind, WorkspaceExportRequest
+from ops.rpc_schemas.transfer import HistoryPartRequest
 
 _PREPARE_TIMEOUT_S = 15.0
 _EXPORT_TIMEOUT_S = 90.0
@@ -59,6 +60,39 @@ async def fetch_source_export(
         raise HTTPException(
             503, f"source machine failed to export workspace at {url}: {exc}"
         ) from exc
+
+
+async def fetch_source_history_part(
+    source_ops_url: str,
+    agent_id: int,
+    transfer_id: str,
+    part: HistoryPartRequest,
+    headers: dict[str, str],
+) -> bytes:
+    request = WorkspaceExportRequest(agent_id=agent_id, transfer_id=transfer_id, history_part=part)
+    url = f"{source_ops_url.rstrip('/')}/workspace/export"
+    try:
+        async with (
+            httpx.AsyncClient(
+                timeout=httpx.Timeout(_EXPORT_TIMEOUT_S, connect=5.0), trust_env=False
+            ) as client,
+            client.stream(
+                "POST", url, json=request.model_dump(mode="json"), headers=headers
+            ) as response,
+        ):
+            if response.status_code != 200:
+                status = response.status_code if response.status_code in (409, 413, 422) else 503
+                raise HTTPException(status, "Source could not supply the requested historical part")
+            buf = bytearray()
+            async for chunk in response.aiter_bytes():
+                buf.extend(chunk)
+                if len(buf) > part.size:
+                    raise HTTPException(502, "Source returned too many historical part bytes")
+            if len(buf) != part.size:
+                raise HTTPException(502, "Source returned an incomplete historical part")
+            return bytes(buf)
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Source historical part download was interrupted") from exc
 
 
 async def dispatch_transfer(

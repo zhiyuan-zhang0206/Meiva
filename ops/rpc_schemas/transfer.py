@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from base.agents.messages.envelope import validate_source
 from base.api_contracts.caller_identity import CallerIdentity, is_caller_source
@@ -73,6 +73,23 @@ class TransferAgentResponse(BaseModel):
     transfer_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
+HISTORY_PART_BYTES = 4 * 1024 * 1024
+HISTORY_FILE_BYTES = 8 * 1024**3
+HISTORY_TRANSFER_BYTES = 16 * 1024**3
+type HistorySHA256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+type HistoryFileKind = Literal["record", "timing", "input_ledger", "input_locations"]
+
+
+class HistoryPartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    binding_id: UUID
+    kind: HistoryFileKind
+    index: int = Field(ge=0, lt=HISTORY_FILE_BYTES // HISTORY_PART_BYTES)
+    size: int = Field(gt=0, le=HISTORY_PART_BYTES)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 # meiva:note
 # Tiny JSON request body (`< 1 KiB`, inside the 64 KiB `agent-ops` body limit) sent by the gateway
 # to `POST /workspace/export` on the source runner. Carries agent_id and transfer_id so the source
@@ -84,6 +101,7 @@ class WorkspaceExportRequest(BaseModel):
     agent_id: int = Field(gt=0)
     transfer_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     repair_history: bool = False
+    history_part: HistoryPartRequest | None = None
 
 
 # meiva:note
@@ -152,21 +170,49 @@ class HistoricalRecordSource(BaseModel):
     handoff_anchor_digest: str
     complete_position: int = Field(ge=0)
     anchor_digest: str
+    range_end: int | None = Field(default=None, ge=0)
+    end_anchor_digest: str | None = None
     clone_floor_ref: str | None
     timing_locator: str | None
     input_locator: str | None
+
+
+class HistoricalFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    size: int = Field(ge=0, le=HISTORY_FILE_BYTES)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    parts: tuple[HistorySHA256, ...] = Field(max_length=HISTORY_FILE_BYTES // HISTORY_PART_BYTES)
+
+    @model_validator(mode="after")
+    def _part_count(self) -> HistoricalFile:
+        if len(self.parts) != (self.size + HISTORY_PART_BYTES - 1) // HISTORY_PART_BYTES:
+            raise ValueError("Historical manifest part count disagrees with length")
+        return self
+
+    def part(self, binding: UUID, kind: HistoryFileKind, index: int) -> HistoryPartRequest:
+        return HistoryPartRequest(
+            binding_id=binding,
+            kind=kind,
+            index=index,
+            size=min(HISTORY_PART_BYTES, self.size - index * HISTORY_PART_BYTES),
+            sha256=self.parts[index],
+        )
 
 
 class HistoricalRecordSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     source: HistoricalRecordSource
-    record_b64: str
+    files: dict[HistoryFileKind, HistoricalFile]
     compressed: bool = False
-    input_ledger_b64: str | None = None
-    input_locations_b64: str | None = None
-    timing_b64: str | None = None
     fork_floor: int | None = None
+
+    @model_validator(mode="after")
+    def _record_required(self) -> HistoricalRecordSnapshot:
+        if "record" not in self.files:
+            raise ValueError("Historical snapshot must name its main record")
+        return self
 
 
 class HistoricalRecordMove(BaseModel):

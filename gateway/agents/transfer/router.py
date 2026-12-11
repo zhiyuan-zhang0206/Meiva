@@ -15,6 +15,7 @@ import hashlib
 import logging
 from dataclasses import replace
 from typing import Annotated, Literal
+from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Path, Query, Request
@@ -30,6 +31,7 @@ from base.db.transaction import ConnectionSource, write_transaction
 from base.events.live.announce import publish_agent_updated
 from base.telemetry.audit_events import prepare_event_log, record_audit
 from gateway.agents.transfer.authority import Operation, reserve_operation
+from gateway.agents.transfer.bundle_store import HistoricalSource
 from gateway.agents.transfer.dependencies import TransferDeps, transfer_deps, transfer_principal
 from gateway.agents.transfer.harness_precheck import validate_agent_transfer_harness
 from gateway.agents.transfer.history_repair import router as history_repair_router
@@ -60,6 +62,7 @@ from gateway.agents.transfer.transport import (
     IMPORT_TIMEOUT_S,
     dispatch_transfer,
     fetch_source_export,
+    fetch_source_history_part,
     source_url,
 )
 from ops.agent_transfer import (
@@ -91,6 +94,7 @@ from ops.rpc_schemas import (
     WorkspaceTransferPreparePayload,
 )
 from ops.rpc_schemas.transfer import (
+    HistoryFileKind,
     WorkspaceTransferLaunchPayload,
     WorkspaceTransferSealPayload,
 )
@@ -446,7 +450,8 @@ async def _stage_source_export(deps: TransferDeps, ticket: TransferResult) -> No
     )
     if ticket.source_digest is not None and digest != ticket.source_digest:
         raise CutoverConflictError("Source export does not match the sealed digest")
-    with deps.bundles.stage(transfer_id, bundle):
+    history = HistoricalSource(agent_id, url, tuple(manifest.historical_records))
+    with deps.bundles.stage(transfer_id, bundle, history=history):
         raw = await dispatch_transfer(
             deps,
             "workspace_transfer_import",
@@ -669,6 +674,27 @@ async def get_staged_transfer_bundle(
     content = bundles.get(transfer_id)
     if content is None:
         raise HTTPException(404, "staged transfer bundle not found")
+    return Response(content=content, media_type="application/octet-stream")
+
+
+@router.get(
+    "/api/internal/agent-transfers/{transfer_id}/history/{binding}/{kind}/{index}",
+    include_in_schema=False,
+)
+async def get_staged_history_part(
+    transfer_id: Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")],
+    binding: UUID,
+    kind: HistoryFileKind,
+    index: int,
+    request: Request,
+) -> Response:
+    deps = transfer_deps(request)
+    history = deps.bundles.history(transfer_id)
+    if history is None or (part := history.part(binding, kind, index)) is None:
+        raise HTTPException(404, "Historical part is outside the staged transfer")
+    content = await fetch_source_history_part(
+        history.url, history.agent_id, transfer_id, part, gateway_auth_headers(deps.access)
+    )
     return Response(content=content, media_type="application/octet-stream")
 
 

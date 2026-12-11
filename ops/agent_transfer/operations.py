@@ -65,6 +65,7 @@ from ops.agent_transfer.history import (
     collect_historical_records,
     historical_sources,
     publish_historical_moves,
+    read_historical_part,
     stage_historical_records,
 )
 from ops.agent_transfer.local_generation import LockedWorkspaceGeneration, lock_workspace_generation
@@ -76,6 +77,7 @@ from ops.lifecycle.hosted_turn import (
     drain_transfer_source,
 )
 from ops.rpc_schemas.transfer import (
+    HistoryPartRequest,
     HistoryRepairTarget,
     TransferAgentResponse,
     WorkspaceBundleManifest,
@@ -208,7 +210,7 @@ def _pack_source_export(
         raise WorkspaceTransferConflictError(
             "An external fork transfer must carry its bound provider transcript"
         )
-    history = collect_historical_records(sources, limits)
+    history = collect_historical_records(sources)
     _manifest, stream = pack_workspace(
         home=home,
         agent_id=request.agent_id,
@@ -293,6 +295,10 @@ def export_workspace_bundle(
     limits: WorkspaceTransferLimits,
     fence_shells: _FenceShells = kill_agent_shells,
 ) -> bytes:
+    if request.history_part is not None:
+        with pool.connection() as conn:
+            sources = historical_sources(conn, request.agent_id, local_machine)
+        return read_historical_part(sources, request.history_part)
     if request.repair_history:
         return _export_history_repair(pool, request, machine=local_machine, limits=limits)
     runner = TransferRunner(pool, local_machine, home)
@@ -398,6 +404,25 @@ def _fetch_bundle(
     return bundle_bytes
 
 
+def _fetch_history_part(transfer_id: str, access: GatewayAccess, part: HistoryPartRequest) -> bytes:
+    path = f"/api/internal/agent-transfers/{transfer_id}/history/{part.binding_id}/{part.kind}/{part.index}"
+    try:
+        response = http_get(
+            gateway_api_base(access.gateway_url) + path,
+            headers=gateway_auth_headers(access),
+            timeout=_FETCH_TIMEOUT_S,
+        )
+    except httpx.RequestError as exc:
+        raise WorkspaceTransferBundleRequiredError(
+            "Historical part download was interrupted"
+        ) from exc
+    if response.status_code == 404 or response.is_server_error:
+        raise WorkspaceTransferBundleRequiredError("Historical part is temporarily unavailable")
+    if response.status_code != 200:
+        raise WorkspaceTransferCorruptError("Historical part was rejected by the source")
+    return response.content
+
+
 def import_workspace_op(
     payload: WorkspaceTransferImportPayload,
     *,
@@ -414,6 +439,14 @@ def import_workspace_op(
         if ticket.source_digest != digest or ticket.source_cut is None:
             raise WorkspaceTransferConflictError(
                 "Bundle digest does not match the sealed source cut"
+            )
+        if ticket.staging_digest == ticket.bound_staging_digest():
+            saved = ticket.response()
+            return WorkspaceTransferImportResult(
+                machine=runner.machine,
+                workspace_dir=str(local.workspace),
+                files_transferred=saved.files_transferred,
+                bytes_transferred=saved.bytes_transferred,
             )
         manifest = local.staged_manifest(ticket.transfer_id, digest=digest, limits=limits)
         if manifest is None:
@@ -441,7 +474,10 @@ def import_workspace_op(
             harnesses_not_transferred=manifest.harnesses_not_transferred,
         )
         moves = stage_historical_records(
-            runner.home, payload.transfer_id, manifest.historical_records
+            runner.home,
+            payload.transfer_id,
+            manifest.historical_records,
+            lambda part: _fetch_history_part(payload.transfer_id, access, part),
         )
         staged_receipt = receipt.model_dump(mode="json")
         staged_receipt["historical_moves"] = [move.model_dump(mode="json") for move in moves]
@@ -639,7 +675,7 @@ def _export_history_repair(
         ):
             raise WorkspaceTransferConflictError("History repair requires a former source machine")
         sources = historical_sources(conn, request.agent_id, machine)
-    snapshots = collect_historical_records(sources, limits)
+    snapshots = collect_historical_records(sources)
     manifest = WorkspaceBundleManifest(
         agent_id=request.agent_id,
         transfer_id=request.transfer_id,
@@ -690,7 +726,10 @@ def _import_history_repair(
                     "Historical record bindings changed during copy"
                 )
             moves = stage_historical_records(
-                runner.home, payload.transfer_id, manifest.historical_records
+                runner.home,
+                payload.transfer_id,
+                manifest.historical_records,
+                lambda part: _fetch_history_part(payload.transfer_id, access, part),
             )
             with write_transaction(runner.pool) as conn:
                 placement = lock_placement(conn, payload.agent_id)
