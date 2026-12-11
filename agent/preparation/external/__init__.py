@@ -26,6 +26,9 @@ from base.log import logger
 from base.paths import harness_sessions_dir, workspace_dir
 
 from .calls import dispatch_call, observation
+from .frozen import FrozenPreparation as FrozenPreparation
+from .frozen import install_frozen_seed as install_frozen_seed
+from .frozen import sample_frozen_preparation as sample_frozen_preparation
 from .legacy import LegacyPreparationSeed as LegacyPreparationSeed
 from .legacy import import_legacy_preparation as import_legacy_preparation
 from .model import Activation, ActivationSource, Attempt, Call, PlannedHook, State
