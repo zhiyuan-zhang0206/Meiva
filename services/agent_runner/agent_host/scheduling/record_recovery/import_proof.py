@@ -573,28 +573,64 @@ def _prove_epoch_floor(
     if (
         harness == "antigravity"
         and offset == request.inherited_end == request.handoff_end
-        and _floor_rows_match(lines, request, witnesses)
+        and _rewritten_floor_matches(handle, lines, request, witnesses, budget)
     ):
         return cut, True
     raise SourceUnprovenError("the rewritten record does not prove its epoch floor")
 
 
-def _floor_rows_match(
+def _rewritten_floor_matches(
+    handle: BufferedReader,
     lines: Iterator[tuple[int, SourceCut, bytes]],
     request: ReanchorRequest,
     witnesses: Collection[RowWitness],
+    budget: ReadBudget,
 ) -> bool:
     known = {(w.source_offset, w.content_digest) for w in witnesses}
-    old_start = request.floor[0]
-    for _ in range(2):
-        row = next(lines, None)
-        if row is None:
-            return False
-        _, _, raw = row
+    first, second = next(lines, None), next(lines, None)
+    if first is None or second is None:
+        return False
+    pair = (first[2], second[2])
+    floor = request.floor[0]
+    second_start = floor + len(pair[0])
+    after_pair = second_start + len(pair[1])
+    if after_pair > request.cursor.position:
+        return False
+    if (floor, sha256(pair[0]).hexdigest()) not in known or (
+        second_start,
+        sha256(pair[1]).hexdigest(),
+    ) not in known:
+        return False
+    matched = _matches_sealed_range(
+        (raw for _, _, raw in lines), after_pair, request.cursor.position, known
+    )
+    _require_unique_floor_pair(handle, budget, pair)
+    return matched
+
+
+def _matches_sealed_range(
+    rows: Iterator[bytes], old_start: int, old_end: int, known: set[tuple[int, str]]
+) -> bool:
+    if old_start == old_end:
+        return True
+    for raw in rows:
         if (old_start, sha256(raw).hexdigest()) not in known:
             return False
         old_start += len(raw)
-    return old_start <= request.cursor.position
+        if old_start >= old_end:
+            return old_start == old_end
+    return False
+
+
+def _require_unique_floor_pair(
+    handle: BufferedReader, budget: ReadBudget, pair: tuple[bytes, bytes]
+) -> None:
+    _ = handle.seek(0)
+    matches = (rows for rows in pairwise(_complete_lines(handle, budget)) if rows == pair)
+    if next(matches, None) is None:
+        raise SourceUnprovenError("the proved Antigravity epoch floor changed during recovery")
+    if next(matches, None) is not None:
+        raise AmbiguousRecordDigestError("replayed Antigravity epoch floor witnesses")
 
 
 def _owned_lines(
@@ -608,16 +644,21 @@ def _raw_lines(
     handle: BufferedReader, cursor: SourceCut, budget: ReadBudget
 ) -> Iterator[tuple[int, SourceCut, bytes]]:
     _ = handle.seek(cursor.position)
-    while raw := handle.readline(budget.single_row_bytes + 1):
-        if len(raw) > budget.single_row_bytes:
-            raise SourceUnprovenError("a re-anchor search row exceeds the read budget")
-        if not raw.endswith(b"\n"):
-            break
+    for raw in _complete_lines(handle, budget):
         start = cursor.position
         cursor = SourceCut(
             start + len(raw), cursor.ordinal + 1, extend_jsonl_anchor(cursor.anchor_digest, raw)
         )
         yield start, cursor, raw
+
+
+def _complete_lines(handle: BufferedReader, budget: ReadBudget) -> Iterator[bytes]:
+    while raw := handle.readline(budget.single_row_bytes + 1):
+        if len(raw) > budget.single_row_bytes:
+            raise SourceUnprovenError("a re-anchor search row exceeds the read budget")
+        if not raw.endswith(b"\n"):
+            break
+        yield raw
 
 
 def _decode_line(start: int, cursor: SourceCut, raw: bytes, harness: str) -> _LocatedLine:

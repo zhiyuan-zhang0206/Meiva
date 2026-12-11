@@ -81,10 +81,12 @@ commits the eligible fresh rows and retains the pending revision for a later
 batch. An older committed revision cannot replace it. Closed and inherited
 ranges keep their registered byte proofs. An open Antigravity epoch whose
 floor and handoff coincide can advance a rewritten floor to the first
-complete boundary at or after the old offset when the next two consecutive
-rows match facts committed at the old floor. Recovery seals the new floor
-and all affected live coordinates together and starts projecting at or
-after the proved boundary.
+complete boundary at or after the old offset when consecutive rows prove
+the entire saved range from the old floor through the committed cut. The
+first two witnesses must occur as a pair only once in the current file,
+including beyond the current batch. A repeated pair records an ambiguity
+audit and holds the cut. Recovery seals the new floor and all affected live
+coordinates together and starts projecting at or after the proved boundary.
 
 A repair replaces proved live record coordinates in the seal transaction.
 When a pending usage, timeline or publication locator cannot be proved,

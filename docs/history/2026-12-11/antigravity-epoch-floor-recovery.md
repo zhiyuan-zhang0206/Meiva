@@ -30,3 +30,5 @@ that the timeline contains the replies from the unsealed suffix once. Check
 the original binding and epoch rather than counting all agent replies. Any
 subsequent locator or evidence rejection retains the previous cut and is
 visible through the same stalled signal.
+
+[Review follow-up: require the complete sealed range and reject replayed floor witnesses](antigravity-epoch-floor-replay-proof.md).

@@ -267,3 +267,49 @@ async def test_antigravity_reanchors_a_shifted_nonzero_epoch_floor(
         "SELECT count(*) FROM audit_events WHERE agent_id=%s AND event_name='record_recovery_reanchored'",
         (owner.agent_id,),
     ).fetchone() == (1,)
+
+
+@pytest.mark.parametrize("full_replay", [False, True], ids=["first-pair", "whole-sealed-range"])
+async def test_replayed_floor_rows_do_not_admit_an_earlier_epoch_row(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path, full_replay: bool
+) -> None:
+    path = tmp_path / "transcript_full.jsonl"
+    previous = b'{"step_index":9,"type":"PLANNER_RESPONSE","content":"old prefix"}\n'
+    first = b'{"step_index":10,"type":"USER_INPUT","content":"opening"}\n'
+    second = b'{"step_index":11,"type":"SYSTEM_MESSAGE","content":"context"}\n'
+    third = b'{"step_index":12,"type":"PLANNER_RESPONSE","content":"settled reply"}\n'
+    outsider = b'{"step_index":8,"type":"PLANNER_RESPONSE","content":"old epoch reply"}\n'
+    fresh = b'{"step_index":13,"type":"PLANNER_RESPONSE","content":"new reply"}\n'
+    _ = path.write_bytes(previous + first + second + third)
+    floor = pin_cut(path, len(previous), _BUDGET)
+    saved = pin_cut(path, path.stat().st_size, _BUDGET)
+    delivered: list[object] = []
+
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, source: PreparedSource
+    ) -> TimelineSeal:
+        delivered.extend(row.data["step_index"] for row in source.batch.candidates)
+        return TimelineSeal()
+
+    owner, binding, worker = await _active_recovery(
+        db_conn, aops_pool, path, "antigravity", project, floor=floor
+    )
+    await worker.recover(owner, binding.machine)
+    expanded = previous.replace(b"old prefix", b"old prefix expanded")
+    sealed = first + second + third
+    replay = sealed if full_replay else first + second
+    _ = path.write_bytes(expanded + replay + outsider + sealed + fresh)
+    await worker.recover(owner, binding.machine)
+    await worker.recover(owner, binding.machine)
+
+    assert delivered == [10, 11, 12]
+    assert db_conn.execute(
+        "SELECT epoch_start,complete_position,anchor_digest FROM runtime_source_watermarks "
+        "WHERE binding_id=%s AND source_kind='record'",
+        (binding.binding_id,),
+    ).fetchone() == (floor.position, saved.position, saved.anchor_digest)
+    assert db_conn.execute(
+        "SELECT event_name FROM audit_events WHERE agent_id=%s "
+        "AND event_name IN ('record_recovery_ambiguous_digest','record_recovery_reanchored')",
+        (owner.agent_id,),
+    ).fetchall() == [("record_recovery_ambiguous_digest",)]

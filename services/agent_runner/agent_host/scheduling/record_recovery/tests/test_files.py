@@ -479,13 +479,15 @@ def test_reanchor_can_prove_repeated_bytes_in_the_ordered_prefix(tmp_path: Path)
     assert [row.data["ordinal"] for row in batch.candidates] == [2]
 
 
-@pytest.mark.parametrize("missing_proof", ["replayed-pair", "one-witness", "inherited-range"])
-def test_antigravity_preserves_the_floor_without_two_immediate_owned_witnesses(
+@pytest.mark.parametrize(
+    "missing_proof", ["replayed-pair", "one-witness", "inherited-range", "changed-sealed-tail"]
+)
+def test_antigravity_preserves_the_floor_without_contiguous_owned_witnesses(
     tmp_path: Path, missing_proof: str
 ) -> None:
     record = tmp_path / "provider.jsonl"
     previous = b'{"step_index":2141,"content":"previous epoch"}\n'
-    owned = b'{"step_index":2142}\n{"step_index":2143}\n'
+    owned = b'{"step_index":2142}\n{"step_index":2143}\n{"step_index":2144}\n'
     fresh = b'{"step_index":2204}\n'
     _ = record.write_bytes(previous + owned)
     floor = pin_cut(record, len(previous), _BUDGET)
@@ -502,8 +504,10 @@ def test_antigravity_preserves_the_floor_without_two_immediate_owned_witnesses(
     )
     rewritten = previous.replace(b"previous epoch", b"previous epoch expanded")
     suffix = fresh + owned if missing_proof == "replayed-pair" else owned + fresh
+    if missing_proof == "changed-sealed-tail":
+        suffix = suffix.replace(b"2144", b"9999")
     _ = record.write_bytes(rewritten + suffix)
     if missing_proof == "one-witness":
-        _ = witnesses.pop()
+        del witnesses[1:]
     with pytest.raises(SourceUnprovenError):
         _ = reanchor_record(record, request, "antigravity", witnesses, _BUDGET, "prefix changed")
