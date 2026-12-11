@@ -47,6 +47,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.store import (
     RecordStore,
     StaleSourceError,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.tests.seal_support import (
+    prepare_without_read,
+)
 
 _MACHINE = "ledger-recovery-test"
 _SESSION = "antigravity-session"
@@ -594,7 +597,6 @@ async def test_live_recovery_resumes_from_committed_rows(
     last = b'{"type":"GENERIC","step_index":3,"content":"last committed"}\n'
     fresh = b'{"type":"GENERIC","step_index":4,"content":"next"}\n'
     committed = first + second + last
-
     reduced: list[object] = []
     indexed: list[object] = []
 
@@ -612,7 +614,7 @@ async def test_live_recovery_resumes_from_committed_rows(
 
     owner = _put_owner(db_conn, create_agent(db_conn))
     binding = _activate_epoch(db_conn, owner, 0, ZERO_CUT)
-    store = RecordStore(aops_pool, produce_timeline=project)
+    store = RecordStore(aops_pool, produce_timeline=prepare_without_read(project))
     scanner = RecordRecovery(store, budget=_BUDGET, scan_limit=10, check_interval_s=0)
     _ = parent.write_bytes(committed)
     await _register(scanner, owner, binding, parent, ZERO_CUT, ZERO_CUT)
@@ -622,7 +624,6 @@ async def test_live_recovery_resumes_from_committed_rows(
         (binding.binding_id,),
     )
     db_conn.commit()
-
     if damage == "grown":
         first = first.replace(b"before", b"after rewrite")
     elif damage == "nul":

@@ -6,6 +6,7 @@ from hashlib import sha256
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from psycopg import AsyncConnection
+from psycopg.rows import class_row
 from pydantic import TypeAdapter
 
 from base.agents.runtime_events.model import MAX_SEAL_EFFECTS, EffectIntent, EffectKind
@@ -112,9 +113,8 @@ def freeze_usage(
     )
 
 
-async def stage_receipt[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -> StagedUsage:
-    # meiva:link base/lm/usage/README.md
-    parameters = {
+def _receipt_parameters(receipt: StagedUsage) -> dict[str, object]:
+    return {
         "receipt_id": receipt.receipt_id,
         "agent_id": receipt.agent_id,
         "epoch": receipt.epoch,
@@ -130,8 +130,9 @@ async def stage_receipt[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -
         "record_key": receipt.record_key,
         "pricing": receipt.pricing,
     }
-    result = await conn.execute(
-        """
+
+
+_INSERT_RECEIPT = """
         INSERT INTO agent_runtime_usage_receipts (
             receipt_id, agent_id, epoch, harness, session_id, generation, turn_id,
             business_key, model, status, payload, native_checkpoint_id, record_key, pricing
@@ -140,11 +141,69 @@ async def stage_receipt[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -
             %(turn_id)s, %(business_key)s, %(model)s, %(status)s, %(payload)s, %(checkpoint_id)s,
             %(record_key)s, %(pricing)s
         ) ON CONFLICT (agent_id, business_key) DO NOTHING
-        """,
-        parameters,
-    )
+"""
+
+
+async def stage_receipt[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -> StagedUsage:
+    # meiva:link base/lm/usage/README.md
+    result = await conn.execute(_INSERT_RECEIPT, _receipt_parameters(receipt))
     if result.rowcount == 1:
         return receipt
+    return await _resolve_conflict(conn, receipt)
+
+
+@dataclass(frozen=True, slots=True)
+class _ReceiptID:
+    receipt_id: UUID
+
+
+async def stage_external_receipts[Row](
+    conn: AsyncConnection[Row], receipts: Sequence[StagedUsage]
+) -> None:
+    if not receipts:
+        return
+    row = receipts[0]
+    async with conn.cursor(row_factory=class_row(_ReceiptID)) as cur:
+        _ = await cur.execute(
+            """
+        INSERT INTO agent_runtime_usage_receipts (
+            receipt_id, agent_id, epoch, harness, session_id, generation, turn_id,
+            business_key, model, status, payload, record_key, pricing
+        )
+        SELECT u.receipt_id, %s, %s, %s, %s, %s, %s,
+               u.business_key, u.model, u.status, u.payload, u.record_key, u.pricing
+        FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::text[], %s::bytea[],
+                    %s::text[], %s::text[]) WITH ORDINALITY
+          AS u(receipt_id, business_key, model, status, payload, record_key, pricing, input_order)
+        ORDER BY u.input_order
+        ON CONFLICT (agent_id, business_key) DO NOTHING
+        RETURNING receipt_id
+        """,
+            (
+                row.agent_id,
+                row.epoch,
+                row.harness,
+                row.session_id,
+                row.generation,
+                row.turn_id,
+                [receipt.receipt_id for receipt in receipts],
+                [receipt.business_key for receipt in receipts],
+                [receipt.model for receipt in receipts],
+                [receipt.status for receipt in receipts],
+                [receipt.payload for receipt in receipts],
+                [receipt.record_key for receipt in receipts],
+                [receipt.pricing for receipt in receipts],
+            ),
+        )
+        inserted = {row.receipt_id for row in await cur.fetchall()}
+    for receipt in receipts:
+        if receipt.receipt_id in inserted:
+            inserted.remove(receipt.receipt_id)
+        else:
+            _ = await _resolve_conflict(conn, receipt)
+
+
+async def _resolve_conflict[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -> StagedUsage:
     existing = await fetch_receipt(conn, receipt.receipt_id, receipt.agent_id)
     if existing is None:
         raise RuntimeError("Usage receipt is missing after a business key conflict")

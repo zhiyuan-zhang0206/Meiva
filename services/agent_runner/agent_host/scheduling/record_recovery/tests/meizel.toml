@@ -1,0 +1,4 @@
+[uses]
+"test_import_proof.py" = ["seal_support.py"]
+"test_reanchor_deferral_postgres.py" = ["seal_support.py"]
+"test_source_watermarks_postgres.py" = ["seal_support.py"]

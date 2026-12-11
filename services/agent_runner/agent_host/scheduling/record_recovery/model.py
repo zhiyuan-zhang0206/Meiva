@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
+
+from psycopg import AsyncConnection
 
 from base.agents.history.runtime_locators import TimelinePending
 from base.agents.runtime_events.pending_publication import PendingPublication
 from base.agents.runtime_events.timing import BlockIdentity
 from base.lm.harness.antigravity.transcript.input_store import InputBindingLocation, InputBindingRef
 from base.lm.harness.session.transcript.record_file import FileRow
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     FileBatch,
     SourceCandidate,
@@ -21,6 +25,17 @@ RECORD = "record"
 TIMING = "timing"
 LEDGER = "input_ledger"
 _SOURCE_KINDS = frozenset((RECORD, TIMING, LEDGER))
+
+type TimelineWrite = Callable[[AsyncConnection, PreparedSource], Awaitable[TimelineSeal]]
+type TimelinePrepare = Callable[
+    [AsyncConnection, RuntimeIncarnation, PreparedSource], Awaitable[PreparedTimeline | None]
+]
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedTimeline:
+    write: TimelineWrite
+    verify: Callable[[AsyncConnection], Awaitable[None]] | None = None
 
 
 @dataclass(frozen=True, slots=True)

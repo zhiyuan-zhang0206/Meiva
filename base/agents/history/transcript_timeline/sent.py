@@ -70,6 +70,7 @@ class SentRow:
     payload: Mapping[str, object] | None
     created_at: datetime | None
     claimed_at: datetime | None = None
+    row_version: str = ""
 
     # meiva:note
     # The keys the record may hold this row under: a row a halted turn handed back was handed over
@@ -176,6 +177,7 @@ async def load_sealed_sent_rows(
     wanted: Mapping[str, InputRow],
     wire_id: Callable[[str], str],
     scope: RecordInputScope | None = None,
+    snapshot: SealedSentSnapshot | None = None,
 ) -> Found:
     if not wanted:
         return Found([], 0)
@@ -184,14 +186,44 @@ async def load_sealed_sent_rows(
         conn,
         SentRow,
         """
-        SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at
-        FROM inbound_messages
-        WHERE agent_id=%s AND created_at <= %s AND kind=ANY(%s) AND claimed_at IS NOT NULL
-        ORDER BY created_at DESC, id DESC LIMIT %s
-        """,
-        (agent_id, until, list(DELIVERABLE_KINDS), MAX_ROWS),
+        SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at,
+               xmin::text AS row_version
+        """
+        + _SEALED_INBOX_RANGE,
+        _sealed_inbox_args(agent_id, until),
     )
+    if snapshot is not None:
+        snapshot.add(agent_id, until, rows)
     return Found(list(reversed(_matched_rows(rows, wanted, wire_id, scope))), len(rows))
+
+
+_SEALED_INBOX_RANGE = """
+    FROM inbound_messages
+    WHERE agent_id=%s AND created_at <= %s AND kind=ANY(%s) AND claimed_at IS NOT NULL
+    ORDER BY created_at DESC, id DESC LIMIT %s
+"""
+
+
+def _sealed_inbox_args(agent_id: int, until: datetime) -> tuple[int, datetime, list[str], int]:
+    return agent_id, until, list(DELIVERABLE_KINDS), MAX_ROWS
+
+
+class SealedSentSnapshot:
+    def __init__(self) -> None:
+        self._reads: list[tuple[int, datetime, list[tuple[int, str]]]] = []
+
+    def add(self, agent_id: int, until: datetime, rows: Sequence[SentRow]) -> None:
+        self._reads.append((agent_id, until, [(row.id, row.row_version) for row in rows]))
+
+    async def still_current(self, conn: AsyncConnection) -> bool:
+        for agent_id, until, versions in self._reads:
+            cursor = await conn.execute(
+                "SELECT id, xmin::text " + _SEALED_INBOX_RANGE,
+                _sealed_inbox_args(agent_id, until),
+            )
+            if await cursor.fetchall() != versions:
+                return False
+        return True
 
 
 def quoted_inbound_matches(

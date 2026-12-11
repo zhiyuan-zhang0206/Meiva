@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -18,6 +19,7 @@ from base.agents.history.transcript_timeline.record.harness import (
 from base.agents.history.transcript_timeline.record.read import project_confirmed_rows
 from base.agents.history.transcript_timeline.sent import (
     RecordInputScope,
+    SealedSentSnapshot,
     load_sealed_sent_rows,
     sent_inputs,
 )
@@ -27,7 +29,6 @@ from base.agents.runtime_events.model import (
     IndexedEvent,
     SealEvent,
     UntimedRecoveredEvent,
-    key_bytes,
 )
 from base.agents.runtime_events.pending_publication import (
     PublicationResolution,
@@ -50,7 +51,6 @@ from base.api_contracts.runtime_event import (
     RuntimeProvenance,
 )
 from base.api_contracts.user_delivery import UserDeliveryMode
-from base.db.rows import aquery_all
 from base.lm.harness.antigravity.transcript.input_store import ROW_KEY
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.log import logger
@@ -69,15 +69,18 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import re
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     PreparedSource,
+    PreparedTimeline,
     RecoveryBinding,
     TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns import (
+    ExistingTurnTiming,
     RecordedInput,
     RecordTurnIds,
     active_turn_uuid,
     block_pos,
     indexed_pickup_ids,
+    load_existing_turn_timings,
     min_agy_turn_offset,
     order_record_pickups,
     parse_ts,
@@ -86,6 +89,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns 
     recorded_inputs,
     resolve_entry_attribution,
     row_ts,
+    sample_record_pickups,
 )
 
 _CONTENT_BLOCK_KINDS = frozenset(
@@ -99,92 +103,6 @@ _CONTENT_BLOCK_KINDS = frozenset(
 
 
 @dataclass(frozen=True)
-class ExistingTurnTiming:
-    opened_at: datetime | None
-    ended_at: datetime | None
-    cursor: datetime | None
-    call_ended: Mapping[str, datetime]
-    last_call_ended: datetime | None
-
-
-@dataclass(frozen=True)
-class _ExistingEventTimeRow:
-    turn_id: UUID
-    kind: str
-    block_id: UUID | None
-    started_at: datetime | None
-    ended_at: datetime | None
-
-
-def _summarize_turn_timing(group: Sequence[_ExistingEventTimeRow]) -> ExistingTurnTiming:
-    opened_at = next(
-        (r.started_at for r in group if r.kind == "turn_opened" and r.started_at is not None),
-        None,
-    )
-    ended_at = next(
-        (r.ended_at for r in reversed(group) if r.kind == "turn_ended" and r.ended_at is not None),
-        None,
-    )
-    cursor: datetime | None = opened_at
-    call_ended: dict[str, datetime] = {}
-    last_call_ended: datetime | None = None
-    for r in group:
-        if r.kind == "turn_ended" or r.ended_at is None:
-            continue
-        if cursor is None or r.ended_at > cursor:
-            cursor = r.ended_at
-        if r.kind == "tool_call":
-            last_call_ended = r.ended_at
-            if r.block_id is not None:
-                call_ended[str(r.block_id)] = r.ended_at
-    return ExistingTurnTiming(
-        opened_at=opened_at,
-        ended_at=ended_at,
-        cursor=cursor,
-        call_ended=call_ended,
-        last_call_ended=last_call_ended,
-    )
-
-
-async def load_existing_turn_timings(
-    conn: AsyncConnection,
-    agent_id: int,
-    turn_ids: Sequence[UUID],
-    *,
-    context: UUID,
-) -> dict[UUID, ExistingTurnTiming]:
-    unique = list(dict.fromkeys(turn_ids))
-    if not unique:
-        return {}
-    keys = [
-        key_bytes(source_key(agent_id, str(context), str(turn), kind))
-        for turn in unique
-        for kind in ("turn_opened", "turn_ended")
-    ]
-    rows = await aquery_all(
-        conn,
-        _ExistingEventTimeRow,
-        """
-        SELECT turn_id, kind, block_id, started_at, ended_at
-        FROM (
-            SELECT seq, turn_id, kind, block_id, started_at, ended_at
-            FROM agent_runtime_events WHERE agent_id=%s AND source_key=ANY(%s)
-            UNION ALL
-            SELECT seq, turn_id, kind, block_id, started_at, ended_at
-            FROM agent_runtime_events WHERE agent_id=%s AND turn_id=ANY(%s)
-              AND block_id IS NOT NULL
-        ) AS turn_events
-        ORDER BY seq
-        """,
-        (agent_id, keys, agent_id, unique),
-    )
-    by_turn: dict[UUID, list[_ExistingEventTimeRow]] = {}
-    for row in rows:
-        by_turn.setdefault(row.turn_id, []).append(row)
-    return {turn_id: _summarize_turn_timing(group) for turn_id, group in by_turn.items()}
-
-
-@dataclass(frozen=True)
 class RecordTimeline:
     mode: UserDeliveryMode
     unread: UnreadRows
@@ -192,7 +110,7 @@ class RecordTimeline:
 
     async def __call__(
         self, conn: AsyncConnection, incarnation: RuntimeIncarnation, source: PreparedSource
-    ) -> TimelineSeal:
+    ) -> PreparedTimeline | None:
         lease = incarnation.write_lease
         binding = source.binding
         if (
@@ -202,11 +120,9 @@ class RecordTimeline:
             or lease.epoch != binding.epoch
             or not (source.batch.candidates or source.timeline_pending)
         ):
-            return TimelineSeal()
+            return None
         scope = await active_scope(conn, incarnation.agent_id, self.mode)
-        if scope is None:
-            return TimelineSeal()
-        if scope.epoch != binding.epoch:
+        if scope is not None and scope.epoch != binding.epoch:
             logger.warning(
                 "Record binding for agent {} epoch {} cannot write to stream epoch {}",
                 binding.agent_id,
@@ -214,7 +130,31 @@ class RecordTimeline:
                 scope.epoch,
             )
             raise StaleSourceError("the runtime stream and active record binding epochs differ")
-        rows, projected = await self._project(conn, source, scope)
+        snapshot = SealedSentSnapshot()
+        sample = await self._project(conn, source, scope, snapshot) if scope is not None else None
+
+        async def verify(conn: AsyncConnection) -> None:
+            if await active_scope(conn, incarnation.agent_id, self.mode) != scope:
+                raise StaleSourceError("record timeline scope changed after projection")
+            if not await snapshot.still_current(conn):
+                raise StaleSourceError("record timeline inbox changed after projection")
+
+        async def write(conn: AsyncConnection, sealed: PreparedSource) -> TimelineSeal:
+            if sample is None or scope is None:
+                return TimelineSeal()
+            return await self._write(conn, incarnation, sealed, scope, sample)
+
+        return PreparedTimeline(write, verify)
+
+    async def _write(
+        self,
+        conn: AsyncConnection,
+        incarnation: RuntimeIncarnation,
+        source: PreparedSource,
+        scope: TimelineScope,
+        sample: _Projection,
+    ) -> TimelineSeal:
+        binding, rows, projected = source.binding, sample.rows, sample.projected
         origin = external_timeline_origin(binding.epoch, binding.harness, binding.session_id)
         context = scope.context_id
         pending_turns = {pending.start: pending.turn_id for pending, _ in source.timeline_pending}
@@ -257,10 +197,15 @@ class RecordTimeline:
         published_head = await append_batches(
             conn, incarnation, binding.epoch, context, (), resolution.effects
         )
-        inputs = await order_record_pickups(
-            conn, source, projected, rows, events, settlement.observed_start
+        await order_record_pickups(
+            conn,
+            binding,
+            rows,
+            events,
+            settlement.observed_start,
+            (*sample.inputs, *sample.ledgered),
         )
-        await _clear_pending(conn, binding.agent_id, inputs)
+        await _clear_pending(conn, binding.agent_id, sample.inputs)
         return TimelineSeal(
             published_head if published_head is not None else head,
             tuple(settlement.matched),
@@ -296,7 +241,8 @@ class RecordTimeline:
         conn: AsyncConnection,
         source: PreparedSource,
         scope: TimelineScope,
-    ) -> tuple[tuple[FileRow, ...], Projected]:
+        snapshot: SealedSentSnapshot,
+    ) -> _Projection:
         binding = source.binding
         candidates = (*source.batch.candidates, *(row for _, row in source.timeline_pending))
         rows = tuple(
@@ -315,6 +261,7 @@ class RecordTimeline:
             mode=scope.mode,
             unread=self.unread,
             input_scope=RecordInputScope(binding.epoch, binding.harness),
+            snapshot=snapshot,
         )
         if source.timeline_prefix:
             settled_offsets = {row.offset for row in rows}
@@ -322,7 +269,16 @@ class RecordTimeline:
                 projected,
                 items=tuple(item for item in projected.items if item.offset in settled_offsets),
             )
-        return rows, projected
+        inputs, ledgered = await sample_record_pickups(conn, source, projected, rows, snapshot)
+        return _Projection(rows, projected, inputs, ledgered)
+
+
+@dataclass(frozen=True, slots=True)
+class _Projection:
+    rows: tuple[FileRow, ...]
+    projected: Projected
+    inputs: Sequence[RecordedInput]
+    ledgered: Sequence[RecordedInput]
 
 
 async def project_record_rows(
@@ -336,6 +292,7 @@ async def project_record_rows(
     mode: str,
     unread: UnreadRows,
     input_scope: RecordInputScope | None = None,
+    snapshot: SealedSentSnapshot | None = None,
 ) -> Projected:
     known_reasoning = reasoning_ms or {}
     authoritative_agy = harness == "antigravity" and input_scope is not None
@@ -362,9 +319,11 @@ async def project_record_rows(
         wanted=input_wire_ids(harness, projection_rows),
         wire_id=lambda key: wire_id(harness, key),
         scope=input_scope,
+        snapshot=snapshot,
     )
     inputs = sent_inputs(sent.rows, scope=input_scope)
-    return project_confirmed_rows(
+    return await asyncio.to_thread(
+        project_confirmed_rows,
         projection_rows,
         harness,
         policy=ReplyPolicy(mode == "prefix", mode),
