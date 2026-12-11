@@ -1,5 +1,6 @@
 # meiva:link agent/startup/docs/admission.md
 
+import asyncio
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,9 +9,11 @@ from loguru import logger
 from psycopg.rows import class_row
 
 from base.agents.incarnation.workspace_generation import (
+    WorkspaceGeneration,
     lock_workspace_generation_marker,
     read_workspace_generation,
 )
+from base.agents.incarnation.write_lease import AGENT_LOCK_TARGET, owner_lock_label
 from base.db.protocols import AsyncConnectionLike
 
 
@@ -25,16 +28,22 @@ class _Launch:
     harnesses: list[str]
 
 
-def lock_local_placement(stack: ExitStack, home: Path | None, agent_id: int) -> Path | None:
+async def lock_local_placement(
+    stack: ExitStack, home: Path | None, agent_id: int
+) -> WorkspaceGeneration | None:
     if home is None:
         return None
-    return stack.enter_context(
+    marker = stack.enter_context(
         lock_workspace_generation_marker(home=home, agent_id=agent_id, blocking=False)
     )
+    try:
+        return await asyncio.to_thread(read_workspace_generation, marker)
+    except (OSError, ValueError):
+        return None
 
 
 async def lock_launchable_placement(
-    conn: AsyncConnectionLike, agent_id: int, machine: str, marker: Path | None
+    conn: AsyncConnectionLike, agent_id: int, machine: str, local: WorkspaceGeneration | None
 ) -> str | None:
     paused = await conn.execute(
         "SELECT paused_at FROM machines WHERE name = %s FOR SHARE", (machine,)
@@ -44,10 +53,10 @@ async def lock_launchable_placement(
         return None
     async with conn.cursor(row_factory=class_row(_Placement)) as cur:
         _ = await cur.execute(
-            "SELECT m.status, to_jsonb(m)->>'workspace_generation' AS workspace_generation "
-            "FROM agents_meta m WHERE m.id = %s AND m.machine = %s "
+            "SELECT m.status, to_jsonb(m)->>'workspace_generation' AS workspace_generation "  # noqa: S608
+            f"FROM agents_meta m WHERE m.id = {AGENT_LOCK_TARGET} AND m.machine = %s "
             "FOR UPDATE",
-            (agent_id, machine),
+            (agent_id, owner_lock_label(agent_id, stacklevel=2), machine),
         )
         placement = await cur.fetchone()
     if placement is None:
@@ -74,10 +83,6 @@ async def lock_launchable_placement(
             (generation, agent_id),
         )
         launch = await cur.fetchone()
-    try:
-        local = read_workspace_generation(marker) if marker is not None else None
-    except (OSError, ValueError):
-        local = None
     if (
         launch is None
         or local is None

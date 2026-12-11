@@ -24,17 +24,23 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleInc
 
 
 async def lock_inbound_owner(
-    conn: AsyncConnectionLike, agent_id: int, *, incarnation: RuntimeIncarnation | None
+    conn: AsyncConnectionLike,
+    agent_id: int,
+    *,
+    incarnation: RuntimeIncarnation | None,
+    stacklevel: int = 1,
 ) -> None:
     if incarnation is not None:
         try:
-            _ = await lock_runtime_writer(conn, incarnation.require_agent(agent_id))
+            _ = await lock_runtime_writer(
+                conn, incarnation.require_agent(agent_id), stacklevel=stacklevel + 1
+            )
         except StaleIncarnationError as exc:
             raise RuntimeOwnershipLostError(
                 f"agent {agent_id} no longer owns its runtime row"
             ) from exc
         return
-    row = await lock_owner(conn, agent_id)
+    row = await lock_owner(conn, agent_id, stacklevel=stacklevel + 1)
     if (
         row is not None
         and not row.requires_lease
