@@ -111,7 +111,11 @@ def test_a_dead_session_keeps_what_needs_no_identity(marker: Path) -> None:
     for label in ("agent_id", "agent_id_again", "context", "memory", "agents_send"):
         assert report[label]["error"] == "HarnessAttachError", label
     assert "no harness session matches this handle" in report["agent_id"]["message"]
-    assert "stop retrying and report this failure" in report["agent_id"]["message"]
+    assert (
+        "Meiva SDK could not verify this harness session's identity"
+        in report["agent_id"]["message"]
+    )
+    assert "read meiva.self.AGENT_ID to verify recovery" in report["agent_id"]["message"]
     assert report["agent_id"]["message"] == report["agent_id_again"]["message"]
 
 

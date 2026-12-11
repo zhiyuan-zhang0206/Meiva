@@ -2,6 +2,7 @@ import os
 import secrets
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from base.db.tests.identity_rows import create_agent
 from gateway import app as gateway_app
 from gateway.tests.auth.gateway_config import gateway_test_client
 from meiva import ui
+from meiva.boot import HarnessAttachError
 from meiva.gateway_client import use_client
 from meiva.sdk_surface import agent_identity, process_context
 from meiva.self.harness.attachment import HarnessAttachment, open_attachment
@@ -126,6 +128,46 @@ def assert_isolated_worktree_sources() -> None:
     assert (
         process_context.current_context().require_meiva_home().name.startswith("meiva_test_home_")
     )
+
+
+def test_harness_identity_tracks_registration_renewal_and_retirement(
+    db_conn: psycopg.Connection,
+) -> None:
+    agent_id = create_agent(db_conn)
+    db_conn.execute(
+        "INSERT INTO agents_meta (birth_config, id, spawner, status) VALUES (%s,%s,'test','idling')",
+        (Jsonb({}), agent_id),
+    )
+    db_conn.commit()
+    with registered_harness(agent_id):
+        context = process_context.current_context()
+        store = registration_store(context.require_meiva_home())
+        registered = store.load(agent_id)
+        assert registered is not None
+        store.save(replace(registered, expires_at=registered.created_at))
+        with pytest.raises(HarnessAttachError, match="expired at"):
+            agent_identity.require_agent_id()
+        store.save(replace(registered, expires_at="invalid"))
+        with pytest.raises(HarnessAttachError, match="invalid expiry"):
+            agent_identity.require_agent_id()
+        store.save(replace(registered, expires_at=None))
+        with pytest.raises(HarnessAttachError, match="missing its expiry"):
+            agent_identity.require_agent_id()
+        store.save(registered)
+        assert agent_identity.require_agent_id() == agent_id
+
+        assert store.delete(agent_id)
+        with pytest.raises(HarnessAttachError, match="no harness session matches this handle"):
+            agent_identity.require_agent_id()
+        next_handle = secrets.token_urlsafe(32)
+        replacement = replace(registered, handle_sha256=handle_digest(next_handle))
+        store.save(replacement)
+        with pytest.raises(HarnessAttachError, match="no harness session matches this handle"):
+            agent_identity.require_agent_id()
+
+    store.save(replacement)
+    with open_attachment(next_handle, agent_id=agent_id):
+        assert agent_identity.require_agent_id() == agent_id
 
 
 @pytest.mark.parametrize("external", [False, True], ids=["native", "registered-harness"])

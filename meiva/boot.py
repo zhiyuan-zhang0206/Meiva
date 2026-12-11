@@ -760,12 +760,12 @@ class HarnessAttachError(ContextOutsideProcessError):
 
 def harness_failure(exc: BaseException) -> HarnessAttachError:
     return HarnessAttachError(
-        "this process was started by a harness bridge, but the SDK could not borrow the "
-        f"session's identity: {exc}. Calls that do not need the identity still work (an "
-        "absolute-path file read); meiva.ui, meiva.self.AGENT_ID, the "
-        "plugin namespaces (meiva.memory) and meiva.agents all fail with this error. A "
-        "session that expired or ended cannot be attached again: stop retrying and report "
-        "this failure in your reply instead of working around it."
+        f"Meiva SDK could not verify this harness session's identity: {exc}. "
+        "Identity-dependent calls such as meiva.agents.spawn and meiva.ui.ask require "
+        "this check before running. In a fresh tool command in the active harness, read "
+        "meiva.self.AGENT_ID to verify recovery before retrying the operation. If the "
+        "check still fails after the harness resumes, report this identity error to "
+        "the operator."
     )
 
 
