@@ -27,6 +27,20 @@ The current encrypted daily dump and operator copies can be a day old. Use the *
 
 For a permanently lost runner, the operator must prove the old writer stopped or fence it through an independent mechanism before assigning a replacement by CAS. An unavailable runner alone does not authorize recovery elsewhere. Recover from the latest complete cut or surface the unavailable state and data loss. Persist the control plane's placement and operation decision on another machine before releasing new execution authority. A center restored from a stale dump must withhold grants until it proves that head or completes operator reconciliation. A stale directory can still be served as a read model.
 
+### Files outside PostgreSQL
+
+The current `pg-backup` dump and its operator copies omit workspace files and on-disk provider records. The proposal distinguishes the minimum record evidence required for recovery from complete session archives.
+
+| Data | Current recovery point | Proposed connected recovery point and simplest approach |
+| --- | --- | --- |
+| Runner PostgreSQL and committed agent facts | Central daily dump, up to one day between successful dumps. | At most five minutes of lag as a target. Use the transactional outbox replay and verified snapshot described above. |
+| Agent workspace files | No backup recovery point is guaranteed. A transfer can carry a one-time snapshot. | If approved, at most one hour of lag as a target. Reuse the verified workspace snapshot manifest and copy changed file contents to encrypted off-machine storage on a schedule. |
+| Claude Code raw conversation and session records | No backup recovery point is guaranteed. Current record ingestion indexes local source bytes. | If approved, target five minutes of lag. Reuse the record binding and transfer reader to copy newly verified complete log ranges and session metadata. |
+| Codex raw conversation and session records | No backup recovery point is guaranteed. Indexed history depends on runner-local rollout data. | If approved, target five minutes of lag. Copy verified rollout ranges and use the existing transfer snapshot for the index and SQLite session state. |
+| Antigravity raw conversation and session records | No backup recovery point is guaranteed. Recovery uses local records, input data, and timing sidecars. | If approved, target five minutes of lag. Copy verified record ranges and versioned sidecars, preserving replacement versions when the provider rewrites a file. |
+
+Preserve the record bytes, bindings, and sidecars needed to replay each committed recovery cut even if full archives are declined. Without full file and session backups, later local evidence, untracked workspace edits, and provider resume state can be lost. The proposed times describe connected operation. During a partition, each recovery point stays at its last independently verified copy. [Operator dump scope](../decisions/data/database/2026-12-10-operator-offsite-copy-of-pg-dump.md) · [Provider record recovery](../../services/agent_runner/agent_host/lifecycle/docs/record-recovery.md) · [Existing file and session export](../../gateway/agents/docs/agent-transfer.md)
+
 ## Transfer and schedules
 
 Reuse the operation key and `PREPARED / COMMITTED / ABORTED` outcomes. Pre-stage a verified snapshot, then durably freeze the source. Drain the old turn, provider processes, and hosted schedules, stop new local admission, and export the final delta with inbox receipts, pending outbox, schedule definitions, run claims, and next-fire cursors. The destination durably verifies the cut but stays fenced. The center commits placement by CAS using both receipts. The destination activates only after restoring that cut and confirming the committed generation. The old source's local freeze survives reboot. On timeout both sides read the same operation result. A source can thaw after a confirmed abort at its original generation. Committed transfers finish forward. A later move back requires a new fenced transfer.
@@ -51,3 +65,7 @@ Exercise native Meiva, Claude Code, Codex, and Antigravity at every stage. In an
 | 3. Complete node frontends and replace remote reads | Make every node's projection independently rebuildable and backfill readable history. Remove remaining UI dependencies on synchronous runner record fetches for already-replicated history and retire the old central publication and usage recovery paths superseded by replay. | Isolate a runner and read its replicated history with freshness indicators. Switch UI ingress during a retry. All three UI commands show delivered only after owner commitment. Destroy and rebuild a projection without losing queued work or counting a usage entry twice. |
 
 There is one write path per agent throughout rollout. Temporary legacy routing ends at the final cutover. Retain per-runner backup and restore drills, local schema upgrades, and per-link diagnostics. Four runners mean four recovery sets rather than one central dataset. A 16 GiB history transfer at the documented 150 KB/s relay rate would take about 32 hours before overhead. Pre-stage data outside the freeze, send bounded deltas, and postpone cutover when the delta cannot converge. [History transfer ceiling](../../gateway/agents/docs/agent-transfer.md#L143) · [Recorded relay rate](../decisions/data/database/2026-12-11-offsite-copy-after-gateway-move.md)
+
+## Product decision still open
+
+Decide whether to back up workspace files and complete raw sessions for each external harness, including their retention and replica access. Minimum evidence for committed recovery cuts is part of local authority. Full copies trade storage, network use, and exposure of private files for broader history and session recovery.
