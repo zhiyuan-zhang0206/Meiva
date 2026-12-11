@@ -16,6 +16,7 @@ from typing import override
 __all__ = [
     "DEFAULT_POOL_SIZE",
     "IDLE_TRANSACTION_TIMEOUT_S",
+    "TRANSACTION_TIMEOUT_S",
     "IniInputs",
     "ini_can_reload",
     "listen_addresses",
@@ -37,9 +38,12 @@ _IGNORE_STARTUP_PARAMETERS = "extra_float_digits,options"
 # agent_host held 64 binding rows FOR UPDATE for 55 minutes while every `SKIP LOCKED` scan
 # silently passed them over). `idle_transaction_timeout` covers a live but stuck client; the
 # keepalive covers a vanished host when TCP probes go unanswered. PgBouncer starts the idle
-# timer when the backend reports idle in a transaction (idle_tx). Running SQL follows its
-# statement timeout. Reloaded TCP settings apply when PgBouncer tunes new sockets.
+# timer when the backend reports idle in a transaction (idle_tx). The longer transaction
+# timer also covers an active backend awaiting Sync (#9670). It gives work that spans several
+# statements room beyond the per-statement and idle budgets. Reloaded TCP settings apply when
+# PgBouncer tunes new sockets.
 IDLE_TRANSACTION_TIMEOUT_S = 300
+TRANSACTION_TIMEOUT_S = 600
 _TCP_KEEPIDLE_S = 60
 _TCP_KEEPINTVL_S = 10
 _TCP_KEEPCNT = 6
@@ -184,6 +188,7 @@ class IniInputs:
     admin_user: str
     statement_timeout_sql: str
     idle_transaction_timeout_s: int = IDLE_TRANSACTION_TIMEOUT_S
+    transaction_timeout_s: int = TRANSACTION_TIMEOUT_S
 
 
 # meiva:note
@@ -229,6 +234,7 @@ def render_ini(inputs: IniInputs) -> str:
             f"admin_users = {inputs.admin_user}",
             f"stats_users = {inputs.admin_user}",
             f"idle_transaction_timeout = {inputs.idle_transaction_timeout_s}",
+            f"transaction_timeout = {inputs.transaction_timeout_s}",
             "tcp_keepalive = 1",
             f"tcp_keepidle = {_TCP_KEEPIDLE_S}",
             f"tcp_keepintvl = {_TCP_KEEPINTVL_S}",

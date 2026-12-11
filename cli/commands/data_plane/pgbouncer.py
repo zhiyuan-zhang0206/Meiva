@@ -82,6 +82,7 @@ from cli.commands.data_plane.pooler.convergence import (
 from cli.commands.data_plane.pooler.identity import anchored_ini, ini_argument
 from cli.commands.data_plane.pooler.ini import (
     IDLE_TRANSACTION_TIMEOUT_S,
+    TRANSACTION_TIMEOUT_S,
     IniInputs,
     ini_can_reload,
     listen_addresses,
@@ -124,6 +125,7 @@ class PoolerShape:
     max_client_conn: int
     socket_dir: Path
     idle_transaction_timeout_s: int = IDLE_TRANSACTION_TIMEOUT_S
+    transaction_timeout_s: int = TRANSACTION_TIMEOUT_S
 
 
 # meiva:note
@@ -178,6 +180,7 @@ def render_ini(shape: PoolerShape, *, home: Path) -> str:
             admin_user=POOLER_ADMIN,
             statement_timeout_sql=PG_STATEMENT_TIMEOUT_SET_SQL,
             idle_transaction_timeout_s=shape.idle_transaction_timeout_s,
+            transaction_timeout_s=shape.transaction_timeout_s,
         )
     )
 

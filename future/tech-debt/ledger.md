@@ -45,6 +45,13 @@ fixture/incident scope.
 
 ## Open
 
+### boundary:pooled-query-psycopg-pipeline-discard
+- **class**: boundary
+- **status**: open
+- **evidence**: `base/db/work_transaction.py` uses psycopg's private pipeline exit and queue state to release pipeline bookkeeping after a socket cut while skipping wire cleanup. Retire the overrides if psycopg exposes a discard-on-cancel API that can release its pipeline state without a protocol exchange. The withheld-Sync test guards this dependency.
+- **first-seen**: 2026-12-11 (issue #9670)
+- **last-verified**: 2026-12-11
+
 ### boundary:base-lm-harness-claude-private-transport-pid
 - **class**: boundary
 - **status**: open
