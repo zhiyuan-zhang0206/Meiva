@@ -1,0 +1,106 @@
+from pathlib import Path
+from uuid import uuid4
+
+import zstandard
+
+from base.agents.history.transcript_timeline.record.fork_floor import (
+    read_fork_floor,
+    write_fork_floor,
+)
+from base.lm.harness.antigravity.timing_store import (
+    Measurement,
+    TimingRecord,
+    load_timings,
+    timing_path,
+)
+from base.lm.harness.antigravity.transcript.input_store import (
+    InputBindingLocation,
+    inputs_path,
+    load_ledger,
+    publish_input_locations,
+)
+from ops.agent_transfer.budget import WorkspaceTransferLimits
+from ops.agent_transfer.history import collect_historical_records, stage_historical_records
+from ops.rpc_schemas.transfer import HistoricalRecordSource
+
+_LIMITS = WorkspaceTransferLimits(max_files=50, max_bytes=10_000)
+_COPY_ID = "a" * 32
+
+
+def test_antigravity_archive_preserves_reanchors_revocations_and_fork_floor(tmp_path: Path) -> None:
+    record = tmp_path / "transcript_full.jsonl"
+    original = b'{"cwd":"/source/with/a/different/length"}\n'
+    _ = record.write_bytes(original)
+    ledger_path = inputs_path(record)
+    _ = ledger_path.write_bytes(b"")
+    locations = [
+        InputBindingLocation("revoked", 5, None, None),
+        InputBindingLocation("shifted", 10, 4, "a" * 64),
+    ]
+    _ = publish_input_locations(ledger_path, locations)
+    floor_path = tmp_path / "source.floor"
+    write_fork_floor(floor_path, session_id="earlier", floor=4)
+    stat = record.stat()
+    timing = TimingRecord(
+        total=1,
+        device=stat.st_dev,
+        inode=stat.st_ino,
+        size=stat.st_size,
+        modified_ns=stat.st_mtime_ns,
+        native_hash="b" * 64,
+        entries={"0": Measurement(fingerprint="c" * 64, ms=12)},
+    )
+    _ = timing_path(record).write_text(timing.model_dump_json())
+    source = HistoricalRecordSource(
+        binding_id=uuid4(),
+        revision=2,
+        harness="antigravity",
+        session_id="earlier",
+        record_revision="after-reanchor",
+        locator=str(record),
+        complete_position=len(original),
+        clone_floor_ref=str(floor_path),
+        timing_locator=str(timing_path(record)),
+        input_locator=str(ledger_path),
+    )
+
+    snapshots = collect_historical_records([source], _LIMITS)
+    [move] = stage_historical_records(tmp_path / "target", _COPY_ID, snapshots)
+    path = Path(move.locator)
+    assert path.read_bytes() == original
+    assert move.input_locator == str(inputs_path(path))
+    assert move.timing_locator == str(timing_path(path))
+    assert load_ledger(inputs_path(path)).locations == tuple(locations)
+    assert move.clone_floor_ref is not None
+    assert read_fork_floor(Path(move.clone_floor_ref), session_id="earlier") == 4
+    restored_timing = load_timings(path)
+    assert restored_timing is not None
+    assert restored_timing.entries == timing.entries
+
+
+def test_codex_archive_can_copy_a_rollout_that_was_compressed_after_binding(tmp_path: Path) -> None:
+    plain = tmp_path / "rollout-earlier.jsonl"
+    packed = plain.with_suffix(".jsonl.zst")
+    original = b'{"type":"event_msg"}\n'
+    _ = packed.write_bytes(zstandard.compress(original))
+    source = HistoricalRecordSource(
+        binding_id=uuid4(),
+        revision=1,
+        harness="codex",
+        session_id="earlier",
+        record_revision="initial",
+        locator=str(plain),
+        complete_position=len(original),
+        clone_floor_ref=None,
+        timing_locator=None,
+        input_locator=None,
+    )
+
+    snapshots = collect_historical_records([source], _LIMITS)
+    [move] = stage_historical_records(tmp_path / "target", _COPY_ID, snapshots)
+    assert Path(move.locator).suffix == ".zst"
+    assert zstandard.decompress(Path(move.locator).read_bytes()) == original
+    [snapshot] = collect_historical_records(
+        [source.model_copy(update={"locator": move.locator})], _LIMITS
+    )
+    assert snapshot == snapshots[0].model_copy(update={"source": snapshot.source})

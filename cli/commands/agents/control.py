@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from dataclasses import dataclass
@@ -598,4 +599,20 @@ def cmd_agents_transfer(
         f"  ✓ agent {agent_id} transfer: {ans.from_machine} -> {ans.to_machine} "
         f"({ans.agent_status}, {ans.files_transferred} file(s), {ans.bytes_transferred} B){rider}"
     )
+    return 0
+
+
+def cmd_agents_repair_history(
+    access: GatewayAccess, agent_id: int, *, from_machine: str, dry_run: bool
+) -> int:
+    response = http_dial.post(
+        _api(access, f"agents/{agent_id}/transfer/repair-history"),
+        json={"from_machine": from_machine, "dry_run": dry_run},
+        headers=gateway_auth_headers(access),
+        timeout=_TRANSFER_TIMEOUT_S,
+    )
+    if response.status_code >= 400:
+        print(response.text, file=sys.stderr)
+    response.raise_for_status()
+    print(json.dumps(response_object(response), indent=2))
     return 0

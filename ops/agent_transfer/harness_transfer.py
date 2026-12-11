@@ -291,6 +291,7 @@ def collect_harness_transfers(
     home: Path,
     agent_id: int,
     current_harness: str,
+    indexed_history: frozenset[tuple[str, str]] = frozenset(),
     user_home: Path | None = None,
 ) -> tuple[list[HarnessTransferPayload], list[str]]:
     try:
@@ -304,6 +305,9 @@ def collect_harness_transfers(
     left_behind: list[str] = []
     for record in records:
         history_only = record.harness != current_harness
+        if history_only and (record.harness, record.session_id) in indexed_history:
+            left_behind.append(record.harness)
+            continue
         payload = _collect_one(record, home=home, u_home=u_home, history_only=history_only)
         if payload is None or history_only:
             left_behind.append(record.harness)

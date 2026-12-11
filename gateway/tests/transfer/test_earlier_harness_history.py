@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import json
+import uuid
+from hashlib import sha256
 from pathlib import Path
 
 import psycopg
+import pytest
 
 from base import paths
+from base.agents.history.runtime_locators import anchor_digest, source_key
+from base.agents.runtime_events.model import key_bytes
+from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
 from gateway.tests.transfer.test_agent_transfer import TwoRunnerCluster, seed_transfer_agent
 from gateway.tests.transfer.test_agent_transfer import two_runners as two_runners
 
@@ -65,3 +71,183 @@ def test_transfer_moves_the_history_of_an_earlier_harness_and_leaves_its_resume_
     ).exists()
     assert record.exists()
     assert (source_gemini / brain / "scratch" / "tool-output.bin").exists()
+
+
+def _bind_previous_reply(
+    conn: psycopg.Connection, agent: int, transcript: Path
+) -> tuple[uuid.UUID, str, bytes]:
+    context, binding = uuid.uuid4(), uuid.uuid4()
+    key = source_key(agent, "previous-session", "answer", "reply")
+    blank = sha256(b"").hexdigest()
+    raw = transcript.read_bytes()
+    end = len(raw)
+    with conn.transaction():
+        _ = conn.execute(
+            "INSERT INTO agent_harness_epochs "
+            "(agent_id,seq,harness,session_id,started_at,ended_at,source_start,source_end,switched_by) "
+            "VALUES (%s,0,'claude_code','previous-session',now(),now(),0,%s,'birth'), "
+            "(%s,1,'meiva',NULL,now(),NULL,NULL,NULL,'operator') "
+            "ON CONFLICT (agent_id,seq) DO UPDATE SET harness=EXCLUDED.harness, "
+            "session_id=EXCLUDED.session_id, ended_at=EXCLUDED.ended_at, "
+            "source_start=EXCLUDED.source_start, source_end=EXCLUDED.source_end",
+            (agent, end, agent),
+        )
+        _ = conn.execute(
+            "INSERT INTO runtime_record_bindings "
+            "(binding_id,agent_id,epoch,session_id,harness,machine,placement_revision,process_generation,state) "
+            "VALUES (%s,%s,0,'previous-session','claude_code','runner-a',0,1,'sealed')",
+            (binding, agent),
+        )
+        _ = conn.execute(
+            "INSERT INTO runtime_source_watermarks "
+            "(binding_id,source_kind,source_identity,locator,record_revision,epoch_start,legacy_settled_cut,"
+            "handoff_end,start_anchor_digest,handoff_anchor_digest,complete_position,ordinal,anchor_digest,seal_id) "
+            "VALUES (%s,'record','previous-session',%s,'reanchored',0,0,0,%s,%s,%s,1,%s,%s)",
+            (
+                binding,
+                str(transcript),
+                blank,
+                blank,
+                end,
+                extend_jsonl_anchor(blank, raw),
+                uuid.uuid4(),
+            ),
+        )
+        _ = conn.execute(
+            "INSERT INTO agent_runtime_streams (agent_id,epoch,context_id,active,last_seq,retention_floor) "
+            "VALUES (%s,1,%s,true,1,0)",
+            (agent, context),
+        )
+        _ = conn.execute(
+            "INSERT INTO agent_runtime_events (agent_id,seq,epoch,context_id,kind,source_key,"
+            "semantic_digest,provenance,visible,quote_eligible,binding_id,start_pos,end_pos,block_pos,"
+            "anchor_digest,started_at,ended_at) "
+            "VALUES (%s,1,0,%s,'reply',%s,%s,'provider',true,true,%s,0,%s,0,%s,now(),now())",
+            (
+                agent,
+                context,
+                key_bytes(key),
+                bytes(32),
+                binding,
+                end,
+                bytes.fromhex(anchor_digest(json.loads(raw))),
+            ),
+        )
+    return binding, key, raw
+
+
+@pytest.mark.parametrize("repair", [False, True], ids=["full-transfer", "repair-history"])
+def test_previous_epoch_and_quote_follow_record_binding_off_source(
+    two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, repair: bool
+) -> None:
+    cluster = two_runners
+    agent = seed_transfer_agent(db_conn, machine="runner-b" if repair else "runner-a")
+    record = cluster.home_a / "previous-session.jsonl"
+    _ = record.write_text(
+        json.dumps(
+            {
+                "uuid": str(uuid.uuid4()),
+                "type": "assistant",
+                "isSidechain": False,
+                "timestamp": "2026-11-12T08:57:00.000Z",
+                "cwd": str(paths.workspace_path(cluster.home_a, agent)),
+                "message": {
+                    "role": "assistant",
+                    "id": "msg_previous",
+                    "stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": "Earlier answer"}],
+                },
+            }
+        )
+        + "\n"
+    )
+    binding, key, original = _bind_previous_reply(db_conn, agent, record)
+    endpoint = f"/api/agents/{agent}/transfer"
+    if repair:
+        _repair_from_paused_source(cluster, db_conn, endpoint, record, binding)
+    else:
+        workspace = paths.workspace_path(cluster.home_a, agent)
+        workspace.mkdir(parents=True)
+        _ = (workspace / "project.txt").write_text("current workspace")
+        response = cluster.client.post(
+            endpoint,
+            json={
+                "to_machine": "runner-b",
+                "operation_key": "transfer-indexed-history",
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert (paths.workspace_path(cluster.home_b, agent) / "project.txt").exists()
+    _assert_binding_moved(cluster, db_conn, binding, original)
+    record.unlink()
+    if repair:
+        replay = cluster.client.post(
+            f"{endpoint}/repair-history", json={"from_machine": "runner-a"}
+        )
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["bindings"] == []
+
+    _assert_previous_timeline_and_quote(cluster, agent, key)
+
+
+def _repair_from_paused_source(
+    cluster: TwoRunnerCluster,
+    db_conn: psycopg.Connection,
+    endpoint: str,
+    record: Path,
+    binding: uuid.UUID,
+) -> None:
+    with db_conn.transaction():
+        _ = db_conn.execute("UPDATE machines SET paused_at=now() WHERE name='runner-a'")
+    dry_run = cluster.client.post(
+        f"{endpoint}/repair-history", json={"from_machine": "runner-a", "dry_run": True}
+    )
+    assert dry_run.status_code == 200, dry_run.text
+    assert dry_run.json()["bindings"] == [str(binding)]
+    assert not (cluster.home_b / "harness/record-history").exists()
+    moved_aside = record.with_suffix(".missing")
+    record.rename(moved_aside)
+    missing = cluster.client.post(f"{endpoint}/repair-history", json={"from_machine": "runner-a"})
+    assert missing.status_code == 409, missing.text
+    assert not (cluster.home_b / "harness/record-history").exists()
+    moved_aside.rename(record)
+    response = cluster.client.post(f"{endpoint}/repair-history", json={"from_machine": "runner-a"})
+    assert response.status_code == 200, response.text
+    assert response.json()["bindings"] == [str(binding)]
+
+
+def _assert_binding_moved(
+    cluster: TwoRunnerCluster,
+    db_conn: psycopg.Connection,
+    binding: uuid.UUID,
+    original: bytes,
+) -> None:
+    with db_conn.transaction():
+        row = db_conn.execute(
+            "SELECT b.machine,w.locator,w.record_revision,b.revision FROM runtime_record_bindings b "
+            "JOIN runtime_source_watermarks w USING(binding_id) WHERE b.binding_id=%s",
+            (binding,),
+        ).fetchone()
+        assert row is not None
+        assert (row[0], row[2], row[3]) == ("runner-b", "reanchored", 1)
+        assert Path(row[1]).is_relative_to(cluster.home_b.resolve())
+        assert Path(row[1]).read_bytes() == original
+        _ = db_conn.execute("UPDATE machines SET gateway_url=NULL WHERE name='runner-a'")
+
+
+def _assert_previous_timeline_and_quote(cluster: TwoRunnerCluster, agent: int, key: str) -> None:
+    response = cluster.client.get(f"/api/agents/{agent}/timeline/v2?epoch=previous")
+    assert response.status_code == 200, response.text
+    [previous] = response.json()["items"]
+    assert previous["body"] is not None, (previous, cluster.runner_b.calls)
+    assert previous["body"]["text"] == "Earlier answer"
+    assert previous["source_key"] == key
+    quote = cluster.client.post(
+        f"/api/agents/{agent}/messages",
+        json={
+            "content": "About your earlier answer",
+            "source": "user",
+            "quote_v2": {"source_key": key, "seq": "1", "selection": "Earlier answer"},
+        },
+    )
+    assert quote.status_code == 201, quote.text

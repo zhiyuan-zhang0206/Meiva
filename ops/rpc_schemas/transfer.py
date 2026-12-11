@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -82,6 +83,7 @@ class WorkspaceExportRequest(BaseModel):
 
     agent_id: int = Field(gt=0)
     transfer_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    repair_history: bool = False
 
 
 # meiva:note
@@ -135,6 +137,66 @@ class PreparationJournalFile(BaseModel):
     content_b64: str
 
 
+class HistoricalRecordSource(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    binding_id: UUID
+    revision: int
+    harness: Literal["claude_code", "codex", "antigravity"]
+    session_id: str
+    record_revision: str
+    locator: str
+    complete_position: int
+    clone_floor_ref: str | None
+    timing_locator: str | None
+    input_locator: str | None
+
+
+class HistoricalRecordSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: HistoricalRecordSource
+    record_b64: str
+    compressed: bool = False
+    input_ledger_b64: str | None = None
+    input_locations_b64: str | None = None
+    timing_b64: str | None = None
+    fork_floor: int | None = None
+
+
+class HistoricalRecordMove(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: HistoricalRecordSource
+    locator: str
+    clone_floor_ref: str | None
+    timing_locator: str | None
+    input_locator: str | None
+
+
+class HistoryRepairRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    from_machine: str = Field(min_length=1, max_length=64)
+    dry_run: bool = False
+
+
+class HistoryRepairResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    from_machine: str
+    to_machine: str
+    bindings: list[UUID]
+    dry_run: bool
+
+
+class HistoryRepairTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    from_machine: str = Field(min_length=1, max_length=64)
+    placement_revision: int = Field(ge=0)
+
+
 class WorkspaceBundleManifest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -152,6 +214,9 @@ class WorkspaceBundleManifest(BaseModel):
         default_factory=list[HarnessTransferPayload]
     )
     harnesses_not_transferred: list[str] = Field(default_factory=list[str])
+    historical_records: list[HistoricalRecordSnapshot] = Field(
+        default_factory=list[HistoricalRecordSnapshot]
+    )
     preparation_journal: list[PreparationJournalFile] = Field(
         default_factory=list[PreparationJournalFile]
     )
@@ -180,6 +245,7 @@ class WorkspaceTransferImportPayload(BaseModel):
     bundle_path: str | None = Field(default=None, min_length=1)
     bundle_bytes: int = Field(ge=0)
     bundle_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    history_repair: HistoryRepairTarget | None = None
 
 
 class WorkspaceTransferImportResult(BaseModel):
@@ -189,6 +255,7 @@ class WorkspaceTransferImportResult(BaseModel):
     workspace_dir: str
     files_transferred: int
     bytes_transferred: int
+    historical_bindings: list[UUID] = Field(default_factory=list[UUID])
 
 
 class WorkspaceTransferFinalizePayload(BaseModel):

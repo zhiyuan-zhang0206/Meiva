@@ -6,7 +6,10 @@ context. Each recorded row identifies the epoch and its original source.
 
 Native events resolve against their checkpoint. External events resolve
 against a record binding and verified byte bounds on the host that owns the
-source. The gateway reports body availability independently of index ordering.
+source. After a transfer, indexed history reads follow the binding to the
+destination. The gateway reports body availability independently of index
+ordering. A retained record-backed event can be quoted after its epoch ends
+while its source body remains verifiable.
 User input bodies and live input drafts carry the optional `browser_send_id`
 from the stored inbound. The browser uses it to reconcile a visible input when
 its HTTP send receipt is still in flight. The value is the public browser send
