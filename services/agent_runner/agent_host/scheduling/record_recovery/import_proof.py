@@ -5,7 +5,7 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from io import BufferedReader
-from itertools import islice, pairwise, tee, zip_longest
+from itertools import chain, islice, pairwise, tee, zip_longest
 from pathlib import Path
 from typing import Self
 
@@ -573,7 +573,7 @@ def _prove_epoch_floor(
     if (
         harness == "antigravity"
         and offset == request.inherited_end == request.handoff_end
-        and _rewritten_floor_matches(handle, lines, request, witnesses, budget)
+        and _rewritten_floor_matches(handle, lines, request, cut.ordinal, witnesses, budget)
     ):
         return cut, True
     raise SourceUnprovenError("the rewritten record does not prove its epoch floor")
@@ -583,6 +583,7 @@ def _rewritten_floor_matches(
     handle: BufferedReader,
     lines: Iterator[tuple[int, SourceCut, bytes]],
     request: ReanchorRequest,
+    floor_ordinal: int,
     witnesses: Collection[RowWitness],
     budget: ReadBudget,
 ) -> bool:
@@ -602,23 +603,20 @@ def _rewritten_floor_matches(
     ) not in known:
         return False
     matched = _matches_sealed_range(
-        (raw for _, _, raw in lines), after_pair, request.cursor.position, known
+        chain(pair, (raw for _, _, raw in lines)),
+        SourceCut(floor, floor_ordinal, request.floor[1]),
+        request.cursor,
     )
     _require_unique_floor_pair(handle, budget, pair)
     return matched
 
 
-def _matches_sealed_range(
-    rows: Iterator[bytes], old_start: int, old_end: int, known: set[tuple[int, str]]
-) -> bool:
-    if old_start == old_end:
-        return True
+def _matches_sealed_range(rows: Iterator[bytes], floor: SourceCut, saved: SourceCut) -> bool:
+    cut = floor
     for raw in rows:
-        if (old_start, sha256(raw).hexdigest()) not in known:
-            return False
-        old_start += len(raw)
-        if old_start >= old_end:
-            return old_start == old_end
+        cut = _extend_line(cut, raw)
+        if cut.position >= saved.position:
+            return cut == saved
     return False
 
 
@@ -646,10 +644,14 @@ def _raw_lines(
     _ = handle.seek(cursor.position)
     for raw in _complete_lines(handle, budget):
         start = cursor.position
-        cursor = SourceCut(
-            start + len(raw), cursor.ordinal + 1, extend_jsonl_anchor(cursor.anchor_digest, raw)
-        )
+        cursor = _extend_line(cursor, raw)
         yield start, cursor, raw
+
+
+def _extend_line(cut: SourceCut, raw: bytes) -> SourceCut:
+    return SourceCut(
+        cut.position + len(raw), cut.ordinal + 1, extend_jsonl_anchor(cut.anchor_digest, raw)
+    )
 
 
 def _complete_lines(handle: BufferedReader, budget: ReadBudget) -> Iterator[bytes]:

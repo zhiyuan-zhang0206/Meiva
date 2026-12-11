@@ -13,3 +13,5 @@ an original boundary from a replay and records one ambiguity audit for
 the saved cut. It neither projects rows from the disputed interval nor
 jumps to a later candidate. This requirement applies to moved floors. An
 already proved floor retains its existing sequential re-anchor behavior.
+
+[Review follow-up: verify the saved seal rather than independent row witnesses](antigravity-epoch-floor-seal-proof.md).

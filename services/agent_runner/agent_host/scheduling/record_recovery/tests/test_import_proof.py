@@ -1,4 +1,5 @@
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
@@ -313,3 +314,57 @@ async def test_replayed_floor_rows_do_not_admit_an_earlier_epoch_row(
         "AND event_name IN ('record_recovery_ambiguous_digest','record_recovery_reanchored')",
         (owner.agent_id,),
     ).fetchall() == [("record_recovery_ambiguous_digest",)]
+
+
+async def test_moved_floor_requires_the_sealed_revision_even_with_a_stale_witness(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+) -> None:
+    path = tmp_path / "transcript_full.jsonl"
+    older = b'{"step_index":8,"type":"PLANNER_RESPONSE","content":"earlier epoch"}\n'
+    prefix = older + b'{"step_index":9,"type":"PLANNER_RESPONSE","content":"old prefix"}\n'
+    opening = b'{"step_index":10,"type":"USER_INPUT"}\n{"step_index":11,"type":"SYSTEM_MESSAGE"}\n'
+    stale = b'{"step_index":12,"type":"PLANNER_RESPONSE","content":"old"}\n'
+    current = stale.replace(b'"old"', b'"new"')
+    fresh = b'{"step_index":13,"type":"PLANNER_RESPONSE","content":"new reply"}\n'
+    _ = path.write_bytes(prefix + opening + stale)
+    floor = pin_cut(path, len(prefix), _BUDGET)
+    delivered: list[object] = []
+
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, source: PreparedSource
+    ) -> TimelineSeal:
+        delivered.extend(row.data["step_index"] for row in source.batch.candidates)
+        return TimelineSeal()
+
+    owner, binding, worker = await _active_recovery(
+        db_conn, aops_pool, path, "antigravity", project, floor=floor
+    )
+    await worker.recover(owner, binding.machine)
+    _ = path.write_bytes(prefix + opening + current)
+    await worker.recover(owner, binding.machine)
+    saved = pin_cut(path, path.stat().st_size, _BUDGET)
+    witnesses = db_conn.execute(
+        "SELECT content_digest FROM runtime_source_facts WHERE binding_id=%s "
+        "AND source_kind='record' AND source_offset=%s AND NOT retired_record_witness",
+        (binding.binding_id, len(prefix + opening)),
+    ).fetchall()
+    assert {item[0] for item in witnesses} == {
+        sha256(stale).hexdigest(),
+        sha256(current).hexdigest(),
+    }
+    db_conn.commit()
+
+    expanded = prefix.replace(b"old prefix", b"old prefix expanded")
+    _ = path.write_bytes(expanded + opening + stale + older + fresh)
+    await worker.recover(owner, binding.machine)
+    assert delivered == [10, 11, 12]
+    assert db_conn.execute(
+        "SELECT epoch_start,complete_position,ordinal,anchor_digest FROM runtime_source_watermarks "
+        "WHERE binding_id=%s AND source_kind='record'",
+        (binding.binding_id,),
+    ).fetchone() == (floor.position, saved.position, saved.ordinal, saved.anchor_digest)
+    db_conn.commit()
+
+    _ = path.write_bytes(expanded + opening + current + fresh)
+    await worker.recover(owner, binding.machine)
+    assert delivered == [10, 11, 12, 13]

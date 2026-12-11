@@ -511,3 +511,33 @@ def test_antigravity_preserves_the_floor_without_contiguous_owned_witnesses(
         del witnesses[1:]
     with pytest.raises(SourceUnprovenError):
         _ = reanchor_record(record, request, "antigravity", witnesses, _BUDGET, "prefix changed")
+
+
+@pytest.mark.parametrize("mismatch", ["position", "ordinal"])
+def test_moved_floor_must_reach_the_saved_position_and_ordinal(
+    tmp_path: Path, mismatch: str
+) -> None:
+    record = tmp_path / "provider.jsonl"
+    previous = b'{"step_index":9,"value":"previous"}\n'
+    sealed = b'{"step_index":10}\n{"step_index":11}\n'
+    fresh = b'{"step_index":12}\n'
+    _ = record.write_bytes(previous + sealed)
+    floor = pin_cut(record, len(previous), _BUDGET)
+    old = read_jsonl(record, floor, end=None, budget=_BUDGET)
+    witnesses = [RowWitness(row.key, row.content_digest, int(row.key)) for row in old.candidates]
+    saved = SourceCut(
+        old.cut.position + int(mismatch == "position"), old.cut.ordinal, old.cut.anchor_digest
+    )
+    request = ReanchorRequest(
+        saved,
+        (floor.position, floor.anchor_digest),
+        floor.position,
+        (),
+        floor.position,
+        floor.anchor_digest,
+    )
+    rewritten = previous.replace(b"previous", b"previous expanded")
+    prefix = b"{}\n" + rewritten if mismatch == "ordinal" else rewritten
+    _ = record.write_bytes(prefix + sealed + fresh)
+    with pytest.raises(SourceUnprovenError, match="does not prove its epoch floor"):
+        _ = reanchor_record(record, request, "antigravity", witnesses, _BUDGET, "prefix changed")
