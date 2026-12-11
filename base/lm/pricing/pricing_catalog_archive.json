@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "catalog_version": "2026-11-29-decision-providers-liquid-baseten-nace",
+  "catalog_version": "2026-12-12-gpt-6.3-astra",
   "currency": "USD",
   "unit_tokens": 1000000,
   "models": {
@@ -871,6 +871,41 @@
         }
       ]
     },
+    "gpt-6.3-astra": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+      "source_checked_at": "2026-12-12",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "8.0",
+                "cache_read": "0.40",
+                "output": "40.0",
+                "cache_write_30m": "10.000"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "16.0",
+                "cache_read": "0.80",
+                "output": "60.0",
+                "cache_write_30m": "20.000"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
     "gpt-6.1-terra": {
       "vendor": "openai",
       "source_url": "https://developers.openai.com/api/docs/models/gpt-6.1-terra",
@@ -1495,6 +1530,41 @@
       "vendor": "openai",
       "source_url": "https://developers.openai.com/api/docs/pricing",
       "source_checked_at": "2026-11-18",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 272000,
+              "rates": {
+                "input": "16",
+                "cache_read": "0.8",
+                "output": "80",
+                "cache_write_30m": "20.00"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 272001,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "32",
+                "cache_read": "1.6",
+                "output": "120",
+                "cache_write_30m": "40.00"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "gpt-6.3-astra-fast": {
+      "vendor": "openai",
+      "source_url": "https://developers.openai.com/api/docs/pricing",
+      "source_checked_at": "2026-12-12",
       "periods": [
         {
           "effective_from": null,
