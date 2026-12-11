@@ -135,6 +135,11 @@ versions, the projected candidate set and the stream scope. A changed sample
 defers the seal, leaving the source cut available to retry. After taking the
 owner lock the store validates the binding revision and source cut before
 passing new source facts to the supplied reducer.
+
+The inbox window carries only the key fields used by wire-ID matching. Fetch
+the full message bodies and payloads once the corresponding inbox IDs are
+known. This preserves the historical matching window while keeping unrelated
+message bodies off the network and off the live flush deadline.
 The reducer writes any settlement facts and effect intents on the same connection
 and returns the still-pending references it owns. The fact locator, pending
 references, seal receipt and cut commit together. Repeating the same seal ID and

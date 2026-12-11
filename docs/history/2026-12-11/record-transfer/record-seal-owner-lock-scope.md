@@ -14,3 +14,13 @@ advance. If the record candidates or the inbox changed, the scanner can
 resample instead of writing an outdated attribution. Batch source facts and
 usage receipt inserts in PostgreSQL, avoiding both one round trip per row
 and a dependence on client pipeline mode.
+
+## Bound the inbox transfer before the lock
+
+On company-mini the same 1,000-row inbox selection took 3.147 seconds with
+message bodies and 0.097 seconds for IDs and row versions. The 2.5-second
+live flush deadline also covers preparation, so moving the full result
+outside the lock still permitted the live seal to time out. Keep the same
+window and move only key metadata until matching identifies which bodies
+to fetch. A read-only trial of the active source retrieved two bodies per
+preparation and completed five trials in 0.481–2.083 seconds.
