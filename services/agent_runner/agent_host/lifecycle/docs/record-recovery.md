@@ -47,7 +47,9 @@ in the admitted epoch on this machine. If they match and no binding is awaiting
 attachment or recovery, the Host skips the redundant launch lookups. It still
 seals new source evidence, retries usage settlement and closes a dangling turn
 under the writer fence. A cold or changed provider session follows the complete
-launch path. The scanner observes file metadata as a hint, and a failed
+launch path. Live flush reuses that binding check against the provider session
+observed at each attempt. A retry still waits for durable settlement, with
+launch recovery reserved for a changed or unproved binding. The scanner observes file metadata as a hint, and a failed
 scan or a restart leaves the previous cut eligible for another scan.
 JSONL recovery advances only through complete lines. A chained digest covers
 the ordered prefix. Tail reads stay bounded (`BLOCK_BYTES = 256 KiB` and 256
