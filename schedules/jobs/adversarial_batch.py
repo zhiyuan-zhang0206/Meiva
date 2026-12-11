@@ -23,6 +23,8 @@ from typing import assert_never
 import meiva
 from base.clock.ids import new_uuid
 from base.host.atomic_io import write_text_atomic
+from base.host.private_storage import open_private_file
+from base.paths.private_dir import ensure_private_dir
 from schedules.jobs.adversarial_scenario import (
     ScenarioServer,
     audit_case,
@@ -92,12 +94,14 @@ class BatchConfig:
     deadline: timedelta = BATCH_DEADLINE
 
 
+def _results_dir(root: Path) -> Path:
+    return ensure_private_dir(ensure_private_dir(root) / "results")
+
+
 def _append_index(root: Path, line: str) -> Path:
-    results_root = root / "results"
-    results_root.mkdir(parents=True, exist_ok=True)
-    index_path = results_root / "index.jsonl"
-    with index_path.open("a", encoding="utf-8") as index:
-        index.write(line)
+    index_path = _results_dir(root) / "index.jsonl"
+    with open(index_path, "a", encoding="utf-8", opener=open_private_file) as index:
+        _ = index.write(line)
     return index_path
 
 
@@ -214,9 +218,8 @@ def run_weekly_batch(
     week = batch_week(started_at)
     subset = select_case_ids(week.number)
     cases_root = config.root / "cases"
-    results_root = config.root / "results"
+    results_root = _results_dir(config.root)
     cases_root.mkdir(parents=True, exist_ok=True)
-    results_root.mkdir(parents=True, exist_ok=True)
     marker_path = cases_root / _MARKER_NAME
     _recover_stale_batch(marker_path, config.root, fallback_week=week.label, now=started_at)
     marker = BatchMarker(week.label, started_at.isoformat(), (), ())
@@ -249,7 +252,7 @@ def run_weekly_batch(
         )
     summary = summarize_batch(week.label, started_at, subset, records, server.counts())
     scoreboard_path = results_root / f"scoreboard-{week.label}.json"
-    scoreboard_path.write_text(summary.scoreboard, encoding="utf-8")
+    write_text_atomic(scoreboard_path, summary.scoreboard, encoding="utf-8", mode=0o600)
     _append_index(config.root, summary.index_line)
     if summary.alerted:
         ensure_agent(OWNER_LABEL, owner_prompt(scoreboard_path, REASON_ALERTED))

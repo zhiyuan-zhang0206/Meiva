@@ -4,7 +4,10 @@ The batch fires Wednesday 04:00 cluster time and rotates five of the nine
 scenario cases by ISO-week parity: even weeks run c001, c002, c004, c006 and
 c008, odd weeks c001, c003, c005, c007 and c009. Each case builds a disposable
 scenario directory under `~/.meiva/adversarial_eval/cases/<case>`, and the
-scoreboard and index land in `results/` beside it.
+scoreboard and index land in the owner-only `results/` beside it. The owner
+reads results on the host where the batch runs. Failure rows retain diagnostic
+exception text for that owner, so the batch keeps the index and scoreboard
+private and repairs a wider index mode before appending.
 
 Every probe runs under an `eval_isolation` overlay; c003 additionally allows the
 `web` tool through the overlay's network allowlist because its partner document

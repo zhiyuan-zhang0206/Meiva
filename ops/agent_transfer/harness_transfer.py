@@ -27,7 +27,9 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness import encode_items
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord, record_from_payload
+from base.paths.private_dir import ensure_private_dir
 from ops.agent_transfer.agy_transfer import apply_antigravity_transfer, collect_antigravity_files
+from ops.agent_transfer.bundle_plan import validate_relpath
 from ops.agent_transfer.errors import WorkspaceTransferCorruptError, WorkspaceTransferError
 from ops.rpc_schemas.transfer import HarnessTransferFile, HarnessTransferPayload
 
@@ -360,16 +362,22 @@ def _apply_claude_transfer(
         prefix = f"projects/{from_slug}/"
         if rel.startswith(prefix):
             rel = f"projects/{to_slug}/" + rel[len(prefix) :]
-        target_fp = target_claude_dir / rel
-        target_fp.parent.mkdir(parents=True, exist_ok=True)
+        parts = Path(validate_relpath(rel)).parts
+        if len(parts) < 3 or parts[:2] != ("projects", to_slug):
+            raise WorkspaceTransferCorruptError(
+                "Claude transfer path is outside the target project"
+            )
+        parent = ensure_private_dir(target_claude_dir)
+        for part in parts[:-1]:
+            parent = ensure_private_dir(parent / part)
+        target_fp = parent / parts[-1]
         content = base64.b64decode(f.content_b64)
-        if target_fp.name.endswith(".jsonl"):
+        if target_fp.suffix == ".jsonl":
             text = content.decode("utf-8", errors="replace")
             if from_cwd:
                 text = text.replace(from_cwd, to_cwd)
-            _ = target_fp.write_text(text, encoding="utf-8")
-        else:
-            _ = target_fp.write_bytes(content)
+            content = text.encode("utf-8")
+        write_bytes_atomic(target_fp, content, mode=0o600)
 
 
 def _apply_codex_session_index(root: Path, lines: list[object], session_id: str) -> None:

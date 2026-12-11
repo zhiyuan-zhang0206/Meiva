@@ -91,10 +91,13 @@ decision, both runners retain what they have and a retry uses the same key.
    intent commits.
 4. Under the target claim, promote checks the local generation and the staged
    digest. A durable local journal tracks the workspace swap and restored
-   harness components. The runner backs up an existing active workspace under
-   this ticket, verifies the replacement, and restores the preparation journal
-   and carried registry and
-   provider data, including Codex rollout, index and SQLite session data. Each
+   harness components. Claude Code session files stay private to the destination
+   runner account, which also resumes and reads them. The restore confines each
+   path to the destination project and publishes the complete file atomically
+   so readers can use the existing transcript path. The runner backs up an
+   existing active workspace under this ticket, verifies the replacement, and
+   restores the preparation journal and carried registry and provider data,
+   including Codex rollout, index and SQLite session data. Each
    declared Codex history table replaces the transferred session's rows and
    verifies the resulting row set. Deletes precede inserts because Codex's
    projection-state cleanup trigger also deletes the same session's realtime
