@@ -158,7 +158,10 @@ the source, as does a concurrent transfer.
 After success, repeating the command returns an empty list, including after
 the source runner goes offline. A failed publication can leave a local copy
 on the destination. Locators are published only after every required file
-has been durably copied.
+has been durably copied. Target staging installs an active Claude
+continuation at its provider path before cutover can publish the locator.
+A replay verifies the existing provider file, archive and required sidecars.
+Abort removes a provider file only when it shares the staged file's inode.
 
 ## Placement and local action fences
 

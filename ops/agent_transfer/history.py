@@ -21,7 +21,11 @@ from base.lm.harness.antigravity.timing_store import TimingRecord, timing_path
 from base.lm.harness.antigravity.transcript.input_store import input_locations_path, inputs_path
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, extend_jsonl_anchor
 from base.paths import historical_record_path
-from ops.agent_transfer.active_record import publish_record_continuation
+from ops.agent_transfer.active_record import (
+    active_record_move,
+    publish_record_continuation,
+    verify_record_continuation,
+)
 from ops.agent_transfer.errors import (
     WorkspaceTransferConflictError,
     WorkspaceTransferTooLargeError,
@@ -40,6 +44,7 @@ from ops.rpc_schemas.transfer import (
     HistoricalRecordSource,
     HistoryFileKind,
     HistoryPartRequest,
+    WorkspaceBundleManifest,
 )
 
 
@@ -221,7 +226,7 @@ def stage_historical_records(
     home: Path,
     bundle_id: str,
     snapshots: Sequence[HistoricalRecordSnapshot],
-    fetch: FetchHistoryPart,
+    fetch: FetchHistoryPart | None,
 ) -> list[HistoricalRecordMove]:
     _check_history_limit(sum(file.size for item in snapshots for file in item.files.values()))
     moves: list[HistoricalRecordMove] = []
@@ -255,6 +260,15 @@ def stage_historical_records(
     return moves
 
 
+def verify_staged_history(
+    home: Path, manifest: WorkspaceBundleManifest | None, moves: list[HistoricalRecordMove]
+) -> None:
+    if manifest is None:
+        raise WorkspaceTransferConflictError("Previously staged manifest is missing")
+    _ = stage_historical_records(home, manifest.transfer_id, manifest.historical_records, None)
+    verify_record_continuation(active_record_move(moves))
+
+
 def _copy_paths(path: Path) -> dict[HistoryFileKind, Path]:
     ledger = inputs_path(path)
     return {
@@ -266,12 +280,14 @@ def _copy_paths(path: Path) -> dict[HistoryFileKind, Path]:
 
 
 def _stage_snapshot(
-    path: Path, snapshot: HistoricalRecordSnapshot, fetch: FetchHistoryPart
+    path: Path, snapshot: HistoricalRecordSnapshot, fetch: FetchHistoryPart | None
 ) -> None:
     digest = sha256(snapshot.model_dump_json().encode()).hexdigest()
     directory = path.parent
-    directory.parent.mkdir(parents=True, exist_ok=True)
     if not directory.exists():
+        if fetch is None:
+            raise WorkspaceTransferConflictError("Previously staged history is missing")
+        directory.parent.mkdir(parents=True, exist_ok=True)
         _fetch_snapshot(path, snapshot, fetch, digest)
     _require_existing_snapshot(path, snapshot, digest)
 
@@ -308,20 +324,55 @@ def _require_existing_snapshot(path: Path, snapshot: HistoricalRecordSnapshot, d
     try:
         if (path.parent / "snapshot.sha256").read_text() == digest:
             paths = _copy_paths(path)
-            for kind, file in snapshot.files.items():
-                with paths[kind].open("rb") as stream:
-                    if file_digest(stream, "sha256").hexdigest() != file.sha256:
-                        break
-            else:
+            if _derived_metadata_matches(path, snapshot) and all(
+                _readonly_sha(paths[kind], file.sha256) for kind, file in snapshot.files.items()
+            ):
                 return
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise WorkspaceTransferConflictError(
             f"Historical record copy for binding {snapshot.source.binding_id} is already staged "
             "without matching evidence"
         ) from exc
     raise WorkspaceTransferConflictError(
         f"Historical record copy for binding {snapshot.source.binding_id} is already staged "
-        "with different content"
+        "with different content or metadata"
+    )
+
+
+def _readonly_sha(path: Path, expected: str) -> bool:
+    if not _readonly_file(path):
+        return False
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest() == expected
+
+
+def _readonly_file(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink() and path.stat().st_mode & 0o222 == 0
+
+
+def _derived_timing(path: Path) -> bytes:
+    timing = TimingRecord.model_validate_json((path.parent / "timing-source.json").read_bytes())
+    stat = path.stat()
+    return (
+        timing.model_copy(
+            update={"device": stat.st_dev, "inode": stat.st_ino, "modified_ns": stat.st_mtime_ns}
+        )
+        .model_dump_json()
+        .encode()
+    )
+
+
+def _derived_metadata_matches(path: Path, snapshot: HistoricalRecordSnapshot) -> bool:
+    if "timing" in snapshot.files:
+        timing = timing_path(path)
+        if not _readonly_file(timing) or timing.read_bytes() != _derived_timing(path):
+            return False
+    if snapshot.fork_floor is None:
+        return True
+    floor = path.with_suffix(".floor")
+    return (
+        _readonly_file(floor)
+        and read_fork_floor(floor, session_id=snapshot.source.session_id) == snapshot.fork_floor
     )
 
 
@@ -330,16 +381,9 @@ def _write_metadata(path: Path, snapshot: HistoricalRecordSnapshot) -> None:
         if kind in snapshot.files:
             file.chmod(0o400)
     if "timing" in snapshot.files:
-        timing = TimingRecord.model_validate_json((path.parent / "timing-source.json").read_bytes())
-        stat = path.stat()
-        timing = timing.model_copy(
-            update={
-                "device": stat.st_dev,
-                "inode": stat.st_ino,
-                "modified_ns": stat.st_mtime_ns,
-            }
-        )
-        write_bytes_atomic(timing_path(path), timing.model_dump_json().encode(), sync_parent=True)
+        timing = timing_path(path)
+        write_bytes_atomic(timing, _derived_timing(path), sync_parent=True)
+        timing.chmod(0o400)
     if snapshot.fork_floor is not None:
         floor_path = path.with_suffix(".floor")
         write_fork_floor(

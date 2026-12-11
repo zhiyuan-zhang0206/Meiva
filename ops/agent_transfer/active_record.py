@@ -14,6 +14,7 @@ from psycopg_pool import ConnectionPool
 
 from base import paths
 from base.agents.history.runtime_locators import PendingRevision, TimelinePending, anchor_digest
+from base.agents.runtime_events.record_publication import copy_record_publication_facts
 from base.db.rows import query_all
 from base.host.atomic_io import fsync_parent
 from base.host.boundary.json_values import is_object_dict
@@ -28,6 +29,7 @@ from ops.rpc_schemas.transfer import (
     HistoricalRecordMove,
     RecordContinuation,
     RecordSourceCut,
+    WorkspaceBundleManifest,
 )
 
 _EMPTY_ANCHOR = sha256(b"").hexdigest()
@@ -353,7 +355,18 @@ def prepare_record_continuation(
     return move.model_copy(update={"continuation": continuation})
 
 
-def install_record_continuation(move: HistoricalRecordMove) -> None:
+def _live_stage_path(target: Path, transfer_id: str) -> Path:
+    return target.with_name(f".{target.name}.transfer-{transfer_id}")
+
+
+def _require_digest(path: Path, expected: str) -> None:
+    if not path.is_file() or _digest(path) != expected:
+        raise WorkspaceTransferConflictError(
+            "Staged active Claude transcript is missing or changed"
+        )
+
+
+def install_record_continuation(move: HistoricalRecordMove, transfer_id: str) -> None:
     continuation = move.continuation
     if continuation is None or continuation.live_sha256 is None:
         return
@@ -361,24 +374,60 @@ def install_record_continuation(move: HistoricalRecordMove) -> None:
     target = Path(continuation.locator)
     expected = continuation.live_sha256
     if target.exists():
-        if _digest(target) != expected:
-            raise WorkspaceTransferConflictError("Target Claude record changed before promotion")
+        _require_digest(target, expected)
         return
-    if _digest(source) != expected:
-        raise WorkspaceTransferConflictError("Staged Claude continuation changed before promotion")
+    _require_digest(source, expected)
     target.parent.mkdir(parents=True, exist_ok=True)
-    with source.open("rb") as original, NamedTemporaryFile(dir=target.parent) as dest:
+    stage = _live_stage_path(target, transfer_id)
+    with (
+        source.open("rb") as original,
+        NamedTemporaryFile(dir=target.parent, delete_on_close=False) as dest,
+    ):
         copyfileobj(original, dest)
         dest.flush()
         fsync(dest.fileno())
-        try:
-            target.hardlink_to(Path(dest.name))
-        except FileExistsError as exc:
-            if _digest(target) != expected:
-                raise WorkspaceTransferConflictError(
-                    "Target Claude record changed during promotion"
-                ) from exc
+        _ = Path(dest.name).replace(stage)
+    fsync_parent(stage)
+    try:
+        target.hardlink_to(stage)
+    except FileExistsError:
+        _require_digest(target, expected)
     fsync_parent(target)
+
+
+def finish_record_continuation(move: HistoricalRecordMove, transfer_id: str) -> None:
+    if move.continuation is not None and move.continuation.live_sha256 is not None:
+        _live_stage_path(Path(move.continuation.locator), transfer_id).unlink(missing_ok=True)
+
+
+def discard_record_stage(home: Path, manifest: WorkspaceBundleManifest) -> None:
+    live = {
+        item.source.session_id
+        for item in manifest.historical_records
+        if item.source.active_claude_epoch is not None
+    }
+    for payload in manifest.harness_transfers:
+        if payload.history_only or payload.harness != "claude_code":
+            continue
+        session = record_from_payload(
+            payload.session_record, source="active Claude transfer cleanup"
+        )
+        if session.session_id not in live:
+            continue
+        cwd = str(paths.workspace_path(home, manifest.agent_id))
+        target = _provider_path(home, session, cwd)
+        stage = _live_stage_path(target, manifest.transfer_id)
+        if stage.exists():
+            if target.exists() and target.samefile(stage):
+                target.unlink()
+            stage.unlink()
+            fsync_parent(stage)
+
+
+def verify_record_continuation(move: HistoricalRecordMove | None) -> None:
+    continuation = move.continuation if move is not None else None
+    if continuation is not None and continuation.live_sha256 is not None:
+        _require_digest(Path(continuation.locator), continuation.live_sha256)
 
 
 def publish_record_continuation(
@@ -436,6 +485,17 @@ def publish_record_continuation(
             end.anchor_digest,
         ),
     )
+
+    statement, params = copy_record_publication_facts(
+        source.binding_id,
+        continuation.new_binding,
+        old_end=source.complete_position,
+        new_floor=start.position,
+        new_end=end.position,
+        new_anchor=end.anchor_digest,
+    )
+    if conn.execute(statement, params).fetchone() != (True,):
+        raise WorkspaceTransferConflictError("The old publication gate is beyond the archive cut")
 
 
 def prepare_current_record(

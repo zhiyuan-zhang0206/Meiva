@@ -93,6 +93,17 @@ def test_antigravity_archive_preserves_reanchors_revocations_and_fork_floor(tmp_
     assert restored_timing is not None
     assert restored_timing.entries == timing.entries
 
+    assert stage_historical_records(tmp_path / "target", _COPY_ID, snapshots, None) == [move]
+    assert move.timing_locator is not None
+    stale_timing = Path(move.timing_locator)
+    stale_timing.chmod(0o600)
+    with pytest.raises(WorkspaceTransferConflictError, match="already staged"):
+        _ = stage_historical_records(tmp_path / "target", _COPY_ID, snapshots, None)
+    stale_timing.chmod(0o400)
+    Path(move.clone_floor_ref).unlink()
+    with pytest.raises(WorkspaceTransferConflictError, match="already staged"):
+        _ = stage_historical_records(tmp_path / "target", _COPY_ID, snapshots, None)
+
 
 def test_codex_archive_can_copy_a_rollout_that_was_compressed_after_binding(tmp_path: Path) -> None:
     plain = tmp_path / "rollout-earlier.jsonl"

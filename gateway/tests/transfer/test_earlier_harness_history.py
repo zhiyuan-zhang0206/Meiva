@@ -11,6 +11,10 @@ from psycopg.types.json import Jsonb
 
 from base import paths
 from base.agents.history.runtime_locators import anchor_digest, source_key
+from base.agents.model.birth_config import (
+    EXTERNAL_PREPARATION_BIRTH_VERSION,
+    EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
+)
 from base.agents.runtime_events.model import key_bytes
 from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
 from gateway.tests.transfer.test_agent_transfer import TwoRunnerCluster, seed_transfer_agent
@@ -308,8 +312,12 @@ def test_active_claude_record_preserves_history_and_continues_with_rewritten_byt
         with_settled_incarnation=False,
     )
     _ = db_conn.execute(
-        "UPDATE agents_meta SET config_overlay=%s WHERE id=%s",
-        (Jsonb({"llm_model": "claude-fable-5-2", "reasoning_effort": "high"}), agent),
+        "UPDATE agents_meta SET config_overlay=%s, birth_config=%s WHERE id=%s",
+        (
+            Jsonb({"llm_model": "claude-fable-5-2", "reasoning_effort": "high"}),
+            Jsonb({EXTERNAL_PREPARATION_BIRTH_VERSION_KEY: EXTERNAL_PREPARATION_BIRTH_VERSION}),
+            agent,
+        ),
     )
     db_conn.commit()
     original_path, original_cwd = _claude_file(cluster.home_a, agent)

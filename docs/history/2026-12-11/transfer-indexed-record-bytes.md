@@ -20,3 +20,10 @@ opens the active binding in the same epoch with the new coordinates. For an
 already-moved active session, the repair proves the seam against the current
 file and preserves that file. A reply or pending locator that cannot be proved
 prevents the cutover.
+
+
+The continuation becomes durable before the placement commit so an interrupted
+promotion leaves a usable locator. The target owns a temporary hard link until
+promotion completes. Abort can remove an uncommitted provider file by inode
+identity. The existing publication gate and candidates commit alongside the
+continuation through the same mechanism as the operator split.

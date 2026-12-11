@@ -44,6 +44,8 @@ from base.host.net.http_dial import get as http_get
 from base.lm.harness.registry import FileSessionRegistry
 from ops.agent_transfer.active_record import (
     active_record_move,
+    discard_record_stage,
+    finish_record_continuation,
     install_record_continuation,
     prepare_current_record,
 )
@@ -73,6 +75,7 @@ from ops.agent_transfer.history import (
     publish_historical_moves,
     read_historical_part,
     stage_historical_records,
+    verify_staged_history,
 )
 from ops.agent_transfer.local_generation import LockedWorkspaceGeneration, lock_workspace_generation
 from ops.agent_transfer.results import TransferResult, lock_placement, require_no_claim
@@ -451,7 +454,9 @@ def import_workspace_op(
             raise WorkspaceTransferConflictError(
                 "Bundle digest does not match the sealed source cut"
             )
+        manifest = local.staged_manifest(ticket.transfer_id, digest=digest, limits=limits)
         if ticket.staging_digest == ticket.bound_staging_digest():
+            verify_staged_history(runner.home, manifest, ticket.historical_moves())
             saved = ticket.response()
             return WorkspaceTransferImportResult(
                 machine=runner.machine,
@@ -459,7 +464,6 @@ def import_workspace_op(
                 files_transferred=saved.files_transferred,
                 bytes_transferred=saved.bytes_transferred,
             )
-        manifest = local.staged_manifest(ticket.transfer_id, digest=digest, limits=limits)
         if manifest is None:
             manifest = local.stage(
                 ticket.transfer_id,
@@ -493,6 +497,8 @@ def import_workspace_op(
         moves = prepare_current_record(
             runner.pool, runner.home, payload.agent_id, moves, manifest.harness_transfers
         )
+        if (current := active_record_move(moves)) is not None:
+            install_record_continuation(current, ticket.transfer_id)
         staged_receipt = receipt.model_dump(mode="json")
         staged_receipt["historical_moves"] = [move.model_dump(mode="json") for move in moves]
         with write_transaction(runner.pool) as conn:
@@ -540,9 +546,6 @@ def promote_workspace_op(
             ticket.transfer_id, expected_generation=ticket.expected_target_generation
         )
         manifest = local.promote(ticket.transfer_id, digest=ticket.source_digest, limits=limits)
-        current = active_record_move(ticket.historical_moves())
-        if current is not None:
-            install_record_continuation(current)
         restored = local.restored_harnesses(ticket.transfer_id)
         for harness_transfer in manifest.harness_transfers:
             if harness_transfer.history_only:
@@ -561,6 +564,8 @@ def promote_workspace_op(
                 )
                 local.record_harness(ticket.transfer_id, harness_transfer.harness)
         import_preparation_journal(runner.home, manifest)
+        if (current := active_record_move(ticket.historical_moves())) is not None:
+            finish_record_continuation(current, ticket.transfer_id)
         local.mark_ready(ticket.transfer_id)
 
 
@@ -668,9 +673,11 @@ def abort_transfer_op(
 ) -> WorkspaceTransferAbortResult:
     with runner.claim(payload, "abort") as (local, ticket):
         if ticket.source_digest is not None:
-            _ = local.staged_manifest(
+            manifest = local.staged_manifest(
                 ticket.transfer_id, digest=ticket.source_digest, limits=limits
             )
+            if manifest is not None:
+                discard_record_stage(runner.home, manifest)
         local.abort(ticket.transfer_id)
     return WorkspaceTransferAbortResult(machine=runner.machine, restored_previous=False)
 
