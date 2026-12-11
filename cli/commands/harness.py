@@ -45,6 +45,8 @@ def cmd_harness_exec(
     opener: AttachmentOpener | None = None,
     stdin: TextIO,
 ) -> int:
+    from meiva.boot import HarnessAttachError
+
     try:
         return _exec(
             file=file,
@@ -54,7 +56,7 @@ def cmd_harness_exec(
             opener=opener,
             stdin=stdin,
         )
-    except (RuntimeError, ValueError, OSError) as exc:
+    except (HarnessAttachError, RuntimeError, ValueError, OSError) as exc:
         print(f"harness: {exc}", file=sys.stderr)
         return 1
 

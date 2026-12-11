@@ -43,7 +43,11 @@ def require_live_registration(
         raise RegistrationError(
             f"harness session {registration.external_session_id} is {registration.status}"
         )
-    if registration.expired(now):
+    try:
+        expired = registration.expired(now)
+    except ValueError as exc:
+        raise RegistrationError("the harness registration has an invalid expiry") from exc
+    if expired:
         raise RegistrationError(
             f"harness session {registration.external_session_id} expired at "
             f"{registration.expires_at}"

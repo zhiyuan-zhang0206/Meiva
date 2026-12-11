@@ -194,8 +194,11 @@ class HarnessAttachment(ExternalAttachment):
             or registration.handle_sha256 != self._registration.handle_sha256
         ):
             registration = None
+        current = require_claimed(registration, agent_id=None, session_id=None)
+        if self._registration.expires_at is not None and current.expires_at is None:
+            raise RegistrationError("the renewed harness registration is missing its expiry")
         return require_live_registration(
-            require_claimed(registration, agent_id=None, session_id=None),
+            current,
             machine=self._machine.name(),
             lineage=process_lineage(self._pid),
             now=self._clock.now(),

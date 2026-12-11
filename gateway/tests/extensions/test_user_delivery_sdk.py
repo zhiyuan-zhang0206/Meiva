@@ -147,6 +147,12 @@ def test_harness_identity_tracks_registration_renewal_and_retirement(
         store.save(replace(registered, expires_at=registered.created_at))
         with pytest.raises(HarnessAttachError, match="expired at"):
             agent_identity.require_agent_id()
+        store.save(replace(registered, expires_at="invalid"))
+        with pytest.raises(HarnessAttachError, match="invalid expiry"):
+            agent_identity.require_agent_id()
+        store.save(replace(registered, expires_at=None))
+        with pytest.raises(HarnessAttachError, match="missing its expiry"):
+            agent_identity.require_agent_id()
         store.save(registered)
         assert agent_identity.require_agent_id() == agent_id
 

@@ -125,6 +125,24 @@ def test_a_refused_attachment_exits_one(capsys: pytest.CaptureFixture[str]) -> N
     assert "already has an external attachment" in capsys.readouterr().err
 
 
+def test_revocation_during_the_script_exits_one(capsys: pytest.CaptureFixture[str]) -> None:
+    attachment = RecordingAttachment()
+    code = cmd_harness_exec(
+        file="-",
+        stdin=io.StringIO(
+            "from meiva.boot import HarnessAttachError\n"
+            "raise HarnessAttachError('the harness registration was retired')\n"
+        ),
+        handle="hx_test",
+        agent_id=None,
+        session_id=None,
+        opener=opener(attachment, []),
+    )
+    assert code == 1
+    assert (attachment.entered, attachment.exited) == (1, 1)
+    assert capsys.readouterr().err == "harness: the harness registration was retired\n"
+
+
 def test_the_parser_binds_the_harness_group() -> None:
     parser = build_parser()
     args = parser.parse_args(
