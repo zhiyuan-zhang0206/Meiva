@@ -1,11 +1,11 @@
 # Completing owner-guarded reservations in one database request
 
 An office runner's reservation held the owner row while PostgreSQL waited
-for the next command. The task was already waiting on the claim-and-COMMIT
-request. The pool had zero waiting clients. The runner had 1,331 bytes
-unacknowledged and the gateway had 729 bytes on the same TCP connection,
-with empty receive queues. A Tailscale ping timed out over its active relay
-path. The second client exchange could extend the database lock even for a
+for the next command. The pool had zero waiting clients. The runner had
+1,331 bytes unacknowledged and the gateway had 729 bytes on the same TCP
+connection, with empty receive queues. A Tailscale ping timed out over its
+active relay path. The later task dump caught the same reservation path
+waiting on the claim-and-COMMIT request. The second client exchange could extend the database lock even for a
 small request.
 
 A simple-protocol query sends the lock, guarded reservation and commit

@@ -280,9 +280,13 @@ def _reserve_sql(condition: sql.Composable | None = None) -> sql.Composed:
         ).format(condition=condition)
         authorized = sql.SQL("EXISTS (SELECT 1 FROM admitted) AND ")
         result = sql.SQL(
-            "SELECT admitted.id IS NOT NULL, reserved.* FROM (VALUES (1)) request(n) "
+            "SELECT admitted.id IS NOT NULL, {columns} FROM (VALUES (1)) request(n) "
             "LEFT JOIN admitted ON TRUE LEFT JOIN reserved ON TRUE "
             "ORDER BY reserved.created_at, reserved.id"
+        ).format(
+            columns=sql.SQL(", ").join(
+                sql.Identifier("reserved", column) for column in _COLUMNS.split(",")
+            )
         )
     return _RESERVE_BATCH_SQL.format(
         admission=admission,
