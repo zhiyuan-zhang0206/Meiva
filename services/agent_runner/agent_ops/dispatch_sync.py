@@ -95,7 +95,7 @@ async def _prepare_transferred_external(
             frozen = await read_frozen_seed(conn, home, agent_id, transfer_target=machine)
             if frozen is not None:
                 _ = await install_frozen_seed(conn, frozen)
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         raise WorkspaceTransferConflictError(
             f"agent {agent_id} requires verified preparation before launch: {exc}"
         ) from exc

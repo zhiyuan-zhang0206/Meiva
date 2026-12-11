@@ -1,13 +1,13 @@
 exports = ["check_worktree_remove.py", "onboarding", "release"]
 
 [uses]
-"tests" = ["admission_run.py", "guard_editable_venv.py", "host_memory_sample.py", "observability_keep.py", "run_with_token.py", "set_schedule_owner.py", "update_schedule_script.py", "watchdog_sentinel.py"]
+"tests" = ["admission_run.py", "guard_editable_venv.py", "host_memory_sample.py", "import_external_preparation.py", "observability_keep.py", "run_with_token.py", "set_schedule_owner.py", "update_schedule_script.py", "watchdog_sentinel.py"]
 
 [external]
 "update_schedule_script.py" = "compiles a user-written schedule script before replacing the stored copy"
 
 [roots]
-"import_external_preparation.py" = { kinds = ["argv", "environ"], why = "Offline import CLI reads the explicitly selected database DSN and passes a frozen seed and the supplied home to the fenced importer" }
+"import_external_preparation.py" = { kinds = ["argv", "environ", "home", "settings"], why = "The offline importer chooses its explicit database and verifies the running local unit before repairing a retained lease" }
 "observability_keep.py" = { kinds = ["argv"], why = "Read-only operator advice CLI: the `__main__` guard reads argv[1:] once and hands it to main, which runs `git diff` between the two named commits and prints the verdict" }
 "recover_background_notices.py" = { kinds = ["argv", "clock"], why = "Host-local recovery CLI reads its explicit path/budget arguments and stamps the health-check attempt time; no daemon or remote polling" }
 "admission_run.py" = { kinds = ["argv", "home"], why = "host admission wrapper CLI passthrough runner reads its command line (argv) once and resolves admission home, as the process entry" }

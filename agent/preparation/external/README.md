@@ -84,6 +84,7 @@ Its export mode samples an idle agent with no write lease in a read-only
 transaction. Review the proposed seed before applying it.
 
 ```sh
+umask 077
 python -m scripts.host_ops.import_external_preparation --export-agent 123 --home "$MEIVA_HOME" > seed.json
 python -m scripts.host_ops.import_external_preparation seed.json --home "$MEIVA_HOME"
 ```
@@ -104,7 +105,8 @@ reasoning and tool activity in that epoch's preparation state.
 For an idle agent halted with `preparation_import_required` that still carries
 a write lease, run both commands on its current runner with
 `--repair-halted-on MACHINE`. This mode requires the SQL store, a readable
-checkpoint, the durable halt and no provider registration. The importer
+checkpoint, the durable halt and no provider registration. The command verifies
+the local agent host and its PID file before using its home for that check. The importer
 rechecks the observed halt and lease under the owner lock. It installs the
 receipt and clears the halt in one transaction while keeping the lease and
 pending work.
@@ -113,10 +115,17 @@ A transfer clears the source write lease at placement cutover. Before publishing
 the destination wake, the target uses the installed journal or a current
 activation proof when available. For a legacy epoch with a readable frozen
 checkpoint, the destination installs the same verified receipt as the offline
-importer. If the checkpoint requires review, complete the verified import
+importer. If the checkpoint is missing or requires review, complete the verified import
 on the current runner and retry the transfer with its original operation key.
 Absence of a checkpoint at the destination does not prove that the source
 provider history was empty.
+
+The importer archives six historical plugin-private channels in the activation
+receipt. The code plugin's injected hashes, paths and compaction bookmark
+record which context files were surfaced. The retired SDK reminder's set
+records which hints had already fired. The retired memory write check stores
+paths of pending checks. Only empty memory queues qualify. The retained
+checkpoint and provider transcript still own the original history.
 
 Provider SDK attachment validates its registration and loads the pinned
 configuration directly from the agent metadata. Native attachment state and

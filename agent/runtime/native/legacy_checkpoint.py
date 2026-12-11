@@ -9,7 +9,7 @@ import psycopg
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import DictRow, TupleRow, dict_row
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from agent.preparation.external import (
     FrozenPreparation,
@@ -27,6 +27,12 @@ from base.host.boundary.untyped import object_mapping
 _PANEL_CHANNELS = frozenset(
     ("meiva_to_user__panel_written", "meiva_to_user__last_seen_compact", "meiva_to_user__reminded")
 )
+_CODE_BOOKMARK = "meiva_code__last_seen_compact"
+_STRING_SETS = frozenset(
+    ("meiva_code__injected_hashes", "meiva_code__injected_paths", "meiva_sdk_reminder__reminded")
+)
+_EMPTY_QUEUES = frozenset(("meiva_memory__personal_notes", "meiva_memory__shared_notes"))
+_STRING_SET = TypeAdapter[set[str] | frozenset[str]](set[str] | frozenset[str])
 
 
 def _channel(value: object) -> Mapping[str, object]:
@@ -39,17 +45,33 @@ def _channel(value: object) -> Mapping[str, object]:
     raise ValueError("historical preparation channel is unreadable")
 
 
-def _require_reviewed_channels(channels: Mapping[str, object]) -> None:
+def _discarded_checkpoint_channels(
+    channels: Mapping[str, object],
+) -> dict[str, int | tuple[str, ...]]:
     if channels.get("harness_inputs"):
         raise ValueError("the frozen checkpoint still has unresolved synthetic provider inputs")
-    private_channels = sorted(
+    private_channels = (
         name
         for name in channels
         if "__" in name and not name.startswith(("__", "branch:")) and name not in _PANEL_CHANNELS
     )
-    if private_channels:
-        names = ", ".join(private_channels)
-        raise ValueError(f"plugin-private checkpoint channels need review: {names}")
+    return {name: _discarded_value(name, channels[name]) for name in sorted(private_channels)}
+
+
+def _discarded_value(name: str, value: object) -> int | tuple[str, ...]:
+    if name == _CODE_BOOKMARK:
+        if type(value) is not int or value < 0:
+            raise ValueError(f"invalid checkpoint compaction bookmark: {name}")
+        return value
+    if name not in _STRING_SETS and name not in _EMPTY_QUEUES:
+        raise ValueError(f"plugin-private checkpoint channel needs review: {name}")
+    try:
+        strings = tuple(sorted(_STRING_SET.validate_python(value, strict=True)))
+    except ValidationError as exc:
+        raise TypeError(f"expected a string set in checkpoint channel: {name}") from exc
+    if name in _EMPTY_QUEUES and strings:
+        raise ValueError(f"pending memory checks in checkpoint channel need review: {name}")
+    return strings
 
 
 def _normalize(
@@ -58,7 +80,7 @@ def _normalize(
     *,
     recorded_reply: bool,
 ) -> LegacyPreparationSeed:
-    _require_reviewed_channels(channels)
+    discarded_channels = _discarded_checkpoint_channels(channels)
     panel = {
         name.removeprefix("meiva_to_user__"): value
         for name, value in channels.items()
@@ -70,6 +92,7 @@ def _normalize(
             "agent_id": seed.agent_id,
             "epoch": seed.epoch,
             "checkpoint_id": seed.checkpoint_id,
+            "discarded_channels": discarded_channels,
             "compact_version": _channel(channels.get("compact")).get("version", 0),
             "memory": _channel(channels["memory"]) if "memory" in channels else None,
             "panel": {"panel_written": False, "last_seen_compact": 0, "reminded": [], **panel}

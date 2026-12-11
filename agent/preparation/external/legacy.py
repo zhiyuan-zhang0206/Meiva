@@ -17,7 +17,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.preparation import HookState
 from base.db.protocols import AsyncConnectionLike
 
-from .model import Activation, State
+from .model import Activation, DiscardedCheckpointChannels, State
 from .store import PreparationJournal, Store, active_preparation_epoch
 
 
@@ -49,6 +49,7 @@ class LegacyPreparationSeed(BaseModel):
     panel: LegacyPanel | None = None
     skills: LegacySkills | None = None
     has_assistant_reply: bool = False
+    discarded_channels: DiscardedCheckpointChannels = Field(default_factory=dict)
 
     def state(self) -> State:
         hooks: list[HookState] = []
@@ -94,7 +95,7 @@ class LegacyPreparationSeed(BaseModel):
                 )
             )
         if self.checkpoint_id is None and (
-            self.compact_version or hooks or self.has_assistant_reply
+            self.compact_version or hooks or self.has_assistant_reply or self.discarded_channels
         ):
             raise ValueError("a nonempty historical preparation seed requires its checkpoint ID")
         return State(
@@ -151,7 +152,10 @@ async def import_legacy_preparation(
     digest = sha256(TypeAdapter(State).dump_json(incoming)).hexdigest()
     if state.activation is not None:
         if (state.activation.source_kind, state.activation.source_id) == (source_kind, source_id):
-            if state.activation.source_digest != digest:
+            if (
+                state.activation.source_digest != digest
+                or state.activation.discarded_channels != seed.discarded_channels
+            ):
                 raise ValueError("legacy preparation contents disagree with its frozen receipt")
             await clear_preparation_import_halt(conn, seed.agent_id)
             return False
@@ -162,7 +166,11 @@ async def import_legacy_preparation(
         replace(
             incoming,
             activation=Activation(
-                source_kind, source_id, await store.unresolved_attempts(), digest
+                source_kind,
+                source_id,
+                await store.unresolved_attempts(),
+                digest,
+                discarded_channels=seed.discarded_channels,
             ),
         )
     )

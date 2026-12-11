@@ -157,7 +157,7 @@ async def sample_frozen_preparation(
             return None
         checkpoint = await _latest_checkpoint(conn, agent_id)
         if transfer_target is not None and checkpoint is None:
-            return None
+            raise ValueError("legacy transfer requires a verified frozen checkpoint before launch")
         seed = LegacyPreparationSeed(
             agent_id=agent_id, epoch=epoch, checkpoint_id=checkpoint, compact_version=0
         )

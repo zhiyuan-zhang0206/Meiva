@@ -15,3 +15,10 @@ destination can sample the verified legacy checkpoint after promotion and
 install a receipt before launch makes the moved agent runnable. A successful
 import and a replay share the receipt. History bindings and provider
 transcripts keep their existing transfer owners.
+
+The legacy Antigravity checkpoint carried code deduplication counters, one key
+from the retired SDK reminder and two empty memory write-check queues. The
+queues would carry unfinished work if nonempty. The importer therefore accepts
+only the six inspected field names with their known types, requires both queues
+to be empty when present, and records their original values beside the
+checkpoint ID in the activation receipt.

@@ -13,6 +13,32 @@ import psycopg
 
 from agent.preparation.external import LegacyPreparationSeed, install_frozen_seed
 from agent.runtime.native.legacy_checkpoint import read_frozen_seed
+from base.cluster.machine.configured import ConfiguredMachineIdentity
+from base.config import ConfigBoot
+from base.daemon.endpoints import ServiceEndpoints
+from base.daemon.health import probe_daemon_identity
+from base.paths import run_dir
+from base.paths.home import resolve_meiva_home
+
+
+def require_local_repair_runner(home: Path, machine: str) -> Path:
+    installed_home = resolve_meiva_home()
+    if home.resolve() != installed_home.resolve():
+        raise ValueError("repair home must match the current runner's configured Meiva home")
+    config = ConfigBoot()
+    identity = ConfiguredMachineIdentity(config)
+    if identity.name() != machine or "agent-runner" not in identity.role():
+        raise ValueError("repair must run on the named current agent runner")
+    endpoint = ServiceEndpoints.from_boot(config, runtime=run_dir(installed_home)).of("agent_host")
+    health = probe_daemon_identity(
+        endpoint.name,
+        endpoint.healthz_url(),
+        pidfile=endpoint.pidfile,
+        expected_home=installed_home,
+    )
+    if not health.alive:
+        raise ValueError(f"could not verify the local agent host for repair: {health.detail}")
+    return installed_home
 
 
 async def _export(dsn: str, home: Path, agent_id: int, *, repair_halted_on: str | None) -> None:
@@ -57,16 +83,17 @@ def main(argv: Sequence[str], *, dsn: str | None) -> int:
     _ = parser.parse_args(argv, namespace=args)
     if not dsn:
         parser.error("MEIVA_DB_URL must name the explicitly selected database")
+    home = args.home
+    if args.repair_halted_on is not None:
+        home = require_local_repair_runner(home, args.repair_halted_on)
     if args.export_agent is not None:
-        asyncio.run(
-            _export(dsn, args.home, args.export_agent, repair_halted_on=args.repair_halted_on)
-        )
+        asyncio.run(_export(dsn, home, args.export_agent, repair_halted_on=args.repair_halted_on))
         return 0
     if args.seed is None:
         parser.error("a seed file is required for import")
     seed = LegacyPreparationSeed.model_validate_json(args.seed.read_bytes())
     changed = asyncio.run(
-        import_frozen_seed(dsn, args.home, seed, repair_halted_on=args.repair_halted_on)
+        import_frozen_seed(dsn, home, seed, repair_halted_on=args.repair_halted_on)
     )
     print(
         f"agent {seed.agent_id} epoch {seed.epoch}: {'imported' if changed else 'already imported'}"
