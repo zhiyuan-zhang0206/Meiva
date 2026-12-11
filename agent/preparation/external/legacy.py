@@ -1,13 +1,18 @@
 # meiva:link agent/preparation/external/README.md
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import datetime
 from hashlib import sha256
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from base.agents.incarnation.write_lease import lock_owner
-from base.agents.recovery.breaker import clear_preparation_import_halt
+from base.agents.recovery.breaker import (
+    HALT_REASON_PREPARATION_IMPORT,
+    clear_preparation_import_halt,
+)
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.preparation import HookState
 from base.db.protocols import AsyncConnectionLike
@@ -97,19 +102,45 @@ class LegacyPreparationSeed(BaseModel):
         )
 
 
-async def import_legacy_preparation(
-    conn: AsyncConnectionLike, seed: LegacyPreparationSeed, *, journal: PreparationJournal
+@dataclass(frozen=True)
+class HaltedRuntime:
+    lease_id: UUID | None
+    halted_at: datetime
+
+
+async def _require_import_owner(
+    conn: AsyncConnectionLike, seed: LegacyPreparationSeed, halted: HaltedRuntime | None
 ) -> bool:
-    if (journal.agent_id, journal.epoch) != (seed.agent_id, seed.epoch):
-        raise ValueError("legacy preparation journal must match the frozen seed")
     row = await lock_owner(conn, seed.agent_id)
-    if row is None or row.status == "running" or row.lease_id is not None:
-        raise ValueError("legacy preparation import requires an idle agent with no active writer")
+    lease = halted.lease_id if halted is not None else None
+    if row is None or row.status != "idling" or row.lease_id != lease:
+        raise ValueError("legacy preparation import requires the expected idle owner")
     if Harness(row.harness) is Harness.MEIVA:
         raise ValueError("legacy preparation import requires an External agent")
     epoch, expanded = await active_preparation_epoch(conn, seed.agent_id)
     if epoch != seed.epoch:
         raise ValueError("legacy preparation seed requires the current External epoch")
+    if halted is not None:
+        halt = await conn.execute(
+            "SELECT 1 FROM agents_meta WHERE id=%s AND last_permanent_reject_reason=%s "
+            "AND recovery_halted_at=%s",
+            (seed.agent_id, HALT_REASON_PREPARATION_IMPORT, halted.halted_at),
+        )
+        if not expanded or await halt.fetchone() is None:
+            raise ValueError("preparation repair requires the same durable halt and SQL store")
+    return expanded
+
+
+async def import_legacy_preparation(
+    conn: AsyncConnectionLike,
+    seed: LegacyPreparationSeed,
+    *,
+    journal: PreparationJournal,
+    halted: HaltedRuntime | None = None,
+) -> bool:
+    if (journal.agent_id, journal.epoch) != (seed.agent_id, seed.epoch):
+        raise ValueError("legacy preparation journal must match the frozen seed")
+    expanded = await _require_import_owner(conn, seed, halted)
     store = Store(conn, postgres=expanded, journal=journal)
     state = await store.state()
     source_kind: Literal["checkpoint", "empty_history"] = (

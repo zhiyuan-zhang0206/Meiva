@@ -1,4 +1,4 @@
-exports = ["checkpoint.py", "execution.py", "graph_hooks.py", "seal.py", "session.py", "turn.py"]
+exports = ["checkpoint.py", "execution.py", "graph_hooks.py", "legacy_checkpoint.py", "seal.py", "session.py", "turn.py"]
 
 [uses]
 "checkpoint.py" = ["seal.py"]
