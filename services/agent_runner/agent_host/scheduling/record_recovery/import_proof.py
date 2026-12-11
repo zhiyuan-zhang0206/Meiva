@@ -5,7 +5,7 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from io import BufferedReader
-from itertools import islice, pairwise, tee, zip_longest
+from itertools import chain, islice, pairwise, tee, zip_longest
 from pathlib import Path
 from typing import Self
 
@@ -234,6 +234,7 @@ class _SettledRows:
     legacy: _LegacyPositions
     old_cut: SourceCut
     pending_digests: Collection[str]
+    floor_shift: int
     found_witness: bool = False
     prefix_proved: bool = True
     observed_digests: set[str] = field(default_factory=set)
@@ -241,7 +242,11 @@ class _SettledRows:
 
     @classmethod
     def from_witnesses(
-        cls, request: ReanchorRequest, witnesses: Collection[RowWitness], inherited: SourceCut
+        cls,
+        request: ReanchorRequest,
+        witnesses: Collection[RowWitness],
+        inherited: SourceCut,
+        floor_shift: int,
     ) -> "_SettledRows":
         locations = {(row.content_digest, row.source_offset) for row in witnesses}
         counts = Counter(digest for digest, _ in locations)
@@ -263,6 +268,7 @@ class _SettledRows:
             _LegacyPositions.from_witnesses(witnesses),
             request.cursor,
             request.pending_digests,
+            floor_shift,
         )
 
     def learn(self, line: _LocatedLine, identity: str | None) -> None:
@@ -275,8 +281,8 @@ class _SettledRows:
         digest = row.content_digest
         self.prefix_proved = (
             self.prefix_proved
-            and line.cut.position <= self.old_cut.position
-            and (digest, line.start) in self.locations
+            and line.cut.position - self.floor_shift <= self.old_cut.position
+            and (digest, line.start - self.floor_shift) in self.locations
         )
         if line.bookkeeping:
             return
@@ -296,19 +302,20 @@ class _SettledRows:
         self, line: _LocatedLine, following: _LocatedLine, after: _LocatedLine, identity: str
     ) -> None:
         row = line.candidate
+        old_start = line.start - self.floor_shift
         if (
             row is None
             or not self.prefix_proved
-            or (row.content_digest, line.start) in self.locations
+            or (row.content_digest, old_start) in self.locations
         ):
             return
         if (
             identity in self.by_id
             or row.content_digest in self.by_digest
-            or (witness := self.legacy.witnesses.get(line.start)) is None
+            or (witness := self.legacy.witnesses.get(old_start)) is None
         ):
             return
-        next_offset = self.legacy.following.get(line.start)
+        next_offset = self.legacy.following.get(old_start)
         next_witness = _following_step(row, following, next_offset, self.locations)
         if next_witness is None or next_offset is None:
             return
@@ -429,7 +436,7 @@ class _SequentialBatch:
         if (
             self.diverged
             and previous is not None
-            and previous.source_offset >= self.anchor.position
+            and previous.source_offset >= self.anchor.position - settled.floor_shift
             and previous.content_digest == row.content_digest
         ):
             _ = self.moves.setdefault(
@@ -472,23 +479,23 @@ def reanchor_record(
 ) -> tuple[FileBatch, dict[str, SourceCandidate]]:
     with file_snapshot(path) as (handle, stamp):
         inherited = _inherited_prefix(path, request, budget)
-        settled = _SettledRows.from_witnesses(request, witnesses, inherited)
-        floor = SourceCut(request.floor[0], 0, request.floor[1])
-        lines = _owned_lines(handle, request, budget, harness)
+        floor, relocated = _prove_epoch_floor(handle, request, harness, witnesses, budget)
+        settled = _SettledRows.from_witnesses(
+            request, witnesses, inherited, floor.position - request.floor[0]
+        )
+        lines = _owned_lines(handle, floor, budget, harness)
         for line, following, after in _with_following_lines(lines):
-            if line.start == floor.position:
-                floor = replace(floor, ordinal=line.cut.ordinal - 1)
             identity = record_identity(harness, line.candidate.data) if line.candidate else None
             if harness == "antigravity" and following and after and identity:
                 settled.learn_antigravity_revision(line, following, after, identity)
             settled.learn(line, identity)
         if not settled.found_witness:
             raise SourceUnprovenError("no committed source row proves the rewritten source")
-        selected = _SequentialBatch(floor, floor)
-        for line in _owned_lines(handle, request, budget, harness):
+        selected = _SequentialBatch(floor, floor, diverged=relocated)
+        for line in _owned_lines(handle, floor, budget, harness):
             identity = record_identity(harness, line.candidate.data) if line.candidate else None
             selected.observe(line, identity, settled, budget)
-    return _finish_reanchor(request, selected, settled, stamp, reason)
+    return _finish_reanchor(request, selected, settled, stamp, reason, floor if relocated else None)
 
 
 def _with_following_lines(
@@ -517,6 +524,7 @@ def _finish_reanchor(
     settled: _SettledRows,
     stamp: tuple[int, int, int, int, int],
     reason: str,
+    relocated_floor: SourceCut | None,
 ) -> tuple[FileBatch, dict[str, SourceCandidate]]:
     cut = selected.cut
     if cut.position < request.handoff_end:
@@ -531,6 +539,7 @@ def _finish_reanchor(
         reason,
         (*facts, *selected.aliases),
         tuple(selected.moves.values()),
+        relocated_floor,
     )
     batch = FileBatch(
         cut,
@@ -543,26 +552,115 @@ def _finish_reanchor(
     return batch, selected.pending
 
 
-def _owned_lines(
-    handle: BufferedReader, request: ReanchorRequest, budget: ReadBudget, harness: str
-) -> Iterator[_LocatedLine]:
+def _prove_epoch_floor(
+    handle: BufferedReader,
+    request: ReanchorRequest,
+    harness: str,
+    witnesses: Collection[RowWitness],
+    budget: ReadBudget,
+) -> tuple[SourceCut, bool]:
+    offset, digest = request.floor
+    if offset == 0:
+        return ZERO_CUT, False
+    lines = _raw_lines(handle, ZERO_CUT, budget)
+    for _start, cut, _raw in lines:
+        if cut.position >= offset:
+            break
+    else:
+        raise SourceUnprovenError("the epoch floor is beyond the last complete row")
+    if cut.position == offset and cut.anchor_digest == digest:
+        return cut, False
+    if (
+        harness == "antigravity"
+        and offset == request.inherited_end == request.handoff_end
+        and _rewritten_floor_matches(handle, lines, request, cut.ordinal, witnesses, budget)
+    ):
+        return cut, True
+    raise SourceUnprovenError("the rewritten record does not prove its epoch floor")
+
+
+def _rewritten_floor_matches(
+    handle: BufferedReader,
+    lines: Iterator[tuple[int, SourceCut, bytes]],
+    request: ReanchorRequest,
+    floor_ordinal: int,
+    witnesses: Collection[RowWitness],
+    budget: ReadBudget,
+) -> bool:
+    known = {(w.source_offset, w.content_digest) for w in witnesses}
+    first, second = next(lines, None), next(lines, None)
+    if first is None or second is None:
+        return False
+    pair = (first[2], second[2])
+    floor = request.floor[0]
+    second_start = floor + len(pair[0])
+    after_pair = second_start + len(pair[1])
+    if after_pair > request.cursor.position:
+        return False
+    if (floor, sha256(pair[0]).hexdigest()) not in known or (
+        second_start,
+        sha256(pair[1]).hexdigest(),
+    ) not in known:
+        return False
+    matched = _matches_sealed_range(
+        chain(pair, (raw for _, _, raw in lines)),
+        SourceCut(floor, floor_ordinal, request.floor[1]),
+        request.cursor,
+    )
+    _require_unique_floor_pair(handle, budget, pair)
+    return matched
+
+
+def _matches_sealed_range(rows: Iterator[bytes], floor: SourceCut, saved: SourceCut) -> bool:
+    cut = floor
+    for raw in rows:
+        cut = _extend_line(cut, raw)
+        if cut.position >= saved.position:
+            return cut == saved
+    return False
+
+
+def _require_unique_floor_pair(
+    handle: BufferedReader, budget: ReadBudget, pair: tuple[bytes, bytes]
+) -> None:
     _ = handle.seek(0)
-    cursor = ZERO_CUT
-    floor, floor_digest = request.floor
-    floor_proved = floor == 0
+    matches = (rows for rows in pairwise(_complete_lines(handle, budget)) if rows == pair)
+    if next(matches, None) is None:
+        raise SourceUnprovenError("the proved Antigravity epoch floor changed during recovery")
+    if next(matches, None) is not None:
+        raise AmbiguousRecordDigestError("replayed Antigravity epoch floor witnesses")
+
+
+def _owned_lines(
+    handle: BufferedReader, floor: SourceCut, budget: ReadBudget, harness: str
+) -> Iterator[_LocatedLine]:
+    for start, cut, raw in _raw_lines(handle, floor, budget):
+        yield _decode_line(start, cut, raw, harness)
+
+
+def _raw_lines(
+    handle: BufferedReader, cursor: SourceCut, budget: ReadBudget
+) -> Iterator[tuple[int, SourceCut, bytes]]:
+    _ = handle.seek(cursor.position)
+    for raw in _complete_lines(handle, budget):
+        start = cursor.position
+        cursor = _extend_line(cursor, raw)
+        yield start, cursor, raw
+
+
+def _extend_line(cut: SourceCut, raw: bytes) -> SourceCut:
+    return SourceCut(
+        cut.position + len(raw), cut.ordinal + 1, extend_jsonl_anchor(cut.anchor_digest, raw)
+    )
+
+
+def _complete_lines(handle: BufferedReader, budget: ReadBudget) -> Iterator[bytes]:
     while raw := handle.readline(budget.single_row_bytes + 1):
         if len(raw) > budget.single_row_bytes:
             raise SourceUnprovenError("a re-anchor search row exceeds the read budget")
         if not raw.endswith(b"\n"):
             break
-        start = cursor.position
-        cursor = SourceCut(
-            start + len(raw), cursor.ordinal + 1, extend_jsonl_anchor(cursor.anchor_digest, raw)
-        )
-        if cursor.position == floor:
-            floor_proved = cursor.anchor_digest == floor_digest
-        if floor_proved and start >= floor:
-            yield _decode_line(start, cursor, raw, harness)
+        yield raw
 
 
 def _decode_line(start: int, cursor: SourceCut, raw: bytes, harness: str) -> _LocatedLine:

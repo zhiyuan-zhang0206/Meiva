@@ -218,7 +218,9 @@ async def relocate_record_offsets(conn: AsyncConnection, prepared: PreparedSourc
     if repair is None:
         return 0
     coordinates = _RecordCoordinates(
-        prepared.binding.binding_id, repair.anchor.position, repair.moves
+        prepared.binding.binding_id,
+        repair.first_unproved(prepared.watermark.epoch_start),
+        repair.moves,
     )
     await _stage_repaired_witnesses(conn, coordinates, repair.recovered_facts)
     if repair.anchor == prepared.watermark.cut:
