@@ -138,18 +138,23 @@ async def bindings_for(conn: AsyncConnection, agent_id: int, machine: str) -> li
     )
 
 
+SOURCE_WATERMARK_COLUMNS = sql.SQL("""
+    w.binding_id,w.source_kind,w.source_identity,w.locator,w.record_revision,w.epoch_start,
+    w.legacy_settled_cut,w.handoff_end,w.range_end,w.complete_position,w.ordinal,w.anchor_digest,
+    w.pending_refs,w.settled_keys,w.seal_id,w.observation,w.start_anchor_digest,
+    w.handoff_anchor_digest,w.end_anchor_digest
+""")
+
+
 async def sources_for(conn: AsyncConnection, binding_ids: list[UUID]) -> list[SourceWatermark]:
     return await aquery_all(
         conn,
         SourceWatermark,
-        """
-        SELECT binding_id,source_kind,source_identity,locator,record_revision,epoch_start,
-               legacy_settled_cut,handoff_end,range_end,complete_position,ordinal,anchor_digest,
-               pending_refs,settled_keys,seal_id,observation,start_anchor_digest,
-               handoff_anchor_digest,end_anchor_digest
-        FROM runtime_source_watermarks
-        WHERE binding_id=ANY(%s) ORDER BY source_kind DESC
-        """,
+        sql.SQL("""
+            SELECT {}
+            FROM runtime_source_watermarks w
+            WHERE w.binding_id=ANY(%s) ORDER BY w.source_kind DESC
+        """).format(SOURCE_WATERMARK_COLUMNS),
         (binding_ids,),
     )
 

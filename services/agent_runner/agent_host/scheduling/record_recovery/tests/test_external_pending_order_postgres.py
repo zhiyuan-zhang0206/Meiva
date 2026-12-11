@@ -219,6 +219,55 @@ async def test_claude_input_leaves_pending_after_ack_and_record_seal(
     assert states == [("done",)] * (1 + len(peers))
 
 
+async def test_cancelled_record_seal_leaves_cut_and_replays_input_once(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+) -> None:
+    agent = _create_external_agent(db_conn)
+    owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
+    assert owner is not None
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner, harness=Harness.CLAUDE_CODE)
+    record = tmp_path / "claude.jsonl"
+    (inbound,) = _stage_record_inputs(db_conn, agent, record, merged=False)
+    [claim] = await reserve_head_batch(ctx, agent, direct=True)
+    assert claim.id == inbound
+    _ = await mark_input_group(ctx, agent, [inbound], _PRIMARY, direct=True)
+    assert await commit_handed(
+        ctx, agent, [replace(Handed.from_claim(claim), key=_PRIMARY)], direct=True
+    ) == {inbound}
+    worker = await _recovery(aops_pool, ctx, record)
+    (source,) = await worker.scanner.prepare(owner, _MACHINE)
+
+    async def expire(
+        conn: psycopg.AsyncConnection,
+        prepared: PreparedSource,
+        fresh: tuple[SourceCandidate, ...],
+    ) -> tuple[str, ...]:
+        assert fresh
+        pending = await stage_refresh(conn, prepared, fresh)
+        deadline.reschedule(asyncio.get_running_loop().time())
+        _ = await asyncio.Event().wait()
+        return pending
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(None) as deadline:
+            _ = await worker.scanner.store.seal(owner, source, uuid4(), reduce=expire)
+
+    assert db_conn.execute(
+        "SELECT complete_position FROM runtime_source_watermarks WHERE binding_id=%s",
+        (source.binding.binding_id,),
+    ).fetchone() == (0,)
+    assert db_conn.execute(
+        "SELECT count(*) FROM runtime_source_facts WHERE binding_id=%s",
+        (source.binding.binding_id,),
+    ).fetchone() == (0,)
+    db_conn.commit()
+
+    await worker.recover(owner, _MACHINE)
+    await worker.recover(owner, _MACHINE)
+    _assert_projected_input(db_conn, agent, inbound)
+    assert list_pending_inbounds(db_conn, agent) == []
+
+
 @pytest.mark.parametrize("context_changed", [False, True])
 async def test_claude_seal_keeps_one_picked_up_input(
     db_conn: psycopg.Connection,

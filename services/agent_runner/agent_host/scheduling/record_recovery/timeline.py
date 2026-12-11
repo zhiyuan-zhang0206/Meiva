@@ -32,7 +32,7 @@ from base.agents.runtime_events.model import (
 )
 from base.agents.runtime_events.pending_publication import (
     PublicationResolution,
-    remember_pending_publication,
+    remember_pending_publications,
     resolve_pending_publications,
 )
 from base.agents.runtime_events.record_publication import (
@@ -226,7 +226,7 @@ class RecordTimeline:
     ) -> PublicationResolution:
         if not boundary.admission:
             return PublicationResolution()
-        await settlement.remember_publications(conn, binding.binding_id)
+        await remember_pending_publications(conn, binding.binding_id, settlement.unattributed)
         return await resolve_pending_publications(
             conn,
             binding.binding_id,
@@ -415,18 +415,6 @@ class RecordSettlement:
     def configure_publication(self, boundary: RecordPublicationBoundary, floor: int) -> None:
         if boundary.admission:
             self.publication_floor = floor
-
-    async def remember_publications(self, conn: AsyncConnection, binding_id: UUID) -> None:
-        for intent, offset, text_digest in self.unattributed:
-            if intent.source_key is not None:
-                await remember_pending_publication(
-                    conn,
-                    binding_id,
-                    intent.source_key,
-                    intent.business_key,
-                    offset,
-                    text_digest,
-                )
 
     def attribute_reply(
         self,
