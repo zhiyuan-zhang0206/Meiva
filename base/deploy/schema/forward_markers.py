@@ -178,6 +178,19 @@ RETIRE_LEGACY_AGENT_SETTINGS = "20261201T010000_retire-legacy-agent-settings"
 
 FORWARD_MIGRATIONS: tuple[ForwardMigration, ...] = (
     ForwardMigration(
+        name="20261211T110358_runtime-source-facts-offset-index",
+        dependencies=frozenset({"20261129T225515_runtime-record-bindings"}),
+        sql_sha256="ef2e44e0f3cda321686db016f308af2a2f60f5c3141611722e8dcafb8cdbb730",
+        compatible_release=None,
+        verify="SELECT to_regclass('public.runtime_source_facts') IS NOT NULL",
+        index=ConcurrentIndex(
+            schema="public",
+            name="runtime_source_facts_binding_offset_idx",
+            definition="CREATE INDEX runtime_source_facts_binding_offset_idx ON public.runtime_source_facts USING btree (binding_id, source_offset)",
+            lock_timeout_ms=500,
+        ),
+    ),
+    ForwardMigration(
         name="20261210T224342_notification-outbox-pending-index",
         dependencies=frozenset({RESET_ANCHOR}),
         sql_sha256="78d53a9e94d1dc1529c6166d9df6e9e25b0da5123f0c2646cc7accacdd12c06b",

@@ -386,6 +386,8 @@ CREATE TABLE runtime_source_facts (
         REFERENCES public.runtime_source_watermarks (binding_id, source_kind) ON DELETE CASCADE
 );
 
+CREATE INDEX runtime_source_facts_binding_offset_idx ON public.runtime_source_facts USING btree (binding_id, source_offset);
+
 CREATE TABLE public.runtime_record_input_bindings (
     binding_id UUID NOT NULL REFERENCES public.runtime_record_bindings(binding_id) ON DELETE CASCADE,
     key TEXT NOT NULL,
@@ -2475,6 +2477,7 @@ INSERT INTO schema_migrations (name) VALUES ('20261130T064808_runtime-timeline-i
 INSERT INTO schema_migrations (name) VALUES ('20261130T064809_runtime-publication-reference');
 INSERT INTO schema_migrations (name) VALUES ('20261130T064810_runtime-publication-reference-feed-index');
 INSERT INTO schema_migrations (name) VALUES ('20261210T224342_notification-outbox-pending-index');
+INSERT INTO schema_migrations (name) VALUES ('20261211T110358_runtime-source-facts-offset-index');
 INSERT INTO schema_migrations (name) VALUES ('20261130T113100_runtime-usage-receipts');
 
 -- The human user's attention, one row per change of what the web console shows them: the agent

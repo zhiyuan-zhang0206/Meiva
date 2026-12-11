@@ -30,7 +30,16 @@ def test_dequeue_migration_preserves_only_unannounced_refreshes(
     dequeue = "20261205T081400_dequeue-record-refresh-intents"
     input_locations = "20261210T211700_record-input-bindings"
     observation = "20261210T222230_retryable-scan-observation"
-    assert {marker.name, dequeue, input_locations, observation} <= applied_migration_names(db_conn)
+    offset_index = next(
+        m for m in FORWARD_MIGRATIONS if m.name.endswith("_runtime-source-facts-offset-index")
+    )
+    assert {
+        marker.name,
+        dequeue,
+        input_locations,
+        observation,
+        offset_index.name,
+    } <= applied_migration_names(db_conn)
     _ = db_conn.execute("DROP TABLE agent_runtime_usage_receipts")
     _ = db_conn.execute("DROP FUNCTION guard_runtime_usage_receipt()")
     _ = db_conn.execute(
@@ -51,6 +60,7 @@ def test_dequeue_migration_preserves_only_unannounced_refreshes(
                 dequeue,
                 input_locations,
                 observation,
+                offset_index.name,
             ],
         ),
     )
@@ -73,6 +83,7 @@ def test_dequeue_migration_preserves_only_unannounced_refreshes(
         )
     )
     check_schema_version(db_conn, migrations_dir=MIGRATIONS_DIR)
+    assert offset_index.name not in applied_migration_names(db_conn)
     assert db_conn.execute(
         "SELECT source_key FROM runtime_record_refresh_intents WHERE binding_id=%s", (binding,)
     ).fetchall() == [("pending",)]
