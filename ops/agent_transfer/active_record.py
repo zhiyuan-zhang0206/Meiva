@@ -2,9 +2,10 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
-from os import fsync
+from os import fchmod, fstat, fsync
 from pathlib import Path
 from shutil import copyfileobj
+from stat import S_IMODE
 from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 from uuid import UUID
@@ -22,8 +23,9 @@ from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.transcript.seam import RecordSeam, prove_record_seam
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord, record_from_payload
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, extend_jsonl_anchor
+from ops.agent_transfer.bundle_plan import validate_relpath
 from ops.agent_transfer.errors import WorkspaceTransferConflictError
-from ops.agent_transfer.harness_transfer import claude_project_slug
+from ops.agent_transfer.harness_transfer import claude_project_slug, private_claude_transfer_target
 from ops.agent_transfer.history_parts import fsync_through
 from ops.rpc_schemas.transfer import (
     HarnessTransferPayload,
@@ -48,9 +50,10 @@ def active_record_move(moves: Sequence[HistoricalRecordMove]) -> HistoricalRecor
 
 
 def _provider_path(home: Path, record: SessionRecord, cwd: str) -> Path:
-    return (
-        home.parent / ".claude/projects" / claude_project_slug(cwd) / f"{record.session_id}.jsonl"
-    )
+    filename = validate_relpath(f"{record.session_id}.jsonl")
+    if Path(filename).name != filename:
+        raise WorkspaceTransferConflictError("Active Claude session ID is not a filename")
+    return home.parent / ".claude/projects" / claude_project_slug(cwd) / filename
 
 
 def _staged_provider(archive: Path) -> Path:
@@ -243,10 +246,6 @@ def _normal_continuation(
         fsync_parent(cached)
     target = _provider_path(home, session, workspace)
     digest = _digest(cached)
-    if target.exists() and _digest(target) != digest:
-        raise WorkspaceTransferConflictError(
-            "Target active Claude record already has different bytes"
-        )
     return (
         target,
         _coordinates(cached, seam, _mapped_rows(pending, moved)),
@@ -361,7 +360,7 @@ def _live_stage_path(target: Path, transfer_id: str) -> Path:
 
 
 def _require_digest(path: Path, expected: str) -> None:
-    if not path.is_file() or _digest(path) != expected:
+    if path.is_symlink() or not path.is_file() or _digest(path) != expected:
         raise WorkspaceTransferConflictError(
             "Staged active Claude transcript is missing or changed"
         )
@@ -373,16 +372,30 @@ def install_record_continuation(
     continuation = move.continuation
     if continuation is None or continuation.live_sha256 is None:
         return
-    target = Path(continuation.locator)
+    target = _private_live_target(continuation, provider_home)
     if not target.exists():
         source = _staged_provider(Path(move.locator))
         _install_live_file(source, target, transfer_id, continuation.live_sha256)
-    verify_record_continuation(move, provider_home)
+    _sync_live_target(target, continuation.live_sha256, provider_home)
+
+
+def _private_live_target(continuation: RecordContinuation, provider_home: Path) -> Path:
+    target = Path(continuation.locator)
+    try:
+        relative = target.relative_to(provider_home / ".claude")
+        _, slug, _ = relative.parts
+        target = private_claude_transfer_target(provider_home, slug, relative.as_posix())
+    except (RuntimeError, ValueError) as exc:
+        raise WorkspaceTransferConflictError(
+            f"Cannot prepare private Claude storage: {exc}"
+        ) from exc
+    if target.is_symlink():
+        raise WorkspaceTransferConflictError("Active Claude transcript is a symlink")
+    return target
 
 
 def _install_live_file(source: Path, target: Path, transfer_id: str, expected: str) -> None:
     _require_digest(source, expected)
-    target.parent.mkdir(parents=True, exist_ok=True)
     stage = _live_stage_path(target, transfer_id)
     with (
         source.open("rb") as original,
@@ -420,6 +433,11 @@ def discard_record_stage(home: Path, manifest: WorkspaceBundleManifest) -> None:
             continue
         cwd = str(paths.workspace_path(home, manifest.agent_id))
         target = _provider_path(home, session, cwd)
+        project = target.parent
+        if any(
+            directory.is_symlink() for directory in (project.parent.parent, project.parent, project)
+        ):
+            continue
         stage = _live_stage_path(target, manifest.transfer_id)
         if stage.exists():
             if target.exists() and target.samefile(stage):
@@ -431,11 +449,18 @@ def discard_record_stage(home: Path, manifest: WorkspaceBundleManifest) -> None:
 def verify_record_continuation(move: HistoricalRecordMove | None, provider_home: Path) -> None:
     continuation = move.continuation if move is not None else None
     if continuation is not None and continuation.live_sha256 is not None:
-        path = Path(continuation.locator)
-        _require_digest(path, continuation.live_sha256)
-        with path.open("rb") as record:
-            fsync(record.fileno())
-        fsync_through(path, provider_home)
+        path = _private_live_target(continuation, provider_home)
+        _sync_live_target(path, continuation.live_sha256, provider_home)
+
+
+def _sync_live_target(path: Path, expected: str, provider_home: Path) -> None:
+    _require_digest(path, expected)
+    with path.open("rb") as record:
+        fd = record.fileno()
+        if S_IMODE(fstat(fd).st_mode) != 0o600:
+            fchmod(fd, 0o600)
+        fsync(fd)
+    fsync_through(path, provider_home)
 
 
 def publish_record_continuation(

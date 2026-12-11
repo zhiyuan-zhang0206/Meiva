@@ -2,7 +2,7 @@ exports = ["__init__.py", "archive_io.py", "budget.py", "claims.py", "harness_tr
 
 [uses]
 "__init__.py" = ["budget.py", "bundle_plan.py", "errors.py"]
-"active_record.py" = ["errors.py", "harness_transfer.py", "history_parts.py"]
+"active_record.py" = ["bundle_plan.py", "errors.py", "harness_transfer.py", "history_parts.py"]
 "agy_protobuf.py" = []
 "agy_transfer.py" = ["agy_protobuf.py"]
 "archive_io.py" = ["budget.py", "bundle_plan.py", "errors.py", "preparation_manifest.py"]

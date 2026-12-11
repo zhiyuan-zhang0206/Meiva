@@ -4,6 +4,7 @@ import json
 import uuid
 from hashlib import sha256
 from pathlib import Path
+from stat import S_IMODE
 
 import psycopg
 import pytest
@@ -302,11 +303,12 @@ def _assert_previous_timeline_and_quote(cluster: TwoRunnerCluster, agent: int, k
     assert quote.status_code == 201, quote.text
 
 
-@pytest.mark.parametrize("repair", [False, True], ids=["transfer", "repair"])
+@pytest.mark.parametrize("operation", ["transfer", "repair", "symlink"])
 def test_active_claude_record_preserves_history_and_continues_with_rewritten_bytes(
-    two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, repair: bool
+    two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, operation: str
 ) -> None:
     cluster = two_runners
+    repair = operation == "repair"
     cluster.client.app.state.harness_cache.store(
         "runner-b",
         [
@@ -337,6 +339,7 @@ def test_active_claude_record_preserves_history_and_continues_with_rewritten_byt
     db_conn.commit()
     original_path, original_cwd = _claude_file(cluster.home_a, agent)
     current_path, current_cwd = _claude_file(cluster.home_b, agent)
+    elsewhere = cluster.home_b.parent / "elsewhere"
     original_path.parent.mkdir(parents=True)
     original = _claude_reply(original_cwd, "committed-reply", "Earlier answer")
     suffix = _claude_reply(original_cwd, "new-reply", "Unindexed suffix")
@@ -355,10 +358,25 @@ def test_active_claude_record_preserves_history_and_continues_with_rewritten_byt
         _save_claude_registry(cluster.home_a, agent, original_cwd)
         endpoint = f"/api/agents/{agent}/transfer"
         request = {"to_machine": "runner-b", "operation_key": "active-claude"}
+        if operation == "symlink":
+            elsewhere.mkdir()
+            current_path.parent.parent.mkdir(parents=True)
+            current_path.parent.symlink_to(elsewhere, target_is_directory=True)
     response = cluster.client.post(endpoint, json=request)
+    if operation == "symlink":
+        assert response.status_code == 409, response.text
+        assert "is a symlink" in response.text
+        assert not list(elsewhere.iterdir())
+        assert db_conn.execute(
+            "SELECT machine,state FROM runtime_record_bindings WHERE binding_id=%s",
+            (binding,),
+        ).fetchone() == ("runner-a", "active")
+        return
     assert response.status_code == 200, response.text
 
     assert current_path.read_bytes() == expected
+    if not repair:
+        _assert_private_claude_record(current_path)
     _assert_active_sources(
         db_conn,
         agent,
@@ -368,6 +386,13 @@ def test_active_claude_record_preserves_history_and_continues_with_rewritten_byt
         len(original),
         len(expected_prefix),
     )
+
+
+def _assert_private_claude_record(path: Path) -> None:
+    assert S_IMODE(path.stat().st_mode) == 0o600
+    project = path.parent
+    for directory in (project.parent.parent, project.parent, project):
+        assert S_IMODE(directory.stat().st_mode) == 0o700
 
 
 def _claude_file(home: Path, agent: int) -> tuple[Path, str]:

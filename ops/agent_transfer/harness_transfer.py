@@ -374,22 +374,13 @@ def _apply_claude_transfer(
 ) -> None:
     from_slug = str(payload.extra.get("from_slug") or claude_project_slug(from_cwd))
     to_slug = claude_project_slug(to_cwd)
-    target_claude_dir = u_home / ".claude"
 
     for f in payload.files:
         rel = f.relpath
         prefix = f"projects/{from_slug}/"
         if rel.startswith(prefix):
             rel = f"projects/{to_slug}/" + rel[len(prefix) :]
-        parts = Path(validate_relpath(rel)).parts
-        if len(parts) < 3 or parts[:2] != ("projects", to_slug):
-            raise WorkspaceTransferCorruptError(
-                "Claude transfer path is outside the target project"
-            )
-        parent = ensure_private_dir(target_claude_dir)
-        for part in parts[:-1]:
-            parent = ensure_private_dir(parent / part)
-        target_fp = parent / parts[-1]
+        target_fp = private_claude_transfer_target(u_home, to_slug, rel)
         content = base64.b64decode(f.content_b64)
         if target_fp.suffix == ".jsonl":
             text = content.decode("utf-8", errors="replace")
@@ -397,6 +388,16 @@ def _apply_claude_transfer(
                 text = text.replace(from_cwd, to_cwd)
             content = text.encode("utf-8")
         write_bytes_atomic(target_fp, content, mode=0o600)
+
+
+def private_claude_transfer_target(user_home: Path, slug: str, relative: str) -> Path:
+    parts = Path(validate_relpath(relative)).parts
+    if len(parts) < 3 or parts[:2] != ("projects", slug):
+        raise WorkspaceTransferCorruptError("Claude transfer path is outside the target project")
+    parent = ensure_private_dir(user_home / ".claude")
+    for part in parts[:-1]:
+        parent = ensure_private_dir(parent / part)
+    return parent / parts[-1]
 
 
 def _apply_codex_session_index(root: Path, lines: list[object], session_id: str) -> None:
