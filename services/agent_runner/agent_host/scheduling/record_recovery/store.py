@@ -1,12 +1,14 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from hashlib import sha256
 from uuid import UUID
 
 from psycopg import AsyncConnection, sql
 
 from base.agents.history.runtime_locators import TimelinePending
+from base.agents.incarnation.write_lease import begin_locked_runtime_write
 from base.agents.runtime_events.model import MAX_SEAL_EFFECTS, SealBatch
 from base.agents.runtime_events.pending_publication import (
     warn_unattributed_publications,
@@ -14,15 +16,17 @@ from base.agents.runtime_events.pending_publication import (
 from base.agents.runtime_events.store import append_usage_effects
 from base.agents.runtime_events.timing import BlockIdentity, ObservationLedger
 from base.agents.runtime_events.usage import seal_external_receipts, usage_schema
+from base.db.rows import aquery_one
 from base.db.scan import has_infrastructure_error
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.log import logger
-from base.native_process.runtime_incarnation import RuntimeIncarnation
+from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
 from base.telemetry import Event, emit_prepared
 from base.telemetry.audit_events import prepare_event_log, record_audit_async
 from services.agent_runner.agent_host.runtime_timeline import SealTimeline
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
     RECOVERABLE_EPOCH_SCOPE,
+    SOURCE_WATERMARK_COLUMNS,
     WriterGuard,
     available,
     close_range,
@@ -303,11 +307,8 @@ class RecordStore:
         sampled, projected_timeline = await self._sample_timeline(
             incarnation, prepared, seal_id, digest, facts, timeline_batch
         )
-        async with async_write_transaction(self.pool) as conn:
-            if not await available(conn):
-                return None
-            await require_writer(conn, incarnation, binding.machine, self._guard)
-            if await _already_sealed(conn, prepared, seal_id, digest):
+        async with self._record_write(incarnation, binding.machine) as conn:
+            if conn is None or await _already_sealed(conn, prepared, seal_id, digest):
                 return None
             await _require_current(conn, prepared.binding, prepared.watermark)
             if projected_timeline is not None and projected_timeline.verify is not None:
@@ -340,6 +341,31 @@ class RecordStore:
             if usage is not None:
                 await enqueue_usage(conn, usage)
         return timeline, usage, audit
+
+    @asynccontextmanager
+    async def _record_write(
+        self, incarnation: RuntimeIncarnation, machine: str
+    ) -> AsyncGenerator[AsyncConnection | None]:
+        async with self.pool.connection() as conn:
+            if not await available(conn):
+                yield None
+                return
+            if (
+                self._guard is current_writer
+                and incarnation.write_lease is not None
+                and conn.autocommit
+            ):
+                owner = await begin_locked_runtime_write(conn, incarnation)
+                if owner.machine != machine:
+                    raise StaleIncarnationError(
+                        "the record writer is no longer current on this machine"
+                    )
+                yield conn
+                return
+            async with conn.transaction():
+                _ = await conn.execute("SET TRANSACTION READ WRITE")
+                await require_writer(conn, incarnation, machine, self._guard)
+                yield conn
 
     async def _commit_prefix(
         self, incarnation: RuntimeIncarnation, prepared: PreparedSource
@@ -577,32 +603,34 @@ async def _require_current(
 ) -> None:
     if source.binding_id != binding.binding_id:
         raise StaleSourceError("source does not belong to this binding")
-    match = await (
-        await conn.execute(
-            sql.SQL("""
-            SELECT 1 FROM runtime_record_bindings b
+    current = await aquery_one(
+        conn,
+        SourceWatermark,
+        sql.SQL("""
+            SELECT {watermark} FROM runtime_record_bindings b
             JOIN agent_harness_epochs e ON e.agent_id=b.agent_id AND e.seq=b.epoch
+            JOIN runtime_source_watermarks w ON w.binding_id=b.binding_id AND w.source_kind=%s
             WHERE b.binding_id=%s AND b.agent_id=%s AND b.machine=%s AND b.epoch=%s
               AND b.session_id=%s AND b.harness=%s AND b.revision=%s AND b.state=%s
               AND b.placement_revision=%s AND b.process_generation=%s
               AND {epoch_scope}
-            FOR UPDATE OF b
-            """).format(epoch_scope=RECOVERABLE_EPOCH_SCOPE),
-            (
-                binding.binding_id,
-                binding.agent_id,
-                binding.machine,
-                binding.epoch,
-                binding.session_id,
-                binding.harness,
-                binding.revision,
-                binding.state,
-                binding.placement_revision,
-                binding.process_generation,
-            ),
-        )
-    ).fetchone()
-    if match is None or source not in await sources_for(conn, [binding.binding_id]):
+            FOR UPDATE OF b, w
+            """).format(watermark=SOURCE_WATERMARK_COLUMNS, epoch_scope=RECOVERABLE_EPOCH_SCOPE),
+        (
+            source.source_kind,
+            binding.binding_id,
+            binding.agent_id,
+            binding.machine,
+            binding.epoch,
+            binding.session_id,
+            binding.harness,
+            binding.revision,
+            binding.state,
+            binding.placement_revision,
+            binding.process_generation,
+        ),
+    )
+    if current != source:
         raise StaleSourceError("record binding or source cursor changed while reading")
 
 
@@ -683,36 +711,36 @@ async def _advance(
         raise StaleSourceError("record observation crosses the sealed source range")
     _ = await conn.execute(
         """
-        INSERT INTO runtime_source_seals (binding_id,source_kind,seal_id,batch_digest)
-        VALUES (%s,%s,%s,%s)
-        """,
-        (source.binding_id, source.source_kind, seal_id, digest),
-    )
-    _ = await conn.execute(
-        """
-        UPDATE runtime_source_watermarks
+        WITH sealed AS (
+            INSERT INTO runtime_source_seals (binding_id,source_kind,seal_id,batch_digest)
+            VALUES (%s,%s,%s,%s)
+            RETURNING binding_id, source_kind, seal_id
+        )
+        UPDATE runtime_source_watermarks AS w
         SET complete_position=%s,ordinal=%s,anchor_digest=%s,pending_refs=%s,
-            seal_id=%s,observation=%s,
-            epoch_start=COALESCE(%s,epoch_start),
-            legacy_settled_cut=COALESCE(%s,legacy_settled_cut),
-            handoff_end=COALESCE(%s,handoff_end),
-            start_anchor_digest=COALESCE(%s,start_anchor_digest),
-            handoff_anchor_digest=COALESCE(%s,handoff_anchor_digest)
-        WHERE binding_id=%s AND source_kind=%s
+            seal_id=sealed.seal_id,observation=%s,
+            epoch_start=COALESCE(%s,w.epoch_start),
+            legacy_settled_cut=COALESCE(%s,w.legacy_settled_cut),
+            handoff_end=COALESCE(%s,w.handoff_end),
+            start_anchor_digest=COALESCE(%s,w.start_anchor_digest),
+            handoff_anchor_digest=COALESCE(%s,w.handoff_anchor_digest)
+        FROM sealed
+        WHERE w.binding_id=sealed.binding_id AND w.source_kind=sealed.source_kind
         """,
         (
+            source.binding_id,
+            source.source_kind,
+            seal_id,
+            digest,
             cut.position,
             cut.ordinal,
             cut.anchor_digest,
             list(dict.fromkeys(pending)),
-            seal_id,
             prepared.observation,
             floor_position,
             floor_position,
             floor_position,
             floor_digest,
             floor_digest,
-            source.binding_id,
-            source.source_kind,
         ),
     )

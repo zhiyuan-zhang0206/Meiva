@@ -9,6 +9,7 @@ from psycopg import AsyncConnection
 from base.agents.runtime_events.model import (
     EffectIntent,
     EffectKind,
+    TimelineConflictError,
     key_bytes,
     publication_receipt_digest,
 )
@@ -57,23 +58,34 @@ class PendingPublication:
         )
 
 
-async def remember_pending_publication(
+async def remember_pending_publications(
     conn: AsyncConnection,
     binding_id: UUID,
-    source_key: str,
-    business_key: str,
-    offset: int,
-    text_digest: str,
+    publications: Sequence[tuple[EffectIntent, int, str]],
 ) -> None:
-    key = f"{_PENDING}{key_bytes(source_key).hex()}:{business_key}"
+    rows = [
+        (f"{_PENDING}{key_bytes(intent.source_key).hex()}:{intent.business_key}", digest, offset)
+        for intent, offset, digest in publications
+        if intent.source_key is not None
+    ]
+    if not rows:
+        return
     _ = await conn.execute(
         """
         INSERT INTO runtime_source_facts
             (binding_id, source_kind, fact_key, content_digest, source_offset)
-        VALUES (%s, 'record', %s, %s, %s)
+        SELECT %s, 'record', fact_key, content_digest, source_offset
+        FROM unnest(%s::text[],%s::text[],%s::bigint[]) WITH ORDINALITY
+            AS item(fact_key,content_digest,source_offset,input_order)
+        ORDER BY input_order
         ON CONFLICT (binding_id, source_kind, fact_key) DO NOTHING
         """,
-        (binding_id, key, text_digest, offset),
+        (
+            binding_id,
+            [key for key, _, _ in rows],
+            [digest for _, digest, _ in rows],
+            [offset for _, _, offset in rows],
+        ),
     )
 
 
@@ -177,13 +189,14 @@ async def resolve_pending_publications(
         return PublicationResolution()
     consumed = await _consumed_observations(conn, rows)
     effects: list[EffectIntent] = []
+    observed: list[_ConsumedObservation] = []
     duplicates: list[PendingPublication] = []
     waiting: list[PendingPublication] = []
     contradicted: list[PendingPublication] = []
     for row in rows:
         if row.duplicate:
             continue
-        evidence = await _observe_publication(conn, agent_id, row, observations, consumed)
+        evidence = _observe_publication(agent_id, row, observations, consumed, observed)
         if evidence == "duplicate":
             duplicates.append(row)
         elif evidence == "confirmed" or (
@@ -200,6 +213,7 @@ async def resolve_pending_publications(
                 or _reply_turn_closed(observations, agent_id, row)
             ):
                 waiting.append(row)
+    await _seal_observations(conn, observed)
     _ = await _mark_candidates(conn, binding_id, duplicates, prefix=_DUPLICATE)
     _ = await _mark_candidates(conn, binding_id, contradicted, prefix=_CONTRADICTED)
     return PublicationResolution(
@@ -261,12 +275,12 @@ async def _consumed_observations(
     return result
 
 
-async def _observe_publication(
-    conn: AsyncConnection,
+def _observe_publication(
     agent_id: int,
     row: PendingPublication,
     observations: ObservationLedger | None,
     consumed: dict[tuple[UUID, str], dict[str, _ConsumedObservation]],
+    observed: list[_ConsumedObservation],
 ) -> Literal["confirmed", "duplicate", "mismatch", "unknown"]:
     block = str(row.block_id)
     turn = str(row.turn_id) if row.turn_id is not None else None
@@ -286,29 +300,53 @@ async def _observe_publication(
     identity, _ = match
     if (saved := prior.get(identity.turn_id)) is not None:
         return _prior_attribution(row, saved)
-    saved = await remember_observed_record_reply(
-        conn, row.source_binding, row.block_id, identity.turn_id, row.start_pos, row.text_digest
+    saved = _ConsumedObservation(
+        f"{_OBSERVATION}{row.block_id}:{identity.turn_id}",
+        row.start_pos,
+        row.text_digest,
+        row.source_binding,
     )
+    observed.append(saved)
     prior[identity.turn_id] = saved
     return _prior_attribution(row, saved)
+
+
+async def _seal_observations(
+    conn: AsyncConnection, observed: Sequence[_ConsumedObservation]
+) -> None:
+    if observed and await _insert_observed_replies(conn, observed) != len(observed):
+        raise TimelineConflictError("Publication evidence changed during record sealing")
+
+
+async def _insert_observed_replies(
+    conn: AsyncConnection, observed: Sequence[_ConsumedObservation]
+) -> int:
+    result = await conn.execute(
+        """
+        INSERT INTO runtime_source_facts
+            (binding_id, source_kind, fact_key, content_digest, source_offset)
+        SELECT binding_id, 'record', fact_key, content_digest, source_offset
+        FROM unnest(%s::uuid[],%s::text[],%s::text[],%s::bigint[])
+            AS batch(binding_id,fact_key,content_digest,source_offset)
+        ON CONFLICT DO NOTHING
+        """,
+        (
+            [item.binding_id for item in observed],
+            [item.fact_key for item in observed],
+            [item.content_digest for item in observed],
+            [item.source_offset for item in observed],
+        ),
+    )
+    return result.rowcount
 
 
 async def remember_observed_record_reply(
     conn: AsyncConnection, binding_id: UUID, block: UUID, turn: str, offset: int, digest: str
 ) -> _ConsumedObservation:
     key = f"{_OBSERVATION}{block}:{turn}"
-    result = await conn.execute(
-        """
-        INSERT INTO runtime_source_facts
-            (binding_id, source_kind, fact_key, content_digest, source_offset)
-        VALUES (%s, 'record', %s, %s, %s)
-        ON CONFLICT DO NOTHING
-        RETURNING fact_key
-        """,
-        (binding_id, key, digest, offset),
-    )
-    if await result.fetchone() is not None:
-        return _ConsumedObservation(key, offset, digest, binding_id)
+    observation = _ConsumedObservation(key, offset, digest, binding_id)
+    if await _insert_observed_replies(conn, (observation,)):
+        return observation
     (saved,) = await aquery_all(
         conn,
         _ConsumedObservation,

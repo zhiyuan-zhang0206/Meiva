@@ -175,31 +175,39 @@ async def lock_runtime_writer(
     raise StaleIncarnationError(f"stale runtime write for agent {incarnation.agent_id}")
 
 
-_OWNER_RESULT_OFFSET = 2 + len(PG_WORK_TRANSACTION_SQL.split("; "))
+_OWNER_RESULT_OFFSET = 1 + len(PG_WORK_TRANSACTION_SQL.split("; "))
 
 
 async def begin_locked_runtime_write(
-    conn: AsyncConnection[TupleRow], incarnation: RuntimeIncarnation, *, lock_timeout: str
-) -> None:
+    conn: AsyncConnection[TupleRow],
+    incarnation: RuntimeIncarnation,
+    *,
+    lock_timeout: str | None = None,
+) -> LockedOwner:
     lease = incarnation.write_lease
     if lease is None:
         raise ValueError("a batched runtime write requires an admitted write lease")
     label = owner_lock_label(incarnation.agent_id, stacklevel=2)
+    timeout_sql = (
+        "; SELECT set_config('lock_timeout', %s, true)" if lock_timeout is not None else ""
+    )
+    timeout_params = (lock_timeout,) if lock_timeout is not None else ()
     async with AsyncClientCursor[LockedOwner | _Route](
         conn, row_factory=class_row(LockedOwner)
     ) as cur:
         _ = await cur.execute(
             "BEGIN READ WRITE; "
             + PG_WORK_TRANSACTION_SQL
-            + "; SELECT set_config('lock_timeout', %s, true); "
+            + timeout_sql
+            + "; "
             + _OWNER_QUERY
             + _OWNER_ACTIVE
             + _OWNER_KEY
             + "; "
             + _ROUTE_SQL,
-            (lock_timeout, incarnation.agent_id, label, incarnation.agent_id),
+            (*timeout_params, incarnation.agent_id, label, incarnation.agent_id),
         )
-        for _ in range(_OWNER_RESULT_OFFSET):
+        for _ in range(_OWNER_RESULT_OFFSET + len(timeout_params)):
             if not cur.nextset():
                 raise RuntimeError("runtime write batch did not return its owner")
         owner = await cur.fetchone()
@@ -215,6 +223,7 @@ async def begin_locked_runtime_write(
         or _routed_lease(owner, route, lease.id, HOSTED_WRITE_ACTIVATION_VERSION) != lease
     ):
         raise StaleIncarnationError(f"stale runtime write for agent {incarnation.agent_id}")
+    return owner
 
 
 async def runtime_write_is_current(

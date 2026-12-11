@@ -35,10 +35,12 @@ _INSERT_FACT = """
 _UPSERT_TIMING = """
     INSERT INTO runtime_source_facts AS prior
         (binding_id,source_kind,fact_key,content_digest,source_offset)
-    VALUES (%s,%s,%s,%s,%s)
+    SELECT %s,%s,item.fact_key,item.content_digest,item.source_offset
+    FROM unnest(%s::text[],%s::text[],%s::bigint[]) AS item(fact_key,content_digest,source_offset)
     ON CONFLICT (binding_id,source_kind,fact_key) DO UPDATE
     SET content_digest=EXCLUDED.content_digest
     WHERE prior.content_digest<>EXCLUDED.content_digest
+    RETURNING fact_key
 """
 
 
@@ -117,61 +119,81 @@ async def stage_facts(
             fresh.append(candidate)
         else:
             conflicts.append((candidate, key))
+    duplicates: dict[str, SourceCandidate] = {}
+    check: list[tuple[SourceCandidate, str]] = []
     for candidate, key in conflicts:
         if source.source_kind == RECORD and key.startswith(IDENTITY_PREFIX):
-            await _stage_duplicate_row(conn, source, candidate)
+            _ = duplicates.setdefault(record_bytes_key(candidate), candidate)
         else:
-            prior = await (
-                await conn.execute(
-                    """
-                    SELECT content_digest,source_offset FROM runtime_source_facts
-                    WHERE binding_id=%s AND source_kind=%s AND fact_key=%s
-                    """,
-                    (source.binding_id, source.source_kind, key),
-                )
-            ).fetchone()
-            if prior != (candidate.content_digest, candidate.main_offset):
-                raise StaleSourceError("source fact key now refers to different evidence")
+            check.append((candidate, key))
+    if check:
+        await _verify_conflicts(conn, source, check)
+    if duplicates:
+        await _stage_duplicate_rows(conn, source, duplicates)
     return tuple(fresh)
 
 
 async def _stage_timing_facts(
     conn: AsyncConnection, source: SourceWatermark, facts: CandidateFacts
 ) -> tuple[SourceCandidate, ...]:
-    fresh: list[SourceCandidate] = []
-    for candidate, key in facts:
-        result = await conn.execute(
-            _UPSERT_TIMING,
-            (
-                source.binding_id,
-                source.source_kind,
-                key,
-                candidate.content_digest,
-                candidate.main_offset,
-            ),
+    result = await conn.execute(
+        _UPSERT_TIMING,
+        (
+            source.binding_id,
+            source.source_kind,
+            [key for _, key in facts],
+            [candidate.content_digest for candidate, _ in facts],
+            [candidate.main_offset for candidate, _ in facts],
+        ),
+    )
+    changed = {row[0] for row in await result.fetchall()}
+    return tuple(candidate for candidate, key in facts if key in changed)
+
+
+@dataclass(frozen=True, slots=True)
+class _StoredFact:
+    fact_key: str
+    content_digest: str
+    source_offset: int | None
+
+
+async def _verify_conflicts(
+    conn: AsyncConnection, source: SourceWatermark, facts: list[tuple[SourceCandidate, str]]
+) -> None:
+    stored = {
+        fact.fact_key: (fact.content_digest, fact.source_offset)
+        for fact in await aquery_all(
+            conn,
+            _StoredFact,
+            """
+            SELECT fact_key,content_digest,source_offset FROM runtime_source_facts
+            WHERE binding_id=%s AND source_kind=%s AND fact_key=ANY(%s)
+            """,
+            (source.binding_id, source.source_kind, list({key for _, key in facts})),
         )
-        if result.rowcount == 1:
-            fresh.append(candidate)
-    return tuple(fresh)
+    }
+    if any(stored.get(key) != (item.content_digest, item.main_offset) for item, key in facts):
+        raise StaleSourceError("source fact key now refers to different evidence")
 
 
-async def _stage_duplicate_row(
-    conn: AsyncConnection, source: SourceWatermark, candidate: SourceCandidate
+async def _stage_duplicate_rows(
+    conn: AsyncConnection, source: SourceWatermark, duplicates: dict[str, SourceCandidate]
 ) -> None:
     _ = await conn.execute(
         """
         INSERT INTO runtime_source_facts
             (binding_id,source_kind,fact_key,content_digest,source_offset)
-        VALUES (%s,'record',%s,%s,%s)
+        SELECT %s,'record',fact_key,content_digest,source_offset
+        FROM unnest(%s::text[],%s::text[],%s::bigint[]) AS item(fact_key,content_digest,source_offset)
         ON CONFLICT (binding_id,source_kind,fact_key)
         DO UPDATE SET retired_record_witness=false
         WHERE runtime_source_facts.retired_record_witness
         """,
         (
             source.binding_id,
-            record_bytes_key(candidate),
-            candidate.content_digest,
-            candidate.main_offset,
+            list(duplicates),
+            [item.content_digest for item in duplicates.values()],
+            [item.main_offset for item in duplicates.values()],
         ),
     )
 
