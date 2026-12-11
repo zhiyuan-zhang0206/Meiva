@@ -251,6 +251,11 @@ own opening also leaves the boundary unchanged. Exact sealed bytes identify
 replays of planner rows that lack provider identity, with a telemetry event
 for that fallback.
 
+Provider usage recovery selects active witness facts for the binding and the
+record byte interval. The runner checks the original row keys and byte digests
+against those facts locally. Antigravity also looks up unresolved provider
+identities whose first witness may fall outside the interval.
+
 The usage consumer freezes recovered evidence before calling the ledger owner. Closed sources without sufficient evidence resolve to `missing_evidence` and leave a gap in the contiguous usage watermark. An open range can acquire further verified evidence. A rejected writer never hands accounting to the compatibility receipt queue.
 
 Native recovery treats an absent checkpoint row as missing evidence. A row that
