@@ -42,6 +42,8 @@ path discards the socket before any rollback and the single-slot pool lends a
 new connection. The client deadline also bounds an operation that never has
 a caller timeout, as in the usage recovery worker. The 65-second client
 limit gives the one-minute PostgreSQL statement timer five seconds to unwind.
+Both sync and async no-caller-deadline probes confirmed the socket cut, backend
+exit and a successful fresh borrow.
 
 psycopg tries CancelRequest and then waits again for the same operation.
 A backend reading the next protocol message can ignore that request. The

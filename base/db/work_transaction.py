@@ -98,8 +98,13 @@ class _WorkPipeline(Pipeline):
             yield from self._communicate_gen()
         finally:
             if self.pgconn.status == pq.ConnStatus.OK:
-                yield from generators.send(self.pgconn)
                 yield from self._fetch_gen(flush=False)
+
+    @override
+    def _fetch_gen(self, *, flush: bool) -> PQGen[None]:
+        if not flush and self.result_queue:
+            yield from generators.send(self.pgconn)
+        yield from super()._fetch_gen(flush=flush)
 
 
 class _AsyncWorkPipeline(AsyncPipeline):
@@ -126,8 +131,13 @@ class _AsyncWorkPipeline(AsyncPipeline):
             yield from self._communicate_gen()
         finally:
             if self.pgconn.status == pq.ConnStatus.OK:
-                yield from generators.send(self.pgconn)
                 yield from self._fetch_gen(flush=False)
+
+    @override
+    def _fetch_gen(self, *, flush: bool) -> PQGen[None]:
+        if not flush and self.result_queue:
+            yield from generators.send(self.pgconn)
+        yield from super()._fetch_gen(flush=flush)
 
 
 def _begin_work(pgconn: PGconn, begin: bytes) -> PQGen[PGresult]:

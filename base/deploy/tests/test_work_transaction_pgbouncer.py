@@ -437,10 +437,12 @@ async def test_transaction_timeout_releases_backend_waiting_for_sync(
             assert await (await fresh.execute("SELECT 1")).fetchone() == (1,)
 
 
+@pytest.mark.parametrize("explicit_sync", [False, True])
 async def test_a_large_bind_finishes_when_the_client_send_buffer_fills(
     postgres_access: None,
     throwaway_config: ThrowawayConfig,
     database_gate: ProcessDbGate,
+    explicit_sync: bool,
 ) -> None:
     with (
         throwaway_postgres(
@@ -454,19 +456,30 @@ async def test_a_large_bind_finishes_when_the_client_send_buffer_fills(
             db.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=4) as pool,
             pool.connection() as conn,
         ):
-            await _check_large_bind(conn)
+            await _check_large_bind(conn, explicit_sync=explicit_sync)
 
 
-async def _check_large_bind(conn: psycopg.AsyncConnection[TupleRow]) -> None:
+async def _check_large_bind(
+    conn: psycopg.AsyncConnection[TupleRow], *, explicit_sync: bool
+) -> None:
     length = 4_000_000
+
+    async def read_payload_length() -> TupleRow | None:
+        if explicit_sync:
+            async with conn.pipeline() as pipeline:
+                cursor = await conn.execute("SELECT octet_length(%s::text)", ("a" * length,))
+                await pipeline.sync()
+                return await cursor.fetchone()
+        cursor = await conn.execute("SELECT octet_length(%s::text)", ("a" * length,))
+        return await cursor.fetchone()
+
     with contextlib.closing(
         socket.fromfd(conn.pgconn.socket, socket.AF_INET, socket.SOCK_STREAM)
     ) as wire:
         wire.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
-        task = asyncio.create_task(conn.execute("SELECT octet_length(%s::text)", ("a" * length,)))
+        task = asyncio.create_task(read_payload_length())
         try:
-            cursor = await asyncio.wait_for(asyncio.shield(task), timeout=5)
-            assert await cursor.fetchone() == (length,)
+            assert await asyncio.wait_for(asyncio.shield(task), timeout=5) == (length,)
         finally:
             if not task.done():
                 wire.shutdown(socket.SHUT_RDWR)
