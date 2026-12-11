@@ -48,7 +48,9 @@ exit and a successful fresh borrow.
 psycopg tries CancelRequest and then waits again for the same operation.
 A backend reading the next protocol message can ignore that request. The
 pooled wait instead unregisters its fd watchers and shuts down the socket
-before libpq finishes it. The deadline signal crosses the wait as a separate
+before libpq finishes it. Interrupted pipeline scopes also skip wire cleanup
+when their queues are empty because the normal exit still sends Sync.
+The deadline signal crosses the wait as a separate
 exception because psycopg treats an `OSError` (including `TimeoutError`)
 as a socket error. Pipeline exit also drains libpq's output before waiting
 only for input because a final nonblocking flush can leave Sync buffered.

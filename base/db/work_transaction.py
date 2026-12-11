@@ -84,8 +84,7 @@ class _WorkPipeline(Pipeline):
     ) -> None:
         if isinstance(exc_val, (KeyboardInterrupt, TimeoutError)):
             with self._lock:
-                if self.command_queue or self.result_queue:
-                    _discard(self.pgconn)
+                _discard(self.pgconn)
         if self.pgconn.status == pq.ConnStatus.BAD:
             self._exit(exc_val)
             return
@@ -117,8 +116,7 @@ class _AsyncWorkPipeline(AsyncPipeline):
     ) -> None:
         if isinstance(exc_val, (asyncio.CancelledError, KeyboardInterrupt, TimeoutError)):
             async with self._lock:
-                if self.command_queue or self.result_queue:
-                    _discard(self.pgconn)
+                _discard(self.pgconn)
         if self.pgconn.status == pq.ConnStatus.BAD:
             self._exit(exc_val)
             return

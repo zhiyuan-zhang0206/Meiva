@@ -126,6 +126,11 @@ def test_sync_autocommit_and_pipeline_release_pgbouncer_backend_without_25p01(
             assert recovered is not None and recovered[1:] == ('"$user", public', "1min")
             _assert_single_slot_released(pooled)
 
+            with pytest.raises(KeyboardInterrupt), conn.pipeline():
+                raise KeyboardInterrupt
+            assert conn.closed
+            _assert_single_slot_released(pooled)
+
     assert [n for n in notices if n.sqlstate == "25P01"] == []
 
 
@@ -273,7 +278,11 @@ async def test_16_coroutines_interleaved_read_write_rollback_under_pool_size_2(
 # meiva:link docs/history/2026-12-11/pgbouncer-configuration-activation.md
 @contextlib.asynccontextmanager
 async def _withhold_first_sync(
-    pooled: str, blocked: asyncio.Future[asyncio.StreamWriter], disconnected: asyncio.Future[bytes]
+    pooled: str,
+    blocked: asyncio.Future[asyncio.StreamWriter],
+    disconnected: asyncio.Future[bytes],
+    *,
+    after_execute: bool,
 ) -> AsyncGenerator[str]:
     upstream = urlsplit(pooled)
 
@@ -286,7 +295,7 @@ async def _withhold_first_sync(
             length = await client.readexactly(4)
             payload = await client.readexactly(int.from_bytes(length, "big") - 4)
             executed |= kind == b"E"
-            if kind == b"S" and executed and not blocked.done():
+            if kind == b"S" and (executed or not after_execute) and not blocked.done():
                 blocked.set_result(server)
                 disconnected.set_result(await client.read())
                 server.close()
@@ -334,7 +343,11 @@ async def _wait_for_client_read(pg_url: str) -> int:
 
 @contextlib.asynccontextmanager
 async def _sync_gap_pool(
-    throwaway_config: ThrowawayConfig, gate: ProcessDbGate, timer: str = ""
+    throwaway_config: ThrowawayConfig,
+    gate: ProcessDbGate,
+    timer: str = "",
+    *,
+    after_execute: bool = True,
 ) -> AsyncGenerator[
     tuple[
         str,
@@ -356,7 +369,9 @@ async def _sync_gap_pool(
                     _ = admin.execute("SET transaction_timeout = 2")
             blocked: asyncio.Future[asyncio.StreamWriter] = asyncio.Future()
             disconnected: asyncio.Future[bytes] = asyncio.Future()
-            async with _withhold_first_sync(pooled, blocked, disconnected) as target:
+            async with _withhold_first_sync(
+                pooled, blocked, disconnected, after_execute=after_execute
+            ) as target:
                 db = Database(_pooled_config(target), gate=gate)
                 async with db.async_pool(
                     AsyncConnectionPool, min_size=0, max_size=1, timeout=4
@@ -399,18 +414,61 @@ async def test_cancel_before_sync_discards_the_pool_connection(
                 assert task.done() and interrupted.closed
                 assert await asyncio.wait_for(disconnected, timeout=2) == b""
             finally:
-                if blocked.done():
-                    blocked.result().close()
-                if not task.done():
-                    _ = task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError, psycopg.Error):
-                        await task
-                if not interrupted.closed:
-                    await interrupted.close()
+                await _close_interrupted_test_query(task, blocked, interrupted)
 
         async with pool.connection() as fresh:
             assert fresh is not interrupted
             assert await (await fresh.execute("SELECT %s::int", (42,))).fetchone() == (42,)
+
+
+async def test_cancelled_empty_pipeline_does_not_start_a_sync(
+    postgres_access: None,
+    throwaway_config: ThrowawayConfig,
+    database_gate: ProcessDbGate,
+) -> None:
+    async with _sync_gap_pool(throwaway_config, database_gate, after_execute=False) as (
+        _,
+        pool,
+        blocked,
+        _,
+    ):
+        async with pool.connection() as interrupted:
+            entered = asyncio.Event()
+
+            async def idle_pipeline() -> None:
+                async with interrupted.pipeline():
+                    entered.set()
+                    await asyncio.Future[None]()
+
+            task = asyncio.create_task(idle_pipeline())
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=2)
+                _ = task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(asyncio.shield(task), timeout=2)
+                assert interrupted.closed and not blocked.done()
+            finally:
+                await _close_interrupted_test_query(task, blocked, interrupted)
+
+        assert blocked.cancel()
+        async with pool.connection() as fresh:
+            assert fresh is not interrupted
+            assert await (await fresh.execute("SELECT 1")).fetchone() == (1,)
+
+
+async def _close_interrupted_test_query(
+    task: asyncio.Task[None],
+    blocked: asyncio.Future[asyncio.StreamWriter],
+    conn: psycopg.AsyncConnection[TupleRow],
+) -> None:
+    if blocked.done():
+        blocked.result().close()
+    if not task.done():
+        _ = task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, psycopg.Error):
+            await task
+    if not conn.closed:
+        await conn.close()
 
 
 @pytest.mark.parametrize("timer", ["pgbouncer", "postgres"])
