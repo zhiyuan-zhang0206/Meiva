@@ -170,7 +170,7 @@ def _start_pooler_before_idle_tuning(
         "\n".join(
             line
             for line in desired.splitlines()
-            if not line.startswith(("idle_transaction_timeout", "tcp_keep"))
+            if not line.startswith(("idle_transaction_timeout", "transaction_timeout", "tcp_keep"))
         )
         + "\n"
     )
@@ -213,6 +213,7 @@ def test_reload_applies_idle_limit_to_an_existing_orphaned_transaction(
             with psycopg.connect(admin_dsn, autocommit=True) as admin:
                 values = {row[0]: row[1] for row in admin.execute("SHOW CONFIG")}
                 assert values["idle_transaction_timeout"] == "2"
+                assert values["transaction_timeout"] == "600"
                 assert [
                     values[key]
                     for key in ("tcp_keepalive", "tcp_keepidle", "tcp_keepintvl", "tcp_keepcnt")
