@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -28,7 +28,9 @@ from base.config.service_read import ConfigAuthority
 from base.host import config_validators
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.env.config_lite_table import FIELD_ALIASES, SENSITIVE_FIELDS
 from base.host.env.dotenv_file import capture_env_bytes, process_env_file
+from base.host.private_storage import open_private_file
 from base.host.system.hostport import Host
 from base.packages.plugin_config_admin import (
     panel_metadata,
@@ -46,6 +48,65 @@ from ops.rpc_schemas import (
     HostConfigField,
 )
 
+_NON_SENSITIVE_ALIASES = frozenset(
+    alias for name, alias in FIELD_ALIASES.items() if name not in SENSITIVE_FIELDS
+) - frozenset(FIELD_ALIASES[name] for name in SENSITIVE_FIELDS)
+
+
+def redact_env_write_record(record: Mapping[str, object]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key in (
+        "ts",
+        "site",
+        "actor",
+        "trace_id",
+        "machine",
+        "process",
+        "cmdline",
+        "digest_after",
+        "kind",
+        "digest",
+        "last_official_site",
+        "reason",
+    ):
+        value = record.get(key)
+        if isinstance(value, str) or (
+            key in ("actor", "trace_id") and key in record and value is None
+        ):
+            result[key] = value
+    pid = record.get("pid")
+    if type(pid) is int:
+        result["pid"] = pid
+    for key in ("keys_written", "keys_removed", "keys_after", "keys"):
+        value = record.get(key)
+        if is_object_list(value) and all(isinstance(item, str) for item in value):
+            result[key] = value
+    changes = record.get("changed")
+    if is_object_list(changes):
+        result["changed"] = _redact_changes(change for change in changes if is_object_dict(change))
+    return result
+
+
+def _redact_changes(changes: Iterable[Mapping[str, object]]) -> list[dict[str, object]]:
+    return [entry for change in changes if (entry := _redact_change(change)) is not None]
+
+
+def _redact_change(change: Mapping[str, object]) -> dict[str, object] | None:
+    alias = change.get("alias")
+    if not isinstance(alias, str):
+        return None
+    visible = alias in _NON_SENSITIVE_ALIASES and change.get("sensitive", False) is False
+    scope = change.get("scope")
+    old = change.get("old")
+    new = change.get("new")
+    return {
+        "alias": alias,
+        "scope": scope if isinstance(scope, str) else None,
+        "sensitive": not visible,
+        "old": old if visible and isinstance(old, str) else None,
+        "new": new if visible and isinstance(new, str) else None,
+    }
+
 
 def read_env_write_records(limit: int, env_path: Path) -> list[dict[str, object]]:
     audit_file = env_path.parent / ".env.audit.jsonl"
@@ -60,7 +121,7 @@ def read_env_write_records(limit: int, env_path: Path) -> list[dict[str, object]
             with contextlib.suppress(json.JSONDecodeError, ValueError, TypeError):
                 rec: object = object_of(json.loads, line)
                 if is_object_dict(rec):
-                    records.append(rec)
+                    records.append(redact_env_write_record(rec))
             if len(records) >= limit:
                 break
     except OSError:
@@ -89,17 +150,11 @@ def record_env_write(
         "keys_removed": sorted(removed),
     }
     if changes is not None:
-        record["changed"] = [
-            {
-                "alias": c.get("alias"),
-                "scope": c.get("scope"),
-                "sensitive": c.get("sensitive", False),
-                "old": c.get("old"),
-                "new": c.get("new"),
-            }
-            for c in changes
-        ]
-    with contextlib.suppress(OSError), audit_file.open("a", encoding="utf-8") as f:
+        record["changed"] = _redact_changes(changes)
+    with (
+        contextlib.suppress(OSError),
+        open(audit_file, "a", encoding="utf-8", opener=open_private_file) as f,
+    ):
         _ = f.write(json.dumps(record) + "\n")
 
 

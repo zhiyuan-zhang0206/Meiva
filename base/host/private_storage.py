@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import tempfile
@@ -13,8 +14,25 @@ from base.paths.private_dir import (
     dir_refusal,
     ensure_private_dir,
     foreign_owned,
+    is_foreign_owned,
     private_path_error,
 )
+
+
+def open_private_file(path: str, flags: int) -> int:
+    fd = os.open(path, (flags & ~os.O_TRUNC) | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or is_foreign_owned(info):
+            raise OSError(errno.EPERM, "expected a regular, owner-owned and unshared file", path)  # noqa: TRY301
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            os.fchmod(fd, 0o600)
+        if flags & os.O_TRUNC:
+            os.ftruncate(fd, 0)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
 
 
 def _file_refusal(current: os.stat_result) -> str | None:

@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import json
+import stat
 from pathlib import Path
 
 import pytest
 
 from base.clock.tests.fakes import system_clock
 from base.config import runtime_config
+from base.config.config_registry import field_alias, fields, schema_extra
 from base.config.service_read import ConfigAuthority
 from base.host.env.tests.env_files import unit_env_aliases, unit_env_path
 from base.host.system.tests.fake_commands import LINUX_X86, fake_host
@@ -618,3 +620,61 @@ def test_config_audit_read_op_returns_this_hosts_newest_records(
     result = config_audit_read_op(1, local_machine=_MACHINE)
     assert result.machine == "test-machine"
     assert [record["site"] for record in result.records] == ["two"]
+
+
+def test_config_audit_never_persists_sensitive_values(tmp_path: Path) -> None:
+    from ops.host_config import record_env_write
+
+    aliases = {
+        field_alias(name)
+        for name, ref in fields().items()
+        if schema_extra(ref.info).get("sensitive") is True
+    }
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in aliases
+    aliases.add("UNREGISTERED_CREDENTIAL")
+    audit = tmp_path / ".env.audit.jsonl"
+
+    for previous_mode in (None, 0o644):
+        if previous_mode is not None:
+            audit.chmod(previous_mode)
+        record_env_write(
+            tmp_path / ".env",
+            aliases,
+            set(),
+            changes=[
+                {
+                    "alias": alias,
+                    "sensitive": False,
+                    "old": "private-before",
+                    "new": "private-after",
+                }
+                for alias in sorted(aliases)
+            ],
+            now=system_clock().now,
+        )
+        text = audit.read_text()
+        assert "private-before" not in text
+        assert "private-after" not in text
+        assert all(alias in text for alias in aliases)
+        assert stat.S_IMODE(audit.stat().st_mode) == 0o600
+
+
+def test_config_audit_read_drops_malformed_diff_and_metadata(tmp_path: Path) -> None:
+    from ops.host_config import read_env_write_records
+
+    audit = tmp_path / ".env.audit.jsonl"
+    _ = audit.write_text(
+        json.dumps(
+            {
+                "site": "legacy",
+                "changed": {"alias": "CLAUDE_CODE_OAUTH_TOKEN", "new": "legacy-secret"},
+                "actor": {"unexpected": "legacy-secret"},
+                "keys_written": ["CLAUDE_CODE_OAUTH_TOKEN"],
+                "unexpected": "legacy-secret",
+            }
+        )
+        + "\n"
+    )
+    assert read_env_write_records(1, tmp_path / ".env") == [
+        {"site": "legacy", "keys_written": ["CLAUDE_CODE_OAUTH_TOKEN"]}
+    ]

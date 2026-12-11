@@ -19,6 +19,7 @@ Covers the four contracts of the feature:
 import json
 import re
 import shutil
+import stat
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -314,7 +315,7 @@ def test_dump_enabled_writes_file(tmp_path: Path):
     assert path is not None
     assert path.parent == ws / "message-history"
     assert path.name.endswith(".jsonl")
-    assert path.exists()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 # ── dump_history: filename = round start + compaction moment ──

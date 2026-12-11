@@ -25,6 +25,11 @@ a credential that outlives its own admission. Writable secrets are outbound
 credentials (provider, search, chat and backup-store keys) only;
 `base/config/tests/test_config_editing.py` pins that classification.
 
+`meiva config audit` reads this unit's write history, or fetches it from the
+gateway with `--machine`. Both paths apply current field sensitivity to old
+records before displaying values. Historical values can remain in the on-disk
+file, which is owner-only after the next audited write.
+
 ## Client contract evidence
 
 The config CLI tests use a local HTTP listener and isolated child environments.

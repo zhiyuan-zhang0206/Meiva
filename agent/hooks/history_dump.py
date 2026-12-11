@@ -44,6 +44,7 @@ from agent.messages import NoteTag, system_note_message
 from agent.preparation.prompt.history_dump_hint import DUMP_DIRNAME
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.env.agent_slices import HistoryDump
+from base.host.private_storage import open_private_file
 from base.log import logger
 
 from .dump_name import dump_filename
@@ -78,7 +79,7 @@ def dump_history(
         d = workspace / DUMP_DIRNAME
         d.mkdir(parents=True, exist_ok=True)
         path = d / dump_filename(messages, now)
-        with path.open("w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", opener=open_private_file) as f:
             for msg in messages:
                 f.write(json.dumps(msg.model_dump(mode="json")) + "\n")
         _rotate(d, max(1, config.history_dump_keep))

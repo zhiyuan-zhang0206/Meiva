@@ -422,6 +422,9 @@ def _shown_value(value: object) -> str:
 
 
 def _print_audit_record(record: dict[str, object]) -> None:
+    from ops.host_config import redact_env_write_record
+
+    record = redact_env_write_record(record)
     print(
         f"{record.get('ts')}  [{record.get('machine')}] site={record.get('site')}  "
         f"actor={record.get('actor') or '(none)'}"
@@ -438,7 +441,6 @@ def _print_audit_record(record: dict[str, object]) -> None:
             continue
         alias = entry.get("alias")
         if entry.get("sensitive") is not False:
-            # Sensitive or unregistered alias — the record keeps the name only.
             print(f"    changed: {alias}: (withheld)")
         else:
             print(

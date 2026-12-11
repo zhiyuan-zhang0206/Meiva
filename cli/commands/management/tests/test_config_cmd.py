@@ -1,6 +1,7 @@
 # meiva:link cli/docs/config.md
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import subprocess
@@ -643,6 +644,43 @@ def test_config_audit_local_reads_newest_first_and_filters(
     assert "site=first" not in out
 
 
+def test_config_audit_local_withholds_legacy_cleartext(
+    local_env_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    machine_identity: ConfiguredMachineIdentity,
+) -> None:
+    _ = (local_env_home / ".env.audit.jsonl").write_text(
+        json.dumps(
+            {
+                "changed": [
+                    {
+                        "alias": "CLAUDE_CODE_OAUTH_TOKEN",
+                        "sensitive": False,
+                        "old": "legacy-before",
+                        "new": "legacy-after",
+                    }
+                ]
+            }
+        )
+        + "\n"
+    )
+
+    assert (
+        cfg.cmd_config_audit(
+            last=1,
+            key=None,
+            machine=None,
+            identity=machine_identity,
+            process=_process(local_env_home),
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "CLAUDE_CODE_OAUTH_TOKEN: (withheld)" in out
+    assert "legacy-before" not in out
+    assert "legacy-after" not in out
+
+
 def test_config_audit_machine_fetches_via_gateway(captured_put: ConfigGateway) -> None:
     captured_put.audit = ConfigAuditView(
         records=[
@@ -664,9 +702,9 @@ def test_config_audit_machine_fetches_via_gateway(captured_put: ConfigGateway) -
                     {
                         "alias": "ANTHROPIC_API_KEY",
                         "scope": "cluster",
-                        "sensitive": True,
-                        "old": None,
-                        "new": None,
+                        "sensitive": False,
+                        "old": "legacy-remote-before",
+                        "new": "legacy-remote-after",
                     },
                 ],
             }
@@ -681,6 +719,8 @@ def test_config_audit_machine_fetches_via_gateway(captured_put: ConfigGateway) -
     assert "actor=user_session:administrator" in out
     assert "MEIVA_LABELER_MODEL: a -> b" in out
     assert "ANTHROPIC_API_KEY: (withheld)" in out
+    assert "legacy-remote-before" not in out
+    assert "legacy-remote-after" not in out
 
 
 def test_config_audit_rejects_out_of_range_last(

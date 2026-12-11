@@ -1711,7 +1711,7 @@
   "cli/commands/lifecycle/tests/test_rollout_robustness.py": 4,
   "cli/commands/lifecycle/tests/test_service_readiness_guard.py": 2,
   "cli/commands/management/child_verdict.py": 4,
-  "cli/commands/management/config.py": 26,
+  "cli/commands/management/config.py": 25,
   "cli/commands/management/fleet_gateway.py": 1,
   "cli/commands/management/query/events.py": 7,
   "cli/commands/management/query/metrics.py": 4,

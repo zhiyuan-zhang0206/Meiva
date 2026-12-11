@@ -362,7 +362,7 @@ async def get_config(request: Request, machine: str | None = None) -> ConfigView
 
 @router.get(
     "/api/config/audit",
-    description="Return the `.env` write audit trail, newest first.\n\n`machine` selects the source: omitted = this gateway's own box; `all` = every\nagent-runner machine plus the gateway's own box, merged (fail-fast — an\nunreachable machine 503s the whole read); a machine name = that machine.\nOmitted `last` returns the configured default count\n(``display.config_audit_default_last`` - 20 out of the box); an explicit\n`last` stays capped at 200. Records are the raw\naudit-JSONL entries (`ops/env_audit.py`), each tagged with its `machine`;\nvalues were redacted at write time (non-sensitive fields only), and records\nfrom before record v2 lack `actor` / `trace_id` / `changed`.",
+    description="Return the `.env` write audit trail, newest first.\n\n`machine` selects the source: omitted = this gateway's own box; `all` = every\nagent-runner machine plus the gateway's own box, merged (fail-fast — an\nunreachable machine 503s the whole read); a machine name = that machine.\nOmitted `last` returns the configured default count\n(``display.config_audit_default_last`` - 20 out of the box); an explicit\n`last` stays capped at 200. Each record is tagged with its `machine`.\nValues are returned only for registered non-sensitive fields. Records from\nbefore record v2 lack `actor` / `trace_id` / `changed`.",
 )
 async def get_config_audit(
     request: Request,
@@ -410,7 +410,10 @@ async def get_config_audit(
 
     records: list[dict[str, object]] = []
     for result in results:
-        records.extend({**record, "machine": result.machine} for record in result.records)
+        records.extend(
+            {**host_config.redact_env_write_record(record), "machine": result.machine}
+            for record in result.records
+        )
     records.sort(key=lambda record: str(record.get("ts", "")), reverse=True)
     return ConfigAuditView(records=records[:effective_last])
 
