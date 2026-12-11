@@ -6,8 +6,13 @@ from stat import S_ISREG
 from typing import BinaryIO
 from uuid import UUID
 
+import httpx
+
+from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
 from base.host.atomic_io import fsync_parent
+from base.host.net.http_dial import get as http_get
 from ops.agent_transfer.errors import (
+    WorkspaceTransferBundleRequiredError,
     WorkspaceTransferConflictError,
     WorkspaceTransferCorruptError,
     WorkspaceTransferTooLargeError,
@@ -21,6 +26,27 @@ from ops.rpc_schemas.transfer import (
 )
 
 type FetchHistoryPart = Callable[[HistoryPartRequest], bytes]
+
+
+def fetch_history_part(
+    transfer_id: str, access: GatewayAccess, part: HistoryPartRequest, *, timeout: float
+) -> bytes:
+    path = f"/api/internal/agent-transfers/{transfer_id}/history/{part.binding_id}/{part.kind}/{part.index}"
+    try:
+        response = http_get(
+            gateway_api_base(access.gateway_url) + path,
+            headers=gateway_auth_headers(access),
+            timeout=timeout,
+        )
+    except httpx.RequestError as exc:
+        raise WorkspaceTransferBundleRequiredError(
+            "Historical part download was interrupted"
+        ) from exc
+    if response.status_code == 404 or response.is_server_error:
+        raise WorkspaceTransferBundleRequiredError("Historical part is temporarily unavailable")
+    if response.status_code != 200:
+        raise WorkspaceTransferCorruptError("Historical part was rejected by the source")
+    return response.content
 
 
 def fsync_through(path: Path, root: Path) -> None:

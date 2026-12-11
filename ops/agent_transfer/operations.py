@@ -77,6 +77,7 @@ from ops.agent_transfer.history import (
     stage_historical_records,
     verify_staged_history,
 )
+from ops.agent_transfer.history_parts import fetch_history_part
 from ops.agent_transfer.local_generation import LockedWorkspaceGeneration, lock_workspace_generation
 from ops.agent_transfer.results import TransferResult, lock_placement, require_no_claim
 from ops.cluster_status import ShellCleanup, agent_shell_sessions, kill_agent_shells, kill_shell
@@ -87,7 +88,6 @@ from ops.lifecycle.hosted_turn import (
 )
 from ops.rpc_schemas.transfer import (
     HistoricalRecordMove,
-    HistoryPartRequest,
     HistoryRepairTarget,
     TransferAgentResponse,
     WorkspaceBundleManifest,
@@ -418,25 +418,6 @@ def _fetch_bundle(
     return bundle_bytes
 
 
-def _fetch_history_part(transfer_id: str, access: GatewayAccess, part: HistoryPartRequest) -> bytes:
-    path = f"/api/internal/agent-transfers/{transfer_id}/history/{part.binding_id}/{part.kind}/{part.index}"
-    try:
-        response = http_get(
-            gateway_api_base(access.gateway_url) + path,
-            headers=gateway_auth_headers(access),
-            timeout=_FETCH_TIMEOUT_S,
-        )
-    except httpx.RequestError as exc:
-        raise WorkspaceTransferBundleRequiredError(
-            "Historical part download was interrupted"
-        ) from exc
-    if response.status_code == 404 or response.is_server_error:
-        raise WorkspaceTransferBundleRequiredError("Historical part is temporarily unavailable")
-    if response.status_code != 200:
-        raise WorkspaceTransferCorruptError("Historical part was rejected by the source")
-    return response.content
-
-
 def import_workspace_op(
     payload: WorkspaceTransferImportPayload,
     *,
@@ -492,7 +473,7 @@ def import_workspace_op(
             runner.home,
             payload.transfer_id,
             manifest.historical_records,
-            lambda part: _fetch_history_part(payload.transfer_id, access, part),
+            partial(fetch_history_part, payload.transfer_id, access, timeout=_FETCH_TIMEOUT_S),
         )
         moves = prepare_current_record(
             runner.pool, runner.home, payload.agent_id, moves, manifest.harness_transfers
@@ -755,7 +736,7 @@ def _import_history_repair(
                 runner.home,
                 payload.transfer_id,
                 manifest.historical_records,
-                lambda part: _fetch_history_part(payload.transfer_id, access, part),
+                partial(fetch_history_part, payload.transfer_id, access, timeout=_FETCH_TIMEOUT_S),
             )
             moves = prepare_current_record(runner.pool, runner.home, payload.agent_id, moves, None)
             moved = _publish_history_repair(runner, payload.agent_id, repair, moves)
