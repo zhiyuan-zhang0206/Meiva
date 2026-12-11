@@ -27,3 +27,7 @@ promotion leaves a usable locator. The target owns a temporary hard link until
 promotion completes. Abort can remove an uncommitted provider file by inode
 identity. The existing publication gate and candidates commit alongside the
 continuation through the same mechanism as the operator split.
+
+A successful replay repeats the ancestor directory sync. A surviving pathname
+after a failed sync is insufficient to acknowledge a stage, because a later
+host crash could still roll back that directory entry.

@@ -6,6 +6,7 @@ from stat import S_ISREG
 from typing import BinaryIO
 from uuid import UUID
 
+from base.host.atomic_io import fsync_parent
 from ops.agent_transfer.errors import (
     WorkspaceTransferConflictError,
     WorkspaceTransferCorruptError,
@@ -20,6 +21,14 @@ from ops.rpc_schemas.transfer import (
 )
 
 type FetchHistoryPart = Callable[[HistoryPartRequest], bytes]
+
+
+def fsync_through(path: Path, root: Path) -> None:
+    _ = path.relative_to(root)
+    for child in (path, *path.parents):
+        if child == root:
+            return
+        fsync_parent(child)
 
 
 def _stamp(path: Path) -> tuple[int, int, int, int, int]:

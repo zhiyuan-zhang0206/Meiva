@@ -34,6 +34,7 @@ from ops.agent_transfer.history_parts import (
     FetchHistoryPart,
     describe_history_file,
     export_history_part,
+    fsync_through,
     receive_history_file,
 )
 from ops.rpc_schemas.transfer import (
@@ -239,10 +240,7 @@ def stage_historical_records(
             compressed=snapshot.compressed,
         )
         _stage_snapshot(path, snapshot, fetch)
-        for directory in path.parents:
-            if directory == home:
-                break
-            fsync_parent(directory)
+        fsync_through(path, home)
         moves.append(
             HistoricalRecordMove(
                 source=source,
@@ -266,7 +264,7 @@ def verify_staged_history(
     if manifest is None:
         raise WorkspaceTransferConflictError("Previously staged manifest is missing")
     _ = stage_historical_records(home, manifest.transfer_id, manifest.historical_records, None)
-    verify_record_continuation(active_record_move(moves))
+    verify_record_continuation(active_record_move(moves), home.parent)
 
 
 def _copy_paths(path: Path) -> dict[HistoryFileKind, Path]:
@@ -315,6 +313,7 @@ def _fetch_snapshot(
         except OSError:
             if not directory.is_dir():
                 raise
+    fsync_parent(directory)
     for kind in snapshot.files:
         staged_paths[kind].unlink()
     partial.rmdir()

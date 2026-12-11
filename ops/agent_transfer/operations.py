@@ -498,7 +498,9 @@ def import_workspace_op(
             runner.pool, runner.home, payload.agent_id, moves, manifest.harness_transfers
         )
         if (current := active_record_move(moves)) is not None:
-            install_record_continuation(current, ticket.transfer_id)
+            install_record_continuation(
+                current, ticket.transfer_id, provider_home=runner.home.parent
+            )
         staged_receipt = receipt.model_dump(mode="json")
         staged_receipt["historical_moves"] = [move.model_dump(mode="json") for move in moves]
         with write_transaction(runner.pool) as conn:

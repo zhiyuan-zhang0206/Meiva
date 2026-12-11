@@ -24,6 +24,7 @@ from base.lm.harness.registry import FileSessionRegistry, SessionRecord, record_
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, extend_jsonl_anchor
 from ops.agent_transfer.errors import WorkspaceTransferConflictError
 from ops.agent_transfer.harness_transfer import claude_project_slug
+from ops.agent_transfer.history_parts import fsync_through
 from ops.rpc_schemas.transfer import (
     HarnessTransferPayload,
     HistoricalRecordMove,
@@ -366,16 +367,20 @@ def _require_digest(path: Path, expected: str) -> None:
         )
 
 
-def install_record_continuation(move: HistoricalRecordMove, transfer_id: str) -> None:
+def install_record_continuation(
+    move: HistoricalRecordMove, transfer_id: str, *, provider_home: Path
+) -> None:
     continuation = move.continuation
     if continuation is None or continuation.live_sha256 is None:
         return
-    source = _staged_provider(Path(move.locator))
     target = Path(continuation.locator)
-    expected = continuation.live_sha256
-    if target.exists():
-        _require_digest(target, expected)
-        return
+    if not target.exists():
+        source = _staged_provider(Path(move.locator))
+        _install_live_file(source, target, transfer_id, continuation.live_sha256)
+    verify_record_continuation(move, provider_home)
+
+
+def _install_live_file(source: Path, target: Path, transfer_id: str, expected: str) -> None:
     _require_digest(source, expected)
     target.parent.mkdir(parents=True, exist_ok=True)
     stage = _live_stage_path(target, transfer_id)
@@ -392,7 +397,6 @@ def install_record_continuation(move: HistoricalRecordMove, transfer_id: str) ->
         target.hardlink_to(stage)
     except FileExistsError:
         _require_digest(target, expected)
-    fsync_parent(target)
 
 
 def finish_record_continuation(move: HistoricalRecordMove, transfer_id: str) -> None:
@@ -424,10 +428,14 @@ def discard_record_stage(home: Path, manifest: WorkspaceBundleManifest) -> None:
             fsync_parent(stage)
 
 
-def verify_record_continuation(move: HistoricalRecordMove | None) -> None:
+def verify_record_continuation(move: HistoricalRecordMove | None, provider_home: Path) -> None:
     continuation = move.continuation if move is not None else None
     if continuation is not None and continuation.live_sha256 is not None:
-        _require_digest(Path(continuation.locator), continuation.live_sha256)
+        path = Path(continuation.locator)
+        _require_digest(path, continuation.live_sha256)
+        with path.open("rb") as record:
+            fsync(record.fileno())
+        fsync_through(path, provider_home)
 
 
 def publish_record_continuation(
