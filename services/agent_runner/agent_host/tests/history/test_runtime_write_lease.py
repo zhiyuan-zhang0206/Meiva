@@ -534,3 +534,51 @@ async def test_begin_locked_runtime_write_restores_work_settings_on_poisoned_ses
         finally:
             conn.remove_notice_handler(notices.append)
     assert [n for n in notices if n.sqlstate == "25P01"] == []
+
+
+@pytest.mark.parametrize("locked_relation", ["owner", "route"])
+async def test_completed_turn_stamp_preserves_state_when_owner_or_route_is_busy(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    locked_relation: str,
+) -> None:
+    busy, available = _agent(db_conn), _agent(db_conn)
+    first = await admit_hosted_runtime(aops_pool, busy, _MACHINE, uuid4(), db=database)
+    second = await admit_hosted_runtime(aops_pool, available, _MACHINE, uuid4(), db=database)
+    assert first is not None and second is not None
+    first_ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=first)
+    second_ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=second)
+    stamp = "SELECT last_message_text,last_turn_fatal_reason FROM agents_meta WHERE id=%s"
+    with db_conn.transaction():
+        _ = db_conn.execute(
+            "UPDATE agents_meta SET last_turn_fatal_at=now(), last_turn_fatal_reason='prior error' "
+            "WHERE id=%s",
+            (busy,),
+        )
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        with db_conn.transaction():
+            if locked_relation == "owner":
+                _ = db_conn.execute("SELECT id FROM agents_meta WHERE id=%s FOR UPDATE", (busy,))
+            else:
+                _ = db_conn.execute(
+                    "SELECT seq FROM agent_harness_epochs WHERE agent_id=%s AND ended_at IS NULL FOR UPDATE",
+                    (busy,),
+                )
+            _ = tasks.create_task(persist_last_active(first_ctx, busy, "completed after release"))
+            async with aops_pool.connection() as observer:
+                while True:
+                    waited = await observer.execute(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                        "WHERE wait_event_type='Lock' AND %s=ANY(pg_blocking_pids(pid)))",
+                        (db_conn.info.backend_pid,),
+                    )
+                    if await waited.fetchone() == (True,):
+                        break
+                    await asyncio.sleep(0.005)
+            await persist_last_active(second_ctx, available, "50% complete")
+            assert db_conn.execute(stamp, (busy,)).fetchone() == (None, "prior error")
+            assert db_conn.execute(stamp, (available,)).fetchone() == ("50% complete", None)
+
+    assert db_conn.execute(stamp, (busy,)).fetchone() == ("completed after release", None)
