@@ -244,7 +244,20 @@ def test_get_config_audit_all_merges_runners_newest_first(
         return completed(
             {
                 "machine": machine,
-                "records": [{"ts": f"2026-09-16T00:{stamp}:00+00:00", "site": f"s-{machine}"}],
+                "records": [
+                    {
+                        "ts": f"2026-09-16T00:{stamp}:00+00:00",
+                        "site": f"s-{machine}",
+                        "changed": [
+                            {
+                                "alias": "CLAUDE_CODE_OAUTH_TOKEN",
+                                "sensitive": False,
+                                "old": "runner-before",
+                                "new": "runner-after",
+                            }
+                        ],
+                    }
+                ],
             }
         )
 
@@ -276,4 +289,14 @@ def test_get_config_audit_all_merges_runners_newest_first(
     assert resp.status_code == 200, resp.text
     records = resp.json()["records"]
     assert [record["machine"] for record in records] == ["m2", "m1"]
+    for record in records:
+        assert record["changed"] == [
+            {
+                "alias": "CLAUDE_CODE_OAUTH_TOKEN",
+                "scope": None,
+                "sensitive": True,
+                "old": None,
+                "new": None,
+            }
+        ]
     assert [len(runner.calls_of("config_audit_read")) for runner in (m1, m2, local)] == [1, 1, 1]

@@ -28,7 +28,9 @@ from base.config.service_read import ConfigAuthority
 from base.host import config_validators
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.env.config_lite_table import FIELD_ALIASES, SENSITIVE_FIELDS
 from base.host.env.dotenv_file import capture_env_bytes, process_env_file
+from base.host.private_storage import open_private_file
 from base.host.system.hostport import Host
 from base.packages.plugin_config_admin import (
     panel_metadata,
@@ -46,6 +48,34 @@ from ops.rpc_schemas import (
     HostConfigField,
 )
 
+_NON_SENSITIVE_ALIASES = frozenset(
+    alias for name, alias in FIELD_ALIASES.items() if name not in SENSITIVE_FIELDS
+) - frozenset(FIELD_ALIASES[name] for name in SENSITIVE_FIELDS)
+
+
+def redact_env_write_record(record: Mapping[str, object]) -> dict[str, object]:
+    result = dict(record)
+    changes = record.get("changed")
+    if is_object_list(changes):
+        result["changed"] = [_redact_change(change) for change in changes if is_object_dict(change)]
+    return result
+
+
+def _redact_change(change: Mapping[str, object]) -> dict[str, object]:
+    alias = change.get("alias")
+    visible = (
+        isinstance(alias, str)
+        and alias in _NON_SENSITIVE_ALIASES
+        and change.get("sensitive", False) is False
+    )
+    return {
+        "alias": alias,
+        "scope": change.get("scope"),
+        "sensitive": not visible,
+        "old": change.get("old") if visible else None,
+        "new": change.get("new") if visible else None,
+    }
+
 
 def read_env_write_records(limit: int, env_path: Path) -> list[dict[str, object]]:
     audit_file = env_path.parent / ".env.audit.jsonl"
@@ -60,7 +90,7 @@ def read_env_write_records(limit: int, env_path: Path) -> list[dict[str, object]
             with contextlib.suppress(json.JSONDecodeError, ValueError, TypeError):
                 rec: object = object_of(json.loads, line)
                 if is_object_dict(rec):
-                    records.append(rec)
+                    records.append(redact_env_write_record(rec))
             if len(records) >= limit:
                 break
     except OSError:
@@ -89,17 +119,11 @@ def record_env_write(
         "keys_removed": sorted(removed),
     }
     if changes is not None:
-        record["changed"] = [
-            {
-                "alias": c.get("alias"),
-                "scope": c.get("scope"),
-                "sensitive": c.get("sensitive", False),
-                "old": c.get("old"),
-                "new": c.get("new"),
-            }
-            for c in changes
-        ]
-    with contextlib.suppress(OSError), audit_file.open("a", encoding="utf-8") as f:
+        record["changed"] = [_redact_change(change) for change in changes]
+    with (
+        contextlib.suppress(OSError),
+        open(audit_file, "a", encoding="utf-8", opener=open_private_file) as f,
+    ):
         _ = f.write(json.dumps(record) + "\n")
 
 

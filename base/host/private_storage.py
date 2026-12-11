@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import tempfile
@@ -15,6 +16,22 @@ from base.paths.private_dir import (
     foreign_owned,
     private_path_error,
 )
+
+
+def open_private_file(path: str, flags: int) -> int:
+    fd = os.open(path, (flags & ~os.O_TRUNC) | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        mode = os.fstat(fd).st_mode
+        if not stat.S_ISREG(mode):
+            raise OSError(errno.EINVAL, "expected a regular file", path)  # noqa: TRY301
+        if stat.S_IMODE(mode) != 0o600:
+            os.fchmod(fd, 0o600)
+        if flags & os.O_TRUNC:
+            os.ftruncate(fd, 0)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
 
 
 def _file_refusal(current: os.stat_result) -> str | None:

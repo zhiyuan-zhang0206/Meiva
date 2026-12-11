@@ -92,6 +92,7 @@ from window_records import (
 from base.agents.history.checkpoint import CheckpointReadError, load_checkpoint_messages_full
 from base.cluster.machine import GatewayAccess, gateway_api_base, gateway_auth_headers
 from base.host.net.resilience import ExponentialBackoff, Policy, http_classifier, retry, retry_sleep
+from base.host.private_storage import open_private_file
 from base.telemetry.audit_events import SkillInvokedPayload
 
 _HTTP_TIMEOUT_S = 120.0
@@ -558,7 +559,7 @@ def dataset_path(home: Path, week: str) -> Path:
 # meiva:note
 # Write the records to `path`, one JSON object per line.
 def write_records(records: Sequence[Record], path: Path) -> Path:
-    with path.open("w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8", opener=open_private_file) as f:
         for rec in records:
             f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
     return path

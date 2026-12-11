@@ -422,6 +422,8 @@ def _shown_value(value: object) -> str:
 
 
 def _print_audit_record(record: dict[str, object]) -> None:
+    from ops.host_config import redact_env_write_record
+
     print(
         f"{record.get('ts')}  [{record.get('machine')}] site={record.get('site')}  "
         f"actor={record.get('actor') or '(none)'}"
@@ -430,7 +432,7 @@ def _print_audit_record(record: dict[str, object]) -> None:
         value = record.get(field)
         if _is_object_list(value) and value:
             print(f"    {label}: {', '.join(str(item) for item in value)}")
-    changed = record.get("changed")
+    changed = redact_env_write_record(record).get("changed")
     if not _is_object_list(changed):
         return
     for entry in changed:
