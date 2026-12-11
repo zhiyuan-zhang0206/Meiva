@@ -27,6 +27,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import pr
 from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
     HostRecordRecovery,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.model import TimelinePending
 
 _SESSION = "moved-claude-session"
 _EMPTY = sha256(b"").hexdigest()
@@ -44,6 +45,7 @@ class SplitFixture:
     current: Path
     original_target: bytes
     old_end: int
+    old_start: int
     old_row: dict[str, object]
 
 
@@ -84,7 +86,9 @@ def _wire(row: dict[str, object]) -> bytes:
     return json.dumps(row).encode() + b"\n"
 
 
-def _prepare(conn: psycopg.Connection, db_url: str, root: Path, *, damaged: bool) -> SplitFixture:
+def _prepare(
+    conn: psycopg.Connection, db_url: str, root: Path, *, damaged: bool, pending: bool
+) -> SplitFixture:
     agent = create_agent(conn)
     binding, context = uuid4(), uuid4()
     home = root / ".meiva"
@@ -105,7 +109,8 @@ def _prepare(conn: psycopg.Connection, db_url: str, root: Path, *, damaged: bool
         )
     )
     old_row = _row("last-committed", _OLD_CWD, "Archived reply")
-    sealed = _wire(old_row)
+    prefix = _wire(_row("pending", _OLD_CWD, "Pending reply")) if pending else b""
+    sealed = prefix + _wire(old_row)
     overlap = _wire(_row("unindexed", _OLD_CWD, "Earlier missing reply"))
     evidence = root / "original.jsonl"
     original = sealed + (b"\0" * 27 + b"\n" if damaged else b"") + overlap
@@ -115,7 +120,7 @@ def _prepare(conn: psycopg.Connection, db_url: str, root: Path, *, damaged: bool
     target_bytes = original.replace(_OLD_CWD.encode(), cwd.encode())
     target_bytes += _wire(_row("newest", cwd, "Latest reply"))
     _ = current.write_bytes(target_bytes)
-    _seed(conn, agent, binding, context, sealed, old_row, damaged=damaged)
+    _seed(conn, agent, binding, context, prefix, old_row, damaged=damaged)
     args = [
         str(agent),
         "--to",
@@ -133,7 +138,16 @@ def _prepare(conn: psycopg.Connection, db_url: str, root: Path, *, damaged: bool
         args.extend(("--old-cut", str(len(sealed))))
     environ = {"MEIVA_DB_URL": db_url, "CLAUDE_CONFIG_DIR": str(root / "claude")}
     return SplitFixture(
-        args, environ, agent, binding, home, current, target_bytes, len(sealed), old_row
+        args,
+        environ,
+        agent,
+        binding,
+        home,
+        current,
+        target_bytes,
+        len(sealed),
+        len(prefix),
+        old_row,
     )
 
 
@@ -142,13 +156,25 @@ def _seed(
     agent: int,
     binding: UUID,
     context: UUID,
-    sealed: bytes,
+    prefix: bytes,
     old_row: dict[str, object],
     *,
     damaged: bool,
 ) -> None:
+    witness = _wire(old_row)
+    sealed = prefix + witness
     old_cut = len(sealed) + int(damaged)
-    anchor = extend_jsonl_anchor(_EMPTY, sealed)
+    anchor = (
+        extend_jsonl_anchor(extend_jsonl_anchor(_EMPTY, prefix), witness)
+        if prefix
+        else (extend_jsonl_anchor(_EMPTY, witness))
+    )
+    refs = (
+        [TimelinePending(0, len(prefix), sha256(prefix).hexdigest(), uuid4()).ref()]
+        if prefix
+        else []
+    )
+    ordinal = 2 if prefix else 1
     with conn.transaction():
         _ = conn.execute(
             "INSERT INTO agents_meta(id,status,machine,harness) VALUES (%s,'idling','target','claude_code')",
@@ -173,22 +199,32 @@ def _seed(
         _ = conn.execute(
             "INSERT INTO runtime_source_watermarks(binding_id,source_kind,source_identity,locator,"
             "record_revision,epoch_start,legacy_settled_cut,handoff_end,start_anchor_digest,"
-            "handoff_anchor_digest,complete_position,ordinal,anchor_digest,seal_id) "
-            "VALUES(%s,'record','claude-code:moved','/former/record.jsonl',%s,0,0,0,%s,%s,%s,1,%s,%s)",
-            (binding, _SESSION, _EMPTY, _EMPTY, old_cut, "0" * 64 if damaged else anchor, uuid4()),
+            "handoff_anchor_digest,complete_position,ordinal,anchor_digest,seal_id,pending_refs) "
+            "VALUES(%s,'record','claude-code:moved','/former/record.jsonl',%s,0,0,0,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                binding,
+                _SESSION,
+                _EMPTY,
+                _EMPTY,
+                old_cut,
+                ordinal,
+                "0" * 64 if damaged else anchor,
+                uuid4(),
+                refs,
+            ),
         )
         key = key_bytes(source_key(agent, "reply", "last-committed", "reply"))
         digest = bytes.fromhex(anchor_digest(old_row))
         _ = conn.execute(
             "INSERT INTO agent_runtime_events(agent_id,seq,epoch,context_id,kind,source_key,semantic_digest,"
             "visible,quote_eligible,provenance,binding_id,start_pos,end_pos,block_pos,anchor_digest) "
-            "VALUES(%s,1,0,%s,'reply',%s,%s,true,true,'provider',%s,0,%s,0,%s)",
-            (agent, context, key, digest, binding, len(sealed), digest),
+            "VALUES(%s,1,0,%s,'reply',%s,%s,true,true,'provider',%s,%s,%s,0,%s)",
+            (agent, context, key, digest, binding, len(prefix), len(sealed), digest),
         )
         _ = conn.execute(
             "INSERT INTO runtime_source_facts(binding_id,source_kind,fact_key,content_digest,source_offset)"
-            " VALUES(%s,'record','0',%s,0)",
-            (binding, sha256(sealed).hexdigest()),
+            " VALUES(%s,'record',%s,%s,%s)",
+            (binding, str(len(prefix)), sha256(witness).hexdigest(), len(prefix)),
         )
 
     if damaged:
@@ -210,7 +246,11 @@ def _seed_damaged_index(
         _ = conn.execute("UPDATE agent_runtime_streams SET last_seq=2 WHERE agent_id=%s", (agent,))
 
 
-@pytest.mark.parametrize("damaged", [False, True], ids=["intact", "crash-nul-and-missing-floor"])
+@pytest.mark.parametrize(
+    ("damaged", "pending"),
+    [(False, False), (True, False), (False, True)],
+    ids=["intact", "crash-nul-and-missing-floor", "pending-before-seam"],
+)
 def test_split_preserves_existing_stream_and_current_provider_bytes(
     db_url: str,
     db_conn: psycopg.Connection,
@@ -218,8 +258,9 @@ def test_split_preserves_existing_stream_and_current_provider_bytes(
     capsys: pytest.CaptureFixture[str],
     event_bus: EventBus,
     damaged: bool,
+    pending: bool,
 ) -> None:
-    case = _prepare(db_conn, db_url, tmp_path, damaged=damaged)
+    case = _prepare(db_conn, db_url, tmp_path, damaged=damaged, pending=pending)
     args = case.args
     if damaged:
         assert main(args, case.environ) == 1
@@ -248,7 +289,7 @@ def test_split_preserves_existing_stream_and_current_provider_bytes(
     _assert_split(db_conn, case, plan, damaged=damaged)
     _assert_archived_body(db_url, case, plan)
     asyncio.run(_recover(db_url, case, event_bus))
-    _assert_recovered(db_conn, case)
+    _assert_recovered(db_conn, case, expected_replies=4 if pending else 3)
 
 
 async def _recover(db_url: str, case: SplitFixture, bus: EventBus) -> None:
@@ -275,15 +316,17 @@ async def _recover(db_url: str, case: SplitFixture, bus: EventBus) -> None:
         await recovery.recover_once()
 
 
-def _assert_recovered(conn: psycopg.Connection, case: SplitFixture) -> None:
+def _assert_recovered(
+    conn: psycopg.Connection, case: SplitFixture, *, expected_replies: int
+) -> None:
     rows = conn.execute(
         "SELECT e.binding_id,e.started_at,e.ended_at FROM agent_runtime_events e "
         "WHERE e.agent_id=%s AND e.kind='reply' ORDER BY e.seq",
         (case.agent,),
     ).fetchall()
-    assert len(rows) == 3
+    assert len(rows) == expected_replies
     assert rows[0][0] == case.binding
-    assert rows[1][0] == rows[2][0] != case.binding
+    assert len({row[0] for row in rows[1:]}) == 1 and rows[1][0] != case.binding
     assert conn.execute(
         "SELECT complete_position FROM runtime_source_watermarks WHERE binding_id=%s AND seal_id IS NOT NULL",
         (rows[2][0],),
@@ -363,7 +406,7 @@ def _assert_archived_body(db_url: str, case: SplitFixture, plan: Preview) -> Non
                     {
                         "seq": "1",
                         "source_key": key,
-                        "start": 0,
+                        "start": case.old_start,
                         "end": case.old_end,
                         "block": 0,
                         "anchor": anchor_digest(case.old_row),
