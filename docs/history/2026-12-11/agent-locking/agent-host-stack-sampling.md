@@ -11,3 +11,8 @@ SIGUSR2 schedules an in-process snapshot of Python threads and asyncio await
 chains. The signal callback schedules the work on the loop so it cannot
 interrupt a logging operation. An independent worker emits the diagnostic even
 when the ordinary executor is saturated.
+
+Review reproduced a shutdown stall when a large dump filled the ordinary log
+sink. The stack content now uses a private file descriptor in the log directory.
+The diagnostic worker is independent of the host's task group, so a failed
+capture cannot cancel the daemon body.
