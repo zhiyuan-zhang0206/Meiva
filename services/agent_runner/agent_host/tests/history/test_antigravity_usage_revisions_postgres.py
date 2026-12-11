@@ -6,10 +6,13 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from base.api_contracts.usage import UsageLedger
+from base.clock.tests.manual_timers import ManualTimers
 from base.db import Database
 from base.db.usage_ledger import usage_writer
 from base.lm.catalog import ModelCatalog
 from base.lm.pricing.usage_snapshot import UsagePricing
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 from services.agent_runner.agent_host.scheduling.record_recovery.files import record_identity
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.tests.history.test_runtime_usage_postgres import (
@@ -141,3 +144,46 @@ def _rewritten_prefix(
         line = record_lines(row)
         prefix += "\x00" * (len(line.encode()) - 1) + "\n" if variant == name else line
     return prefix
+
+
+async def test_reanchor_defers_when_pending_usage_opening_was_erased(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    tmp_path: Path,
+    loguru_records: LogRecords,
+) -> None:
+    case = await create_usage_case("antigravity", db_conn, aops_pool, database)
+    path = tmp_path / "erased-opening.jsonl"
+    _, opening = provider_turn_open("antigravity", "turn-2")
+    step, final = multistep_rows("antigravity")
+    prelude: dict[str, object] = {"type": "GENERIC", "step_index": 0, "content": "original"}
+    opening, step, final = (
+        {**row, "step_index": index} for index, row in enumerate((opening, step, final), 1)
+    )
+    original = record_lines(prelude, opening, step).encode()
+    _ = path.write_bytes(original)
+    timers = ManualTimers()
+    scanner = await usage_scanner(aops_pool, case, path, timers=timers)
+    await stage_pending(aops_pool, case)
+    recovery = OwnerRecordRecovery(scanner, reduce_without_effects, uuid4)
+    await recovery.recover(case.incarnation, USAGE_MACHINE)
+    before = db_conn.execute(
+        "SELECT record_start,seal_id FROM agent_runtime_usage_receipts WHERE agent_id=%s",
+        (case.agent,),
+    ).fetchone()
+    assert before and before[0] == len(record_lines(prelude).encode()) and before[1]
+    db_conn.commit()
+
+    _ = path.write_text(record_lines(prelude) + "\x00\n" + record_lines(step, final))
+    await recovery.recover(case.incarnation, USAGE_MACHINE)
+    timers.advance(300)
+    await recovery.recover(case.incarnation, USAGE_MACHINE)
+    [alert] = loguru_records.extras(event="record_recovery_stalled")
+    assert "pending usage receipt" in str(alert["reason"])
+    assert db_conn.execute(
+        "SELECT w.complete_position,u.record_start,u.seal_id "
+        "FROM agent_runtime_usage_receipts u JOIN runtime_source_watermarks w "
+        "ON w.binding_id=u.binding_id AND w.source_kind='record' WHERE u.agent_id=%s",
+        (case.agent,),
+    ).fetchone() == (len(original), *before)
