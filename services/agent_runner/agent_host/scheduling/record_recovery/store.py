@@ -347,14 +347,14 @@ class RecordStore:
         self, incarnation: RuntimeIncarnation, machine: str
     ) -> AsyncGenerator[AsyncConnection | None]:
         async with self.pool.connection() as conn:
-            if not await available(conn):
-                yield None
-                return
             if (
                 self._guard is current_writer
                 and incarnation.write_lease is not None
                 and conn.autocommit
             ):
+                if not await available(conn):
+                    yield None
+                    return
                 owner = await begin_locked_runtime_write(conn, incarnation)
                 if owner.machine != machine:
                     raise StaleIncarnationError(
@@ -364,6 +364,9 @@ class RecordStore:
                 return
             async with conn.transaction():
                 _ = await conn.execute("SET TRANSACTION READ WRITE")
+                if not await available(conn):
+                    yield None
+                    return
                 await require_writer(conn, incarnation, machine, self._guard)
                 yield conn
 
