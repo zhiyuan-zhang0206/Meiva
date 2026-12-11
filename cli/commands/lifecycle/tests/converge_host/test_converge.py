@@ -507,6 +507,9 @@ def test_a_fresh_unit_converges_every_step_that_needs_no_unit_configuration(
     seeded_ext = rb.vendored_pg_dir(meiva_home) / "share/postgresql/extension"
     seeded_ext.mkdir(parents=True)
     (seeded_ext / rb.PGVECTOR_SQL).write_text("-- seeded\n")
+    seeded_library = seeded_bin.parent / "lib/postgresql"
+    seeded_library.mkdir(parents=True)
+    (seeded_library / "vector.so").touch()
     steps = tuple(
         step
         for step in converge_host.CONVERGE_STEPS
