@@ -45,8 +45,12 @@ or a blocked graph invocation.
 ## Entry Points
 
 - `agent/db/__init__.py:claim_inbound_batch` — acquires the pool and row locks with bounded
-  waits: the pool's own acquire timeout, capped at `CLAIM_ACQUIRE_TIMEOUT_CAP_S`. Timeout
-  rolls back; a later host wake or scan retries pending work.
+  waits: the pool's own acquire timeout, capped at `CLAIM_ACQUIRE_TIMEOUT_CAP_S`. A PostgreSQL
+  lock timeout rolls back and releases the connection before retrying with backoff. Two short waits
+  allow a holder to finish after the first deadline and bound persistent contention to three
+  attempts. Native inbox
+  and external control claims both use this policy. An exhausted budget raises the original
+  database error with the pending rows still available for a later wake.
 - `agent/db/__init__.py:LoggingConnectionPool` — the host's pool class. It times every borrow and logs
   a borrow at least `slow_acquire_warn_seconds` slow (a constructor value that
   `services/agent_runner/agent_host/pools.py` reads from settings) or one that times out.

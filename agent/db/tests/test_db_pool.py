@@ -189,17 +189,29 @@ async def test_claim_waits_for_a_pool_slot_no_longer_than_the_pool_timeout(
 
 
 # meiva:note
-# The claim bound also caps waiting on the ownership row lock, and the borrow is released.
-async def test_claim_waits_for_the_ownership_row_lock_no_longer_than_the_pool_timeout(
-    db_url: str, db_conn: psycopg.Connection
+# Each attempt has a claim bound, and exhausting the retry budget releases the borrow.
+async def test_claim_exhausts_its_lock_retry_budget_and_leaves_input_pending(
+    db_url: str, db_conn: psycopg.Connection, loguru_records: LogRecords
 ) -> None:
     agent_id = create_agent(db_conn)
     db_conn.execute("INSERT INTO agents_meta (id, status) VALUES (%s, 'idling')", (agent_id,))
+    db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id, kind, source, content) "
+        "VALUES (%s, 'chat', 'user', 'pending after timeout')",
+        (agent_id,),
+    )
     db_conn.commit()
     db_conn.execute("SELECT id FROM agents_meta WHERE id=%s FOR UPDATE", (agent_id,))
     async with _pool(db_url, timeout=_HOLD_S) as pool:
-        with pytest.raises(psycopg.errors.LockNotAvailable):
-            await claim_inbound_batch(pool, agent_id, incarnation=None)
+        async with asyncio.timeout(10):
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                await claim_inbound_batch(pool, agent_id, incarnation=None)
 
+        assert len(loguru_records.extras(message="inbound claim hit a lock timeout")) == 2
         db_conn.rollback()
         assert pool.get_stats()["pool_available"] == 1
+        assert db_conn.execute(
+            "SELECT status, claimed_at FROM inbound_messages WHERE agent_id=%s", (agent_id,)
+        ).fetchone() == ("pending", None)
+        [claimed] = await claim_inbound_batch(pool, agent_id, incarnation=None)
+        assert claimed.content == "pending after timeout"

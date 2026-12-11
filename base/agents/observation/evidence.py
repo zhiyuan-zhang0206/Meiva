@@ -2,13 +2,23 @@
 
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Literal
+from typing import Final, Literal, LiteralString
 
 from pydantic import BaseModel
 
 # Existing machine-probe cadence and consecutive-failure contract.
 LIVENESS_PASS_INTERVAL_S = 60.0
-MACHINE_OFFLINE_AFTER_FAILURES = 2
+_OFFLINE_THRESHOLD: Final = "2"
+MACHINE_OFFLINE_AFTER_FAILURES = int(_OFFLINE_THRESHOLD)
+PROBE_LIVENESS_SQL: LiteralString = (
+    "CASE WHEN mp.last_probe_at IS NULL THEN 'unknown' "
+    f"WHEN mp.consecutive_failures >= {_OFFLINE_THRESHOLD} THEN 'offline' "
+    "ELSE 'online' END"
+)
+LIVENESS_PROBE_AT_SQL: LiteralString = (
+    f"CASE WHEN a.liveness_state = ({PROBE_LIVENESS_SQL}) THEN mp.last_probe_at "
+    "ELSE a.last_probe_at END AS last_probe_at"
+)
 # meiva:note
 # How long an announced (`meiva stop`) host may stay down before the liveness
 # pass reports it as forgotten. A four-host sequential restart measured 14

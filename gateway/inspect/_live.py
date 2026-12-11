@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from psycopg import sql
 from psycopg_pool import ConnectionPool
 
-from base.agents.observation.evidence import AgentObservation, observation
+from base.agents.observation.evidence import LIVENESS_PROBE_AT_SQL, AgentObservation, observation
 from base.agents.observation.roster import ACTIVE_SCHEDULE_PREDICATE
 from base.api_contracts.agent_contract import AgentStatus, Harness, LivenessState
 from base.db.rows import query_all, query_one
@@ -127,12 +127,13 @@ def db_rows_blocking(pool: ConnectionPool, agent_id: int) -> InspectDbRows:
         row = query_one(
             conn,
             _AgentLiveRow,
-            "SELECT birth_config, config_overlay, machine, harness, status, "
+            "SELECT a.birth_config, a.config_overlay, a.machine, a.harness, a.status, "
             "       spawned_at, "
-            "       liveness_state, last_probe_at, "
-            "       (SELECT mp.last_probe_at FROM machine_probe mp "
-            "        WHERE mp.machine_name = agents_meta.machine) AS machine_probed_at "
-            "FROM agents_meta WHERE id = %s",
+            "       a.liveness_state, "
+            + LIVENESS_PROBE_AT_SQL
+            + ", mp.last_probe_at AS machine_probed_at "
+            "FROM agents_meta a LEFT JOIN machine_probe mp ON mp.machine_name = a.machine "
+            "WHERE a.id = %s",
             (agent_id,),
         )
         if row is None:

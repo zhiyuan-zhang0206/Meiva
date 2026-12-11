@@ -10,6 +10,7 @@ from weakref import WeakKeyDictionary
 
 import psycopg
 from psycopg import sql
+from psycopg.errors import LockNotAvailable
 from psycopg.rows import class_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
@@ -30,6 +31,7 @@ from base.db import Database
 from base.db.rows import IdRow, aquery_one
 from base.db.transaction import AsyncConnectionSource, async_write_transaction
 from base.events.live.bus import EventBus
+from base.host.net.resilience import ExponentialBackoff, Policy, aretry
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
@@ -37,10 +39,17 @@ from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
 # meiva:note
 # Claim is a hot scheduling boundary, not a general database query. Bound both
 # waiting for a client-pool slot and waiting on ownership row locks; a timeout
-# unwinds the transaction and lets the host scheduler retry
-# from the durable inbound row on a later round. The bound is the pool's own acquire
-# timeout, capped here.
+# unwinds the transaction before retry. The per-attempt bound is the pool's own
+# acquire timeout, capped here.
 CLAIM_ACQUIRE_TIMEOUT_CAP_S = 5.0
+
+_CLAIM_LOCK_RETRY = Policy(
+    max_attempts=3,
+    backoff=ExponentialBackoff(base=0.25, cap=0.5),
+    jitter="none",
+    classify=lambda error: isinstance(error, LockNotAvailable),
+    respect_retry_after=False,
+)
 
 
 _CT = TypeVar("_CT", bound=psycopg.AsyncConnection[tuple[object, ...]])
@@ -284,6 +293,32 @@ async def _refuse_unadmitted_lifecycle[RowT: tuple[object, ...]](
         raise RuntimeError("lifecycle claim requires an admitted runtime incarnation")
 
 
+async def claim_inbound_batch(
+    pool: AsyncConnectionPool,
+    agent_id: int,
+    *,
+    lifecycle_only: bool = False,
+    deliverable_by_harness: bool = False,
+    external_delivery_kinds: tuple[str, ...] = (),
+    incarnation: RuntimeIncarnation | None,
+) -> list[ClaimedInbound]:
+    async def back_off(delay: float) -> None:
+        logger.warning("inbound claim hit a lock timeout for agent {}, retrying", agent_id)
+        await asyncio.sleep(delay)
+
+    async def attempt() -> list[ClaimedInbound]:
+        return await _claim_inbound_batch(
+            pool,
+            agent_id,
+            lifecycle_only=lifecycle_only,
+            deliverable_by_harness=deliverable_by_harness,
+            external_delivery_kinds=external_delivery_kinds,
+            incarnation=incarnation,
+        )
+
+    return await aretry(_CLAIM_LOCK_RETRY, asleep=back_off)(attempt)
+
+
 # meiva:note
 # Claim under current runtime ownership in one explicit write transaction.
 #
@@ -303,7 +338,7 @@ async def _refuse_unadmitted_lifecycle[RowT: tuple[object, ...]](
 #     of the first non-passive deliverable row. Passive rows wait to accompany
 #     a non-passive input and cannot block control; non-passive queued input
 #     and control retain their FIFO order.
-async def claim_inbound_batch(
+async def _claim_inbound_batch(
     pool: AsyncConnectionPool,
     agent_id: int,
     *,
