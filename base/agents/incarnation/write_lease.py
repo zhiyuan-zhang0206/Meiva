@@ -241,7 +241,7 @@ async def runtime_write_is_current(
 
 
 def runtime_writer_condition(
-    incarnation: RuntimeIncarnation | None, *, nowait: bool = False
+    incarnation: RuntimeIncarnation | None,
 ) -> tuple[sql.Composable, dict[str, object]]:
     unleased = sql.SQL(
         "to_jsonb(m)->>'write_lease_id' IS NULL "
@@ -272,9 +272,9 @@ def runtime_writer_condition(
         " AND m.write_lease_id = %(lease)s AND m.runtime_activation_version = %(activation)s"
         " AND COALESCE((SELECT e.seq IS NOT DISTINCT FROM %(epoch)s::int"
         " AND e.session_id IS NOT DISTINCT FROM %(session)s::text "
-        "FROM agent_harness_epochs e WHERE e.agent_id=m.id AND e.ended_at IS NULL FOR SHARE{}), "
+        "FROM agent_harness_epochs e WHERE e.agent_id=m.id AND e.ended_at IS NULL FOR SHARE), "
         "%(epoch)s::int IS NULL AND %(session)s::text IS NULL)"
-    ).format(sql.SQL(" NOWAIT") if nowait else sql.SQL("")), params
+    ), params
 
 
 async def execute_runtime_owner_batch(
@@ -284,7 +284,6 @@ async def execute_runtime_owner_batch(
     params: Mapping[str, object] | None = None,
     *,
     lock_timeout: str | None = None,
-    nowait: bool = False,
 ) -> list[TupleRow]:
     if not conn.autocommit:
         raise ValueError("a runtime owner batch must own its transaction")
@@ -297,9 +296,7 @@ async def execute_runtime_owner_batch(
         settings += sql.SQL("SELECT set_config('lock_timeout', {}, true); ").format(
             sql.Literal(lock_timeout)
         )
-    lock = sql.SQL("SELECT m.id FROM agents_meta m WHERE m.id={} FOR UPDATE{}; ").format(
-        target, sql.SQL(" NOWAIT") if nowait else sql.SQL("")
-    )
+    lock = sql.SQL("SELECT m.id FROM agents_meta m WHERE m.id={} FOR UPDATE; ").format(target)
     rows: list[TupleRow] = []
     async with AsyncClientCursor(conn) as cur:
         _ = await cur.execute(settings + lock + write + sql.SQL("; COMMIT"), params)

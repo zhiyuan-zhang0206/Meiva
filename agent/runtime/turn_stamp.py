@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 from psycopg import sql
-from psycopg.errors import LockNotAvailable
 
 from base.agents.context import MeivaContext
 from base.agents.incarnation.write_lease import (
@@ -40,7 +39,7 @@ async def persist_last_active(ctx: MeivaContext, agent_id: int, text: str) -> No
         owner = ctx.original_incarnation
         if owner is not None:
             _ = owner.require_agent(agent_id)
-        condition, params = runtime_writer_condition(owner, nowait=True)
+        condition, params = runtime_writer_condition(owner)
         statement = _STAMP_SQL.format(
             agent=sql.Literal(agent_id),
             current=condition,
@@ -48,12 +47,10 @@ async def persist_last_active(ctx: MeivaContext, agent_id: int, text: str) -> No
         )
         async with ctx.ops_pool.connection() as conn:
             applied = await execute_runtime_owner_batch(
-                conn, agent_id, statement, params | {"text": clean_text or None}, nowait=True
+                conn, agent_id, statement, params | {"text": clean_text or None}
             )
         if applied:
             ctx.turn_progress.mark(agent_id)
-    except LockNotAvailable:
-        return
     except Exception:
         logger.warning(
             "[{label}] {body}",

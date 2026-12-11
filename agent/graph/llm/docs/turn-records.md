@@ -65,9 +65,9 @@ deliberately never writes it), `last_turn_fatal_at` clears the corpse marker,
 `permanent_reject_streak` and its reason reset (the recovery breaker's only
 reset), and `last_message_text` is stored only when the turn produced text
 (survives compaction; `get_last_message` reads it back). The completion stamp and retryable recovery reset share a guarded write.
-The complete database request includes the owner lock and commit. A busy
-owner row skips this metadata write, so the completion path does not queue
-behind another writer.
+The complete database request includes the owner lock and commit. If the
+owner or route is busy, the same request waits and applies the state update
+once PostgreSQL acquires the lock.
 
 Post-stream finalization (`_finalize_turn_observability`) stamps
 `meiva_created_at` and str-keyed per-block timing (`meiva_reasoning_ms_by_block` /

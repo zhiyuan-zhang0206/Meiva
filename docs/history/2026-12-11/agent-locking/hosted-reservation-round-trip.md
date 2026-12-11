@@ -16,10 +16,12 @@ epoch route or commits a control barrier. The server tests the same owner
 identity, generation, write lease, activation version, machine, harness and
 epoch/session route before claiming.
 
-Completion stamps use the same request shape with a nonblocking owner-row
-lock. The stamp and retryable-breaker reset share one UPDATE. Stamping skips
-a busy owner so a metadata write cannot build a queue, and a later completion
-can refresh it. The transcript and inbox settlement have their own writers.
+Completion stamps use the same request shape. The reply preview, fatal
+marker reset and retryable-breaker reset share one UPDATE. During testing,
+skipping a busy owner was sufficient to leave the previous fatal state after a
+successful turn. The completion waits for its owner and route locks and applies
+the state change in the same request. The transcript and inbox settlement
+have their own writers.
 
 The record seal, preparation store, publication reconciliation, input
 acceptance and usage staging still span SQL exchanges under the owner lock.
