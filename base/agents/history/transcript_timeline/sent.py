@@ -4,11 +4,13 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
-from psycopg import AsyncConnection, Connection
+from psycopg import AsyncConnection, Connection, sql
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.harness_input_key import (
     EXTERNAL_ACCEPTED_INPUTS,
+    HANDBACK_COUNT_FIELD,
+    HANDED_KEYS_FIELD,
     INPUT_KEY_FIELD,
     external_input_is_confirmed,
     handed_input_keys,
@@ -58,6 +60,13 @@ _HIDDEN_NOTES = frozenset(
     }
 )
 _BATCH_ID_LENGTH = 32
+_MATCH_PAYLOAD_FIELDS = (
+    INPUT_KEY_FIELD,
+    HANDBACK_COUNT_FIELD,
+    HANDED_KEYS_FIELD,
+    EXTERNAL_ACCEPTED_INPUTS,
+    EXTERNAL_ATTEMPT_EPOCH,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +79,6 @@ class SentRow:
     payload: Mapping[str, object] | None
     created_at: datetime | None
     claimed_at: datetime | None = None
-    row_version: str = ""
 
     # meiva:note
     # The keys the record may hold this row under: a row a halted turn handed back was handed over
@@ -81,21 +89,27 @@ class SentRow:
 
 
 @dataclass(frozen=True, slots=True)
+class _SentKeyRow:
+    id: int
+    payload: Mapping[str, object] | None
+    row_version: str
+
+
+@dataclass(frozen=True, slots=True)
 class RecordInputScope:
     epoch: int
     harness: str
     sealed_lookup: bool = False
 
-    def keys(self, row: SentRow) -> tuple[str, ...]:
-        payload = row.payload
+    def keys(self, keys: tuple[str, ...], payload: Mapping[str, object] | None) -> tuple[str, ...]:
         if payload is None or EXTERNAL_ACCEPTED_INPUTS not in payload:
-            return row.input_keys
+            return keys
         if self.harness == "antigravity":
             return ()
         if self.sealed_lookup:
-            return row.input_keys
+            return keys
         accepted = tuple(
-            key for key in row.input_keys if external_input_is_confirmed(payload, key, self.epoch)
+            key for key in keys if external_input_is_confirmed(payload, key, self.epoch)
         )
         current = payload.get(INPUT_KEY_FIELD)
         if (
@@ -109,8 +123,9 @@ class RecordInputScope:
         return accepted
 
 
-def _input_keys(row: SentRow, scope: RecordInputScope | None) -> tuple[str, ...]:
-    return row.input_keys if scope is None else scope.keys(row)
+def _input_keys(row: SentRow | _SentKeyRow, scope: RecordInputScope | None) -> tuple[str, ...]:
+    keys = handed_input_keys(row.id, row.payload)
+    return keys if scope is None else scope.keys(keys, row.payload)
 
 
 # meiva:note
@@ -182,23 +197,65 @@ async def load_sealed_sent_rows(
     if not wanted:
         return Found([], 0)
     until = max(row.stamp for row in wanted.values()) + CLAIM_SLACK
+    if snapshot is not None:
+        return await _sample_sealed_sent_rows(
+            conn, agent_id, until, wanted=wanted, wire_id=wire_id, scope=scope, snapshot=snapshot
+        )
     rows = await aquery_all(
         conn,
         SentRow,
         """
-        SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at,
-               xmin::text AS row_version
+        SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at
         """
         + _SEALED_INBOX_RANGE,
         _sealed_inbox_args(agent_id, until),
     )
-    if snapshot is not None:
-        snapshot.add(agent_id, until, rows)
     return Found(list(reversed(_matched_rows(rows, wanted, wire_id, scope))), len(rows))
 
 
+async def _sample_sealed_sent_rows(
+    conn: AsyncConnection,
+    agent_id: int,
+    until: datetime,
+    *,
+    wanted: Mapping[str, InputRow],
+    wire_id: Callable[[str], str],
+    scope: RecordInputScope | None,
+    snapshot: SealedSentSnapshot,
+) -> Found:
+    candidates = await aquery_all(
+        conn,
+        _SentKeyRow,
+        sql.SQL("""
+        SELECT id, xmin::text AS row_version,
+               (SELECT jsonb_object_agg(k, m.payload->k) FROM unnest(%s::text[]) AS fields(k)
+                WHERE m.payload ? k) AS payload
+        """)
+        + sql.SQL(_SEALED_INBOX_RANGE),
+        (list(_MATCH_PAYLOAD_FIELDS), *_sealed_inbox_args(agent_id, until)),
+    )
+    snapshot.add(agent_id, until, candidates)
+    ids = [
+        row.id
+        for row in candidates
+        if any(wire_id(key) in wanted for key in _input_keys(row, scope))
+    ]
+    if not ids:
+        return Found([], len(candidates))
+    bodies = await aquery_all(
+        conn,
+        SentRow,
+        """
+        SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at
+        FROM inbound_messages WHERE agent_id=%s AND id=ANY(%s) ORDER BY created_at,id
+        """,
+        (agent_id, ids),
+    )
+    return Found(bodies, len(candidates))
+
+
 _SEALED_INBOX_RANGE = """
-    FROM inbound_messages
+    FROM inbound_messages m
     WHERE agent_id=%s AND created_at <= %s AND kind=ANY(%s) AND claimed_at IS NOT NULL
     ORDER BY created_at DESC, id DESC LIMIT %s
 """
@@ -212,7 +269,7 @@ class SealedSentSnapshot:
     def __init__(self) -> None:
         self._reads: list[tuple[int, datetime, list[tuple[int, str]]]] = []
 
-    def add(self, agent_id: int, until: datetime, rows: Sequence[SentRow]) -> None:
+    def add(self, agent_id: int, until: datetime, rows: Sequence[_SentKeyRow]) -> None:
         self._reads.append((agent_id, until, [(row.id, row.row_version) for row in rows]))
 
     async def still_current(self, conn: AsyncConnection) -> bool:
