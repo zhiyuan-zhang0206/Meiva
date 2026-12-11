@@ -15,6 +15,7 @@ from base.agents.history.transcript_timeline.record.fork_floor import (
     read_fork_floor,
     write_fork_floor,
 )
+from base.agents.runtime_events.record_publication import copy_record_publication_facts
 from base.db.rows import aquery_all
 from base.host.atomic_io import fsync_parent
 from base.host.boundary.json_values import is_object_dict
@@ -426,6 +427,16 @@ async def publish_split(
             ),
         ),
     )
+    statement, params = copy_record_publication_facts(
+        binding.binding_id,
+        new_binding,
+        old_end=proof.archive_cut.position,
+        new_floor=proof.target_start.position,
+        new_end=proof.target_cut.position,
+        new_anchor=proof.target_cut.anchor_digest,
+    )
+    if await (await conn.execute(statement, params)).fetchone() != (True,):
+        raise ValueError("The old publication gate is beyond the archive cut")
     if proof.target_start != proof.target_cut:
         _ = await conn.execute(
             "UPDATE runtime_source_watermarks SET legacy_settled_cut=%s "
