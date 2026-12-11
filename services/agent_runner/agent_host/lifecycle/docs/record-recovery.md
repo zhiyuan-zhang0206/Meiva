@@ -88,6 +88,16 @@ in the current file, including beyond the current batch. A repeated pair records
 audit and holds the cut. Recovery seals the new floor and all affected live
 coordinates together and starts projecting at or after the proved boundary.
 
+A source seal prepares file reads and inbox projection before taking the owner
+lock. The writable transaction opens with the current owner and epoch route in
+one exchange. It locks and revalidates the binding and its selected source
+cursor together. Candidate timing and duplicate proofs, publication witnesses,
+and effect intents use batches so each candidate does not add a network round
+trip. The seal receipt and watermark advance together with the indexed events.
+A timeout before commit leaves the previous durable cursor intact. A later
+scan retries from that cursor. The remaining commit acknowledgement ambiguity
+is safe because replay re-reads the watermark and already sealed identities.
+
 A repair replaces proved live record coordinates in the seal transaction.
 When a pending usage, timeline or publication locator cannot be proved,
 the binding retains its cut and retries. Historical body locators whose

@@ -224,6 +224,14 @@ def test_interrupted_prefix_recheck_rejects_a_file_moving_during_the_read(
             decode=change_during_read,
         )
 
+    retry = read_jsonl(record, cut, end=None, budget=budget, checkpoint=first_pass.checkpoint)
+    assert [item.data["a"] for item in retry.candidates] == [2, 3]
+    assert retry.more
+    finish = read_jsonl(record, retry.cut, end=None, budget=budget, checkpoint=retry.checkpoint)
+    assert [item.data["a"] for item in finish.candidates] == [4, 4]
+    assert finish.cut.position == record.stat().st_size
+    assert not finish.more
+
 
 def test_single_row_above_chunk_budget_advances_and_rechecks_within_row_ceiling(
     tmp_path: Path,

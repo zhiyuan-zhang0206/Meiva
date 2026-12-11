@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from psycopg import AsyncConnection, sql
-from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 from base.agents.incarnation.write_lease import lock_runtime_writer
@@ -219,10 +218,19 @@ async def append_usage_effects[Row](
         await _register_effects(conn, agent_id, EffectKind.USAGE, intents)
 
 
+@dataclass(frozen=True)
+class _EffectIdentity:
+    business_key: str
+    receipt_ref: UUID | None
+    receipt_digest: bytes
+    source_key: bytes | None
+    delivery_mode: str | None
+
+
 async def _register_effects[Row](
     conn: AsyncConnection[Row], agent_id: int, kind: EffectKind, intents: tuple[EffectIntent, ...]
 ) -> None:
-    await conn.execute(
+    _ = await conn.execute(
         "INSERT INTO agent_runtime_effect_cursors (agent_id, kind) VALUES (%s,%s) ON CONFLICT DO NOTHING",
         (agent_id, kind.value),
     )
@@ -234,60 +242,82 @@ async def _register_effects[Row](
     )
     if cursor is None:
         raise ValueError("Incomplete runtime index state")
-    head = cursor.last_no
+    known = {
+        row.business_key: row
+        for row in await aquery_all(
+            conn,
+            _EffectIdentity,
+            "SELECT business_key,receipt_ref,receipt_digest,source_key,delivery_mode "
+            "FROM agent_runtime_effects WHERE agent_id=%s AND kind=%s AND business_key=ANY(%s)",
+            (agent_id, kind.value, [item.business_key for item in intents]),
+        )
+    }
+    fresh: list[_EffectIdentity] = []
     for effect in intents:
-        key = key_bytes(effect.source_key) if effect.source_key is not None else None
-        mode = effect.delivery_mode.value if effect.delivery_mode is not None else None
-        identity = (effect.receipt_ref, bytes.fromhex(effect.receipt_digest), key, mode)
-        async with conn.cursor(row_factory=tuple_row) as cur:
-            await cur.execute(
-                "SELECT receipt_ref,receipt_digest,source_key,delivery_mode FROM agent_runtime_effects "
-                "WHERE agent_id=%s AND kind=%s AND business_key=%s",
-                (agent_id, kind.value, effect.business_key),
-            )
-            existing = await cur.fetchone()
-        if existing is not None:
-            if tuple(existing) != identity:
+        identity = _EffectIdentity(
+            effect.business_key,
+            effect.receipt_ref,
+            bytes.fromhex(effect.receipt_digest),
+            key_bytes(effect.source_key) if effect.source_key is not None else None,
+            effect.delivery_mode.value if effect.delivery_mode is not None else None,
+        )
+        if (prior := known.get(effect.business_key)) is not None:
+            if prior != identity:
                 raise TimelineConflictError("An effect key has different sealed semantics")
             continue
-        head += 1
-        state = (
-            "missing_evidence"
-            if kind is EffectKind.USAGE and effect.receipt_ref is None
-            else "pending"
-        )
-        result = await conn.execute(
-            """
+        known[effect.business_key] = identity
+        fresh.append(identity)
+    if fresh:
+        await _insert_effect_batch(conn, agent_id, kind, cursor.last_no, fresh)
+
+
+async def _insert_effect_batch[Row](
+    conn: AsyncConnection[Row],
+    agent_id: int,
+    kind: EffectKind,
+    head: int,
+    effects: list[_EffectIdentity],
+) -> None:
+    result = await conn.execute(
+        """
+        WITH inserted AS (
             INSERT INTO agent_runtime_effects (
                 agent_id, kind, business_key, effect_no, receipt_ref, receipt_digest,
                 source_key, delivery_mode, state
             )
-            SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s
-            WHERE %s <> 'publication' OR EXISTS (
-                SELECT FROM agent_runtime_events WHERE agent_id=%s AND source_key=%s
-                    AND visible AND kind='reply' AND provenance IN ('native','provider')
-                    AND (binding_id IS NOT NULL OR checkpoint_id IS NOT NULL)
+            SELECT %(agent)s,%(kind)s,business_key,%(head)s + input_order,receipt_ref,
+                receipt_digest,source_key,delivery_mode,
+                CASE WHEN %(kind)s='usage' AND receipt_ref IS NULL
+                     THEN 'missing_evidence' ELSE 'pending' END
+            FROM unnest(%(keys)s::text[],%(refs)s::uuid[],%(digests)s::bytea[],
+                        %(sources)s::bytea[],%(modes)s::text[]) WITH ORDINALITY
+                AS batch(business_key,receipt_ref,receipt_digest,source_key,delivery_mode,input_order)
+            WHERE %(kind)s <> 'publication' OR EXISTS (
+                SELECT FROM agent_runtime_events e WHERE e.agent_id=%(agent)s
+                    AND e.source_key=batch.source_key
+                    AND e.visible AND e.kind='reply' AND e.provenance IN ('native','provider')
+                    AND (e.binding_id IS NOT NULL OR e.checkpoint_id IS NOT NULL)
             )
-            """,
-            (
-                agent_id,
-                kind.value,
-                effect.business_key,
-                head,
-                *identity,
-                state,
-                kind.value,
-                agent_id,
-                key,
-            ),
+            RETURNING effect_no
         )
-        if result.rowcount != 1:
-            raise TimelineConflictError("A publication effect needs an original visible reply")
-    if head != cursor.last_no:
-        await conn.execute(
-            "UPDATE agent_runtime_effect_cursors SET last_no=%s WHERE agent_id=%s AND kind=%s",
-            (head, agent_id, kind.value),
-        )
+        UPDATE agent_runtime_effect_cursors
+        SET last_no=(SELECT max(effect_no) FROM inserted)
+        WHERE agent_id=%(agent)s AND kind=%(kind)s AND (SELECT count(*) FROM inserted)=%(size)s
+        """,
+        {
+            "agent": agent_id,
+            "kind": kind.value,
+            "head": head,
+            "keys": [item.business_key for item in effects],
+            "refs": [item.receipt_ref for item in effects],
+            "digests": [item.receipt_digest for item in effects],
+            "sources": [item.source_key for item in effects],
+            "modes": [item.delivery_mode for item in effects],
+            "size": len(effects),
+        },
+    )
+    if result.rowcount != 1:
+        raise TimelineConflictError("A publication effect needs an original visible reply")
 
 
 @dataclass(frozen=True)
