@@ -68,3 +68,5 @@ in one transaction lets each intermediate schema retain a valid migration
 ledger. Group convergence reinstates the same input-location and coordinate
 grants as schema installation, including read-only access for the gateway
 on the input-location table.
+
+[Production follow-up: re-anchoring a rewritten Antigravity epoch floor](antigravity-epoch-floor-recovery.md).

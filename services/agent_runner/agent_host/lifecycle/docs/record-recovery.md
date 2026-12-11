@@ -78,8 +78,13 @@ unambiguous byte evidence to identify historical rows and seals new records
 in file order. Each seal handles only revisions inside its cut. If the
 latest verified pending timeline revision is beyond this cut, the seal
 commits the eligible fresh rows and retains the pending revision for a later
-batch. An older committed revision cannot replace it. The epoch floor and
-closed ranges retain their original proof requirements.
+batch. An older committed revision cannot replace it. Closed and inherited
+ranges keep their registered byte proofs. An open Antigravity epoch whose
+floor and handoff coincide can advance a rewritten floor to the first
+complete boundary at or after the old offset when the next two consecutive
+rows match facts committed at the old floor. Recovery seals the new floor
+and all affected live coordinates together and starts projecting at or
+after the proved boundary.
 
 A repair replaces proved live record coordinates in the seal transaction.
 When a pending usage, timeline or publication locator cannot be proved,
@@ -89,6 +94,10 @@ evidence is found again. The repair audit counts the unavailable locations.
 When a digest cannot distinguish settled rows from new ones, recovery writes
 one ambiguity audit per binding and saved cut. Grafana alerts for historical
 locator loss or after five minutes of continuous read or seal deferral.
+The deferral clock starts at the first failure observed by the running
+agent host. A restart starts a new observation period. The warning is
+`record_recovery_stalled` telemetry in Loki, while successful repairs and
+rejected ambiguous digests are persisted audits.
 See [the recovery coordinate decision](../../../../../docs/history/2026-12-11/record-recovery-coordinate-repair.md).
 
 Antigravity timing revisions are independently discoverable and checked against the

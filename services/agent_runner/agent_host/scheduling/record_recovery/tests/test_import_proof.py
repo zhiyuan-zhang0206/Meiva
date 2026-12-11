@@ -29,10 +29,16 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     TIMING,
     BindingSpec,
+    PreparedSource,
     SourceRegistration,
+    TimelineSeal,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
-from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
+from services.agent_runner.agent_host.scheduling.record_recovery.store import (
+    ProduceTimeline,
+    RecordStore,
+)
 
 _BUDGET = ReadBudget(max_bytes=128, max_rows=2, max_prefix_bytes=20)
 
@@ -160,3 +166,104 @@ async def _verified_historical_cut(
         )
     ).fetchone()
     return cut == (main.settled.position, main.handoff.position)
+
+
+async def _active_recovery(
+    db_conn: psycopg.Connection,
+    pool: AsyncConnectionPool,
+    path: Path,
+    harness: str,
+    project: ProduceTimeline,
+    *,
+    floor: SourceCut = ZERO_CUT,
+) -> tuple[RuntimeIncarnation, BindingSpec, OwnerRecordRecovery]:
+    agent = create_agent(db_conn)
+    owner = RuntimeIncarnation(agent, uuid4(), uuid4())
+    machine, session = "coordinate-repair-test", "coordinate-session"
+    _ = db_conn.execute(
+        "INSERT INTO agents_meta (id,status,machine,harness,runtime_generation,runtime_owner) "
+        "VALUES (%s,'running',%s,%s,%s,%s) ON CONFLICT (id) DO UPDATE "
+        "SET status=EXCLUDED.status,machine=EXCLUDED.machine,harness=EXCLUDED.harness,"
+        "runtime_generation=EXCLUDED.runtime_generation,runtime_owner=EXCLUDED.runtime_owner",
+        (agent, machine, harness, owner.generation, owner.owner),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO agent_harness_epochs (agent_id,seq,harness,session_id,switched_by,source_start) "
+        "VALUES (%s,0,%s,%s,'birth',%s)",
+        (agent, harness, session, floor.position),
+    )
+    db_conn.commit()
+    store = RecordStore(pool, produce_timeline=project)
+    binding = BindingSpec(uuid4(), agent, 0, session, harness, machine, 0, 1)
+    cut = SourceRegistration(RECORD, session, path, "jsonl", floor, floor, floor)
+    assert await store.register(owner, binding, sources=(cut,), writer_closed=True)
+    scanner = RecordRecovery(store, budget=ReadBudget(8192, 32), scan_limit=10, check_interval_s=0)
+    return owner, binding, OwnerRecordRecovery(scanner, _no_effect, uuid4)
+
+
+async def _no_effect(
+    _conn: psycopg.AsyncConnection, _source: PreparedSource, _facts: object
+) -> tuple[str, ...]:
+    return ()
+
+
+async def test_antigravity_reanchors_a_shifted_nonzero_epoch_floor(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+) -> None:
+    path = tmp_path / "transcript_full.jsonl"
+    previous = b'{"step_index":2141,"type":"PLANNER_RESPONSE","content":"previous epoch"}\n'
+    first = b'{"step_index":2142,"type":"USER_INPUT","content":"owned request"}\n'
+    second = b'{"step_index":2143,"type":"SYSTEM_MESSAGE","content":"owned system row"}\n'
+    fresh = b'{"step_index":2204,"type":"USER_INPUT","content":"new request"}\n'
+    reply = b'{"step_index":2205,"type":"PLANNER_RESPONSE","content":"new reply"}\n'
+    _ = path.write_bytes(previous + first + second)
+    floor = pin_cut(path, len(previous), ReadBudget(8192, 32))
+    delivered: list[object] = []
+
+    async def project(
+        _conn: psycopg.AsyncConnection, _owner: RuntimeIncarnation, source: PreparedSource
+    ) -> TimelineSeal:
+        delivered.extend(row.data["step_index"] for row in source.batch.candidates)
+        return TimelineSeal()
+
+    owner, binding, worker = await _active_recovery(
+        db_conn, aops_pool, path, "antigravity", project, floor=floor
+    )
+    await worker.recover(owner, binding.machine)
+    assert delivered == [2142, 2143]
+    _ = db_conn.execute(
+        "UPDATE runtime_source_facts SET fact_key=source_offset::text "
+        "WHERE binding_id=%s AND source_kind='record' AND starts_with(fact_key, 'record-id:')",
+        (binding.binding_id,),
+    )
+    db_conn.commit()
+
+    rewritten = previous.replace(b"previous epoch", b"previous epoch expanded")
+    assert len(rewritten) == len(previous) + 9
+    _ = path.write_bytes(rewritten + first + second + fresh + reply)
+    await worker.recover(owner, binding.machine)
+    await worker.recover(owner, binding.machine)
+    assert delivered == [2142, 2143, 2204, 2205]
+    new_floor = pin_cut(path, len(rewritten), ReadBudget(8192, 32))
+    assert db_conn.execute(
+        "SELECT epoch_start,legacy_settled_cut,handoff_end,start_anchor_digest,"
+        "handoff_anchor_digest,complete_position FROM runtime_source_watermarks "
+        "WHERE binding_id=%s AND source_kind='record'",
+        (binding.binding_id,),
+    ).fetchone() == (
+        len(rewritten),
+        len(rewritten),
+        len(rewritten),
+        new_floor.anchor_digest,
+        new_floor.anchor_digest,
+        path.stat().st_size,
+    )
+    assert db_conn.execute(
+        "SELECT retired_record_witness FROM runtime_source_facts "
+        "WHERE binding_id=%s AND source_kind='record' AND fact_key=%s",
+        (binding.binding_id, str(len(previous))),
+    ).fetchone() == (True,)
+    assert db_conn.execute(
+        "SELECT count(*) FROM audit_events WHERE agent_id=%s AND event_name='record_recovery_reanchored'",
+        (owner.agent_id,),
+    ).fetchone() == (1,)

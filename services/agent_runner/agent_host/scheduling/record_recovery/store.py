@@ -735,6 +735,9 @@ async def _advance(
     pending: tuple[str, ...],
 ) -> None:
     source, cut = prepared.watermark, prepared.batch.cut
+    floor = prepared.batch.repair.relocated_floor if prepared.batch.repair is not None else None
+    floor_position = floor.position if floor is not None else None
+    floor_digest = floor.anchor_digest if floor is not None else None
     if (
         source.source_kind != TIMING
         and cut.position < source.complete_position
@@ -757,7 +760,12 @@ async def _advance(
         """
         UPDATE runtime_source_watermarks
         SET complete_position=%s,ordinal=%s,anchor_digest=%s,pending_refs=%s,
-            seal_id=%s,observation=%s
+            seal_id=%s,observation=%s,
+            epoch_start=COALESCE(%s,epoch_start),
+            legacy_settled_cut=COALESCE(%s,legacy_settled_cut),
+            handoff_end=COALESCE(%s,handoff_end),
+            start_anchor_digest=COALESCE(%s,start_anchor_digest),
+            handoff_anchor_digest=COALESCE(%s,handoff_anchor_digest)
         WHERE binding_id=%s AND source_kind=%s
         """,
         (
@@ -767,6 +775,11 @@ async def _advance(
             list(dict.fromkeys(pending)),
             seal_id,
             prepared.observation,
+            floor_position,
+            floor_position,
+            floor_position,
+            floor_digest,
+            floor_digest,
             source.binding_id,
             source.source_kind,
         ),
