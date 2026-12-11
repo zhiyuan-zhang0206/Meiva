@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Path, Request, Response
 from base.agents.messages.inbound_provenance import InboundProvenance
 from base.api_contracts.contracts import ALERT_AGENT_WEBHOOK_PATH
 from gateway.alerts.notification_text import notification_text
+from gateway.alerts.paused import machine_scope, paused_alert_machines
 from gateway.alerts.schemas import AlertWebhookPayload
 from gateway.http.auth.webhook import authenticate_webhook
 from gateway.http.config import gateway_clock, gateway_state
@@ -31,6 +32,11 @@ async def post_agent_alert(
 
     state = gateway_state(request)
     await asyncio.to_thread(get_agent_status, state.db, agent_id)
+    paused = await paused_alert_machines(state.db, (alert.labels for alert in body.alerts))
+    alerts = [alert for alert in body.alerts if machine_scope(alert.labels) not in paused]
+    if not alerts:
+        return Response(status_code=204)
+    body = body.model_copy(update={"alerts": alerts})
     content = notification_text(body, now=gateway_clock(request).now())
     await deliver_chat_inbound(
         state.db_pool,

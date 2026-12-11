@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Sequence
 
 import httpx
+import psycopg
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
+from base.db import Database
 from base.host.boundary.untyped import object_of
+from gateway.alerts.paused import machine_scope, paused_alert_machines
 from gateway.http.config import GrafanaProxy
 from gateway.schemas.alerts import FiringAlerts
 
@@ -33,15 +37,22 @@ class GrafanaSnapshotError(ValueError):
 
 
 def count_firing(payload: object) -> FiringAlerts:
+    return _counts(_active_alerts(payload), frozenset())
+
+
+def _active_alerts(payload: object) -> list[ActiveAlert]:
     try:
-        entries = _SNAPSHOT.validate_python(payload, strict=True)
+        return _SNAPSHOT.validate_python(payload, strict=True)
     except ValidationError as exc:
         raise GrafanaSnapshotError(
             "Grafana active-alert response must be a list of objects"
         ) from exc
+
+
+def _counts(entries: Sequence[ActiveAlert], paused: frozenset[str]) -> FiringAlerts:
     by_severity: Counter[str] = Counter()
     for entry in entries:
-        if entry.labels.get("metric") == WATCHDOG_METRIC:
+        if entry.labels.get("metric") == WATCHDOG_METRIC or machine_scope(entry.labels) in paused:
             continue
         severity = entry.labels.get("severity", "").strip().lower()
         by_severity[severity if severity in SEVERITIES else "warning"] += 1
@@ -54,7 +65,9 @@ def count_firing(payload: object) -> FiringAlerts:
     )
 
 
-async def read_firing_alerts(client: httpx.AsyncClient, grafana: GrafanaProxy) -> FiringAlerts:
+async def read_firing_alerts(
+    client: httpx.AsyncClient, grafana: GrafanaProxy, db: Database
+) -> FiringAlerts:
     if not grafana.enabled:
         return FiringAlerts(state="not_configured")
     try:
@@ -64,7 +77,12 @@ async def read_firing_alerts(client: httpx.AsyncClient, grafana: GrafanaProxy) -
             timeout=READ_TIMEOUT,
         )
         response.raise_for_status()
-        return count_firing(object_of(response.json))
+        entries = _active_alerts(object_of(response.json))
+        paused = await paused_alert_machines(db, (entry.labels for entry in entries))
+        return _counts(entries, paused)
+    except psycopg.Error as exc:
+        _log.warning("alerts: machine pause lookup failed: %r", exc)
+        return FiringAlerts(state="unavailable")
     except (httpx.HTTPError, ValueError) as exc:
         _log.warning("alerts: Grafana active-alert read failed: %r", exc)
         return FiringAlerts(state="unavailable")

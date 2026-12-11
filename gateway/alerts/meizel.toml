@@ -1,8 +1,10 @@
 exports = ["firing.py", "router.py"]
 
 [uses]
-"agent_webhook.py" = ["notification_text.py", "schemas.py"]
+"agent_webhook.py" = ["notification_text.py", "paused.py", "schemas.py"]
+"firing.py" = ["paused.py"]
 "notification_text.py" = ["schemas.py"]
+"paused.py" = []
 "router.py" = ["agent_webhook.py", "firing.py", "schemas.py"]
 
 [purity]
