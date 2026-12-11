@@ -1,53 +1,53 @@
-# Runner 本机权威与 P2P
+# Runner-local authority and peer-to-peer delivery
 
-## 选择与不变式
+## Decision and invariants
 
-**选择 P2P 权威、可重建的中心投影。** 每个 agent 的归属 runner 独占执行权，持久保存输入、配置、checkpoint 或 harness 记录、控制和用量事实。断开中心与其他 runner 时，已归属 agent 仍能冷启动、完成回合、与同机 agent 协作。模型服务与显式外部工具仍须可用。分区中远程 stop 延迟，UI 展示标明新鲜度的旧数据，全局花费上限可暂时超出。心跳超时只改变可达性。
+**Use peer-to-peer authority with rebuildable central projections.** An agent's assigned runner has exclusive execution authority and persists input, configuration, checkpoints or harness records, control state, and usage facts. An assigned agent can cold-start, finish a turn, and collaborate with agents on the same runner while cut off from the center and other runners. The model provider and any external tool the turn explicitly calls must still be reachable. During a partition, remote stops wait, the UI serves stale data with freshness indicators, and spending may temporarily exceed a cluster-wide cap. A missed heartbeat changes reachability only.
 
-| 方案 | 权威与代价 |
+| Option | Authority and cost |
 | --- | --- |
-| **P2P** | Runner 本地发号、两方移交并互送消息。目录、全局查询和总账可由 peer 数据重建。需逐机备份恢复、协调版本和成员变更，维护两两连通性。 |
-| **中心控制面** | 回合仍可本地运行。中心发号、placement CAS、转发和目录简化排障与变更协调。中心分区时，即使双方互通，仍会阻断跨机移交，并可能阻断跨机消息和新 agent 发号。 |
+| **Peer-to-peer** | Runners allocate IDs locally, hand off ownership bilaterally, and deliver messages to one another. The directory, global queries, and usage totals can be rebuilt from peer data. Backups and recovery are per runner, while version rollout, membership changes, and pairwise connectivity require coordination. |
+| **Central control plane** | Turns still run locally. Central ID allocation, compare-and-swap (CAS) on placement, relay, and directory simplify operations. A partition from the center blocks handoffs even when the two runners can reach each other, and can also block remote delivery and agent creation. |
 
-12 月 11 日的故障证明了回合依赖中心的传播风险。把中心缩到控制面已能解除这一风险。进一步选择 P2P 的依据是，发号可预先分区，归属已承诺单写者且不自动接管，移交本就必须取得源方停写证明。当前 transfer 的中心 CAS 需要先取得源和目标证据，中心仲裁无法替代缺失的源证据。即时全局撤权、硬配额或无源证明的接管若成为需求，需要重新决定一致性与离线可用性的取舍。[认领锁记录](../history/2026-12-11/agent-locking/hosted-reservation-round-trip.md) · [现有 transfer 协议](../../gateway/agents/docs/agent-transfer.md)
+The December 11 incident showed how synchronously consulting the center can stall turns. Moving turn authority to the runner removes that dependency in either design. Peer-to-peer also keeps ID allocation, delivery, and planned handoffs available when the participating runners can communicate without the center. ID ranges can be reserved at enrollment, and the current transfer protocol already requires proof that the source has stopped writing before the center can commit. Immediate global revocation, strict cluster-wide caps, or failover without proof that the source stopped would require a new consistency and availability trade-off. [Reservation lock incident](../history/2026-12-11/agent-locking/hosted-reservation-round-trip.md) · [Current transfer protocol](../../gateway/agents/docs/agent-transfer.md)
 
-## 本机存储
+## Local storage
 
-选 **每台 runner 一个本机 PostgreSQL**。原生 saver 以 PG 事务提交 checkpoint、pending writes 和输入/停止收据。外部 harness 也用 PG 原子推进 record 水位、timeline 和用量意图。改存储归属可以保留两条路径的事务和历史读写契约。SQLite 少一个常驻进程，但须移植这些路径和已存历史，再验证故障恢复。接受本机 PG 的容量、升级和备份成本。每台 runner 保存可独立恢复的 PG、provider 记录及归属日志。未复制且未备份的事实会随源盘永久损毁。[原生 checkpoint](../../agent/runtime/native/checkpoint.py#L618) · [外部 record seal](../../services/agent_runner/agent_host/scheduling/record_recovery/store.py#L292) · [现有 WAL-G 恢复证据](../decisions/data/backup/2026-10-02-walg-physical-backup.md)
+Use **one local PostgreSQL instance per runner**. Native turns already commit checkpoints, pending writes, and input and stop receipts in PostgreSQL transactions. External harnesses also advance record watermarks, timeline events, and usage intents atomically in PostgreSQL. Moving authority preserves both transaction boundaries and history contracts. SQLite would remove a daemon but require porting both persistence paths and migrating existing history, then revalidating recovery. Accept the per-runner PostgreSQL capacity, upgrade, and backup costs. Back up the database, provider records, and ownership journal as a recoverable set for each runner. Permanent disk loss can destroy facts that have neither replicated nor been backed up. [Native checkpoint](../../agent/runtime/native/checkpoint.py#L618) · [External record seal](../../services/agent_runner/agent_host/scheduling/record_recovery/store.py#L292) · [WAL-G recovery evidence](../decisions/data/backup/2026-10-02-walg-physical-backup.md)
 
-## 跨机协议与运维
+## Peer protocol and operations
 
-- **ID 和目录。** 给每台机器预分配互不重叠的数字号段，本机顺序分配。保留现有全局数字 ID 及 `#NNNN` 样式，agent 移交时号码不变。领号段属于加入集群的操作，耗尽时显式拒绝新建，备份恢复后禁止从陈旧水位重新发号。每台 runner 宣告自己托管的 agent 及归属版本。旧归属转发或返回有授权依据的重定向，原事件 ID 保持不变。[现有数字主键与序列](../../db/schema.sql#L65)
-- **消息和 ACK。** 同机直接写目标 inbox。跨机由发送者持久化 outbox，经认证 peer 直送。接收者在同一事务登记去重与接收，再发 ACK。幂等键为认证来源与首次落盘的事件 ID。相同键和内容返回原回执，内容冲突则拒绝。**已排队**表示发送者已持久承担转发责任，**已送达**表示当前归属 runner 已持久接收，含义止于入箱。重试沿用原键，回合不等待最终 ACK。容量耗尽时拒绝新增接收，为已接纳回合保留完成空间。
-- **网络。** Peer 经 tailnet 互联，办公室同网时优先经可达的局域网直连，仍执行相同的身份认证。直连不可用时允许传输层中继或积压。以当前四台 runner 计有六对链路，扩到 `N` 台为 `N(N−1)/2` 对。探测、积压和版本兼容都按链路可见。
-- **配置和 secret。** 类 Vault，用已批准的签名配置版本复制成员、号段和策略，runner 保留最后生效版。Tailnet 成员关系提供网络准入，agent 权限和归属仍由授权记录校验。Secret 只向授权机器加密分发，私钥留在本机。撤权在分区中至多按本机已知版本执行。
-- **发布、查询和观测。** 复用现有发布认证，各机独立验证和升级。协议窗口内可互通，窗口外积压并报告。撤销旧协议前确认成员升级且旧积压清空。跨机 SQL 查询改为按水位汇总 peer 投影，观测区分「零」和「尚未收到」。各机按稳定 call ID 持久记账，读时归并；账本和历史可重放，不让回合等全局汇总。[现有发布证书](../conventions/engineering/host-versioning.md) · [现有 PG 版本门](../../base/db/docs/code-version-gate.md)
+- **IDs and directory.** Reserve disjoint numeric ranges when machines enroll. Each runner allocates in sequence locally. Keep existing IDs and familiar `#NNNN` notation, including after a transfer. Exhausted ranges reject new agent creation. A restored runner cannot allocate again from a stale high-water mark. Each runner advertises its agents and their placement generations. A former owner forwards stale-route traffic or returns an authenticated redirect with the original event ID intact. [Current numeric key and sequence](../../db/schema.sql#L65)
+- **Messages and acknowledgements.** Same-runner delivery commits directly to the destination inbox. For remote delivery, the sender persists an outbox entry and sends it to the authenticated peer. The receiver commits deduplication and inbox acceptance together, then acknowledges. The idempotency key is the authenticated origin and the event ID assigned at first durable submission. Identical retries return the original receipt. Reuse with different content is rejected. **Queued** means the sender has durably accepted responsibility for forwarding. **Delivered** means the current runner has durably accepted the input, before execution. Retries keep the original key, and the turn can finish while the final acknowledgement is outstanding. When capacity runs out, reject new work and reserve space to finish work already accepted.
+- **Network.** Peers connect over the tailnet and prefer a reachable office LAN route, with the same authentication on both. If no direct route is available, use a transport relay or retain the backlog. Four runners have six runner pairs. At `N` runners the count is `N(N-1)/2`. Track connectivity, backlog, and protocol compatibility per pair.
+- **Configuration and secrets.** Distribute approved, signed versions of membership, ranges, and policy through versioned replication, as with the Vault. Runners retain their last applied version. Tailnet membership grants network access. Authorized records govern agent permissions and placement. Encrypt secrets for their authorized recipients and keep private keys local. A partitioned runner can enforce revocations only through its last applied version.
+- **Rollout, queries, and observability.** Reuse release certification and let each runner verify and upgrade independently. Peers within the supported protocol window interoperate. Outside that window, queue work and report the version mismatch. Retire an old protocol after members upgrade and outstanding traffic drains. Replace cross-runner SQL reads with peer projections that expose their watermarks, including the distinction between a measured zero and missing data. Each runner records usage by stable call ID, and reads aggregate it across runners. The ledger and history can be replayed independently of turns. [Release certification](../conventions/engineering/host-versioning.md) · [Current PostgreSQL version gate](../../base/db/docs/code-version-gate.md)
 
-## 两方归属移交
+## Bilateral ownership handoff
 
-复用现有 transfer 的操作键、源 drain、冻结截面和目标就绪证明。源持久冻结执行和新收件，确认旧回合及可产生副作用的执行已停止，封存工作区、provider 状态、inbox 去重和未确认 outbox。目标持久验证截面，回**就绪 ACK**，此时仍无执行权。
+Reuse the transfer operation key, source drain, sealed snapshot, and destination readiness proof. The source durably freezes execution and new inbox acceptance, confirms that old turns and work capable of external side effects have stopped, and seals the workspace, provider state, inbox deduplication state, and unacknowledged outbox. The destination durably verifies the snapshot and returns a **readiness acknowledgement**. It gains no execution authority at this step.
 
-源收到就绪 ACK 后才可持久签发唯一的 `generation + 1` 移交授权，并从此失去执行权。目标收到授权并提交本地接管后才可运行，再回接管 ACK。这里的「收到 ACK 前源仍是 owner」指**就绪 ACK**前源仍持归属、执行已冻结。最终 ACK 丢失只影响源对结果的认知，源可重发同一授权，不能恢复执行。授权前可持久 abort；授权后只向前完成。两边重启从持久记录恢复，旧备份无法证明未签发授权时也不能启动。源机失联且未签发授权时，移交等待。协议无需中心 CAS。[现有 transfer 截面和回执](../../gateway/agents/docs/agent-transfer.md)
+After receiving readiness, the source may durably issue a single grant for `generation + 1`, irrevocably relinquishing execution authority. The destination can run only after committing its acceptance of that grant, then returns a **takeover acknowledgement**. Until readiness arrives, the frozen source retains ownership. Loss of the final acknowledgement leaves the source uncertain about completion, so it can resend the same grant and remain fenced. Before issuing the grant, the source can record an abort. After issuance, recovery completes the handoff forward. Both peers recover from their durable handoff records. A restored source that cannot establish whether it issued a grant stays fenced. An unreachable source that has issued no grant leaves the handoff pending. The two parties can complete this protocol without a central CAS. [Current transfer snapshots and receipts](../../gateway/agents/docs/agent-transfer.md)
 
-## 前端拓扑
+## Frontend topology
 
-保留一个面向用户的中心前端。当前经 macbook-air（mba）上的 cloudflared 从公网访问，mba 及中心 UI 服务在线时，用户可从任意地点打开。聚合器可在任意机器运行并允许多个副本。它订阅各 peer，按归属版本和本地序号补齐缺口，展示每机和每 agent 的连续水位与新鲜度。已同步历史含可显示正文。Peer 保留可回放的历史或可验证快照及其后事件，聚合器据此重建。Live 草稿允许丢失。
+Keep one user-facing frontend. Today, cloudflared on the MacBook Air (mba) provides public access while mba and the central UI service are online. An aggregator can run on any machine and have multiple replicas. It subscribes to each peer, fills gaps by placement generation and local sequence, and exposes contiguous watermarks and freshness per runner and agent. Synchronized history carries displayable bodies. Peers retain replayable history or verifiable snapshots and the events that follow them. Live drafts may be dropped.
 
-发消息、stop、回答问题先在**中心 UI 所使用的入口 peer**持久化 outbox，再直送归属机。UI 显示已排队和已送达。入口当前可与 mba 共机，持久队列属于发送 peer，聚合器重建不影响已排队操作。没有可用入口时 UI 仍可读旧投影，写操作不能报已排队。转发只发生在后端。[现有 timeline 读路径](../../gateway/agents/history/runtime_timeline.py#L692)
+Send, stop, and answer operations first commit to the outbox of the **ingress peer used by the UI**, which forwards directly to the assigned runner. The UI distinguishes queued from delivered. The ingress peer can run alongside the frontend on mba. It owns the durable queue, so rebuilding the aggregator preserves queued work. If the ingress peer is unavailable, the UI can serve its last projection and cannot acknowledge new writes as queued. Forwarding happens in the backend. [Current timeline read path](../../gateway/agents/history/runtime_timeline.py#L692)
 
-## 上线阶段与验收
+## Rollout and acceptance
 
-每阶段在隔离环境用原生 Meiva、Claude Code、Codex、Antigravity 跑同一矩阵。保留模型出口，分别切 gateway、中心 PG/PgBouncer、Redis，再断开所有 peer。覆盖冷启动、warm wake、运行中断链、同机双向消息、stop/restart、回合和持久化。重连注入进程崩溃、重复、乱序和丢 ACK，按输入、历史及用量业务键核对一次生效与缺口收敛。分区中发起迁移，重启源和目标，并分别丢就绪与接管 ACK，验证任一时刻至多一个可执行写者。每阶段必须通过本行及此前各阶段的上线门。
+Run the same isolated fault matrix at every stage for native Meiva, Claude Code, Codex, and Antigravity. Keep model connectivity. Cut gateway, central PostgreSQL/PgBouncer, and Redis individually, then isolate the runner from all peers and central services. Exercise cold start, resident-session wake, a partition mid-turn, bidirectional same-runner delivery, stop and restart, and durable turn completion. On reconnection inject crashes, duplicates, reordering, and lost acknowledgements. Verify that each input, history event, and usage entry takes effect once and missing data catches up. Attempt a transfer during the partition, restart both sides, and lose readiness and takeover acknowledgements separately. At most one runner may execute the agent at any point. Each stage must pass its own gate and all earlier gates.
 
-| 阶段 | 上线时新增 | 同次切换删除 | 强制验收 |
+| Stage | Add at cutover | Remove at cutover | Release gate |
 | --- | --- | --- | --- |
-| 1. 同机消息绕过 gateway | 归属 runner 接收同机 SDK 调用，共用现有 inbox 与认证、去重、唤醒语义。此阶段 inbox 仍在中心 PG | 同机 SDK 消息的 gateway HTTP、重试和回退 | 只切 gateway 时同机双向消息各送达一次，接收者完成回合。全断链用例须显示剩余 PG 阻点 |
-| 2. 本机回合与 P2P | 一次切换 inbox、配置、checkpoint/record、控制、发布、用量及既定本机 schedules 到本机权威。上线号段、peer 目录、outbox/inbox、两方 transfer 与 UI 写入口。中心 UI 可读异步投影 | 中心发号/placement CAS、旧转发和控制写入口。普通回合的远端 owner 锁、write lease 准入、配置预检、Redis wake、PG 待办扫描和中心恢复链。保留本机单写者与 provider 证据恢复 | 全断链四种 harness 能完成本机用例，重连后消息与回合事实收敛。无聚合器时互通的 peer 可互发消息并完成移交，从旧备份恢复也不能复用 ID 或旧归属 |
-| 3. 投影与总账闭环 | 回填可显示正文和稳定引用，聚合器从任一机器重建全局查询、观测和总账 | UI 同步抓 record body 及被投影覆盖的中心 record/usage 回查、专用 pending publication 补发 | runner 离线时可读已同步历史、显示新鲜度。三类 UI 写入只有接收者提交后才到已送达。销毁投影后重放恢复，已排队操作仍在，重复用量只入账一次 |
+| 1. Same-runner messages bypass the gateway | Route local SDK calls to the assigned runner. Reuse the existing inbox and authorization, deduplication, and wake semantics. The inbox still resides in central PostgreSQL. | Gateway HTTP calls, retries, and fallback for same-runner SDK messaging. | With only the gateway blocked, messages flow both ways exactly once and recipients finish turns. Full isolation exposes the remaining PostgreSQL dependency. |
+| 2. Local turns and peer-to-peer authority | Move inboxes, config, checkpoints and records, control state, publication and usage facts, and assigned local schedules to runner authority in one cutover. Introduce ID ranges, peer directories, outboxes and inboxes, bilateral transfer, and UI ingress. Serve the central UI from asynchronous projections. | Central ID allocation, placement CAS, legacy relay and control writers, and the remote owner locks, write-lease admission, config preflight, Redis wakes, pending-work scans, and central recovery used for ordinary turns. Keep local single-writer controls and provider evidence recovery. | All four harnesses complete the local cases under full isolation, and facts converge after reconnection. Connected peers exchange messages and transfer ownership with the aggregator offline. A stale backup cannot reuse an ID or activate a retired assignment. |
+| 3. Rebuildable projections and usage totals | Backfill displayable bodies and stable references. Rebuild global queries, observability, and usage totals from peer data. | Synchronous UI record-body fetches, plus central record and usage lookups and publication retry paths superseded by projection. | With the runner offline, the UI can read synchronized history and show freshness. All three UI operations become delivered only after the receiving commit. Delete and replay the projection, preserving queued work and charging duplicate usage once. |
 
-每次切换校验现有数据和未结算工作，删除已替换分支与兼容开关，按唯一写路径上线。
+At each cutover, verify historical data and unsettled work. Remove superseded paths and compatibility switches when the replacement becomes the sole write path.
 
-## 待用户决定
+## Product decisions still open
 
-- 绑定 schedule 随 agent 迁移，还是留在原机器。
-- 是否给每台 runner 提供应急 UI。候选为无入口、本机只读、本机可写；决定后定义本机访问授权。
+- Do agent-owned schedules move with the agent or remain on the original runner?
+- Should each runner offer an emergency UI? Options are no local UI, local read-only access, or local writes. The choice determines the authorization boundary.
