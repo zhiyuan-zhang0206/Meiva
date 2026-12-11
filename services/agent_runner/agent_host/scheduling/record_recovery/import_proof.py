@@ -9,7 +9,7 @@ from itertools import chain, islice, pairwise, tee, zip_longest
 from pathlib import Path
 from typing import Self
 
-from base.agents.history.runtime_locators import anchor_digest
+from base.agents.history.runtime_locators import PendingRevision, TimelinePending, anchor_digest
 from base.lm.harness.claude.transcript.parse import is_bookkeeping
 from base.lm.harness.session.transcript.record_file import (
     Position,
@@ -39,11 +39,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     TIMING,
-    PendingRevision,
     RecoveryBinding,
     SourceRegistration,
     SourceWatermark,
-    TimelinePending,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import pin_timing_cut
 

@@ -38,6 +38,7 @@ from ops.agent_transfer.errors import (
 from ops.agent_transfer.preparation_manifest import preparation_journal_bytes
 from ops.rpc_schemas.transfer import (
     HarnessTransferPayload,
+    HistoricalRecordSnapshot,
     PreparationJournalFile,
     WorkspaceBundleManifest,
     WorkspaceManifestEntry,
@@ -295,6 +296,7 @@ def _empty_workspace_bundle(
     limits: WorkspaceTransferLimits,
     harness_transfers: Sequence[HarnessTransferPayload] = (),
     harnesses_not_transferred: Sequence[str] = (),
+    historical_records: Sequence[HistoricalRecordSnapshot] = (),
 ) -> tuple[WorkspaceBundleManifest, bytes]:
     tar_buf = io.BytesIO()
     with tarfile.open(fileobj=tar_buf, mode="w:gz", format=tarfile.PAX_FORMAT):
@@ -312,6 +314,7 @@ def _empty_workspace_bundle(
         killed_shell_sessions=killed_shell_sessions,
         harness_transfers=list(harness_transfers),
         harnesses_not_transferred=list(harnesses_not_transferred),
+        historical_records=list(historical_records),
         preparation_journal=_collect_preparation_journal(
             home, agent_id, entries=0, total_bytes=0, limits=limits
         ),
@@ -400,6 +403,7 @@ def pack_workspace(
     limits: WorkspaceTransferLimits,
     harness_transfers: Sequence[HarnessTransferPayload] = (),
     harnesses_not_transferred: Sequence[str] = (),
+    historical_records: Sequence[HistoricalRecordSnapshot] = (),
 ) -> tuple[WorkspaceBundleManifest, bytes]:
     ws_dir = paths.workspace_path(home, agent_id)
     if _workspace_root(ws_dir) is None:
@@ -412,6 +416,7 @@ def pack_workspace(
             limits=limits,
             harness_transfers=harness_transfers,
             harnesses_not_transferred=harnesses_not_transferred,
+            historical_records=historical_records,
         )
 
     relpaths: list[str] = []
@@ -459,6 +464,7 @@ def pack_workspace(
         killed_shell_sessions=killed_shell_sessions,
         harness_transfers=list(harness_transfers),
         harnesses_not_transferred=list(harnesses_not_transferred),
+        historical_records=list(historical_records),
         preparation_journal=_collect_preparation_journal(
             home, agent_id, entries=len(entries), total_bytes=checked_bytes, limits=limits
         ),

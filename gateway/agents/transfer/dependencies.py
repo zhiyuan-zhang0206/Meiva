@@ -5,13 +5,14 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from psycopg_pool import ConnectionPool
 
 from base.cluster.machine import GatewayAccess
 from base.db import Database
 from base.events.live.bus import EventBus
 from gateway.agents.transfer.bundle_store import TransferBundleStore
+from gateway.http.auth.request_principal import AuthPrincipal
 from gateway.http.config import (
     EnsureHarnesses,
     GatewayAppState,
@@ -60,3 +61,10 @@ def transfer_deps(request: Request) -> TransferDeps:
         limits=workspace_transfer_limits_from_read_model(state.config_authority),
         ensure_harnesses=gateway_ensure_harnesses(request),
     )
+
+
+def transfer_principal(request: Request) -> str:
+    principal = getattr(request.state, "auth_principal", None)
+    if not isinstance(principal, AuthPrincipal):
+        raise HTTPException(403, "Transfer requires an authenticated principal")
+    return f"{principal.kind}:{principal.subject}"

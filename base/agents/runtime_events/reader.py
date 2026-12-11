@@ -624,10 +624,14 @@ def quote_event(conn: Connection, agent_id: int, key: bytes, seq: int | None) ->
             """
             SELECT e.seq FROM agent_runtime_events e
             JOIN agent_harness_epochs h ON h.agent_id=e.agent_id AND h.seq=e.epoch
-            WHERE e.agent_id=%s AND e.epoch=%s AND e.source_key=%s
-              AND e.visible AND h.ended_at IS NULL AND e.seq>%s
+            WHERE e.agent_id=%s AND e.source_key=%s AND e.visible
+              AND e.seq>%s AND e.seq<=%s
+              AND (
+                   (e.epoch=%s AND h.ended_at IS NULL)
+                   OR (e.epoch<%s AND h.ended_at IS NOT NULL AND e.binding_id IS NOT NULL)
+              )
             """,
-            (agent_id, stream.epoch, key, stream.retention_floor),
+            (agent_id, key, stream.retention_floor, stream.last_seq, stream.epoch, stream.epoch),
         )
         row = cur.fetchone()
     if row is None or (seq is not None and row.seq != seq):

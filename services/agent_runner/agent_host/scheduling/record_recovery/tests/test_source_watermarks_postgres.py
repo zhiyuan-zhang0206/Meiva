@@ -9,6 +9,7 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
+from base.agents.history.runtime_locators import TimelinePending
 from base.clock.tests.manual_timers import ManualTimers
 from base.db.tests.identity_rows import create_agent
 from base.lm.harness.antigravity.transcript.input_store import (
@@ -38,7 +39,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     BindingSpec,
     PreparedSource,
     SourceRegistration,
-    TimelinePending,
     TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery

@@ -13,13 +13,38 @@ import asyncio
 import threading
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
+from uuid import UUID
 from weakref import WeakValueDictionary
+
+from ops.rpc_schemas.transfer import (
+    HistoricalRecordSnapshot,
+    HistoryFileKind,
+    HistoryPartRequest,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalSource:
+    agent_id: int
+    url: str
+    records: tuple[HistoricalRecordSnapshot, ...]
+
+    def part(self, binding: UUID, kind: HistoryFileKind, index: int) -> HistoryPartRequest | None:
+        record = next(
+            (record for record in self.records if record.source.binding_id == binding), None
+        )
+        file = record.files.get(kind) if record is not None else None
+        if file is None or not 0 <= index < len(file.parts):
+            return None
+        return file.part(binding, kind, index)
 
 
 class TransferBundleStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._bundles: dict[str, bytes] = {}
+        self._history: dict[str, HistoricalSource] = {}
         self._operations: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 
     @asynccontextmanager
@@ -29,17 +54,26 @@ class TransferBundleStore:
             yield
 
     @contextmanager
-    def stage(self, transfer_id: str, bundle_bytes: bytes) -> Generator[None]:
+    def stage(
+        self, transfer_id: str, bundle_bytes: bytes, *, history: HistoricalSource | None = None
+    ) -> Generator[None]:
         with self._lock:
             if transfer_id in self._bundles:
                 raise RuntimeError(f"duplicate in-flight transfer_id: {transfer_id}")
             self._bundles[transfer_id] = bundle_bytes
+            if history is not None:
+                self._history[transfer_id] = history
         try:
             yield
         finally:
             with self._lock:
-                self._bundles.pop(transfer_id, None)
+                _ = self._bundles.pop(transfer_id, None)
+                _ = self._history.pop(transfer_id, None)
 
     def get(self, transfer_id: str) -> bytes | None:
         with self._lock:
             return self._bundles.get(transfer_id)
+
+    def history(self, transfer_id: str) -> HistoricalSource | None:
+        with self._lock:
+            return self._history.get(transfer_id)

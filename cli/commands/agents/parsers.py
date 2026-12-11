@@ -149,6 +149,13 @@ class _TransferOptions:
 
 
 @dataclass(frozen=True)
+class _RepairHistoryOptions:
+    agent_id: int
+    from_machine: str
+    dry_run: bool
+
+
+@dataclass(frozen=True)
 class _QuestionsListOptions:
     agent: int | None
 
@@ -336,6 +343,20 @@ def _h_agents_transfer(args: argparse.Namespace) -> int:
     except ProvenanceError as exc:
         print(f"meiva: {exc}", file=sys.stderr)
         return 2
+
+
+def _h_agents_repair_history(args: argparse.Namespace) -> int:
+    from base.cluster.machine.boot import gateway_access_from_boot
+    from cli.commands.agents.control import cmd_agents_repair_history
+    from cli.database.runtime import runtime_of
+
+    opts = options(args, _RepairHistoryOptions)
+    return cmd_agents_repair_history(
+        gateway_access_from_boot(runtime_of(args).config),
+        opts.agent_id,
+        from_machine=opts.from_machine,
+        dry_run=opts.dry_run,
+    )
 
 
 def _h_questions_list(args: argparse.Namespace) -> int:
@@ -660,6 +681,14 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
         "--scheduled-attempt", action="store_true", help=argparse.SUPPRESS
     )
     agents_transfer_p.set_defaults(func=_h_agents_transfer)
+
+    repair_history = agents_sub.add_parser(
+        "repair-history", help="copy earlier record bindings from a previous runner"
+    )
+    repair_history.add_argument("agent_id", type=int)
+    repair_history.add_argument("--from", dest="from_machine", required=True)
+    repair_history.add_argument("--dry-run", action="store_true", help="list affected bindings")
+    repair_history.set_defaults(func=_h_agents_repair_history)
 
     _add_source_argument(agents_interrupt_p, agents_restart_p, agents_transfer_p)
     _add_message_choice(agents_transfer_p)

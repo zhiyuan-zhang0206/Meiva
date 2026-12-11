@@ -145,7 +145,7 @@ def load_ledger(path: Path, *, max_bytes: int | None = None) -> Ledger:
     )
 
 
-def _input_locations_path(path: Path) -> Path:
+def input_locations_path(path: Path) -> Path:
     return path.with_suffix(".unproven.json")
 
 
@@ -158,12 +158,12 @@ def _file_signature(path: Path) -> tuple[int, int, int]:
 
 
 def input_ledger_signature(path: Path) -> tuple[int, ...]:
-    return (*_file_signature(path), *_file_signature(_input_locations_path(path)))
+    return (*_file_signature(path), *_file_signature(input_locations_path(path)))
 
 
 def _read_input_locations(path: Path, max_bytes: int | None) -> tuple[InputBindingLocation, ...]:
     try:
-        raw = object_of(json.loads, _ledger_text(_input_locations_path(path), max_bytes))
+        raw = object_of(json.loads, _ledger_text(input_locations_path(path), max_bytes))
     except FileNotFoundError:
         return ()
     if not is_object_list(raw):
@@ -198,7 +198,7 @@ def publish_input_locations(path: Path, entries: Sequence[InputBindingLocation])
             for item in sorted(updated.values(), key=lambda item: item.ref)
         ]
         write_text_atomic(
-            _input_locations_path(path),
+            input_locations_path(path),
             json.dumps(payload, separators=(",", ":")) + "\n",
             mode=0o600,
             sync_parent=True,

@@ -157,7 +157,8 @@ async def _serve(
     # meiva:note
     # The daemon resolves provider keys from the process environment, which in a deployed runner is
     # the unit's own; the caller's `fake_host()` stands in for process and command effects, so give it
-    # this process's environment rather than an empty one.
+    # this process's environment rather than an empty one. An injected loopback GatewayAccess
+    # also represents a trusted gateway caller.
     host = replace(host, environ=ChainMap(dict(host.environ), os.environ))
     sem = asyncio.Semaphore(authority.service_field_value("ops_concurrency"))
     receiver = _receiver_of(machine.name(), home, gateway_access)
@@ -180,6 +181,7 @@ async def _serve(
         receiver=receiver,
         agent_host=ServiceEndpoints.from_fields(get_field, runtime=run_dir(home)).of("agent_host"),
         unread=UnreadRows(),
+        gateway_authorized=gateway_access is not None,
     )
     export_route = functools.partial(
         workspace_export_route,

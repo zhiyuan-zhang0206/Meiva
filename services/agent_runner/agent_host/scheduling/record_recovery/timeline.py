@@ -7,7 +7,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
-from base.agents.history.runtime_locators import anchor_digest, source_key
+from base.agents.history.runtime_locators import TimelinePending, anchor_digest, source_key
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.project import Projected, ProjectedItem
 from base.agents.history.transcript_timeline.record.harness import (
@@ -70,7 +70,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     PreparedSource,
     RecoveryBinding,
-    TimelinePending,
     TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns import (

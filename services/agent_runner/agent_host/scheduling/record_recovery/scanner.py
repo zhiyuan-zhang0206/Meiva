@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
+from base.agents.history.runtime_locators import TimelinePending
 from base.agents.runtime_events.usage import unsealed_bindings
 from base.clock import Timers
 from base.db.scan import isolated_item
@@ -59,7 +60,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RecoveryBinding,
     SourceRegistration,
     SourceWatermark,
-    TimelinePending,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import (
     agy_timeline_enrichments,

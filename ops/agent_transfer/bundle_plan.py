@@ -121,6 +121,10 @@ def _describe_bundle_parts(manifest: WorkspaceBundleManifest, tar_bytes: int) ->
         size = sum(len(file.content_b64) for file in record.files)
         kind = "history only" if record.history_only else "whole session"
         parts.append(f"{record.harness} files of {size} bytes ({kind})")
+    if manifest.historical_records:
+        parts.append(
+            f"descriptors for {len(manifest.historical_records)} indexed historical records"
+        )
     return ", ".join(parts)
 
 
