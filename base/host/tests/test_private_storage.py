@@ -20,6 +20,23 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
 
 
+def test_private_opener_leaves_hard_link_untouched(tmp_path: Path) -> None:
+    original = tmp_path / "original"
+    _ = original.write_text("original content")
+    original.chmod(0o644)
+    link = tmp_path / "linked.jsonl"
+    link.hardlink_to(original)
+
+    with (
+        pytest.raises(OSError, match="unshared file"),
+        open(link, "w", opener=private_storage.open_private_file),
+    ):
+        pytest.fail("the private opener accepted a hard link")
+
+    assert original.read_text() == "original content"
+    assert _mode(original) == 0o644
+
+
 def _format_summary(kwargs: dict[str, object]) -> str:
     return (
         f"private storage convergence skipped {kwargs['n']} node(s) under {kwargs['path']} "

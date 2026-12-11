@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TypeGuard
 
 from base.host.boundary.untyped import object_of
+from base.host.private_storage import open_private_file
 
 __all__ = [
     "Alarm",
@@ -99,7 +100,7 @@ def _append(home: Path, at: datetime, payload: Mapping[str, object]) -> None:
     path = _day_path(home, at)
     path.parent.mkdir(parents=True, exist_ok=True)
     line = json.dumps(dict(payload), sort_keys=True, ensure_ascii=True) + "\n"
-    with path.open("a", encoding="utf-8") as handle:
+    with open(path, "a", encoding="utf-8", opener=open_private_file) as handle:
         handle.write(line)
         handle.flush()
         os.fsync(handle.fileno())

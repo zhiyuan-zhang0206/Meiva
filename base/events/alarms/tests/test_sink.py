@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -69,6 +70,9 @@ def test_a_raised_alarm_is_on_disk_before_any_send(tmp_path: Path) -> None:
 # meiva:link base/events/alarms/README.md
 def test_a_failed_send_leaves_the_alarm_readable_with_its_reason(tmp_path: Path) -> None:
     alarm_id = _raise(tmp_path)
+    path = _day_file(tmp_path)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    path.chmod(0o644)
     mark_delivered(
         tmp_path,
         alarm_id,
@@ -76,6 +80,7 @@ def test_a_failed_send_leaves_the_alarm_readable_with_its_reason(tmp_path: Path)
         now=_NOW + timedelta(seconds=2),
     )
 
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
     due = open_alarms(tmp_path, older_than=timedelta(minutes=15), now=_NOW + timedelta(minutes=20))
 
     assert [alarm.id for alarm in due] == [alarm_id]
