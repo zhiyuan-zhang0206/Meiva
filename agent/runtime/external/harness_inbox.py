@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import LiteralString, Protocol
 
-from psycopg import AsyncClientCursor, AsyncConnection, sql
+from psycopg import AsyncConnection, sql
 
 from agent.db import CLAIM_ACQUIRE_TIMEOUT_CAP_S, ClaimedInbound
 from agent.llm.errors import FatalLLMStreamError
@@ -21,7 +21,10 @@ from agent.ownership.inbound import RuntimeOwnershipLostError, lock_inbound_owne
 from agent.runtime.external.harness_foreground import Handed, Reconciled, plan_reconciliation
 from agent.runtime.external.harness_render import render_message
 from base.agents.context import MeivaContext
-from base.agents.incarnation.write_lease import begin_locked_runtime_write
+from base.agents.incarnation.write_lease import (
+    execute_runtime_owner_batch,
+    runtime_writer_condition,
+)
 from base.agents.messages.harness_input_key import (
     HANDBACK_COUNT_FIELD,
     HANDED_KEYS_FIELD,
@@ -50,7 +53,7 @@ from base.db.transaction import async_write_transaction
 from base.lm.harness import ReconciliationUnavailableError
 from base.lm.harness.engine import TurnEngine
 from base.log import logger
-from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
+from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 from .submission import CLAIM_MATCH, claim_columns, commit_handed
 
@@ -249,19 +252,49 @@ async def due_continuation_row(ctx: MeivaContext, agent_id: int) -> tuple[object
         return await cursor.fetchone()
 
 
-_RESERVE_BATCH = sql.SQL(
-    "WITH reserved AS ("
+_RESERVE_BATCH_SQL = sql.SQL(
+    "WITH {admission}reserved AS ("
     "UPDATE inbound_messages SET status='claimed', claimed_at=clock_timestamp(), "
     "payload = CASE WHEN %(direct)s THEN "
     "COALESCE(payload, '{{}}'::jsonb) || jsonb_build_object(%(reserved)s::text, true) "
     "ELSE payload END "
-    "WHERE id IN ({head}) RETURNING {columns}"
+    "WHERE {authorized}id IN ({head}) RETURNING {columns}"
     "), cleared AS ("
     "UPDATE agents_meta SET wake_suppressed_until=NULL, wake_suppress_reason=NULL "
     "WHERE id=%(agent)s AND wake_suppressed_until IS NOT NULL "
     "AND EXISTS (SELECT 1 FROM reserved)"
-    ") SELECT {columns} FROM reserved ORDER BY created_at, id"
-).format(columns=sql.SQL(_COLUMNS), head=sql.SQL(_HEAD_IDS))
+    ") {result}"
+)
+
+
+def _reserve_sql(condition: sql.Composable | None = None) -> sql.Composed:
+    admission = sql.SQL("")
+    authorized = sql.SQL("")
+    result: sql.Composable = sql.SQL(
+        "SELECT {columns} FROM reserved ORDER BY created_at, id"
+    ).format(columns=sql.SQL(_COLUMNS))
+    if condition is not None:
+        admission = sql.SQL(
+            "admitted AS MATERIALIZED (SELECT m.id FROM agents_meta m "
+            "WHERE m.id=%(agent)s AND {condition}), "
+        ).format(condition=condition)
+        authorized = sql.SQL("EXISTS (SELECT 1 FROM admitted) AND ")
+        result = sql.SQL(
+            "SELECT admitted.id IS NOT NULL, {columns} FROM (VALUES (1)) request(n) "
+            "LEFT JOIN admitted ON TRUE LEFT JOIN reserved ON TRUE "
+            "ORDER BY reserved.created_at, reserved.id"
+        ).format(
+            columns=sql.SQL(", ").join(
+                sql.Identifier("reserved", column) for column in _COLUMNS.split(",")
+            )
+        )
+    return _RESERVE_BATCH_SQL.format(
+        admission=admission,
+        authorized=authorized,
+        result=result,
+        columns=sql.SQL(_COLUMNS),
+        head=sql.SQL(_HEAD_IDS),
+    )
 
 
 async def _reserve_hosted_batch(
@@ -271,15 +304,17 @@ async def _reserve_hosted_batch(
     timeout: float,
     params: dict[str, object],
 ) -> list[tuple[object, ...]]:
-    try:
-        await begin_locked_runtime_write(conn, owner, lock_timeout=f"{timeout:g}s")
-    except StaleIncarnationError as exc:
-        raise RuntimeOwnershipLostError(
-            f"agent {owner.agent_id} no longer owns its runtime row"
-        ) from exc
-    async with AsyncClientCursor(conn) as cur:
-        _ = await cur.execute(_RESERVE_BATCH + sql.SQL("; COMMIT"), params)
-        return await cur.fetchall()
+    condition, ownership = runtime_writer_condition(owner)
+    rows = await execute_runtime_owner_batch(
+        conn,
+        owner.agent_id,
+        _reserve_sql(condition),
+        params | ownership,
+        lock_timeout=f"{timeout:g}s",
+    )
+    if not rows or rows[0][0] is not True:
+        raise RuntimeOwnershipLostError(f"agent {owner.agent_id} no longer owns its runtime row")
+    return [row[1:] for row in rows if row[1] is not None]
 
 
 async def reserve_head_batch(
@@ -298,8 +333,7 @@ async def reserve_head_batch(
     owner = ctx.original_incarnation
     async with pool.connection(timeout=timeout) as conn:
         if (
-            direct
-            and owner is not None
+            owner is not None
             and owner.write_lease is not None
             and isinstance(conn, AsyncConnection)
             and conn.autocommit
@@ -314,7 +348,7 @@ async def reserve_head_batch(
                     "SELECT set_config('lock_timeout', %s, true)", (f"{timeout:g}s",)
                 )
                 await lock_inbound_owner(conn, agent_id, incarnation=owner)
-                cursor = await conn.execute(_RESERVE_BATCH, params)
+                cursor = await conn.execute(_reserve_sql(), params)
                 rows = await cursor.fetchall()
     return [ClaimedInbound.from_row(row) for row in rows]
 

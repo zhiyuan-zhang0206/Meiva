@@ -1,9 +1,13 @@
 import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import replace
-from typing import cast
+from typing import cast, override
 
 import psycopg
 import pytest
+from psycopg.abc import PQGen
+from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool
 
 from agent.db import claim_inbound_batch
@@ -200,6 +204,48 @@ async def test_reserve_refuses_changed_epoch_session_and_leaves_input_pending(
         if not reserve.done():
             _ = reserve.cancel()
             _ = await asyncio.gather(reserve, return_exceptions=True)
+
+
+@pytest.mark.parametrize("direct", [True, False])
+async def test_hosted_reservation_sends_lock_claim_and_commit_in_one_query(
+    db_conn: psycopg.Connection,
+    db_url: str,
+    aops_pool: AsyncConnectionPool,
+    database_gate: ProcessDbGate,
+    direct: bool,
+) -> None:
+    agent = agent_row(db_conn)
+    owner = await admit_owner(aops_pool, agent, database_gate)
+    item = insert_row(db_conn, agent, "chat", "user", "one dispatch")
+    waits = 0
+
+    class ObservedConnection(psycopg.AsyncConnection[TupleRow]):
+        @override
+        async def wait[Result](self, gen: PQGen[Result], interval: float = 0.1) -> Result:
+            nonlocal waits
+            waits += 1
+            return await super().wait(gen, interval)
+
+    async with await ObservedConnection.connect(db_url, autocommit=True) as conn:
+
+        class ObservedPool:
+            timeout = aops_pool.timeout
+
+            @asynccontextmanager
+            async def connection(
+                self, timeout: float | None = None
+            ) -> AsyncGenerator[ObservedConnection]:
+                yield conn
+
+        ctx = MeivaContext(
+            ops_pool=cast(AsyncConnectionPool, ObservedPool()), original_incarnation=owner
+        )
+        reserved = await reserve_head_batch(ctx, agent, direct=direct)
+        assert conn.info.transaction_status is psycopg.pq.TransactionStatus.IDLE
+        assert waits == 1
+    assert [row.id for row in reserved] == [item]
+    row = reserved[0]
+    assert bool(row.payload and row.payload.get(EXTERNAL_RESERVATION_FIELD)) is direct
 
 
 async def test_ordinary_head_hint_keeps_restart_and_recovery_on_the_control_path(

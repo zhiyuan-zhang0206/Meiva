@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Final, LiteralString
 
 import psycopg
+from psycopg import sql
 from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
@@ -263,6 +264,27 @@ _CLEAR_RETRYABLE_HALT: LiteralString = (
     _CLEAR_PERMANENT_REJECT_HALT
     + " WHERE id = %s AND last_permanent_reject_reason IS DISTINCT FROM %s"
 )
+
+
+def retryable_halt_clear_assignments() -> sql.Composed:
+    retryable = sql.SQL("last_permanent_reject_reason IS DISTINCT FROM {}").format(
+        sql.Literal(HALT_REASON_HARNESS_AUTH)
+    )
+    breaker_window = retryable + sql.SQL(" AND wake_suppress_reason = {}").format(
+        sql.Literal(SUPPRESS_REASON_PERMANENT_REJECT)
+    )
+    return sql.SQL(", ").join(
+        sql.SQL("{column}=CASE WHEN {condition} THEN {value} ELSE {column} END").format(
+            column=sql.Identifier(column), condition=condition, value=sql.Literal(value)
+        )
+        for column, condition, value in (
+            ("permanent_reject_streak", retryable, 0),
+            ("last_permanent_reject_reason", retryable, None),
+            ("recovery_halted_at", retryable, None),
+            ("wake_suppressed_until", breaker_window, None),
+            ("wake_suppress_reason", breaker_window, None),
+        )
+    )
 
 
 async def clear_recovery_halt(conn: AsyncConnectionLike, agent_id: int) -> None:
