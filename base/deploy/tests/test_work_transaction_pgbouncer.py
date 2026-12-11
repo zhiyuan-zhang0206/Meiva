@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import socket
+from collections.abc import AsyncGenerator
 from dataclasses import replace
+from urllib.parse import urlsplit
 
 import psycopg
 import pytest
+from psycopg.conninfo import make_conninfo
 from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool
 
 from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig
+from base.cluster.dataplane.pg_tools import throwaway_postgres
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.db import Database
@@ -17,6 +22,7 @@ from base.db.code_version_gate import ProcessDbGate
 from base.db.config import DbConfig, db_config_from_settings
 from base.deploy.tests.containers import postgres
 from base.deploy.tests.pgbouncer import admin_console_url, pgbouncer_in_front
+from base.host.boundary.untyped import object_sequence
 
 _WORK_SETTINGS = (
     "SELECT pg_backend_pid(), current_setting('search_path'), current_setting('statement_timeout')"
@@ -262,3 +268,224 @@ async def test_16_coroutines_interleaved_read_write_rollback_under_pool_size_2(
         ]
         assert rows == expected
         assert [n for n in notices if n.sqlstate == "25P01"] == []
+
+
+# meiva:link docs/history/2026-12-11/pgbouncer-configuration-activation.md
+@contextlib.asynccontextmanager
+async def _withhold_first_sync(
+    pooled: str, blocked: asyncio.Future[asyncio.StreamWriter], disconnected: asyncio.Future[bytes]
+) -> AsyncGenerator[str]:
+    upstream = urlsplit(pooled)
+
+    async def forward(client: asyncio.StreamReader, server: asyncio.StreamWriter) -> None:
+        length = await client.readexactly(4)
+        server.write(length + await client.readexactly(int.from_bytes(length, "big") - 4))
+        executed = False
+        while True:
+            kind = await client.readexactly(1)
+            length = await client.readexactly(4)
+            payload = await client.readexactly(int.from_bytes(length, "big") - 4)
+            executed |= kind == b"E"
+            if kind == b"S" and executed and not blocked.done():
+                blocked.set_result(server)
+                disconnected.set_result(await client.read())
+                server.close()
+                return
+            server.write(kind + length + payload)
+            await server.drain()
+
+    async def relay(client: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        reader, server = await asyncio.open_connection(upstream.hostname, upstream.port)
+        try:
+            async with asyncio.TaskGroup() as group:
+                request = group.create_task(forward(client, server))
+                while data := await reader.read(65536):
+                    writer.write(data)
+                    await writer.drain()
+                _ = request.cancel()
+        except* asyncio.IncompleteReadError:
+            server.close()
+        finally:
+            server.close()
+            writer.close()
+            await server.wait_closed()
+            await writer.wait_closed()
+
+    async with await asyncio.start_server(relay, "127.0.0.1", 0) as listener:
+        port = object_sequence(listener.sockets[0].getsockname())[1]
+        assert isinstance(port, int)
+        yield make_conninfo(pooled, port=port, sslmode="disable", gssencmode="disable")
+
+
+async def _wait_for_client_read(pg_url: str) -> int:
+    async with await psycopg.AsyncConnection.connect(pg_url, autocommit=True) as observer:
+        while True:
+            cursor = await observer.execute(
+                "SELECT pid FROM pg_stat_activity WHERE state = 'active'"
+                " AND wait_event = 'ClientRead' AND query = 'SELECT $1::int'"
+            )
+            row = await cursor.fetchone()
+            if row is not None:
+                pid = object_sequence(row)[0]
+                assert isinstance(pid, int)
+                return pid
+            await asyncio.sleep(0.01)
+
+
+@contextlib.asynccontextmanager
+async def _sync_gap_pool(
+    throwaway_config: ThrowawayConfig, gate: ProcessDbGate, timer: str = ""
+) -> AsyncGenerator[
+    tuple[
+        str,
+        AsyncConnectionPool[psycopg.AsyncConnection[TupleRow]],
+        asyncio.Future[asyncio.StreamWriter],
+        asyncio.Future[bytes],
+    ]
+]:
+    with throwaway_postgres(
+        "CREATE TABLE deployment_state (id integer, min_code_version bigint)",
+        config=throwaway_config,
+    ) as pg_url:
+        if timer == "postgres":
+            with psycopg.connect(pg_url, autocommit=True) as admin:
+                _ = admin.execute("ALTER ROLE meiva_citest SET transaction_timeout = '2s'")
+        with pgbouncer_in_front(pg_url, pool_size=1) as pooled:
+            if timer == "pgbouncer":
+                with psycopg.connect(admin_console_url(pooled), autocommit=True) as admin:
+                    _ = admin.execute("SET transaction_timeout = 2")
+            blocked: asyncio.Future[asyncio.StreamWriter] = asyncio.Future()
+            disconnected: asyncio.Future[bytes] = asyncio.Future()
+            async with _withhold_first_sync(pooled, blocked, disconnected) as target:
+                db = Database(_pooled_config(target), gate=gate)
+                async with db.async_pool(
+                    AsyncConnectionPool, min_size=0, max_size=1, timeout=4
+                ) as pool:
+                    yield pg_url, pool, blocked, disconnected
+
+
+@pytest.mark.parametrize("caller_deadline", [False, True])
+async def test_cancel_before_sync_discards_the_pool_connection(
+    postgres_access: None,
+    throwaway_config: ThrowawayConfig,
+    database_gate: ProcessDbGate,
+    caller_deadline: bool,
+) -> None:
+    async with _sync_gap_pool(throwaway_config, database_gate) as (
+        pg_url,
+        pool,
+        blocked,
+        disconnected,
+    ):
+        async with pool.connection() as interrupted:
+            deadline = asyncio.timeout(None)
+
+            async def execute() -> None:
+                async with deadline:
+                    _ = await interrupted.execute("SELECT %s::int", (42,))
+
+            task = asyncio.create_task(execute())
+            try:
+                async with asyncio.timeout(3):
+                    _ = await asyncio.shield(blocked)
+                    _ = await _wait_for_client_read(pg_url)
+                if caller_deadline:
+                    deadline.reschedule(asyncio.get_running_loop().time())
+                else:
+                    _ = task.cancel()
+                expected = TimeoutError if caller_deadline else asyncio.CancelledError
+                with pytest.raises(expected):
+                    await asyncio.wait_for(asyncio.shield(task), timeout=2)
+                assert task.done() and interrupted.closed
+                assert await asyncio.wait_for(disconnected, timeout=2) == b""
+            finally:
+                if blocked.done():
+                    blocked.result().close()
+                if not task.done():
+                    _ = task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, psycopg.Error):
+                        await task
+                if not interrupted.closed:
+                    await interrupted.close()
+
+        async with pool.connection() as fresh:
+            assert fresh is not interrupted
+            assert await (await fresh.execute("SELECT %s::int", (42,))).fetchone() == (42,)
+
+
+@pytest.mark.parametrize("timer", ["pgbouncer", "postgres"])
+async def test_transaction_timeout_releases_backend_waiting_for_sync(
+    postgres_access: None,
+    throwaway_config: ThrowawayConfig,
+    database_gate: ProcessDbGate,
+    timer: str,
+) -> None:
+    async with _sync_gap_pool(throwaway_config, database_gate, timer) as (pg_url, pool, blocked, _):
+        async with pool.connection() as stalled, asyncio.TaskGroup() as group:
+            query = group.create_task(_query_failure(stalled))
+            async with asyncio.timeout(1.5):
+                _ = await asyncio.shield(blocked)
+                backend_pid = await _wait_for_client_read(pg_url)
+            try:
+                async with asyncio.timeout(5):
+                    _ = await asyncio.shield(query)
+                    await _wait_for_backend_exit(pg_url, backend_pid)
+                assert stalled.closed
+            finally:
+                blocked.result().close()
+        async with pool.connection() as fresh:
+            assert await (await fresh.execute("SELECT 1")).fetchone() == (1,)
+
+
+async def test_a_large_bind_finishes_when_the_client_send_buffer_fills(
+    postgres_access: None,
+    throwaway_config: ThrowawayConfig,
+    database_gate: ProcessDbGate,
+) -> None:
+    with (
+        throwaway_postgres(
+            "CREATE TABLE deployment_state (id integer, min_code_version bigint)",
+            config=throwaway_config,
+        ) as pg_url,
+        pgbouncer_in_front(pg_url, pool_size=1) as pooled,
+    ):
+        db = Database(_pooled_config(pooled), gate=database_gate)
+        async with (
+            db.async_pool(AsyncConnectionPool, min_size=0, max_size=1, timeout=4) as pool,
+            pool.connection() as conn,
+        ):
+            await _check_large_bind(conn)
+
+
+async def _check_large_bind(conn: psycopg.AsyncConnection[TupleRow]) -> None:
+    length = 4_000_000
+    with contextlib.closing(
+        socket.fromfd(conn.pgconn.socket, socket.AF_INET, socket.SOCK_STREAM)
+    ) as wire:
+        wire.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        task = asyncio.create_task(conn.execute("SELECT octet_length(%s::text)", ("a" * length,)))
+        try:
+            cursor = await asyncio.wait_for(asyncio.shield(task), timeout=5)
+            assert await cursor.fetchone() == (length,)
+        finally:
+            if not task.done():
+                wire.shutdown(socket.SHUT_RDWR)
+                with contextlib.suppress(psycopg.Error):
+                    _ = await task
+
+
+async def _wait_for_backend_exit(pg_url: str, pid: int) -> None:
+    async with await psycopg.AsyncConnection.connect(pg_url, autocommit=True) as observer:
+        while True:
+            cursor = await observer.execute("SELECT 1 FROM pg_stat_activity WHERE pid = %s", (pid,))
+            if await cursor.fetchone() is None:
+                return
+            await asyncio.sleep(0.01)
+
+
+async def _query_failure(
+    conn: psycopg.AsyncConnection[tuple[object, ...]],
+) -> psycopg.OperationalError:
+    with pytest.raises(psycopg.OperationalError) as exc:
+        _ = await conn.execute("SELECT %s::int", (42,))
+    return exc.value

@@ -87,6 +87,11 @@ compound SQL script with a raw client cursor includes `PG_WORK_TRANSACTION_SQL`
 inside its explicit work transaction. Maintenance commands that require an
 autonomous session use the direct dial.
 
+Cancellation during pooled wire I/O drops the connection before cleanup can
+write to it. A client deadline also ends a wait if the backend cannot respond
+to a statement timeout. A lost commit acknowledgement leaves the write outcome
+ambiguous, so retrying a write still requires the caller's idempotency contract.
+
 ## Typed rows
 
 A cursor built with the default row factory hands back `tuple[Any, ...]`, so every column read by

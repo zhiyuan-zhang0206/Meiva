@@ -204,16 +204,20 @@ class _DeadlineCut:
 
     def __call__(self) -> None:
         self.fired = True
-        try:
-            sock = socket.socket(fileno=self._fd)
-        except OSError:
-            return
-        # meiva:note
-        # A shutdown that fails found the socket already closed by the pool or shut down by
-        # the peer: nothing left to cut.
+        shutdown_socket(self._fd)
+
+
+def shutdown_socket(fd: int) -> None:
+    """Wake socket waiters while leaving descriptor ownership with libpq."""
+    try:
+        sock = socket.socket(fileno=fd)
+    except OSError:
+        return
+    try:
         with suppress(OSError):
             sock.shutdown(socket.SHUT_RDWR)
-        sock.detach()
+    finally:
+        _ = sock.detach()
 
 
 # meiva:note
@@ -223,6 +227,9 @@ class _DeadlineCut:
 # and 5 s is the window psycopg's own `_try_cancel` would have spent waiting anyway, so
 # the backstop is never tighter than the path it replaces.
 _CUT_BACKSTOP_S = 5.0
+
+# meiva:link docs/history/2026-12-11/pgbouncer-configuration-activation.md
+PG_WORK_CLIENT_WAIT_S = int(_STATEMENT_TIMEOUT_MS) / 1_000 + _CUT_BACKSTOP_S
 
 
 # meiva:note

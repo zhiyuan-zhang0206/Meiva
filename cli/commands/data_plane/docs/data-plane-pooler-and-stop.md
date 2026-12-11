@@ -8,6 +8,11 @@ reloadable pooler settings. It applies the installed settings to the existing
 local pooler. A regular restart that retains the application root and has no
 pending migrations can skip data-plane completion.
 
+The transaction timeout also bounds a linked backend that is waiting for a
+client protocol message. The idle-transaction timeout starts only after the
+backend reports an idle transaction. Keep direct maintenance on the direct
+Postgres endpoint when it needs a longer transaction.
+
 The reload allowlist follows [PgBouncer 1.25.2's changeable global settings](https://github.com/pgbouncer/pgbouncer/blob/pgbouncer_1_25_2/src/main.c#L262-L366).
 Meiva also routes authentication and config path changes through replacement to
 preserve revocation and file ownership. Removing a setting without an upstream

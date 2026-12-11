@@ -73,6 +73,10 @@ def test_the_admin_console_belongs_to_the_userlist_only_entry() -> None:
     assert {"admin_users = meiva_pooler_admin", "stats_users = meiva_pooler_admin"} <= set(lines)
 
 
+def test_the_transaction_timeout_applies_alongside_the_idle_limit() -> None:
+    assert {"idle_transaction_timeout = 300", "transaction_timeout = 600"} <= set(_lines())
+
+
 def test_connection_logging_is_quiet_and_the_files_are_this_homes() -> None:
     lines = _lines()
 
@@ -128,6 +132,7 @@ def test_a_file_that_names_no_port_is_refused(text: str) -> None:
     ("before", "after", "reloadable"),
     [
         (b"", b"idle_transaction_timeout = 300", True),
+        (b"", b"transaction_timeout = 600", True),
         (b"", b"tcp_keepalive=1\ntcp_keepidle=60\ntcp_keepintvl=10\ntcp_keepcnt=6", True),
         (b"max_client_conn=500", b"max_client_conn=1000", True),
         (b"listen_port=6432", b"listen_port=25222", False),
