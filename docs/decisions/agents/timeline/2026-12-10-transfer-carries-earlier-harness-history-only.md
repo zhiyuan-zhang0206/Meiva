@@ -48,4 +48,4 @@ rest is an earlier epoch.
 
 
 The binding-based transfer for indexed history is recorded in
-[historical bindings move with their records](../../../history/2026-12-11/transfer-historical-record-bindings.md).
+[historical bindings move with their records](../../../history/2026-12-11/record-transfer/transfer-historical-record-bindings.md).

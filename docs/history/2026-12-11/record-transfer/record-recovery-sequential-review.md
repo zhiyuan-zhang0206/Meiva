@@ -30,4 +30,4 @@ deferrals share the alert clock, which resets on a successful observation or
 durable progress.
 
 The next review superseded this change's usage idempotency decision.
-See [record recovery's usage scope](record-recovery-billing-scope.md).
+See [record recovery's usage scope](../record-recovery-billing-scope.md).

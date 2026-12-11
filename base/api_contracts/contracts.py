@@ -361,6 +361,12 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
         note="read-only: the bytes staged for one in-flight transfer — a repeat re-reads the same "
         "bundle, and 404 once the import scope that staged it ends",
     ),
+    (
+        "GET",
+        "/api/internal/agent-transfers/{transfer_id}/history/{binding}/{kind}/{index}",
+    ): RouteContract(
+        note="read-only: a digest-bound part of the historical record staged for this transfer",
+    ),
     ("POST", "/api/agents/{agent_id}/transfer/repair-history"): RouteContract(
         note="publish verified historical copies for bindings still on the requested source",
     ),

@@ -16,7 +16,9 @@ from base.agents.model.birth_config import (
     EXTERNAL_PREPARATION_BIRTH_VERSION_KEY,
 )
 from base.agents.runtime_events.model import key_bytes
+from base.api_contracts.agent_contract import Harness, HarnessBilling
 from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
+from gateway.schemas.models import HarnessAvailability, HarnessModelOption
 from gateway.tests.transfer.test_agent_transfer import TwoRunnerCluster, seed_transfer_agent
 from gateway.tests.transfer.test_agent_transfer import two_runners as two_runners
 
@@ -305,6 +307,19 @@ def test_active_claude_record_preserves_history_and_continues_with_rewritten_byt
     two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, repair: bool
 ) -> None:
     cluster = two_runners
+    cluster.client.app.state.harness_cache.store(
+        "runner-b",
+        [
+            HarnessAvailability(
+                harness=Harness.CLAUDE_CODE,
+                status="available",
+                reason="test destination probe",
+                launchable=True,
+                billing=HarnessBilling.SUBSCRIPTION,
+                models=[HarnessModelOption(id="claude-fable-5-2")],
+            ),
+        ],
+    )
     agent = seed_transfer_agent(
         db_conn,
         machine="runner-b" if repair else "runner-a",
@@ -314,7 +329,7 @@ def test_active_claude_record_preserves_history_and_continues_with_rewritten_byt
     _ = db_conn.execute(
         "UPDATE agents_meta SET config_overlay=%s, birth_config=%s WHERE id=%s",
         (
-            Jsonb({"llm_model": "claude-fable-5-2", "reasoning_effort": "high"}),
+            Jsonb({"llm_model": "claude-fable-5-2"}),
             Jsonb({EXTERNAL_PREPARATION_BIRTH_VERSION_KEY: EXTERNAL_PREPARATION_BIRTH_VERSION}),
             agent,
         ),
