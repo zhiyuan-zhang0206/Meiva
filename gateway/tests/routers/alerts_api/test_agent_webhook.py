@@ -74,6 +74,32 @@ def test_resolved_group_uses_alertmanagers_status_and_repeats_are_delivered(
     assert all("[resolved] [error] test-rule" in row[0] for row in rows)
 
 
+def test_machine_pause_filters_machine_alerts_in_the_same_notification_group(
+    db_conn: psycopg.Connection,
+) -> None:
+    recipient = _agent(db_conn)
+    db_conn.execute(
+        "INSERT INTO machines (name, role, paused_at) VALUES ('runner-away', ARRAY['agent-runner'], now())"
+    )
+    db_conn.commit()
+    paused = alert(summary="Paused host CPU")
+    paused["labels"]["machine"] = "runner-away"
+    agent = alert(summary="Agent recovery halted")
+    agent["labels"].update({"machine": "runner-away", "agent_id": "19"})
+    path = f"/api/alerts/agents/{recipient}"
+    with alerts_client(credentials=False) as client:
+        assert client.post(path, json=webhook(alerts=[paused]), headers=_AUTH).status_code == 204
+        assert db_conn.execute("SELECT count(*) FROM inbound_messages").fetchone() == (0,)
+        assert (
+            client.post(path, json=webhook(alerts=[paused, agent]), headers=_AUTH).status_code
+            == 204
+        )
+    rows = db_conn.execute("SELECT content FROM inbound_messages").fetchall()
+    assert len(rows) == 1
+    assert "Agent recovery halted" in rows[0][0]
+    assert "Paused host CPU" not in rows[0][0]
+
+
 def test_authentication_failure_leaves_inbox_empty(db_conn: psycopg.Connection) -> None:
     recipient = _agent(db_conn)
     path = f"/api/alerts/agents/{recipient}"

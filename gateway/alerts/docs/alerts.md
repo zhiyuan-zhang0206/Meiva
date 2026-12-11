@@ -26,7 +26,11 @@ those active instances in Grafana in a new tab.
 embedded Alertmanager for its active instances
 (`/grafana/api/alertmanager/grafana/api/v2/alerts?active=true&silenced=false&inhibited=false`,
 anonymous Viewer, 2-second budget) and counts them by their `severity` label, excluding the
-synthetic watchdog (`metric=alert_pipeline_watchdog`). A `severity` that is not `critical`, `error`
+synthetic watchdog (`metric=alert_pipeline_watchdog`). The Meiva count and agent
+delivery exclude machine-scoped instances while their roster machine is paused.
+Agent-scoped instances still count and deliver. The next read or notification uses
+the current roster state. Grafana retains the alert instance in its operational history.
+A `severity` that is not `critical`, `error`
 or `warning` counts as a warning. A silenced or inhibited instance, and one still inside its rule's
 `for` window, does not count.
 

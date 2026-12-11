@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlsplit
 
+import psycopg
 import pytest
 
 from gateway.alerts.firing import ACTIVE_ALERTS_PATH, GrafanaSnapshotError, count_firing
@@ -161,6 +162,29 @@ def test_the_dashboard_carries_the_same_answer(grafana: Grafana) -> None:
 
     assert dashboard["alerts"] == firing
     assert firing == {"state": "ok", "firing": 1, "critical": 0, "error": 1, "warning": 0}
+
+
+def test_paused_machine_alerts_leave_the_badge_until_resume(
+    grafana: Grafana, db_conn: psycopg.Connection
+) -> None:
+    db_conn.execute(
+        "INSERT INTO machines (name, role, paused_at) VALUES ('runner-away', ARRAY['agent-runner'], now())"
+    )
+    db_conn.commit()
+    grafana.answer(
+        [
+            _instance("error", machine="runner-away"),
+            _instance("error", attributes_machine="runner-away"),
+            _instance("warning", machine="runner-away", agent_id="7"),
+            _instance("warning", machine="runner-online"),
+        ]
+    )
+    with gateway_test_client(fields=_fields(grafana.port)) as client:
+        assert client.get("/api/alerts/firing").json()["firing"] == 2
+        assert client.get("/api/stats/dashboard").json()["alerts"]["firing"] == 2
+        db_conn.execute("UPDATE machines SET paused_at=NULL WHERE name='runner-away'")
+        db_conn.commit()
+        assert client.get("/api/alerts/firing").json()["firing"] == 4
 
 
 @pytest.mark.parametrize(
