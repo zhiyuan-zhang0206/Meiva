@@ -7,9 +7,12 @@ launched result for the current agent, machine and revision. The host checks the
 matching local ready marker under the same per-agent lock used by the transfer
 runner and holds that lock through admission commit. It reads that marker and
 verifies sampled provider files before acquiring PostgreSQL locks. The
-transaction validates placement, the sampled provider epoch and binding, and
-the provider file stamps. A changed stamp rolls back activation and triggers a
-fresh preflight within the admission retry budget. Lock contention leaves the
+transaction validates placement and the sampled provider epoch and binding.
+After the stream and audit writes, admission compares the provider file
+device, inode, size and modification time immediately before commit. A changed
+stamp rolls back activation and triggers a fresh preflight within the admission
+retry budget. An independent provider can still write after the last check.
+Lock contention leaves the
 inbound for the next durable wake scan. Admission marks a turn running before it
 starts, so a subsequent transfer must wait for an eligible placement or drain the
 source host before sealing. Agents on the pre-transfer schema use their original

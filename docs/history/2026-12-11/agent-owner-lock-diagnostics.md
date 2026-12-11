@@ -37,3 +37,11 @@ provider tail digest are still read outside the lock. A changed provider
 record retries admission preflight, and a changed journal rejects the stale
 operation. The writer census recognizes the original version prefix when an
 owner-lock label is present, and the label uses only the remaining bytes.
+
+The second review held a PostgreSQL lock on the audit table and truncated
+the provider record while admission was waiting to insert its audit row.
+A check at the end of the binding write was too early. Run the final stat
+after the stream and audit writes, as the last action before commit. The
+check remains best effort for a provider that writes independently of this
+transaction. Compare device, inode, size and mtime. On macOS an xattr write
+changes ctime even while the record contents and mtime stay the same.

@@ -377,7 +377,7 @@ async def test_resident_admission_samples_only_when_current_proof_needs_it(
 
         async def sample() -> PreparedRecordActivation:
             sampled.append(agent_id)
-            return PreparedRecordActivation(bind, lambda: None)
+            return PreparedRecordActivation(bind, lambda: None, lambda: None)
 
         return sample
 
@@ -440,7 +440,7 @@ async def test_admission_file_verification_leaves_owner_unlocked(
         _MACHINE,
         uuid4(),
         db=database,
-        prepared_record=PreparedRecordActivation(bind, verify),
+        prepared_record=PreparedRecordActivation(bind, verify, lambda: None),
     )
     assert incarnation is not None and verified
 

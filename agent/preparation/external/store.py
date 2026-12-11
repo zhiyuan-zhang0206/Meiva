@@ -36,7 +36,7 @@ def _journal_path(root: Path, epoch: int, key: str) -> Path:
 
 
 type JournalReader = Callable[[Path], bytes | None]
-type JournalStamp = tuple[int, int, int, int, int]
+type JournalStamp = tuple[int, int, int, int]
 
 
 def _journal_stamp(path: Path) -> JournalStamp | None:
@@ -44,7 +44,7 @@ def _journal_stamp(path: Path) -> JournalStamp | None:
         stat = path.stat()
     except FileNotFoundError:
         return None
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
 @dataclass(frozen=True)

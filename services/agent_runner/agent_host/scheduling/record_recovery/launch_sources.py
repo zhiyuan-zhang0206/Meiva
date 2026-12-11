@@ -28,12 +28,13 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
+    ContentStamp,
     PrefixCheck,
     ReadBudget,
     SourceCut,
-    SourceStamp,
     SourceUnprovenError,
     VerifiedFileEnd,
+    content_stamp,
     pin_complete_end,
     pin_cuts,
     pin_file_end,
@@ -415,13 +416,13 @@ def _pin_for_admission(
     proofs: dict[Path, VerifiedFileEnd],
     checkpoint: PrefixCheck | None = None,
 ) -> VerifiedFileEnd:
-    before = probe(path)
+    before = content_stamp(probe(path))
     try:
         proof, _ = pin_file_end(
             path, positions, budget, previous=proofs.get(path), checkpoint=checkpoint
         )
     except (OSError, SourceUnprovenError) as exc:
-        if probe(path) != before:
+        if content_stamp(probe(path)) != before:
             raise AdmittedRecordChangedError(
                 f"provider source changed during preflight: {path.name}"
             ) from exc
@@ -595,7 +596,6 @@ async def _commit_prepared_record(
     sources: tuple[SourceRegistration, ...],
     home: Path,
     new_id: Callable[[], UUID],
-    check_stamps: Callable[[], None],
 ) -> None:
     if lease.epoch is None:
         raise AdmittedRecordChangedError("admission no longer has an external epoch")
@@ -620,7 +620,6 @@ async def _commit_prepared_record(
         )
         cut = sources[0].settled
         await require_record_input(conn, binding_id, cut.position, cut.anchor_digest)
-    check_stamps()
 
 
 def _expected_session(candidate: _Candidate, existing: _Existing | None) -> str | None:
@@ -690,7 +689,7 @@ def _sample_record_files(
     proofs: dict[Path, VerifiedFileEnd],
 ) -> PreparedRecordActivation:
     registry_path = registry.path(agent_id, candidate.harness)
-    registry_stamp = probe(registry_path)
+    registry_stamp = content_stamp(probe(registry_path))
     record = registry.load(agent_id, harness=candidate.harness)
     local = None
     sources: tuple[SourceRegistration, ...] = ()
@@ -712,14 +711,18 @@ def _sample_record_files(
         sources=sources,
         home=home,
         new_id=new_id,
-        check_stamps=partial(
-            _verify_files, registry_path, registry_stamp, verified, matches=_matches_stamp
-        ),
     )
     return PreparedRecordActivation(
-        bind,
-        partial(
+        bind=bind,
+        verify=partial(
             _verify_files, registry_path, registry_stamp, verified, matches=VerifiedFileEnd.matches
+        ),
+        check_stamps=partial(
+            _verify_files,
+            registry_path,
+            registry_stamp,
+            verified,
+            matches=VerifiedFileEnd.matches_stamp,
         ),
     )
 
@@ -742,19 +745,15 @@ def _validate_session(
         raise SourceUnprovenError("the registry session disagrees with the admitted writer")
 
 
-def _matches_stamp(record: VerifiedFileEnd) -> bool:
-    return probe(record.path) == record.stamp
-
-
 def _verify_files(
     registry_path: Path,
-    registry_stamp: SourceStamp | None,
+    registry_stamp: ContentStamp | None,
     verified: tuple[VerifiedFileEnd, ...],
     *,
     matches: Callable[[VerifiedFileEnd], bool],
 ) -> None:
     try:
-        unchanged = probe(registry_path) == registry_stamp and all(
+        unchanged = content_stamp(probe(registry_path)) == registry_stamp and all(
             matches(item) for item in verified
         )
     except (OSError, SourceUnprovenError) as exc:

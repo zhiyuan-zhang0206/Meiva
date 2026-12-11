@@ -25,6 +25,7 @@ class ResidentAdmissionNeedsPreflightError(ValueError):
 class PreparedRecordActivation:
     bind: Callable[[AsyncConnectionLike, int, RuntimeWriteLease], Awaitable[None]]
     verify: Callable[[], None]
+    check_stamps: Callable[[], None]
 
 
 async def verify_prepared_record(prepared: PreparedRecordActivation | None) -> None:

@@ -495,6 +495,8 @@ async def _admit_locked(
         | admission_receipt_payload(attempt_id, incarnation),
     )
     recorded = await record_audit_async(conn, event)
+    if prepared_record is not None:
+        prepared_record.check_stamps()
     return attempt_id, incarnation, recorded
 
 

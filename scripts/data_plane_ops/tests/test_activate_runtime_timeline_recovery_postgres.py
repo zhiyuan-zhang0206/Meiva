@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import subprocess
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 import psycopg
@@ -25,6 +29,7 @@ from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.record_file import BLOCK_BYTES, MAX_BLOCK_BYTES
 from base.log import logger
 from base.paths import harness_sessions_dir
+from base.sessions.tests.poll_until import poll_until_async
 from scripts.data_plane_ops.activate_runtime_timeline import ActivationStatus, activate_agent
 from scripts.data_plane_ops.tests.runtime_timeline_activation_support import (
     BUDGET,
@@ -98,11 +103,53 @@ def _insert_done_inbound(db_conn: psycopg.Connection, agent_id: int, content: st
     return row[0]
 
 
-async def test_admission_retries_a_record_truncated_after_preflight(
+def _audit_insert_blocked(conn: psycopg.Connection) -> bool:
+    _ = conn.execute("SELECT pg_stat_clear_snapshot()")
+    return (
+        conn.execute(
+            "SELECT 1 FROM pg_stat_activity "
+            "WHERE query LIKE 'INSERT INTO audit_events %' "
+            "AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+        ).fetchone()
+        is not None
+    )
+
+
+def _change_record_xattr(path: Path) -> None:
+    before = path.stat()
+    _ = subprocess.run(  # noqa: S603
+        ["/usr/bin/xattr", "-w", "com.meiva.admission-regression", "changed", str(path)],
+        check=True,
+    )
+    after = path.stat()
+    assert after.st_ctime_ns != before.st_ctime_ns
+    assert (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == (
+        before.st_dev,
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "after_preflight",
+        "audit_wait",
+        pytest.param(
+            "xattr",
+            marks=pytest.mark.skipif(
+                not Path("/usr/bin/xattr").is_file(), reason="requires the macOS xattr tool"
+            ),
+        ),
+    ],
+)
+async def test_admission_checks_the_provider_record_at_commit(
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     database: Database,
     tmp_path: Path,
+    change: Literal["after_preflight", "audit_wait", "xattr"],
 ) -> None:
     machine = "legacy-admission"
     home = tmp_path / "home"
@@ -137,7 +184,8 @@ async def test_admission_retries_a_record_truncated_after_preflight(
         reply="Old reply",
         stamp=stamp,
     )
-    assert path.stat().st_size > 0
+    original_cut = path.stat().st_size
+    assert original_cut > 0
     _ = insert(db_conn, agent)
     attempts = 0
 
@@ -157,27 +205,44 @@ async def test_admission_retries_a_record_truncated_after_preflight(
             prepared = await sample()
             assert prepared is not None
 
-            def verify_then_truncate() -> None:
+            def verify() -> None:
                 nonlocal attempts
-                prepared.verify()
                 attempts += 1
-                if attempts == 1:
+                if change == "xattr" and attempts == 1:
+                    _change_record_xattr(path)
+                prepared.verify()
+                if change == "after_preflight" and attempts == 1:
                     _ = path.write_bytes(b"")
 
-            return replace(prepared, verify=verify_then_truncate)
+            return replace(prepared, verify=verify)
 
         return before_commit
 
-    admitted = await AdmissionAttempts(
+    admission = AdmissionAttempts(
         seeded_rng(), aops_pool, home=home, prepare_admitted_record=prepare
-    ).claim(agent, machine, uuid4(), db=database, resident=None)
-    assert admitted is not None and attempts == 2
+    )
+    claim = partial(admission.claim, agent, machine, uuid4(), db=database, resident=None)
+    if change == "audit_wait":
+        async with asyncio.TaskGroup() as tasks:
+            with db_conn.transaction():
+                _ = db_conn.execute("LOCK TABLE audit_events IN SHARE MODE")
+                pending = tasks.create_task(claim())
+                await poll_until_async(
+                    partial(_audit_insert_blocked, db_conn), what="admission audit insert blocked"
+                )
+                _ = path.write_bytes(b"")
+        admitted = pending.result()
+    else:
+        admitted = await claim()
+    assert admitted is not None
+    assert attempts == (1 if change == "xattr" else 2)
+    cut = original_cut if change == "xattr" else 0
     assert db_conn.execute(
         "SELECT w.legacy_settled_cut, w.complete_position, w.handoff_end "
         "FROM runtime_record_bindings b JOIN runtime_source_watermarks w USING (binding_id) "
         "WHERE b.agent_id=%s AND b.state='active' AND w.source_kind='record'",
         (agent,),
-    ).fetchone() == (0, 0, 0)
+    ).fetchone() == (cut, cut, cut)
 
 
 async def test_activate_antigravity_persists_prefix_checkpoint_and_recovers_timing_cleanly(
