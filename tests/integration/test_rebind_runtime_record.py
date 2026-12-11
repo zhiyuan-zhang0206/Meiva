@@ -1,5 +1,7 @@
 import asyncio
 import json
+import subprocess
+import sys
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -451,7 +453,22 @@ def test_split_preserves_publication_gate_and_archived_candidate(
     assert main(case.args, case.environ) == 0
     review = tmp_path / "publication-review.json"
     _ = review.write_text(capsys.readouterr().out)
-    assert main([*case.args, "--apply", str(review)], case.environ) == 0
+    apply = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-m",
+            "scripts.data_plane_ops.rebind_runtime_record",
+            *case.args,
+            "--apply",
+            str(review),
+        ],
+        env={**case.environ, "MEIVA_HOME": str(case.home), "MEIVA_CONFIG_FETCH": "skip"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert apply.returncode == 0, apply.stderr
     asyncio.run(_assert_publication_work(db_url, case, confirmed=confirmed))
 
 
