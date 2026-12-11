@@ -6,6 +6,7 @@ from hashlib import sha256
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from psycopg import AsyncConnection
+from psycopg.rows import class_row
 from pydantic import TypeAdapter
 
 from base.agents.runtime_events.model import MAX_SEAL_EFFECTS, EffectIntent, EffectKind
@@ -151,20 +152,55 @@ async def stage_receipt[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -
     return await _resolve_conflict(conn, receipt)
 
 
+@dataclass(frozen=True, slots=True)
+class _ReceiptID:
+    receipt_id: UUID
+
+
 async def stage_external_receipts[Row](
     conn: AsyncConnection[Row], receipts: Sequence[StagedUsage]
 ) -> None:
     if not receipts:
         return
-    conflicts: list[StagedUsage] = []
-    async with conn.cursor() as cur:
-        await cur.executemany(_INSERT_RECEIPT, map(_receipt_parameters, receipts), returning=True)
-        for receipt in receipts:
-            if cur.rowcount != 1:
-                conflicts.append(receipt)
-            _ = cur.nextset()
-    for receipt in conflicts:
-        _ = await _resolve_conflict(conn, receipt)
+    row = receipts[0]
+    async with conn.cursor(row_factory=class_row(_ReceiptID)) as cur:
+        _ = await cur.execute(
+            """
+        INSERT INTO agent_runtime_usage_receipts (
+            receipt_id, agent_id, epoch, harness, session_id, generation, turn_id,
+            business_key, model, status, payload, record_key, pricing
+        )
+        SELECT u.receipt_id, %s, %s, %s, %s, %s, %s,
+               u.business_key, u.model, u.status, u.payload, u.record_key, u.pricing
+        FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::text[], %s::bytea[],
+                    %s::text[], %s::text[]) WITH ORDINALITY
+          AS u(receipt_id, business_key, model, status, payload, record_key, pricing, input_order)
+        ORDER BY u.input_order
+        ON CONFLICT (agent_id, business_key) DO NOTHING
+        RETURNING receipt_id
+        """,
+            (
+                row.agent_id,
+                row.epoch,
+                row.harness,
+                row.session_id,
+                row.generation,
+                row.turn_id,
+                [receipt.receipt_id for receipt in receipts],
+                [receipt.business_key for receipt in receipts],
+                [receipt.model for receipt in receipts],
+                [receipt.status for receipt in receipts],
+                [receipt.payload for receipt in receipts],
+                [receipt.record_key for receipt in receipts],
+                [receipt.pricing for receipt in receipts],
+            ),
+        )
+        inserted = {row.receipt_id for row in await cur.fetchall()}
+    for receipt in receipts:
+        if receipt.receipt_id in inserted:
+            inserted.remove(receipt.receipt_id)
+        else:
+            _ = await _resolve_conflict(conn, receipt)
 
 
 async def _resolve_conflict[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -> StagedUsage:

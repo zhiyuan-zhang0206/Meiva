@@ -41,6 +41,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.effects import 
     relocate_record_offsets,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.facts import (
+    CandidateFacts,
     candidate_facts,
     projectable_rows,
     reconcile_ledger,
@@ -56,6 +57,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     TIMING,
     BindingSpec,
     PreparedSource,
+    PreparedTimeline,
     RecoveryBinding,
     SourceRegistration,
     SourceWatermark,
@@ -292,30 +294,24 @@ class RecordStore:
         timeline_batch: SealBatch | None,
     ) -> tuple[TimelineSeal, PendingRecordUsage | None, Event | None] | None:
         binding = prepared.binding
+        check = prepared.batch.checkpoint
+        if check is not None and not check.complete:
+            await self._commit_prefix(incarnation, prepared)
+            return None
+        digest = _timeline_digest(prepared, timeline_batch)
+        facts = candidate_facts(prepared)
+        sampled, projected_timeline = await self._sample_timeline(
+            incarnation, prepared, seal_id, digest, facts, timeline_batch
+        )
         async with async_write_transaction(self.pool) as conn:
             if not await available(conn):
                 return None
-            check = prepared.batch.checkpoint
-            if check is not None and not check.complete:
-                await require_writer(conn, incarnation, binding.machine, self._guard)
-                await _require_current(conn, prepared.binding, prepared.watermark)
-                await _persist_prefix_check(conn, prepared)
-                return None
-            digest = _timeline_digest(prepared, timeline_batch)
-            facts = candidate_facts(prepared)
-            sampled = prepared
-            write_timeline = None
-            if (
-                timeline_batch is None
-                and self._produce_timeline is not None
-                and not await _already_sealed(conn, prepared, seal_id, digest)
-            ):
-                sampled = await sample_projectable_rows(conn, prepared, facts)
-                write_timeline = await self._produce_timeline(conn, incarnation, sampled)
             await require_writer(conn, incarnation, binding.machine, self._guard)
             if await _already_sealed(conn, prepared, seal_id, digest):
                 return None
             await _require_current(conn, prepared.binding, prepared.watermark)
+            if projected_timeline is not None and projected_timeline.verify is not None:
+                await projected_timeline.verify(conn)
             audit = await _stage_repair(conn, prepared)
             await stage_input_locations(conn, prepared)
             ledger_pending = await reconcile_ledger(conn, prepared)
@@ -323,12 +319,16 @@ class RecordStore:
             pending = await reduce(conn, prepared, fresh)
             projectable = projectable_rows(prepared, fresh)
             if (
-                write_timeline is not None
+                projected_timeline is not None
                 and sampled.batch.candidates != projectable.batch.candidates
             ):
                 raise StaleSourceError("record witness set changed after timeline projection")
             timeline = await self._append_timeline(
-                conn, incarnation, projectable, timeline_batch, write_timeline
+                conn,
+                incarnation,
+                projectable,
+                timeline_batch,
+                projected_timeline.write if projected_timeline is not None else None,
             )
             pending = _timeline_refs(projectable, timeline, pending)
             await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
@@ -340,6 +340,32 @@ class RecordStore:
             if usage is not None:
                 await enqueue_usage(conn, usage)
         return timeline, usage, audit
+
+    async def _commit_prefix(
+        self, incarnation: RuntimeIncarnation, prepared: PreparedSource
+    ) -> None:
+        async with async_write_transaction(self.pool) as conn:
+            if await available(conn):
+                await require_writer(conn, incarnation, prepared.binding.machine, self._guard)
+                await _require_current(conn, prepared.binding, prepared.watermark)
+                await _persist_prefix_check(conn, prepared)
+
+    async def _sample_timeline(
+        self,
+        incarnation: RuntimeIncarnation,
+        prepared: PreparedSource,
+        seal_id: UUID,
+        digest: str,
+        facts: CandidateFacts,
+        batch: SealBatch | None,
+    ) -> tuple[PreparedSource, PreparedTimeline | None]:
+        if batch is not None or self._produce_timeline is None:
+            return prepared, None
+        async with self.pool.connection() as conn:
+            if not await available(conn) or await _already_sealed(conn, prepared, seal_id, digest):
+                return prepared, None
+            sampled = await sample_projectable_rows(conn, prepared, facts)
+            return sampled, await self._produce_timeline(conn, incarnation, sampled)
 
     async def retry_usage(
         self, owner: RuntimeIncarnation, machine: str, *, background: bool = False

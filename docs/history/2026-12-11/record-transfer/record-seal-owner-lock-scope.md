@@ -11,6 +11,6 @@ section. Preserve matching semantics by checking the same bounded window's
 membership and row versions after obtaining the owner lock. The existing
 source-revision and watermark fences still determine whether a batch can
 advance. If the record candidates or the inbox changed, the scanner can
-resample instead of writing an outdated attribution. Pipeline source fact
-writes and usage receipt inserts so one response per candidate does not
-require one client round trip.
+resample instead of writing an outdated attribution. Batch source facts and
+usage receipt inserts in PostgreSQL, avoiding both one round trip per row
+and a dependence on client pipeline mode.

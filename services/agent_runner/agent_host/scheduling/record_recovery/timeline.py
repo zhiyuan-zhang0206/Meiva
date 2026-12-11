@@ -69,9 +69,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import re
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     PreparedSource,
+    PreparedTimeline,
     RecoveryBinding,
     TimelineSeal,
-    TimelineWrite,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline_turns import (
     ExistingTurnTiming,
@@ -110,7 +110,7 @@ class RecordTimeline:
 
     async def __call__(
         self, conn: AsyncConnection, incarnation: RuntimeIncarnation, source: PreparedSource
-    ) -> TimelineWrite | None:
+    ) -> PreparedTimeline | None:
         lease = incarnation.write_lease
         binding = source.binding
         if (
@@ -133,16 +133,18 @@ class RecordTimeline:
         snapshot = SealedSentSnapshot()
         sample = await self._project(conn, source, scope, snapshot) if scope is not None else None
 
-        async def write(conn: AsyncConnection, sealed: PreparedSource) -> TimelineSeal:
+        async def verify(conn: AsyncConnection) -> None:
             if await active_scope(conn, incarnation.agent_id, self.mode) != scope:
                 raise StaleSourceError("record timeline scope changed after projection")
-            if sample is None or scope is None:
-                return TimelineSeal()
             if not await snapshot.still_current(conn):
                 raise StaleSourceError("record timeline inbox changed after projection")
+
+        async def write(conn: AsyncConnection, sealed: PreparedSource) -> TimelineSeal:
+            if sample is None or scope is None:
+                return TimelineSeal()
             return await self._write(conn, incarnation, sealed, scope, sample)
 
-        return write
+        return PreparedTimeline(write, verify)
 
     async def _write(
         self,

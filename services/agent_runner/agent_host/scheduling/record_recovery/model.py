@@ -28,8 +28,14 @@ _SOURCE_KINDS = frozenset((RECORD, TIMING, LEDGER))
 
 type TimelineWrite = Callable[[AsyncConnection, PreparedSource], Awaitable[TimelineSeal]]
 type TimelinePrepare = Callable[
-    [AsyncConnection, RuntimeIncarnation, PreparedSource], Awaitable[TimelineWrite | None]
+    [AsyncConnection, RuntimeIncarnation, PreparedSource], Awaitable[PreparedTimeline | None]
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedTimeline:
+    write: TimelineWrite
+    verify: Callable[[AsyncConnection], Awaitable[None]] | None = None
 
 
 @dataclass(frozen=True, slots=True)

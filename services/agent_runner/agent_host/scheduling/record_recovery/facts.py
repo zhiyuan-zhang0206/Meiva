@@ -25,8 +25,12 @@ type CandidateFacts = tuple[tuple[SourceCandidate, str], ...]
 _INSERT_FACT = """
     INSERT INTO runtime_source_facts
         (binding_id,source_kind,fact_key,content_digest,source_offset)
-    VALUES (%s,%s,%s,%s,%s)
+    SELECT %s,%s,item.fact_key,item.content_digest,item.source_offset
+    FROM unnest(%s::text[],%s::text[],%s::bigint[]) WITH ORDINALITY
+      AS item(fact_key,content_digest,source_offset,input_order)
+    ORDER BY item.input_order
     ON CONFLICT (binding_id,source_kind,fact_key) DO NOTHING
+    RETURNING fact_key
 """
 _UPSERT_TIMING = """
     INSERT INTO runtime_source_facts AS prior
@@ -92,29 +96,27 @@ async def stage_facts(
 ) -> tuple[SourceCandidate, ...]:
     if not facts:
         return ()
+    if source.source_kind == TIMING:
+        return await _stage_timing_facts(conn, source, facts)
+    result = await conn.execute(
+        _INSERT_FACT,
+        (
+            source.binding_id,
+            source.source_kind,
+            [key for _, key in facts],
+            [candidate.content_digest for candidate, _ in facts],
+            [candidate.main_offset for candidate, _ in facts],
+        ),
+    )
+    inserted = {row[0] for row in await result.fetchall()}
     fresh: list[SourceCandidate] = []
     conflicts: list[tuple[SourceCandidate, str]] = []
-    async with conn.cursor() as cur:
-        await cur.executemany(
-            _UPSERT_TIMING if source.source_kind == TIMING else _INSERT_FACT,
-            [
-                (
-                    source.binding_id,
-                    source.source_kind,
-                    key,
-                    candidate.content_digest,
-                    candidate.main_offset,
-                )
-                for candidate, key in facts
-            ],
-            returning=True,
-        )
-        for candidate, key in facts:
-            if cur.rowcount == 1:
-                fresh.append(candidate)
-            elif source.source_kind != TIMING:
-                conflicts.append((candidate, key))
-            _ = cur.nextset()
+    for candidate, key in facts:
+        if key in inserted:
+            inserted.remove(key)
+            fresh.append(candidate)
+        else:
+            conflicts.append((candidate, key))
     for candidate, key in conflicts:
         if source.source_kind == RECORD and key.startswith(IDENTITY_PREFIX):
             await _stage_duplicate_row(conn, source, candidate)
@@ -130,6 +132,26 @@ async def stage_facts(
             ).fetchone()
             if prior != (candidate.content_digest, candidate.main_offset):
                 raise StaleSourceError("source fact key now refers to different evidence")
+    return tuple(fresh)
+
+
+async def _stage_timing_facts(
+    conn: AsyncConnection, source: SourceWatermark, facts: CandidateFacts
+) -> tuple[SourceCandidate, ...]:
+    fresh: list[SourceCandidate] = []
+    for candidate, key in facts:
+        result = await conn.execute(
+            _UPSERT_TIMING,
+            (
+                source.binding_id,
+                source.source_kind,
+                key,
+                candidate.content_digest,
+                candidate.main_offset,
+            ),
+        )
+        if result.rowcount == 1:
+            fresh.append(candidate)
     return tuple(fresh)
 
 

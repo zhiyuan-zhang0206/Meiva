@@ -25,6 +25,7 @@ from base.agents.history.transcript_timeline.sent import RecordInputScope
 from base.agents.inbox.rows import list_pending_inbounds
 from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.messages.harness_input_key import EXTERNAL_ACCEPTED_INPUTS, INPUT_KEY_FIELD
+from base.agents.messages.inbound import EXTERNAL_LATE_RECORD_CHECK
 from base.agents.runtime_events.boundaries import turn_event
 from base.agents.runtime_events.model import TurnAnchor
 from base.agents.runtime_events.reader import active_stream, page, turn_state
@@ -44,6 +45,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     external_timeline_origin,
     timeline_id,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.effects import stage_refresh
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
     ReadBudget,
@@ -55,9 +57,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     BindingSpec,
     PreparedSource,
+    PreparedTimeline,
     SourceRegistration,
     TimelinePrepare,
-    TimelineWrite,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
@@ -85,14 +87,28 @@ async def test_record_projection_releases_owner_for_inbox_writers_and_rechecks_s
 ) -> None:
     agent = _create_external_agent(db_conn)
     other = _create_external_agent(db_conn)
+    _ = db_conn.execute(
+        "UPDATE agent_harness_epochs SET session_id=%s WHERE agent_id=%s", (_SESSION, agent)
+    )
+    db_conn.commit()
     owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
     peer = await admit_record_writer(aops_pool, other, _MACHINE, uuid4(), home=tmp_path)
     assert owner is not None and peer is not None
     ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner, harness=Harness.CLAUDE_CODE)
     record = tmp_path / "claude.jsonl"
     (inbound,) = _stage_record_inputs(db_conn, agent, record, merged=False)
-    assert [row.id for row in await reserve_head_batch(ctx, agent, direct=True)] == [inbound]
+    [reserved] = await reserve_head_batch(ctx, agent, direct=True)
+    assert reserved.id == inbound
     _ = await mark_input_group(ctx, agent, [inbound], _PRIMARY, direct=True)
+    assert await defer_reconciliation(
+        ctx, agent, [replace(Handed.from_claim(reserved), key=_PRIMARY)]
+    ) == [inbound]
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id,kind,source,content,status,claimed_at,created_at) "
+        "SELECT agent_id,'chat','user',repeat(md5(n::text), 2048),'done',now(),created_at "
+        "FROM inbound_messages CROSS JOIN generate_series(1, 64) AS n WHERE id=%s",
+        (inbound,),
+    )
     _ = db_conn.execute(
         "INSERT INTO inbound_messages (agent_id,kind,source,content) VALUES "
         "(%s,'compact_request','user','control'),(%s,'chat','user','chat')",
@@ -105,7 +121,7 @@ async def test_record_projection_releases_owner_for_inbox_writers_and_rechecks_s
 
     async def pause(
         conn: psycopg.AsyncConnection, incarnation: RuntimeIncarnation, source: PreparedSource
-    ) -> TimelineWrite | None:
+    ) -> PreparedTimeline | None:
         write = await timeline(conn, incarnation, source)
         projected.set()
         await resume.wait()
@@ -146,7 +162,11 @@ async def test_record_projection_releases_owner_for_inbox_writers_and_rechecks_s
         (source.binding.binding_id,),
     ).fetchall() == [(0,)]
     db_conn.commit()
-    assert await scanner.store.seal(owner, source, uuid4(), reduce=_no_effect)
+    assert await scanner.store.seal(owner, source, uuid4(), reduce=stage_refresh)
+    assert db_conn.execute(
+        "SELECT payload ? %s FROM inbound_messages WHERE id=%s",
+        (EXTERNAL_LATE_RECORD_CHECK, inbound),
+    ).fetchone() == (True,)
     _assert_projected_input(db_conn, agent, inbound)
 
 
