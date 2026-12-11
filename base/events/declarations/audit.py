@@ -103,6 +103,48 @@ class AgentTransfer(TypedDict):
     killed_shell_sessions: list[int]
 
 
+class RecordBindingRebound(TypedDict):
+    binding_id: str
+    epoch: int
+    old_machine: str
+    old_locator: str
+    old_revision: int
+    old_clone_floor_ref: str | None
+    new_machine: str
+    new_locator: str
+    new_revision: int
+    new_clone_floor_ref: str | None
+
+
+class RecordBindingSplit(TypedDict):
+    binding_id: str
+    epoch: int
+    old_machine: str
+    old_locator: str
+    old_revision: int
+    old_source_identity: str
+    old_clone_floor_ref: str | None
+    old_complete_position: int
+    old_ordinal: int
+    old_anchor_digest: str
+    old_seal_id: str
+    archive_locator: str
+    archive_sha256: str
+    archive_cut: int
+    archive_anchor_digest: str
+    archive_seal_id: str
+    new_binding_id: str
+    new_machine: str
+    new_locator: str
+    new_cut: int
+    new_anchor_digest: str
+    seam_uuid: str
+    pending_rows: int
+    unavailable_rows: list[dict[str, object]]
+    unavailable_approved_by: str | None
+    unavailable_reason: str | None
+
+
 class RecordRecoveryReanchored(TypedDict):
     binding_id: str
     old_position: int
@@ -160,6 +202,16 @@ EVENTS: dict[str, EventSpec] = {
         "circuit_breaker",
         "heartbeat circuit breaker opened — a permanent provider rejection stopped "
         "background model re-fires until the cause is corrected",
+    ),
+    "record_binding_rebound": audit_event(
+        "record_binding_rebound",
+        "operator redirected an active record binding to a verified local transcript",
+        payload=RecordBindingRebound,
+    ),
+    "record_binding_split": audit_event(
+        "record_binding_split",
+        "operator sealed an original record and continued the epoch from a verified seam",
+        payload=RecordBindingSplit,
     ),
     "record_recovery_reanchored": audit_event(
         "record_recovery_reanchored",

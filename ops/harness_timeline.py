@@ -3,7 +3,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import file_digest
 from pathlib import Path
+from stat import S_ISREG
 from uuid import UUID
 
 import zstandard
@@ -49,7 +51,7 @@ from base.lm.harness.session.transcript.record_file import (
     ZstdRecordFile,
 )
 from base.log import logger
-from base.paths import harness_sessions_dir
+from base.paths import harness_sessions_dir, is_historical_record
 from ops.rpc_schemas import (
     HarnessTimelineReadRequest,
     HarnessTimelineWindow,
@@ -233,40 +235,34 @@ def read_harness_body_batch(
     if verified is None:
         return RecordBodyBatchResult.from_batch(batch, pending)
     path = Path(verified.locator)
-    session = FileSessionRegistry(harness_sessions_dir(home=home)).load(
-        batch.agent_id, harness=batch.harness
-    )
-    if session is None or session.session_id != batch.session_id:
+    archived = is_historical_record(home, batch.binding_id, path)
+    archive_stamp = _verified_archive(path, verified) if archived else None
+    if archived and archive_stamp is None:
         return RecordBodyBatchResult.from_batch(batch, pending)
-    floor_path = fork_floor_path(home, batch.agent_id, batch.harness)
+    floor_path = (
+        path.with_suffix(".floor")
+        if archived
+        else fork_floor_path(home, batch.agent_id, batch.harness)
+    )
     floor = read_fork_floor(floor_path, session_id=batch.session_id)
     if (floor is None and verified.is_fork) or (floor is not None and floor > batch.floor):
         return RecordBodyBatchResult.from_batch(batch, pending)
 
-    plain = session_file(batch.harness, environ, Path(session.cwd), batch.session_id)
-    if plain is not None:
-        resolved = plain
-        file = _provider_record_file(
-            pool,
-            batch.agent_id,
-            batch.harness,
-            batch.session_id,
-            plain,
-            binding_id=batch.binding_id,
-            machine=machine,
+    file = (
+        record_file(batch.harness, path)
+        if archived
+        else _local_session_file(
+            batch, pool=pool, home=home, environ=environ, machine=machine, path=path
         )
-    else:
-        packed = compressed_file(batch.harness, environ, batch.session_id)
-        if packed is None:
-            return RecordBodyBatchResult.from_batch(batch, pending)
-        resolved, file = packed.with_suffix(""), ZstdRecordFile(packed)
-    if resolved != path:
+    )
+    if file is None:
         return RecordBodyBatchResult.from_batch(batch, pending)
 
     def binding_is_current() -> bool:
         return (
             _body_binding(pool, batch, machine=machine) == verified
             and read_fork_floor(floor_path, session_id=batch.session_id) == floor
+            and (not archived or _archive_stamp(path) == archive_stamp)
         )
 
     def load_sent(until: datetime, wanted: Mapping[str, InputRow]) -> dict[str, list[TimelineItem]]:
@@ -294,9 +290,73 @@ def read_harness_body_batch(
     )
 
 
+type ArchiveStamp = tuple[int, int, int, int, int]
+
+
+def _archive_stamp(path: Path) -> ArchiveStamp | None:
+    try:
+        stamp = path.stat()
+        if not S_ISREG(stamp.st_mode) or stamp.st_mode & 0o222 or path.resolve(strict=True) != path:
+            return None
+        return (stamp.st_dev, stamp.st_ino, stamp.st_size, stamp.st_mtime_ns, stamp.st_ctime_ns)
+    except OSError:
+        return None
+
+
+def _verified_archive(path: Path, binding: VerifiedRecordBinding) -> ArchiveStamp | None:
+    if binding.state != "sealed" or not binding.source_identity.startswith("archive:"):
+        return None
+    stamp = _archive_stamp(path)
+    if stamp is None:
+        return None
+    expected = binding.source_identity.removeprefix("archive:")
+    try:
+        with path.open("rb") as stream:
+            actual = file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        return None
+    if expected == path.parent.name == actual and _archive_stamp(path) == stamp:
+        return stamp
+    return None
+
+
+def _local_session_file(
+    batch: RecordBodyBatch,
+    *,
+    pool: ConnectionPool,
+    home: Path,
+    environ: Mapping[str, str],
+    machine: str,
+    path: Path,
+) -> RecordFile | None:
+    session = FileSessionRegistry(harness_sessions_dir(home=home)).load(
+        batch.agent_id, harness=batch.harness
+    )
+    if session is None or session.session_id != batch.session_id:
+        return None
+    plain = session_file(batch.harness, environ, Path(session.cwd), batch.session_id)
+    if plain == path:
+        return _provider_record_file(
+            pool,
+            batch.agent_id,
+            batch.harness,
+            batch.session_id,
+            path,
+            binding_id=batch.binding_id,
+            machine=machine,
+        )
+    if plain is None:
+        packed = compressed_file(batch.harness, environ, batch.session_id)
+        if packed is not None and packed.with_suffix("") == path:
+            return ZstdRecordFile(packed)
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class VerifiedRecordBinding:
     locator: str
+    state: str
+    source_identity: str
     is_fork: bool
     start_anchor: str
 
@@ -315,7 +375,7 @@ def _body_binding(
             conn,
             VerifiedRecordBinding,
             """
-            SELECT w.locator, b.clone_floor_ref IS NOT NULL AS is_fork,
+            SELECT w.locator, b.state, w.source_identity, b.clone_floor_ref IS NOT NULL AS is_fork,
                    CASE WHEN %s = w.epoch_start THEN w.start_anchor_digest
                         ELSE w.handoff_anchor_digest END AS start_anchor
               FROM runtime_record_bindings b
@@ -329,7 +389,9 @@ def _body_binding(
                AND w.record_revision = %s AND w.seal_id IS NOT NULL
                AND %s >= GREATEST(w.epoch_start, e.source_start)
                AND %s IN (w.epoch_start, w.handoff_end)
-               AND %s <= LEAST(w.complete_position, w.range_end, e.source_end)
+               AND %s <= LEAST(w.complete_position, w.range_end,
+                   CASE WHEN b.state='sealed' AND w.source_identity LIKE 'archive:%%'
+                        THEN NULL ELSE e.source_end END)
                AND ((%s = w.complete_position AND %s = w.anchor_digest)
                  OR (%s = w.range_end AND %s = w.end_anchor_digest)
                  OR (%s = w.handoff_end AND %s = w.handoff_anchor_digest))
