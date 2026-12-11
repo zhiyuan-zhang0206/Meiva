@@ -24,6 +24,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import re
 @dataclass(frozen=True, slots=True)
 class WitnessedRow(FileRow):
     content_digest: str
+    first_sealed_order: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +45,51 @@ def read_provider_usage(
     if harness == "codex":
         return _codex_usage(rows[0], entries)
     return _claude_usage(rows, entries)
+
+
+def codex_turn_superseded(rows: Sequence[WitnessedRow], turn: str) -> bool:
+    if not rows or _codex_root_opening(rows[0]) != turn:
+        return False
+    opening_order = rows[0].first_sealed_order
+    if opening_order is None:
+        return False
+    return any(
+        (order := row.first_sealed_order) is not None
+        and order > opening_order
+        and (successor := _codex_root_opening(row)) is not None
+        and successor != turn
+        for row in rows[1:]
+    )
+
+
+def _codex_root_opening(row: FileRow) -> str | None:
+    payload = row.row.get("payload")
+    if (
+        row.row.get("type") != "event_msg"
+        or not is_object_dict(payload)
+        or payload.get("type") != "task_started"
+        or not isinstance(turn := payload.get("turn_id"), str)
+        or not turn
+        or not _root_attribution(payload, turn)
+    ):
+        return None
+    return turn
+
+
+def _root_attribution(payload: Mapping[str, object], turn: str) -> bool:
+    if payload.get("root_turn_id") != turn or payload.get("parent_turn_id") is not None:
+        return False
+    if payload.get("turn_trigger") is not None:
+        return False
+    nested = payload.get("turn_attribution")
+    return nested is None or (
+        is_object_dict(nested)
+        and nested.get("turn_id") == turn
+        and nested.get("root_turn_id") == turn
+        and nested.get("parent_turn_id") is None
+        and nested.get("turn_trigger") is None
+        and "turn_attribution" not in nested
+    )
 
 
 def _codex_usage(first: FileRow, entries: Sequence[AnyEntry]) -> RecordUsage:

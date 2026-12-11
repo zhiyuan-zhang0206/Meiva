@@ -256,6 +256,14 @@ record byte interval. The runner checks the original row keys and byte digests
 against those facts locally. Antigravity also looks up unresolved provider
 identities whose first witness may fall outside the interval.
 
+For an active Codex source, a receipt without terminal evidence can resolve
+to missing evidence when both its original root opening and a subsequent
+distinct root opening match their canonical record identities, positions and
+digests. The successor must have a greater first-sealed order. Reanchoring
+can change recorded positions while retaining seal order. Contradictory
+attribution and a receipt anchored after its opening leave usage pending
+under the existing open-source rules.
+
 The usage consumer freezes recovered evidence before calling the ledger owner. Closed sources without sufficient evidence resolve to `missing_evidence` and leave a gap in the contiguous usage watermark. An open range can acquire further verified evidence. A rejected writer never hands accounting to the compatibility receipt queue.
 
 Native recovery treats an absent checkpoint row as missing evidence. A row that
