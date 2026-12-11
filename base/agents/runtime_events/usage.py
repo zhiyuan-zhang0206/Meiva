@@ -112,9 +112,8 @@ def freeze_usage(
     )
 
 
-async def stage_receipt[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -> StagedUsage:
-    # meiva:link base/lm/usage/README.md
-    parameters = {
+def _receipt_parameters(receipt: StagedUsage) -> dict[str, object]:
+    return {
         "receipt_id": receipt.receipt_id,
         "agent_id": receipt.agent_id,
         "epoch": receipt.epoch,
@@ -130,8 +129,9 @@ async def stage_receipt[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -
         "record_key": receipt.record_key,
         "pricing": receipt.pricing,
     }
-    result = await conn.execute(
-        """
+
+
+_INSERT_RECEIPT = """
         INSERT INTO agent_runtime_usage_receipts (
             receipt_id, agent_id, epoch, harness, session_id, generation, turn_id,
             business_key, model, status, payload, native_checkpoint_id, record_key, pricing
@@ -140,11 +140,34 @@ async def stage_receipt[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -
             %(turn_id)s, %(business_key)s, %(model)s, %(status)s, %(payload)s, %(checkpoint_id)s,
             %(record_key)s, %(pricing)s
         ) ON CONFLICT (agent_id, business_key) DO NOTHING
-        """,
-        parameters,
-    )
+"""
+
+
+async def stage_receipt[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -> StagedUsage:
+    # meiva:link base/lm/usage/README.md
+    result = await conn.execute(_INSERT_RECEIPT, _receipt_parameters(receipt))
     if result.rowcount == 1:
         return receipt
+    return await _resolve_conflict(conn, receipt)
+
+
+async def stage_external_receipts[Row](
+    conn: AsyncConnection[Row], receipts: Sequence[StagedUsage]
+) -> None:
+    if not receipts:
+        return
+    conflicts: list[StagedUsage] = []
+    async with conn.cursor() as cur:
+        await cur.executemany(_INSERT_RECEIPT, map(_receipt_parameters, receipts), returning=True)
+        for receipt in receipts:
+            if cur.rowcount != 1:
+                conflicts.append(receipt)
+            _ = cur.nextset()
+    for receipt in conflicts:
+        _ = await _resolve_conflict(conn, receipt)
+
+
+async def _resolve_conflict[Row](conn: AsyncConnection[Row], receipt: StagedUsage) -> StagedUsage:
     existing = await fetch_receipt(conn, receipt.receipt_id, receipt.agent_id)
     if existing is None:
         raise RuntimeError("Usage receipt is missing after a business key conflict")

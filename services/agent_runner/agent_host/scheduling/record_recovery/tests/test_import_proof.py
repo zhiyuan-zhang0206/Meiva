@@ -37,8 +37,11 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import (
-    ProduceTimeline,
     RecordStore,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.tests.seal_support import (
+    ProduceTimeline,
+    prepare_without_read,
 )
 
 _BUDGET = ReadBudget(max_bytes=128, max_rows=2, max_prefix_bytes=20)
@@ -194,7 +197,7 @@ async def _active_recovery(
         (agent, harness, session, floor.position),
     )
     db_conn.commit()
-    store = RecordStore(pool, produce_timeline=project)
+    store = RecordStore(pool, produce_timeline=prepare_without_read(project))
     binding = BindingSpec(uuid4(), agent, 0, session, harness, machine, 0, 1)
     cut = SourceRegistration(RECORD, session, path, "jsonl", floor, floor, floor)
     assert await store.register(owner, binding, sources=(cut,), writer_closed=True)

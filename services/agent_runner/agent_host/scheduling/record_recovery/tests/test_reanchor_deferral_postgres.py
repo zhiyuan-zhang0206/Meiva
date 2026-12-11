@@ -54,8 +54,11 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.store import (
-    ProduceTimeline,
     RecordStore,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.tests.seal_support import (
+    ProduceTimeline,
+    prepare_without_read,
 )
 
 
@@ -170,7 +173,7 @@ async def test_pending_revision_ahead_of_the_cut_does_not_stop_recovery(
             return TimelineSeal(pending=())
         return TimelineSeal()
 
-    store = RecordStore(aops_pool, produce_timeline=project)
+    store = RecordStore(aops_pool, produce_timeline=prepare_without_read(project))
     scanner = RecordRecovery(store, budget=ReadBudget(8192, 32), scan_limit=10, check_interval_s=0)
     binding = BindingSpec(uuid4(), agent, 0, session, "antigravity", machine, 0, 1)
     assert await store.register(
@@ -231,7 +234,7 @@ async def _repair_worker(
         (agent, harness, session),
     )
     db_conn.commit()
-    store = RecordStore(pool, produce_timeline=project)
+    store = RecordStore(pool, produce_timeline=prepare_without_read(project))
     binding = BindingSpec(uuid4(), agent, 0, session, harness, machine, 0, 1)
     cut = SourceRegistration(RECORD, session, path, "jsonl", ZERO_CUT, ZERO_CUT, ZERO_CUT)
     assert await store.register(owner, binding, sources=(cut,), writer_closed=True)

@@ -8,7 +8,11 @@ from psycopg import AsyncConnection
 from base.agents.history.runtime_locators import source_key
 from base.agents.history.transcript_timeline.project import Projected, ProjectedItem
 from base.agents.history.transcript_timeline.record.harness import input_wire_ids, wire_id
-from base.agents.history.transcript_timeline.sent import RecordInputScope, load_sealed_sent_rows
+from base.agents.history.transcript_timeline.sent import (
+    RecordInputScope,
+    SealedSentSnapshot,
+    load_sealed_sent_rows,
+)
 from base.agents.messages.harness_input_key import external_preparation_key
 from base.agents.messages.inbound import InboundKind
 from base.agents.runtime_events.model import SealEvent, key_bytes, turn_boundary_key
@@ -40,6 +44,92 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     PreparedSource,
     RecoveryBinding,
 )
+
+
+@dataclass(frozen=True)
+class ExistingTurnTiming:
+    opened_at: datetime | None
+    ended_at: datetime | None
+    cursor: datetime | None
+    call_ended: Mapping[str, datetime]
+    last_call_ended: datetime | None
+
+
+@dataclass(frozen=True)
+class _ExistingEventTimeRow:
+    turn_id: UUID
+    kind: str
+    block_id: UUID | None
+    started_at: datetime | None
+    ended_at: datetime | None
+
+
+def _summarize_turn_timing(group: Sequence[_ExistingEventTimeRow]) -> ExistingTurnTiming:
+    opened_at = next(
+        (r.started_at for r in group if r.kind == "turn_opened" and r.started_at is not None),
+        None,
+    )
+    ended_at = next(
+        (r.ended_at for r in reversed(group) if r.kind == "turn_ended" and r.ended_at is not None),
+        None,
+    )
+    cursor: datetime | None = opened_at
+    call_ended: dict[str, datetime] = {}
+    last_call_ended: datetime | None = None
+    for r in group:
+        if r.kind == "turn_ended" or r.ended_at is None:
+            continue
+        if cursor is None or r.ended_at > cursor:
+            cursor = r.ended_at
+        if r.kind == "tool_call":
+            last_call_ended = r.ended_at
+            if r.block_id is not None:
+                call_ended[str(r.block_id)] = r.ended_at
+    return ExistingTurnTiming(
+        opened_at=opened_at,
+        ended_at=ended_at,
+        cursor=cursor,
+        call_ended=call_ended,
+        last_call_ended=last_call_ended,
+    )
+
+
+async def load_existing_turn_timings(
+    conn: AsyncConnection,
+    agent_id: int,
+    turn_ids: Sequence[UUID],
+    *,
+    context: UUID,
+) -> dict[UUID, ExistingTurnTiming]:
+    unique = list(dict.fromkeys(turn_ids))
+    if not unique:
+        return {}
+    keys = [
+        key_bytes(source_key(agent_id, str(context), str(turn), kind))
+        for turn in unique
+        for kind in ("turn_opened", "turn_ended")
+    ]
+    rows = await aquery_all(
+        conn,
+        _ExistingEventTimeRow,
+        """
+        SELECT turn_id, kind, block_id, started_at, ended_at
+        FROM (
+            SELECT seq, turn_id, kind, block_id, started_at, ended_at
+            FROM agent_runtime_events WHERE agent_id=%s AND source_key=ANY(%s)
+            UNION ALL
+            SELECT seq, turn_id, kind, block_id, started_at, ended_at
+            FROM agent_runtime_events WHERE agent_id=%s AND turn_id=ANY(%s)
+              AND block_id IS NOT NULL
+        ) AS turn_events
+        ORDER BY seq
+        """,
+        (agent_id, keys, agent_id, unique),
+    )
+    by_turn: dict[UUID, list[_ExistingEventTimeRow]] = {}
+    for row in rows:
+        by_turn.setdefault(row.turn_id, []).append(row)
+    return {turn_id: _summarize_turn_timing(group) for turn_id, group in by_turn.items()}
 
 
 async def indexed_pickup_ids(
@@ -466,6 +556,7 @@ async def recorded_inputs(
     harness: str,
     rows: Sequence[FileRow],
     input_scope: RecordInputScope | None = None,
+    snapshot: SealedSentSnapshot | None = None,
 ) -> list[RecordedInput]:
     inputs = [
         RecordedInput(entry.item.inbound_id, entry.offset, block_pos(entry))
@@ -473,7 +564,9 @@ async def recorded_inputs(
         if entry.item.kind == "inbound_chat" and entry.item.inbound_id is not None
     ]
     if harness == "claude_code" and inputs:
-        inputs.extend(await _merged_claude_inputs(conn, agent_id, rows, inputs, input_scope))
+        inputs.extend(
+            await _merged_claude_inputs(conn, agent_id, rows, inputs, input_scope, snapshot)
+        )
     return inputs
 
 
@@ -483,6 +576,7 @@ async def _ledger_inputs(
     binding: RecoveryBinding,
     rows: Sequence[FileRow],
     ledger: Sequence[tuple[int, str]],
+    snapshot: SealedSentSnapshot,
 ) -> list[RecordedInput]:
     if binding.harness != "antigravity" or not ledger:
         return []
@@ -498,7 +592,9 @@ async def _ledger_inputs(
         if stamp is not None:
             offsets[wire(key)] = offset
             wanted[wire(key)] = InputRow(stamp)
-    sent = await load_sealed_sent_rows(conn, binding.agent_id, wanted=wanted, wire_id=wire)
+    sent = await load_sealed_sent_rows(
+        conn, binding.agent_id, wanted=wanted, wire_id=wire, snapshot=snapshot
+    )
     found: list[RecordedInput] = []
     for row in sent.rows:
         offset = next((offsets[w] for key in row.input_keys if (w := wire(key)) in offsets), None)
@@ -508,14 +604,13 @@ async def _ledger_inputs(
 
 
 # meiva:link base/agents/history/docs/timeline/timeline.md
-async def order_record_pickups(
+async def sample_record_pickups(
     conn: AsyncConnection,
     source: PreparedSource,
     projected: Projected,
     rows: Sequence[FileRow],
-    events: Sequence[SealEvent],
-    observed_start: Callable[[SealEvent], datetime | None],
-) -> list[RecordedInput]:
+    snapshot: SealedSentSnapshot,
+) -> tuple[list[RecordedInput], list[RecordedInput]]:
     binding = source.binding
     inputs = await recorded_inputs(
         conn,
@@ -524,10 +619,26 @@ async def order_record_pickups(
         harness=binding.harness,
         rows=rows,
         input_scope=RecordInputScope(binding.epoch, binding.harness),
+        snapshot=snapshot,
     )
     ledgered = await _ledger_inputs(
-        conn, binding, (*rows, *source.timeline_relocated_inputs), source.timeline_input_keys
+        conn,
+        binding,
+        (*rows, *source.timeline_relocated_inputs),
+        source.timeline_input_keys,
+        snapshot,
     )
+    return inputs, ledgered
+
+
+async def order_record_pickups(
+    conn: AsyncConnection,
+    binding: RecoveryBinding,
+    rows: Sequence[FileRow],
+    events: Sequence[SealEvent],
+    observed_start: Callable[[SealEvent], datetime | None],
+    inputs: Sequence[RecordedInput],
+) -> None:
     recorded_at = {row.offset: row_ts(row) for row in rows}
     await remember_pickup_order(
         conn,
@@ -539,7 +650,7 @@ async def order_record_pickups(
                 item.offset,
                 item.block,
             )
-            for item in dict.fromkeys((*inputs, *ledgered))
+            for item in dict.fromkeys(inputs)
         ],
         [
             SealedRecordRow(
@@ -558,7 +669,6 @@ async def order_record_pickups(
             }
         ),
     )
-    return inputs
 
 
 def parse_ts(raw: object) -> datetime | None:
@@ -584,6 +694,7 @@ async def _merged_claude_inputs(
     rows: Sequence[FileRow],
     primaries: Sequence[RecordedInput],
     input_scope: RecordInputScope | None,
+    snapshot: SealedSentSnapshot | None,
 ) -> list[RecordedInput]:
     at = {item.offset: item for item in primaries}
     positions: dict[str, RecordedInput] = {}
@@ -599,6 +710,7 @@ async def _merged_claude_inputs(
         wanted=merged_input_wire_ids(row for row in rows if row.offset in at),
         wire_id=lambda key: wire_id("claude_code", key),
         scope=input_scope,
+        snapshot=snapshot,
     )
     merged: list[RecordedInput] = []
     for row in sent.rows:

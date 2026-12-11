@@ -1,7 +1,6 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
 
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from hashlib import sha256
 from uuid import UUID
 
@@ -41,14 +40,17 @@ from services.agent_runner.agent_host.scheduling.record_recovery.catalog import 
 from services.agent_runner.agent_host.scheduling.record_recovery.effects import (
     relocate_record_offsets,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.facts import (
+    candidate_facts,
+    projectable_rows,
+    reconcile_ledger,
+    sample_projectable_rows,
+    stage_facts,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
-    IDENTITY_PREFIX,
     SourceCandidate,
     SourceCut,
-    record_bytes_key,
-    record_fact_key,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.ledger import reconcile_ledger
 from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     TIMING,
@@ -57,7 +59,9 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RecoveryBinding,
     SourceRegistration,
     SourceWatermark,
+    TimelinePrepare,
     TimelineSeal,
+    TimelineWrite,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import (
     publish_committed_input_locations,
@@ -82,9 +86,6 @@ type Reducer = Callable[
 ]
 
 
-type ProduceTimeline = Callable[
-    [AsyncConnection, RuntimeIncarnation, PreparedSource], Awaitable[TimelineSeal]
-]
 type PublishHead = Callable[[int, int], Awaitable[None]]
 _USAGE_RETRY_BATCH = 32
 
@@ -96,7 +97,7 @@ class RecordStore:
         *,
         writer_guard: WriterGuard = current_writer,
         timeline: SealTimeline | None = None,
-        produce_timeline: ProduceTimeline | None = None,
+        produce_timeline: TimelinePrepare | None = None,
         observations: ObservationLedger | None = None,
         publish_head: PublishHead | None = None,
     ) -> None:
@@ -294,23 +295,41 @@ class RecordStore:
         async with async_write_transaction(self.pool) as conn:
             if not await available(conn):
                 return None
-            await require_writer(conn, incarnation, binding.machine, self._guard)
             check = prepared.batch.checkpoint
             if check is not None and not check.complete:
+                await require_writer(conn, incarnation, binding.machine, self._guard)
                 await _require_current(conn, prepared.binding, prepared.watermark)
                 await _persist_prefix_check(conn, prepared)
                 return None
             digest = _timeline_digest(prepared, timeline_batch)
+            facts = candidate_facts(prepared)
+            sampled = prepared
+            write_timeline = None
+            if (
+                timeline_batch is None
+                and self._produce_timeline is not None
+                and not await _already_sealed(conn, prepared, seal_id, digest)
+            ):
+                sampled = await sample_projectable_rows(conn, prepared, facts)
+                write_timeline = await self._produce_timeline(conn, incarnation, sampled)
+            await require_writer(conn, incarnation, binding.machine, self._guard)
             if await _already_sealed(conn, prepared, seal_id, digest):
                 return None
             await _require_current(conn, prepared.binding, prepared.watermark)
             audit = await _stage_repair(conn, prepared)
             await stage_input_locations(conn, prepared)
             ledger_pending = await reconcile_ledger(conn, prepared)
-            fresh = await _stage_facts(conn, prepared)
+            fresh = await stage_facts(conn, prepared.watermark, facts)
             pending = await reduce(conn, prepared, fresh)
-            projectable = _projectable_rows(prepared, fresh)
-            timeline = await self._append_timeline(conn, incarnation, projectable, timeline_batch)
+            projectable = projectable_rows(prepared, fresh)
+            if (
+                write_timeline is not None
+                and sampled.batch.candidates != projectable.batch.candidates
+            ):
+                raise StaleSourceError("record witness set changed after timeline projection")
+            timeline = await self._append_timeline(
+                conn, incarnation, projectable, timeline_batch, write_timeline
+            )
             pending = _timeline_refs(projectable, timeline, pending)
             await _advance(conn, prepared, seal_id, digest, (*ledger_pending, *pending))
             usage = (
@@ -373,14 +392,15 @@ class RecordStore:
         incarnation: RuntimeIncarnation,
         prepared: PreparedSource,
         batch: SealBatch | None,
+        write_timeline: TimelineWrite | None,
     ) -> TimelineSeal:
         if batch is not None:
             if self._timeline is None or batch.epoch != prepared.binding.epoch:
                 raise ValueError("Timeline batch needs the corresponding source seal port")
             return TimelineSeal(head=await self._timeline(conn, incarnation, batch))
-        if self._produce_timeline is None:
+        if write_timeline is None:
             return TimelineSeal()
-        return await self._produce_timeline(conn, incarnation, prepared)
+        return await write_timeline(conn, prepared)
 
 
 def _timeline_digest(prepared: PreparedSource, batch: SealBatch | None) -> str:
@@ -560,19 +580,6 @@ async def _require_current(
         raise StaleSourceError("record binding or source cursor changed while reading")
 
 
-def _projectable_rows(
-    prepared: PreparedSource, fresh: tuple[SourceCandidate, ...]
-) -> PreparedSource:
-    if prepared.watermark.source_kind != RECORD:
-        return prepared
-    offsets = {row.main_offset for row in fresh}
-    settled = set(prepared.watermark.settled_keys)
-    candidates = tuple(
-        row for row in prepared.batch.candidates if row.main_offset in offsets or row.key in settled
-    )
-    return replace(prepared, batch=replace(prepared.batch, candidates=candidates))
-
-
 def _timeline_refs(
     prepared: PreparedSource, timeline: TimelineSeal, reducer_refs: tuple[str, ...]
 ) -> tuple[str, ...]:
@@ -613,107 +620,6 @@ async def _stage_repair(conn: AsyncConnection, prepared: PreparedSource) -> Even
             },
         ),
     )
-
-
-async def _stage_facts(
-    conn: AsyncConnection,
-    prepared: PreparedSource,
-) -> tuple[SourceCandidate, ...]:
-    source = prepared.watermark
-    settled = set(source.settled_keys)
-    fresh: list[SourceCandidate] = []
-    for candidate in prepared.batch.candidates:
-        if candidate.key in settled:
-            continue
-        if source.source_kind == TIMING:
-            if await _stage_timing(conn, prepared, candidate):
-                fresh.append(candidate)
-            continue
-        key = (
-            record_fact_key(prepared.binding.harness, candidate)
-            if source.source_kind == RECORD
-            else candidate.key
-        )
-        result = await (
-            await conn.execute(
-                """
-                INSERT INTO runtime_source_facts
-                    (binding_id,source_kind,fact_key,content_digest,source_offset)
-                VALUES (%s,%s,%s,%s,%s)
-                ON CONFLICT (binding_id,source_kind,fact_key) DO NOTHING
-                RETURNING fact_key
-                """,
-                (
-                    source.binding_id,
-                    source.source_kind,
-                    key,
-                    candidate.content_digest,
-                    candidate.main_offset,
-                ),
-            )
-        ).fetchone()
-        if result is not None:
-            fresh.append(candidate)
-        elif source.source_kind == RECORD and key.startswith(IDENTITY_PREFIX):
-            await _stage_duplicate_row(conn, source, candidate)
-        else:
-            prior = await (
-                await conn.execute(
-                    """
-                    SELECT content_digest,source_offset FROM runtime_source_facts
-                    WHERE binding_id=%s AND source_kind=%s AND fact_key=%s
-                    """,
-                    (source.binding_id, source.source_kind, key),
-                )
-            ).fetchone()
-            if prior != (candidate.content_digest, candidate.main_offset):
-                raise StaleSourceError("source fact key now refers to different evidence")
-    return tuple(fresh)
-
-
-async def _stage_duplicate_row(
-    conn: AsyncConnection, source: SourceWatermark, candidate: SourceCandidate
-) -> None:
-    _ = await conn.execute(
-        """
-        INSERT INTO runtime_source_facts
-            (binding_id,source_kind,fact_key,content_digest,source_offset)
-        VALUES (%s,'record',%s,%s,%s)
-        ON CONFLICT (binding_id,source_kind,fact_key)
-        DO UPDATE SET retired_record_witness=false
-        WHERE runtime_source_facts.retired_record_witness
-        """,
-        (
-            source.binding_id,
-            record_bytes_key(candidate),
-            candidate.content_digest,
-            candidate.main_offset,
-        ),
-    )
-
-
-async def _stage_timing(
-    conn: AsyncConnection,
-    prepared: PreparedSource,
-    candidate: SourceCandidate,
-) -> bool:
-    result = await conn.execute(
-        """
-        INSERT INTO runtime_source_facts AS prior
-            (binding_id,source_kind,fact_key,content_digest,source_offset)
-        VALUES (%s,'timing',%s,%s,%s)
-        ON CONFLICT (binding_id,source_kind,fact_key) DO UPDATE
-        SET content_digest=EXCLUDED.content_digest
-        WHERE prior.content_digest<>EXCLUDED.content_digest
-        """,
-        (
-            prepared.binding.binding_id,
-            candidate.key,
-            candidate.content_digest,
-            candidate.main_offset,
-        ),
-    )
-    return result.rowcount == 1
 
 
 async def _persist_prefix_check(conn: AsyncConnection, prepared: PreparedSource) -> None:

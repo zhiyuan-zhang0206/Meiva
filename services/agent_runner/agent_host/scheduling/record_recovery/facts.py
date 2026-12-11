@@ -1,0 +1,235 @@
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/record-recovery.md
+
+from dataclasses import dataclass, replace
+
+from psycopg import AsyncConnection
+
+from base.db.rows import aquery_all
+from services.agent_runner.agent_host.scheduling.record_recovery.catalog import StaleSourceError
+from services.agent_runner.agent_host.scheduling.record_recovery.files import (
+    IDENTITY_PREFIX,
+    SourceCandidate,
+    record_bytes_key,
+    record_fact_key,
+)
+from services.agent_runner.agent_host.scheduling.record_recovery.model import (
+    LEDGER,
+    RECORD,
+    TIMING,
+    PreparedSource,
+    SourceWatermark,
+)
+
+type CandidateFacts = tuple[tuple[SourceCandidate, str], ...]
+
+_INSERT_FACT = """
+    INSERT INTO runtime_source_facts
+        (binding_id,source_kind,fact_key,content_digest,source_offset)
+    VALUES (%s,%s,%s,%s,%s)
+    ON CONFLICT (binding_id,source_kind,fact_key) DO NOTHING
+"""
+_UPSERT_TIMING = """
+    INSERT INTO runtime_source_facts AS prior
+        (binding_id,source_kind,fact_key,content_digest,source_offset)
+    VALUES (%s,%s,%s,%s,%s)
+    ON CONFLICT (binding_id,source_kind,fact_key) DO UPDATE
+    SET content_digest=EXCLUDED.content_digest
+    WHERE prior.content_digest<>EXCLUDED.content_digest
+"""
+
+
+def candidate_facts(prepared: PreparedSource) -> CandidateFacts:
+    source = prepared.watermark
+    settled = set(source.settled_keys)
+    return tuple(
+        (
+            candidate,
+            record_fact_key(prepared.binding.harness, candidate)
+            if source.source_kind == RECORD
+            else candidate.key,
+        )
+        for candidate in prepared.batch.candidates
+        if candidate.key not in settled
+    )
+
+
+def projectable_rows(
+    prepared: PreparedSource, fresh: tuple[SourceCandidate, ...]
+) -> PreparedSource:
+    if prepared.watermark.source_kind != RECORD:
+        return prepared
+    offsets = {row.main_offset for row in fresh}
+    settled = set(prepared.watermark.settled_keys)
+    candidates = tuple(
+        row for row in prepared.batch.candidates if row.main_offset in offsets or row.key in settled
+    )
+    return replace(prepared, batch=replace(prepared.batch, candidates=candidates))
+
+
+async def sample_projectable_rows(
+    conn: AsyncConnection, prepared: PreparedSource, facts: CandidateFacts
+) -> PreparedSource:
+    if prepared.watermark.source_kind != RECORD or not facts:
+        return prepared
+    cursor = await conn.execute(
+        "SELECT fact_key FROM runtime_source_facts "
+        "WHERE binding_id=%s AND source_kind='record' AND fact_key=ANY(%s)",
+        (prepared.binding.binding_id, [key for _, key in facts]),
+    )
+    seen = {row[0] for row in await cursor.fetchall()}
+    if prepared.batch.repair is not None:
+        seen.update(key for key, _digest, _offset in prepared.batch.repair.recovered_facts)
+    fresh: list[SourceCandidate] = []
+    for candidate, key in facts:
+        if key not in seen:
+            seen.add(key)
+            fresh.append(candidate)
+    return projectable_rows(prepared, tuple(fresh))
+
+
+async def stage_facts(
+    conn: AsyncConnection, source: SourceWatermark, facts: CandidateFacts
+) -> tuple[SourceCandidate, ...]:
+    if not facts:
+        return ()
+    fresh: list[SourceCandidate] = []
+    conflicts: list[tuple[SourceCandidate, str]] = []
+    async with conn.cursor() as cur:
+        await cur.executemany(
+            _UPSERT_TIMING if source.source_kind == TIMING else _INSERT_FACT,
+            [
+                (
+                    source.binding_id,
+                    source.source_kind,
+                    key,
+                    candidate.content_digest,
+                    candidate.main_offset,
+                )
+                for candidate, key in facts
+            ],
+            returning=True,
+        )
+        for candidate, key in facts:
+            if cur.rowcount == 1:
+                fresh.append(candidate)
+            elif source.source_kind != TIMING:
+                conflicts.append((candidate, key))
+            _ = cur.nextset()
+    for candidate, key in conflicts:
+        if source.source_kind == RECORD and key.startswith(IDENTITY_PREFIX):
+            await _stage_duplicate_row(conn, source, candidate)
+        else:
+            prior = await (
+                await conn.execute(
+                    """
+                    SELECT content_digest,source_offset FROM runtime_source_facts
+                    WHERE binding_id=%s AND source_kind=%s AND fact_key=%s
+                    """,
+                    (source.binding_id, source.source_kind, key),
+                )
+            ).fetchone()
+            if prior != (candidate.content_digest, candidate.main_offset):
+                raise StaleSourceError("source fact key now refers to different evidence")
+    return tuple(fresh)
+
+
+async def _stage_duplicate_row(
+    conn: AsyncConnection, source: SourceWatermark, candidate: SourceCandidate
+) -> None:
+    _ = await conn.execute(
+        """
+        INSERT INTO runtime_source_facts
+            (binding_id,source_kind,fact_key,content_digest,source_offset)
+        VALUES (%s,'record',%s,%s,%s)
+        ON CONFLICT (binding_id,source_kind,fact_key)
+        DO UPDATE SET retired_record_witness=false
+        WHERE runtime_source_facts.retired_record_witness
+        """,
+        (
+            source.binding_id,
+            record_bytes_key(candidate),
+            candidate.content_digest,
+            candidate.main_offset,
+        ),
+    )
+
+
+_TERMINAL = "ledger-terminal:"
+
+
+@dataclass(frozen=True, slots=True)
+class _FactKey:
+    fact_key: str
+
+
+def _sent_locator(ref: str) -> tuple[str, str] | None:
+    fields = ref.split(":", 3)
+    if len(fields) != 4 or fields[0] != "ledger" or not fields[3].startswith("sent:"):
+        return None
+    return fields[3].removeprefix("sent:"), fields[2]
+
+
+async def reconcile_ledger(conn: AsyncConnection, prepared: PreparedSource) -> tuple[str, ...]:
+    if prepared.watermark.source_kind != LEDGER:
+        return ()
+    retained: dict[tuple[str, str], str] = {}
+    for ref in prepared.watermark.pending_refs:
+        parsed = _sent_locator(ref)
+        if parsed is not None:
+            _ = retained.setdefault(parsed, ref)
+    await _observe_ledger(conn, prepared, retained)
+    if not retained:
+        return ()
+    keys = {key for key, _digest in retained}
+    proofs = await aquery_all(
+        conn,
+        _FactKey,
+        """
+        SELECT fact_key FROM runtime_source_facts
+        WHERE binding_id=%s AND source_kind='input_ledger' AND fact_key=ANY(%s)
+        """,
+        (prepared.binding.binding_id, [f"{_TERMINAL}{key}" for key in keys]),
+    )
+    terminal = {proof.fact_key.removeprefix(_TERMINAL) for proof in proofs}
+    for settled in prepared.watermark.settled_keys:
+        event, _, key = settled.partition(":")
+        if event in ("bound", "dropped"):
+            terminal.add(key)
+    return tuple(ref for (key, _digest), ref in retained.items() if key not in terminal)
+
+
+async def _observe_ledger(
+    conn: AsyncConnection, prepared: PreparedSource, retained: dict[tuple[str, str], str]
+) -> None:
+    terminal: dict[str, tuple[str, int]] = {}
+    for item in prepared.ledger_entries:
+        event, separator, key = item.key.partition(":")
+        if separator != ":" or item.source_offset is None:
+            raise ValueError("a ledger entry needs its original event and byte offset")
+        if event == "sent":
+            _ = retained.setdefault(
+                (key, item.content_digest),
+                f"ledger:{item.source_offset}:{item.content_digest}:{item.key}",
+            )
+        elif event in ("bound", "dropped"):
+            _ = terminal.setdefault(f"{_TERMINAL}{key}", (item.content_digest, item.source_offset))
+        else:
+            raise ValueError("unknown input ledger event")
+    if not terminal:
+        return
+    _ = await conn.execute(
+        """
+        INSERT INTO runtime_source_facts
+            (binding_id,source_kind,fact_key,content_digest,source_offset)
+        SELECT %s,'input_ledger',fact_key,content_digest,source_offset
+        FROM unnest(%s::text[],%s::text[],%s::bigint[])
+            AS proof(fact_key,content_digest,source_offset)
+        ON CONFLICT (binding_id,source_kind,fact_key) DO NOTHING
+        """,
+        (
+            prepared.binding.binding_id,
+            list(terminal),
+            [digest for digest, _offset in terminal.values()],
+            [offset for _digest, offset in terminal.values()],
+        ),
+    )
