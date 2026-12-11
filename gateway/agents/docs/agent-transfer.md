@@ -80,7 +80,10 @@ decision, both runners retain what they have and a retry uses the same key.
    temporary SQLite snapshot so that deferred foreign keys are checked. The
    runner holds a write reservation on the live store while taking the snapshot.
    The target also durably stages copies of indexed records from ended epochs
-   before committing its staging receipt.
+   before committing its staging receipt. Source export and target staging
+   verify the record bytes against the committed anchor chain, including the
+   decoded range of a compressed rollout. The target publishes each complete
+   copy directory atomically. Reusing its copy ID requires matching content.
    The staging digest binds the raw bundle digest, transfer identity, both
    generation boundaries, source cut and relocation rules. This stage leaves
    the active workspace and provider state untouched.
@@ -143,7 +146,8 @@ Run `meiva agents repair-history ID --from SOURCE` while both runners' ops
 services are reachable. A paused source can serve the copy. The command leaves
 the workspace and runtime placement alone. It publishes all copies in one
 transaction after rechecking placement and the source binding versions. A
-missing source record or concurrent transfer leaves bindings on the source.
+source record that is missing or fails its anchor check leaves bindings on
+the source, as does a concurrent transfer.
 After success, repeating the command returns an empty list, including after
 the source runner goes offline. A failed publication can leave a local copy
 on the destination. Locators are published only after every required file

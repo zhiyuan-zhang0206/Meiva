@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Sequence
+from hashlib import file_digest, sha256
+from io import BufferedReader, BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import UUID
 
 import psycopg
+import zstandard
 
 from base.agents.history.transcript_timeline.record.fork_floor import (
     read_fork_floor,
@@ -15,6 +19,7 @@ from base.db.rows import query_all
 from base.host.atomic_io import fsync_parent, write_bytes_atomic
 from base.lm.harness.antigravity.timing_store import TimingRecord, load_timings, timing_path
 from base.lm.harness.antigravity.transcript.input_store import input_locations_path, inputs_path
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, extend_jsonl_anchor
 from base.paths import historical_record_path
 from ops.agent_transfer.budget import WorkspaceTransferLimits, max_bundle_stream_bytes
 from ops.agent_transfer.errors import (
@@ -40,7 +45,8 @@ def historical_sources(
         HistoricalRecordSource,
         """
         SELECT b.binding_id,b.revision,b.harness,b.session_id,b.clone_floor_ref,
-               w.record_revision,w.locator,w.complete_position,
+               w.record_revision,w.locator,w.epoch_start,w.start_anchor_digest,
+               w.handoff_end,w.handoff_anchor_digest,w.complete_position,w.anchor_digest,
                t.locator AS timing_locator,i.locator AS input_locator
         FROM runtime_record_bindings b
         JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
@@ -92,10 +98,7 @@ def collect_historical_records(
                 f"Historical record for binding {source.binding_id} cannot be read: {exc.strerror}"
             ) from exc
         encoded = encode(raw)
-        if not compressed and len(raw) < source.complete_position:
-            raise WorkspaceTransferConflictError(
-                f"Historical record for binding {source.binding_id} is shorter than its committed cut"
-            )
+        _verify_record_bytes(source, raw, compressed=compressed)
         return path, compressed, encoded
 
     for source in sources:
@@ -118,6 +121,45 @@ def collect_historical_records(
             )
         )
     return snapshots
+
+
+def _verify_record_bytes(source: HistoricalRecordSource, raw: bytes, *, compressed: bool) -> None:
+    cuts = sorted(
+        (
+            (source.epoch_start, source.start_anchor_digest),
+            (source.handoff_end, source.handoff_anchor_digest),
+            (source.complete_position, source.anchor_digest),
+        )
+    )
+    data = BytesIO(raw)
+    stream = (
+        BufferedReader(zstandard.ZstdDecompressor().stream_reader(data, read_across_frames=True))
+        if compressed
+        else data
+    )
+    position = 0
+    anchor = sha256(b"").hexdigest()
+    try:
+        with stream:
+            for cut, expected in cuts:
+                while position < cut:
+                    line = stream.readline(min(cut - position, MAX_BLOCK_BYTES))
+                    if not line.endswith(b"\n"):
+                        raise WorkspaceTransferConflictError(
+                            f"Historical record for binding {source.binding_id} "
+                            f"cannot prove a line boundary at byte {cut}"
+                        )
+                    position += len(line)
+                    anchor = extend_jsonl_anchor(anchor, line)
+                if anchor != expected:
+                    raise WorkspaceTransferConflictError(
+                        f"Historical record for binding {source.binding_id} "
+                        f"does not match its committed anchor at byte {cut}"
+                    )
+    except zstandard.ZstdError as exc:
+        raise WorkspaceTransferConflictError(
+            f"Historical record for binding {source.binding_id} cannot be decompressed"
+        ) from exc
 
 
 def _snapshot_fork_floor(source: HistoricalRecordSource) -> int | None:
@@ -143,8 +185,7 @@ def stage_historical_records(
             bundle_id,
             compressed=snapshot.compressed,
         )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _write_snapshot(path, snapshot)
+        _stage_snapshot(path, snapshot)
         for directory in path.parents:
             if directory == home:
                 break
@@ -165,8 +206,45 @@ def stage_historical_records(
     return moves
 
 
-def _write_snapshot(path: Path, snapshot: HistoricalRecordSnapshot) -> None:
-    write_bytes_atomic(path, base64.b64decode(snapshot.record_b64, validate=True), sync_parent=True)
+def _stage_snapshot(path: Path, snapshot: HistoricalRecordSnapshot) -> None:
+    raw = base64.b64decode(snapshot.record_b64, validate=True)
+    _verify_record_bytes(snapshot.source, raw, compressed=snapshot.compressed)
+    record_digest = sha256(raw).digest()
+    metadata = snapshot.model_dump_json(exclude={"record_b64"}).encode()
+    digest = sha256(record_digest + metadata).hexdigest()
+    directory = path.parent
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    if not directory.exists():
+        with TemporaryDirectory(dir=directory.parent, prefix=".history-") as temp:
+            pending = Path(temp)
+            _write_snapshot(pending / path.name, snapshot, raw)
+            write_bytes_atomic(pending / "snapshot.sha256", digest.encode(), sync_parent=True)
+            try:
+                _ = pending.rename(directory)
+            except OSError:
+                if not directory.is_dir():
+                    raise
+            else:
+                return
+    try:
+        previous = (directory / "snapshot.sha256").read_text()
+        if previous == digest:
+            with path.open("rb") as existing:
+                if file_digest(existing, "sha256").digest() == record_digest:
+                    return
+    except OSError as exc:
+        raise WorkspaceTransferConflictError(
+            f"Historical record copy for binding {snapshot.source.binding_id} is already staged "
+            "without matching evidence"
+        ) from exc
+    raise WorkspaceTransferConflictError(
+        f"Historical record copy for binding {snapshot.source.binding_id} is already staged "
+        "with different content"
+    )
+
+
+def _write_snapshot(path: Path, snapshot: HistoricalRecordSnapshot, raw: bytes) -> None:
+    write_bytes_atomic(path, raw, sync_parent=True)
     ledger = inputs_path(path)
     for location, content in (
         (ledger, snapshot.input_ledger_b64),

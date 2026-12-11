@@ -169,6 +169,14 @@ def test_previous_epoch_and_quote_follow_record_binding_off_source(
         workspace = paths.workspace_path(cluster.home_a, agent)
         workspace.mkdir(parents=True)
         _ = (workspace / "project.txt").write_text("current workspace")
+        _assert_corrupt_copy_refused(
+            cluster,
+            db_conn,
+            record,
+            binding,
+            endpoint,
+            {"to_machine": "runner-b", "operation_key": "transfer-mismatched-anchor"},
+        )
         response = cluster.client.post(
             endpoint,
             json={
@@ -211,9 +219,43 @@ def _repair_from_paused_source(
     assert missing.status_code == 409, missing.text
     assert not (cluster.home_b / "harness/record-history").exists()
     moved_aside.rename(record)
+    _assert_corrupt_copy_refused(
+        cluster,
+        db_conn,
+        record,
+        binding,
+        f"{endpoint}/repair-history",
+        {"from_machine": "runner-a"},
+    )
     response = cluster.client.post(f"{endpoint}/repair-history", json={"from_machine": "runner-a"})
     assert response.status_code == 200, response.text
     assert response.json()["bindings"] == [str(binding)]
+
+
+def _assert_corrupt_copy_refused(
+    cluster: TwoRunnerCluster,
+    conn: psycopg.Connection,
+    record: Path,
+    binding: uuid.UUID,
+    endpoint: str,
+    payload: dict[str, str],
+) -> None:
+    original = record.read_bytes()
+    altered = original.replace(b"Earlier answer", b"Altered answer")
+    assert len(altered) == len(original) and altered != original
+    _ = record.write_bytes(altered)
+    rejected = cluster.client.post(endpoint, json=payload)
+    assert rejected.status_code == 409, rejected.text
+    assert "committed anchor" in rejected.text
+    assert not (cluster.home_b / "harness/record-history").exists()
+    with conn.transaction():
+        stored = conn.execute(
+            "SELECT b.machine,w.locator,b.revision FROM runtime_record_bindings b "
+            "JOIN runtime_source_watermarks w USING(binding_id) WHERE b.binding_id=%s",
+            (binding,),
+        ).fetchone()
+    assert stored == ("runner-a", str(record), 0)
+    _ = record.write_bytes(original)
 
 
 def _assert_binding_moved(

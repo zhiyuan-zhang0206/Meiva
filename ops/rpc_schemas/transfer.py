@@ -146,7 +146,12 @@ class HistoricalRecordSource(BaseModel):
     session_id: str
     record_revision: str
     locator: str
-    complete_position: int
+    epoch_start: int = Field(ge=0)
+    start_anchor_digest: str
+    handoff_end: int = Field(ge=0)
+    handoff_anchor_digest: str
+    complete_position: int = Field(ge=0)
+    anchor_digest: str
     clone_floor_ref: str | None
     timing_locator: str | None
     input_locator: str | None

@@ -1,6 +1,9 @@
+import base64
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 import zstandard
 
 from base.agents.history.transcript_timeline.record.fork_floor import (
@@ -19,12 +22,15 @@ from base.lm.harness.antigravity.transcript.input_store import (
     load_ledger,
     publish_input_locations,
 )
+from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
 from ops.agent_transfer.budget import WorkspaceTransferLimits
+from ops.agent_transfer.errors import WorkspaceTransferConflictError
 from ops.agent_transfer.history import collect_historical_records, stage_historical_records
 from ops.rpc_schemas.transfer import HistoricalRecordSource
 
 _LIMITS = WorkspaceTransferLimits(max_files=50, max_bytes=10_000)
 _COPY_ID = "a" * 32
+_START = sha256(b"").hexdigest()
 
 
 def test_antigravity_archive_preserves_reanchors_revocations_and_fork_floor(tmp_path: Path) -> None:
@@ -58,7 +64,12 @@ def test_antigravity_archive_preserves_reanchors_revocations_and_fork_floor(tmp_
         session_id="earlier",
         record_revision="after-reanchor",
         locator=str(record),
+        epoch_start=0,
+        start_anchor_digest=_START,
+        handoff_end=0,
+        handoff_anchor_digest=_START,
         complete_position=len(original),
+        anchor_digest=extend_jsonl_anchor(_START, original),
         clone_floor_ref=str(floor_path),
         timing_locator=str(timing_path(record)),
         input_locator=str(ledger_path),
@@ -83,24 +94,67 @@ def test_codex_archive_can_copy_a_rollout_that_was_compressed_after_binding(tmp_
     packed = plain.with_suffix(".jsonl.zst")
     original = b'{"type":"event_msg"}\n'
     _ = packed.write_bytes(zstandard.compress(original))
-    source = HistoricalRecordSource(
-        binding_id=uuid4(),
-        revision=1,
-        harness="codex",
-        session_id="earlier",
-        record_revision="initial",
-        locator=str(plain),
-        complete_position=len(original),
-        clone_floor_ref=None,
-        timing_locator=None,
-        input_locator=None,
-    )
+    source = _codex_source(plain, original)
 
     snapshots = collect_historical_records([source], _LIMITS)
     [move] = stage_historical_records(tmp_path / "target", _COPY_ID, snapshots)
     assert Path(move.locator).suffix == ".zst"
     assert zstandard.decompress(Path(move.locator).read_bytes()) == original
+    first_stat = Path(move.locator).stat()
+    assert stage_historical_records(tmp_path / "target", _COPY_ID, snapshots) == [move]
+    assert Path(move.locator).stat().st_ino == first_stat.st_ino
+    different = snapshots[0].model_copy(
+        update={"record_b64": base64.b64encode(zstandard.compress(original + b"{}\n")).decode()}
+    )
+    with pytest.raises(WorkspaceTransferConflictError, match="already staged"):
+        _ = stage_historical_records(tmp_path / "target", _COPY_ID, [different])
+    assert zstandard.decompress(Path(move.locator).read_bytes()) == original
     [snapshot] = collect_historical_records(
         [source.model_copy(update={"locator": move.locator})], _LIMITS
     )
     assert snapshot == snapshots[0].model_copy(update={"source": snapshot.source})
+
+
+@pytest.mark.parametrize("alteration", ["equally-long", "truncated", "undecodable"])
+def test_codex_archive_requires_the_committed_uncompressed_anchor(
+    tmp_path: Path, alteration: str
+) -> None:
+    original = b'{"type":"event_msg"}\n'
+    changed = {
+        "equally-long": zstandard.compress(original.replace(b"event", b"other")),
+        "truncated": zstandard.compress(original[:-1]),
+        "undecodable": b"invalid zstd",
+    }[alteration]
+    path = tmp_path / "rollout-earlier.jsonl.zst"
+    _ = path.write_bytes(changed)
+    source = _codex_source(path, original)
+    with pytest.raises(WorkspaceTransferConflictError):
+        _ = collect_historical_records([source], _LIMITS)
+
+    _ = path.write_bytes(zstandard.compress(original))
+    [snapshot] = collect_historical_records([source], _LIMITS)
+    altered = snapshot.model_copy(update={"record_b64": base64.b64encode(changed).decode()})
+    target = tmp_path / "target"
+    with pytest.raises(WorkspaceTransferConflictError):
+        _ = stage_historical_records(target, _COPY_ID, [altered])
+    assert not target.exists()
+
+
+def _codex_source(path: Path, original: bytes) -> HistoricalRecordSource:
+    return HistoricalRecordSource(
+        binding_id=uuid4(),
+        revision=1,
+        harness="codex",
+        session_id="earlier",
+        record_revision="initial",
+        locator=str(path),
+        epoch_start=0,
+        start_anchor_digest=_START,
+        handoff_end=0,
+        handoff_anchor_digest=_START,
+        complete_position=len(original),
+        anchor_digest=extend_jsonl_anchor(_START, original),
+        clone_floor_ref=None,
+        timing_locator=None,
+        input_locator=None,
+    )
