@@ -248,6 +248,7 @@ def test_get_config_audit_all_merges_runners_newest_first(
                     {
                         "ts": f"2026-09-16T00:{stamp}:00+00:00",
                         "site": f"s-{machine}",
+                        "actor": {"invalid": "malformed-actor"},
                         "changed": [
                             {
                                 "alias": "CLAUDE_CODE_OAUTH_TOKEN",
@@ -255,7 +256,9 @@ def test_get_config_audit_all_merges_runners_newest_first(
                                 "old": "runner-before",
                                 "new": "runner-after",
                             }
-                        ],
+                        ]
+                        if stamp == "02"
+                        else {"new": "malformed-value"},
                     }
                 ],
             }
@@ -289,14 +292,15 @@ def test_get_config_audit_all_merges_runners_newest_first(
     assert resp.status_code == 200, resp.text
     records = resp.json()["records"]
     assert [record["machine"] for record in records] == ["m2", "m1"]
-    for record in records:
-        assert record["changed"] == [
-            {
-                "alias": "CLAUDE_CODE_OAUTH_TOKEN",
-                "scope": None,
-                "sensitive": True,
-                "old": None,
-                "new": None,
-            }
-        ]
+    assert records[0]["changed"] == [
+        {
+            "alias": "CLAUDE_CODE_OAUTH_TOKEN",
+            "scope": None,
+            "sensitive": True,
+            "old": None,
+            "new": None,
+        }
+    ]
+    assert "changed" not in records[1]
+    assert all("actor" not in record for record in records)
     assert [len(runner.calls_of("config_audit_read")) for runner in (m1, m2, local)] == [1, 1, 1]

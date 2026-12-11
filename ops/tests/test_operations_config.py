@@ -657,3 +657,24 @@ def test_config_audit_never_persists_sensitive_values(tmp_path: Path) -> None:
         assert "private-after" not in text
         assert all(alias in text for alias in aliases)
         assert stat.S_IMODE(audit.stat().st_mode) == 0o600
+
+
+def test_config_audit_read_drops_malformed_diff_and_metadata(tmp_path: Path) -> None:
+    from ops.host_config import read_env_write_records
+
+    audit = tmp_path / ".env.audit.jsonl"
+    _ = audit.write_text(
+        json.dumps(
+            {
+                "site": "legacy",
+                "changed": {"alias": "CLAUDE_CODE_OAUTH_TOKEN", "new": "legacy-secret"},
+                "actor": {"unexpected": "legacy-secret"},
+                "keys_written": ["CLAUDE_CODE_OAUTH_TOKEN"],
+                "unexpected": "legacy-secret",
+            }
+        )
+        + "\n"
+    )
+    assert read_env_write_records(1, tmp_path / ".env") == [
+        {"site": "legacy", "keys_written": ["CLAUDE_CODE_OAUTH_TOKEN"]}
+    ]

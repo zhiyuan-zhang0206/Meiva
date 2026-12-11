@@ -14,3 +14,7 @@ Audit appends create owner-only files and repair the open file's permissions
 before appending. The same file-opening rule covers alarm logs, conversation
 dumps, and self-evolution datasets. Their diagnostic and replay formats
 retain free text.
+
+The read boundary projects the known audit fields and omits malformed diffs.
+The private opener checks that the open descriptor belongs to the current
+user and has one link before repairing permissions.

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -54,26 +54,57 @@ _NON_SENSITIVE_ALIASES = frozenset(
 
 
 def redact_env_write_record(record: Mapping[str, object]) -> dict[str, object]:
-    result = dict(record)
+    result: dict[str, object] = {}
+    for key in (
+        "ts",
+        "site",
+        "actor",
+        "trace_id",
+        "machine",
+        "process",
+        "cmdline",
+        "digest_after",
+        "kind",
+        "digest",
+        "last_official_site",
+        "reason",
+    ):
+        value = record.get(key)
+        if isinstance(value, str) or (
+            key in ("actor", "trace_id") and key in record and value is None
+        ):
+            result[key] = value
+    pid = record.get("pid")
+    if type(pid) is int:
+        result["pid"] = pid
+    for key in ("keys_written", "keys_removed", "keys_after", "keys"):
+        value = record.get(key)
+        if is_object_list(value) and all(isinstance(item, str) for item in value):
+            result[key] = value
     changes = record.get("changed")
     if is_object_list(changes):
-        result["changed"] = [_redact_change(change) for change in changes if is_object_dict(change)]
+        result["changed"] = _redact_changes(change for change in changes if is_object_dict(change))
     return result
 
 
-def _redact_change(change: Mapping[str, object]) -> dict[str, object]:
+def _redact_changes(changes: Iterable[Mapping[str, object]]) -> list[dict[str, object]]:
+    return [entry for change in changes if (entry := _redact_change(change)) is not None]
+
+
+def _redact_change(change: Mapping[str, object]) -> dict[str, object] | None:
     alias = change.get("alias")
-    visible = (
-        isinstance(alias, str)
-        and alias in _NON_SENSITIVE_ALIASES
-        and change.get("sensitive", False) is False
-    )
+    if not isinstance(alias, str):
+        return None
+    visible = alias in _NON_SENSITIVE_ALIASES and change.get("sensitive", False) is False
+    scope = change.get("scope")
+    old = change.get("old")
+    new = change.get("new")
     return {
         "alias": alias,
-        "scope": change.get("scope"),
+        "scope": scope if isinstance(scope, str) else None,
         "sensitive": not visible,
-        "old": change.get("old") if visible else None,
-        "new": change.get("new") if visible else None,
+        "old": old if visible and isinstance(old, str) else None,
+        "new": new if visible and isinstance(new, str) else None,
     }
 
 
@@ -119,7 +150,7 @@ def record_env_write(
         "keys_removed": sorted(removed),
     }
     if changes is not None:
-        record["changed"] = [_redact_change(change) for change in changes]
+        record["changed"] = _redact_changes(changes)
     with (
         contextlib.suppress(OSError),
         open(audit_file, "a", encoding="utf-8", opener=open_private_file) as f,
