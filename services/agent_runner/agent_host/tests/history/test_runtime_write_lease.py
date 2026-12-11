@@ -534,3 +534,36 @@ async def test_begin_locked_runtime_write_restores_work_settings_on_poisoned_ses
         finally:
             conn.remove_notice_handler(notices.append)
     assert [n for n in notices if n.sqlstate == "25P01"] == []
+
+
+@pytest.mark.parametrize("locked_relation", ["owner", "route"])
+async def test_completed_turn_stamp_skips_busy_route_or_owner(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    database: Database,
+    locked_relation: str,
+) -> None:
+    busy, available = _agent(db_conn), _agent(db_conn)
+    first = await admit_hosted_runtime(aops_pool, busy, _MACHINE, uuid4(), db=database)
+    second = await admit_hosted_runtime(aops_pool, available, _MACHINE, uuid4(), db=database)
+    assert first is not None and second is not None
+    first_ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=first)
+    second_ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=second)
+    last_text = "SELECT last_message_text FROM agents_meta WHERE id=%s"
+
+    with db_conn.transaction():
+        if locked_relation == "owner":
+            _ = db_conn.execute("SELECT id FROM agents_meta WHERE id=%s FOR UPDATE", (busy,))
+        else:
+            _ = db_conn.execute(
+                "SELECT seq FROM agent_harness_epochs WHERE agent_id=%s AND ended_at IS NULL FOR UPDATE",
+                (busy,),
+            )
+        async with asyncio.timeout(2):
+            await persist_last_active(first_ctx, busy, "skipped")
+            await persist_last_active(second_ctx, available, "50% complete")
+        assert db_conn.execute(last_text, (busy,)).fetchone() == (None,)
+        assert db_conn.execute(last_text, (available,)).fetchone() == ("50% complete",)
+
+    await persist_last_active(first_ctx, busy, "completed after release")
+    assert db_conn.execute(last_text, (busy,)).fetchone() == ("completed after release",)

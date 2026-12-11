@@ -1,11 +1,12 @@
 # meiva:link agent/ownership/README.md
 
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import LiteralString
 from uuid import UUID
 
-from psycopg import AsyncClientCursor, AsyncConnection, Connection
+from psycopg import AsyncClientCursor, AsyncConnection, Connection, sql
 from psycopg.rows import DictRow, TupleRow, class_row
 
 from base.db.code_version_gate import APPLICATION_LOCK_LABEL_SQL
@@ -237,3 +238,72 @@ async def runtime_write_is_current(
         conn, agent_id, expects_lease=incarnation.write_lease is not None, stacklevel=2
     )
     return row is not None and await matches_runtime_writer(conn, incarnation, row)
+
+
+def runtime_writer_condition(
+    incarnation: RuntimeIncarnation | None, *, nowait: bool = False
+) -> tuple[sql.Composable, dict[str, object]]:
+    unleased = sql.SQL(
+        "to_jsonb(m)->>'write_lease_id' IS NULL "
+        "AND to_jsonb(m)->>'runtime_activation_version' IS NULL"
+    )
+    if incarnation is None:
+        return sql.SQL("m.status <> 'held' AND ") + unleased, {}
+    owner = sql.SQL(
+        "m.status IN ('running','idling') AND m.runtime_owner = %(owner)s "
+        "AND m.runtime_generation = %(generation)s"
+    )
+    params: dict[str, object] = {"owner": incarnation.owner, "generation": incarnation.generation}
+    lease = incarnation.write_lease
+    if lease is None:
+        return owner + sql.SQL(" AND ") + unleased, params
+    if lease.activation_version != HOSTED_WRITE_ACTIVATION_VERSION:
+        return sql.SQL("FALSE"), {}
+    params.update(
+        machine=lease.machine,
+        harness=lease.harness,
+        lease=lease.id,
+        activation=lease.activation_version,
+        epoch=lease.epoch,
+        session=lease.session_id,
+    )
+    return owner + sql.SQL(
+        " AND m.machine = %(machine)s AND m.harness = %(harness)s"
+        " AND m.write_lease_id = %(lease)s AND m.runtime_activation_version = %(activation)s"
+        " AND COALESCE((SELECT e.seq IS NOT DISTINCT FROM %(epoch)s::int"
+        " AND e.session_id IS NOT DISTINCT FROM %(session)s::text "
+        "FROM agent_harness_epochs e WHERE e.agent_id=m.id AND e.ended_at IS NULL FOR SHARE{}), "
+        "%(epoch)s::int IS NULL AND %(session)s::text IS NULL)"
+    ).format(sql.SQL(" NOWAIT") if nowait else sql.SQL("")), params
+
+
+async def execute_runtime_owner_batch(
+    conn: AsyncConnection[TupleRow],
+    agent_id: int,
+    write: sql.Composable,
+    params: Mapping[str, object] | None = None,
+    *,
+    lock_timeout: str | None = None,
+    nowait: bool = False,
+) -> list[TupleRow]:
+    if not conn.autocommit:
+        raise ValueError("a runtime owner batch must own its transaction")
+    label = owner_lock_label(agent_id, stacklevel=2)
+    target = sql.SQL(AGENT_LOCK_TARGET.replace("%s", "{}")).format(
+        sql.Literal(agent_id), sql.Literal(label)
+    )
+    settings = sql.SQL("BEGIN READ WRITE; {}; ").format(sql.SQL(PG_WORK_TRANSACTION_SQL))
+    if lock_timeout is not None:
+        settings += sql.SQL("SELECT set_config('lock_timeout', {}, true); ").format(
+            sql.Literal(lock_timeout)
+        )
+    lock = sql.SQL("SELECT m.id FROM agents_meta m WHERE m.id={} FOR UPDATE{}; ").format(
+        target, sql.SQL(" NOWAIT") if nowait else sql.SQL("")
+    )
+    rows: list[TupleRow] = []
+    async with AsyncClientCursor(conn) as cur:
+        _ = await cur.execute(settings + lock + write + sql.SQL("; COMMIT"), params)
+        while cur.nextset():
+            if cur.description is not None:
+                rows = await cur.fetchall()
+    return rows

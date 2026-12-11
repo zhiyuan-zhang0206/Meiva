@@ -8,12 +8,27 @@
 
 from __future__ import annotations
 
+from psycopg import sql
+from psycopg.errors import LockNotAvailable
+
 from base.agents.context import MeivaContext
-from base.agents.incarnation.write_lease import runtime_write_is_current
+from base.agents.incarnation.write_lease import (
+    execute_runtime_owner_batch,
+    runtime_writer_condition,
+)
 from base.agents.messages.reply_intent import normalize_last_message_text
-from base.agents.recovery.breaker import clear_permanent_reject_halt
-from base.db.transaction import async_write_transaction
+from base.agents.recovery.breaker import retryable_halt_clear_assignments
 from base.log import logger
+
+# meiva:note
+# Flags and the reply preview describe the same completed turn. The breaker
+# supplies the assignments that preserve an active authentication halt.
+_STAMP_SQL = sql.SQL(
+    "UPDATE agents_meta m SET last_active_at=now(), "
+    "last_message_text=COALESCE(%(text)s,m.last_message_text), "
+    "last_turn_fatal_at=NULL, last_turn_fatal_reason=NULL, {clear_halt} "
+    "WHERE m.id={agent} AND {current} RETURNING m.id"
+)
 
 
 async def persist_last_active(ctx: MeivaContext, agent_id: int, text: str) -> None:
@@ -22,29 +37,23 @@ async def persist_last_active(ctx: MeivaContext, agent_id: int, text: str) -> No
         return
     clean_text = normalize_last_message_text(text)
     try:
-        async with async_write_transaction(ctx.ops_pool) as conn, conn.cursor() as cur:
-            if not await runtime_write_is_current(agent_id, ctx.original_incarnation, conn):
-                return
-            # meiva:note
-            # A completed turn clears the halt through its one owner (`breaker.py::
-            # clear_permanent_reject_halt`), so the streak, its reason and the "until human"
-            # window leave together — a cleared streak beside a 3650-day window is exactly the
-            # residue #5667 removes.
-            if clean_text:
-                await cur.execute(
-                    "UPDATE agents_meta SET last_active_at = now(), last_message_text = %s, "
-                    "last_turn_fatal_at = NULL, last_turn_fatal_reason = NULL WHERE id = %s",
-                    (clean_text, agent_id),
-                )
-            else:
-                await cur.execute(
-                    "UPDATE agents_meta SET last_active_at = now(), "
-                    "last_turn_fatal_at = NULL, last_turn_fatal_reason = NULL "
-                    "WHERE id = %s",
-                    (agent_id,),
-                )
-            await clear_permanent_reject_halt(cur, agent_id)
-        ctx.turn_progress.mark(agent_id)
+        owner = ctx.original_incarnation
+        if owner is not None:
+            _ = owner.require_agent(agent_id)
+        condition, params = runtime_writer_condition(owner, nowait=True)
+        statement = _STAMP_SQL.format(
+            agent=sql.Literal(agent_id),
+            current=condition,
+            clear_halt=retryable_halt_clear_assignments(),
+        )
+        async with ctx.ops_pool.connection() as conn:
+            applied = await execute_runtime_owner_batch(
+                conn, agent_id, statement, params | {"text": clean_text or None}, nowait=True
+            )
+        if applied:
+            ctx.turn_progress.mark(agent_id)
+    except LockNotAvailable:
+        return
     except Exception:
         logger.warning(
             "[{label}] {body}",
