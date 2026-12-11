@@ -1,11 +1,14 @@
 import json
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
-from os import fchmod, fstat, fsync
+from os import O_NOFOLLOW, O_NONBLOCK, fchmod, fstat, fsync, stat_result
+from os import open as open_fd
+from os.path import samestat
 from pathlib import Path
 from shutil import copyfileobj
-from stat import S_IMODE
+from stat import S_IMODE, S_ISREG
 from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 from uuid import UUID
@@ -376,7 +379,7 @@ def install_record_continuation(
     if not target.exists():
         source = _staged_provider(Path(move.locator))
         _install_live_file(source, target, transfer_id, continuation.live_sha256)
-    _sync_live_target(target, continuation.live_sha256, provider_home)
+    _sync_live_target(target, continuation.live_sha256, provider_home, transfer_id)
 
 
 def _private_live_target(continuation: RecordContinuation, provider_home: Path) -> Path:
@@ -406,10 +409,8 @@ def _install_live_file(source: Path, target: Path, transfer_id: str, expected: s
         fsync(dest.fileno())
         _ = Path(dest.name).replace(stage)
     fsync_parent(stage)
-    try:
+    with suppress(FileExistsError):
         target.hardlink_to(stage)
-    except FileExistsError:
-        _require_digest(target, expected)
 
 
 def finish_record_continuation(move: HistoricalRecordMove, transfer_id: str) -> None:
@@ -446,18 +447,46 @@ def discard_record_stage(home: Path, manifest: WorkspaceBundleManifest) -> None:
             fsync_parent(stage)
 
 
-def verify_record_continuation(move: HistoricalRecordMove | None, provider_home: Path) -> None:
+def verify_record_continuation(
+    move: HistoricalRecordMove | None, provider_home: Path, transfer_id: str
+) -> None:
     continuation = move.continuation if move is not None else None
     if continuation is not None and continuation.live_sha256 is not None:
         path = _private_live_target(continuation, provider_home)
-        _sync_live_target(path, continuation.live_sha256, provider_home)
+        _sync_live_target(path, continuation.live_sha256, provider_home, transfer_id)
 
 
-def _sync_live_target(path: Path, expected: str, provider_home: Path) -> None:
-    _require_digest(path, expected)
-    with path.open("rb") as record:
+def _open_live_file(path: str, flags: int) -> int:
+    return open_fd(path, flags | O_NOFOLLOW | O_NONBLOCK)
+
+
+def _owned_live_links(info: stat_result, stage: Path) -> bool:
+    if info.st_nlink == 1:
+        return True
+    if info.st_nlink != 2:
+        return False
+    try:
+        return samestat(info, stage.lstat())
+    except FileNotFoundError:
+        return False
+
+
+def _sync_live_target(path: Path, expected: str, provider_home: Path, transfer_id: str) -> None:
+    with open(path, "rb", opener=_open_live_file) as record:
         fd = record.fileno()
-        if S_IMODE(fstat(fd).st_mode) != 0o600:
+        info = fstat(fd)
+        if not S_ISREG(info.st_mode) or info.st_uid != path.parent.stat().st_uid:
+            raise WorkspaceTransferConflictError("Active Claude transcript is not an owned file")
+        if file_digest(record, "sha256").hexdigest() != expected:
+            raise WorkspaceTransferConflictError(
+                "Staged active Claude transcript is missing or changed"
+            )
+        info = fstat(fd)
+        if not samestat(info, path.lstat()) or not _owned_live_links(
+            info, _live_stage_path(path, transfer_id)
+        ):
+            raise WorkspaceTransferConflictError("Active Claude transcript has unrecognized links")
+        if S_IMODE(info.st_mode) != 0o600:
             fchmod(fd, 0o600)
         fsync(fd)
     fsync_through(path, provider_home)

@@ -264,7 +264,7 @@ def verify_staged_history(
     if manifest is None:
         raise WorkspaceTransferConflictError("Previously staged manifest is missing")
     _ = stage_historical_records(home, manifest.transfer_id, manifest.historical_records, None)
-    verify_record_continuation(active_record_move(moves), home.parent)
+    verify_record_continuation(active_record_move(moves), home.parent, manifest.transfer_id)
 
 
 def _copy_paths(path: Path) -> dict[HistoryFileKind, Path]:

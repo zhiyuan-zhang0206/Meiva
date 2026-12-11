@@ -303,7 +303,9 @@ def _assert_previous_timeline_and_quote(cluster: TwoRunnerCluster, agent: int, k
     assert quote.status_code == 201, quote.text
 
 
-@pytest.mark.parametrize("operation", ["transfer", "repair", "symlink"])
+@pytest.mark.parametrize(
+    "operation", ["transfer", "repair", "private-replay", "symlink", "hardlink"]
+)
 def test_active_claude_record_preserves_history_and_continues_with_rewritten_bytes(
     two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, operation: str
 ) -> None:
@@ -358,19 +360,11 @@ def test_active_claude_record_preserves_history_and_continues_with_rewritten_byt
         _save_claude_registry(cluster.home_a, agent, original_cwd)
         endpoint = f"/api/agents/{agent}/transfer"
         request = {"to_machine": "runner-b", "operation_key": "active-claude"}
-        if operation == "symlink":
-            elsewhere.mkdir()
-            current_path.parent.parent.mkdir(parents=True)
-            current_path.parent.symlink_to(elsewhere, target_is_directory=True)
+        _seed_claude_destination(operation, current_path, elsewhere, expected)
     response = cluster.client.post(endpoint, json=request)
-    if operation == "symlink":
+    if operation in ("symlink", "hardlink"):
         assert response.status_code == 409, response.text
-        assert "is a symlink" in response.text
-        assert not list(elsewhere.iterdir())
-        assert db_conn.execute(
-            "SELECT machine,state FROM runtime_record_bindings WHERE binding_id=%s",
-            (binding,),
-        ).fetchone() == ("runner-a", "active")
+        _assert_claude_destination_rejected(operation, response.text, elsewhere, db_conn, binding)
         return
     assert response.status_code == 200, response.text
 
@@ -386,6 +380,37 @@ def test_active_claude_record_preserves_history_and_continues_with_rewritten_byt
         len(original),
         len(expected_prefix),
     )
+
+
+def _seed_claude_destination(operation: str, path: Path, elsewhere: Path, content: bytes) -> None:
+    if operation == "symlink":
+        elsewhere.mkdir()
+        path.parent.parent.mkdir(parents=True)
+        path.parent.symlink_to(elsewhere, target_is_directory=True)
+    elif operation == "hardlink":
+        path.parent.mkdir(parents=True)
+        _ = elsewhere.write_bytes(content)
+        elsewhere.chmod(0o644)
+        path.hardlink_to(elsewhere)
+    elif operation == "private-replay":
+        path.parent.mkdir(parents=True)
+        _ = path.write_bytes(content)
+        path.chmod(0o644)
+
+
+def _assert_claude_destination_rejected(
+    operation: str, error: str, elsewhere: Path, conn: psycopg.Connection, binding: uuid.UUID
+) -> None:
+    if operation == "symlink":
+        assert "is a symlink" in error
+        assert not list(elsewhere.iterdir())
+    else:
+        assert "unrecognized links" in error
+        assert S_IMODE(elsewhere.stat().st_mode) == 0o644
+    assert conn.execute(
+        "SELECT machine,state FROM runtime_record_bindings WHERE binding_id=%s",
+        (binding,),
+    ).fetchone() == ("runner-a", "active")
 
 
 def _assert_private_claude_record(path: Path) -> None:
