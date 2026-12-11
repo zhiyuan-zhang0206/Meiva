@@ -55,7 +55,6 @@ from services.agent_runner.agent_host.tests.history.test_runtime_usage_postgres 
     USAGE_MACHINE,
     USAGE_MODEL,
     UsageCase,
-    codex_usage_opening,
     create_usage_case,
     ledger_count,
     provider_turn_open,
@@ -328,44 +327,6 @@ async def test_restarted_consumer_reads_original_source_or_records_missing_evide
         )
     else:
         assert entry is None
-
-
-async def test_codex_usage_leaves_pending_after_a_verified_successor_starts(
-    aops_pool: AsyncConnectionPool, db_conn: psycopg.Connection, database: Database, tmp_path: Path
-) -> None:
-    case = await create_usage_case("codex", db_conn, aops_pool, database)
-    path = tmp_path / "provider.jsonl"
-    prior = codex_usage_opening("turn-1", 1)
-    opening = codex_usage_opening("turn-2", 2)
-    _ = path.write_text(record_lines(prior, opening, *_terminal_rows("codex", metered=True)[:-1]))
-    worker = OwnerRecordRecovery(
-        await usage_scanner(aops_pool, case, path), reduce_without_effects, uuid4
-    )
-    await stage_pending(aops_pool, case)
-    await worker.recover(case.incarnation, USAGE_MACHINE)
-    (effect,) = usage_effects(db_conn, case.agent)
-    settle = UsageSettlement(lambda _: None, lambda _: True, USAGE_CLUSTER)
-    sql = (
-        "SELECT e.state,u.status FROM agent_runtime_effects e "
-        "JOIN agent_runtime_usage_receipts u ON u.receipt_id=e.receipt_ref WHERE e.agent_id=%s"
-    )
-    pending = ("pending", "pending")
-    for header, expected in (
-        (codex_usage_opening("child", 3, parent="turn-2"), pending),
-        (prior, pending),
-        (codex_usage_opening("turn-3", 4), ("missing_evidence", "missing")),
-    ):
-        with path.open("a") as stream:
-            _ = stream.write(record_lines(header))
-        assert not await reconcile_usage_effect(aops_pool, settle, effect)
-        assert db_conn.execute(sql, (case.agent,)).fetchone() == pending
-        db_conn.commit()
-        await worker.recover(case.incarnation, USAGE_MACHINE)
-        assert not await reconcile_usage_effect(aops_pool, settle, effect)
-        assert db_conn.execute(sql, (case.agent,)).fetchone() == expected
-        db_conn.commit()
-    assert not await reconcile_usage_effect(aops_pool, settle, effect)
-    assert ledger_count(db_conn, case.agent) == 0
 
 
 async def test_unreadable_checkpoint_ancestry_skips_its_effect_and_the_page_goes_on(

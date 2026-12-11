@@ -40,7 +40,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
 from services.agent_runner.agent_host.timeline.usage import recover_checkpoint_usage
 from services.agent_runner.agent_host.timeline.usage_provider import (
     WitnessedRow,
-    codex_turn_superseded,
     read_provider_usage,
 )
 
@@ -131,7 +130,7 @@ async def _external_usage(pool: AsyncConnectionSource, receipt: StagedUsage) -> 
     rows, more, earlier_keys = verified
     report = read_provider_usage(receipt.harness, rows, earlier_keys)
     if not report.closed:
-        return _unclosed_usage(receipt, source, rows, more=more)
+        return RecoveryStatus.MISSING if source.retired or more else RecoveryStatus.WAITING
     if report.identityless_units:
         logger.warning(
             "Antigravity usage recovery used exact record bytes for planner rows without provider identity",
@@ -155,20 +154,6 @@ async def _external_usage(pool: AsyncConnectionSource, receipt: StagedUsage) -> 
     return (_external_entry(receipt, price, tokens, calls),)
 
 
-def _unclosed_usage(
-    receipt: StagedUsage, source: _OriginRecord, rows: Sequence[WitnessedRow], *, more: bool
-) -> RecoveryStatus:
-    if receipt.harness == "codex" and codex_turn_superseded(rows):
-        logger.warning(
-            "Codex usage evidence missing for agent {} receipt {}: "
-            "the record started another turn without a terminal row for the original turn",
-            receipt.agent_id,
-            receipt.receipt_id,
-        )
-        return RecoveryStatus.MISSING
-    return RecoveryStatus.MISSING if source.retired or more else RecoveryStatus.WAITING
-
-
 async def _verified_rows(
     pool: AsyncConnectionSource, source: _OriginRecord, harness: str
 ) -> tuple[list[WitnessedRow], bool, set[str]] | RecoveryStatus:
@@ -188,19 +173,13 @@ async def _verified_rows(
         return RecoveryStatus.WAITING
     witnesses = await _matching_witnesses(pool, source.binding_id, harness, candidates)
     expected = {(row.source_offset, row.content_digest) for row in witnesses}
-    identities = {row.fact_key: (row.source_offset, row.content_digest) for row in witnesses}
     earlier_keys = _earlier_record_keys(harness, candidates, witnesses)
     rows: list[WitnessedRow] = []
     for row in candidates:
         start, end = row.main_offset, row.record_end
         if start is None or end is None or (start, row.content_digest) not in expected:
             return RecoveryStatus.MISSING if source.retired else RecoveryStatus.WAITING
-        identity = record_identity("codex", row.data) if harness == "codex" else None
-        first_sealed = identity is not None and identities.get(identity) == (
-            start,
-            row.content_digest,
-        )
-        rows.append(WitnessedRow(start, end, row.data, row.content_digest, first_sealed))
+        rows.append(WitnessedRow(start, end, row.data, row.content_digest))
     return rows, more, earlier_keys
 
 
