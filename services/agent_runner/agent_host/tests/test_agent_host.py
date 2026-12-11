@@ -422,6 +422,7 @@ async def test_an_agent_whose_recovery_raises_is_skipped_and_retried(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     poisoned, valid = create_agent(db_conn), create_agent(db_conn)
+    home = tmp_path / "host-home"
     policy = configured_policy(harness_environ={"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path)})
     host, _, _ = wired(
         {
@@ -429,6 +430,7 @@ async def test_an_agent_whose_recovery_raises_is_skipped_and_retried(
             valid: Row(status="idling", harness="codex"),
         },
         policy=policy,
+        home=home,
     )
     for agent_id in (poisoned, valid):
         _ = db_conn.execute(
@@ -443,9 +445,9 @@ async def test_an_agent_whose_recovery_raises_is_skipped_and_retried(
             (agent_id,),
         )
     db_conn.commit()
-    damaged_lock = meiva_home() / "transfer-generations" / f"{poisoned}.lock"
+    damaged_lock = home / "transfer-generations" / f"{poisoned}.lock"
     damaged_lock.mkdir(parents=True)
-    registry = FileSessionRegistry(harness_sessions_dir(home=meiva_home()))
+    registry = FileSessionRegistry(harness_sessions_dir(home=home))
     try:
         for agent_id in (poisoned, valid):
             registry.save(
