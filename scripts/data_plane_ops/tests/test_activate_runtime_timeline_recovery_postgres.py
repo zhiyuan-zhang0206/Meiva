@@ -115,7 +115,6 @@ def _audit_insert_blocked(conn: psycopg.Connection) -> bool:
 
 
 def _change_record_metadata(path: Path) -> None:
-    # chmod to the same mode moves only the inode change time, on Linux and macOS alike.
     before = path.stat()
     path.chmod(before.st_mode & 0o7777)
     after = path.stat()
