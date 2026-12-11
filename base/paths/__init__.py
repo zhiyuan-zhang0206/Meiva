@@ -14,6 +14,7 @@
 # `docs/lock-discipline.meiva.okf.md`) sit beside it.
 
 from pathlib import Path
+from uuid import UUID
 
 from base.paths.home import home_checkout_error, resolve_meiva_home
 from base.paths.private_dir import ensure_private_dir
@@ -254,6 +255,21 @@ def workspace_path(home: Path, agent_id: int) -> Path:
 # meiva:link base/lm/harness/docs/harness.md
 def harness_sessions_dir(*, home: Path) -> Path:
     return _root(home) / "harness" / "sessions"
+
+
+def _historical_binding_dir(home: Path, binding_id: UUID) -> Path:
+    return home / "harness" / "record-history" / binding_id.hex
+
+
+def historical_record_path(home: Path, binding_id: UUID, copy_id: str, *, compressed: bool) -> Path:
+    name = "record.jsonl.zst" if compressed else "record.jsonl"
+    return _historical_binding_dir(home, binding_id) / copy_id / name
+
+
+def is_historical_record(home: Path, binding_id: UUID, path: Path) -> bool:
+    return path.name in ("record.jsonl", "record.jsonl.zst") and (
+        path.parent.parent == _historical_binding_dir(home, binding_id)
+    )
 
 
 def external_preparation_journal_dir(*, home: Path) -> Path:
