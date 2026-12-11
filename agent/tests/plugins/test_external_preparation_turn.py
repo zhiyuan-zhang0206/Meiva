@@ -18,6 +18,7 @@ from agent.preparation.external import (
     preparation_transaction,
     prepare_external,
     record_external_assistant_reply,
+    sample_preparation_journal,
 )
 from base.agents.context import MeivaContext
 from base.agents.epochs.write import SwitchFacts, harness_switch
@@ -74,6 +75,35 @@ def _setup(
         meiva_home=home,
         ops_pool=pool,
         original_incarnation=owner,
+    )
+
+
+async def test_journal_fallback_samples_before_locking_runtime(
+    db_conn: psycopg.Connection,
+    aops_pool: AsyncConnectionPool,
+    unit_home: Path,
+) -> None:
+    agent_id, ctx = _setup(db_conn, aops_pool, unit_home)
+    samples: list[Path] = []
+
+    def read(path: Path) -> bytes | None:
+        with db_conn.transaction():
+            _ = db_conn.execute("SET LOCAL lock_timeout = '250ms'")
+            assert db_conn.execute(
+                "SELECT status FROM agents_meta WHERE id=%s FOR UPDATE", (agent_id,)
+            ).fetchone() == ("running",)
+        samples.append(path)
+        return b'{"has_assistant_reply": true}'
+
+    async with preparation_transaction(ctx, agent_id, read_journal=read) as store:
+        assert store.postgres
+        assert (await store.state()).has_assistant_reply
+        await store.write_state(replace(await store.state(), has_assistant_reply=False))
+        assert not (await store.state()).has_assistant_reply
+
+    assert len(samples) == 1
+    assert (
+        samples[0].parent == external_preparation_journal_dir(home=unit_home) / str(agent_id) / "0"
     )
 
 
@@ -229,18 +259,20 @@ async def test_import_frozen_preparation_before_external_activation(
             "skills": {"window": 2, "read": ["read"], "prompted": ["offered"]},
         }
     )
-    journal = harness_sessions_dir(home=unit_home) / "preparation-v1"
+    journal = await sample_preparation_journal(
+        external_preparation_journal_dir(home=unit_home), agent_id, seed.epoch
+    )
     async with async_write_transaction(aops_pool) as conn:
         with pytest.raises(ValueError, match="idle agent with no active writer"):
-            _ = await import_legacy_preparation(conn, seed, journal_root=journal)
+            _ = await import_legacy_preparation(conn, seed, journal=journal)
     _ = db_conn.execute(
         "UPDATE agents_meta SET status = %s WHERE id = %s",
         ("idling", agent_id),
     )
     db_conn.commit()
     async with async_write_transaction(aops_pool) as conn:
-        assert await import_legacy_preparation(conn, seed, journal_root=journal)
-        assert not await import_legacy_preparation(conn, seed, journal_root=journal)
+        assert await import_legacy_preparation(conn, seed, journal=journal)
+        assert not await import_legacy_preparation(conn, seed, journal=journal)
 
     _ = db_conn.execute(
         "UPDATE agents_meta SET status = 'running' WHERE id = %s",
@@ -407,7 +439,7 @@ async def test_confirmed_preparation_drops_bodies_and_preserves_receipts(
 
 
 async def _assert_terminal_receipt(ctx: MeivaContext, agent_id: int, *, expected_key: str) -> None:
-    async with preparation_transaction(ctx, agent_id) as store:
+    async with preparation_transaction(ctx, agent_id, attempt_ids=("compact-me",)) as store:
         receipt = await store.attempt("compact-me")
         assert receipt is not None and receipt.confirmed and receipt.note_digest
         assert receipt.planned == () and receipt.deltas is receipt.note is None
@@ -458,12 +490,14 @@ async def test_historical_preparation_blocks_first_wake_then_imports_once(
             "memory": {"window": 1, "injected_paths": ["legacy.md"]},
         }
     )
-    journal = external_preparation_journal_dir(home=unit_home)
+    journal = await sample_preparation_journal(
+        external_preparation_journal_dir(home=unit_home), agent_id, seed.epoch
+    )
     _ = db_conn.execute("UPDATE agents_meta SET status='idling' WHERE id=%s", (agent_id,))
     db_conn.commit()
     async with async_write_transaction(aops_pool) as conn:
-        assert await import_legacy_preparation(conn, seed, journal_root=journal)
-        assert not await import_legacy_preparation(conn, seed, journal_root=journal)
+        assert await import_legacy_preparation(conn, seed, journal=journal)
+        assert not await import_legacy_preparation(conn, seed, journal=journal)
     _ = db_conn.execute("UPDATE agents_meta SET status='running' WHERE id=%s", (agent_id,))
     db_conn.commit()
     await activate_external_preparation(ctx, agent_id)

@@ -112,8 +112,10 @@ publishes `agent_updated` after commit.
 
 `POST /api/agents/{id}/release` forwards to the agent's home runner. Its agent
 host drains the turn, closes the resident runtime, fences existing PTY sessions
-and cancels its unfinished schedules. The release transaction
-settles pending and claimed inbound rows as `done` with
+and cancels its unfinished schedules. It uses the sampled session cutoff to
+fence shells before taking the PostgreSQL row lock. The release transaction
+rechecks placement, runtime ownership and the cutoff. It settles pending and
+claimed inbound rows as `done` with
 `consumed_without_execution: true` and `released: true` in their audit payloads,
 and clears any active recovery breaker halt (`permanent_reject_streak`,
 `last_permanent_reject_reason`, `recovery_halted_at`, and the breaker-owned

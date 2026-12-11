@@ -42,8 +42,12 @@ The forward migration adds the shared preparation store. Before it applies,
 the same agent/epoch records live in an atomically replaced local journal under
 `harness/sessions/preparation-v1`. A transfer carries and verifies the sealed
 journal, including the current state and unconfirmed provider-call receipts.
-The expanded store reads a matching local journal record when no PostgreSQL
-record exists and owns subsequent writes.
+The runtime snapshots the relevant journal records before taking the owner
+lock. The transaction checks the admitted epoch and uses the snapshot for
+fallback when a PostgreSQL record is absent. The runtime serializes snapshots with pre-expansion writes
+for the same agent. PostgreSQL remains authoritative
+on the expanded schema, including when confirming the input and its preparation
+in one transaction.
 
 A confirmation on the expanded schema shares the inbox transaction. It writes
 the applied hook versions and replaces the temporary preparation with a receipt

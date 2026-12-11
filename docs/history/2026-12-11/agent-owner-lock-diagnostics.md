@@ -16,3 +16,14 @@ Admission already compares the sampled provider epoch and record binding with
 the database under the runtime lock. Validate the local marker and provider
 file snapshot before that lock. This keeps filesystem latency out of the
 database critical section while retaining the placement and binding checks.
+
+A follow-up audit found two other agent-host paths with local work under the
+owner lock. Release can fence the sampled shell range while the scheduler
+holds the agent drained. The fence is idempotent and cannot touch later shell
+IDs. Release validates the snapshot before committing settlement.
+
+External preparation samples the specific current state, attempt records and
+historical state needed by the operation before opening the owner transaction.
+This preserves transactional input confirmation and PostgreSQL precedence over
+legacy journal records. Existing pre-expansion journal writes keep their
+atomic-file and replay semantics.

@@ -39,6 +39,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import enum
 import random
 import threading
@@ -168,6 +169,10 @@ class MeivaContext:
 
     # ── handles (host-built; all Optional so the eval driver and tests can build a
     # context with just the ones their path touches) ──
+
+    preparation_journal_lock: asyncio.Lock = field(
+        default_factory=asyncio.Lock, kw_only=True, repr=False, compare=False
+    )
 
     preparation_state_write: Callable[[str, str, HookPayload], None] | None = field(
         default=None, kw_only=True

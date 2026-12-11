@@ -18,6 +18,7 @@ from agent.preparation.external import (
     preparation_transaction,
     prepare_external,
     record_external_assistant_reply,
+    sample_preparation_journal,
 )
 from base.agents.context import MeivaContext
 from base.agents.epochs.model import RecordExtent
@@ -191,10 +192,11 @@ async def test_returning_to_backfilled_harness_after_activated_epoch_activates_c
     )
     _ = db_conn.execute("UPDATE agents_meta SET status='idling' WHERE id=%s", (agent_id,))
     db_conn.commit()
+    journal = await sample_preparation_journal(
+        external_preparation_journal_dir(home=unit_home), agent_id, seed.epoch
+    )
     async with async_write_transaction(aops_pool) as conn:
-        assert await import_legacy_preparation(
-            conn, seed, journal_root=external_preparation_journal_dir(home=unit_home)
-        )
+        assert await import_legacy_preparation(conn, seed, journal=journal)
     _ = db_conn.execute("UPDATE agents_meta SET status='running' WHERE id=%s", (agent_id,))
     db_conn.commit()
     FileSessionRegistry(harness_sessions_dir(home=unit_home)).save(

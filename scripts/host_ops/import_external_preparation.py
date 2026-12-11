@@ -15,7 +15,11 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import BaseModel
 
-from agent.preparation.external import LegacyPreparationSeed, import_legacy_preparation
+from agent.preparation.external import (
+    LegacyPreparationSeed,
+    import_legacy_preparation,
+    sample_preparation_journal,
+)
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.history.delta_read_compat import areconstruct_delta_messages, as_messages
@@ -118,6 +122,9 @@ async def _verify_seed(
 
 
 async def import_frozen_seed(dsn: str, home: Path, seed: LegacyPreparationSeed) -> bool:
+    journal = await sample_preparation_journal(
+        external_preparation_journal_dir(home=home), seed.agent_id, seed.epoch
+    )
     async with await psycopg.AsyncConnection.connect(dsn) as conn, conn.transaction():
         owner = await lock_owner(conn, seed.agent_id)
         if owner is None or owner.status == "running" or owner.lease_id is not None:
@@ -148,9 +155,7 @@ async def import_frozen_seed(dsn: str, home: Path, seed: LegacyPreparationSeed) 
                 )
         else:
             await _verify_seed(dsn, conn, seed)
-        return await import_legacy_preparation(
-            conn, seed, journal_root=external_preparation_journal_dir(home=home)
-        )
+        return await import_legacy_preparation(conn, seed, journal=journal)
 
 
 class Arguments(argparse.Namespace):
