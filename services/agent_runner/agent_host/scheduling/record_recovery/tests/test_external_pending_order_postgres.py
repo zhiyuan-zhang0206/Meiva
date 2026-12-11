@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
+from agent.db import claim_inbound_batch
 from agent.ownership.hosted import admit_record_writer
 from agent.runtime.external.harness_foreground import Handed, merge_handed
 from agent.runtime.external.harness_inbox import (
@@ -23,6 +25,7 @@ from base.agents.history.transcript_timeline.sent import RecordInputScope
 from base.agents.inbox.rows import list_pending_inbounds
 from base.agents.incarnation.write_lease import lock_runtime_writer
 from base.agents.messages.harness_input_key import EXTERNAL_ACCEPTED_INPUTS, INPUT_KEY_FIELD
+from base.agents.messages.inbound import EXTERNAL_LATE_RECORD_CHECK
 from base.agents.runtime_events.boundaries import turn_event
 from base.agents.runtime_events.model import TurnAnchor
 from base.agents.runtime_events.reader import active_stream, page, turn_state
@@ -42,6 +45,7 @@ from services.agent_runner.agent_host.runtime_timeline import (
     external_timeline_origin,
     timeline_id,
 )
+from services.agent_runner.agent_host.scheduling.record_recovery.effects import stage_refresh
 from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     ZERO_CUT,
     ReadBudget,
@@ -53,11 +57,16 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RECORD,
     BindingSpec,
     PreparedSource,
+    PreparedTimeline,
     SourceRegistration,
+    TimelinePrepare,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery
 from services.agent_runner.agent_host.scheduling.record_recovery.scanner import RecordRecovery
-from services.agent_runner.agent_host.scheduling.record_recovery.store import RecordStore
+from services.agent_runner.agent_host.scheduling.record_recovery.store import (
+    RecordStore,
+    StaleSourceError,
+)
 from services.agent_runner.agent_host.scheduling.record_recovery.timeline import (
     RecordTimeline,
     project_record_rows,
@@ -71,6 +80,94 @@ _SESSION = "claude-pending-order"
 _PRIMARY = "primary-input"
 _MERGED = "merged-input"
 _BUDGET = ReadBudget(max_bytes=8192, max_rows=32, max_prefix_bytes=8192)
+
+
+async def test_record_projection_releases_owner_for_inbox_writers_and_rechecks_snapshot(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, tmp_path: Path
+) -> None:
+    agent = _create_external_agent(db_conn)
+    other = _create_external_agent(db_conn)
+    _ = db_conn.execute(
+        "UPDATE agent_harness_epochs SET session_id=%s WHERE agent_id=%s", (_SESSION, agent)
+    )
+    db_conn.commit()
+    owner = await admit_record_writer(aops_pool, agent, _MACHINE, uuid4(), home=tmp_path)
+    peer = await admit_record_writer(aops_pool, other, _MACHINE, uuid4(), home=tmp_path)
+    assert owner is not None and peer is not None
+    ctx = MeivaContext(ops_pool=aops_pool, original_incarnation=owner, harness=Harness.CLAUDE_CODE)
+    record = tmp_path / "claude.jsonl"
+    (inbound,) = _stage_record_inputs(db_conn, agent, record, merged=False)
+    [reserved] = await reserve_head_batch(ctx, agent, direct=True)
+    assert reserved.id == inbound
+    _ = await mark_input_group(ctx, agent, [inbound], _PRIMARY, direct=True)
+    assert await defer_reconciliation(
+        ctx, agent, [replace(Handed.from_claim(reserved), key=_PRIMARY)]
+    ) == [inbound]
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id,kind,source,content,status,claimed_at,created_at) "
+        "SELECT agent_id,'chat','user',repeat(md5(n::text), 2048),'done',now(),created_at "
+        "FROM inbound_messages CROSS JOIN generate_series(1, 64) AS n WHERE id=%s",
+        (inbound,),
+    )
+    _ = db_conn.execute(
+        "INSERT INTO inbound_messages (agent_id,kind,source,content) VALUES "
+        "(%s,'compact_request','user','control'),(%s,'chat','user','chat')",
+        (other, other),
+    )
+    db_conn.commit()
+
+    projected, resume = asyncio.Event(), asyncio.Event()
+    timeline = RecordTimeline(UserDeliveryMode.PREFIX, UnreadRows())
+
+    async def pause(
+        conn: psycopg.AsyncConnection, incarnation: RuntimeIncarnation, source: PreparedSource
+    ) -> PreparedTimeline | None:
+        write = await timeline(conn, incarnation, source)
+        projected.set()
+        await resume.wait()
+        return write
+
+    worker = await _recovery(aops_pool, ctx, record, prepare_timeline=pause)
+    scanner = worker.scanner
+    (source,) = await scanner.prepare(owner, _MACHINE)
+    aops_pool.timeout = 0.25
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+
+        async def seal_stale() -> None:
+            with pytest.raises(StaleSourceError, match="inbox changed after projection"):
+                await scanner.store.seal(owner, source, uuid4(), reduce=_no_effect)
+
+        _ = tasks.create_task(seal_stale())
+        await projected.wait()
+        try:
+            with db_conn.transaction():
+                _ = db_conn.execute(
+                    "SELECT id FROM agents_meta WHERE id=%s FOR UPDATE NOWAIT", (agent,)
+                )
+                _ = db_conn.execute(
+                    "UPDATE inbound_messages SET content='fresh' WHERE id=%s", (inbound,)
+                )
+                [command] = await claim_inbound_batch(
+                    aops_pool, other, incarnation=peer, deliverable_by_harness=True
+                )
+                assert command.content == "control"
+                [message] = await reserve_head_batch(
+                    replace(ctx, original_incarnation=peer), other, direct=True
+                )
+                assert message.content == "chat"
+        finally:
+            resume.set()
+    assert db_conn.execute(
+        "SELECT complete_position FROM runtime_source_watermarks WHERE binding_id=%s",
+        (source.binding.binding_id,),
+    ).fetchall() == [(0,)]
+    db_conn.commit()
+    assert await scanner.store.seal(owner, source, uuid4(), reduce=stage_refresh)
+    assert db_conn.execute(
+        "SELECT payload ? %s FROM inbound_messages WHERE id=%s",
+        (EXTERNAL_LATE_RECORD_CHECK, inbound),
+    ).fetchone() == (True,)
+    _assert_projected_input(db_conn, agent, inbound)
 
 
 @pytest.mark.parametrize("sealed_first", [False, True], ids=["ack-first", "seal-first"])
@@ -562,6 +659,7 @@ async def _recovery(
     *,
     handoff: SourceCut = ZERO_CUT,
     generation: int = 1,
+    prepare_timeline: TimelinePrepare | None = None,
 ) -> OwnerRecordRecovery:
     owner = ctx.original_incarnation
     assert owner is not None
@@ -569,7 +667,8 @@ async def _recovery(
         uuid4(), owner.agent_id, 0, _SESSION, "claude_code", _MACHINE, 0, generation
     )
     store = RecordStore(
-        pool, produce_timeline=RecordTimeline(UserDeliveryMode.PREFIX, UnreadRows())
+        pool,
+        produce_timeline=prepare_timeline or RecordTimeline(UserDeliveryMode.PREFIX, UnreadRows()),
     )
     assert await store.register(
         owner,

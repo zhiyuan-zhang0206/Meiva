@@ -17,6 +17,7 @@ from base.agents.runtime_events.usage import (
     UsageOrigin,
     external_turn_locator,
     freeze_usage,
+    stage_external_receipts,
     stage_receipt,
     usage_schema,
 )
@@ -36,7 +37,11 @@ from base.lm.pricing.usage_snapshot import UsagePricing
 from base.lm.usage import UsageOptions, log_usage_from_message
 from base.lm.usage.receipt import decode_receipt
 from base.log import logger
-from base.native_process.runtime_incarnation import RuntimeIncarnation, StaleIncarnationError
+from base.native_process.runtime_incarnation import (
+    RuntimeIncarnation,
+    RuntimeWriteLease,
+    StaleIncarnationError,
+)
 
 
 class _NativeEvidence(BaseModel):
@@ -102,35 +107,35 @@ async def stage_external_usage(
 ) -> ExternalUsageStage:
     lease = incarnation.write_lease
     try:
+        origin = None
+        locator = None
+        if lease is not None:
+            async with pool.connection() as conn:
+                if await usage_schema(conn):
+                    origin = _external_usage_origin(incarnation.agent_id, lease, outcome)
+                    if origin is None:
+                        return ExternalUsageStage.REJECTED
+                    locator = await external_turn_locator(conn, origin)
+        receipts = (
+            _prepare_receipts(origin, outcome, locator)
+            if origin is not None and locator is not None
+            else []
+        )
         async with async_write_transaction(pool) as conn:
             _ = await lock_runtime_writer(conn, incarnation)
-            if lease is None or not await usage_schema(conn):
+            if origin is None:
                 return ExternalUsageStage.COMPATIBILITY
-            if (
-                lease.epoch is None
-                or lease.harness == "meiva"
-                or (lease.session_id is not None and lease.session_id != outcome.session_id)
-            ):
-                return ExternalUsageStage.REJECTED
             present = await (
                 await conn.execute(
                     "SELECT 1 FROM agent_runtime_streams WHERE agent_id=%s AND active AND epoch=%s",
-                    (incarnation.agent_id, lease.epoch),
+                    (incarnation.agent_id, origin.epoch),
                 )
             ).fetchone()
             if present is None:
                 return ExternalUsageStage.COMPATIBILITY
-            if not outcome.session_id or outcome.generation <= 0:
-                return ExternalUsageStage.REJECTED
-            origin = UsageOrigin(
-                incarnation.agent_id,
-                lease.epoch,
-                lease.harness,
-                outcome.session_id,
-                str(outcome.generation),
-                outcome.turn_id,
-            )
-            await _stage_turn(conn, origin, outcome)
+            if locator != await external_turn_locator(conn, origin):
+                return ExternalUsageStage.DEFERRED
+            await stage_external_receipts(conn, receipts)
         return ExternalUsageStage.STAGED
     except StaleIncarnationError:
         return ExternalUsageStage.REJECTED
@@ -143,10 +148,26 @@ async def stage_external_usage(
         return ExternalUsageStage.DEFERRED
 
 
-async def _stage_turn[Row](
-    conn: AsyncConnection[Row], origin: UsageOrigin, outcome: ExternalUsageTurn
-) -> None:
-    prior_key, prior_pricing = await external_turn_locator(conn, origin)
+def _external_usage_origin(
+    agent_id: int, lease: RuntimeWriteLease, turn: ExternalUsageTurn
+) -> UsageOrigin | None:
+    if (
+        lease.epoch is None
+        or lease.harness == "meiva"
+        or (lease.session_id is not None and lease.session_id != turn.session_id)
+        or not turn.session_id
+        or turn.generation <= 0
+    ):
+        return None
+    return UsageOrigin(
+        agent_id, lease.epoch, lease.harness, turn.session_id, str(turn.generation), turn.turn_id
+    )
+
+
+def _prepare_receipts(
+    origin: UsageOrigin, outcome: ExternalUsageTurn, locator: tuple[str | None, str | None]
+) -> list[StagedUsage]:
+    prior_key, prior_pricing = locator
     key = outcome.record_key
     if key is not None and key.startswith("input:"):
         key = "input:" + wire_id(origin.harness, key.removeprefix("input:"))
@@ -157,6 +178,7 @@ async def _stage_turn[Row](
     record_key = prior_key or key
     pricing = prior_pricing or outcome.pricing
     snapshot = UsagePricing.decode(pricing) if pricing is not None else None
+    receipts: list[StagedUsage] = []
     for evidence in outcome.evidence:
         booked = evidence
         if (
@@ -172,8 +194,8 @@ async def _stage_turn[Row](
                 provider=snapshot.provider,
             )
             booked = replace(evidence, entry=snapshot.apply(entry))
-        frozen = freeze_usage(origin, booked, record_key=record_key, pricing=pricing)
-        _ = await stage_receipt(conn, frozen)
+        receipts.append(freeze_usage(origin, booked, record_key=record_key, pricing=pricing))
+    return receipts
 
 
 def recover_checkpoint_usage(

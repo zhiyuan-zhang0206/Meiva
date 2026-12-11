@@ -127,9 +127,14 @@ prepare-and-seal passes while source cuts or prefix checkpoints advance, so
 multi-chunk prefixes and sidecars converge in one recovery cycle instead of
 waiting across periodic wake intervals.
 
-The reader gathers observations outside the write transaction. The store first
-takes the current runtime writer's owner lock. It then checks the binding
-revision and source cut before passing new source facts to the supplied reducer.
+The reader gathers file observations outside the write transaction. The store
+also samples candidate facts, matches the bounded inbox window and projects
+the record before taking the writer's owner lock. The sample carries the
+ordered inbox row IDs and PostgreSQL row versions. The commit rechecks those
+versions, the projected candidate set and the stream scope. A changed sample
+defers the seal, leaving the source cut available to retry. After taking the
+owner lock the store validates the binding revision and source cut before
+passing new source facts to the supplied reducer.
 The reducer writes any settlement facts and effect intents on the same connection
 and returns the still-pending references it owns. The fact locator, pending
 references, seal receipt and cut commit together. Repeating the same seal ID and

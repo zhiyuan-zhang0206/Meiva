@@ -1,3 +1,4 @@
+import asyncio
 import json
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -205,6 +206,33 @@ async def reduce_without_effects(
     _conn: psycopg.AsyncConnection, _source: PreparedSource, _fresh: tuple[SourceCandidate, ...]
 ) -> tuple[str, ...]:
     return ()
+
+
+async def test_external_usage_locator_wait_does_not_hold_the_owner_row(
+    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database: Database
+) -> None:
+    case = await create_usage_case("claude_code", db_conn, aops_pool, database)
+    pending = UsageEvidence(case.call(0), USAGE_MODEL, UsageEvidenceStatus.PENDING)
+    outcome = ExternalUsageTurn(PROVIDER_SESSION, 7, "turn-2", (pending,), "turn:turn-2")
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+        with db_conn.transaction():
+            _ = db_conn.execute("LOCK agent_runtime_usage_receipts IN ACCESS EXCLUSIVE MODE")
+            task = tasks.create_task(stage_external_usage(aops_pool, case.incarnation, outcome))
+            while True:
+                _ = db_conn.execute("SELECT pg_stat_clear_snapshot()")
+                waiting = db_conn.execute(
+                    "SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' "
+                    "AND pg_backend_pid() = ANY(pg_blocking_pids(pid)) "
+                    "AND query LIKE '%%SELECT record_key,pricing FROM agent_runtime_usage_receipts%%'"
+                ).fetchone()
+                if waiting is not None:
+                    break
+                await asyncio.sleep(0.01)
+            assert not task.done()
+            _ = db_conn.execute(
+                "SELECT 1 FROM agents_meta WHERE id=%s FOR UPDATE NOWAIT", (case.agent,)
+            )
+        assert await task == ExternalUsageStage.STAGED
 
 
 async def _external_seal(pool: AsyncConnectionPool, case: UsageCase, record: Path) -> UUID:
