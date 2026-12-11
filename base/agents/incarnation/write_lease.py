@@ -1,5 +1,6 @@
 # meiva:link agent/ownership/README.md
 
+import sys
 from dataclasses import dataclass
 from typing import LiteralString
 from uuid import UUID
@@ -47,15 +48,26 @@ _OWNER_COMPATIBLE: LiteralString = (
     "(to_jsonb(m)->>'write_lease_id')::uuid AS lease_id, "
     "(to_jsonb(m)->>'runtime_activation_version')::int AS activation_version "
 )
-_OWNER_KEY: LiteralString = "FROM agents_meta m WHERE m.id = %s FOR UPDATE"
+# meiva:link base/db/docs/code-version-gate.md
+AGENT_LOCK_TARGET: LiteralString = (
+    "(SELECT %s::bigint WHERE set_config('application_name', "
+    "split_part(current_setting('application_name'), ' lock=', 1) || ' lock=' || %s, true) "
+    "IS NOT NULL)"
+)
+_OWNER_KEY: LiteralString = f"FROM agents_meta m WHERE m.id = {AGENT_LOCK_TARGET} FOR UPDATE"
+
+
+def owner_lock_label(agent_id: int, *, stacklevel: int = 1) -> str:
+    return f"{agent_id}:{sys._getframe(stacklevel).f_code.co_name}"
 
 
 async def lock_owner(
-    conn: WriteConnection, agent_id: int, *, expects_lease: bool = False
+    conn: WriteConnection, agent_id: int, *, expects_lease: bool = False, stacklevel: int = 1
 ) -> LockedOwner | None:
     field = _OWNER_ACTIVE if expects_lease else _OWNER_COMPATIBLE
+    label = owner_lock_label(agent_id, stacklevel=stacklevel + 1)
     async with conn.cursor(row_factory=class_row(LockedOwner)) as cur:
-        _ = await cur.execute(_OWNER_QUERY + field + _OWNER_KEY, (agent_id,))
+        _ = await cur.execute(_OWNER_QUERY + field + _OWNER_KEY, (agent_id, label))
         return await cur.fetchone()
 
 
@@ -133,8 +145,9 @@ async def matches_runtime_writer(
 def runtime_write_is_current_sync(conn: Connection, incarnation: RuntimeIncarnation) -> bool:
     lease = incarnation.write_lease
     field = _OWNER_COMPATIBLE if lease is None else _OWNER_ACTIVE
+    label = owner_lock_label(incarnation.agent_id, stacklevel=2)
     with conn.cursor(row_factory=class_row(LockedOwner)) as cur:
-        _ = cur.execute(_OWNER_QUERY + field + _OWNER_KEY, (incarnation.agent_id,))
+        _ = cur.execute(_OWNER_QUERY + field + _OWNER_KEY, (incarnation.agent_id, label))
         row = cur.fetchone()
     if row is None or not _matches_owner(incarnation, row):
         return False
@@ -147,10 +160,13 @@ def runtime_write_is_current_sync(conn: Connection, incarnation: RuntimeIncarnat
 
 
 async def lock_runtime_writer(
-    conn: WriteConnection, incarnation: RuntimeIncarnation
+    conn: WriteConnection, incarnation: RuntimeIncarnation, *, stacklevel: int = 1
 ) -> LockedOwner:
     row = await lock_owner(
-        conn, incarnation.agent_id, expects_lease=incarnation.write_lease is not None
+        conn,
+        incarnation.agent_id,
+        expects_lease=incarnation.write_lease is not None,
+        stacklevel=stacklevel + 1,
     )
     if row is not None and await matches_runtime_writer(conn, incarnation, row):
         return row
@@ -166,6 +182,7 @@ async def begin_locked_runtime_write(
     lease = incarnation.write_lease
     if lease is None:
         raise ValueError("a batched runtime write requires an admitted write lease")
+    label = owner_lock_label(incarnation.agent_id, stacklevel=2)
     async with AsyncClientCursor[LockedOwner | _Route](
         conn, row_factory=class_row(LockedOwner)
     ) as cur:
@@ -178,7 +195,7 @@ async def begin_locked_runtime_write(
             + _OWNER_KEY
             + "; "
             + _ROUTE_SQL,
-            (lock_timeout, incarnation.agent_id, incarnation.agent_id),
+            (lock_timeout, incarnation.agent_id, label, incarnation.agent_id),
         )
         for _ in range(_OWNER_RESULT_OFFSET):
             if not cur.nextset():
@@ -202,8 +219,10 @@ async def runtime_write_is_current(
     agent_id: int, incarnation: RuntimeIncarnation | None, conn: AsyncConnectionLike
 ) -> bool:
     if incarnation is None:
-        row = await lock_owner(conn, agent_id)
+        row = await lock_owner(conn, agent_id, stacklevel=2)
         return row is None or (not row.requires_lease and row.status != "held")
     _ = incarnation.require_agent(agent_id)
-    row = await lock_owner(conn, agent_id, expects_lease=incarnation.write_lease is not None)
+    row = await lock_owner(
+        conn, agent_id, expects_lease=incarnation.write_lease is not None, stacklevel=2
+    )
     return row is not None and await matches_runtime_writer(conn, incarnation, row)

@@ -54,7 +54,7 @@ class StaleSourceError(RuntimeError):
 
 
 async def current_writer(conn: AsyncConnection, incarnation: RuntimeIncarnation) -> None:
-    await lock_inbound_owner(conn, incarnation.agent_id, incarnation=incarnation)
+    await lock_inbound_owner(conn, incarnation.agent_id, incarnation=incarnation, stacklevel=3)
 
 
 async def require_writer(

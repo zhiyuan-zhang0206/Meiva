@@ -19,6 +19,13 @@ history. A tree that is neither raises `CodeVersionError`; nothing substitutes
 resolving the version at construction so a tree without git fails there, on the
 caller's thread. PgBouncer's `SHOW CLIENTS` lists these names.
 
+Runtime ownership transactions append ` lock=<agent-id>:<function>` to the
+backend's `application_name` before taking the agent row lock. Inspect
+`pg_stat_activity.application_name` for both the waiter and blocker during
+contention. The prefix identifies the process and code version. The suffix
+uses the numeric agent ID and a Python function name and lasts until the
+transaction ends.
+
 ## The session restore schedule
 
 `base/db/connections.py` runs the baseline-session restore on every pooled dial,

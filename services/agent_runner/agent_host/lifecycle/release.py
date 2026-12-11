@@ -9,6 +9,7 @@ from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 
 from base.agents.incarnation.visibility import set_visibility_async
+from base.agents.incarnation.write_lease import AGENT_LOCK_TARGET, owner_lock_label
 from base.agents.messages.inbound import PASSIVE_INBOUND_KEY
 from base.agents.messages.kwargs import NoteTag
 from base.agents.observation.harness_background import (
@@ -54,9 +55,9 @@ async def release_resources(
     async with async_write_transaction(pool) as conn:
         async with conn.cursor(row_factory=class_row(ReleaseTarget)) as cur:
             _ = await cur.execute(
-                "SELECT status, session_index FROM agents_meta "
-                "WHERE id = %s AND machine = %s FOR UPDATE",
-                (agent_id, machine),
+                "SELECT status, session_index FROM agents_meta "  # noqa: S608
+                f"WHERE id = {AGENT_LOCK_TARGET} AND machine = %s FOR UPDATE",
+                (agent_id, owner_lock_label(agent_id), machine),
             )
             target = await cur.fetchone()
         if target is None:

@@ -5,7 +5,10 @@ placement before writing the host boot as `runtime_owner` and keeping or minting
 the `runtime_generation`. A transferred placement requires a committed, ready,
 launched result for the current agent, machine and revision. The host checks the
 matching local ready marker under the same per-agent lock used by the transfer
-runner and holds that lock through admission commit. Lock contention leaves the
+runner and holds that lock through admission commit. It reads that marker and
+verifies sampled provider files before acquiring PostgreSQL locks. The
+transaction validates the placement and rechecks the sampled provider epoch
+and binding before activating the stream. Lock contention leaves the
 inbound for the next durable wake scan. Admission marks a turn running before it
 starts, so a subsequent transfer must wait for an eligible placement or drain the
 source host before sealing. Agents on the pre-transfer schema use their original

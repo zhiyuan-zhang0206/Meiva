@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -24,6 +25,11 @@ class ResidentAdmissionNeedsPreflightError(ValueError):
 class PreparedRecordActivation:
     bind: Callable[[AsyncConnectionLike, int, RuntimeWriteLease], Awaitable[None]]
     verify: Callable[[], None]
+
+
+async def verify_prepared_record(prepared: PreparedRecordActivation | None) -> None:
+    if prepared is not None:
+        await asyncio.to_thread(prepared.verify)
 
 
 async def activate_admitted_stream(

@@ -742,8 +742,6 @@ def _verify_files(
             item.matches() for item in verified
         )
     except (OSError, SourceUnprovenError) as exc:
-        raise AdmittedRecordChangedError(
-            "the external record changed before admission commit"
-        ) from exc
+        raise AdmittedRecordChangedError("the external record changed after sampling") from exc
     if not unchanged:
-        raise AdmittedRecordChangedError("the external record changed before admission commit")
+        raise AdmittedRecordChangedError("the external record changed after sampling")
