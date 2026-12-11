@@ -7,14 +7,16 @@ from typing import Literal, LiteralString
 
 import psycopg
 from psycopg import sql
+from pydantic import TypeAdapter
 
 from base.db.rows import query_one
 from base.db.transaction import ConnectionSource, write_transaction
 from base.deploy.schema.forward_apply import verify_forward_contract
 from base.deploy.schema.forward_markers import FORWARD_MIGRATIONS, RUNTIME_TRANSFER_MARKER
 from base.deploy.schema.migration_errors import MigrationFailed
+from base.host.boundary.json_values import is_object_dict
 from ops.agent_transfer.errors import WorkspaceTransferConflictError
-from ops.rpc_schemas.transfer import TransferAgentResponse
+from ops.rpc_schemas.transfer import HistoricalRecordMove, TransferAgentResponse
 
 
 @dataclass(frozen=True)
@@ -84,7 +86,18 @@ class TransferResult:
         return hashlib.sha256(json.dumps(envelope, separators=(",", ":")).encode()).hexdigest()
 
     def response(self) -> TransferAgentResponse:
-        return TransferAgentResponse.model_validate(self.receipt)
+        receipt = self.receipt
+        if is_object_dict(receipt):
+            receipt = {key: value for key, value in receipt.items() if key != "historical_moves"}
+        return TransferAgentResponse.model_validate(receipt)
+
+    def historical_moves(self) -> list[HistoricalRecordMove]:
+        receipt = self.receipt
+        if not is_object_dict(receipt):
+            return []
+        return TypeAdapter(list[HistoricalRecordMove]).validate_python(
+            receipt.get("historical_moves", [])
+        )
 
 
 _RESULT_COLUMNS: LiteralString = (

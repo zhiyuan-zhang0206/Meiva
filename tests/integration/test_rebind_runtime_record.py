@@ -13,7 +13,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool, ConnectionPool
 from pydantic import BaseModel
 
-from base.agents.history.runtime_locators import anchor_digest, source_key
+from base.agents.history.runtime_locators import TimelinePending, anchor_digest, source_key
 from base.agents.runtime_events.model import key_bytes
 from base.agents.runtime_events.pending_publication import (
     pending_publications,
@@ -37,7 +37,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import pr
 from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
     HostRecordRecovery,
 )
-from services.agent_runner.agent_host.scheduling.record_recovery.model import TimelinePending
 
 _SESSION = "moved-claude-session"
 _EMPTY = sha256(b"").hexdigest()

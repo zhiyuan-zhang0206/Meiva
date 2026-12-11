@@ -15,13 +15,12 @@ import hashlib
 import logging
 from dataclasses import replace
 from typing import Annotated, Literal
+from uuid import UUID
 
-import httpx
 import psycopg
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel
 
 from base import telemetry
 from base.api_contracts.agent_contract import Harness
@@ -32,8 +31,10 @@ from base.db.transaction import ConnectionSource, write_transaction
 from base.events.live.announce import publish_agent_updated
 from base.telemetry.audit_events import prepare_event_log, record_audit
 from gateway.agents.transfer.authority import Operation, reserve_operation
-from gateway.agents.transfer.dependencies import TransferDeps, transfer_deps
+from gateway.agents.transfer.bundle_store import HistoricalSource
+from gateway.agents.transfer.dependencies import TransferDeps, transfer_deps, transfer_principal
 from gateway.agents.transfer.harness_precheck import validate_agent_transfer_harness
+from gateway.agents.transfer.history_repair import router as history_repair_router
 from gateway.agents.transfer.rows import (
     AgentMetaRow,
     LifecycleRow,
@@ -57,16 +58,23 @@ from gateway.agents.transfer.transfer_plan import (
     evaluate_precheck,
     verify_cutover_cas,
 )
-from gateway.http.auth.request_principal import AuthPrincipal
+from gateway.agents.transfer.transport import (
+    IMPORT_TIMEOUT_S,
+    dispatch_transfer,
+    fetch_source_export,
+    fetch_source_history_part,
+    import_timeout_for_history,
+    source_url,
+)
 from ops.agent_transfer import (
     WorkspaceTransferBundleRequiredError,
     WorkspaceTransferConflictError,
     WorkspaceTransferCorruptError,
     WorkspaceTransferLimits,
     WorkspaceTransferTooLargeError,
-    check_bundle_stream_size,
     decode_bundle,
 )
+from ops.agent_transfer.history import publish_historical_moves
 from ops.agent_transfer.results import (
     TransferResult,
     TransferSchemaUnavailableError,
@@ -75,9 +83,7 @@ from ops.agent_transfer.results import (
     require_no_claim,
     require_result,
 )
-from ops.cluster.rpc import ClusterOpFailed, ClusterOpUnreachable
 from ops.rpc_schemas import (
-    OpKind,
     TransferAgentRequest,
     TransferAgentResponse,
     WorkspaceBundleManifest,
@@ -88,14 +94,16 @@ from ops.rpc_schemas import (
     WorkspaceTransferImportResult,
     WorkspaceTransferPreparePayload,
 )
-from ops.rpc_schemas.transfer import WorkspaceTransferLaunchPayload, WorkspaceTransferSealPayload
+from ops.rpc_schemas.transfer import (
+    HistoryFileKind,
+    WorkspaceTransferLaunchPayload,
+    WorkspaceTransferSealPayload,
+)
 
 router = APIRouter()
+router.include_router(history_repair_router)
 _log = logging.getLogger(__name__)
 
-_PREPARE_TIMEOUT_S = 15.0
-_EXPORT_TIMEOUT_S = 90.0
-_IMPORT_TIMEOUT_S = 90.0
 _LONG_STEP_RETRIES = 1
 
 
@@ -215,39 +223,6 @@ def _verify_reserved_idle_source(pool: ConnectionSource, ticket: TransferResult)
             raise HTTPException(activity_refusal.status_code, activity_refusal.detail)
 
 
-async def _fetch_source_export(
-    source_ops_url: str,
-    export_req: WorkspaceExportRequest,
-    headers: dict[str, str],
-    *,
-    limits: WorkspaceTransferLimits,
-) -> bytes:
-    url = f"{source_ops_url.rstrip('/')}/workspace/export"
-    try:
-        async with (
-            httpx.AsyncClient(
-                timeout=httpx.Timeout(_EXPORT_TIMEOUT_S, connect=5.0), trust_env=False
-            ) as client,
-            client.stream(
-                "POST", url, json=export_req.model_dump(mode="json"), headers=headers
-            ) as response,
-        ):
-            if response.status_code != 200:
-                raw_err = (await response.aread()).decode("utf-8", errors="replace").strip()
-                detail = raw_err or f"source workspace export returned HTTP {response.status_code}"
-                status = response.status_code if response.status_code in (409, 413, 422) else 503
-                raise HTTPException(status, detail)
-            buf = bytearray()
-            async for chunk in response.aiter_bytes():
-                buf.extend(chunk)
-                check_bundle_stream_size(len(buf), limits=limits)
-            return bytes(buf)
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            503, f"source machine failed to export workspace at {url}: {exc}"
-        ) from exc
-
-
 def _decode_and_digest_bundle(
     bundle_bytes: bytes,
     *,
@@ -338,6 +313,13 @@ def commit_cutover_blocking(
             )
 
         receipt = ticket.response()
+        _ = publish_historical_moves(
+            conn,
+            agent_id=agent_id,
+            from_machine=ticket.from_machine,
+            to_machine=ticket.to_machine,
+            moves=ticket.historical_moves(),
+        )
         conn.execute(
             "UPDATE runtime_transfer_results SET state = 'COMMITTED' WHERE transfer_id = %s",
             (ticket.transfer_id,),
@@ -371,35 +353,6 @@ def commit_cutover_blocking(
     return committed, prepared_event
 
 
-async def _dispatch_transfer(
-    deps: TransferDeps,
-    kind: OpKind,
-    machine: str,
-    payload: BaseModel,
-    *,
-    timeout_s: float = _PREPARE_TIMEOUT_S,
-    retries: int = 0,
-) -> dict[str, object]:
-    try:
-        return await deps.rpc.dispatch_to_machine(
-            deps.db,
-            target_machine=machine,
-            kind=kind,
-            payload=payload.model_dump(mode="json"),
-            timeout_s=timeout_s,
-            retries=retries,
-        )
-    except ClusterOpUnreachable as exc:
-        raise HTTPException(503, f"Transfer {kind} on {machine!r} is unreachable: {exc}") from exc
-    except ClusterOpFailed as exc:
-        reason = exc.result.get("reason")
-        detail = str(exc.result.get("error") or f"Transfer {kind} failed on {machine!r}")
-        if reason == WorkspaceTransferBundleRequiredError.reason:
-            raise WorkspaceTransferBundleRequiredError(detail) from exc
-        status = {"transfer_too_large": 413, "transfer_conflict": 409}.get(str(reason), 502)
-        raise HTTPException(status, detail) from exc
-
-
 async def _cleanup_best_effort(
     deps: TransferDeps,
     ticket: TransferResult,
@@ -407,7 +360,7 @@ async def _cleanup_best_effort(
 ) -> bool:
     try:
         if ticket.state == "ABORTED":
-            await _dispatch_transfer(
+            await dispatch_transfer(
                 deps,
                 "workspace_transfer_abort",
                 ticket.to_machine,
@@ -416,7 +369,7 @@ async def _cleanup_best_effort(
                 ),
             )
         else:
-            await _dispatch_transfer(
+            await dispatch_transfer(
                 deps,
                 "workspace_transfer_finalize",
                 ticket.from_machine if role == "source" else ticket.to_machine,
@@ -432,14 +385,6 @@ async def _cleanup_best_effort(
     return True
 
 
-def _source_url(pool: ConnectionSource, machine: str) -> str:
-    with pool.connection() as conn:
-        facts = _query_machine_facts(conn, machine)
-    if facts is None or facts.stopped or not facts.gateway_url:
-        raise HTTPException(503, f"Source machine {machine!r} has no reachable ops URL")
-    return facts.gateway_url
-
-
 async def _prepare_cutover(
     deps: TransferDeps,
     ticket: TransferResult,
@@ -450,7 +395,7 @@ async def _prepare_cutover(
         if ticket.source_digest is None:
             raise CutoverConflictError("Staging claim has no sealed source digest")
         try:
-            _ = await _dispatch_transfer(
+            _ = await dispatch_transfer(
                 deps,
                 "workspace_transfer_import",
                 ticket.to_machine,
@@ -460,7 +405,7 @@ async def _prepare_cutover(
                     bundle_bytes=0,
                     bundle_sha256=ticket.source_digest,
                 ),
-                timeout_s=_IMPORT_TIMEOUT_S,
+                timeout_s=IMPORT_TIMEOUT_S,
                 retries=_LONG_STEP_RETRIES,
             )
         except WorkspaceTransferBundleRequiredError:
@@ -470,7 +415,7 @@ async def _prepare_cutover(
         return
     if not ticket.sealed or ticket.action == "seal":
         await asyncio.to_thread(_verify_reserved_idle_source, deps.db_pool, ticket)
-        await _dispatch_transfer(
+        await dispatch_transfer(
             deps,
             "workspace_transfer_seal",
             ticket.from_machine,
@@ -479,7 +424,7 @@ async def _prepare_cutover(
             ),
         )
     if not ticket.target_prepared or ticket.action == "prepare":
-        await _dispatch_transfer(
+        await dispatch_transfer(
             deps,
             "workspace_transfer_prepare",
             ticket.to_machine,
@@ -490,9 +435,9 @@ async def _prepare_cutover(
 
 async def _stage_source_export(deps: TransferDeps, ticket: TransferResult) -> None:
     agent_id, transfer_id = ticket.agent_id, ticket.transfer_id
-    source_url = await asyncio.to_thread(_source_url, deps.db_pool, ticket.from_machine)
-    bundle = await _fetch_source_export(
-        source_url,
+    url = await asyncio.to_thread(source_url, deps.db_pool, ticket.from_machine)
+    bundle = await fetch_source_export(
+        url,
         WorkspaceExportRequest(agent_id=agent_id, transfer_id=transfer_id),
         gateway_auth_headers(deps.access),
         limits=deps.limits,
@@ -506,8 +451,9 @@ async def _stage_source_export(deps: TransferDeps, ticket: TransferResult) -> No
     )
     if ticket.source_digest is not None and digest != ticket.source_digest:
         raise CutoverConflictError("Source export does not match the sealed digest")
-    with deps.bundles.stage(transfer_id, bundle):
-        raw = await _dispatch_transfer(
+    history = HistoricalSource(agent_id, url, tuple(manifest.historical_records))
+    with deps.bundles.stage(transfer_id, bundle, history=history):
+        raw = await dispatch_transfer(
             deps,
             "workspace_transfer_import",
             ticket.to_machine,
@@ -518,7 +464,7 @@ async def _stage_source_export(deps: TransferDeps, ticket: TransferResult) -> No
                 bundle_bytes=len(bundle),
                 bundle_sha256=digest,
             ),
-            timeout_s=_IMPORT_TIMEOUT_S,
+            timeout_s=import_timeout_for_history(manifest.historical_records),
             retries=_LONG_STEP_RETRIES,
         )
     imported = WorkspaceTransferImportResult.model_validate(raw)
@@ -554,17 +500,17 @@ async def _complete_committed(
     try:
         if not ticket.ready or ticket.action == "ready":
             if ticket.action != "ready":
-                await _dispatch_transfer(
+                await dispatch_transfer(
                     deps,
                     "workspace_transfer_promote",
                     ticket.to_machine,
                     payload,
-                    timeout_s=_IMPORT_TIMEOUT_S,
+                    timeout_s=IMPORT_TIMEOUT_S,
                     retries=_LONG_STEP_RETRIES,
                 )
-            await _dispatch_transfer(deps, "workspace_transfer_ready", ticket.to_machine, payload)
+            await dispatch_transfer(deps, "workspace_transfer_ready", ticket.to_machine, payload)
         if not ticket.launched or ticket.action == "launch":
-            await _dispatch_transfer(
+            await dispatch_transfer(
                 deps,
                 "workspace_transfer_launch",
                 ticket.to_machine,
@@ -618,6 +564,11 @@ async def _resolve_prepared(
             ticket=ticket,
             body=body,
         )
+    except WorkspaceTransferBundleRequiredError as exc:
+        raise HTTPException(
+            503,
+            f"Transfer {ticket.transfer_id} is waiting for its bundle. Retry with the same operation key.",
+        ) from exc
     except Exception as exc:
         try:
             result = await asyncio.to_thread(recover_cutover_result, deps.db_pool, ticket)
@@ -720,13 +671,6 @@ async def execute_agent_transfer(
         return await _complete_committed(deps, ticket, body)
 
 
-def _principal(request: Request) -> str:
-    principal = getattr(request.state, "auth_principal", None)
-    if not isinstance(principal, AuthPrincipal):
-        raise HTTPException(403, "Transfer requires an authenticated principal")
-    return f"{principal.kind}:{principal.subject}"
-
-
 @router.get("/api/internal/agent-transfers/{transfer_id}/bundle", include_in_schema=False)
 async def get_staged_transfer_bundle(
     transfer_id: Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")],
@@ -736,6 +680,27 @@ async def get_staged_transfer_bundle(
     content = bundles.get(transfer_id)
     if content is None:
         raise HTTPException(404, "staged transfer bundle not found")
+    return Response(content=content, media_type="application/octet-stream")
+
+
+@router.get(
+    "/api/internal/agent-transfers/{transfer_id}/history/{binding}/{kind}/{index}",
+    include_in_schema=False,
+)
+async def get_staged_history_part(
+    transfer_id: Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")],
+    binding: UUID,
+    kind: HistoryFileKind,
+    index: int,
+    request: Request,
+) -> Response:
+    deps = transfer_deps(request)
+    history = deps.bundles.history(transfer_id)
+    if history is None or (part := history.part(binding, kind, index)) is None:
+        raise HTTPException(404, "Historical part is outside the staged transfer")
+    content = await fetch_source_history_part(
+        history.url, history.agent_id, transfer_id, part, gateway_auth_headers(deps.access)
+    )
     return Response(content=content, media_type="application/octet-stream")
 
 
@@ -756,7 +721,7 @@ async def post_agent_transfer(
     at: str | None = Query(default=None, include_in_schema=False),
 ) -> TransferAgentResponse | JSONResponse:
     deps = transfer_deps(request)
-    principal = _principal(request)
+    principal = transfer_principal(request)
     if at is None:
         return await execute_agent_transfer(deps, agent_id=agent_id, body=body, principal=principal)
     receipt = await schedule_transfer(
@@ -780,7 +745,10 @@ async def scheduled_transfer_attempt(
 
     async def execute() -> object:
         return await execute_agent_transfer(
-            transfer_deps(request), agent_id=agent_id, body=body, principal=_principal(request)
+            transfer_deps(request),
+            agent_id=agent_id,
+            body=body,
+            principal=transfer_principal(request),
         )
 
     return await single_attempt(

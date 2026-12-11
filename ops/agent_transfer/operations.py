@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Protocol
+from uuid import UUID
 
 import httpx
 from psycopg.types.json import Jsonb
@@ -41,6 +42,13 @@ from base.db.transaction import write_transaction
 from base.events.live.bus import EventBus
 from base.host.net.http_dial import get as http_get
 from base.lm.harness.registry import FileSessionRegistry
+from ops.agent_transfer.active_record import (
+    active_record_move,
+    discard_record_stage,
+    finish_record_continuation,
+    install_record_continuation,
+    prepare_current_record,
+)
 from ops.agent_transfer.archive_io import (
     import_preparation_journal,
     pack_workspace,
@@ -49,6 +57,7 @@ from ops.agent_transfer.archive_io import (
     retire_source_workspace,
 )
 from ops.agent_transfer.budget import WorkspaceTransferLimits, check_bundle_stream_size
+from ops.agent_transfer.bundle_plan import decode_bundle, encode_bundle
 from ops.agent_transfer.claims import TransferAction, action_claim
 from ops.agent_transfer.errors import (
     WorkspaceTransferBundleRequiredError,
@@ -60,8 +69,17 @@ from ops.agent_transfer.harness_transfer import (
     collect_harness_transfers,
     verify_target_harness_storage,
 )
+from ops.agent_transfer.history import (
+    collect_historical_records,
+    historical_sources,
+    publish_historical_moves,
+    read_historical_part,
+    stage_historical_records,
+    verify_staged_history,
+)
+from ops.agent_transfer.history_parts import fetch_history_part
 from ops.agent_transfer.local_generation import LockedWorkspaceGeneration, lock_workspace_generation
-from ops.agent_transfer.results import TransferResult, lock_placement
+from ops.agent_transfer.results import TransferResult, lock_placement, require_no_claim
 from ops.cluster_status import ShellCleanup, agent_shell_sessions, kill_agent_shells, kill_shell
 from ops.lifecycle.hosted_turn import (
     LocalAgentHost,
@@ -69,7 +87,10 @@ from ops.lifecycle.hosted_turn import (
     drain_transfer_source,
 )
 from ops.rpc_schemas.transfer import (
+    HistoricalRecordMove,
+    HistoryRepairTarget,
     TransferAgentResponse,
+    WorkspaceBundleManifest,
     WorkspaceExportRequest,
     WorkspaceTransferAbortPayload,
     WorkspaceTransferAbortResult,
@@ -180,15 +201,30 @@ def _pack_source_export(
             "Workspace export requires an atomic shell fence; "
             "the retained PTY daemon does not support it"
         )
+    with pool.connection() as conn:
+        sources = historical_sources(conn, request.agent_id, local_machine)
     harness_transfers, not_transferred = collect_harness_transfers(
-        home=home, agent_id=request.agent_id, current_harness=fence.harness
+        home=home,
+        agent_id=request.agent_id,
+        current_harness=fence.harness,
+        indexed_history=frozenset((source.harness, source.session_id) for source in sources),
+        indexed_active_claude=next(
+            (source.session_id for source in sources if source.active_claude_epoch is not None),
+            None,
+        ),
     )
-    if fence.fork_harness is not None and not any(
-        transfer.harness == fence.fork_harness and transfer.files for transfer in harness_transfers
+    if (
+        fence.fork_harness is not None
+        and not any(source.harness == fence.fork_harness for source in sources)
+        and not any(
+            transfer.harness == fence.fork_harness and transfer.files
+            for transfer in harness_transfers
+        )
     ):
         raise WorkspaceTransferConflictError(
             "An external fork transfer must carry its bound provider transcript"
         )
+    history = collect_historical_records(sources)
     _manifest, stream = pack_workspace(
         home=home,
         agent_id=request.agent_id,
@@ -198,6 +234,7 @@ def _pack_source_export(
         limits=limits,
         harness_transfers=harness_transfers,
         harnesses_not_transferred=not_transferred,
+        historical_records=history,
     )
     if _verify_export_fence(pool, request, local_machine=local_machine) != fence:
         raise WorkspaceTransferConflictError("Source shell cut changed during export")
@@ -272,6 +309,12 @@ def export_workspace_bundle(
     limits: WorkspaceTransferLimits,
     fence_shells: _FenceShells = kill_agent_shells,
 ) -> bytes:
+    if request.history_part is not None:
+        with pool.connection() as conn:
+            sources = historical_sources(conn, request.agent_id, local_machine)
+        return read_historical_part(sources, request.history_part)
+    if request.repair_history:
+        return _export_history_repair(pool, request, machine=local_machine, limits=limits)
     runner = TransferRunner(pool, local_machine, home)
     with runner.claim(request, "export") as (local, ticket):
         if not ticket.sealed:
@@ -382,6 +425,10 @@ def import_workspace_op(
     access: GatewayAccess,
     limits: WorkspaceTransferLimits,
 ) -> WorkspaceTransferImportResult:
+    if payload.history_repair is not None:
+        return _import_history_repair(
+            payload, payload.history_repair, runner=runner, access=access, limits=limits
+        )
     with runner.claim(payload, "stage") as (local, ticket):
         digest = payload.bundle_sha256
         if ticket.source_digest != digest or ticket.source_cut is None:
@@ -389,6 +436,15 @@ def import_workspace_op(
                 "Bundle digest does not match the sealed source cut"
             )
         manifest = local.staged_manifest(ticket.transfer_id, digest=digest, limits=limits)
+        if ticket.staging_digest == ticket.bound_staging_digest():
+            verify_staged_history(runner.home, manifest, ticket.historical_moves())
+            saved = ticket.response()
+            return WorkspaceTransferImportResult(
+                machine=runner.machine,
+                workspace_dir=str(local.workspace),
+                files_transferred=saved.files_transferred,
+                bytes_transferred=saved.bytes_transferred,
+            )
         if manifest is None:
             manifest = local.stage(
                 ticket.transfer_id,
@@ -413,6 +469,21 @@ def import_workspace_op(
             ),
             harnesses_not_transferred=manifest.harnesses_not_transferred,
         )
+        moves = stage_historical_records(
+            runner.home,
+            payload.transfer_id,
+            manifest.historical_records,
+            partial(fetch_history_part, payload.transfer_id, access, timeout=_FETCH_TIMEOUT_S),
+        )
+        moves = prepare_current_record(
+            runner.pool, runner.home, payload.agent_id, moves, manifest.harness_transfers
+        )
+        if (current := active_record_move(moves)) is not None:
+            install_record_continuation(
+                current, ticket.transfer_id, provider_home=runner.home.parent
+            )
+        staged_receipt = receipt.model_dump(mode="json")
+        staged_receipt["historical_moves"] = [move.model_dump(mode="json") for move in moves]
         with write_transaction(runner.pool) as conn:
             lock_placement(conn, payload.agent_id)
             conn.execute(
@@ -420,7 +491,7 @@ def import_workspace_op(
                 "harnesses = %s WHERE transfer_id = %s",
                 (
                     ticket.bound_staging_digest(),
-                    Jsonb(receipt.model_dump(mode="json")),
+                    Jsonb(staged_receipt),
                     [
                         record.harness
                         for record in manifest.harness_transfers
@@ -476,6 +547,8 @@ def promote_workspace_op(
                 )
                 local.record_harness(ticket.transfer_id, harness_transfer.harness)
         import_preparation_journal(runner.home, manifest)
+        if (current := active_record_move(ticket.historical_moves())) is not None:
+            finish_record_continuation(current, ticket.transfer_id)
         local.mark_ready(ticket.transfer_id)
 
 
@@ -583,8 +656,127 @@ def abort_transfer_op(
 ) -> WorkspaceTransferAbortResult:
     with runner.claim(payload, "abort") as (local, ticket):
         if ticket.source_digest is not None:
-            _ = local.staged_manifest(
+            manifest = local.staged_manifest(
                 ticket.transfer_id, digest=ticket.source_digest, limits=limits
             )
+            if manifest is not None:
+                discard_record_stage(runner.home, manifest)
         local.abort(ticket.transfer_id)
     return WorkspaceTransferAbortResult(machine=runner.machine, restored_previous=False)
+
+
+def _export_history_repair(
+    pool: ConnectionPool,
+    request: WorkspaceExportRequest,
+    *,
+    machine: str,
+    limits: WorkspaceTransferLimits,
+) -> bytes:
+    with pool.connection() as conn:
+        if (
+            conn.execute(
+                "SELECT 1 FROM agents_meta WHERE id=%s AND machine<>%s",
+                (request.agent_id, machine),
+            ).fetchone()
+            is None
+        ):
+            raise WorkspaceTransferConflictError("History repair requires a former source machine")
+        sources = historical_sources(conn, request.agent_id, machine)
+    snapshots = collect_historical_records(sources)
+    manifest = WorkspaceBundleManifest(
+        agent_id=request.agent_id,
+        transfer_id=request.transfer_id,
+        source_machine=machine,
+        entries=[],
+        files_count=0,
+        total_file_bytes=0,
+        tar_bytes=0,
+        tar_sha256=hashlib.sha256(b"").hexdigest(),
+        historical_records=snapshots,
+    )
+    return encode_bundle(manifest, b"", limits=limits)
+
+
+def _import_history_repair(
+    payload: WorkspaceTransferImportPayload,
+    repair: HistoryRepairTarget,
+    *,
+    runner: TransferRunner,
+    access: GatewayAccess,
+    limits: WorkspaceTransferLimits,
+) -> WorkspaceTransferImportResult:
+    bundle = _fetch_bundle(payload, access, limits)
+    if hashlib.sha256(bundle).hexdigest() != payload.bundle_sha256:
+        raise WorkspaceTransferCorruptError("History repair bundle digest changed")
+    manifest, tar = decode_bundle(
+        bundle,
+        expected_agent_id=payload.agent_id,
+        expected_transfer_id=payload.transfer_id,
+        limits=limits,
+    )
+    if (
+        manifest.source_machine != repair.from_machine
+        or repair.from_machine == runner.machine
+        or tar
+        or manifest.entries
+        or manifest.harness_transfers
+        or manifest.preparation_journal
+    ):
+        raise WorkspaceTransferCorruptError("History repair bundle has unexpected content")
+    with lock_workspace_generation(home=runner.home, agent_id=payload.agent_id) as local:
+        with runner.pool.connection() as conn:
+            sources = historical_sources(conn, payload.agent_id, repair.from_machine)
+        moved = []
+        if sources:
+            if sources != [snapshot.source for snapshot in manifest.historical_records]:
+                raise WorkspaceTransferConflictError(
+                    "Historical record bindings changed during copy"
+                )
+            moves = stage_historical_records(
+                runner.home,
+                payload.transfer_id,
+                manifest.historical_records,
+                partial(fetch_history_part, payload.transfer_id, access, timeout=_FETCH_TIMEOUT_S),
+            )
+            moves = prepare_current_record(runner.pool, runner.home, payload.agent_id, moves, None)
+            moved = _publish_history_repair(runner, payload.agent_id, repair, moves)
+        return WorkspaceTransferImportResult(
+            machine=runner.machine,
+            workspace_dir=str(local.workspace),
+            files_transferred=0,
+            bytes_transferred=0,
+            historical_bindings=moved,
+        )
+
+
+def _publish_history_repair(
+    runner: TransferRunner,
+    agent_id: int,
+    repair: HistoryRepairTarget,
+    moves: list[HistoricalRecordMove],
+) -> list[UUID]:
+    with write_transaction(runner.pool) as conn:
+        placement = lock_placement(conn, agent_id)
+        if (
+            placement.machine != runner.machine
+            or placement.transfer_revision != repair.placement_revision
+        ):
+            raise WorkspaceTransferConflictError("Agent placement changed during history repair")
+        require_no_claim(conn, agent_id)
+        if active_record_move(moves) is not None and placement.status != AgentStatus.IDLING:
+            raise WorkspaceTransferConflictError("Active record repair requires an idle agent")
+        if (
+            conn.execute(
+                "SELECT 1 FROM runtime_transfer_results WHERE agent_id=%s AND state='PREPARED'",
+                (agent_id,),
+            ).fetchone()
+            is not None
+        ):
+            raise WorkspaceTransferConflictError("Agent transfer is in progress")
+        return publish_historical_moves(
+            conn,
+            agent_id=agent_id,
+            from_machine=repair.from_machine,
+            to_machine=runner.machine,
+            moves=moves,
+        )

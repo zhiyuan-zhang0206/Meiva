@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from base.agents.messages.envelope import validate_source
 from base.api_contracts.caller_identity import CallerIdentity, is_caller_source
@@ -72,6 +73,23 @@ class TransferAgentResponse(BaseModel):
     transfer_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
+HISTORY_PART_BYTES = 4 * 1024 * 1024
+HISTORY_FILE_BYTES = 8 * 1024**3
+HISTORY_TRANSFER_BYTES = 16 * 1024**3
+type HistorySHA256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+type HistoryFileKind = Literal["record", "timing", "input_ledger", "input_locations"]
+
+
+class HistoryPartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    binding_id: UUID
+    kind: HistoryFileKind
+    index: int = Field(ge=0, lt=HISTORY_FILE_BYTES // HISTORY_PART_BYTES)
+    size: int = Field(gt=0, le=HISTORY_PART_BYTES)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 # meiva:note
 # Tiny JSON request body (`< 1 KiB`, inside the 64 KiB `agent-ops` body limit) sent by the gateway
 # to `POST /workspace/export` on the source runner. Carries agent_id and transfer_id so the source
@@ -82,6 +100,8 @@ class WorkspaceExportRequest(BaseModel):
 
     agent_id: int = Field(gt=0)
     transfer_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    repair_history: bool = False
+    history_part: HistoryPartRequest | None = None
 
 
 # meiva:note
@@ -135,6 +155,127 @@ class PreparationJournalFile(BaseModel):
     content_b64: str
 
 
+class HistoricalRecordSource(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    binding_id: UUID
+    revision: int
+    harness: Literal["claude_code", "codex", "antigravity"]
+    session_id: str
+    record_revision: str
+    locator: str
+    epoch_start: int = Field(ge=0)
+    start_anchor_digest: str
+    handoff_end: int = Field(ge=0)
+    handoff_anchor_digest: str
+    complete_position: int = Field(ge=0)
+    anchor_digest: str
+    range_end: int | None = Field(default=None, ge=0)
+    end_anchor_digest: str | None = None
+    clone_floor_ref: str | None
+    timing_locator: str | None
+    input_locator: str | None
+    active_claude_epoch: int | None = Field(default=None, ge=0)
+    placement_revision: int = Field(default=0, ge=0)
+    process_generation: int = Field(default=0, ge=0)
+    pending_refs: tuple[str, ...] = ()
+    settled_keys: tuple[str, ...] = ()
+
+
+class HistoricalFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    size: int = Field(ge=0, le=HISTORY_FILE_BYTES)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    parts: tuple[HistorySHA256, ...] = Field(max_length=HISTORY_FILE_BYTES // HISTORY_PART_BYTES)
+
+    @model_validator(mode="after")
+    def _part_count(self) -> HistoricalFile:
+        if len(self.parts) != (self.size + HISTORY_PART_BYTES - 1) // HISTORY_PART_BYTES:
+            raise ValueError("Historical manifest part count disagrees with length")
+        return self
+
+    def part(self, binding: UUID, kind: HistoryFileKind, index: int) -> HistoryPartRequest:
+        return HistoryPartRequest(
+            binding_id=binding,
+            kind=kind,
+            index=index,
+            size=min(HISTORY_PART_BYTES, self.size - index * HISTORY_PART_BYTES),
+            sha256=self.parts[index],
+        )
+
+
+class HistoricalRecordSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: HistoricalRecordSource
+    files: dict[HistoryFileKind, HistoricalFile]
+    compressed: bool = False
+    fork_floor: int | None = None
+
+    @model_validator(mode="after")
+    def _record_required(self) -> HistoricalRecordSnapshot:
+        if "record" not in self.files:
+            raise ValueError("Historical snapshot must name its main record")
+        return self
+
+
+class RecordSourceCut(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    position: int = Field(ge=0)
+    ordinal: int = Field(ge=0)
+    anchor_digest: HistorySHA256
+
+
+class RecordContinuation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    locator: str
+    new_binding: UUID
+    start: RecordSourceCut
+    complete: RecordSourceCut
+    pending_refs: tuple[str, ...]
+    live_sha256: HistorySHA256 | None = None
+    file_stamp: tuple[int, int, int, int, int] | None = None
+    process_generation: int = Field(ge=0)
+
+
+class HistoricalRecordMove(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: HistoricalRecordSource
+    locator: str
+    clone_floor_ref: str | None
+    timing_locator: str | None
+    input_locator: str | None
+    record_sha256: HistorySHA256
+    continuation: RecordContinuation | None = None
+
+
+class HistoryRepairRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    from_machine: str = Field(min_length=1, max_length=64)
+    dry_run: bool = False
+
+
+class HistoryRepairResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    from_machine: str
+    to_machine: str
+    bindings: list[UUID]
+    dry_run: bool
+
+
+class HistoryRepairTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    from_machine: str = Field(min_length=1, max_length=64)
+    placement_revision: int = Field(ge=0)
+
+
 class WorkspaceBundleManifest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -152,6 +293,9 @@ class WorkspaceBundleManifest(BaseModel):
         default_factory=list[HarnessTransferPayload]
     )
     harnesses_not_transferred: list[str] = Field(default_factory=list[str])
+    historical_records: list[HistoricalRecordSnapshot] = Field(
+        default_factory=list[HistoricalRecordSnapshot]
+    )
     preparation_journal: list[PreparationJournalFile] = Field(
         default_factory=list[PreparationJournalFile]
     )
@@ -180,6 +324,7 @@ class WorkspaceTransferImportPayload(BaseModel):
     bundle_path: str | None = Field(default=None, min_length=1)
     bundle_bytes: int = Field(ge=0)
     bundle_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    history_repair: HistoryRepairTarget | None = None
 
 
 class WorkspaceTransferImportResult(BaseModel):
@@ -189,6 +334,7 @@ class WorkspaceTransferImportResult(BaseModel):
     workspace_dir: str
     files_transferred: int
     bytes_transferred: int
+    historical_bindings: list[UUID] = Field(default_factory=list[UUID])
 
 
 class WorkspaceTransferFinalizePayload(BaseModel):

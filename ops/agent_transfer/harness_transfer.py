@@ -61,12 +61,13 @@ def _collect_claude_files(
     extra: dict[str, object],
     *,
     history_only: bool,
+    indexed_record: bool,
 ) -> None:
     from_slug = claude_project_slug(from_cwd)
     extra["from_slug"] = from_slug
     claude_projects_dir = u_home / ".claude" / "projects" / from_slug
     transcript_file = claude_projects_dir / f"{session_id}.jsonl"
-    if transcript_file.is_file():
+    if not indexed_record and transcript_file.is_file():
         try:
             files.append(
                 HarnessTransferFile(
@@ -291,6 +292,8 @@ def collect_harness_transfers(
     home: Path,
     agent_id: int,
     current_harness: str,
+    indexed_history: frozenset[tuple[str, str]] = frozenset(),
+    indexed_active_claude: str | None = None,
     user_home: Path | None = None,
 ) -> tuple[list[HarnessTransferPayload], list[str]]:
     try:
@@ -304,7 +307,17 @@ def collect_harness_transfers(
     left_behind: list[str] = []
     for record in records:
         history_only = record.harness != current_harness
-        payload = _collect_one(record, home=home, u_home=u_home, history_only=history_only)
+        if history_only and (record.harness, record.session_id) in indexed_history:
+            left_behind.append(record.harness)
+            continue
+        payload = _collect_one(
+            record,
+            home=home,
+            u_home=u_home,
+            history_only=history_only,
+            indexed_record=record.harness == "claude_code"
+            and record.session_id == indexed_active_claude,
+        )
         if payload is None or history_only:
             left_behind.append(record.harness)
         if payload is not None:
@@ -316,7 +329,7 @@ _TRANSFERABLE = ("claude_code", "antigravity", "codex")
 
 
 def _collect_one(
-    record: SessionRecord, *, home: Path, u_home: Path, history_only: bool
+    record: SessionRecord, *, home: Path, u_home: Path, history_only: bool, indexed_record: bool
 ) -> HarnessTransferPayload | None:
     if record.harness not in _TRANSFERABLE or not record.session_id:
         return None
@@ -329,7 +342,13 @@ def _collect_one(
     extra: dict[str, object] = {}
     if record.harness == "claude_code":
         _collect_claude_files(
-            u_home, from_cwd, record.session_id, files, extra, history_only=history_only
+            u_home,
+            from_cwd,
+            record.session_id,
+            files,
+            extra,
+            history_only=history_only,
+            indexed_record=indexed_record,
         )
     elif record.harness == "antigravity":
         collect_antigravity_files(u_home, record.session_id, files, history_only=history_only)
@@ -355,22 +374,13 @@ def _apply_claude_transfer(
 ) -> None:
     from_slug = str(payload.extra.get("from_slug") or claude_project_slug(from_cwd))
     to_slug = claude_project_slug(to_cwd)
-    target_claude_dir = u_home / ".claude"
 
     for f in payload.files:
         rel = f.relpath
         prefix = f"projects/{from_slug}/"
         if rel.startswith(prefix):
             rel = f"projects/{to_slug}/" + rel[len(prefix) :]
-        parts = Path(validate_relpath(rel)).parts
-        if len(parts) < 3 or parts[:2] != ("projects", to_slug):
-            raise WorkspaceTransferCorruptError(
-                "Claude transfer path is outside the target project"
-            )
-        parent = ensure_private_dir(target_claude_dir)
-        for part in parts[:-1]:
-            parent = ensure_private_dir(parent / part)
-        target_fp = parent / parts[-1]
+        target_fp = private_claude_transfer_target(u_home, to_slug, rel)
         content = base64.b64decode(f.content_b64)
         if target_fp.suffix == ".jsonl":
             text = content.decode("utf-8", errors="replace")
@@ -378,6 +388,16 @@ def _apply_claude_transfer(
                 text = text.replace(from_cwd, to_cwd)
             content = text.encode("utf-8")
         write_bytes_atomic(target_fp, content, mode=0o600)
+
+
+def private_claude_transfer_target(user_home: Path, slug: str, relative: str) -> Path:
+    parts = Path(validate_relpath(relative)).parts
+    if len(parts) < 3 or parts[:2] != ("projects", slug):
+        raise WorkspaceTransferCorruptError("Claude transfer path is outside the target project")
+    parent = ensure_private_dir(user_home / ".claude")
+    for part in parts[:-1]:
+        parent = ensure_private_dir(parent / part)
+    return parent / parts[-1]
 
 
 def _apply_codex_session_index(root: Path, lines: list[object], session_id: str) -> None:

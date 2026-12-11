@@ -45,3 +45,7 @@ rest is an earlier epoch.
   another place for the history to be, for state the target cannot use without a resume.
 - **Raise the byte ceiling.** The bundle is held in memory at the gateway and at both runners; the
   ceiling bounds what the cluster can move, and an unused session should not spend it.
+
+
+The binding-based transfer for indexed history is recorded in
+[historical bindings move with their records](../../../history/2026-12-11/record-transfer/transfer-historical-record-bindings.md).

@@ -79,6 +79,11 @@ decision, both runners retain what they have and a retry uses the same key.
    primary keys and writable columns and commits the relocated writes in a
    temporary SQLite snapshot so that deferred foreign keys are checked. The
    runner holds a write reservation on the live store while taking the snapshot.
+   The target also durably stages copies of indexed records from ended epochs
+   before committing its staging receipt. Source export and target staging
+   verify the record bytes against the committed anchor chain, including the
+   decoded range of a compressed rollout. The target publishes each complete
+   copy directory atomically. Reusing its copy ID requires matching content.
    The staging digest binds the raw bundle digest, transfer identity, both
    generation boundaries, source cut and relocation rules. This stage leaves
    the active workspace and provider state untouched.
@@ -87,6 +92,9 @@ decision, both runners retain what they have and a retry uses the same key.
    blocking activity. It atomically marks the result `COMMITTED`, advances the
    placement revision, assigns the transfer ID as the destination workspace
    generation, clears runtime ownership and records the transfer audit event.
+   It publishes the staged historical bindings' target machine and locators
+   in the same transaction, after checking that the source bindings still
+   match the copied versions.
    The database keeps runtime admission closed until the transfer's launch
    intent commits.
 4. Under the target claim, promote checks the local generation and the staged
@@ -117,22 +125,46 @@ decision, both runners retain what they have and a retry uses the same key.
    records. Unsupported or missing provider transcripts stay on the source and
    are included in `harnesses_not_transferred`.
 
-   Only the session of the agent's current harness moves whole. The session
-   of any other harness, an earlier epoch, moves as history only: the one
-   record file the timeline reads for it (an Antigravity brain's `logs`
-   directory, Claude Code's transcript, Codex's rollout), so `timeline --epoch
-   previous` reads the same history on the target. Its resume state
-   (conversation databases, scratch and tool output, session subdirectories,
-   Codex's state rows) and its registry record stay on the source, the
-   harness is named in `harnesses_not_transferred`, and the target makes no
-   record for it: a switch back there starts a fresh session. This keeps the
-   bundle to what the target can use; an old Antigravity session of several
-   hundred MB no longer counts against the transfer ceilings. A refusal for
-   size breaks the stream down into the workspace tar and each harness's
-   files.
+   Only the current harness session moves whole. Earlier harnesses carry
+   history only and keep their resume state and registry entries on the
+   source. The target stores indexed, ended epochs by binding, including
+   sessions that are no longer in a provider registry. It preserves the
+   transcript bytes so offsets and digests used by timeline and quote stay
+   valid. For earlier sessions without an indexed binding, the provider's
+   history-only copy still moves.
 
    Any pending provider-native background work follows the [background-work
    recovery contract](../../../base/lm/harness/docs/background-work.md).
+
+Indexed record bytes travel separately from the workspace bundle as verified,
+fixed-size parts. The bundle carries the sizes and digests used to request those
+parts. A failed copy leaves verified partial data on the target and a retry
+resumes from the first missing or damaged part. The independent history ceiling
+allows 8 GiB per file and 16 GiB per copy. The same source, cut and part digests
+apply to both transfer and history repair.
+
+## Repair historical bindings after a move
+
+Run `meiva agents repair-history ID --from SOURCE --dry-run` to list the
+indexed bindings still on a former runner and the current destination. The
+preview reads the binding catalog and works while the source runner is offline.
+
+Run `meiva agents repair-history ID --from SOURCE` while both runners' ops
+services are reachable. A paused source can serve the copy. The command leaves
+the workspace and runtime placement alone. It publishes all copies in one
+transaction after rechecking placement and the source binding versions. A
+source record that is missing or fails its anchor check leaves bindings on
+the source, as does a concurrent transfer.
+After success, repeating the command returns an empty list, including after
+the source runner goes offline. A failed publication can leave a local copy
+on the destination. Locators are published only after every required file
+has been durably copied. During a transfer, target staging installs an active
+Claude continuation in the destination runner's private project directory
+before cutover can publish the locator. Both staged continuations and restored
+Claude files require real directories owned by the destination runner.
+A replay verifies the existing provider file, archive and required sidecars,
+then syncs their directory chains before acknowledging stage.
+Abort removes a provider file only when it shares the staged file's inode.
 
 ## Placement and local action fences
 

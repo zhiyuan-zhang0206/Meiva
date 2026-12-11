@@ -7,6 +7,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, sql
 
+from base.agents.history.runtime_locators import TimelinePending
 from base.agents.runtime_events.model import MAX_SEAL_EFFECTS, SealBatch
 from base.agents.runtime_events.pending_publication import (
     warn_unattributed_publications,
@@ -56,7 +57,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     RecoveryBinding,
     SourceRegistration,
     SourceWatermark,
-    TimelinePending,
     TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.sidecars import (

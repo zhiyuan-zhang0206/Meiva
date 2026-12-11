@@ -1,6 +1,6 @@
 import json
 import shutil
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from hashlib import file_digest
 from os import fsync
 from pathlib import Path
@@ -10,7 +10,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
-from base.agents.history.runtime_locators import anchor_digest
+from base.agents.history.runtime_locators import PendingRevision, TimelinePending, anchor_digest
 from base.agents.history.transcript_timeline.record.fork_floor import (
     read_fork_floor,
     write_fork_floor,
@@ -28,10 +28,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import (
     SourceStamp,
     pin_cuts,
     probe,
-)
-from services.agent_runner.agent_host.scheduling.record_recovery.model import (
-    PendingRevision,
-    TimelinePending,
 )
 
 
@@ -169,12 +165,11 @@ def _mapped_row(seam: RecordSeam, digest: str, offset: int) -> LocatedRow:
 
 
 def _move_pending(seam: RecordSeam, pending: TimelinePending) -> TimelinePending:
-    row = _mapped_row(seam, pending.digest, pending.start)
-    following = None
-    if pending.following is not None:
-        revision = _mapped_row(seam, pending.following.digest, pending.following.start)
-        following = PendingRevision(revision.start, revision.end, revision.digest)
-    return replace(pending, start=row.start, end=row.end, digest=row.digest, following=following)
+    def locate(digest: str, offset: int) -> PendingRevision:
+        row = _mapped_row(seam, digest, offset)
+        return PendingRevision(row.start, row.end, row.digest)
+
+    return pending.relocate(locate)
 
 
 async def _require_end_witness(
