@@ -10,6 +10,7 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol, cast
 from uuid import UUID, uuid4
@@ -54,13 +55,15 @@ def build_agent_host(
     catalog: ModelCatalog,
     database_gate: ProcessDbGate,
     machine: MachineIdentityReader,
+    home: Path | None = None,
     **kwargs: Any,
 ) -> AgentHost:
     """An `AgentHost` on this box with the handles the tests share."""
+    home = meiva_home() if home is None else home
     return AgentHost(
         runtime_owner=kwargs.pop("runtime_owner", uuid4()),
         handoff_stamping=handoff_timestamps(),
-        home=meiva_home(),
+        home=home,
         policy=kwargs.pop("policy", configured_policy()),
         machine=machine,
         bus=kwargs.pop("bus", None)
@@ -69,7 +72,7 @@ def build_agent_host(
         catalog=catalog,
         native_factory=native_runtime_factory(kwargs.pop("checkpointer"), kwargs.pop("graph")),
         **kwargs,
-        commands=CommandCatalog.system(skills=list, home=meiva_home()),
+        commands=CommandCatalog.system(skills=list, home=home),
     )
 
 
@@ -380,6 +383,7 @@ class Build(Protocol):
         catalog: ModelCatalog | None = None,
         policy: HostPolicy | None = None,
         checkpointer: object | None = None,
+        home: Path | None = None,
     ) -> tuple[AgentHost, ScriptedGraph, AgentRows]: ...
 
 
@@ -422,6 +426,7 @@ class Rig:
         workload_pool: AsyncConnectionPool[Any] | None,
         control_pool: AsyncConnectionPool[Any] | None,
         bus: EventBus | None,
+        home: Path | None = None,
     ) -> AgentHost:
         for agent_id, row in rows.items():
             self.stored.write(agent_id, row)
@@ -436,6 +441,7 @@ class Rig:
             policy=policy if policy is not None else configured_policy(),
             database_gate=self.gate,
             machine=self.machine,
+            home=home,
         )
 
 
@@ -473,6 +479,7 @@ def wired(rig: Rig) -> Build:
         catalog: ModelCatalog | None = None,
         policy: HostPolicy | None = None,
         checkpointer: object | None = None,
+        home: Path | None = None,
     ) -> tuple[AgentHost, ScriptedGraph, AgentRows]:
         graph = ScriptedGraph(results or {})
         host = rig.host(
@@ -484,6 +491,7 @@ def wired(rig: Rig) -> Build:
             workload_pool=None,
             control_pool=None,
             bus=None,
+            home=home,
         )
         return host, graph, rig.stored
 
