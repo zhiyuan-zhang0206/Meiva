@@ -43,7 +43,11 @@ def require_live_registration(
         raise RegistrationError(
             f"harness session {registration.external_session_id} is {registration.status}"
         )
-    if registration.expired(now):
+    try:
+        expired = registration.expired(now)
+    except ValueError as exc:
+        raise RegistrationError("the harness registration has an invalid expiry") from exc
+    if expired:
         raise RegistrationError(
             f"harness session {registration.external_session_id} expired at "
             f"{registration.expires_at}"
@@ -66,7 +70,10 @@ def require_claimed(
     registration: HarnessRegistration | None, *, agent_id: int | None, session_id: str | None
 ) -> HarnessRegistration:
     if registration is None:
-        raise RegistrationError("no harness session matches this handle")
+        raise RegistrationError(
+            "no harness session matches this handle (the registration may have been retired). "
+            "When the host resumes the session, a new tool command receives its current handle"
+        )
     if agent_id is not None and registration.agent_id != agent_id:
         raise RegistrationError(
             f"this handle belongs to agent {registration.agent_id}, not {agent_id}"

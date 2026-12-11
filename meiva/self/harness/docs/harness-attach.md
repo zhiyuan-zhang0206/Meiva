@@ -94,8 +94,10 @@ A failed attachment is recorded, not raised:
 - whatever the failed attach had already installed is rolled back, so no
   half-built surface answers for an identity that is not there;
 - the next read that needs an identity raises `boot.HarnessAttachError` carrying
-  the row's own reason (no matching handle, expired, another machine) and the
-  instruction to stop retrying and report it instead of working around it.
+  the row's own reason (no matching handle, expired, another machine). From a fresh
+  tool command after the host resumes the harness, read `meiva.self.AGENT_ID` to
+  verify recovery before repeating the failed operation. If identity still fails
+  in the resumed turn, report it to the operator.
 
 The reason is kept in the install slot (`mark_load_failed`), the SDK's existing
 "attempted and failed, do not retry" memory, so a dead session is not re-probed
@@ -106,11 +108,13 @@ admission, seals the participant, delivers telemetry, and only then detaches.
 
 ## What admission checks
 
-Every SDK call passes `admit_sdk_call`, which refuses a closed attachment and then
-revalidates the identity: the row is still attached and unexpired, the process
-runs on the row's machine, and the process descends from the controller pid
-recorded at start. A failed check raises `RegistrationError` at the call site; the
-attachment never degrades into one that writes anyway.
+A gateway restart can leave the local host and registration running. When the
+host retires a session, it revokes the registration before closing the provider
+process. This fences tools that are still unwinding. The host issues a fresh
+handle when it opens a replacement process, which can resume the provider's
+transcript. A process with an old handle cannot adopt the replacement identity.
+An attached tool re-reads the current registration so that both renewals and
+revocations take effect on its next SDK call.
 
 **The External Host owns before-turn plugin state.** The SDK attachment
 binds identity, authorized SDK calls and pinned settings. The Host prepares
