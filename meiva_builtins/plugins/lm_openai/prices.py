@@ -207,6 +207,39 @@ PRICES = {
             ),
         ),
     ),
+    "gpt-6.3-astra": PriceRates(
+        cache_miss=8.0,
+        cache_hit=0.40,
+        output=40.0,
+        cache_write_30m=10.000,
+        source_url="https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+        source_checked_at="2026-12-12",
+        vendor="openai",
+        periods=(
+            PricePeriod(
+                effective_from=None,
+                effective_until=None,
+                tiers=(
+                    PriceTier(
+                        input_tokens_min=0,
+                        input_tokens_max=272000,
+                        cache_miss="8.0",
+                        cache_hit="0.40",
+                        output="40.0",
+                        cache_write_30m="10.000",
+                    ),
+                    PriceTier(
+                        input_tokens_min=272001,
+                        input_tokens_max=None,
+                        cache_miss="16.0",
+                        cache_hit="0.80",
+                        output="60.0",
+                        cache_write_30m="20.000",
+                    ),
+                ),
+            ),
+        ),
+    ),
     "gpt-6.1-terra": PriceRates(
         cache_miss=1.0,
         cache_hit=0.05,

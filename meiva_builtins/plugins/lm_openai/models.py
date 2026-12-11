@@ -110,6 +110,16 @@ MODELS = {
     "gpt-6.2-astra": ModelSpec(
         provider="gpt",
         spawnable=True,
+        superseded_by="gpt-6.3-astra",
+        context_window=1_050_000,
+        knowledge_cutoff="2026-05",
+        effort_levels=("low", "medium", "high", "xhigh", "max"),
+        tuning=ModelTuning(reasoning_effort="medium"),
+        media_types=frozenset({"image"}),
+    ),
+    "gpt-6.3-astra": ModelSpec(
+        provider="gpt",
+        spawnable=True,
         context_window=1_050_000,
         knowledge_cutoff="2026-05",
         effort_levels=("low", "medium", "high", "xhigh", "max"),
