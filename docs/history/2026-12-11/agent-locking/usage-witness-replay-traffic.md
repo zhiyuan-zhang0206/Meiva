@@ -13,3 +13,17 @@ resolve the orphaned Codex receipts as missing evidence, since the partial
 samples do not prove complete billing. This removes the array from the Codex
 and Claude read and ends the repeated treatment of those receipts as waiting.
 Read-only replay of the three original windows measured binds of 45–47 bytes.
+
+Review reproduced false missing outcomes for a child opening and for a
+byte-for-byte replay of an older root opening. A successor must now be a
+root according to the record attribution and occupy its canonical identity's
+first sealed coordinates. The proof uses the witnesses already present in
+the range response. Absent attribution or an unproved identity leaves usage
+eligible for recovery.
+
+A concurrent forward index bounds the database side of the interval lookup.
+Production had 636,017 fact rows and a 168.58 MiB heap before the change. An
+isolated forward apply on 636,017 synthetic facts built the index in 0.214
+seconds on warm storage and used an Index Scan for a small interval. The
+production build also waits for conflicting locks and old snapshots, which
+the isolated measurement excludes.

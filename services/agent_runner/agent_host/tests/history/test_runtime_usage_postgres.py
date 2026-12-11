@@ -268,6 +268,19 @@ async def _external_seal(pool: AsyncConnectionPool, case: UsageCase, record: Pat
     return seal_id
 
 
+def codex_usage_opening(turn: str, ordinal: int, *, parent: str | None = None) -> dict[str, object]:
+    return {
+        "type": "event_msg",
+        "ordinal": ordinal,
+        "timestamp": "2026-11-30T00:00:00Z",
+        "payload": {
+            "type": "task_started",
+            "turn_id": turn,
+            "turn_attribution": {"root_turn_id": parent or turn, "parent_turn_id": parent},
+        },
+    }
+
+
 def provider_turn_open(harness: str, turn: str) -> tuple[str, dict[str, object]]:
     stamp = "2026-11-30T00:00:00Z"
     if harness == "codex":

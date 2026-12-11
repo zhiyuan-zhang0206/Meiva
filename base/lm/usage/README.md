@@ -256,8 +256,10 @@ record byte interval. The runner checks the original row keys and byte digests
 against those facts locally. Antigravity also looks up unresolved provider
 identities whose first witness may fall outside the interval.
 
-A later witnessed Codex `task_started` establishes that recovery passed the
-original turn. If the original turn has no terminal row, the receipt resolves
+A later Codex root `task_started` can prove that recovery passed the original
+turn. The source row must be at the canonical identity's first sealed
+location and carry root attribution. Child and replayed openings do not
+establish this boundary. If the original turn has no terminal row, the receipt resolves
 to `missing_evidence` with a diagnostic. Partial samples from that turn do
 not become a complete ledger entry.
 

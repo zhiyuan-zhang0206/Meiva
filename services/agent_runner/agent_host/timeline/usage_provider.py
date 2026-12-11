@@ -24,6 +24,7 @@ from services.agent_runner.agent_host.scheduling.record_recovery.files import re
 @dataclass(frozen=True, slots=True)
 class WitnessedRow(FileRow):
     content_digest: str
+    first_sealed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,17 +50,33 @@ def read_provider_usage(
 def codex_turn_superseded(rows: Sequence[WitnessedRow]) -> bool:
     if not rows or (turn := _codex_turn_id(rows[0])) is None:
         return False
-    for row in rows[1:]:
-        payload = row.row.get("payload")
-        if (
-            row.row.get("type") == "event_msg"
-            and is_object_dict(payload)
-            and payload.get("type") == "task_started"
-            and (next_turn := _codex_turn_id(row)) is not None
-            and next_turn != turn
-        ):
-            return True
-    return False
+    return any(
+        row.first_sealed
+        and (successor := _codex_root_opening(row)) is not None
+        and successor != turn
+        for row in rows[1:]
+    )
+
+
+def _codex_root_opening(row: FileRow) -> str | None:
+    payload = row.row.get("payload")
+    if (
+        row.row.get("type") != "event_msg"
+        or not is_object_dict(payload)
+        or payload.get("type") != "task_started"
+        or (turn := _codex_turn_id(row)) is None
+    ):
+        return None
+    nested = payload.get("turn_attribution")
+    if nested is not None and not is_object_dict(nested):
+        return None
+    attributions = (payload, nested) if is_object_dict(nested) else (payload,)
+    if any(
+        item.get("parent_turn_id") is not None or item.get("root_turn_id") not in (None, turn)
+        for item in attributions
+    ):
+        return None
+    return turn if any(item.get("root_turn_id") == turn for item in attributions) else None
 
 
 def _codex_turn_id(row: FileRow) -> str | None:

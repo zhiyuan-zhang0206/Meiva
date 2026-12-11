@@ -188,13 +188,19 @@ async def _verified_rows(
         return RecoveryStatus.WAITING
     witnesses = await _matching_witnesses(pool, source.binding_id, harness, candidates)
     expected = {(row.source_offset, row.content_digest) for row in witnesses}
+    identities = {row.fact_key: (row.source_offset, row.content_digest) for row in witnesses}
     earlier_keys = _earlier_record_keys(harness, candidates, witnesses)
     rows: list[WitnessedRow] = []
     for row in candidates:
         start, end = row.main_offset, row.record_end
         if start is None or end is None or (start, row.content_digest) not in expected:
             return RecoveryStatus.MISSING if source.retired else RecoveryStatus.WAITING
-        rows.append(WitnessedRow(start, end, row.data, row.content_digest))
+        identity = record_identity("codex", row.data) if harness == "codex" else None
+        first_sealed = identity is not None and identities.get(identity) == (
+            start,
+            row.content_digest,
+        )
+        rows.append(WitnessedRow(start, end, row.data, row.content_digest, first_sealed))
     return rows, more, earlier_keys
 
 
