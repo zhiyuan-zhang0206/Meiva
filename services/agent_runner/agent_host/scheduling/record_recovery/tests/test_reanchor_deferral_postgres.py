@@ -9,6 +9,7 @@ import pytest
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
+from base.agents.history.runtime_locators import TimelinePending
 from base.agents.history.transcript_timeline import record_identity
 from base.agents.history.transcript_timeline.record.harness import wire_id
 from base.agents.history.transcript_timeline.record.quote import RecordQuoteQuery, read_record_quote
@@ -48,7 +49,6 @@ from services.agent_runner.agent_host.scheduling.record_recovery.model import (
     BindingSpec,
     PreparedSource,
     SourceRegistration,
-    TimelinePending,
     TimelineSeal,
 )
 from services.agent_runner.agent_host.scheduling.record_recovery.owner import OwnerRecordRecovery

@@ -248,13 +248,13 @@ def read_harness_body_batch(
     if (floor is None and verified.is_fork) or (floor is not None and floor > batch.floor):
         return RecordBodyBatchResult.from_batch(batch, pending)
 
-    file = (
-        record_file(batch.harness, path)
-        if archived
-        else _local_session_file(
+    if archived:
+        file = _archived_session_file(batch, pool, machine, path)
+    else:
+        file = _local_session_file(
             batch, pool=pool, home=home, environ=environ, machine=machine, path=path
         )
-    )
+
     if file is None:
         return RecordBodyBatchResult.from_batch(batch, pending)
 
@@ -315,9 +315,25 @@ def _verified_archive(path: Path, binding: VerifiedRecordBinding) -> ArchiveStam
             actual = file_digest(stream, "sha256").hexdigest()
     except OSError:
         return None
-    if expected == path.parent.name == actual and _archive_stamp(path) == stamp:
+    if expected == actual and _archive_stamp(path) == stamp:
         return stamp
     return None
+
+
+def _archived_session_file(
+    batch: RecordBodyBatch, pool: ConnectionPool, machine: str, path: Path
+) -> RecordFile:
+    if path.suffix == ".zst" and batch.harness == "codex":
+        return ZstdRecordFile(path)
+    return _provider_record_file(
+        pool,
+        batch.agent_id,
+        batch.harness,
+        batch.session_id,
+        path,
+        binding_id=batch.binding_id,
+        machine=machine,
+    )
 
 
 def _local_session_file(
@@ -387,7 +403,13 @@ def _body_binding(
                AND (e.session_id IS NULL OR e.session_id = b.session_id)
                AND b.state IN ('active', 'sealed') AND w.source_kind = 'record'
                AND w.record_revision = %s AND w.seal_id IS NOT NULL
-               AND %s >= GREATEST(w.epoch_start, e.source_start)
+               AND %s >= CASE WHEN EXISTS (
+                    SELECT 1 FROM runtime_record_bindings archived
+                    JOIN runtime_source_watermarks aw USING (binding_id)
+                    WHERE archived.agent_id=b.agent_id AND archived.epoch=b.epoch
+                      AND archived.state='sealed' AND aw.source_kind='record'
+                      AND aw.source_identity LIKE 'archive:%%'
+               ) THEN w.epoch_start ELSE GREATEST(w.epoch_start, e.source_start) END
                AND %s IN (w.epoch_start, w.handoff_end)
                AND %s <= LEAST(w.complete_position, w.range_end,
                    CASE WHEN b.state='sealed' AND w.source_identity LIKE 'archive:%%'

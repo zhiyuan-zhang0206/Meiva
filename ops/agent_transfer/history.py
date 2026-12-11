@@ -21,6 +21,7 @@ from base.lm.harness.antigravity.timing_store import TimingRecord, timing_path
 from base.lm.harness.antigravity.transcript.input_store import input_locations_path, inputs_path
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, extend_jsonl_anchor
 from base.paths import historical_record_path
+from ops.agent_transfer.active_record import publish_record_continuation
 from ops.agent_transfer.errors import (
     WorkspaceTransferConflictError,
     WorkspaceTransferTooLargeError,
@@ -56,15 +57,24 @@ def historical_sources(
         SELECT b.binding_id,b.revision,b.harness,b.session_id,b.clone_floor_ref,
                w.record_revision,w.locator,w.epoch_start,w.start_anchor_digest,
                w.handoff_end,w.handoff_anchor_digest,w.complete_position,w.anchor_digest,
-               w.range_end,w.end_anchor_digest,
+               w.range_end,w.end_anchor_digest,b.placement_revision,b.process_generation,
+               w.pending_refs,w.settled_keys,
+               CASE WHEN e.ended_at IS NULL AND b.state='active' THEN b.epoch END AS active_claude_epoch,
                t.locator AS timing_locator,i.locator AS input_locator
         FROM runtime_record_bindings b
         JOIN agent_harness_epochs e ON (e.agent_id,e.seq)=(b.agent_id,b.epoch)
         JOIN runtime_source_watermarks w ON w.binding_id=b.binding_id AND w.source_kind='record'
         LEFT JOIN runtime_source_watermarks t ON t.binding_id=b.binding_id AND t.source_kind='timing'
         LEFT JOIN runtime_source_watermarks i ON i.binding_id=b.binding_id AND i.source_kind='input_ledger'
-        WHERE b.agent_id=%s AND b.machine=%s AND e.ended_at IS NOT NULL
-          AND b.state IN ('active','sealed') AND w.seal_id IS NOT NULL
+        WHERE b.agent_id=%s AND b.machine=%s AND w.seal_id IS NOT NULL
+          AND (b.state='sealed' OR (b.state='active' AND (
+               e.ended_at IS NOT NULL OR (b.harness='claude_code' AND e.ended_at IS NULL
+                   AND w.range_end IS NULL
+                   AND NOT EXISTS (
+                       SELECT 1 FROM runtime_source_watermarks extra
+                       WHERE extra.binding_id=b.binding_id AND extra.source_kind<>'record'
+                   ))
+          )))
         ORDER BY b.binding_id
         """,
         (agent_id, machine),
@@ -232,6 +242,7 @@ def stage_historical_records(
             HistoricalRecordMove(
                 source=source,
                 locator=str(path),
+                record_sha256=snapshot.files["record"].sha256,
                 clone_floor_ref=str(path.with_suffix(".floor"))
                 if snapshot.fork_floor is not None
                 else None,
@@ -351,12 +362,22 @@ def publish_historical_moves(
     for move in moves:
         binding_id = move.source.binding_id
         _ = conn.execute(
-            "UPDATE runtime_record_bindings SET machine=%s, clone_floor_ref=%s, revision=revision+1 "
-            "WHERE binding_id=%s",
+            "UPDATE runtime_record_bindings SET machine=%s, clone_floor_ref=%s, revision=revision+1, "
+            "state='sealed',interest=false WHERE binding_id=%s",
             (to_machine, move.clone_floor_ref, binding_id),
         )
+        _ = conn.execute(
+            """
+            UPDATE runtime_source_watermarks
+               SET locator=%s, source_identity=%s,
+                   range_end=COALESCE(range_end,GREATEST(complete_position,handoff_end)),
+                   end_anchor_digest=COALESCE(end_anchor_digest,
+                       CASE WHEN complete_position>=handoff_end THEN anchor_digest ELSE handoff_anchor_digest END)
+             WHERE binding_id=%s AND source_kind='record'
+            """,
+            (move.locator, f"archive:{move.record_sha256}", binding_id),
+        )
         for kind, locator in (
-            ("record", move.locator),
             ("timing", move.timing_locator),
             ("input_ledger", move.input_locator),
         ):
@@ -365,4 +386,6 @@ def publish_historical_moves(
                     "UPDATE runtime_source_watermarks SET locator=%s WHERE binding_id=%s AND source_kind=%s",
                     (locator, binding_id, kind),
                 )
+        if move.source.active_claude_epoch is not None:
+            publish_record_continuation(conn, agent_id, move, to_machine)
     return [move.source.binding_id for move in moves]

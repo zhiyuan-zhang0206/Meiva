@@ -63,6 +63,7 @@ from gateway.agents.transfer.transport import (
     dispatch_transfer,
     fetch_source_export,
     fetch_source_history_part,
+    import_timeout_for_history,
     source_url,
 )
 from ops.agent_transfer import (
@@ -463,7 +464,7 @@ async def _stage_source_export(deps: TransferDeps, ticket: TransferResult) -> No
                 bundle_bytes=len(bundle),
                 bundle_sha256=digest,
             ),
-            timeout_s=IMPORT_TIMEOUT_S,
+            timeout_s=import_timeout_for_history(manifest.historical_records),
             retries=_LONG_STEP_RETRIES,
         )
     imported = WorkspaceTransferImportResult.model_validate(raw)
@@ -563,6 +564,11 @@ async def _resolve_prepared(
             ticket=ticket,
             body=body,
         )
+    except WorkspaceTransferBundleRequiredError as exc:
+        raise HTTPException(
+            503,
+            f"Transfer {ticket.transfer_id} is waiting for its bundle. Retry with the same operation key.",
+        ) from exc
     except Exception as exc:
         try:
             result = await asyncio.to_thread(recover_cutover_result, deps.db_pool, ticket)

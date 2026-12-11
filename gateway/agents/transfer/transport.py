@@ -11,11 +11,20 @@ from ops.agent_transfer import (
 )
 from ops.cluster.rpc import ClusterOpFailed, ClusterOpUnreachable
 from ops.rpc_schemas import OpKind, WorkspaceExportRequest
-from ops.rpc_schemas.transfer import HistoryPartRequest
+from ops.rpc_schemas.transfer import (
+    HISTORY_PART_BYTES,
+    HistoricalRecordSnapshot,
+    HistoryPartRequest,
+)
 
 _PREPARE_TIMEOUT_S = 15.0
 _EXPORT_TIMEOUT_S = 90.0
 IMPORT_TIMEOUT_S = 90.0
+
+
+def import_timeout_for_history(records: list[HistoricalRecordSnapshot]) -> float:
+    total = sum(file.size for record in records for file in record.files.values())
+    return IMPORT_TIMEOUT_S + total / HISTORY_PART_BYTES
 
 
 def source_url(pool: ConnectionSource, machine: str) -> str:

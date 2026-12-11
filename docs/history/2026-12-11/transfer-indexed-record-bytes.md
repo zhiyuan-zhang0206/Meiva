@@ -12,3 +12,11 @@ aligned parts with digests. The target validates any retained prefix, resumes
 from the first missing or damaged part and proves the committed cut on the
 completed copy. The move preserves the indexed offsets, including already
 committed reanchors and input revocations.
+
+An active Claude session may acquire new byte offsets when the transferred
+provider file rewrites its workspace paths. Its old binding closes over the
+original sealed cut on the destination archive. The same placement transaction
+opens the active binding in the same epoch with the new coordinates. For an
+already-moved active session, the repair proves the seam against the current
+file and preserves that file. A reply or pending locator that cannot be proved
+prevents the cutover.

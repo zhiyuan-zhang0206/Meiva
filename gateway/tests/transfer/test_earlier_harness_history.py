@@ -7,6 +7,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from base import paths
 from base.agents.history.runtime_locators import anchor_digest, source_key
@@ -293,3 +294,155 @@ def _assert_previous_timeline_and_quote(cluster: TwoRunnerCluster, agent: int, k
         },
     )
     assert quote.status_code == 201, quote.text
+
+
+@pytest.mark.parametrize("repair", [False, True], ids=["transfer", "repair"])
+def test_active_claude_record_preserves_history_and_continues_with_rewritten_bytes(
+    two_runners: TwoRunnerCluster, db_conn: psycopg.Connection, repair: bool
+) -> None:
+    cluster = two_runners
+    agent = seed_transfer_agent(
+        db_conn,
+        machine="runner-b" if repair else "runner-a",
+        harness="claude_code",
+        with_settled_incarnation=False,
+    )
+    _ = db_conn.execute(
+        "UPDATE agents_meta SET config_overlay=%s WHERE id=%s",
+        (Jsonb({"llm_model": "claude-fable-5-2", "reasoning_effort": "high"}), agent),
+    )
+    db_conn.commit()
+    original_path, original_cwd = _claude_file(cluster.home_a, agent)
+    current_path, current_cwd = _claude_file(cluster.home_b, agent)
+    original_path.parent.mkdir(parents=True)
+    original = _claude_reply(original_cwd, "committed-reply", "Earlier answer")
+    suffix = _claude_reply(original_cwd, "new-reply", "Unindexed suffix")
+    _ = original_path.write_bytes(original + suffix)
+    binding = _bind_active_claude(db_conn, agent, original_path, original)
+    expected_prefix = original.replace(original_cwd.encode(), current_cwd.encode())
+    expected = expected_prefix + suffix.replace(original_cwd.encode(), current_cwd.encode())
+    if repair:
+        current_path.parent.mkdir(parents=True)
+        _ = current_path.write_bytes(expected)
+        _save_claude_registry(cluster.home_b, agent, current_cwd)
+        endpoint = f"/api/agents/{agent}/transfer/repair-history"
+        request = {"from_machine": "runner-a"}
+    else:
+        paths.workspace_path(cluster.home_a, agent).mkdir(parents=True)
+        _save_claude_registry(cluster.home_a, agent, original_cwd)
+        endpoint = f"/api/agents/{agent}/transfer"
+        request = {"to_machine": "runner-b", "operation_key": "active-claude"}
+    response = cluster.client.post(endpoint, json=request)
+    assert response.status_code == 200, response.text
+
+    assert current_path.read_bytes() == expected
+    _assert_active_sources(
+        db_conn,
+        agent,
+        binding,
+        current_path,
+        original + suffix,
+        len(original),
+        len(expected_prefix),
+    )
+
+
+def _claude_file(home: Path, agent: int) -> tuple[Path, str]:
+    from ops.agent_transfer.harness_transfer import claude_project_slug
+
+    cwd = str(paths.workspace_path(home, agent))
+    project = home.parent / ".claude" / "projects" / claude_project_slug(cwd)
+    return project / "active-session.jsonl", cwd
+
+
+def _claude_reply(cwd: str, uuid: str, text: str) -> bytes:
+    row = {
+        "type": "assistant",
+        "uuid": uuid,
+        "cwd": cwd,
+        "timestamp": "2026-11-12T08:57:00.000Z",
+        "message": {
+            "role": "assistant",
+            "id": uuid,
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": text}],
+        },
+    }
+    return json.dumps(row).encode() + b"\n"
+
+
+def _save_claude_registry(home: Path, agent: int, cwd: str) -> None:
+    from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+
+    FileSessionRegistry(paths.harness_sessions_dir(home=home)).save(
+        SessionRecord(
+            agent_id=agent,
+            session_id="active-session",
+            cwd=cwd,
+            model="claude-fable-5-2",
+            created_at="2026-11-12T00:00:00Z",
+            updated_at="2026-11-12T00:00:00Z",
+            generation=1,
+            harness="claude_code",
+        )
+    )
+
+
+def _bind_active_claude(
+    conn: psycopg.Connection, agent: int, transcript: Path, original: bytes
+) -> uuid.UUID:
+    binding = uuid.uuid4()
+    blank = sha256(b"").hexdigest()
+    with conn.transaction():
+        _ = conn.execute(
+            "INSERT INTO agent_harness_epochs "
+            "(agent_id,seq,harness,session_id,started_at,source_start,switched_by) "
+            "VALUES (%s,0,'claude_code','active-session',now(),0,'birth') "
+            "ON CONFLICT (agent_id,seq) DO UPDATE SET session_id=EXCLUDED.session_id,source_start=0",
+            (agent,),
+        )
+        _ = conn.execute(
+            "INSERT INTO runtime_record_bindings "
+            "(binding_id,agent_id,epoch,session_id,harness,machine,placement_revision,process_generation,state) "
+            "VALUES (%s,%s,0,'active-session','claude_code','runner-a',0,1,'active')",
+            (binding, agent),
+        )
+        _ = conn.execute(
+            "INSERT INTO runtime_source_watermarks "
+            "(binding_id,source_kind,source_identity,locator,record_revision,epoch_start,legacy_settled_cut,"
+            "handoff_end,start_anchor_digest,handoff_anchor_digest,complete_position,ordinal,anchor_digest,seal_id) "
+            "VALUES (%s,'record','claude_code:active-session',%s,'active-session',0,0,0,%s,%s,%s,1,%s,%s)",
+            (
+                binding,
+                str(transcript),
+                blank,
+                blank,
+                len(original),
+                extend_jsonl_anchor(blank, original),
+                uuid.uuid4(),
+            ),
+        )
+    return binding
+
+
+def _assert_active_sources(
+    conn: psycopg.Connection,
+    agent: int,
+    binding: uuid.UUID,
+    current: Path,
+    original: bytes,
+    old_end: int,
+    new_end: int,
+) -> None:
+    with conn.cursor() as cur:
+        _ = cur.execute(
+            "SELECT b.binding_id,b.state,w.locator,w.complete_position FROM runtime_record_bindings b "
+            "JOIN runtime_source_watermarks w USING(binding_id) WHERE agent_id=%s AND b.machine='runner-b' "
+            "ORDER BY b.state DESC",
+            (agent,),
+        )
+        [sealed, active] = cur.fetchall()
+    assert sealed[:2] == (binding, "sealed")
+    assert sealed[3] == old_end
+    assert Path(sealed[2]).read_bytes() == original
+    assert active[1:] == ("active", str(current), new_end)

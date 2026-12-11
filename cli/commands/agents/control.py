@@ -30,6 +30,7 @@ from ops.rpc_schemas import (
     ReleaseAgentResponse,
     TransferAgentResponse,
 )
+from ops.rpc_schemas.transfer import HISTORY_PART_BYTES, HISTORY_TRANSFER_BYTES
 
 _TIMEOUT_S = 15.0
 _TRANSFER_TIMEOUT_S = 120.0
@@ -609,7 +610,9 @@ def cmd_agents_repair_history(
         _api(access, f"agents/{agent_id}/transfer/repair-history"),
         json={"from_machine": from_machine, "dry_run": dry_run},
         headers=gateway_auth_headers(access),
-        timeout=_TRANSFER_TIMEOUT_S,
+        timeout=_TRANSFER_TIMEOUT_S
+        if dry_run
+        else _TRANSFER_TIMEOUT_S + HISTORY_TRANSFER_BYTES / HISTORY_PART_BYTES,
     )
     if response.status_code >= 400:
         print(response.text, file=sys.stderr)

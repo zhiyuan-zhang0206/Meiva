@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Protocol
+from uuid import UUID
 
 import httpx
 from psycopg.types.json import Jsonb
@@ -41,6 +42,11 @@ from base.db.transaction import write_transaction
 from base.events.live.bus import EventBus
 from base.host.net.http_dial import get as http_get
 from base.lm.harness.registry import FileSessionRegistry
+from ops.agent_transfer.active_record import (
+    active_record_move,
+    install_record_continuation,
+    prepare_current_record,
+)
 from ops.agent_transfer.archive_io import (
     import_preparation_journal,
     pack_workspace,
@@ -77,6 +83,7 @@ from ops.lifecycle.hosted_turn import (
     drain_transfer_source,
 )
 from ops.rpc_schemas.transfer import (
+    HistoricalRecordMove,
     HistoryPartRequest,
     HistoryRepairTarget,
     TransferAgentResponse,
@@ -198,6 +205,10 @@ def _pack_source_export(
         agent_id=request.agent_id,
         current_harness=fence.harness,
         indexed_history=frozenset((source.harness, source.session_id) for source in sources),
+        indexed_active_claude=next(
+            (source.session_id for source in sources if source.active_claude_epoch is not None),
+            None,
+        ),
     )
     if (
         fence.fork_harness is not None
@@ -479,6 +490,9 @@ def import_workspace_op(
             manifest.historical_records,
             lambda part: _fetch_history_part(payload.transfer_id, access, part),
         )
+        moves = prepare_current_record(
+            runner.pool, runner.home, payload.agent_id, moves, manifest.harness_transfers
+        )
         staged_receipt = receipt.model_dump(mode="json")
         staged_receipt["historical_moves"] = [move.model_dump(mode="json") for move in moves]
         with write_transaction(runner.pool) as conn:
@@ -526,6 +540,9 @@ def promote_workspace_op(
             ticket.transfer_id, expected_generation=ticket.expected_target_generation
         )
         manifest = local.promote(ticket.transfer_id, digest=ticket.source_digest, limits=limits)
+        current = active_record_move(ticket.historical_moves())
+        if current is not None:
+            install_record_continuation(current)
         restored = local.restored_harnesses(ticket.transfer_id)
         for harness_transfer in manifest.harness_transfers:
             if harness_transfer.history_only:
@@ -731,35 +748,45 @@ def _import_history_repair(
                 manifest.historical_records,
                 lambda part: _fetch_history_part(payload.transfer_id, access, part),
             )
-            with write_transaction(runner.pool) as conn:
-                placement = lock_placement(conn, payload.agent_id)
-                if (
-                    placement.machine != runner.machine
-                    or placement.transfer_revision != repair.placement_revision
-                ):
-                    raise WorkspaceTransferConflictError(
-                        "Agent placement changed during history repair"
-                    )
-                require_no_claim(conn, payload.agent_id)
-                if (
-                    conn.execute(
-                        "SELECT 1 FROM runtime_transfer_results WHERE agent_id=%s AND state='PREPARED'",
-                        (payload.agent_id,),
-                    ).fetchone()
-                    is not None
-                ):
-                    raise WorkspaceTransferConflictError("Agent transfer is in progress")
-                moved = publish_historical_moves(
-                    conn,
-                    agent_id=payload.agent_id,
-                    from_machine=repair.from_machine,
-                    to_machine=runner.machine,
-                    moves=moves,
-                )
+            moves = prepare_current_record(runner.pool, runner.home, payload.agent_id, moves, None)
+            moved = _publish_history_repair(runner, payload.agent_id, repair, moves)
         return WorkspaceTransferImportResult(
             machine=runner.machine,
             workspace_dir=str(local.workspace),
             files_transferred=0,
             bytes_transferred=0,
             historical_bindings=moved,
+        )
+
+
+def _publish_history_repair(
+    runner: TransferRunner,
+    agent_id: int,
+    repair: HistoryRepairTarget,
+    moves: list[HistoricalRecordMove],
+) -> list[UUID]:
+    with write_transaction(runner.pool) as conn:
+        placement = lock_placement(conn, agent_id)
+        if (
+            placement.machine != runner.machine
+            or placement.transfer_revision != repair.placement_revision
+        ):
+            raise WorkspaceTransferConflictError("Agent placement changed during history repair")
+        require_no_claim(conn, agent_id)
+        if active_record_move(moves) is not None and placement.status != AgentStatus.IDLING:
+            raise WorkspaceTransferConflictError("Active record repair requires an idle agent")
+        if (
+            conn.execute(
+                "SELECT 1 FROM runtime_transfer_results WHERE agent_id=%s AND state='PREPARED'",
+                (agent_id,),
+            ).fetchone()
+            is not None
+        ):
+            raise WorkspaceTransferConflictError("Agent transfer is in progress")
+        return publish_historical_moves(
+            conn,
+            agent_id=agent_id,
+            from_machine=repair.from_machine,
+            to_machine=runner.machine,
+            moves=moves,
         )

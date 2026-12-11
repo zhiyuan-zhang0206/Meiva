@@ -61,12 +61,13 @@ def _collect_claude_files(
     extra: dict[str, object],
     *,
     history_only: bool,
+    indexed_record: bool,
 ) -> None:
     from_slug = claude_project_slug(from_cwd)
     extra["from_slug"] = from_slug
     claude_projects_dir = u_home / ".claude" / "projects" / from_slug
     transcript_file = claude_projects_dir / f"{session_id}.jsonl"
-    if transcript_file.is_file():
+    if not indexed_record and transcript_file.is_file():
         try:
             files.append(
                 HarnessTransferFile(
@@ -292,6 +293,7 @@ def collect_harness_transfers(
     agent_id: int,
     current_harness: str,
     indexed_history: frozenset[tuple[str, str]] = frozenset(),
+    indexed_active_claude: str | None = None,
     user_home: Path | None = None,
 ) -> tuple[list[HarnessTransferPayload], list[str]]:
     try:
@@ -308,7 +310,14 @@ def collect_harness_transfers(
         if history_only and (record.harness, record.session_id) in indexed_history:
             left_behind.append(record.harness)
             continue
-        payload = _collect_one(record, home=home, u_home=u_home, history_only=history_only)
+        payload = _collect_one(
+            record,
+            home=home,
+            u_home=u_home,
+            history_only=history_only,
+            indexed_record=record.harness == "claude_code"
+            and record.session_id == indexed_active_claude,
+        )
         if payload is None or history_only:
             left_behind.append(record.harness)
         if payload is not None:
@@ -320,7 +329,7 @@ _TRANSFERABLE = ("claude_code", "antigravity", "codex")
 
 
 def _collect_one(
-    record: SessionRecord, *, home: Path, u_home: Path, history_only: bool
+    record: SessionRecord, *, home: Path, u_home: Path, history_only: bool, indexed_record: bool
 ) -> HarnessTransferPayload | None:
     if record.harness not in _TRANSFERABLE or not record.session_id:
         return None
@@ -333,7 +342,13 @@ def _collect_one(
     extra: dict[str, object] = {}
     if record.harness == "claude_code":
         _collect_claude_files(
-            u_home, from_cwd, record.session_id, files, extra, history_only=history_only
+            u_home,
+            from_cwd,
+            record.session_id,
+            files,
+            extra,
+            history_only=history_only,
+            indexed_record=indexed_record,
         )
     elif record.harness == "antigravity":
         collect_antigravity_files(u_home, record.session_id, files, history_only=history_only)

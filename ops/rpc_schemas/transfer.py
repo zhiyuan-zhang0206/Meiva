@@ -175,6 +175,11 @@ class HistoricalRecordSource(BaseModel):
     clone_floor_ref: str | None
     timing_locator: str | None
     input_locator: str | None
+    active_claude_epoch: int | None = Field(default=None, ge=0)
+    placement_revision: int = Field(default=0, ge=0)
+    process_generation: int = Field(default=0, ge=0)
+    pending_refs: tuple[str, ...] = ()
+    settled_keys: tuple[str, ...] = ()
 
 
 class HistoricalFile(BaseModel):
@@ -215,6 +220,27 @@ class HistoricalRecordSnapshot(BaseModel):
         return self
 
 
+class RecordSourceCut(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    position: int = Field(ge=0)
+    ordinal: int = Field(ge=0)
+    anchor_digest: HistorySHA256
+
+
+class RecordContinuation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    locator: str
+    new_binding: UUID
+    start: RecordSourceCut
+    complete: RecordSourceCut
+    pending_refs: tuple[str, ...]
+    live_sha256: HistorySHA256 | None = None
+    file_stamp: tuple[int, int, int, int, int] | None = None
+    process_generation: int = Field(ge=0)
+
+
 class HistoricalRecordMove(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -223,6 +249,8 @@ class HistoricalRecordMove(BaseModel):
     clone_floor_ref: str | None
     timing_locator: str | None
     input_locator: str | None
+    record_sha256: HistorySHA256
+    continuation: RecordContinuation | None = None
 
 
 class HistoryRepairRequest(BaseModel):

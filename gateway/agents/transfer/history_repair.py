@@ -13,9 +13,9 @@ from base.db.transaction import ConnectionSource
 from gateway.agents.transfer.bundle_store import HistoricalSource
 from gateway.agents.transfer.dependencies import TransferDeps, transfer_deps, transfer_principal
 from gateway.agents.transfer.transport import (
-    IMPORT_TIMEOUT_S,
     dispatch_transfer,
     fetch_source_export,
+    import_timeout_for_history,
     source_url,
 )
 from ops.agent_transfer import WorkspaceTransferTooLargeError, decode_bundle
@@ -125,6 +125,6 @@ async def _copy_history(
                     placement_revision=placement.transfer_revision,
                 ),
             ),
-            timeout_s=IMPORT_TIMEOUT_S,
+            timeout_s=import_timeout_for_history(manifest.historical_records),
         )
     return WorkspaceTransferImportResult.model_validate(result).historical_bindings
