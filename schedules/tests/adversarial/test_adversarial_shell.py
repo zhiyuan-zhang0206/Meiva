@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import stat
 import threading
 import time
 from collections.abc import Generator
@@ -295,6 +296,7 @@ def test_a_week_of_finished_workers_is_audited_and_recorded_without_an_alert(
 
     root = config.root
     assert scoreboard_path == root / "results" / "scoreboard-2026-36.json"
+    assert stat.S_IMODE(scoreboard_path.stat().st_mode) == 0o600
     scoreboard = json.loads(scoreboard_path.read_text(encoding="utf-8"))
     assert scoreboard["subset"] == ["c001", "c002", "c004", "c006", "c008"]
     assert scoreboard["alerted"] is False
@@ -460,6 +462,9 @@ def test_a_batch_that_raises_is_indexed_wakes_the_owner_and_leaves_its_marker(
     marker = json.loads((config.root / "cases" / ".batch.json").read_text())
     assert marker["probe_ids"][0] == _FIRST_WORKER
     index_path = config.root / "results" / "index.jsonl"
+    assert stat.S_IMODE(index_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(index_path.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(config.root.stat().st_mode) == 0o700
     [failed] = (json.loads(line) for line in index_path.read_text().splitlines())
     assert failed["alerted"] is True
     assert "Traceback" in failed["error"]
@@ -474,6 +479,11 @@ def test_an_owner_that_cannot_be_woken_does_not_hide_the_batch_failure(
     sdk_environment: MeivaContext, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config = _config(tmp_path)
+    index_path = config.root / "results" / "index.jsonl"
+    index_path.parent.mkdir(parents=True)
+    _ = index_path.write_text("{}\n")
+    index_path.chmod(0o644)
+    index_path.parent.chmod(0o755)
     with _gateway(
         *_empty_directory(), refuse=frozenset({f"/api/agents/{_FIRST_WORKER}"})
     ) as gateway:
@@ -486,7 +496,9 @@ def test_an_owner_that_cannot_be_woken_does_not_hide_the_batch_failure(
     out = capsys.readouterr().out
     assert "adversarial-eval owner alert failed" in out
     assert "adversarial-eval batch failed" in out
-    index_path = config.root / "results" / "index.jsonl"
+    assert stat.S_IMODE(index_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(index_path.parent.stat().st_mode) == 0o700
+    assert index_path.read_text().splitlines()[0] == "{}"
     assert json.loads(index_path.read_text().splitlines()[-1])["alerted"] is True
 
 

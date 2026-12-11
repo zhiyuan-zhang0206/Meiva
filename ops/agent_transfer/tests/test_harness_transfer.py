@@ -10,6 +10,7 @@ import fcntl
 import hashlib
 import json
 import sqlite3
+import stat
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -49,6 +50,11 @@ def test_claude_project_slug_derivation() -> None:
         claude_project_slug("/Users/zhiyuanzhang/.meiva/workspaces/7042")
         == "-Users-zhiyuanzhang--meiva-workspaces-7042"
     )
+
+
+def _assert_private_claude_transcript(path: Path) -> None:
+    modes = [stat.S_IMODE(item.stat().st_mode) for item in (path, *list(path.parents)[:3])]
+    assert modes == [0o600, 0o700, 0o700, 0o700]
 
 
 def test_claude_code_transfer_collect_and_apply(tmp_path: Path) -> None:
@@ -115,7 +121,13 @@ def test_claude_code_transfer_collect_and_apply(tmp_path: Path) -> None:
 
     dst_slug = claude_project_slug(dst_cwd)
     dst_transcript_file = dst_user / ".claude" / "projects" / dst_slug / f"{session_id}.jsonl"
-    assert dst_transcript_file.is_file()
+    _assert_private_claude_transcript(dst_transcript_file)
+    dst_transcript_file.chmod(0o644)
+    dst_transcript_file.parent.chmod(0o755)
+    apply_harness_transfer(
+        home=dst_home, payload=payload, to_machine="dst_runner", user_home=dst_user
+    )
+    _assert_private_claude_transcript(dst_transcript_file)
     dst_content = dst_transcript_file.read_text(encoding="utf-8")
     assert dst_cwd in dst_content
     assert src_cwd not in dst_content
