@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import subprocess
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -115,12 +114,10 @@ def _audit_insert_blocked(conn: psycopg.Connection) -> bool:
     )
 
 
-def _change_record_xattr(path: Path) -> None:
+def _change_record_metadata(path: Path) -> None:
+    # chmod to the same mode moves only the inode change time, on Linux and macOS alike.
     before = path.stat()
-    _ = subprocess.run(  # noqa: S603
-        ["/usr/bin/xattr", "-w", "com.meiva.admission-regression", "changed", str(path)],
-        check=True,
-    )
+    path.chmod(before.st_mode & 0o7777)
     after = path.stat()
     assert after.st_ctime_ns != before.st_ctime_ns
     assert (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == (
@@ -136,12 +133,7 @@ def _change_record_xattr(path: Path) -> None:
     [
         "after_preflight",
         "audit_wait",
-        pytest.param(
-            "xattr",
-            marks=pytest.mark.skipif(
-                not Path("/usr/bin/xattr").is_file(), reason="requires the macOS xattr tool"
-            ),
-        ),
+        "metadata",
     ],
 )
 async def test_admission_checks_the_provider_record_at_commit(
@@ -149,7 +141,7 @@ async def test_admission_checks_the_provider_record_at_commit(
     aops_pool: AsyncConnectionPool,
     database: Database,
     tmp_path: Path,
-    change: Literal["after_preflight", "audit_wait", "xattr"],
+    change: Literal["after_preflight", "audit_wait", "metadata"],
 ) -> None:
     machine = "legacy-admission"
     home = tmp_path / "home"
@@ -208,8 +200,8 @@ async def test_admission_checks_the_provider_record_at_commit(
             def verify() -> None:
                 nonlocal attempts
                 attempts += 1
-                if change == "xattr" and attempts == 1:
-                    _change_record_xattr(path)
+                if change == "metadata" and attempts == 1:
+                    _change_record_metadata(path)
                 prepared.verify()
                 if change == "after_preflight" and attempts == 1:
                     _ = path.write_bytes(b"")
@@ -235,8 +227,8 @@ async def test_admission_checks_the_provider_record_at_commit(
     else:
         admitted = await claim()
     assert admitted is not None
-    assert attempts == (1 if change == "xattr" else 2)
-    cut = original_cut if change == "xattr" else 0
+    assert attempts == (1 if change == "metadata" else 2)
+    cut = original_cut if change == "metadata" else 0
     assert db_conn.execute(
         "SELECT w.legacy_settled_cut, w.complete_position, w.handoff_end "
         "FROM runtime_record_bindings b JOIN runtime_source_watermarks w USING (binding_id) "
