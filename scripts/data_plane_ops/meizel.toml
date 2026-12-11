@@ -7,7 +7,7 @@ exports = ["activate_runtime_timeline.py", "backfill_runtime_event_times.py", "c
 "tests" = ["activate_runtime_timeline.py", "backfill_runtime_event_times.py", "close_idle_runtime_turns.py", "close_prior_runtime_binding.py", "rotate_data_plane_secrets.py", "stage_runtime_timeline.py"]
 
 [roots]
-"rebind_runtime_record.py" = { kinds = ["argv", "environ"], why = "operator entry point reads the reviewed plan and local connection settings" }
+"rebind_runtime_record.py" = { kinds = ["argv", "environ", "clock"], why = "operator entry point reads the reviewed plan and connection settings and binds the audit clock" }
 "close_prior_runtime_binding.py" = { kinds = ["argv", "environ"], why = "the one-time prior binding cleanup reads its reviewed plan and connection settings at the operator entry point" }
 "close_idle_runtime_turns.py" = { kinds = ["argv", "environ"], why = "One-time operator command parses the plan and connection settings at its entry point" }
 "activate_runtime_timeline.py" = { kinds = ["argv", "environ", "home", "random"], why = "CLI reads target selection flags, DB DSN, provider environment, Meiva home, and mints activation seal/binding UUIDs at its entry point" }

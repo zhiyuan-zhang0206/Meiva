@@ -16,6 +16,7 @@ from base.agents.history.transcript_timeline.record.fork_floor import read_fork_
 from base.agents.history.transcript_timeline.record.harness import session_file
 from base.agents.incarnation.write_lease import lock_owner
 from base.agents.messages.envelope import validate_source
+from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.db.rows import aquery_one
 from base.host.env.dotenv_file import read_env_aliases
 from base.lm.harness.registry import FileSessionRegistry
@@ -552,4 +553,12 @@ def main(argv: Sequence[str], environ: Mapping[str, str]) -> int:
 
 
 if __name__ == "__main__":
+    telemetry.bind_process_clock(
+        Clock(
+            ClockConfig(
+                timezone="UTC", authoritative_timezone=None, message_timestamp_weekday=False
+            ),
+            timers=SYSTEM_TIMERS,
+        ).now
+    )
     raise SystemExit(main(sys.argv[1:], dict(os.environ)))

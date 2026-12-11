@@ -12,7 +12,10 @@ from base.agents.runtime_events.model import (
     key_bytes,
     publication_receipt_digest,
 )
-from base.agents.runtime_events.record_publication import RecordPublicationBoundary
+from base.agents.runtime_events.record_publication import (
+    RECORDED_RECORD_INPUT,
+    RecordPublicationBoundary,
+)
 from base.agents.runtime_events.timing import ObservationLedger
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.rows import aquery_all
@@ -29,6 +32,9 @@ _OBSERVATION = "timeline-reply-observation:"
 class PendingPublication:
     fact_key: str
     source_key: bytes
+    source_binding: UUID
+    inherited: bool
+    original_publication_offset: int | None
     block_id: UUID
     turn_id: UUID | None
     start_pos: int
@@ -80,16 +86,24 @@ async def pending_publications(
         PendingPublication,
         """
         SELECT f.fact_key,e.source_key,e.block_id,e.turn_id,e.start_pos,e.end_pos,
+            e.binding_id AS source_binding, e.binding_id<>b.binding_id AS inherited,
+            CASE WHEN old_gate.source_offset IS NOT NULL
+                THEN GREATEST(origin.legacy_settled_cut,old_gate.source_offset)
+            END AS original_publication_offset,
             reported.fact_key IS NOT NULL AS reported, duplicate.fact_key IS NOT NULL AS duplicate,
             contradicted.fact_key IS NOT NULL AS contradicted, f.content_digest AS text_digest
         FROM runtime_source_facts f
         JOIN runtime_record_bindings b USING (binding_id)
-        JOIN runtime_source_watermarks w
-          ON w.binding_id=f.binding_id AND w.source_kind='record'
         JOIN agent_runtime_events e
-          ON e.agent_id=b.agent_id AND e.binding_id=b.binding_id
+          ON e.agent_id=b.agent_id AND e.epoch=b.epoch
           AND e.source_key=decode(
             CASE WHEN f.fact_key LIKE %s THEN split_part(f.fact_key, ':', 2) END, 'hex')
+        JOIN runtime_record_bindings owner ON owner.binding_id=e.binding_id
+        JOIN runtime_source_watermarks origin
+          ON origin.binding_id=e.binding_id AND origin.source_kind='record'
+        LEFT JOIN runtime_source_facts old_gate
+          ON old_gate.binding_id=e.binding_id AND old_gate.source_kind='record'
+          AND old_gate.fact_key=%s
         LEFT JOIN runtime_source_facts reported
           ON reported.binding_id=f.binding_id AND reported.source_kind='record'
           AND reported.fact_key=%s || substring(f.fact_key from %s)
@@ -101,16 +115,25 @@ async def pending_publications(
           AND contradicted.fact_key=%s || substring(f.fact_key from %s)
         WHERE f.binding_id=%s AND f.source_kind='record' AND f.fact_key LIKE %s
           AND NOT e.record_body_unavailable
-          AND e.start_pos>=w.legacy_settled_cut
+          AND e.start_pos>=origin.legacy_settled_cut
+          AND (e.binding_id=b.binding_id OR (
+              owner.state='sealed' AND owner.session_id=b.session_id AND owner.harness=b.harness
+              AND EXISTS (
+                  SELECT 1 FROM runtime_source_facts original
+                  WHERE original.binding_id=e.binding_id AND original.source_kind='record'
+                    AND original.fact_key=f.fact_key AND original.content_digest=f.content_digest
+              )
+          ))
           AND NOT EXISTS (
             SELECT 1 FROM agent_runtime_effects p
             WHERE p.agent_id=e.agent_id AND p.kind='publication'
               AND p.business_key=substring(f.fact_key from '^[^:]*:[^:]*:(.*)$')
           )
-        ORDER BY e.start_pos,e.seq
+        ORDER BY e.seq
         """,
         (
             _PENDING + "%",
+            RECORDED_RECORD_INPUT,
             _REPORTED,
             len(_PENDING) + 1,
             _DUPLICATE,
@@ -128,6 +151,7 @@ class _ConsumedObservation:
     fact_key: str
     source_offset: int
     content_digest: str
+    binding_id: UUID
 
 
 @dataclass(frozen=True)
@@ -151,7 +175,7 @@ async def resolve_pending_publications(
     rows = await pending_publications(conn, binding_id)
     if not rows:
         return PublicationResolution()
-    consumed = await _consumed_observations(conn, binding_id, rows)
+    consumed = await _consumed_observations(conn, rows)
     effects: list[EffectIntent] = []
     duplicates: list[PendingPublication] = []
     waiting: list[PendingPublication] = []
@@ -159,9 +183,7 @@ async def resolve_pending_publications(
     for row in rows:
         if row.duplicate:
             continue
-        evidence = await _observe_publication(
-            conn, binding_id, agent_id, row, observations, consumed
-        )
+        evidence = await _observe_publication(conn, agent_id, row, observations, consumed)
         if evidence == "duplicate":
             duplicates.append(row)
         elif evidence == "confirmed" or (
@@ -205,10 +227,11 @@ def _record_only_attribution(
     agent_id: int,
 ) -> bool:
     turn = str(row.turn_id) if row.turn_id is not None else None
+    offset = row.original_publication_offset if row.inherited else boundary.offset
     return (
         boundary.admission
-        and boundary.offset is not None
-        and row.start_pos > boundary.offset
+        and offset is not None
+        and row.start_pos > offset
         and not row.contradicted
         and (
             observations is None
@@ -218,34 +241,36 @@ def _record_only_attribution(
 
 
 async def _consumed_observations(
-    conn: AsyncConnection, binding_id: UUID, rows: Sequence[PendingPublication]
-) -> dict[str, dict[str, _ConsumedObservation]]:
-    result: dict[str, dict[str, _ConsumedObservation]] = {}
+    conn: AsyncConnection, rows: Sequence[PendingPublication]
+) -> dict[tuple[UUID, str], dict[str, _ConsumedObservation]]:
+    result: dict[tuple[UUID, str], dict[str, _ConsumedObservation]] = {}
     for saved in await aquery_all(
         conn,
         _ConsumedObservation,
         """
-        SELECT fact_key,source_offset,content_digest FROM runtime_source_facts
-        WHERE binding_id=%s AND source_kind='record' AND fact_key LIKE ANY(%s)
+        SELECT fact_key,source_offset,content_digest,binding_id FROM runtime_source_facts
+        WHERE binding_id=ANY(%s) AND source_kind='record' AND fact_key LIKE ANY(%s)
         """,
-        (binding_id, list({_OBSERVATION + str(row.block_id) + ":%" for row in rows})),
+        (
+            list({row.source_binding for row in rows}),
+            list({_OBSERVATION + str(row.block_id) + ":%" for row in rows}),
+        ),
     ):
         block, turn = saved.fact_key.removeprefix(_OBSERVATION).split(":")
-        result.setdefault(block, {})[turn] = saved
+        result.setdefault((saved.binding_id, block), {})[turn] = saved
     return result
 
 
 async def _observe_publication(
     conn: AsyncConnection,
-    binding_id: UUID,
     agent_id: int,
     row: PendingPublication,
     observations: ObservationLedger | None,
-    consumed: dict[str, dict[str, _ConsumedObservation]],
+    consumed: dict[tuple[UUID, str], dict[str, _ConsumedObservation]],
 ) -> Literal["confirmed", "duplicate", "mismatch", "unknown"]:
     block = str(row.block_id)
     turn = str(row.turn_id) if row.turn_id is not None else None
-    prior = consumed.setdefault(block, {})
+    prior = consumed.setdefault((row.source_binding, block), {})
     match = (
         observations.match_reply(agent_id, block, turn, row.text_digest)
         if observations is not None
@@ -262,7 +287,7 @@ async def _observe_publication(
     if (saved := prior.get(identity.turn_id)) is not None:
         return _prior_attribution(row, saved)
     saved = await remember_observed_record_reply(
-        conn, binding_id, row.block_id, identity.turn_id, row.start_pos, row.text_digest
+        conn, row.source_binding, row.block_id, identity.turn_id, row.start_pos, row.text_digest
     )
     prior[identity.turn_id] = saved
     return _prior_attribution(row, saved)
@@ -283,11 +308,11 @@ async def remember_observed_record_reply(
         (binding_id, key, digest, offset),
     )
     if await result.fetchone() is not None:
-        return _ConsumedObservation(key, offset, digest)
+        return _ConsumedObservation(key, offset, digest, binding_id)
     (saved,) = await aquery_all(
         conn,
         _ConsumedObservation,
-        "SELECT fact_key,source_offset,content_digest FROM runtime_source_facts"
+        "SELECT fact_key,source_offset,content_digest,binding_id FROM runtime_source_facts"
         " WHERE binding_id=%s AND source_kind='record' AND fact_key=%s",
         (binding_id, key),
     )

@@ -1,5 +1,7 @@
 import asyncio
 import json
+import subprocess
+import sys
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -13,6 +15,14 @@ from pydantic import BaseModel
 
 from base.agents.history.runtime_locators import anchor_digest, source_key
 from base.agents.runtime_events.model import key_bytes
+from base.agents.runtime_events.pending_publication import (
+    pending_publications,
+    resolve_pending_publications,
+)
+from base.agents.runtime_events.record_publication import (
+    RecordPublicationBoundary,
+    record_publication_start,
+)
 from base.api_contracts.runtime_event import RuntimeBodyState
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.db.tests.identity_rows import create_agent
@@ -428,3 +438,93 @@ def _assert_archived_body(db_url: str, case: SplitFixture, plan: Preview) -> Non
         ).bodies
     assert body.body_state is RuntimeBodyState.AVAILABLE
     assert body.item is not None and body.item.payload == "Archived reply"
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_split_preserves_publication_gate_and_archived_candidate(
+    db_url: str,
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    confirmed: bool,
+) -> None:
+    case = _prepare(db_conn, db_url, tmp_path, damaged=False, pending=True)
+    _seed_publication_work(db_conn, case, confirmed=confirmed)
+    assert main(case.args, case.environ) == 0
+    review = tmp_path / "publication-review.json"
+    _ = review.write_text(capsys.readouterr().out)
+    apply = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-m",
+            "scripts.data_plane_ops.rebind_runtime_record",
+            *case.args,
+            "--apply",
+            str(review),
+        ],
+        env={**case.environ, "MEIVA_HOME": str(case.home), "MEIVA_CONFIG_FETCH": "skip"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert apply.returncode == 0, apply.stderr
+    asyncio.run(_assert_publication_work(db_url, case, confirmed=confirmed))
+
+
+def _seed_publication_work(
+    conn: psycopg.Connection, case: SplitFixture, *, confirmed: bool
+) -> None:
+    key = key_bytes(source_key(case.agent, "reply", "last-committed", "reply"))
+    facts = [
+        ("timeline-publication-input-required", 0),
+        ("timeline-submitted-input:proof-wire", 0),
+        (f"timeline-publication-pending:{key.hex()}:proof-business", case.old_start),
+    ]
+    if confirmed:
+        facts.append(("timeline-publication-input-recorded", 0))
+    with conn.transaction():
+        _ = conn.execute(
+            "UPDATE agent_runtime_events SET block_id=%s WHERE binding_id=%s",
+            (uuid4(), case.binding),
+        )
+        for fact, offset in facts:
+            _ = conn.execute(
+                "INSERT INTO runtime_source_facts(binding_id,source_kind,fact_key,content_digest,source_offset)"
+                " VALUES(%s,'record',%s,%s,%s)",
+                (case.binding, fact, _EMPTY, offset),
+            )
+
+
+async def _assert_publication_work(db_url: str, case: SplitFixture, *, confirmed: bool) -> None:
+    async with await psycopg.AsyncConnection.connect(db_url) as conn:
+        row = await (
+            await conn.execute(
+                "SELECT b.binding_id,w.legacy_settled_cut,w.complete_position "
+                "FROM runtime_record_bindings b JOIN runtime_source_watermarks w USING(binding_id) "
+                "WHERE b.agent_id=%s AND b.state='active'",
+                (case.agent,),
+            )
+        ).fetchone()
+        assert row is not None
+        binding, floor, seam = row
+        assert isinstance(binding, UUID) and isinstance(floor, int) and isinstance(seam, int)
+        before = await record_publication_start(conn, binding, floor, ())
+        assert before == RecordPublicationBoundary(floor if confirmed else None, admission=True)
+        [candidate] = await pending_publications(conn, binding)
+        assert candidate.source_binding == case.binding and candidate.start_pos == case.old_start
+        boundary = await record_publication_start(
+            conn, binding, floor, [(seam, "proof-wire", _EMPTY)]
+        )
+        assert boundary.offset == (floor if confirmed else seam)
+        resolved = await resolve_pending_publications(
+            conn,
+            binding,
+            case.agent,
+            UserDeliveryMode.NAIVE,
+            None,
+            boundary=boundary,
+        )
+        assert [effect.business_key for effect in resolved.effects] == (
+            ["proof-business"] if confirmed else []
+        )
