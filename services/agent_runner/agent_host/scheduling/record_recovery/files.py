@@ -197,6 +197,10 @@ class RecordRepair:
     reason: str
     recovered_facts: tuple[tuple[str, str, int], ...] = ()
     moves: tuple[RecordMove, ...] = ()
+    relocated_floor: SourceCut | None = None
+
+    def first_unproved(self, old_floor: int) -> int:
+        return old_floor if self.relocated_floor is not None else self.anchor.position
 
 
 @dataclass(frozen=True, slots=True)

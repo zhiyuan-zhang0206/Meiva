@@ -478,7 +478,7 @@ def _moved_ledger_rows(
         ledger,
         known,
         moved_inputs,
-        repair.anchor.position,
+        repair.first_unproved(source.epoch_start),
         source.complete_position,
     )
 
