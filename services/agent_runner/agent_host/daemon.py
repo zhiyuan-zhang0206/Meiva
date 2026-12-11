@@ -131,6 +131,7 @@ from .lifecycle.configuration import (
     pool_bounds,
     relief_floor_bytes,
 )
+from .lifecycle.diagnostics import run_with_stack_diagnostics
 from .lifecycle.graceful_exit import (
     OwedRestart,
     serve_until_exit,
@@ -729,15 +730,18 @@ def main() -> None:
     try:
         install_graceful_shutdown("agent_host")
         runner.run(
-            run(
-                config=config,
-                database=database,
-                machine=machine,
-                home=home,
-                user_home=Path.home(),
-                disabled_entries=disabled_entries,
-                clients=clients,
-                on_clients_owned=hand_off_clients,
+            run_with_stack_diagnostics(
+                run(
+                    config=config,
+                    database=database,
+                    machine=machine,
+                    home=home,
+                    user_home=Path.home(),
+                    disabled_entries=disabled_entries,
+                    clients=clients,
+                    on_clients_owned=hand_off_clients,
+                ),
+                host_log,
             )
         )
     except KeyboardInterrupt as interrupted:
