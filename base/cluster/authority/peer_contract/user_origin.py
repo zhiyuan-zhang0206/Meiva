@@ -6,7 +6,10 @@ from enum import StrEnum
 from typing import Final
 from uuid import UUID
 
+from pydantic import TypeAdapter, ValidationError
+
 from base.api_contracts.idempotency import validate_idempotency_key
+from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
     InvalidSignatureError,
@@ -30,6 +33,7 @@ __all__ = [
 
 _DOMAIN: Final = "meiva.user-message-read-state.v1"
 _VERIFIED: Final = object()
+_CONFIRMED_REVISION: TypeAdapter[str] = TypeAdapter(ConfirmedSeq)
 
 
 class ReadStateAction(StrEnum):
@@ -99,13 +103,16 @@ def canonical_read_state_body(
     body: dict[str, object] = {"action": action.value}
     match (action, up_to_id, observed_revision):
         case (ReadStateAction.ADVANCE_SEEN, int() as cursor, None) if (
-            type(cursor) is int and cursor > 0
+            type(cursor) is int and 0 < cursor <= MAX_SEQ
         ):
             body["up_to_id"] = cursor
         case (ReadStateAction.MARK, None, None):
             pass
-        case (ReadStateAction.CLEAR, None, str() as revision) if _decimal_revision(revision):
-            body["observed_revision"] = revision
+        case (ReadStateAction.CLEAR, None, str() as revision):
+            try:
+                body["observed_revision"] = _CONFIRMED_REVISION.validate_python(revision)
+            except ValidationError as exc:
+                raise UserOriginScopeError("invalid confirmed read-state revision") from exc
         case _:
             raise UserOriginScopeError("invalid body for the read-state action")
     return canonical_json(body)
@@ -116,10 +123,6 @@ def _read_state_action(action: str) -> ReadStateAction:
         return ReadStateAction(action)
     except ValueError as exc:
         raise UserOriginScopeError("action is outside the user read-state grant") from exc
-
-
-def _decimal_revision(value: str) -> bool:
-    return value.isascii() and value.isdecimal() and (value == "0" or not value.startswith("0"))
 
 
 def verify_user_origin(

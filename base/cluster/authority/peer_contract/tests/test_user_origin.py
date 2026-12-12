@@ -259,6 +259,46 @@ def test_even_signed_noncanonical_bodies_are_rejected(
         )
 
 
+@pytest.mark.parametrize(
+    ("action", "body"),
+    [
+        (ReadStateAction.CLEAR, b'{"action":"clear","observed_revision":"0"}'),
+        (ReadStateAction.CLEAR, b'{"action":"clear","observed_revision":"9223372036854775808"}'),
+        (
+            ReadStateAction.CLEAR,
+            b'{"action":"clear","observed_revision":"999999999999999999999999"}',
+        ),
+        (ReadStateAction.ADVANCE_SEEN, b'{"action":"advance_seen","up_to_id":0}'),
+        (ReadStateAction.ADVANCE_SEEN, b'{"action":"advance_seen","up_to_id":9223372036854775808}'),
+    ],
+)
+def test_signed_values_outside_positive_sqlite_int64_are_rejected(
+    action: ReadStateAction, body: bytes
+) -> None:
+    trust = _trusted_ingress()
+    request = _request(trust, body=body, action=action)
+    with pytest.raises(UserOriginScopeError):
+        _ = verify_user_origin(
+            trust, request, local_node="mini", target_agent=AGENT, action=action, body=body
+        )
+
+
+@pytest.mark.parametrize(
+    ("action", "body"),
+    [
+        (ReadStateAction.CLEAR, b'{"action":"clear","observed_revision":"9223372036854775807"}'),
+        (ReadStateAction.ADVANCE_SEEN, b'{"action":"advance_seen","up_to_id":9223372036854775807}'),
+    ],
+)
+def test_signed_int64_ceiling_is_accepted(action: ReadStateAction, body: bytes) -> None:
+    trust = _trusted_ingress()
+    request = _request(trust, body=body, action=action)
+    proof = verify_user_origin(
+        trust, request, local_node="mini", target_agent=AGENT, action=action, body=body
+    )
+    assert proof.body == body
+
+
 @pytest.mark.skipif(
     sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
 )

@@ -146,8 +146,9 @@ from G's human credential check. Transport membership by itself confers no
 user read-state grant.
 
 G uses `canonical_read_state_body` to generate the signed bytes. The body
-contains the action and, for `advance_seen`, a positive integer `up_to_id`,
-or for `clear`, a canonical unsigned decimal string `observed_revision`.
+contains the action and, for `advance_seen`, a strict integer `up_to_id`,
+or for `clear`, a `ConfirmedSeq` decimal string `observed_revision`. Both
+values range from 1 to 2^63−1. A zero cursor can describe empty local state.
 `mark` carries only the action. The receiver supplies its local identity,
 target UUID and the action in the bound handler. `verify_user_origin` returns
 `AuthorizedUserOrigin` with `request`, `principal` and the exact verified
