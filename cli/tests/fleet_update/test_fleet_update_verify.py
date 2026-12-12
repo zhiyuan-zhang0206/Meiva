@@ -142,24 +142,20 @@ def _domain_line(target: str, *, config: str, applied: str, components: dict[str
 
 
 def test_down_waits_for_every_target_receipt_before_first_stop(
-    env: tuple[Cluster, Callable[..., int]],
+    env: tuple[Cluster, Callable[..., int]], capsys: pytest.CaptureFixture[str]
 ) -> None:
     cluster, run = env
 
     assert run("down") == 0
-
-    scripts = [script for _, script in cluster.commands]
-    staged = [i for i, script in enumerate(scripts) if "probes prepare" in script]
-    destructive = [i for i, script in enumerate(scripts) if 'meiva" stop' in script]
-    assert len(staged) == len(destructive) == 3
-    assert max(staged) < min(destructive)
-    assert all(cluster.new in scripts[i] for i in staged)
+    cluster.assert_target_receipts_before_stops(capsys.readouterr().out)
 
 
 @pytest.mark.parametrize(
     ("fault", "detail"),
     [
         ("expired", "expired mirror"),
+        ("missing", "expected one versioned fleet domain receipt"),
+        ("target", "receipt target SHA"),
         ("legacy", "domain receipt version"),
         ("floor-missing", "omitted database minimum evidence"),
         ("floor", "target version 10 below minimum 11"),
@@ -178,7 +174,7 @@ def test_invalid_compatibility_evidence_refuses_the_entire_stop_wave(
     cluster, run = env
     floor = {"code-floor": "target version 10 below minimum 11" if fault == "floor" else "ready"}
     receipt = _domain_line(
-        cluster.new,
+        cluster.old if fault == "target" else cluster.new,
         config=("b" if fault == "config" else "c") * 64,
         applied=("a" if fault == "schema" else "e") * 64,
         components={
@@ -191,6 +187,7 @@ def test_invalid_compatibility_evidence_refuses_the_entire_stop_wave(
     )
     cluster.probe_replies[("prepare", "lin")] = {
         "expired": (1, "domain config: expired mirror"),
+        "missing": (0, ""),
         "legacy": (0, receipt.replace('"version": 2', '"version": 1')),
     }.get(fault, (0, receipt))
 
