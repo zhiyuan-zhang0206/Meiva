@@ -152,7 +152,7 @@ def _segment(rows: Sequence[RecordRow], anchor: _Input, session: str) -> _Segmen
     else:
         if chain.output is None:
             return Indeterminate("unsealed")
-    if chain.seal is None or chain.seal_ref is None or chain.tip != chain.seal_uuid:
+    if chain.seal is None or chain.seal_ref is None:
         return Indeterminate("unsealed")
     return _Segment(chain.output, chain.output_ref, chain.seal.key, chain.seal_ref)
 
@@ -173,7 +173,7 @@ def _independent_successor(
         and bool(successor.wire_id)
         and successor.wire_id == fields.get("uuid")
         and _extends_tip(chain, fields, session, successor.wire_id)
-        and fields.get("parentUuid") == chain.seal_uuid
+        and fields.get("parentUuid") == chain.tip
     )
 
 
@@ -222,6 +222,8 @@ def _observe(
     chain.tip = uuid
     chain.ancestors.add(uuid)
     if _new_assistant_message_after_seal(chain, fields, message_id):
+        return False
+    if chain.seal is not None and entries and message_id != chain.final_message:
         return False
     if chain.output is None and (key := output_key(entries)) is not None:
         chain.output, chain.output_ref = key, _row_ref(row, uuid)
