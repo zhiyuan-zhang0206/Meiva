@@ -311,13 +311,9 @@ describe("handleSelect and lifecycle forwarding", () => {
 describe("Manual unread", () => {
   it.each([false, true])("marks only the chosen agent and clears on explicit opening (mobile=%s)", async (mobile) => {
     const agents = [makeAgent({ agent_id: 7 }), makeAgent({ agent_id: 8 })];
-    state.activeId = 7;
-    if (mobile) {
-      state.mobileSidebarOpen = true;
-      state.media = NARROW_MEDIA;
-    }
+    const viewport = mobile ? { mobileSidebarOpen: true, media: NARROW_MEDIA } : {};
     const writeManualUnread = vi.fn().mockResolvedValue(undefined);
-    const { rerender } = wrap(<AgentSidebar {...handlers} agents={agents} writeManualUnread={writeManualUnread} />);
+    const { rerender } = wrap(<AgentSidebar {...handlers} agents={agents} writeManualUnread={writeManualUnread} />, {}, { activeId: 7, ...viewport });
 
     openRowMenu(7);
     fireEvent.click(screen.getByRole("menuitem", { name: "Mark as unread" }));
