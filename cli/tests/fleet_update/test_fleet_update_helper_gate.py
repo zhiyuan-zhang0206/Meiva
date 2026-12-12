@@ -54,7 +54,7 @@ def test_a_host_with_no_helper_is_no_blind_spot(
     retired = {
         alias
         for alias, command in cluster.commands
-        if '" stop' in command and "--stop-browser" in command
+        if 'meiva" stop' in command and "--stop-browser" in command
     }
     assert retired == {"mac"}
     stops = [alias for kind, alias in cluster.effects if kind == "stop"]
@@ -102,8 +102,8 @@ def test_rebuild_extras_retires_extras_only_where_the_helper_is_stale(
     cluster.hosts["lin"]["recorded_hash"] = "b" * 64
     cluster.hosts["lin"]["loaded"] = "yes"
     assert run("down", "--stop-extras", "--rebuild-extras") == 0
-    retiring = [c for alias, c in cluster.commands if alias == "lin" and '" stop' in c]
-    others = [c for alias, c in cluster.commands if alias != "lin" and '" stop' in c]
+    retiring = [c for alias, c in cluster.commands if alias == "lin" and 'meiva" stop' in c]
+    others = [c for alias, c in cluster.commands if alias != "lin" and 'meiva" stop' in c]
     # meiva:note
     # Only the host whose helper must be rebuilt closes what the retirement needs closed; the
     # others keep the operator's shell and browser choices.
@@ -198,7 +198,7 @@ def test_a_rebuilt_gateway_keeps_its_data_plane_choice(
     cluster.hosts["gw"]["recorded_hash"] = "b" * 64
     cluster.hosts["gw"]["loaded"] = "yes"
     assert run("down", "--stop-extras", "--rebuild-extras") == 0
-    gateway = [c for alias, c in cluster.commands if alias == "gw" and '" stop' in c]
+    gateway = [c for alias, c in cluster.commands if alias == "gw" and 'meiva" stop' in c]
     assert gateway and "--keep-infra" in gateway[0]
 
 

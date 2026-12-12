@@ -9,6 +9,7 @@ from __future__ import annotations
 import shlex
 
 from .plan.host_commands import FRONTEND_STAGE, HOME
+from .target_source import target_python
 
 _PRESTAGE_PATHS = (
     "pyproject.toml uv.lock .python-version base cli ui/web/package.json ui/web/pnpm-lock.yaml"
@@ -22,10 +23,14 @@ _PRESTAGE_PATHS = (
 _PRESTAGE_OPTIONAL_PATHS = "ui/web/pnpm-workspace.yaml ui/web/scripts/patches"
 _PRESTAGE_HARNESS_SCRIPT = """import os, subprocess
 from datetime import UTC, datetime
-from pathlib import Path
 from base.host.env.dotenv_file import read_env_aliases
 from base.host.env.harness.convergence import CommandResult, converge_local_harness_clis
 
+require_target_modules(
+    "base.host.env.harness.catalog",
+    "base.host.env.harness.convergence",
+    "base.host.env.dotenv_file",
+)
 home = Path(os.environ["MEIVA_HOME"])
 raw = read_env_aliases(home / ".env")
 if raw.get("MEIVA_MACHINE_SERVE_AGENT_RUNNER", "").strip().lower() in ("1", "true", "yes", "on"):
@@ -95,12 +100,14 @@ def prestage_command(new: str) -> str:
         "done\n"
         f'git -C "$S" archive -o "$tmp/target.tar" {quoted} -- "$@" || exit 1\n'
         'tar -xf "$tmp/target.tar" -C "$tmp" || exit 1\n'
+        'py="$S/.venv/bin/python"\n'
         f'if ! git -C "$S" diff --quiet HEAD {quoted} -- uv.lock .python-version; then\n'
         '  if [ "$(uname -s)" = Darwin ] && [ -d "$S/.venv" ]; then '
         'cp -Rc "$S/.venv" "$tmp/.venv" 2>/dev/null || rm -rf "$tmp/.venv"; fi\n'
         '  (cd "$tmp" && UV_PROJECT_ENVIRONMENT="$tmp/.venv" '
         'UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-120}" env -u VIRTUAL_ENV '
         "uv sync -q --frozen --no-install-project --no-build-package meiva) || exit 1\n"
+        '  py="$tmp/.venv/bin/python"\n'
         "fi\n"
         'if [ -d "$S/ui/web/node_modules" ] && [ -f "$tmp/ui/web/pnpm-lock.yaml" ] '
         f'&& ! git -C "$S" diff --quiet HEAD {quoted} -- ui/web/pnpm-lock.yaml {_PRESTAGE_OPTIONAL_PATHS} '
@@ -109,10 +116,9 @@ def prestage_command(new: str) -> str:
         '    cat "$tmp/pnpm-fetch.log" >&2; exit 1\n'
         "  fi\n"
         "fi\n"
-        'if [ -f "$tmp/base/host/env/harness/convergence.py" ]; then\n'
-        '  py="$S/.venv/bin/python"\n'
-        '  [ -x "$tmp/.venv/bin/python" ] && py="$tmp/.venv/bin/python"\n'
-        f'  PYTHONPATH="$tmp" MEIVA_HOME="$H" MEIVA_CONFIG_FETCH=skip "$py" -c {shlex.quote(_PRESTAGE_HARNESS_SCRIPT)} || exit 1\n'
-        "fi\n"
+        'test -f "$tmp/base/host/env/harness/convergence.py" || '
+        '{ echo "target does not support external harness prestage"; exit 2; }\n'
+        '(cd "$tmp" && MEIVA_HOME="$H" MEIVA_CONFIG_FETCH=skip '
+        f"{target_python('$tmp', _PRESTAGE_HARNESS_SCRIPT)}) || exit 1\n"
         f"{_frontend_prebuild(quoted)}"
     )

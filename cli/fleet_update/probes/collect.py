@@ -5,15 +5,29 @@ from __future__ import annotations
 import shlex
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
+from typing import Literal
 
 from ..choices import FleetArgs, start_flags
 from ..plan.host_commands import HOME
 from ..plan.host_failures import HostFailure
 from ..session import FailedError, RefusedError, Session
+from ..target_source import target_python
 from .receipt import SUPERVISION_UNBOUND, DomainReceipt, receipt_from_output, require_process_proof
 
+_STAGED_PROBE = """from cli.fleet_update.probes import __main__ as probe
 
-def _staged_probe(target: str) -> str:
+require_target_modules(
+    "base.host.env.harness.catalog",
+    "cli.fleet_update.probes.readiness",
+    "cli.fleet_update.probes.__main__",
+    "cli.database.runtime",
+    "base.native_process.loaded_commit",
+)
+raise SystemExit(probe.main(sys.argv[1:], read=sys.stdin.readline))
+"""
+
+
+def staged_probe_command(target: str, phase: Literal["prepare", "stop-guard"]) -> str:
     quoted_target = shlex.quote(target)
     return (
         f"{HOME}\n"
@@ -29,8 +43,8 @@ def _staged_probe(target: str) -> str:
         "--no-install-project --no-build-package meiva || exit 1\n"
         '  py="$W/.venv/bin/python"\n'
         "fi\n"
-        'MEIVA_HOME="$H" MEIVA_CONFIG_FETCH=skip env -u PYTHONPATH "$py" '
-        "-m cli.fleet_update.probes "
+        f'MEIVA_HOME="$H" MEIVA_CONFIG_FETCH=skip {target_python("$W", _STAGED_PROBE)} '
+        f"{phase} {quoted_target}"
     )
 
 
@@ -38,7 +52,7 @@ def _prepare_command(args: FleetArgs, target: str) -> str:
     stop_budget = args.down.stop_timeout if args.down is not None else 0
     budget = 2 * (args.start_timeout + stop_budget)
     return (
-        f"{_staged_probe(target)}prepare {shlex.quote(target)} "
+        f"{staged_probe_command(target, 'prepare')} "
         f'--start-budget {budget} --launch-repo "$S" {start_flags(args)}'
     )
 
@@ -55,7 +69,7 @@ def stop_admission(
         return nullcontext(_dry_run_guard)
     return s.hold(
         args.gateway,
-        f"{_staged_probe(target)}stop-guard {shlex.quote(target)} {start_flags(args)}",
+        f"{staged_probe_command(target, 'stop-guard')} {start_flags(args)}",
         ready=f"FLEET_STOP_GUARD={target}",
         timeout=args.start_timeout,
     )

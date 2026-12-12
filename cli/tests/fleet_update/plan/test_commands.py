@@ -308,9 +308,9 @@ def test_prestage_preserves_path_and_cleans_archive_in_host_shell(
         rig.source_py,
         "#!/bin/sh\n"
         f'[ "$PATH" = {shlex.quote(expected_path)} ] || exit 81\n'
-        '[ -f "$PYTHONPATH/pyproject.toml" ] || exit 82\n'
-        f'[ {optional_check} "$PYTHONPATH/ui/web/pnpm-workspace.yaml" ] || exit 83\n'
-        f'[ {optional_check} "$PYTHONPATH/ui/web/scripts/patches/fixture.patch" ] || exit 84\n'
+        '[ -f "$PWD/pyproject.toml" ] || exit 82\n'
+        f'[ {optional_check} "$PWD/ui/web/pnpm-workspace.yaml" ] || exit 83\n'
+        f'[ {optional_check} "$PWD/ui/web/scripts/patches/fixture.patch" ] || exit 84\n'
         'printf "path-preserved\\n"\n',
     )
     result = rig.run(target, shell=shell)

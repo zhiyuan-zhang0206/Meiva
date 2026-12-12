@@ -19,6 +19,7 @@ from cli.fleet_update.plan.release_target import (
     ReleaseCertificate,
     format_tag_message,
 )
+from cli.fleet_update.probes.receipt import receipt_from_output
 from cli.fleet_update.programs import ALERT_SILENCE_SCRIPT, VERIFY_SCRIPTS, program_text
 from cli.fleet_update.session import Pacing
 from cli.fleet_update.timers import ProcessTimers
@@ -223,6 +224,19 @@ class Cluster:
         self.helper_cert_root = "f" * 40
         self.barriers: dict[str, list[str]] = {}
         self.violations: list[str] = []
+
+    def assert_target_receipts_before_stops(self, output: str) -> None:
+        lines = output.splitlines()
+        receipts: list[tuple[int, str]] = []
+        for index, line in enumerate(lines):
+            host, separator, reply = line.strip().partition("| ")
+            if separator and reply.startswith("FLEET_DOMAIN="):
+                _ = receipt_from_output(reply, target=self.new)
+                receipts.append((index, host))
+        stops = [index for index, line in enumerate(lines) if 'meiva" stop --yes' in line]
+        assert sorted(host for _, host in receipts) == sorted(self.hosts)
+        assert len(stops) == len(self.hosts)
+        assert max(index for index, _ in receipts) < min(stops)
 
     def process_env(self) -> dict[str, str]:
         base = {
