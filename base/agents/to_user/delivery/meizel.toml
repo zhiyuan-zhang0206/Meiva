@@ -1,10 +1,10 @@
-exports = ["ports.py", "reference.py", "sqlite_store.py", "store.py", "visibility.py"]
+exports = ["ports.py", "read_state.py", "reference.py", "sqlite_store.py", "store.py", "visibility.py"]
 
 [uses]
 "reference.py" = ["store.py", "visibility.py"]
 "store.py" = ["visibility.py"]
 "sqlite_store.py" = []
-"tests" = ["sqlite_store.py", "store.py"]
+"tests" = ["read_state.py", "sqlite_store.py", "store.py"]
 
 [purity]
 "__init__.py" = "strict"

@@ -21,6 +21,7 @@ exports = ["agent_contract.py", "ask.py", "caller_identity.py", "config.py", "co
 [uses]
 "tests" = ["agent_contract.py", "contracts.py", "idempotency.py", "question.py"]
 "ask.py" = ["question.py"]
+"user_delivery.py" = ["runtime_event.py"]
 
 [debt.wide-exports]
 "meizel.toml#exports" = { count = 1, owner = "#6018", until = "waits for the contracts door to be split by topic (agent, op, memory): every child is a shared wire type other packages import by name, so shortening the exports list deletes public contracts instead of narrowing a dependency, and the split moves its consumers with it" }
