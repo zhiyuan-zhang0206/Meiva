@@ -12,7 +12,6 @@ from base.agents.inbox.owner_write import (
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
-    PlacementStatus,
     PrincipalNotAuthorizedError,
     StaleOwnerRouteError,
     UnprovenFutureRouteError,
@@ -21,6 +20,7 @@ from base.agents.inbox.owner_write import (
 )
 from base.agents.inbox.tests.fake_owner_writer import FakeOwnerInboxWriter, RecordingWake
 from base.agents.incarnation.identity import InvalidAgentIdentityError
+from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 AGENT = "01939f3e-7c1a-7d4b-8a52-3f1c9e0b6a11"
 
@@ -69,11 +69,15 @@ def test_key_reuse_with_different_content_is_rejected() -> None:
         _ = writer.accept(_request(content="changed"))
 
 
-def test_lost_response_is_recoverable_by_lookup() -> None:
+def test_lost_response_is_recoverable_after_writer_restart() -> None:
     writer = _writer()
     sent = _request()
     receipt = writer.accept(sent).receipt
-    assert writer.lookup(sent.principal, sent.operation_key) == receipt
+    restarted = _writer()
+    restarted.receipts = writer.receipts.copy()
+    replay = restarted.accept(sent)
+    assert replay.receipt == receipt and not replay.inserted
+    assert not restarted.inbox
 
 
 def test_stale_and_unproven_future_routes_are_rejected_without_a_write() -> None:
@@ -119,7 +123,7 @@ def test_commit_precedes_wake_and_replay_wakes_again() -> None:
 def test_relinquished_source_redirects_even_for_a_stored_receipt() -> None:
     writer = _writer()
     _ = writer.accept(_request())
-    writer.status = PlacementStatus.RELINQUISHED
+    writer.status = AuthorityStatus.RELINQUISHED
     with pytest.raises(NotCurrentOwnerError):
         _ = writer.accept(_request())
     with pytest.raises(NotCurrentOwnerError):
@@ -141,7 +145,7 @@ def test_new_owner_replays_an_inherited_receipt_from_an_older_route() -> None:
 def test_frozen_agent_accepts_and_replays_nothing() -> None:
     writer = _writer()
     _ = writer.accept(_request())
-    writer.status = PlacementStatus.FROZEN
+    writer.status = AuthorityStatus.FROZEN
     with pytest.raises(AgentFrozenError):
         _ = writer.accept(_request())
     with pytest.raises(AgentFrozenError):

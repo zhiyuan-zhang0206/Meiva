@@ -1,6 +1,7 @@
-exports = ["attention", "chat_delivery.py", "compact.py", "harness_notice.py", "insert.py", "rows.py", "tests", "wake.py"]
+exports = ["attention", "chat_delivery.py", "compact.py", "harness_notice.py", "insert.py", "owner_write.py", "rows.py", "sqlite_store.py", "tests", "wake.py"]
 
 [uses]
+"sqlite_store.py" = ["owner_write.py"]
 "compact.py" = ["control_delivery.py", "insert.py", "wake.py"]
 "control_delivery.py" = ["insert.py"]
 "harness_notice.py" = ["insert.py", "wake.py"]
