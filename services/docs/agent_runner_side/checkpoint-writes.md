@@ -78,3 +78,31 @@ ancestors, and the child's repair hook supplies the missing `[interrupted]`
 result. Writes anchored on the selected checkpoint describe work *after* the
 cut and stay with the parent. The copied history carries no authority to settle
 the parent's inbounds.
+
+## Owner SQLite checkpoint transactions
+
+`SQLiteNativeSaver` operates on the same checkpoint, blob, and pending-write
+tables as the frozen native importer. It takes read and write transactions
+from the owner and checks the original writer before each durable mutation in
+the write transaction. Bind it to one checkpoint thread and carry the original
+invocation token in the graph configuration. The owner callback checks the
+current placement and claim against that original admission; the saver checks
+thread scope and token equality. Use the platform SQLite transaction factory.
+
+Run the graph with synchronous checkpoint durability so the named checkpoint
+exists when the runtime writes pending tasks against it. The hosted graph
+starts with control inputs and obtains messages from its claim node. A fresh
+invocation that supplies a DeltaChannel as top-level input can instead submit
+writes under a synthetic ID before the first checkpoint; the SQLite adapter
+rejects that missing anchor. Ordinary task writes can be recovered from their original checkpoint after a process exits. Pending
+writes for Native settlement stage until the corresponding new checkpoint can
+commit them with receipt and projection work supplied through the settlement
+port. A failed settlement rolls back all writes in that transaction. A replay of
+an identical checkpoint reuses the completed transaction; a conflicting ID or
+channel version fails. Delta reads use the same typed codecs and parent walk as
+the importer.
+
+The hosted factory currently constructs the PostgreSQL saver. To run the
+owner SQLite adapter on that path, the runner must supply owner-local Native
+admission, stop and settlement ports and the timeline projection wired to the
+same transaction.
