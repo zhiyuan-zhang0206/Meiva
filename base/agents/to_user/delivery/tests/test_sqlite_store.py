@@ -24,6 +24,8 @@ pytestmark = pytest.mark.skipif(
 )
 
 NOW = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+NAIVE = NOW.replace(tzinfo=None)
+NON_STRINGS = cast("tuple[str, ...]", (1,))
 REF_A = b"a" * 32
 REF_B = b"b" * 32
 
@@ -139,14 +141,16 @@ def test_reference_row_cannot_carry_content(conn: sqlite3.Connection) -> None:
         )
 
 
-def _legacy(pid: int, key: str, **fields: object) -> StoredPublication:
-    return StoredPublication(pid, key, "sdk", NOW, **fields)  # pyright: ignore[reportArgumentType]
+def _legacy(
+    pid: int, key: str, content: str | None = None, suggestions: tuple[str, ...] = ()
+) -> StoredPublication:
+    return StoredPublication(pid, key, "sdk", NOW, content=content, suggestions=suggestions)
 
 
 def test_import_keeps_legacy_ids_and_next_id_follows_the_max(conn: sqlite3.Connection) -> None:
     rows = [
         StoredPublication(7, "auto", "naive", NOW, runtime_source_key=REF_A),
-        _legacy(12, "inline", content="hi", suggestions=("x",)),
+        _legacy(12, "inline", "hi", ("x",)),
         _legacy(30, "gone"),
     ]
     assert [p.id for p in import_publications(conn, rows)] == [7, 12, 30]
@@ -165,3 +169,49 @@ def test_import_conflicts_on_id_or_key_reuse(conn: sqlite3.Connection) -> None:
     with pytest.raises(PublicationKeyConflictError):
         _ = import_publications(conn, [_legacy(5, "other", content="a")])
     assert latest_publication_id(conn) == 5
+
+
+def test_rejected_import_leaves_no_row_and_no_sequence_side_effect(
+    conn: sqlite3.Connection,
+) -> None:
+    _ = import_publications(conn, [_legacy(7, "k", content="a")])
+    with pytest.raises(PublicationKeyConflictError):
+        _ = import_publications(conn, [_legacy(2**62, "k", content="a")])
+    assert latest_publication_id(conn) == 7
+    assert _append(conn, "fresh", REF_B).id == 8
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        StoredPublication(9, "k", "sdk", NAIVE, content="x"),
+        StoredPublication(9, "k", "sdk", NOW, suggestions=("s",)),
+        StoredPublication(9, "k", "sdk", NOW, content="   "),
+        StoredPublication(9, "k", "sdk", NOW, content="x", suggestions=NON_STRINGS),
+        StoredPublication(9, "k", "sdk", NOW, content="x", suggestions=("a", "a")),
+        StoredPublication(9, "k", "sdk", NOW, runtime_source_key=REF_A),
+        StoredPublication(9, "k", "naive", NOW, content="x", runtime_source_key=REF_A),
+    ],
+)
+def test_invalid_rows_are_rejected_before_any_write(
+    conn: sqlite3.Connection, bad: StoredPublication
+) -> None:
+    with pytest.raises(ValueError):
+        _ = import_publications(conn, [bad])
+    assert read_publications(conn, limit=10) == []
+    assert _append(conn, "fresh", REF_B).id == 1
+
+
+def test_invalid_append_leaves_no_row(conn: sqlite3.Connection) -> None:
+    with pytest.raises(ValueError):
+        _ = append_publication_content(
+            conn,
+            "k",
+            "x",
+            mode="sdk",
+            suggestions=NON_STRINGS,
+            created_at=NOW,
+        )
+    with pytest.raises(ValueError):
+        _ = append_publication_content(conn, "k", "x", mode="sdk", created_at=NAIVE)
+    assert latest_publication_id(conn) == 0

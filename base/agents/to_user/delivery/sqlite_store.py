@@ -7,10 +7,21 @@ from typing import Final, Literal
 
 from pydantic import TypeAdapter
 
+from base.api_contracts.user_delivery import PublishMessage
 from base.host.boundary.untyped import object_of, object_sequence
 
 PublicationMode = Literal["naive", "prefix", "sdk"]
 _KEY_BYTES: Final = 32
+_INSERT: Final = (
+    "INSERT INTO agent_publications "
+    "(id, source_key, runtime_source_key, mode, content, suggestions, created_at) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?)"
+)
+_INSERT_AUTO: Final = (
+    "INSERT INTO agent_publications "
+    "(source_key, runtime_source_key, mode, content, suggestions, created_at) "
+    "VALUES (?, ?, ?, ?, ?, ?)"
+)
 _SUGGESTIONS: Final = TypeAdapter(tuple[str, ...])
 _SELECT: Final = (
     "SELECT id, source_key, runtime_source_key, mode, content, suggestions, created_at "
@@ -115,16 +126,31 @@ def read_publications(
 def _import(conn: sqlite3.Connection, row: StoredPublication) -> StoredPublication:
     if row.id < 1:
         raise ValueError("An imported publication needs its legacy id")
-    cursor = conn.execute(
-        "INSERT INTO agent_publications "
-        "(id, source_key, runtime_source_key, mode, content, suggestions, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-        (row.id, *_values(row)),
-    )
-    stored = _fetch(conn, "WHERE id = ?", row.id)
-    if stored is None or replace(stored, replayed=False) != replace(row, replayed=False):
-        raise PublicationKeyConflictError(row.id)
-    return replace(stored, replayed=cursor.rowcount == 0)
+    _validate(row)
+    by_id = _fetch(conn, "WHERE id = ?", row.id)
+    by_key = _fetch(conn, "WHERE source_key = ?", row.source_key)
+    if by_id is None and by_key is None:
+        _ = conn.execute(_INSERT, (row.id, *_values(row)))
+        return replace(row, replayed=False)
+    if by_id is None or by_key is None or _unreplayed(by_id) != _unreplayed(row):
+        raise PublicationKeyConflictError((by_id or by_key or row).id)
+    return replace(by_id, replayed=True)
+
+
+def _unreplayed(row: StoredPublication) -> StoredPublication:
+    return replace(row, replayed=False)
+
+
+def _validate(row: StoredPublication) -> None:
+    if not row.source_key or row.created_at.tzinfo is None:
+        raise ValueError("A publication needs a business key and an aware timestamp")
+    message = PublishMessage(content=row.content, suggestions=list(row.suggestions))
+    if row.mode not in ("naive", "prefix", "sdk") or message.content != row.content:
+        raise ValueError("Malformed publication")
+    if row.runtime_source_key is not None and (
+        len(row.runtime_source_key) != _KEY_BYTES or row.content is not None or row.mode == "sdk"
+    ):
+        raise ValueError("Expected a canonical automatic reply reference")
 
 
 def _values(row: StoredPublication) -> tuple[object, ...]:
@@ -144,34 +170,17 @@ def _fetch(conn: sqlite3.Connection, where: str, key: object) -> StoredPublicati
 
 
 def _append(conn: sqlite3.Connection, wanted: StoredPublication) -> StoredPublication:
-    if not wanted.source_key or wanted.created_at.tzinfo is None:
-        raise ValueError("A publication needs a business key and an aware timestamp")
-    cursor = conn.execute(
-        "INSERT INTO agent_publications "
-        "(source_key, runtime_source_key, mode, content, suggestions, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (source_key) DO NOTHING",
-        (
-            wanted.source_key,
-            wanted.runtime_source_key,
-            wanted.mode,
-            wanted.content,
-            json.dumps(wanted.suggestions),
-            wanted.created_at.astimezone(UTC).isoformat(),
-        ),
-    )
-    row = conn.execute(_SELECT + "WHERE source_key = ?", (wanted.source_key,))
-    fetched = object_of(row.fetchone)
-    if fetched is None:
-        raise LookupError("publication vanished inside its own transaction")
-    stored = _stored(fetched)
-    if (stored.runtime_source_key, stored.mode, stored.content, stored.suggestions) != (
-        wanted.runtime_source_key,
-        wanted.mode,
-        wanted.content,
-        wanted.suggestions,
-    ):
+    _validate(wanted)
+    stored = _fetch(conn, "WHERE source_key = ?", wanted.source_key)
+    if stored is None:
+        _ = conn.execute(_INSERT_AUTO, _values(wanted))
+        stored = _fetch(conn, "WHERE source_key = ?", wanted.source_key)
+        if stored is None:
+            raise LookupError("publication vanished inside its own transaction")
+        return stored
+    if replace(stored, id=0) != replace(wanted, id=0):
         raise PublicationKeyConflictError(stored.id)
-    return replace(stored, replayed=cursor.rowcount == 0)
+    return replace(stored, replayed=True)
 
 
 def _stored(row: object) -> StoredPublication:
