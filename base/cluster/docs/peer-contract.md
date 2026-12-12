@@ -1,65 +1,81 @@
-# Peer contract: signed placement and owner authority
+# Signed placement and owner authority
 
-`base/cluster/authority/peer_contract/` is the pure data and decision contract of the runner-local-authority
-design (pull request #9684, `docs/future/runner-local-authority.md` on its branch). It holds no
-database, network or key material. Callers pass verified keys in and persist what it returns.
+`base/cluster/authority/peer_contract/` defines the data and pure decisions for
+runner-local authority (pull request #9684). The runtime supplies parsed input,
+the pinned operator key, and the latest committed membership and agent state.
+`ed25519.verify_ed25519` is the production signature verifier.
 
-## Three kinds of evidence, never interchangeable
+## Membership and placement
 
-| Evidence | Type | What it proves | What it does not prove |
-| --- | --- | --- | --- |
-| Transport sender | `AuthenticatedPeer` (`authenticate_peer`) | A request body for this audience node was signed by an enrolled, unrevoked node of this cluster | Any ownership of any agent |
-| Signed placement chain | `VerifiedPlacement` (`verify_placement_chain`) | Every link verifies from a birth or operator-signed origin: cluster, agent, generation, previous digest, signer | That this machine activated it |
-| Activated owner | `ActivatedAuthority` | This runner durably activated generation `g` with status `ACTIVE`, `FROZEN` or `RELINQUISHED` | Nothing beyond the local row |
+Persist the membership revision as a cluster, version and SHA-256 digest of the
+canonical signed document. `verify_membership` rejects a lower version and a
+different canonical document at the same version. Reordering members leaves the
+digest unchanged.
 
-`AuthenticatedPeer`, `VerifiedPlacement`, `ClusterTrust` and `AuthorizedOrigin` can only be minted by
-their verifier. A request's `routed_generation`, a redirect hint or a directory entry is a claim: no
-function here accepts one as authority. `activate_authority` and `observe_supersession` take a
-`VerifiedPlacement` only.
+For each agent, persist the cluster and agent UUID, the head owner, and the
+ordered SHA-256 digests of accepted links in a `PlacementPrefix`. The empty
+prefix is scoped to the cluster and agent when the database has no placement
+yet. A link binds the cluster, agent, generation, previous digest, signer and
+new owner. `BIRTH` is a runner attesting its own generation zero. `ORIGIN`
+is the operator signing the first placement. `HANDOFF` is the previous
+owner granting the next generation. `RECOVERY` is the operator granting a new
+placement after the previous owner is fenced.
 
-## Trusted higher generation is not activation
+`verify_placement_chain` checks the offered chain against the latest durable
+prefix. A matching digest attests to a statement the database already accepted.
+Each newly offered link requires a signature valid under current membership.
+In particular, a revoked runner's signature can occur in accepted history. A
+new grant signed by that runner fails even if the caller claims it was signed
+before revocation. An operator can recover a chain whose durable head has since
+been revoked. Keep the original accepted signed links when retaining links for
+forwarding. Offered bytes for an already accepted digest do not replace them.
 
-`observe_supersession` turns a verified grant to another node into `RELINQUISHED` for the old owner.
-`activate_authority` turns a verified grant to this node into `ACTIVE` once the target committed the
-grant; it never unfreezes or reactivates. A bare higher generation in a request therefore has no path
-to stop an owner: the writer rejects it or answers a re-route, and only a chain verified by
-`verify_placement_chain` can change the row. Two verified chains that differ at one generation reconcile as
-`CONFLICT`: `PlacementConflictError`, then `freeze_authority` and quarantine.
+`activate_authority`, `observe_supersession` and `accept_redirect` all run
+this check. A signed fork raises `PlacementConflictError` at any height.
+The runtime freezes and quarantines the agent on conflict. A redirect must lead
+strictly beyond the failed route and at least as far as the durable prefix.
+If it extends the prefix, commit that extension and revoke any older local
+write authority before routing from it.
 
-## Persistence
+## Local activation and writes
 
-One `owner_authority` row per agent, in that agent's database, holds `ActivatedAuthority`; the verified
-links sit beside it. The runtime shell reads the row, calls one pure transition and writes the new row
-and links in a single agent-database transaction. The inbox writer reads the same row inside its write
-transaction for generation and status. Principal authorization is a separate local admission fact and is
-not derived from placement; this module only supplies `AuthorizedOrigin` (an agent sender that is the
-verified owner node at its latest generation) as the signed part of that check.
+`AuthorityState` describes the persisted local row and its accepted placement.
+Observing a valid extension advances the accepted prefix and sets the local
+status to `relinquished`, including when the latest owner is this node. The
+destination can propose `active` for a valid current grant to itself.
+Reactivating an already active generation is idempotent. A frozen generation
+requires a newer valid grant to activate again.
 
-## Not in this contract
+Activation, supersession and freezing return an `AuthorityUpdate` for the
+transaction to write. The candidate carries no write authority. The runtime
+loads the latest state, checks the chain, and writes the new row and accepted
+links in one agent-database transaction. The committed row is the authority,
+including after a lost reply. Commit failure leaves the previous row and
+prefix in force.
 
-Take-over ACK journal steps, the outbox, schedule occurrence admission, transfer drains and the
-SQLite tables are runtime work in `ops/agent_transfer`. Agent identity validation (UUIDv7) belongs to
-`base/agents/incarnation/identity.py`. Revocation applies to the head owner and to transport senders;
-links already verified stay part of the chain.
+The inbox writer reads the committed generation and status inside its write
+transaction. The shared vocabulary is `AuthorityStatus`, with storage values
+`active`, `frozen` and `relinquished`. The database consumer parses the status
+with `AuthorityStatus(raw_status)`, which rejects unknown values. `active`
+permits writes, `frozen` pauses them, and `relinquished` requires a fresh
+activation or routing to the current owner.
 
-## Vocabulary
+## Signed transport and origin admission
 
-Placement link kinds (`LinkKind`): `BIRTH` is the owning runner attesting a new agent (signer is the
-owner, generation 0). `ORIGIN` is the operator signing an imported agent's first placement. `HANDOFF` is
-the previous owner granting the next generation. `RECOVERY` is the operator signing a manual placement
-after the last owner is fenced. Generation `g` is the link at index `g`; a chain must start with `BIRTH`
-or `ORIGIN`.
+`authenticate_peer` verifies the raw body and the signed cluster, sender,
+audience node, agent UUID, origin generation, action and body digest. The
+receiver supplies its local audience and the action assigned to the route.
+`AuthenticatedPeer` retains those facts and the membership revision used to
+verify them. `authorize_agent_origin` consumes the authenticated fact and
+the sender agent's latest durable placement, scoped to the same cluster. It
+requires the exact signed agent and generation, the local audience, the current
+membership revision, and the current owner as sender. The inbox also checks
+local principal admission policy.
 
-`Reconciliation` compares two verified chains: `NEWER` extends the known chain, `STALE` is a prefix of
-it, `SAME` is identical and `CONFLICT` differs at some generation. A conflict means two owner claims:
-quarantine the agent everywhere it is observed (`PlacementConflictError`, then `freeze_authority`).
-
-`AuthorityStatus`: `ACTIVE` is the only writable state. `FROZEN` is a source persisting its freeze before
-draining, or a quarantine. `RELINQUISHED` is a source that saw a verified grant to another node; it
-answers only a redirect.
-
-`verify_membership` takes the signature verifier as an argument: the strict modules hold no crypto
-dependency, and `ed25519.verify_ed25519` is the production verifier. A membership version below the one
-held is refused so an old document cannot undo a revocation. `StaleOriginError` is an agent sender below
-its latest verified generation; `UnprovenOriginError` is one claiming a generation no verified chain
-reaches. `StaleRedirectError` is a redirect that does not reach strictly above the route it answers.
+The trust boundary is the runtime path from parsing untrusted input through
+verification to the guarded local transaction. It carries the verified action
+and body into that same operation and supplies current persisted state. Python
+data types help trusted code keep these roles distinct. At this stage the
+module defines the pure interface. The database and transport wiring belong to
+the runner transfer and inbox implementation. UUIDv7 validation belongs to
+the agent identity boundary in `base/agents/incarnation/identity.py`.

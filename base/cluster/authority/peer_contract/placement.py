@@ -5,12 +5,11 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final
+from typing import Final, assert_never
 
 from base.cluster.authority.peer_contract.trust import (
-    MINT,
     OPERATOR,
     ClusterTrust,
     PeerContractError,
@@ -24,9 +23,9 @@ __all__ = [
     "LinkKind",
     "PlacementConflictError",
     "PlacementLink",
+    "PlacementPrefix",
     "Reconciliation",
     "StaleRedirectError",
-    "VerifiedPlacement",
     "accept_redirect",
     "reconcile_placement",
     "verify_placement_chain",
@@ -81,28 +80,24 @@ class PlacementLink:
 
 
 @dataclass(frozen=True, slots=True)
-class VerifiedPlacement:
+class PlacementPrefix:
     cluster_id: str
     agent: uuid.UUID
-    owner_node: str
-    digests: tuple[str, ...]
-    mint: object = field(repr=False, compare=False)
+    owner_node: str | None = None
+    digests: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.mint is not MINT:
-            raise TypeError("VerifiedPlacement is minted by verify_placement_chain")
+        if bool(self.digests) != (self.owner_node is not None):
+            raise BrokenPlacementChainError("placement owner and digests must be present together")
 
     @property
     def generation(self) -> int:
         return len(self.digests) - 1
 
-    @property
-    def head_digest(self) -> str:
-        return self.digests[-1]
-
 
 def _signer_key(trust: ClusterTrust, link: PlacementLink, previous: PlacementLink | None) -> bytes:
-    match link.kind:
+    kind = LinkKind(link.kind)
+    match kind:
         case LinkKind.ORIGIN | LinkKind.RECOVERY:
             if link.signer != OPERATOR:
                 raise BrokenPlacementChainError(f"{link.kind} must be signed by the operator")
@@ -110,51 +105,62 @@ def _signer_key(trust: ClusterTrust, link: PlacementLink, previous: PlacementLin
         case LinkKind.BIRTH:
             if link.signer != link.owner_node:
                 raise BrokenPlacementChainError("a birth is attested by the owning runner")
-            return trust.key_of(link.signer)
+            return trust.require_active(link.signer)
         case LinkKind.HANDOFF:
             if previous is None or link.signer != previous.owner_node:
                 raise BrokenPlacementChainError("a handoff is granted by the previous owner")
-            return trust.key_of(link.signer)
+            return trust.require_active(link.signer)
+    assert_never(kind)
 
 
-def _check_position(link: PlacementLink, previous: PlacementLink | None, index: int) -> None:
-    if link.generation != index:
+def _check_position(link: PlacementLink, previous_digest: str | None, index: int) -> None:
+    if type(link.generation) is not int or link.generation != index:
         raise BrokenPlacementChainError(
             f"link at index {index} claims generation {link.generation}"
         )
     starts_chain = link.kind in {LinkKind.BIRTH, LinkKind.ORIGIN}
-    if (previous is None) != starts_chain:
+    if (previous_digest is None) != starts_chain:
         raise BrokenPlacementChainError(f"{link.kind} is out of place at index {index}")
-    expected = None if previous is None else previous.digest()
-    if link.previous_digest != expected:
+    if link.previous_digest != previous_digest:
         raise BrokenPlacementChainError("link does not extend the previous link")
 
 
 def verify_placement_chain(
-    trust: ClusterTrust, agent: uuid.UUID, chain: Sequence[PlacementLink]
-) -> VerifiedPlacement:
+    trust: ClusterTrust, *, held: PlacementPrefix, chain: Sequence[PlacementLink]
+) -> PlacementPrefix:
+    if trust.cluster_id != held.cluster_id:
+        raise WrongClusterError("placement prefix belongs to another cluster")
     if not chain:
         raise BrokenPlacementChainError("empty placement chain")
     previous: PlacementLink | None = None
+    digests: list[str] = []
     for index, link in enumerate(chain):
-        if link.cluster_id != trust.cluster_id:
+        if link.cluster_id != held.cluster_id:
             raise WrongClusterError("placement link belongs to another cluster")
-        if link.agent != agent:
+        if link.agent != held.agent:
             raise BrokenPlacementChainError("placement link belongs to another agent")
-        _check_position(link, previous, index)
-        _ = trust.key_of(link.owner_node)
-        check_signature(
-            trust.verify, _signer_key(trust, link, previous), link.signing_bytes(), link.signature
-        )
+        _check_position(link, digests[-1] if digests else None, index)
+        digest = link.digest()
+        if index >= len(held.digests) or digest != held.digests[index]:
+            _verify_new_link(trust, link, previous)
+        digests.append(digest)
         previous = link
     head = chain[-1]
-    _ = trust.require_active(head.owner_node)
-    return VerifiedPlacement(
-        cluster_id=trust.cluster_id,
-        agent=agent,
-        owner_node=head.owner_node,
-        digests=tuple(link.digest() for link in chain),
-        mint=MINT,
+    offered = PlacementPrefix(held.cluster_id, held.agent, head.owner_node, tuple(digests))
+    relation = reconcile_placement(held, offered)
+    if relation is Reconciliation.CONFLICT:
+        raise PlacementConflictError("placement forks the durable prefix")
+    if relation is Reconciliation.NEWER:
+        _ = trust.require_active(head.owner_node)
+    return offered
+
+
+def _verify_new_link(
+    trust: ClusterTrust, link: PlacementLink, previous: PlacementLink | None
+) -> None:
+    _ = trust.key_of(link.owner_node)
+    check_signature(
+        trust.verify, _signer_key(trust, link, previous), link.signing_bytes(), link.signature
     )
 
 
@@ -165,9 +171,11 @@ class Reconciliation(StrEnum):
     CONFLICT = "CONFLICT"
 
 
-def reconcile_placement(known: VerifiedPlacement, offered: VerifiedPlacement) -> Reconciliation:
-    if (known.cluster_id, known.agent) != (offered.cluster_id, offered.agent):
-        raise PeerContractError("placements describe different agents")
+def reconcile_placement(known: PlacementPrefix, offered: PlacementPrefix) -> Reconciliation:
+    if known.cluster_id != offered.cluster_id:
+        raise WrongClusterError("placements belong to different clusters")
+    if known.agent != offered.agent:
+        raise BrokenPlacementChainError("placements describe different agents")
     common = min(len(known.digests), len(offered.digests))
     if known.digests[:common] != offered.digests[:common]:
         return Reconciliation.CONFLICT
@@ -179,11 +187,15 @@ def reconcile_placement(known: VerifiedPlacement, offered: VerifiedPlacement) ->
 
 
 def accept_redirect(
-    trust: ClusterTrust, agent: uuid.UUID, routed_generation: int, chain: Sequence[PlacementLink]
-) -> VerifiedPlacement:
-    verified = verify_placement_chain(trust, agent, chain)
-    if verified.generation <= routed_generation:
-        raise StaleRedirectError(
-            f"redirect reaches generation {verified.generation}; the route already targets {routed_generation}"
-        )
-    return verified
+    trust: ClusterTrust,
+    *,
+    held: PlacementPrefix,
+    routed_generation: int,
+    chain: Sequence[PlacementLink],
+) -> PlacementPrefix:
+    offered = verify_placement_chain(trust, held=held, chain=chain)
+    if offered.generation < held.generation or offered.generation <= routed_generation:
+        raise StaleRedirectError("redirect does not advance the route within the durable chain")
+    if offered.generation == held.generation:
+        _ = trust.require_active(chain[-1].owner_node)
+    return offered

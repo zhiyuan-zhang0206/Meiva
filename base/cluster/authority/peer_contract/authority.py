@@ -2,25 +2,28 @@
 
 from __future__ import annotations
 
-import uuid
-from dataclasses import dataclass, field, replace
+from collections.abc import Sequence
+from dataclasses import InitVar, dataclass
 from enum import StrEnum
+from typing import Final
 
 from base.cluster.authority.peer_contract.placement import (
-    PlacementConflictError,
-    Reconciliation,
-    VerifiedPlacement,
+    PlacementLink,
+    PlacementPrefix,
+    verify_placement_chain,
 )
 from base.cluster.authority.peer_contract.trust import (
-    MINT,
     AuthenticatedPeer,
+    ClusterTrust,
     PeerContractError,
+    StaleMembershipError,
     WrongClusterError,
 )
 
 __all__ = [
-    "ActivatedAuthority",
+    "AuthorityState",
     "AuthorityStatus",
+    "AuthorityUpdate",
     "AuthorizedOrigin",
     "StaleOriginError",
     "UnprovenOriginError",
@@ -30,6 +33,8 @@ __all__ = [
     "observe_supersession",
 ]
 
+_VERIFIED: Final = object()
+
 
 class StaleOriginError(PeerContractError): ...
 
@@ -38,115 +43,102 @@ class UnprovenOriginError(PeerContractError): ...
 
 
 class AuthorityStatus(StrEnum):
-    ACTIVE = "ACTIVE"
-    FROZEN = "FROZEN"
-    RELINQUISHED = "RELINQUISHED"
+    ACTIVE = "active"
+    FROZEN = "frozen"
+    RELINQUISHED = "relinquished"
 
 
 @dataclass(frozen=True, slots=True)
-class ActivatedAuthority:
-    agent: uuid.UUID
-    cluster_id: str
-    generation: int
-    owner_node: str
-    head_digest: str
-    status: AuthorityStatus
+class AuthorityState:
+    placement: PlacementPrefix
+    status: AuthorityStatus | None = None
+
+    def __post_init__(self) -> None:
+        if self.status is not None:
+            object.__setattr__(self, "status", AuthorityStatus(self.status))
+        if bool(self.placement.digests) != (self.status is not None):
+            raise PeerContractError("placement and authority status must be present together")
 
     @property
     def writable(self) -> bool:
         return self.status is AuthorityStatus.ACTIVE
 
 
-def _authority_of(verified: VerifiedPlacement, status: AuthorityStatus) -> ActivatedAuthority:
-    return ActivatedAuthority(
-        agent=verified.agent,
-        cluster_id=verified.cluster_id,
-        generation=verified.generation,
-        owner_node=verified.owner_node,
-        head_digest=verified.head_digest,
-        status=status,
-    )
-
-
-def _compare(current: ActivatedAuthority, verified: VerifiedPlacement) -> Reconciliation:
-    if (current.cluster_id, current.agent) != (verified.cluster_id, verified.agent):
-        raise PeerContractError("placement describes a different agent")
-    if verified.generation < current.generation:
-        return Reconciliation.STALE
-    if verified.generation > current.generation:
-        return Reconciliation.NEWER
-    return (
-        Reconciliation.SAME
-        if verified.head_digest == current.head_digest
-        else Reconciliation.CONFLICT
-    )
+@dataclass(frozen=True, slots=True)
+class AuthorityUpdate:
+    placement: PlacementPrefix
+    status: AuthorityStatus
 
 
 def activate_authority(
-    *, local_node: str, current: ActivatedAuthority | None, verified: VerifiedPlacement
-) -> ActivatedAuthority:
-    if verified.owner_node != local_node:
+    trust: ClusterTrust,
+    *,
+    local_node: str,
+    current: AuthorityState,
+    chain: Sequence[PlacementLink],
+) -> AuthorityUpdate | None:
+    offered = verify_placement_chain(trust, held=current.placement, chain=chain)
+    if offered.owner_node != local_node:
         raise PeerContractError("this node is not the head owner of the placement")
-    if current is None:
-        return _authority_of(verified, AuthorityStatus.ACTIVE)
-    match _compare(current, verified):
-        case Reconciliation.NEWER:
-            return _authority_of(verified, AuthorityStatus.ACTIVE)
-        case Reconciliation.SAME if current.status is AuthorityStatus.ACTIVE:
-            return current
-        case Reconciliation.CONFLICT:
-            raise PlacementConflictError("a second owner claim at the active generation")
-        case _:
-            raise PeerContractError(
-                f"cannot activate over a {current.status} authority at this generation"
-            )
+    _ = trust.require_active(local_node)
+    if offered.generation < current.placement.generation:
+        raise PeerContractError("cannot activate a stale placement")
+    if offered.generation == current.placement.generation:
+        if current.status is AuthorityStatus.ACTIVE:
+            return None
+        if current.status is AuthorityStatus.FROZEN:
+            raise PeerContractError("cannot activate a frozen generation")
+    return AuthorityUpdate(offered, AuthorityStatus.ACTIVE)
 
 
 def observe_supersession(
-    *, local_node: str, current: ActivatedAuthority, verified: VerifiedPlacement
-) -> ActivatedAuthority:
-    match _compare(current, verified):
-        case Reconciliation.CONFLICT:
-            raise PlacementConflictError("a second owner claim at the active generation")
-        case Reconciliation.NEWER if verified.owner_node != local_node:
-            return _authority_of(verified, AuthorityStatus.RELINQUISHED)
-        case _:
-            return current
+    trust: ClusterTrust, *, current: AuthorityState, chain: Sequence[PlacementLink]
+) -> AuthorityUpdate | None:
+    offered = verify_placement_chain(trust, held=current.placement, chain=chain)
+    if offered.generation > current.placement.generation:
+        return AuthorityUpdate(offered, AuthorityStatus.RELINQUISHED)
+    return None
 
 
-def freeze_authority(current: ActivatedAuthority) -> ActivatedAuthority:
-    if current.status is AuthorityStatus.ACTIVE:
-        return replace(current, status=AuthorityStatus.FROZEN)
-    return current
+def freeze_authority(current: AuthorityState) -> AuthorityUpdate | None:
+    if current.status in (None, AuthorityStatus.FROZEN):
+        return None
+    return AuthorityUpdate(current.placement, AuthorityStatus.FROZEN)
 
 
 @dataclass(frozen=True, slots=True)
 class AuthorizedOrigin:
-    principal: str
-    agent: uuid.UUID
-    generation: int
-    mint: object = field(repr=False, compare=False)
+    peer: AuthenticatedPeer
+    _verified: InitVar[object]
 
-    def __post_init__(self) -> None:
-        if self.mint is not MINT:
-            raise TypeError("AuthorizedOrigin is minted by authorize_agent_origin")
+    def __post_init__(self, _verified: object) -> None:
+        if _verified is not _VERIFIED:
+            raise TypeError("AuthorizedOrigin must come from authorize_agent_origin")
+
+    @property
+    def principal(self) -> str:
+        return f"agent:{self.peer.agent}"
 
 
 def authorize_agent_origin(
-    peer: AuthenticatedPeer, *, claimed_generation: int, known: VerifiedPlacement
+    trust: ClusterTrust, peer: AuthenticatedPeer, *, local_node: str, held: PlacementPrefix
 ) -> AuthorizedOrigin:
-    if peer.cluster_id != known.cluster_id:
+    if not (peer.cluster_id == held.cluster_id == trust.cluster_id):
         raise WrongClusterError("peer and placement belong to different clusters")
-    if claimed_generation < known.generation:
+    if peer.membership != trust.revision:
+        raise StaleMembershipError("peer was verified against a different membership revision")
+    if peer.audience_node != local_node or peer.agent != held.agent:
+        raise PeerContractError(
+            "signed origin is addressed to another node or describes another agent"
+        )
+    if peer.generation < held.generation:
         raise StaleOriginError(
-            f"sender at generation {claimed_generation}; latest verified is {known.generation}"
+            f"sender at generation {peer.generation}; latest verified is {held.generation}"
         )
-    if claimed_generation > known.generation:
+    if peer.generation > held.generation:
         raise UnprovenOriginError(
-            f"sender claims generation {claimed_generation}; verified only {known.generation}"
+            f"sender claims generation {peer.generation}; verified only {held.generation}"
         )
-    if peer.node_id != known.owner_node:
+    if peer.node_id != held.owner_node:
         raise PeerContractError("an agent origin must arrive from its owner node")
-    return AuthorizedOrigin(
-        principal=f"agent:{known.agent}", agent=known.agent, generation=known.generation, mint=MINT
-    )
+    return AuthorizedOrigin(peer, _verified=_VERIFIED)

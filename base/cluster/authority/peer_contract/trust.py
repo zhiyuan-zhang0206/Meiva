@@ -5,17 +5,19 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from typing import Final
 
 __all__ = [
-    "MINT",
     "OPERATOR",
     "AuthenticatedPeer",
     "ClusterTrust",
     "InvalidSignatureError",
+    "MembershipConflictError",
     "MembershipDocument",
+    "MembershipRevision",
     "NodeKey",
     "PeerContractError",
     "PeerRequest",
@@ -32,7 +34,7 @@ __all__ = [
 ]
 
 OPERATOR: Final = "operator"
-MINT: Final = object()
+_VERIFIED: Final = object()
 _MEMBERSHIP_DOMAIN: Final = "meiva.membership.v1"
 _REQUEST_DOMAIN: Final = "meiva.peer-request.v1"
 _ED25519_KEY_BYTES: Final = 32
@@ -57,6 +59,9 @@ class RevokedNodeError(PeerContractError): ...
 
 
 class StaleMembershipError(PeerContractError): ...
+
+
+class MembershipConflictError(PeerContractError): ...
 
 
 def canonical_json(document: dict[str, object]) -> bytes:
@@ -109,18 +114,28 @@ class MembershipDocument:
 
 
 @dataclass(frozen=True, slots=True)
-class ClusterTrust:
+class MembershipRevision:
     cluster_id: str
-    operator_key: bytes
     version: int
+    digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class ClusterTrust:
+    revision: MembershipRevision
+    operator_key: bytes
     keys: tuple[NodeKey, ...]
     revoked: frozenset[str]
     verify: SignatureVerifier = field(repr=False, compare=False)
-    mint: object = field(repr=False, compare=False)
+    _verified: InitVar[object]
 
-    def __post_init__(self) -> None:
-        if self.mint is not MINT:
-            raise TypeError("ClusterTrust is minted by verify_membership")
+    def __post_init__(self, _verified: object) -> None:
+        if _verified is not _VERIFIED:
+            raise TypeError("ClusterTrust must come from verify_membership")
+
+    @property
+    def cluster_id(self) -> str:
+        return self.revision.cluster_id
 
     def key_of(self, node_id: str) -> bytes:
         for node in self.keys:
@@ -140,25 +155,39 @@ def verify_membership(
     cluster_id: str,
     operator_key: bytes,
     document: MembershipDocument,
-    held_version: int | None,
+    held: MembershipRevision | None,
     verify: SignatureVerifier,
 ) -> ClusterTrust:
-    if document.cluster_id != cluster_id:
+    if document.cluster_id != cluster_id or (held is not None and held.cluster_id != cluster_id):
         raise WrongClusterError("membership belongs to another cluster")
-    check_signature(verify, operator_key, document.signing_bytes(), document.signature)
-    if held_version is not None and document.version < held_version:
-        raise StaleMembershipError(
-            f"membership v{document.version} is older than held v{held_version}"
-        )
+    if type(document.version) is not int or document.version < 0:
+        raise PeerContractError("membership version must be a nonnegative integer")
+    signed = document.signing_bytes()
+    check_signature(verify, operator_key, signed, document.signature)
+    revision = MembershipRevision(cluster_id, document.version, body_digest(signed))
+    if held is not None:
+        _check_revision(held, revision)
+    if len({node.node_id for node in document.nodes}) != len(document.nodes):
+        raise PeerContractError("membership repeats a node id")
     return ClusterTrust(
-        cluster_id=cluster_id,
+        revision=revision,
         operator_key=operator_key,
-        version=document.version,
         keys=document.nodes,
         revoked=document.revoked,
         verify=verify,
-        mint=MINT,
+        _verified=_VERIFIED,
     )
+
+
+def _check_revision(held: MembershipRevision, offered: MembershipRevision) -> None:
+    if offered.version < held.version:
+        raise StaleMembershipError(
+            f"membership v{offered.version} is older than held v{held.version}"
+        )
+    if offered.version == held.version and offered.digest != held.digest:
+        raise MembershipConflictError(
+            f"membership v{offered.version} differs from the held document"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +195,9 @@ class PeerRequest:
     cluster_id: str
     sender_node: str
     audience_node: str
+    agent: uuid.UUID
+    generation: int
+    action: str
     body_digest: str
     signature: bytes
 
@@ -176,6 +208,9 @@ class PeerRequest:
                 "cluster": self.cluster_id,
                 "sender": self.sender_node,
                 "audience": self.audience_node,
+                "agent": str(self.agent),
+                "generation": self.generation,
+                "action": self.action,
                 "body": self.body_digest,
             }
         )
@@ -183,24 +218,44 @@ class PeerRequest:
 
 @dataclass(frozen=True, slots=True)
 class AuthenticatedPeer:
-    cluster_id: str
+    membership: MembershipRevision
     node_id: str
-    mint: object = field(repr=False, compare=False)
+    audience_node: str
+    agent: uuid.UUID
+    generation: int
+    action: str
+    body_digest: str
+    _verified: InitVar[object]
 
-    def __post_init__(self) -> None:
-        if self.mint is not MINT:
-            raise TypeError("AuthenticatedPeer is minted by authenticate_peer")
+    def __post_init__(self, _verified: object) -> None:
+        if _verified is not _VERIFIED:
+            raise TypeError("AuthenticatedPeer must come from authenticate_peer")
+
+    @property
+    def cluster_id(self) -> str:
+        return self.membership.cluster_id
 
 
 def authenticate_peer(
-    trust: ClusterTrust, request: PeerRequest, *, audience_node: str, body: bytes
+    trust: ClusterTrust, request: PeerRequest, *, audience_node: str, action: str, body: bytes
 ) -> AuthenticatedPeer:
     if request.cluster_id != trust.cluster_id:
         raise WrongClusterError("request belongs to another cluster")
-    if request.audience_node != audience_node:
-        raise PeerContractError("request is addressed to another node")
+    if request.audience_node != audience_node or request.action != action:
+        raise PeerContractError("request is addressed to another node or action")
+    if type(request.generation) is not int or request.generation < 0:
+        raise PeerContractError("request origin generation must be a nonnegative integer")
     if request.body_digest != body_digest(body):
         raise InvalidSignatureError("body does not match the signed digest")
     key = trust.require_active(request.sender_node)
     check_signature(trust.verify, key, request.signing_bytes(), request.signature)
-    return AuthenticatedPeer(cluster_id=trust.cluster_id, node_id=request.sender_node, mint=MINT)
+    return AuthenticatedPeer(
+        membership=trust.revision,
+        node_id=request.sender_node,
+        audience_node=request.audience_node,
+        agent=request.agent,
+        generation=request.generation,
+        action=request.action,
+        body_digest=request.body_digest,
+        _verified=_VERIFIED,
+    )
