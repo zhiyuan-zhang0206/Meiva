@@ -8,6 +8,7 @@ from re import fullmatch
 from typing import Literal
 
 from base.agents.incarnation.identity import AgentIdentity, build_agent_uuid
+from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
 from scripts.data_plane_ops.authority_conversion.references import (
     Rejection,
     checkpoint_rejections,
@@ -36,23 +37,29 @@ def _identity(cut: FrozenCut, row: Row) -> AgentIdentity:
 
 
 def _publication_form(row: Row) -> PublicationForm:
-    mode = row.text("mode")
-    if mode not in ("naive", "prefix", "sdk"):
-        raise CutError(f"{row.table} {row.key}: unsupported mode")
-    content = row.nullable_text("content")
-    source = row.nullable_text("runtime_source_key")
-    suggestions = row.value("suggestions")
-    if not isinstance(suggestions, list) or any(not isinstance(item, str) for item in suggestions):
-        raise CutError(f"{row.table} {row.key}: invalid suggestions")
-    if content is None and suggestions:
-        raise CutError(f"{row.table} {row.key}: suggestions require inline content")
-    if content is not None and not content.strip():
-        raise CutError(f"{row.table} {row.key}: blank content")
-    if source is not None:
-        if content is not None or mode == "sdk" or fullmatch(r"\\x[0-9a-f]{64}", source) is None:
+    mode = UserDeliveryMode(row.text("mode"))
+    message = PublishMessage.model_validate(
+        {"content": row.value("content"), "suggestions": row.value("suggestions")},
+        strict=True,
+    )
+    created_at = datetime.fromisoformat(row.text("created_at"))
+    publication_id = row.integer("id", minimum=1)
+    if (
+        not row.text("source_key")
+        or created_at.utcoffset() is None
+        or publication_id == (1 << 63) - 1
+    ):
+        raise CutError(f"{row.table} {row.key}: invalid publication key, date or extendable id")
+    reference = row.nullable_text("runtime_source_key")
+    if reference is not None:
+        if (
+            message.content is not None
+            or mode is UserDeliveryMode.SDK
+            or fullmatch(r"\\x[0-9a-f]{64}", reference) is None
+        ):
             raise CutError(f"{row.table} {row.key}: invalid reference publication")
         return "reference"
-    return "inline" if content is not None else "absent"
+    return "inline" if message.content is not None else "absent"
 
 
 def _digest_set(digests: list[str]) -> str:
@@ -112,15 +119,17 @@ def _resolve_publications(
     rejections: dict[RowKey, Rejection],
 ) -> dict[int, list[dict[str, object]]]:
     replies = _eligible_replies(events, rejected_events)
-    source_keys = Counter((row.agent_id, row.text("source_key")) for row in rows)
+    source_keys = Counter(
+        (row.agent_id, key) for row in rows if isinstance(key := row.values.get("source_key"), str)
+    )
     result: dict[int, list[dict[str, object]]] = defaultdict(list)
-    for row in sorted(rows, key=lambda item: item.integer("id", minimum=1)):
-        source_key = row.text("source_key")
+    for row in sorted(rows, key=lambda item: item.key):
         try:
             form = _publication_form(row)
-        except CutError:
+        except ValueError:
             _ = rejections.setdefault(row.key, Rejection("invalid_publication_representation"))
             continue
+        source_key = row.text("source_key")
         if source_keys[row.agent_id, source_key] > 1:
             _ = rejections.setdefault(row.key, Rejection("duplicate_publication_source_key"))
         elif (
@@ -185,7 +194,9 @@ def plan_manifest(cut: FrozenCut) -> tuple[bytes, bool]:
 
     upper_bounds: dict[int, int] = defaultdict(int)
     for row in tables["agent_publications"]:
-        upper_bounds[row.agent_id] = max(upper_bounds[row.agent_id], row.integer("id", minimum=1))
+        upper_bounds[row.agent_id] = max(
+            upper_bounds[row.agent_id], row.integer("id", minimum=-(1 << 63))
+        )
     seen_positions: dict[int, int] = {}
     for row in tables["agent_publication_seen"]:
         seen = row.integer("seen_id", minimum=0)

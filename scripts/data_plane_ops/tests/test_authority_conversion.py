@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import multiprocessing
 import os
@@ -11,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from base.host.atomic_io import fsync_parent
 from scripts.data_plane_ops.authority_conversion.__main__ import main, preflight
 from scripts.data_plane_ops.authority_conversion.source import CutError, read_cut
 
@@ -82,6 +84,7 @@ def _publication(
         source_key=f"publication:{publication_id}",
         content=content,
         runtime_source_key=reference,
+        created_at="2025-02-03T11:05:06.123456+07:00",
         suggestions=[],
     )
 
@@ -287,3 +290,75 @@ def test_invalid_legacy_publication_keeps_a_refused_disposition(tmp_path: Path) 
     assert table["source_count"] == table["refused_count"] == 1
     assert table["rows"][0]["key"] == [8]
     assert table["rows"][0]["reason"] == "invalid_publication_representation"
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("source_key", ""),
+        ("suggestions", ["repeated", "repeated"]),
+        ("suggestions", ["directive", 2]),
+        ("created_at", "2025-02-03T04:05:06"),
+        ("created_at", None),
+        ("id", (1 << 63) - 1),
+        ("id", 0),
+        ("id", -7),
+    ],
+)
+def test_unimportable_publication_is_a_refused_source_row(
+    tmp_path: Path, column: str, value: object
+) -> None:
+    publication = _publication(7, content="legacy inline")
+    publication["row"][column] = value
+    content = _cut([_agent(1), publication])
+    status, _, manifest = _run(tmp_path, content)
+    expected = sha256(content.splitlines()[-1]).hexdigest()
+    ledger = manifest["tables"]["agent_publications"]
+    assert status == 1
+    assert manifest["status"] == "refused"
+    assert ledger["validated_count"] == 0
+    assert ledger["refused_count"] == 1
+    assert ledger["rows"][0]["key"] == [publication["row"]["id"]]
+    assert ledger["rows"][0]["sha256"] == expected
+    assert ledger["rows"][0]["status"] == "refused"
+
+
+def test_manifest_directory_sync_failure_is_retried_after_link(tmp_path: Path) -> None:
+    content = _cut([_agent(1)])
+    source = tmp_path / "source.ndjson"
+    _ = source.write_bytes(content)
+    staging = tmp_path / "staging"
+    manifest = staging / "source-manifest.json"
+    attempts: list[Path] = []
+
+    def interrupted_fsync(path: Path) -> None:
+        assert path == manifest
+        assert json.loads(path.read_bytes())["status"] == "validated"
+        attempts.append(path)
+        if len(attempts) == 1:
+            raise OSError(errno.EIO, "synthetic parent fsync failure")
+        fsync_parent(path)
+
+    digest = sha256(content).hexdigest()
+    with pytest.raises(OSError, match="synthetic parent fsync failure"):
+        _ = preflight(
+            source, expected_sha256=digest, staging_dir=staging, sync_parent=interrupted_fsync
+        )
+    before = manifest.read_bytes()
+    assert (
+        preflight(
+            source, expected_sha256=digest, staging_dir=staging, sync_parent=interrupted_fsync
+        )
+        is False
+    )
+    assert attempts == [manifest, manifest]
+    assert manifest.read_bytes() == before
+
+
+def test_preflight_preserves_the_last_extendable_publication_id(tmp_path: Path) -> None:
+    publication_id = (1 << 63) - 2
+    content = _cut([_agent(1), _publication(publication_id, content="legacy inline")])
+    status, _, manifest = _run(tmp_path, content)
+    assert status == 0
+    assert manifest["agents"][0]["publication_upper_bound"] == publication_id
+    assert manifest["tables"]["agent_publications"]["rows"][0]["key"] == [publication_id]

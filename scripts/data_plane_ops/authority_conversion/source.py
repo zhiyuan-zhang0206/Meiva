@@ -117,6 +117,8 @@ def _row(raw: bytes) -> Row:
             if type(value) is not int:
                 raise CutError(f"{table}: invalid row key column {column}")
             fields.append(value)
+        elif table == "agent_publications":
+            fields.append(parsed.integer(column, minimum=-(1 << 63)))
         elif column in ("id", "agent_id", "seq"):
             fields.append(parsed.integer(column, minimum=1))
         elif column == "binding_id":

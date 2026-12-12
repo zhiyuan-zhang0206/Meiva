@@ -1,23 +1,35 @@
 from __future__ import annotations
 
+import os
 import sys
 from argparse import ArgumentParser, Namespace
+from collections.abc import Callable
 from pathlib import Path
 
+from base.host.atomic_io import fsync_parent
 from base.host.private_storage import create_private_bytes
 from scripts.data_plane_ops.authority_conversion.plan import plan_manifest
 from scripts.data_plane_ops.authority_conversion.source import CutError, read_cut
 
 
-def preflight(source: Path, *, expected_sha256: str, staging_dir: Path) -> bool:
+def preflight(
+    source: Path,
+    *,
+    expected_sha256: str,
+    staging_dir: Path,
+    sync_parent: Callable[[Path], None] = fsync_parent,
+) -> bool:
     cut = read_cut(source.read_bytes(), expected_sha256=expected_sha256)
     content, refused = plan_manifest(cut)
     manifest = staging_dir / "source-manifest.json"
     try:
-        create_private_bytes(manifest, content)
+        create_private_bytes(manifest, content, sync_parent=sync_parent)
     except FileExistsError:
-        if manifest.read_bytes() != content:
-            raise CutError("staging manifest differs from the frozen source plan") from None
+        with manifest.open("rb") as published:
+            if published.read() != content:
+                raise CutError("staging manifest differs from the frozen source plan") from None
+            os.fsync(published.fileno())
+        sync_parent(manifest)
     return refused
 
 

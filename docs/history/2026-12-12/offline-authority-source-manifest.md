@@ -21,3 +21,8 @@ verification will use the owning publication and read-state contracts on a
 single writer-factory transaction per staging database. A compact boundary
 with a missing parent stays refused until the native reader can prove that
 the boundary can be reconstructed independently.
+
+A retry checks the published bytes and synchronizes the file and its parent
+before reporting success. The directory sync can fail after the atomic link
+has made the name visible, so byte equality alone cannot attest that the
+previous run durably published the manifest.
