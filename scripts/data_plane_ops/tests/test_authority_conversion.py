@@ -1,0 +1,289 @@
+from __future__ import annotations
+
+import json
+import multiprocessing
+import os
+from collections import Counter
+from hashlib import sha256
+from pathlib import Path
+from typing import Any, TypedDict
+from uuid import UUID
+
+import pytest
+
+from scripts.data_plane_ops.authority_conversion.__main__ import main, preflight
+from scripts.data_plane_ops.authority_conversion.source import CutError, read_cut
+
+_TABLES: tuple[str, ...] = (
+    "agents",
+    "agent_publications",
+    "agent_publication_seen",
+    "checkpoints",
+    "checkpoint_writes",
+    "runtime_record_bindings",
+    "agent_runtime_events",
+)
+_BINDING = "2adf4388-f977-49cf-b232-7cb8a4d3bae5"
+_SOURCE_KEY = "\\x" + "a1" * 32
+
+
+class _SourceRow(TypedDict):
+    table: str
+    row: dict[str, object]
+
+
+def _pg_row(table: str, **values: object) -> _SourceRow:
+    return {"table": table, "row": values}
+
+
+def _agent(alias: int) -> _SourceRow:
+    return _pg_row("agents", id=alias, created_at="2025-02-03T04:05:06.123456+00:00")
+
+
+def _checkpoint(
+    checkpoint_id: str, parent: str | None = None, *, boundary: bool = False
+) -> _SourceRow:
+    return _pg_row(
+        "checkpoints",
+        thread_id="2",
+        checkpoint_ns="",
+        checkpoint_id=checkpoint_id,
+        parent_checkpoint_id=parent,
+        metadata={"compact_boundary": boundary},
+        checkpoint={"exact_numeric": 123456789012345678901234567890},
+    )
+
+
+def _write(checkpoint_id: str) -> _SourceRow:
+    return _pg_row(
+        "checkpoint_writes",
+        thread_id="2",
+        checkpoint_ns="",
+        checkpoint_id=checkpoint_id,
+        task_id="task",
+        idx=0,
+        blob="\\x0012",
+    )
+
+
+def _publication(
+    publication_id: int,
+    *,
+    agent_id: int = 1,
+    content: str | None = None,
+    reference: str | None = None,
+    mode: str = "naive",
+) -> _SourceRow:
+    return _pg_row(
+        "agent_publications",
+        id=publication_id,
+        agent_id=agent_id,
+        mode=mode,
+        source_key=f"publication:{publication_id}",
+        content=content,
+        runtime_source_key=reference,
+        suggestions=[],
+    )
+
+
+def _event(binding: str | None = _BINDING, *, epoch: int = 0) -> _SourceRow:
+    return _pg_row(
+        "agent_runtime_events",
+        agent_id=1,
+        seq=1,
+        epoch=epoch,
+        binding_id=binding,
+        checkpoint_id=None,
+        provenance="provider",
+        kind="reply",
+        visible=True,
+        source_key=_SOURCE_KEY,
+    )
+
+
+def _cut(rows: list[_SourceRow], *, snapshot: str = "cut-1") -> bytes:
+    counts = dict.fromkeys(_TABLES, 0)
+    counts.update(Counter(record["table"] for record in rows))
+    header = {
+        "version": 1,
+        "source_namespace": "a7cfeee4-7d81-47e5-9277-eab4916629bc",
+        "snapshot": snapshot,
+        "counts": counts,
+    }
+    return "".join(f"{json.dumps(line)}\n" for line in (header, *rows)).encode()
+
+
+def _run(
+    tmp_path: Path, content: bytes, *, staging: str = "staging"
+) -> tuple[int, Path, dict[str, Any]]:
+    src = tmp_path / "source.ndjson"
+    src.write_bytes(content)
+    out = tmp_path / staging
+    code = main([str(src), "--sha256", sha256(content).hexdigest(), "--staging-dir", str(out)])
+    manifest = out / "source-manifest.json"
+    return code, manifest, json.loads(manifest.read_bytes())
+
+
+def _assert_publication_plan(plan: dict[str, Any], content: bytes) -> None:
+    assert plan["status"] == "validated"
+    assert plan["source_sha256"] == sha256(content).hexdigest()
+    assert [row["legacy_alias"] for row in plan["agents"]] == [1, 2]
+    assert all(UUID(row["agent_uuid"]).version == 7 for row in plan["agents"])
+    first, second = plan["agents"]
+    assert [entry["id"] for entry in first["publications"]] == [2, 9, 11]
+    assert [entry["representation"] for entry in first["publications"]] == [
+        "reference",
+        "inline",
+        "absent",
+    ]
+    assert first["publication_upper_bound"] == 11
+    assert first["seen_id"] == 5
+    assert second["seen_id"] is None
+
+
+def test_manifest_retries_with_stable_identity_and_original_publication_ids(tmp_path: Path) -> None:
+    content = _cut(
+        [
+            _agent(1),
+            _agent(2),
+            _checkpoint("001"),
+            _checkpoint("002", "001"),
+            _write("002"),
+            _pg_row(
+                "runtime_record_bindings",
+                binding_id=_BINDING,
+                agent_id=1,
+                epoch=0,
+                session_id="synthetic-provider-session",
+            ),
+            _event(),
+            _publication(2, reference=_SOURCE_KEY),
+            _publication(4, agent_id=2, content="other agent", mode="sdk"),
+            _publication(9, content="legacy inline"),
+            _publication(11),
+            _pg_row("agent_publication_seen", agent_id=1, seen_id=5),
+        ]
+    )
+    stage = tmp_path / "staging"
+    stage.mkdir()
+    (stage / ".source-manifest.json.interrupted.tmp").write_text("{")
+    status, path, plan = _run(tmp_path, content)
+    pinned = path.read_bytes()
+    inode = path.stat().st_ino
+    assert status == 0
+    _assert_publication_plan(plan, content)
+    assert _run(tmp_path, content)[0] == 0
+    assert path.read_bytes() == pinned
+    assert path.stat().st_ino == inode
+    assert _run(tmp_path, content, staging="new-staging")[1].read_bytes() == pinned
+
+
+def _assert_row_conservation(tables: dict[str, Any], content: bytes) -> None:
+    for table, report in tables.items():
+        original = Counter(
+            sha256(line).hexdigest()
+            for line in content.splitlines()[1:]
+            if json.loads(line)["table"] == table
+        )
+        ledger = Counter(row["sha256"] for row in report["rows"])
+        assert ledger == original
+        assert report["source_count"] == report["validated_count"] + report["refused_count"]
+        assert (
+            report["source_sha256"]
+            == sha256("".join(sorted(original.elements())).encode()).hexdigest()
+        )
+
+
+def test_refusal_retains_source_rows_and_scopes_publication_seen(tmp_path: Path) -> None:
+    content = _cut(
+        [
+            _agent(1),
+            _agent(2),
+            _checkpoint("100", "099", boundary=True),
+            _checkpoint("101", "099", boundary=True),
+            _write("098"),
+            _event(binding=None),
+            _publication(9, reference=_SOURCE_KEY),
+            _publication(99, agent_id=2, content="other agent"),
+            _pg_row("agent_publication_seen", agent_id=1, seen_id=99),
+        ]
+    )
+    status, path, plan = _run(tmp_path, content)
+    assert status == 1
+    assert plan["status"] == "refused"
+    assert _run(tmp_path, content)[1].read_bytes() == path.read_bytes()
+    tables = plan["tables"]
+    assert (
+        tables["checkpoints"]["rows"][0]["reason"] == "compaction_anchor_requires_cold_read_proof"
+    )
+    assert tables["checkpoints"]["rows"][1]["reason"] == "missing_checkpoint_parent"
+    assert tables["checkpoints"]["rows"][1]["related_key"] == ["2", "", "099"]
+    assert tables["checkpoint_writes"]["rows"][0]["reason"] == "orphan_checkpoint_write"
+    assert tables["agent_runtime_events"]["rows"][0]["reason"] == "missing_record_binding"
+    assert tables["agent_publications"]["rows"][0]["reason"] == "missing_publication_reply"
+    assert (
+        tables["agent_publication_seen"]["rows"][0]["reason"]
+        == "seen_above_publication_upper_bound"
+    )
+    _assert_row_conservation(tables, content)
+
+
+def test_changed_source_refuses_to_replace_the_published_manifest(tmp_path: Path) -> None:
+    original = _cut([_agent(1)])
+    _, manifest, _ = _run(tmp_path, original)
+    saved = manifest.read_bytes()
+    with pytest.raises(SystemExit) as rejected:
+        _run(tmp_path, _cut([_agent(1)], snapshot="cut-2"))
+    assert rejected.value.code == 2
+    assert manifest.read_bytes() == saved
+    with pytest.raises(CutError, match="SHA-256 mismatch"):
+        read_cut(original + b"\n", expected_sha256=sha256(original).hexdigest())
+
+
+def test_bad_inventory_and_duplicate_rows_fail_closed(tmp_path: Path) -> None:
+    original = _cut([_agent(1)])
+    truncated = original.splitlines()[0]
+    with pytest.raises(CutError, match="source count"):
+        read_cut(truncated, expected_sha256=sha256(truncated).hexdigest())
+
+    status, _, plan = _run(tmp_path, _cut([_agent(1), _agent(1)]))
+    rows = plan["tables"]["agents"]["rows"]
+    assert status == 1
+    assert len(rows) == 2
+    assert all(row["reason"] == "duplicate_source_key" for row in rows)
+    assert rows[0]["sha256"] == rows[1]["sha256"]
+
+
+def _stop_after_manifest(source: Path, digest: str, stage: Path) -> None:
+    _ = preflight(source, expected_sha256=digest, staging_dir=stage)
+    os._exit(73)
+
+
+def test_committed_manifest_survives_process_death(tmp_path: Path) -> None:
+    content = _cut([_agent(1)])
+    source = tmp_path / "source.ndjson"
+    _ = source.write_bytes(content)
+    stage = tmp_path / "staging"
+    child = multiprocessing.get_context("spawn").Process(
+        target=_stop_after_manifest, args=(source, sha256(content).hexdigest(), stage)
+    )
+    child.start()
+    child.join(timeout=15)
+    if child.is_alive():
+        child.kill()
+        child.join()
+    assert child.exitcode == 73
+    manifest = stage / "source-manifest.json"
+    before = manifest.read_bytes()
+    assert _run(tmp_path, content)[0] == 0
+    assert manifest.read_bytes() == before
+
+
+def test_invalid_legacy_publication_keeps_a_refused_disposition(tmp_path: Path) -> None:
+    content = _cut([_agent(1), _publication(8, content="also inline", reference=_SOURCE_KEY)])
+    status, _, plan = _run(tmp_path, content)
+    table = plan["tables"]["agent_publications"]
+    assert status == 1
+    assert table["source_count"] == table["refused_count"] == 1
+    assert table["rows"][0]["key"] == [8]
+    assert table["rows"][0]["reason"] == "invalid_publication_representation"
