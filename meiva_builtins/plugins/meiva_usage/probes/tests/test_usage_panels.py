@@ -4,9 +4,11 @@ import os
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from shlex import quote
 
 import pytest
 
+from base.host.tests.short_tmp import short_tmp as short_tmp
 from base.native_process.os_platform import file_lock
 from base.sessions.pty.screen import PtyScreen
 from meiva_builtins.plugins.meiva_usage.probes import antigravity, claude, terminal
@@ -44,6 +46,30 @@ def test_claude_renders_weekly_with_timezone_and_ignores_fable() -> None:
     assert windows.weekly.used_percent == 13
     assert windows.weekly.resets_at == datetime(2026, 12, 7, 14, tzinfo=UTC)
     assert windows.session is None
+
+
+def test_claude_oauth_probe_reads_weekly_only_panel(short_tmp: Path) -> None:
+    binary = short_tmp / "claude"
+    binary.write_text(
+        f"#!/bin/sh\nexec {quote(sys.executable)} {quote(str(_CHILD))} claude-oauth\n"
+    )
+    binary.chmod(0o700)
+
+    reading = claude.probe_claude(
+        user_home=short_tmp,
+        environ={
+            "PATH": str(short_tmp),
+            "CLAUDE_CODE_OAUTH_TOKEN": "fixture",
+            "ANTHROPIC_API_KEY": "must-not-be-forwarded",
+        },
+        now=_CAPTURED_AT,
+    )
+
+    assert reading.status == "ok"
+    assert reading.detail == "7d 87% left"
+    [reset] = reading.resets
+    assert reset.label == "7d"
+    assert reset.resets_at == datetime(2026, 12, 7, 14, tzinfo=UTC)
 
 
 def test_claude_parses_session_only_when_panel_provides_it() -> None:
@@ -88,11 +114,11 @@ def test_timed_out_process_group_releases_child_lock(tmp_path: Path, mode: str) 
         pass
 
 
-def test_usage_capture_confirms_its_workspace_and_submits_only_usage(tmp_path: Path) -> None:
+def test_usage_capture_confirms_its_workspace_and_submits_only_usage(short_tmp: Path) -> None:
     marker = "fixture quota panel ready"
     result = terminal.capture_usage_panel(
         (sys.executable, str(_CHILD), "interactive"),
-        user_home=tmp_path,
+        user_home=short_tmp,
         environ={"CLAUDE_CODE_OAUTH_TOKEN": "fixture"},
         parse=lambda screen: marker if marker in screen else None,
         timeout_s=4,
