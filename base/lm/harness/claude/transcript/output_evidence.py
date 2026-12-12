@@ -345,11 +345,10 @@ def _record_parts(claude_home: Path, workspace: Path, session: str) -> tuple[str
     return os.path.realpath(claude_home), parts
 
 
-def _open_record(claude_home: Path, workspace: Path, session: str) -> tuple[int, str]:
-    root, parts = _record_parts(claude_home, workspace, session)
+def _open_record(root: str, parts: tuple[str, ...]) -> int:
     opened: list[int] = []
     try:
-        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         opened.append(directory)
         for part in parts[:-1]:
             directory = os.open(
@@ -360,7 +359,7 @@ def _open_record(claude_home: Path, workspace: Path, session: str) -> tuple[int,
     finally:
         for descriptor in opened:
             os.close(descriptor)
-    return fd, str(Path(root, *parts))
+    return fd
 
 
 def _open_whole(
@@ -369,8 +368,9 @@ def _open_whole(
     if max_bytes <= 0:
         return Indeterminate("over_budget")
     try:
-        fd, path = _open_record(claude_home, workspace, session)
-        with os.fdopen(fd, "rb") as handle:
+        root, parts = _record_parts(claude_home, workspace, session)
+        path = str(Path(root, *parts))
+        with os.fdopen(_open_record(root, parts), "rb") as handle:
             before = os.fstat(handle.fileno())
             if not S_ISREG(before.st_mode):
                 return Indeterminate("unreadable")
@@ -458,8 +458,7 @@ def _prefix(claude_home: Path, locator: RecordLocator) -> bytes | LocatorMiss:
         root, parts = _record_parts(claude_home, Path(locator.workspace), locator.session)
         if str(Path(root, *parts)) != locator.path:
             return LocatorMiss("wrong_record")
-        fd, _ = _open_record(claude_home, Path(locator.workspace), locator.session)
-        with os.fdopen(fd, "rb") as handle:
+        with os.fdopen(_open_record(root, parts), "rb") as handle:
             opened = os.fstat(handle.fileno())
             if not S_ISREG(opened.st_mode):
                 return LocatorMiss("unreadable")
