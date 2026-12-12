@@ -236,3 +236,16 @@ def test_a_conversation_row_after_the_seal_is_ambiguous(tmp_path: Path) -> None:
         path, [*_sealed_turn(), *_trailing_rows_the_cli_chains_after_the_final_row(), result]
     )
     assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
+
+
+@pytest.mark.parametrize("trailing_kind", ["unknown-type-row", "attachment"])
+def test_an_unknown_or_unchained_row_after_the_seal_is_still_refused(
+    tmp_path: Path, trailing_kind: str
+) -> None:
+    path = tmp_path / f"{SESSION}.jsonl"
+    if trailing_kind == "unknown-type-row":
+        stray = _row("mystery-row", "stray", "seal")
+    else:
+        stray = _row("attachment", "stray", "not-in-the-chain", attachment={"type": "date"})
+    _write_dicts(path, [*_sealed_turn(), stray])
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
