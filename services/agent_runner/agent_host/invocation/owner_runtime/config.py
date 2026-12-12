@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Annotated, Self
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from base.agents.incarnation.identity import parse_agent_uuid
+from base.api_contracts.runtime_event import MAX_SEQ
+from base.cluster.authority.peer_contract.placement import PlacementLink
+from base.cluster.authority.peer_contract.wire import decode_placement_link
+
+type Port = Annotated[int, Field(ge=1, le=65535)]
+type HexKey = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+type PositiveSeconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
+
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{32,256}")
+
+
+class StrictJSON(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class SignedDocument(StrictJSON):
+    payload: str
+    signature: Annotated[str, Field(pattern=r"^[0-9a-f]{128}$")]
+
+    def evidence(self) -> tuple[bytes, bytes]:
+        return self.payload.encode(), bytes.fromhex(self.signature)
+
+
+class RouteConfig(StrictJSON):
+    agent: UUID
+    placement: Annotated[list[SignedDocument], Field(min_length=1)]
+
+    def chain(self) -> Sequence[PlacementLink]:
+        return tuple(decode_placement_link(*item.evidence()) for item in self.placement)
+
+
+class AgentConfig(RouteConfig):
+    workspace: Path
+    activate: bool
+    claude_config_dir: Path | None = None
+    model: Annotated[str, Field(min_length=1)] | None = None
+    initial_session_id: str | None = None
+
+
+class PeerConfig(StrictJSON):
+    host: Annotated[str, Field(min_length=1)]
+    port: Port
+    node_key_file: Path
+    endpoints: dict[str, str]
+
+
+class NodeConfig(StrictJSON):
+    node: str
+    cluster: str
+    operator_key: HexKey
+    genesis_digest: HexKey
+    membership: Annotated[list[SignedDocument], Field(min_length=1)]
+    agents: list[AgentConfig]
+    routes: list[RouteConfig] = Field(default_factory=list)
+    claude: Path
+    claude_config_dir: Path
+    port: Port
+    local_token_file: Path
+    peer: PeerConfig | None = None
+    poll_s: PositiveSeconds = 1.0
+    turn_timeout_s: PositiveSeconds = 300.0
+
+    @model_validator(mode="after")
+    def validate_roster(self) -> Self:
+        ids = [parse_agent_uuid(entry.agent) for entry in (*self.agents, *self.routes)]
+        if len(set(ids)) != len(ids):
+            raise ValueError("agent IDs in agents and routes must be unique")
+        if self.peer is not None and self.peer.port == self.port:
+            raise ValueError("local and peer listeners must have distinct ports")
+        return self
+
+
+def read_config(path: Path, *, home: Path) -> NodeConfig:
+    return NodeConfig.model_validate_json(_file_in_home(path, home).read_bytes())
+
+
+def read_local_token(path: Path, *, home: Path) -> str:
+    token = _read_private_file(path, home=home).decode("ascii").strip()
+    if _TOKEN.fullmatch(token) is None:
+        raise ValueError("local token must be 32 to 256 URL-safe characters")
+    return token
+
+
+def read_node_key(path: Path, *, home: Path) -> bytes:
+    key = _read_private_file(path, home=home).decode("ascii").strip()
+    if re.fullmatch(r"[0-9a-f]{64}", key) is None:
+        raise ValueError("node key file must contain 32 bytes as lowercase hexadecimal")
+    return bytes.fromhex(key)
+
+
+def require_directory(path: Path) -> Path:
+    if not path.is_absolute() or not path.is_dir():
+        raise ValueError(f"an existing absolute directory is required: {path}")
+    return path.resolve()
+
+
+def require_executable(path: Path) -> Path:
+    if not path.is_absolute() or not path.is_file() or not (path.stat().st_mode & 0o111):
+        raise ValueError(f"an existing absolute executable file is required: {path}")
+    return path.resolve()
+
+
+def _file_in_home(path: Path, home: Path) -> Path:
+    resolved = path.resolve(strict=True)
+    if (
+        not path.is_absolute()
+        or path.is_symlink()
+        or not resolved.is_relative_to(home)
+        or not resolved.is_file()
+    ):
+        raise ValueError(f"file must be a canonical absolute path within the explicit home: {path}")
+    return resolved
+
+
+def _read_private_file(path: Path, *, home: Path) -> bytes:
+    source = _file_in_home(path, home)
+    with source.open("rb") as handle:
+        if os.fstat(handle.fileno()).st_mode & 0o077:
+            raise ValueError(f"credential file must be private to its owner: {path}")
+        data = handle.read(1025)
+        if len(data) > 1024:
+            raise ValueError(f"credential file is too large: {path}")
+        return data

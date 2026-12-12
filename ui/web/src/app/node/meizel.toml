@@ -1,0 +1,6 @@
+exports = []
+
+[uses]
+"api.test.ts" = ["api.ts"]
+"conversation.tsx" = ["api.ts"]
+"page.tsx" = ["api.ts", "conversation.tsx"]

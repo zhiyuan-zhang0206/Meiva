@@ -6,8 +6,11 @@ exports = ["auth", "config.py", "disconnect.py", "error_handlers.py", "ingress.p
 "error_handlers.py" = ["config.py", "middleware"]
 "ingress.py" = []
 "model_catalog.py" = ["config.py"]
-"tests" = ["config.py", "error_handlers.py", "ingress.py", "middleware"]
+"tests" = ["config.py", "error_handlers.py", "ingress.py", "middleware", "node.py"]
 
 [purity]
 "__init__.py" = "strict"
 "ingress.py" = "strict"
+
+[roots]
+"node.py" = { kinds = ["argv"], why = "the standalone Node gateway reads its listener and explicit local owner connection from command-line arguments" }
