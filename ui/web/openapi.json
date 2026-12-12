@@ -7142,18 +7142,6 @@
             ],
             "title": "Fork Source Agent Id"
           },
-          "agent_uuid": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agent Uuid"
-          },
           "display_to_user": {
             "type": "boolean",
             "title": "Display To User",
@@ -7274,18 +7262,6 @@
             "title": "Has Unread User Messages",
             "default": false
           },
-          "manual_unread_revision": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[1-9][0-9]{0,18}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Manual Unread Revision"
-          },
           "harness_exit_code": {
             "anyOf": [
               {
@@ -7308,6 +7284,30 @@
               }
             ],
             "title": "Harness Exit At"
+          },
+          "agent_uuid": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Uuid"
+          },
+          "manual_unread_revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Unread Revision"
           }
         },
         "type": "object",
@@ -7452,18 +7452,6 @@
             ],
             "title": "Fork Source Agent Id"
           },
-          "agent_uuid": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agent Uuid"
-          },
           "display_to_user": {
             "type": "boolean",
             "title": "Display To User",
@@ -7583,18 +7571,6 @@
             "type": "boolean",
             "title": "Has Unread User Messages",
             "default": false
-          },
-          "manual_unread_revision": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[1-9][0-9]{0,18}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Manual Unread Revision"
           },
           "harness_exit_code": {
             "anyOf": [

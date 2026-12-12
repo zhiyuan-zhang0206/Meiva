@@ -60,8 +60,7 @@ class AgentLineage(BaseModel):
 
 # meiva:note
 # Scalar list state; selected-agent details and question bodies are separate reads.
-class AgentCard(AgentLineage):
-    agent_uuid: UUID | None = Field(default=None, exclude_if=_omit_none)
+class _ScalarAgentCard(AgentLineage):
     display_to_user: bool = True
     active_schedules_count: NonNegativeInt = 0
     active_shells_count: NonNegativeInt = 0
@@ -86,7 +85,6 @@ class AgentCard(AgentLineage):
     observation: AgentObservation
     has_pending_question: bool
     has_unread_user_messages: bool = False
-    manual_unread_revision: ConfirmedSeq | None = None
     # meiva:note
     # Same three states as the snapshot (task #5616): None = running / never recorded
     # (the built-in meiva loop has no child), 0 = normal exit, non-zero = abnormal.
@@ -94,7 +92,12 @@ class AgentCard(AgentLineage):
     harness_exit_at: datetime | None = None
 
 
-class AgentDirectoryCard(AgentCard):
+class AgentCard(_ScalarAgentCard):
+    agent_uuid: UUID | None = Field(default=None, exclude_if=_omit_none)
+    manual_unread_revision: ConfirmedSeq | None = None
+
+
+class AgentDirectoryCard(_ScalarAgentCard):
     permanent_reject_streak: int = 0
     last_permanent_reject_reason: str | None = None
 
@@ -256,7 +259,7 @@ class _CardJsonRow:
     card: object
 
 
-def _card[CardT: AgentCard](
+def _card[CardT: _ScalarAgentCard](
     card_type: type[CardT],
     data: dict[str, object],
     *,

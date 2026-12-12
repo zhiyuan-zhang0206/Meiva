@@ -36,3 +36,8 @@ Roster assembly retains the supplied UUID and checks it against that binding.
 A node watermark must satisfy the roster cursor's sequence bounds before it
 can supersede an accepted snapshot. Rejecting a bad snapshot preserves the
 prior authorized data, independently of the node's reachability observation.
+
+The directory keeps its established card contract. The roster owns its
+agent UUID and manual unread fields, while both read paths use the same
+scalar card projection. This keeps directory clients independent of
+the additional roster facts.

@@ -2050,7 +2050,6 @@ export interface components {
             agent_id: number;
             spawner: string;
             fork_source_agent_id: number | null;
-            agent_uuid?: string | null;
             display_to_user: boolean;
             active_schedules_count: number;
             active_shells_count: number;
@@ -2071,9 +2070,10 @@ export interface components {
             observation: components["schemas"]["AgentObservation"];
             has_pending_question: boolean;
             has_unread_user_messages: boolean;
-            manual_unread_revision?: string | null;
             harness_exit_code?: number | null;
             harness_exit_at?: string | null;
+            agent_uuid?: string | null;
+            manual_unread_revision?: string | null;
         };
         AgentCost: {
             cost_usd: number;
@@ -2094,7 +2094,6 @@ export interface components {
             agent_id: number;
             spawner: string;
             fork_source_agent_id: number | null;
-            agent_uuid?: string | null;
             display_to_user: boolean;
             active_schedules_count: number;
             active_shells_count: number;
@@ -2115,7 +2114,6 @@ export interface components {
             observation: components["schemas"]["AgentObservation"];
             has_pending_question: boolean;
             has_unread_user_messages: boolean;
-            manual_unread_revision?: string | null;
             harness_exit_code?: number | null;
             harness_exit_at?: string | null;
             permanent_reject_streak: number;
