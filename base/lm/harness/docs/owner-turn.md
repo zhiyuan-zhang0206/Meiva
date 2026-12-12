@@ -55,8 +55,18 @@ rollout through the matching `task_complete` row. The rollout must verify that
 the app-server input key belonged to that exact native turn. A known native
 environment-context row before the user input can accompany a fresh thread.
 The owner cold-reads the reply from the task completion row when its prefix
-still verifies. The first rollout verification currently uses the shared
-16 MiB record read budget.
+still verifies.
+
+A resumed turn uses the app-server's restored plain rollout after opening
+the thread. The owner checks the previous local proof when present, captures
+the byte floor, and verifies the bounded append. Its SHA-256 covers only that
+span. The original session header is verified separately. Plain and compressed
+cold readers preserve decompressed byte offsets, including older references
+that start at zero. Reading an archived span may stream through preceding
+bytes without retaining them. The header and one turn's append each use the
+shared 16 MiB read budget. If the app-server cannot restore a plain rollout
+before dispatch, the owner holds the input for reconciliation without
+submitting it.
 
 ## Process verification
 

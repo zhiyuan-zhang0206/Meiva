@@ -52,7 +52,7 @@ class OwnerHarnessAdapter:
             raise OwnerTurnNotSubmittedError(
                 "The confirmed provider session belongs to a different harness"
             )
-        if previous is not None and config.harness is Harness.CLAUDE_CODE:
+        if previous is not None:
             _ = await asyncio.to_thread(_read_reply, config, previous)
         resume = previous.session_id if previous is not None else config.initial_session_id
         input_key = inbound.receipt.inbox_operation_id
@@ -85,7 +85,11 @@ def _verified_result(
         if outcome.provider_turn_id is None:
             raise RuntimeError("Codex result has no native turn identity")
         codex = prove_codex_owner_turn(
-            config.provider_home, outcome.session_id, outcome.provider_turn_id, input_key
+            config.provider_home,
+            outcome.session_id,
+            outcome.provider_turn_id,
+            input_key,
+            floor=outcome.codex_floor,
         )
         body = read_codex_owner_reply(config.provider_home, codex)
         evidence, harness = codex, "codex"
