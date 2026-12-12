@@ -58,12 +58,17 @@ resumed read of the same record keeps the offsets of earlier rows. Rows of an
 earlier turn that appear after its successor input, and a trailing half row,
 leave the verdict indeterminate.
 
-A `RecordLocator` pins one such row to its record: the workspace, the session
-(the file is `<session>.jsonl`), the row's offsets and the digest of every byte
-up to the row's end. Reading it back succeeds across appends. A file shorter
-than the row is `truncated`; other bytes before the row, whatever the length,
-is `replaced`; a file of another session or workspace is `wrong_record`. Only an
-exact match returns the row, and a miss carries no text of the file.
+A `RecordLocator` is bound only from the turn record whose single read produced
+a row reference (`bind_locator`): that read also records the resolved file path,
+its device and inode, and the digest of every byte up to the row's end. A
+reference that the record did not name binds nothing. Reading back resolves the
+caller's path first (another path is `wrong_record`, with no read), then reads
+only the bytes up to the row's end, so later appends, a half tail row or a long
+tail neither evict the row nor change the answer. A shorter file is `truncated`;
+another file at the path, or other bytes before the row's end, is `replaced`;
+a row of another session or workspace is `wrong_record`. A miss carries no text.
+The inode identifies the file on this machine only; rebinding after a move to
+another machine is a trusted importer's decision, not this reader's.
 
 A persisted-undelivered result supplies the original attempt for adoption.
 The continuation model validates an ordered, frozen cohort, a distinct stdin
