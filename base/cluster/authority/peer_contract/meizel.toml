@@ -1,0 +1,12 @@
+exports = ["authority.py", "ed25519.py", "placement.py", "tests", "trust.py"]
+
+[uses]
+"authority.py" = ["placement.py", "trust.py"]
+"placement.py" = ["trust.py"]
+"tests" = ["authority.py", "ed25519.py", "placement.py", "trust.py"]
+
+[purity]
+"__init__.py" = "strict"
+"authority.py" = "strict"
+"placement.py" = "strict"
+"trust.py" = "strict"
