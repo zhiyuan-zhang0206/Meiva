@@ -141,12 +141,16 @@ def apply_read_state(
             "(principal, operation_key, command, seen_id, manual_unread_revision) VALUES (?, ?, ?, ?, ?)",
             (*identity, fingerprint, result.seen_id, result.manual_unread_revision),
         )
+        _ = conn.execute("RELEASE publication_read_command")
     except BaseException:
         if conn.in_transaction:
-            _ = conn.execute("ROLLBACK TO publication_read_command")
-            _ = conn.execute("RELEASE publication_read_command")
+            try:
+                _ = conn.execute("ROLLBACK TO publication_read_command")
+                _ = conn.execute("RELEASE publication_read_command")
+            except sqlite3.Error:
+                conn.close()
+                raise
         raise
-    _ = conn.execute("RELEASE publication_read_command")
     return result
 
 

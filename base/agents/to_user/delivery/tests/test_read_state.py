@@ -136,3 +136,41 @@ def test_import_preserves_an_old_cursor_and_checks_its_durable_upper_bound(
         with pytest.raises(ReadStateOperationConflictError, match="owner operation receipts"):
             import_seen_position(conn, seen_id=old_seen_id, latest_delivery_id=latest)
         assert read_state(conn) == PublicationReadState(old_seen_id, None)
+
+
+@pytest.mark.parametrize("refused_step", ["ROLLBACK", "RELEASE"])
+def test_savepoint_cleanup_failure_prevents_an_outer_commit(
+    tmp_path: Path, refused_step: str
+) -> None:
+    database = tmp_path / "agent.db"
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        initialize_read_state(conn)
+        if refused_step == "ROLLBACK":
+            _ = conn.execute(
+                "CREATE TRIGGER fail_receipt BEFORE INSERT ON publication_read_receipts "
+                "BEGIN SELECT RAISE(ABORT, 'receipt refused'); END"
+            )
+
+    def authorize(
+        action: int, step: str | None, name: str | None, _schema: str | None, _source: str | None
+    ) -> int:
+        if action == sqlite3.SQLITE_SAVEPOINT and (step, name) == (
+            refused_step,
+            "publication_read_command",
+        ):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    with (
+        pytest.raises(sqlite3.ProgrammingError, match="closed database"),
+        write_transaction(database, darwin=False, timeout_s=1) as conn,
+    ):
+        conn.set_authorizer(authorize)
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            _ = apply(conn, MarkManualUnread(), "mark")
+
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        assert read_state(conn) == PublicationReadState(0, None)
+        assert conn.execute("SELECT COUNT(*) FROM publication_read_receipts").fetchone() == (0,)
+        _ = conn.execute("DROP TRIGGER IF EXISTS fail_receipt")
+        assert apply(conn, MarkManualUnread(), "mark") == PublicationReadState(0, 1)
