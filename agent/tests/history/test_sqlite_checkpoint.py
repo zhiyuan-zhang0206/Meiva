@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,7 @@ from base.db.sqlite.write import write_transaction
 from base.host.boundary.untyped import object_mapping
 
 _THREAD = "42"
+_DELTA = '{"counters_since_delta_snapshot":{"messages":[1,0]}}'
 
 
 def _checkpoint(
@@ -190,3 +192,107 @@ def test_conflicting_replay_preserves_original_checkpoint(tmp_path: Path) -> Non
                 writes=[],
             )
         assert conn.execute("SELECT metadata FROM native_checkpoints").fetchone() == (row.metadata,)
+
+
+def test_release_denied_aborts_outer_commit(tmp_path: Path) -> None:
+    path = tmp_path / "agent.db"
+    with write_transaction(path, darwin=False, timeout_s=1) as conn:
+        _ = conn.execute("CREATE TABLE platform_note (value TEXT)")
+        _ = conn.execute("INSERT INTO platform_note VALUES ('already committed')")
+
+    def refuse_release(
+        action: int,
+        operation: str | None,
+        name: str | None,
+        _database: str | None,
+        _source: str | None,
+    ) -> int:
+        if (
+            action == sqlite3.SQLITE_SAVEPOINT
+            and operation == "RELEASE"
+            and name == "native_checkpoint_import"
+        ):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    with (
+        pytest.raises(sqlite3.ProgrammingError, match="closed"),
+        write_transaction(path, darwin=False, timeout_s=1) as conn,
+    ):
+        _ = conn.execute("INSERT INTO platform_note VALUES ('uncommitted')")
+        conn.set_authorizer(refuse_release)
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            import_native_checkpoints(
+                conn, thread_id=_THREAD, checkpoints=[_checkpoint("01")], blobs=[], writes=[]
+            )
+
+    with write_transaction(path, darwin=False, timeout_s=1) as conn:
+        assert conn.execute("SELECT value FROM platform_note").fetchall() == [
+            ("already committed",)
+        ]
+        assert (
+            conn.execute(
+                "SELECT name FROM sqlite_schema WHERE name = 'native_checkpoints'"
+            ).fetchall()
+            == []
+        )
+
+
+def test_new_snapshot_cannot_mask_unrecoverable_ancestor(tmp_path: Path) -> None:
+    rows = [
+        _checkpoint("01", metadata=_DELTA, versions={"messages": "1"}),
+        _checkpoint("02", "01", versions={"messages": "2"}),
+    ]
+    blobs = [_blob("messages", "2", _DeltaSnapshot([SystemMessage(content="fresh snapshot")]))]
+    with write_transaction(tmp_path / "agent.db", darwin=False, timeout_s=1) as conn:
+        with pytest.raises(
+            InvalidNativeCheckpointError, match="messages history is missing"
+        ) as failed:
+            import_native_checkpoints(
+                conn, thread_id=_THREAD, checkpoints=rows, blobs=blobs, writes=[]
+            )
+        assert failed.value.key == (_THREAD, "", "01")
+        assert (
+            conn.execute(
+                "SELECT name FROM sqlite_schema WHERE name = 'native_checkpoints'"
+            ).fetchall()
+            == []
+        )
+
+
+def test_import_visits_each_checkpoint_once_on_chain_and_fork(tmp_path: Path) -> None:
+    chain_size = 32
+    rows = [_checkpoint("00", versions={"messages": "0"})]
+    rows.extend(
+        _checkpoint(
+            f"{index:02}", f"{index - 1:02}", metadata=_DELTA, versions={"messages": str(index)}
+        )
+        for index in range(1, chain_size)
+    )
+    rows.append(_checkpoint("99", "16", metadata=_DELTA, versions={"messages": "99"}))
+    seed = SystemMessage(content="seed", id="seed")
+    added = HumanMessage(content="ancestor write", id="ancestor")
+    statements: list[str] = []
+
+    with write_transaction(tmp_path / "agent.db", darwin=False, timeout_s=1) as conn:
+        conn.set_trace_callback(statements.append)
+        import_native_checkpoints(
+            conn,
+            thread_id=_THREAD,
+            checkpoints=rows[::-1],
+            blobs=[_blob("messages", "0", _DeltaSnapshot([seed]))],
+            writes=[_write("04", "a", "a", 0, "messages", [added])],
+        )
+        conn.set_trace_callback(None)
+        lookups = [
+            sql
+            for sql in statements
+            if sql.startswith("SELECT * FROM native_checkpoints") and "AND checkpoint_id =" in sql
+        ]
+        assert len(lookups) == len(rows)
+        for checkpoint_id in ("16", "31", "99"):
+            checkpoint = read_native_checkpoint(
+                conn, thread_id=_THREAD, checkpoint_id=checkpoint_id
+            )
+            assert checkpoint is not None
+            assert checkpoint.checkpoint["channel_values"]["messages"] == [seed, added]

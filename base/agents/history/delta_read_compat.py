@@ -511,14 +511,14 @@ def _apply_reconstruction(
     return True
 
 
-class _DeltaHistoryReader(Protocol):
+class DeltaHistoryReader(Protocol):
     def get_delta_channel_history(
         self, *, config: RunnableConfig, channels: Sequence[str]
     ) -> Mapping[str, DeltaChannelHistory]: ...
 
 
 def reconstruct_delta_messages(
-    checkpointer: _DeltaHistoryReader,
+    checkpointer: DeltaHistoryReader,
     tuple_: CheckpointTuple,
     *,
     span: ReadSpan | None = None,

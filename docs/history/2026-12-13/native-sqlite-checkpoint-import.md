@@ -17,3 +17,12 @@ recoverable. The importer requires every non-null parent to be present in
 the same thread and namespace, and every pending write to have its source
 checkpoint. Frozen cuts with unproven truncation or decode dependencies are
 rejected at their source keys and stay available for migration reconciliation.
+
+Each imported ID must independently cold-read. A newer snapshot can hide a
+broken ancestor when checking only the branch head. Import verifies the rows
+parent-first and reuses the checked message prefix at forks. Pending writes
+advance the prefix for children only, in the same replay order as cold reads.
+
+A failed savepoint release is itself an import failure. If a rollback and
+release cannot both be confirmed, closing the connection aborts the owner
+transaction and prevents the caller from committing an uncertain import.

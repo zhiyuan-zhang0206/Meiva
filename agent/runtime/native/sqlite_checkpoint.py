@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from sqlite3 import Connection
 from typing import Annotated, NamedTuple
 
 from langchain_core.runnables import RunnableConfig
+from langgraph.channels.binop import _get_overwrite
 from langgraph.checkpoint.base import (
     Checkpoint,
     CheckpointMetadata,
     CheckpointTuple,
+    DeltaChannelHistory,
     writes_sort_key,
 )
 from langgraph.checkpoint.postgres.base import BasePostgresSaver
@@ -20,7 +23,12 @@ from pydantic import JsonValue, TypeAdapter, ValidatorFunctionWrapHandler, WrapV
 
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
-from base.agents.history.delta_read_compat import DELTA_COUNTERS_KEY, reconstruct_delta_messages
+from base.agents.history.delta_read_compat import (
+    DELTA_COUNTERS_KEY,
+    DeltaHistoryReader,
+    fold_history,
+    reconstruct_delta_messages,
+)
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
 
 _SCHEMA = (
@@ -44,6 +52,7 @@ _SCHEMA = (
 _JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
 _SELECTED_BLOB = TypeAdapter(tuple[str, str, str | None, bytes | None])
 _SELECTED_WRITE = TypeAdapter(tuple[str, str, str | None, bytes, str, int])
+_OVERWRITE_RESULT = TypeAdapter(tuple[bool, object])
 
 
 def _retain_fields(value: object, handler: ValidatorFunctionWrapHandler) -> object:
@@ -366,18 +375,89 @@ def _read_checkpoint(
 ) -> CheckpointTuple | None:
     result = reader.get_tuple(config)
     if result is not None:
-        try:
-            _ = reconstruct_delta_messages(reader, result)
-        except InvalidNativeCheckpointError:
-            raise
-        except (ValueError, RuntimeError, TypeError) as exc:
-            scope = object_mapping(result.config.get("configurable", {}))
-            raise InvalidNativeCheckpointError(
-                "checkpoints",
-                (scope["thread_id"], scope["checkpoint_ns"], result.checkpoint["id"]),
-                str(exc),
-            ) from exc
+        _restore_checkpoint(reader, result)
     return result
+
+
+def _restore_checkpoint(reader: DeltaHistoryReader, result: CheckpointTuple) -> None:
+    try:
+        _ = reconstruct_delta_messages(reader, result)
+    except InvalidNativeCheckpointError:
+        raise
+    except (ValueError, RuntimeError, TypeError) as exc:
+        scope = object_mapping(result.config.get("configurable", {}))
+        raise InvalidNativeCheckpointError(
+            "checkpoints",
+            (scope["thread_id"], scope["checkpoint_ns"], result.checkpoint["id"]),
+            str(exc),
+        ) from exc
+
+
+type _MessagesHistory = DeltaChannelHistory | Exception
+
+
+class _ImportMessageReader:
+    def __init__(self, entry: _MessagesHistory) -> None:
+        self._entry = entry
+
+    def get_delta_channel_history(self, **_: object) -> Mapping[str, DeltaChannelHistory]:
+        if isinstance(self._entry, Exception):
+            raise self._entry
+        return {"messages": self._entry}
+
+
+def _messages_for_children(
+    checkpoint: CheckpointTuple, previous: _MessagesHistory
+) -> _MessagesHistory:
+    values = object_mapping(checkpoint.checkpoint["channel_values"])
+    writes: list[tuple[str, str, object]] = [
+        write for write in checkpoint.pending_writes or () if write[1] == "messages"
+    ]
+    if "messages" in values:
+        history: DeltaChannelHistory = {"seed": values["messages"], "writes": writes}
+    elif not writes:
+        return previous
+    elif isinstance(previous, Exception):
+        if not any(_is_overwrite(value) for _, _, value in writes):
+            return previous
+        history = {"writes": writes}
+    else:
+        history = {**previous, "writes": writes}
+    if not writes:
+        return history
+    try:
+        return {"seed": fold_history(history), "writes": []}
+    except (ValueError, RuntimeError, TypeError) as exc:
+        return exc
+
+
+def _is_overwrite(value: object) -> bool:
+    return _OVERWRITE_RESULT.validate_python(object_of(_get_overwrite, value), strict=True)[0]
+
+
+# meiva:link docs/history/2026-12-13/native-sqlite-checkpoint-import.md
+def _verify_checkpoints(reader: _SQLiteCheckpointReader, rows: Sequence[CheckpointRow]) -> None:
+    children = Counter(
+        (row.checkpoint_ns, row.parent_checkpoint_id)
+        for row in rows
+        if row.parent_checkpoint_id is not None
+    )
+    parent_histories: dict[tuple[str, str], _MessagesHistory] = {}
+    for row in sorted(rows, key=_checkpoint_key):
+        key = (row.checkpoint_ns, row.checkpoint_id)
+        previous: _MessagesHistory = {"writes": []}
+        if row.parent_checkpoint_id is not None:
+            parent = (row.checkpoint_ns, row.parent_checkpoint_id)
+            children[parent] -= 1
+            previous = (
+                parent_histories[parent] if children[parent] else parent_histories.pop(parent)
+            )
+        result = reader.get_tuple(_config(*_checkpoint_key(row)))
+        if result is None:
+            raise InvalidNativeCheckpointError("checkpoints", _checkpoint_key(row), "missing row")
+        _restore_checkpoint(_ImportMessageReader(previous), result)
+        if children[key]:
+            parent_histories[key] = _messages_for_children(result, previous)
 
 
 def import_native_checkpoints(
@@ -399,16 +479,13 @@ def import_native_checkpoints(
         for statement in _SCHEMA:
             _ = conn.execute(statement)
         _store_rows(conn, thread_id, by_checkpoint, by_blob, by_write)
-        reader = _SQLiteCheckpointReader(conn, serde)
-        parents = {(row.checkpoint_ns, row.parent_checkpoint_id) for row in checkpoints}
-        for row in checkpoints:
-            config = _config(*_checkpoint_key(row))
-            if (row.checkpoint_ns, row.checkpoint_id) in parents:
-                _ = reader.get_tuple(config)
-            else:
-                _ = _read_checkpoint(reader, config)
-    except BaseException:
-        _ = conn.execute("ROLLBACK TO native_checkpoint_import")
-        raise
-    finally:
+        _verify_checkpoints(_SQLiteCheckpointReader(conn, serde), checkpoints)
         _ = conn.execute("RELEASE native_checkpoint_import")
+    except BaseException:
+        try:
+            _ = conn.execute("ROLLBACK TO native_checkpoint_import")
+            _ = conn.execute("RELEASE native_checkpoint_import")
+        except BaseException:
+            conn.close()
+            raise
+        raise
