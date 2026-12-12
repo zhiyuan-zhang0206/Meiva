@@ -1,7 +1,7 @@
 exports = ["output_evidence.py", "parse.py", "seam.py", "window.py"]
 
 [uses]
-"output_evidence.py" = ["parse.py"]
+"output_evidence.py" = ["parse.py", "window.py"]
 "__init__.py" = []
 "parse.py" = []
 "seam.py" = ["parse.py"]

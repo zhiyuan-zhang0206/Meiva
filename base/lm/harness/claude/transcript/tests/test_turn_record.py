@@ -10,6 +10,7 @@ from base.lm.harness.claude.transcript.output_evidence import (
     ClaudeTurnRecord,
     read_claude_turn_record,
 )
+from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session.evidence.model import (
     AbsentInSealedSegment,
     ConfirmedOutput,
@@ -19,6 +20,7 @@ from base.lm.harness.session.evidence.model import (
 )
 
 SESSION = "5a0c2c41-7760-4f78-b985-6f62d3a92a8b"
+WORKSPACE = Path("/work/subagents")
 FIXTURE = Path(__file__).parent / "fixtures" / "subagents" / "main.jsonl"
 INPUT_A = "72114e33-0b94-4916-a88f-eaaced41f575"
 INPUT_B = "4d8f3a3a-7b81-49f4-8ef0-8230573eae08"
@@ -45,8 +47,14 @@ def _write(path: Path, rows: list[bytes]) -> None:
     _ = path.write_bytes(b"".join(row + b"\n" for row in rows))
 
 
+def _record_path(root: Path) -> Path:
+    path = project_record_path(root / "claude", WORKSPACE, SESSION)
+    path.parent.mkdir(parents=True)
+    return path
+
+
 def _read(path: Path, key: str) -> ClaudeTurnRecord:
-    return read_claude_turn_record(path, _attempt(key), max_bytes=BUDGET)
+    return read_claude_turn_record(path.parents[2], WORKSPACE, _attempt(key), max_bytes=BUDGET)
 
 
 def _row_at(path: Path, offset: int, end: int) -> dict[str, object]:
@@ -54,7 +62,7 @@ def _row_at(path: Path, offset: int, end: int) -> dict[str, object]:
 
 
 def test_one_read_names_the_input_and_output_rows(tmp_path: Path) -> None:
-    path = tmp_path / f"{SESSION}.jsonl"
+    path = _record_path(tmp_path)
     _write(path, _rows(21, 26))
     record = _read(path, "A")
     assert isinstance(record.reconciled.output, ConfirmedOutput)
@@ -66,7 +74,7 @@ def test_one_read_names_the_input_and_output_rows(tmp_path: Path) -> None:
 
 
 def test_resume_keeps_the_earlier_turn_evidence_and_adds_the_successor(tmp_path: Path) -> None:
-    path = tmp_path / f"{SESSION}.jsonl"
+    path = _record_path(tmp_path)
     _write(path, _rows(21, 26))
     before = _read(path, "A")
     _write(path, _rows(21, 28))
@@ -84,7 +92,7 @@ def test_resume_keeps_the_earlier_turn_evidence_and_adds_the_successor(tmp_path:
 
 
 def test_a_late_row_of_the_first_turn_leaves_it_ambiguous(tmp_path: Path) -> None:
-    path = tmp_path / f"{SESSION}.jsonl"
+    path = _record_path(tmp_path)
     rows = _rows(21, 28)
     late = json.loads(rows[3])
     late["uuid"] = "late-block"
@@ -98,7 +106,7 @@ def test_a_late_row_of_the_first_turn_leaves_it_ambiguous(tmp_path: Path) -> Non
 
 @pytest.mark.parametrize("cut", [1, 40])
 def test_a_half_row_after_a_crash_is_unsealed_not_absent(tmp_path: Path, cut: int) -> None:
-    path = tmp_path / f"{SESSION}.jsonl"
+    path = _record_path(tmp_path)
     rows = _rows(21, 28)
     _ = path.write_bytes(b"".join(row + b"\n" for row in rows[:5]) + rows[5][:cut])
     record = _read(path, "A")
@@ -133,7 +141,7 @@ def _input_row(key: str, parent: str | None) -> dict[str, object]:
 
 
 def test_proven_absence_names_the_closing_row(tmp_path: Path) -> None:
-    path = tmp_path / f"{SESSION}.jsonl"
+    path = _record_path(tmp_path)
     seal = _row(
         "assistant",
         "seal",
@@ -153,7 +161,7 @@ def test_proven_absence_names_the_closing_row(tmp_path: Path) -> None:
 
 
 def test_multi_block_row_output_names_the_row(tmp_path: Path) -> None:
-    path = tmp_path / f"{SESSION}.jsonl"
+    path = _record_path(tmp_path)
     message = {
         "role": "assistant",
         "id": "msg-1",
