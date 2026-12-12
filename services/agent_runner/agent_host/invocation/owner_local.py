@@ -468,6 +468,34 @@ class OwnerLocalWrites:
             self._require_local_head(state)
             self._authority(agent).freeze_for_transfer(conn)
 
+    def accept(self, request: InboundRequest) -> DeliveryResult:
+        with self._local_agent_transaction(request.agent) as (conn, _):
+            result = self._accept(conn, request, target=request.agent)
+        self.waker.wake(request.agent)
+        return result
+
+    @contextmanager
+    def local_turn_transaction(
+        self, agent: UUID, *, write: bool
+    ) -> Generator[tuple[Connection, AuthorityState]]:
+        database = self._agent_database(agent)
+        with self.node.commit_gate:
+            with read_transaction(
+                self.node.node_database, timeout_s=self.node.timeout_s
+            ) as node_db:
+                _ = self._committed_trust(node_db)
+            if not database.is_file():
+                raise NotCurrentOwnerError(f"no committed local placement for agent {agent}")
+            transaction = (
+                self._transaction(database)
+                if write
+                else read_transaction(database, timeout_s=self.node.timeout_s)
+            )
+            with transaction as conn:
+                state = self._authority(agent).read(conn)
+                self._require_local_head(state)
+                yield conn, state
+
     def accept_peer(self, target: UUID, envelope: PeerRequest, body: bytes) -> DeliveryResult:
         with self.node.commit_gate:
             trust = self._read_trust()
