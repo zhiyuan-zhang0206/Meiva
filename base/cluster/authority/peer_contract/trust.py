@@ -26,6 +26,7 @@ __all__ = [
     "SignatureVerifier",
     "StaleMembershipError",
     "UnknownNodeError",
+    "UserIngressNotAuthorizedError",
     "WrongClusterError",
     "authenticate_peer",
     "body_digest",
@@ -55,6 +56,9 @@ class WrongClusterError(PeerContractError): ...
 
 
 class UnknownNodeError(PeerContractError): ...
+
+
+class UserIngressNotAuthorizedError(PeerContractError): ...
 
 
 class RevokedNodeError(PeerContractError): ...
@@ -105,6 +109,7 @@ class MembershipDocument:
     previous_digest: str | None
     nodes: tuple[NodeKey, ...]
     revoked: frozenset[str]
+    user_read_state_ingress: frozenset[str]
     signature: bytes
 
     def signing_bytes(self) -> bytes:
@@ -116,6 +121,7 @@ class MembershipDocument:
                 "previous": self.previous_digest,
                 "nodes": sorted([n.node_id, n.public_key.hex()] for n in self.nodes),
                 "revoked": sorted(self.revoked),
+                "user_read_state_ingress": sorted(self.user_read_state_ingress),
             }
         )
 
@@ -134,6 +140,7 @@ class ClusterTrust:
     revision: MembershipRevision
     operator_key: bytes
     revoked: frozenset[str]
+    user_read_state_ingress: frozenset[str]
     verify: SignatureVerifier = field(repr=False, compare=False)
     _verified: InitVar[object]
 
@@ -157,6 +164,14 @@ class ClusterTrust:
             raise RevokedNodeError(f"node {node_id!r} is revoked")
         return key
 
+    def require_user_read_state_ingress(self, node_id: str) -> bytes:
+        key = self.require_active(node_id)
+        if node_id not in self.user_read_state_ingress:
+            raise UserIngressNotAuthorizedError(
+                f"node {node_id!r} is not authorized to attest user read-state requests"
+            )
+        return key
+
 
 def verify_membership(
     *,
@@ -175,6 +190,8 @@ def verify_membership(
     digest = body_digest(signed)
     _check_revision(held, document, digest)
     retired_keys = _retired_member_keys(document, held)
+    if not document.user_read_state_ingress <= {node.node_id for node in document.nodes}:
+        raise UnknownNodeError("user read-state ingress includes an unenrolled node")
     return ClusterTrust(
         revision=MembershipRevision(
             cluster_id=cluster_id,
@@ -185,6 +202,7 @@ def verify_membership(
         ),
         operator_key=operator_key,
         revoked=document.revoked,
+        user_read_state_ingress=document.user_read_state_ingress,
         verify=verify,
         _verified=_VERIFIED,
     )

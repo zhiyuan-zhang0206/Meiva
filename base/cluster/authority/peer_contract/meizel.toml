@@ -6,10 +6,12 @@ exports = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", 
 "membership_store.py" = ["ed25519.py", "sqlite_write.py", "trust.py"]
 "placement_store.py" = ["authority.py", "placement.py", "sqlite_write.py", "trust.py"]
 "sqlite_write.py" = ["trust.py"]
-"tests" = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", "placement_store.py", "trust.py"]
+"tests" = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", "placement_store.py", "trust.py", "user_origin.py"]
+"user_origin.py" = ["trust.py"]
 
 [purity]
 "__init__.py" = "strict"
 "authority.py" = "strict"
 "placement.py" = "strict"
 "trust.py" = "strict"
+"user_origin.py" = "strict"

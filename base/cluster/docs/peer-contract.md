@@ -127,3 +127,38 @@ action and the raw request body. It decodes `proof.peer.body`, the same
 immutable bytes that were verified, and uses the returned principal for local
 admission. Runtime membership fetch, publication, and inbox/occurrence adapters
 compose these interfaces at their entry points.
+
+## User-message read-state origin
+
+G obtains the verified principal from the keyed HTTP request and requires a
+human credential before signing for either local or remote delivery. Cookies
+and bearer tokens stay at the HTTP boundary. G resolves the target alias to
+its UUIDv7 before signing.
+
+`UserOriginRequest` is dedicated to the three `ReadStateAction` values
+`advance_seen`, `mark` and `clear`. Only active nodes named in the operator
+signed membership field `user_read_state_ingress` may attest this operation.
+The request binds the ingress and receiving nodes, cluster, credential
+principal kind and subject, target agent UUID and route generation, action,
+operation key, canonical body digest, and membership version and digest.
+The principal is the existing `cluster:administrator` identity obtained
+from G's human credential check. Transport membership by itself confers no
+user read-state grant.
+
+G uses `canonical_read_state_body` to generate the signed bytes. The body
+contains the action and, for `advance_seen`, a strict integer `up_to_id`,
+or for `clear`, a `ConfirmedSeq` decimal string `observed_revision`. Both
+values range from 1 to 2^63−1. A zero cursor can describe empty local state.
+`mark` carries only the action. The receiver supplies its local identity,
+target UUID and the action in the bound handler. `verify_user_origin` returns
+`AuthorizedUserOrigin` with `request`, `principal` and the exact verified
+`body`. B decodes that body and checks the committed local active owner and
+exact routed generation inside its write transaction. It also checks the
+principal's local admission before reading a receipt or applying the change.
+
+A redirect keeps the signed principal, action, operation key and body.
+The ingress re-signs for the new recipient, generation and current membership
+revision. The verification uses the receiving node's committed membership
+under the node commit gate. A different revision requires the ingress to
+sign again. HTTP and B schedule/install entry points compose this contract
+with the existing write factory.
