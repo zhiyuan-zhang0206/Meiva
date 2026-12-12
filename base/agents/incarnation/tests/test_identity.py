@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -91,11 +92,15 @@ def test_resolve_agent_target_routes_uuid_unique_alias_and_unique_label() -> Non
         ),
     ]
 
-    assert resolve_agent_target(u_numbered, directory) == u_numbered
-    assert resolve_agent_target(str(u_hidden), directory) == u_hidden
-    assert resolve_agent_target(9682, directory) == u_numbered
-    assert resolve_agent_target("#9682", directory) == u_numbered
-    assert resolve_agent_target("hidden-worker", directory) == u_hidden
+    with pytest.raises(TypeError, match="ambiguous_aliases"):
+        _ = inspect.signature(resolve_agent_target).bind("#9682", directory)
+    assert resolve_agent_target(u_numbered, directory, ambiguous_aliases=frozenset()) == u_numbered
+    assert resolve_agent_target(str(u_hidden), directory, ambiguous_aliases=frozenset()) == u_hidden
+    assert resolve_agent_target(9682, directory, ambiguous_aliases=frozenset()) == u_numbered
+    assert resolve_agent_target("#9682", directory, ambiguous_aliases=frozenset()) == u_numbered
+    assert (
+        resolve_agent_target("hidden-worker", directory, ambiguous_aliases=frozenset()) == u_hidden
+    )
 
 
 def test_durable_ambiguous_alias_remains_rejected_even_when_directory_filters_to_one_active() -> (
@@ -138,17 +143,17 @@ def test_duplicate_label_candidates_are_distinguishable_within_same_millisecond(
     ]
 
     with pytest.raises(AmbiguousLabelError, match="matched 2 agents") as label_exc:
-        _ = resolve_agent_target("dup-worker", directory)
+        _ = resolve_agent_target("dup-worker", directory, ambiguous_aliases=frozenset())
     c1, c2 = label_exc.value.candidates
     assert isinstance(c1, AgentCandidate)
     assert c1.full_uuid == str(u1)
     assert c2.full_uuid == str(u2)
-    assert c1.short_uuid != c2.short_uuid
+    assert c1.full_uuid != c2.full_uuid
 
     with pytest.raises(AgentNotFoundError):
-        _ = resolve_agent_target("missing-label", directory)
+        _ = resolve_agent_target("missing-label", directory, ambiguous_aliases=frozenset())
     with pytest.raises(AgentNotFoundError):
-        _ = resolve_agent_target(9999, directory)
+        _ = resolve_agent_target(9999, directory, ambiguous_aliases=frozenset())
 
 
 def test_non_v7_uuid_string_does_not_fall_through_to_label_lookup() -> None:
@@ -163,6 +168,6 @@ def test_non_v7_uuid_string_does_not_fall_through_to_label_lookup() -> None:
     ]
 
     with pytest.raises(InvalidAgentIdentityError, match="UUIDv7"):
-        _ = resolve_agent_target(str(non_v7), directory)
+        _ = resolve_agent_target(str(non_v7), directory, ambiguous_aliases=frozenset())
     with pytest.raises(InvalidAgentIdentityError, match="UUIDv7"):
-        _ = resolve_agent_target(non_v7, directory)
+        _ = resolve_agent_target(non_v7, directory, ambiguous_aliases=frozenset())

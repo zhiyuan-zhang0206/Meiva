@@ -131,11 +131,6 @@ class AgentCandidate:
     def full_uuid(self) -> str:
         return str(self.agent_uuid)
 
-    @property
-    def short_uuid(self) -> str:
-        raw = str(self.agent_uuid)
-        return f"{raw[:8]}..{raw[-8:]}"
-
 
 @dataclass(frozen=True)
 class AgentDirectoryEntry:
@@ -207,7 +202,7 @@ def resolve_agent_target(
     target: UUID | int | str,
     directory: Sequence[AgentDirectoryEntry],
     *,
-    ambiguous_aliases: Set[int] = frozenset(),
+    ambiguous_aliases: Set[int],
 ) -> UUID:
     if isinstance(target, bool):
         raise InvalidAgentIdentityError("agent target must not be bool")
