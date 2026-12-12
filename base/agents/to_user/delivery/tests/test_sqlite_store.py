@@ -215,3 +215,36 @@ def test_invalid_append_leaves_no_row(conn: sqlite3.Connection) -> None:
     with pytest.raises(ValueError):
         _ = append_publication_content(conn, "k", "x", mode="sdk", created_at=NAIVE)
     assert latest_publication_id(conn) == 0
+
+
+def _sequence(conn: sqlite3.Connection) -> object:
+    return conn.execute(
+        "SELECT seq FROM sqlite_sequence WHERE name = 'agent_publications'"
+    ).fetchone()
+
+
+def test_captured_conflict_in_a_committed_transaction_moves_nothing(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        ensure_publication_schema(conn)
+        _ = import_publications(conn, [_legacy(7, "k", "a")])
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        for bad_id in (8, 2**62, 2**63 - 1, 2**63):
+            with pytest.raises((PublicationKeyConflictError, ValueError)):
+                _ = import_publications(conn, [_legacy(bad_id, "k", "a")])
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        assert _sequence(conn) == (7,)
+        assert [p.id for p in read_publications(conn, limit=10)] == [7]
+        assert _append(conn, "fresh", REF_B).id == 8
+
+
+def test_a_conflicting_batch_leaves_no_half_batch(conn: sqlite3.Connection) -> None:
+    _ = import_publications(conn, [_legacy(5, "k", "a")])
+    with pytest.raises(PublicationKeyConflictError):
+        _ = import_publications(conn, [_legacy(6, "new", "b"), _legacy(9, "k", "other")])
+    with pytest.raises(PublicationKeyConflictError):
+        _ = import_publications(conn, [_legacy(6, "dup", "b"), _legacy(6, "dup2", "b")])
+    assert [p.id for p in read_publications(conn, limit=10)] == [5]
+    assert _sequence(conn) == (5,)
+    done = import_publications(conn, [_legacy(5, "k", "a"), _legacy(6, "new", "b")])
+    assert [p.replayed for p in done] == [True, False]

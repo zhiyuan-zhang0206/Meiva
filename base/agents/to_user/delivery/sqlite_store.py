@@ -12,6 +12,7 @@ from base.host.boundary.untyped import object_of, object_sequence
 
 PublicationMode = Literal["naive", "prefix", "sdk"]
 _KEY_BYTES: Final = 32
+_MAX_ID: Final = 2**63 - 1
 _INSERT: Final = (
     "INSERT INTO agent_publications "
     "(id, source_key, runtime_source_key, mode, content, suggestions, created_at) "
@@ -110,7 +111,16 @@ def append_publication_content(
 def import_publications(
     conn: sqlite3.Connection, rows: Iterable[StoredPublication]
 ) -> list[StoredPublication]:
-    return [_import(conn, row) for row in rows]
+    batch = list(rows)
+    for row in batch:
+        _validate(row)
+        if not 0 < row.id < _MAX_ID:
+            raise ValueError("An imported publication needs a legacy id the ledger can extend")
+    plan = _plan(conn, batch)
+    for row, inserted in zip(batch, plan, strict=True):
+        if inserted:
+            _ = conn.execute(_INSERT, (row.id, *_values(row)))
+    return [replace(row, replayed=not inserted) for row, inserted in zip(batch, plan, strict=True)]
 
 
 def read_publications(
@@ -123,18 +133,23 @@ def read_publications(
     return [_stored(row) for row in object_sequence(cursor.fetchall())]
 
 
-def _import(conn: sqlite3.Connection, row: StoredPublication) -> StoredPublication:
-    if row.id < 1:
-        raise ValueError("An imported publication needs its legacy id")
-    _validate(row)
-    by_id = _fetch(conn, "WHERE id = ?", row.id)
-    by_key = _fetch(conn, "WHERE source_key = ?", row.source_key)
-    if by_id is None and by_key is None:
-        _ = conn.execute(_INSERT, (row.id, *_values(row)))
-        return replace(row, replayed=False)
-    if by_id is None or by_key is None or _unreplayed(by_id) != _unreplayed(row):
-        raise PublicationKeyConflictError((by_id or by_key or row).id)
-    return replace(by_id, replayed=True)
+def _plan(conn: sqlite3.Connection, batch: list[StoredPublication]) -> list[bool]:
+    seen: dict[int, StoredPublication] = {}
+    keys: dict[str, int] = {}
+    plan: list[bool] = []
+    for row in batch:
+        by_id = seen.get(row.id) or _fetch(conn, "WHERE id = ?", row.id)
+        by_key_id = keys.get(row.source_key)
+        by_key = _fetch(conn, "WHERE source_key = ?", row.source_key) if by_key_id is None else None
+        key_id = by_key_id if by_key is None else by_key.id
+        if by_id is None and key_id is None:
+            plan.append(True)
+            seen[row.id], keys[row.source_key] = row, row.id
+        elif by_id is not None and key_id == row.id and _unreplayed(by_id) == _unreplayed(row):
+            plan.append(False)
+        else:
+            raise PublicationKeyConflictError(row.id if by_id is not None else key_id or row.id)
+    return plan
 
 
 def _unreplayed(row: StoredPublication) -> StoredPublication:
