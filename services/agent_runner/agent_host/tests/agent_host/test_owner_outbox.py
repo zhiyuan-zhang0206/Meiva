@@ -16,7 +16,9 @@ from base.cluster.authority.peer_contract.tests.signing import (
     KEYS,
     OTHER_AGENT,
     public_key,
+    signed_handoff,
     signed_membership,
+    signed_origin,
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import (
@@ -38,8 +40,10 @@ from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
 from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_outbox import (
+    PublicationOutboxAttemptError,
     PublicationOutboxConflictError,
     PublicationOutboxScopeError,
+    settle_attempt,
 )
 from services.agent_runner.agent_host.lifecycle.instance import take_instance_lock
 
@@ -289,3 +293,51 @@ def test_mounted_outbox_restarts_and_checks_committed_membership(tmp_path: Path)
             _ = restarted.enqueue_publication_read_state(_proof(trust))
     finally:
         second.close()
+
+
+def test_outbox_attempt_pins_the_route_and_the_queued_command(tmp_path: Path) -> None:
+    writes, trust = _writer(tmp_path)
+    (tmp_path / str(AGENT)).mkdir()
+    origin = signed_origin("mini")
+    writes.observe(AGENT, (origin,))
+    proof = _proof(trust)
+    receipt = writes.enqueue_publication_read_state(proof)
+    first = writes.record_publication_read_attempt(receipt.queue_id, proof)
+    assert (first.target_agent, first.owner_node, first.owner_generation) == (AGENT, "mini", 0)
+    assert first.request_digest == body_digest(
+        proof.request.signing_bytes() + proof.request.signature
+    )
+    with pytest.raises(PublicationOutboxAttemptError, match="queued command"):
+        _ = writes.record_publication_read_attempt(receipt.queue_id, _proof(trust, cursor=3))
+    with pytest.raises(PublicationOutboxAttemptError, match="current route"):
+        _ = writes.record_publication_read_attempt(receipt.queue_id, _proof(trust, audience="air"))
+
+    writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
+    newer_proof = _proof(trust, audience="air", generation=1)
+    reopened = replace(writes, node=replace(writes.node, commit_gate=Lock()))
+    second = reopened.record_publication_read_attempt(receipt.queue_id, newer_proof)
+    assert second.owner_generation == 1 and second.request_digest != first.request_digest
+
+    with write_transaction(writes.node.node_database, darwin=False, timeout_s=0) as conn:
+        assert not settle_attempt(
+            conn, first, cluster_id=CLUSTER, ingress_node="mba", verified_ack_digest="old-receipt"
+        )
+    assert [item.receipt for item in reopened.pending_publication_read_state(limit=10)] == [receipt]
+    with write_transaction(writes.node.node_database, darwin=False, timeout_s=0) as conn:
+        assert settle_attempt(
+            conn, second, cluster_id=CLUSTER, ingress_node="mba", verified_ack_digest="new-receipt"
+        )
+        assert settle_attempt(
+            conn, second, cluster_id=CLUSTER, ingress_node="mba", verified_ack_digest="new-receipt"
+        )
+        assert not settle_attempt(
+            conn,
+            second,
+            cluster_id=CLUSTER,
+            ingress_node="mba",
+            verified_ack_digest="other-receipt",
+        )
+    assert reopened.pending_publication_read_state(limit=10) == []
+    assert reopened.enqueue_publication_read_state(newer_proof) == receipt
+    with pytest.raises(PublicationOutboxAttemptError, match="already confirmed"):
+        _ = reopened.record_publication_read_attempt(receipt.queue_id, newer_proof)

@@ -346,10 +346,13 @@ export type ScheduleLogsView = Schemas["ScheduleLogsView"];
 export type CommandItem = Schemas["CommandItem"];
 
 export type {
+  ManualUnreadCommand,
   MarkUserMessagesSeen,
-  UserMessagesSeen,
+  PublicationReadCommand,
+  PublicationReadOutcome,
   UserMessage,
   UserMessageFeed,
+  UserMessagesSeen,
 } from "./types-user-delivery";
 
 export type ClusterPluginsView = Schemas["ClusterPluginsView"];

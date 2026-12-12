@@ -59,7 +59,7 @@ from gateway.agents.reply_suggestion import feedback as suggestion_feedback_rout
 from gateway.agents.reply_suggestion import router as reply_suggestion_router
 from gateway.agents.reply_suggestion.configuration import reply_suggestion_policy
 from gateway.agents.reply_suggestion.service import ReplySuggestionService
-from gateway.agents.roster_read import AgentRosterAppState, read_pg_roster
+from gateway.agents.roster_read import AgentRosterAppState, RosterReader, read_pg_roster
 from gateway.agents.to_user import document as to_user_router
 from gateway.agents.to_user import publications as publications_router
 from gateway.agents.transfer import router as agents_transfer_router
@@ -476,6 +476,9 @@ def create_app(
     process: GatewayProcess,
     process_ownership: Literal["borrowed", "owned"],
     catalog: ModelCatalog | CatalogLoadFailure,
+    read_agent_roster: RosterReader = read_pg_roster,
+    publication_read_writer: publications_router.NodePublicationReadWriter | None = None,
+    publication_feed_reader: publications_router.NodePublicationFeedReader | None = None,
 ) -> FastAPI:
 
     if process_ownership not in {"borrowed", "owned"}:
@@ -530,7 +533,7 @@ def create_app(
             reserve_receipt=usage_receipts.reserve,
         )
     state.catalog = catalog
-    state.read_agent_roster = read_pg_roster
+    state.read_agent_roster = read_agent_roster
     state.command_catalog = CommandCatalog.system(
         skills=partial(
             load_skill_names,
@@ -568,6 +571,12 @@ def create_app(
     app.add_exception_handler(Exception, unhandled_exception_handler)
     app.add_exception_handler(ModelCatalogUnavailableError, model_catalog_unavailable_handler)
 
+    node_publications = publication_read_writer is not None or publication_feed_reader is not None
+    publication_feed = (
+        publications_router.node_publication_feed_router(publication_feed_reader)
+        if node_publications
+        else publications_router.pg_publication_feed_router
+    )
     for router in (
         auth_router.router,
         bootstrap_router.router,
@@ -585,6 +594,8 @@ def create_app(
         runtime_timeline_router.router,
         reply_suggestion_router.router,
         publications_router.router,
+        publication_feed,
+        publications_router.node_read_state_router(publication_read_writer),
         asks_router.router,
         suggestion_feedback_router.router,
         system_router.router,
@@ -618,6 +629,8 @@ def create_app(
         upload_delivery_router.router,
     ):
         app.include_router(router)
+    if not node_publications:
+        app.include_router(publications_router.pg_read_state_router)
 
     app.mount("/mcp", mcp_server_endpoint.mcp_gateway(app))
     return app

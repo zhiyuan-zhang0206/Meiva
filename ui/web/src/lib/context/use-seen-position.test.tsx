@@ -47,15 +47,18 @@ interface Props {
   revealWanted?: boolean;
   failed?: boolean;
 }
+const uuidAt = (id: number) => `0190a000-0000-7000-8000-${String(id).padStart(12, "0")}`;
+const applied = { state: "applied", seen_id: 8, manual_unread_revision: null } as const;
+
 const entered: Props = {
   agentId: 7, seenId: 4, messages: [record(3), record(5), record(8)], items: [row(3), row(5), row(8)],
   updatedAt: NOW + 1000,
 };
 
-const markUserMessagesSeen = vi.fn<Api["markUserMessagesSeen"]>();
+const writePublicationReadState = vi.fn<Api["writePublicationReadState"]>();
 const loadOlder = vi.fn<() => void>();
 let mintedKeys = 0;
-const api: Api = { ...cacheOnlyApi(), markUserMessagesSeen, newOperationKey: () => `key-${++mintedKeys}` };
+const api: Api = { ...cacheOnlyApi(), writePublicationReadState, newOperationKey: () => `key-${++mintedKeys}` };
 
 let client: QueryClient;
 function setVisibility(state: "visible" | "hidden") {
@@ -72,6 +75,7 @@ function mount(initial: Props = entered, { fetched = true }: { fetched?: boolean
   const view = renderHook(
     (props: Props) => useSeenPosition({
       agentId: props.agentId,
+      publicationTarget: props.agentId === null ? null : uuidAt(props.agentId),
       feed: { seenId: props.seenId, messages: props.messages, updatedAt: props.updatedAt, failed: props.failed },
       items: props.items,
       timelineLoading: props.timelineLoading ?? false,
@@ -93,8 +97,8 @@ async function settle(ms = 0) {
 beforeEach(() => {
   vi.useFakeTimers();
   mintedKeys = 0;
-  markUserMessagesSeen.mockReset();
-  markUserMessagesSeen.mockResolvedValue({ seen_id: 8, advanced: true });
+  writePublicationReadState.mockReset();
+  writePublicationReadState.mockResolvedValue(applied);
   loadOlder.mockReset();
 });
 afterEach(() => {
@@ -124,11 +128,23 @@ describe("unseenTarget", () => {
 });
 
 describe("useSeenPosition", () => {
+  it("keeps the same UUID and operation key while the queued advance is still unreflected", async () => {
+    writePublicationReadState.mockResolvedValueOnce({ state: "queued", operation_key: "key-1" });
+    const view = mount();
+    await settle();
+    const first = writePublicationReadState.mock.calls[0];
+    expect(first).toEqual([uuidAt(7), { action: "advance_seen", up_to_id: 8 }, "key-1"]);
+
+    view.rerender({ ...entered, updatedAt: entered.updatedAt + 1 });
+    await settle();
+    expect(writePublicationReadState.mock.calls[1]).toEqual(first);
+  });
+
   it("advances the cursor to the newest delivery on entry, with no dwell and wherever the timeline is", async () => {
     mount();
     await settle();
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(1);
-    expect(markUserMessagesSeen).toHaveBeenCalledWith(7, { up_to_id: 8 }, expect.any(String));
+    expect(writePublicationReadState).toHaveBeenCalledTimes(1);
+    expect(writePublicationReadState).toHaveBeenCalledWith(uuidAt(7), { action: "advance_seen", up_to_id: 8 }, expect.any(String));
   });
 
   it("reveals the first delivery past the cursor it held on entry, and keeps that target after the advance", async () => {
@@ -138,14 +154,14 @@ describe("useSeenPosition", () => {
     view.rerender({ ...entered, seenId: 8, updatedAt: NOW + 2000 });
     await settle();
     expect(view.result.current).toEqual({ decided: true, itemId: "5.0", entrySeenId: 4 });
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(1);
+    expect(writePublicationReadState).toHaveBeenCalledTimes(1);
   });
 
   it("reveals nothing and sends nothing when no delivery lies past the cursor", async () => {
     const view = mount({ ...entered, seenId: 8 });
     await settle();
     expect(view.result.current).toEqual({ ...NO_REVEAL, entrySeenId: 8 });
-    expect(markUserMessagesSeen).not.toHaveBeenCalled();
+    expect(writePublicationReadState).not.toHaveBeenCalled();
   });
 
   it("keeps entry zero for placement when a delivery arrives during the opening's older page read", async () => {
@@ -159,11 +175,11 @@ describe("useSeenPosition", () => {
     view.rerender(delivered);
     await settle();
     expect(view.result.current).toEqual(emptyReveal);
-    expect(markUserMessagesSeen).not.toHaveBeenCalled();
+    expect(writePublicationReadState).not.toHaveBeenCalled();
 
     view.rerender({ ...delivered, items: [row(1, false), row(2)], loadingOlder: false, openingShown: true });
     await settle();
-    expect(markUserMessagesSeen).toHaveBeenCalledWith(7, { up_to_id: 2 }, expect.any(String));
+    expect(writePublicationReadState).toHaveBeenCalledWith(uuidAt(7), { action: "advance_seen", up_to_id: 2 }, expect.any(String));
     view.rerender({ ...delivered, seenId: 2, updatedAt: NOW + 3000, openingShown: true });
     expect(view.result.current).toEqual(emptyReveal);
   });
@@ -171,11 +187,11 @@ describe("useSeenPosition", () => {
   it("waits for a feed fetched since the look began", async () => {
     const view = mount(entered, { fetched: false });
     await settle(5000);
-    expect(markUserMessagesSeen).not.toHaveBeenCalled();
+    expect(writePublicationReadState).not.toHaveBeenCalled();
     expect(view.result.current).toEqual(UNDECIDED);
     view.rerender({ ...entered, updatedAt: entered.updatedAt + 10 });
     await settle();
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(1);
+    expect(writePublicationReadState).toHaveBeenCalledTimes(1);
     expect(view.result.current).toEqual({ decided: true, itemId: "5.0", entrySeenId: 4 });
   });
 
@@ -196,12 +212,12 @@ describe("useSeenPosition", () => {
     act(() => setVisibility("hidden"));
     const view = mount();
     await settle(5000);
-    expect(markUserMessagesSeen).not.toHaveBeenCalled();
+    expect(writePublicationReadState).not.toHaveBeenCalled();
     expect(view.result.current.itemId).toBeNull();
     act(() => setVisibility("visible"));
     view.rerender({ ...entered, updatedAt: NOW + 61_000 });
     await settle();
-    expect(markUserMessagesSeen).toHaveBeenCalledWith(7, { up_to_id: 8 }, expect.any(String));
+    expect(writePublicationReadState).toHaveBeenCalledWith(uuidAt(7), { action: "advance_seen", up_to_id: 8 }, expect.any(String));
     expect(view.result.current).toEqual({ decided: true, itemId: "5.0", entrySeenId: 4 });
   });
 
@@ -221,7 +237,7 @@ describe("useSeenPosition", () => {
     });
     await settle();
     expect(view.result.current).toEqual({ decided: true, itemId: "11.0", entrySeenId: 8 });
-    expect(markUserMessagesSeen).toHaveBeenLastCalledWith(7, { up_to_id: 11 }, expect.any(String));
+    expect(writePublicationReadState).toHaveBeenLastCalledWith(uuidAt(7), { action: "advance_seen", up_to_id: 11 }, expect.any(String));
   });
 
   it("sees a delivery that arrives while it stays open and visible, without a new reveal", async () => {
@@ -232,8 +248,8 @@ describe("useSeenPosition", () => {
       updatedAt: NOW + 2000,
     });
     await settle();
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(1);
-    expect(markUserMessagesSeen).toHaveBeenCalledWith(7, { up_to_id: 11 }, expect.any(String));
+    expect(writePublicationReadState).toHaveBeenCalledTimes(1);
+    expect(writePublicationReadState).toHaveBeenCalledWith(uuidAt(7), { action: "advance_seen", up_to_id: 11 }, expect.any(String));
     expect(view.result.current).toEqual({ ...NO_REVEAL, entrySeenId: 8 });
     expect(useStore.getState().readingAgentId).toBe(7);
   });
@@ -242,14 +258,14 @@ describe("useSeenPosition", () => {
     const view = mount({ ...entered, items: [row(8)] });
     await settle();
     expect(view.result.current).toEqual({ decided: true, itemId: "8.0", entrySeenId: 4 });
-    expect(markUserMessagesSeen).toHaveBeenCalledWith(7, { up_to_id: 8 }, expect.any(String));
+    expect(writePublicationReadState).toHaveBeenCalledWith(uuidAt(7), { action: "advance_seen", up_to_id: 8 }, expect.any(String));
   });
 
   it("reveals nothing when no unseen delivery has a loaded item", async () => {
     const view = mount({ ...entered, items: [] });
     await settle();
     expect(view.result.current).toEqual({ ...NO_REVEAL, entrySeenId: 4 });
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(1);
+    expect(writePublicationReadState).toHaveBeenCalledTimes(1);
   });
 
   it("loads older pages until the oldest unseen delivery is in, then reveals it", async () => {
@@ -285,10 +301,10 @@ describe("useSeenPosition", () => {
     const view = mount({ ...entered, openingShown: false });
     await settle();
     expect(view.result.current).toEqual({ decided: true, itemId: "5.0", entrySeenId: 4 });
-    expect(markUserMessagesSeen).not.toHaveBeenCalled();
+    expect(writePublicationReadState).not.toHaveBeenCalled();
     view.rerender({ ...entered, openingShown: true });
     await settle();
-    expect(markUserMessagesSeen).toHaveBeenCalledWith(7, { up_to_id: 8 }, expect.any(String));
+    expect(writePublicationReadState).toHaveBeenCalledWith(uuidAt(7), { action: "advance_seen", up_to_id: 8 }, expect.any(String));
   });
 
   it("does not decide while the timeline is still loading", async () => {
@@ -306,7 +322,7 @@ describe("useSeenPosition", () => {
     await settle();
     expect(view.result.current).toEqual({ ...NO_REVEAL, entrySeenId: 4 });
     expect(loadOlder).not.toHaveBeenCalled();
-    expect(markUserMessagesSeen).toHaveBeenCalledWith(7, { up_to_id: 8 }, expect.any(String));
+    expect(writePublicationReadState).toHaveBeenCalledWith(uuidAt(7), { action: "advance_seen", up_to_id: 8 }, expect.any(String));
   });
 
   it("decides with no reveal, and advances nothing, when the feed read fails", async () => {
@@ -317,7 +333,7 @@ describe("useSeenPosition", () => {
     await settle();
     expect(view.result.current).toEqual(NO_REVEAL);
     expect(loadOlder).not.toHaveBeenCalled();
-    expect(markUserMessagesSeen).not.toHaveBeenCalled();
+    expect(writePublicationReadState).not.toHaveBeenCalled();
   });
 
   it("refetches the feed and the roster after the advance", async () => {
@@ -331,40 +347,40 @@ describe("useSeenPosition", () => {
   });
 
   it("retries a failed advance with growing waits and one operation key", async () => {
-    markUserMessagesSeen.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("502"));
+    writePublicationReadState.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("502"));
     mount();
     await settle();
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(1);
+    expect(writePublicationReadState).toHaveBeenCalledTimes(1);
     await settle(SEEN_RETRY_DELAYS_MS[0] - 1);
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(1);
+    expect(writePublicationReadState).toHaveBeenCalledTimes(1);
     await settle(1);
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(2);
+    expect(writePublicationReadState).toHaveBeenCalledTimes(2);
     await settle(SEEN_RETRY_DELAYS_MS[1]);
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(3);
-    expect(new Set(markUserMessagesSeen.mock.calls.map((call) => call[2])).size).toBe(1);
+    expect(writePublicationReadState).toHaveBeenCalledTimes(3);
+    expect(new Set(writePublicationReadState.mock.calls.map((call) => call[2])).size).toBe(1);
   });
 
   it("stops after the last retry and tries again when a fresh feed arrives", async () => {
-    markUserMessagesSeen.mockRejectedValue(new Error("down"));
+    writePublicationReadState.mockRejectedValue(new Error("down"));
     const view = mount();
     await settle();
     for (const delay of SEEN_RETRY_DELAYS_MS) await settle(delay);
     const spent = 1 + SEEN_RETRY_DELAYS_MS.length;
     await settle(120_000);
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(spent);
-    markUserMessagesSeen.mockResolvedValue({ seen_id: 8, advanced: true });
+    expect(writePublicationReadState).toHaveBeenCalledTimes(spent);
+    writePublicationReadState.mockResolvedValue(applied);
     view.rerender({ ...entered, updatedAt: NOW + 5000 });
     await settle();
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(spent + 1);
+    expect(writePublicationReadState).toHaveBeenCalledTimes(spent + 1);
   });
 
   it("stops retrying once the page is hidden", async () => {
-    markUserMessagesSeen.mockRejectedValue(new Error("down"));
+    writePublicationReadState.mockRejectedValue(new Error("down"));
     mount();
     await settle();
     act(() => setVisibility("hidden"));
     await settle(60_000);
-    expect(markUserMessagesSeen).toHaveBeenCalledTimes(1);
+    expect(writePublicationReadState).toHaveBeenCalledTimes(1);
   });
 
   it("starts over for another agent", async () => {
@@ -374,7 +390,7 @@ describe("useSeenPosition", () => {
     view.rerender({ ...other, updatedAt: 0 });
     view.rerender({ ...other, updatedAt: NOW + 3000 });
     await settle();
-    expect(markUserMessagesSeen).toHaveBeenLastCalledWith(9, { up_to_id: 20 }, expect.any(String));
+    expect(writePublicationReadState).toHaveBeenLastCalledWith(uuidAt(9), { action: "advance_seen", up_to_id: 20 }, expect.any(String));
     expect(view.result.current).toEqual({ decided: true, itemId: "20.0", entrySeenId: 0 });
   });
 });

@@ -16,8 +16,10 @@ from base.agents.to_user.delivery.sqlite_store import (
     append_publication_content,
     append_publication_reference,
     ensure_publication_schema,
+    has_present_publication_after,
     import_publications,
     latest_publication_id,
+    read_present_publications,
     read_publications,
 )
 from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
@@ -326,3 +328,37 @@ def test_sdk_retry_with_a_new_clock_returns_the_original_publication(
         ).created_at
         == ref.created_at
     )
+
+
+def test_present_existence_ignores_absent_rows_and_the_seen_prefix(
+    conn: sqlite3.Connection,
+) -> None:
+    assert not has_present_publication_after(conn, 0)
+    _ = import_publications(conn, [_legacy(2, "gone")])
+    assert not has_present_publication_after(conn, 0)
+    _ = _append(conn, "turn-1", REF_A)
+    assert has_present_publication_after(conn, 0)
+    assert has_present_publication_after(conn, 2)
+    assert not has_present_publication_after(conn, 3)
+    _ = append_publication_content(conn, "sdk-1", "hi", mode="sdk", created_at=NOW)
+    assert has_present_publication_after(conn, 3)
+    assert latest_publication_id(conn) == 4
+
+
+def test_present_reads_filter_before_the_limit_and_keep_ascending_output(
+    conn: sqlite3.Connection,
+) -> None:
+    _ = import_publications(
+        conn, [_legacy(1, "a", "one"), _legacy(2, "gone"), _legacy(3, "b", "three")]
+    )
+    _ = _append(conn, "ref", REF_A)
+    _ = import_publications(conn, [_legacy(5, "gone2")])
+
+    def ids(after_id: int, limit: int, *, newest: bool) -> list[int]:
+        found = read_present_publications(conn, after_id=after_id, limit=limit, newest=newest)
+        return [p.id for p in found]
+
+    assert ids(0, 10, newest=False) == [1, 3, 4]
+    assert ids(1, 1, newest=False) == [3]
+    assert ids(0, 2, newest=True) == [3, 4]
+    assert ids(3, 5, newest=True) == [4]

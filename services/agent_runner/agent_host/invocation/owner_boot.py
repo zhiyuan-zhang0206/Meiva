@@ -17,6 +17,7 @@ class OwnerLocalBoot:
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
     waker: OwnerWake
     bind_routes: Callable[[OwnerLocalWrites], Mapping[tuple[str, str], RouteHandler]]
+    admit_attention: Callable[[OriginPrincipal, UUID], bool] | None = None
 
     def mount(
         self, instance: HeldInstanceLock, *, local_node: str, darwin: bool
@@ -36,7 +37,9 @@ class OwnerLocalBoot:
             timeout_s=self.timeout_s,
             commit_gate=Lock(),
         )
-        writes = OwnerLocalWrites(node, self.admit_inbound, self.waker)
+        writes = OwnerLocalWrites(
+            node, self.admit_inbound, self.waker, admit_attention=self.admit_attention
+        )
         routes = dict(self.bind_routes(writes))
         if any(not path.startswith("/owner-local/") for _, path in routes):
             raise ValueError("owner-local routes must use the /owner-local/ namespace")

@@ -164,9 +164,10 @@ past it (`TimelineView` `reveal`). The timeline uses its
 [unread placement](timeline-view/sticky-scroll.md) on entry. When the delivery
 is outside the loaded rows, the feed hook looks for it in up to five older
 pages and otherwise uses the oldest unseen item it has. Once opening placement
-is visible, the hook advances the cursor through one idempotent
-`POST /api/keyed/v1/agents/{id}/user-messages/seen` with the highest id the page has
-fetched; records the page has not received are never claimed. A failed advance is
+is visible, the hook advances to the highest delivery ID from the page's
+feed. The feed and write use the same identity from an authorized card.
+A Node roster requires a UUID. The current PostgreSQL gateway uses the
+agent's numeric ID. A failed advance is
 retried after 1 s, 3 s and 9 s, then waits for the next trigger (a newer record or a
 refetched feed).
 Rows keep timestamps in the hover card. Labels truncate with a single-line

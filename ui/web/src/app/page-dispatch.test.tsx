@@ -727,9 +727,9 @@ describe("warm V2 agent switches without flash", () => {
       if (feedGate) return feedGate.promise;
       return Promise.resolve({ mode: "prefix", seen_id: 1, items: [] });
     });
-    transport.markUserMessagesSeen.mockImplementation((_id, body) => {
-      seenCalls.push(body.up_to_id);
-      return Promise.resolve({ seen_id: body.up_to_id, advanced: true });
+    transport.writePublicationReadState.mockImplementation((_id, body) => {
+      if (body.action === "advance_seen") seenCalls.push(body.up_to_id);
+      return Promise.resolve({ state: "applied", seen_id: body.action === "advance_seen" ? body.up_to_id : 0, manual_unread_revision: null });
     });
 
     const pool = new RuntimeTimelinePool(transport, () => 1_000);
@@ -763,8 +763,8 @@ describe("warm V2 agent switches without flash", () => {
     function V2Home({ id, unreadA }: { id: number; unreadA: boolean }) {
       const timeline = useRuntimeTimeline(id, { isVisible: true });
       const props = homePageProps();
-      const agentA = makeAgent({ agent_id: 201, status: "idling", has_unread_user_messages: unreadA });
-      const agentB = makeAgent({ agent_id: 202, status: "idling", has_unread_user_messages: false });
+      const agentA = makeAgent({ agent_id: 201, agent_uuid: "0190a000-0000-7000-8000-000000000201", status: "idling", has_unread_user_messages: unreadA });
+      const agentB = makeAgent({ agent_id: 202, agent_uuid: "0190a000-0000-7000-8000-000000000202", status: "idling", has_unread_user_messages: false });
       return (
         <HomePageView
           {...props}

@@ -123,6 +123,7 @@ describe("read endpoints reach their gateway route", () => {
     ["listAgents requests hidden agents by visibility", "/api/agents?limit=100&display_to_user=false", (a) => a.listAgents({ displayToUser: false })],
     ["getRuntimeTimeline with no params", "/api/agents/22/timeline/v2", (a) => a.getRuntimeTimeline(22)],
     ["getRuntimeTimeline forwards before sequence and limit", "/api/agents/22/timeline/v2?limit=100&before_seq=12", (a) => a.getRuntimeTimeline(22, { limit: 100, before_seq: "12" })],
+    ["getUserMessages accepts the stable UUID for the Node feed", "/api/agents/0190a000-0000-7000-8000-000000000042/user-messages?pending=false&newest=true&limit=100", (a) => a.getUserMessages("0190a000-0000-7000-8000-000000000042")],
     ["getUserMessages requests bounded newest window", "/api/agents/42/user-messages?pending=false&newest=true&limit=100", (a) => a.getUserMessages(42)],
     ["getUserMessages forwards pending flag with bounded newest window", "/api/agents/42/user-messages?pending=true&newest=true&limit=100", (a) => a.getUserMessages(42, undefined, true)],
     ["getTokenUsage", "/api/agents/33/token-usage", (a) => a.getTokenUsage(33)],

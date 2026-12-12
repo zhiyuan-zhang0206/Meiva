@@ -1,6 +1,12 @@
 import type { components } from "./types-generated";
 
-export type UserMessage = components["schemas"]["UserMessage"];
-export type UserMessageFeed = components["schemas"]["UserMessageFeed"];
-export type MarkUserMessagesSeen = components["schemas"]["MarkSeen"];
-export type UserMessagesSeen = components["schemas"]["SeenResult"];
+type Schemas = components["schemas"];
+
+export type UserMessage = Schemas["UserMessage"];
+export type UserMessageFeed = Schemas["UserMessageFeed"];
+export type MarkUserMessagesSeen = Schemas["MarkSeen"];
+export type UserMessagesSeen = Schemas["SeenResult"];
+
+export type ManualUnreadCommand = Schemas["MarkPublicationUnread"] | Schemas["ClearPublicationUnread"];
+export type PublicationReadCommand = Schemas["AdvancePublicationSeen"] | ManualUnreadCommand;
+export type PublicationReadOutcome = Schemas["PublicationReadResult"] | Schemas["PublicationReadQueued"];
