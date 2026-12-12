@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -43,7 +42,7 @@ from base.cluster.authority.peer_contract.wire import (
     PeerWireError,
     decode_publication_feed_request,
 )
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.db.sqlite.write import write_transaction
 from base.host.boundary.untyped import object_of
 
 _INGRESS = "mba"
@@ -203,9 +202,6 @@ def test_feed_wire_rejects_a_different_grant_and_noncanonical_headers() -> None:
         )
 
 
-@pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
-)
 def test_existing_membership_reopens_and_governs_grant_replay_and_revocation(
     tmp_path: Path,
 ) -> None:

@@ -36,7 +36,7 @@ from base.cluster.authority.peer_contract.user_origin import (
     verify_user_origin,
 )
 from base.daemon.health import RouteHandler
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_outbox import (
@@ -46,10 +46,6 @@ from services.agent_runner.agent_host.invocation.owner_outbox import (
     settle_attempt,
 )
 from services.agent_runner.agent_host.lifecycle.instance import take_instance_lock
-
-pytestmark = pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
-)
 
 
 class _Wake:

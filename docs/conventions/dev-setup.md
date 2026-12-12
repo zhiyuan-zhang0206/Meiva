@@ -59,6 +59,14 @@ Use bare start thereafter; `meiva init` refuses an initialized home. A later bun
 
 ## Development in a worktree
 
+`.python-version` pins the CPython patch release used by the project. The
+uv-managed CPython 3.12.15 build from 2026-10-13 links SQLite 3.53.1 and is
+available through the pinned uv 0.13.1 used in CI. The local authority store
+requires SQLite 3.51.3 or newer for WAL writes. Verify the linked version of an
+explicit interpreter with `python -c 'import sqlite3; print(sqlite3.sqlite_version)'`
+before using it for worktree, migration, or daemon setup. The write factory
+enforces the floor, and the authority tests exercise it with real databases.
+
 A worktree is a checkout, not a deployment: it owns no cluster. Use its own real
 `.venv`, never a symlink to another checkout's environment. Development invokes
 `.venv/bin/meiva` directly; the host's bare `meiva` runs the cluster `$MEIVA_HOME` names.

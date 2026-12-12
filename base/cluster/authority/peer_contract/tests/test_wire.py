@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import replace
 from pathlib import Path
 
@@ -35,7 +34,7 @@ from base.cluster.authority.peer_contract.wire import (
     decode_placement_link,
     decode_user_origin_request,
 )
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.db.sqlite.write import write_transaction
 
 
 def test_membership_codec_preserves_canonical_signed_bytes_without_trusting_them() -> None:
@@ -128,9 +127,6 @@ def test_version_kind_and_signature_bounds_are_decoded_at_the_boundary() -> None
         _ = decode_placement_link(link.signing_bytes(), link.signature[:-1])
 
 
-@pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
-)
 @pytest.mark.parametrize("damage", ["payload", "signature", "owner", "head"])
 def test_committed_placement_evidence_is_consistent_with_the_bound_store(
     tmp_path: Path, damage: str
@@ -173,9 +169,6 @@ def test_committed_placement_evidence_is_consistent_with_the_bound_store(
         _ = store.read_placement_evidence(conn)
 
 
-@pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
-)
 def test_accepted_placement_evidence_survives_signer_revocation(tmp_path: Path) -> None:
     database = tmp_path / "agent.db"
     store = AgentAuthorityStore(CLUSTER, AGENT, "mini")

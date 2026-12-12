@@ -4,7 +4,6 @@ from pathlib import Path
 import pytest
 
 from base.db.sqlite.write import (
-    MIN_SQLITE_VERSION,
     WriteConnectionRejectedError,
     read_transaction,
     verify_sqlite_version,
@@ -14,6 +13,7 @@ from base.db.sqlite.write import (
 
 
 def test_sqlite_version_floor() -> None:
+    verify_sqlite_version(sqlite3.sqlite_version_info)
     verify_sqlite_version((3, 51, 3))
     verify_sqlite_version((3, 55, 0))
     with pytest.raises(WriteConnectionRejectedError):
@@ -32,21 +32,7 @@ def test_write_connection_readback_is_enforced_per_platform() -> None:
         verify_write_connection({"journal_mode": "wal", "synchronous": 1}, darwin=False)
 
 
-def test_unsupported_sqlite_rejects_before_creating_database(tmp_path: Path) -> None:
-    if sqlite3.sqlite_version_info >= MIN_SQLITE_VERSION:
-        pytest.skip("requires an older SQLite build")
-    database = tmp_path / "agent.db"
-    with (
-        pytest.raises(WriteConnectionRejectedError),
-        write_transaction(database, darwin=False, timeout_s=0),
-    ):
-        pytest.fail("unsupported connection admitted")
-    assert not database.exists()
-
-
 def test_write_transaction_serializes_and_rolls_back(tmp_path: Path) -> None:
-    if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
-        pytest.skip("requires a supported SQLite build")
     database = tmp_path / "agent.db"
     with write_transaction(database, darwin=False, timeout_s=0) as conn:
         _ = conn.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
@@ -67,8 +53,6 @@ def test_write_transaction_serializes_and_rolls_back(tmp_path: Path) -> None:
 
 
 def test_read_transaction_cannot_create_or_change_an_agent_database(tmp_path: Path) -> None:
-    if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
-        pytest.skip("requires a supported SQLite build")
     database = tmp_path / "agent #1?.db"
     with (
         pytest.raises(sqlite3.OperationalError, match="unable to open"),
@@ -88,8 +72,6 @@ def test_read_transaction_cannot_create_or_change_an_agent_database(tmp_path: Pa
 
 
 def test_read_transaction_keeps_one_generation_of_the_wal_snapshot(tmp_path: Path) -> None:
-    if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
-        pytest.skip("requires a supported SQLite build")
     database = tmp_path / "agent.db"
     with write_transaction(database, darwin=False, timeout_s=0) as conn:
         _ = conn.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY)")

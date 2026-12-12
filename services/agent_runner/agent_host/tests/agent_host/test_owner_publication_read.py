@@ -40,13 +40,9 @@ from base.cluster.authority.peer_contract.user_origin import (
     canonical_read_state_body,
     verify_user_origin,
 )
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_outbox import PublicationOutboxAttemptError
-
-pytestmark = pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
-)
 
 
 class _Wake:

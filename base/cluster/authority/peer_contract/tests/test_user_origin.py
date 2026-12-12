@@ -40,7 +40,7 @@ from base.cluster.authority.peer_contract.user_origin import (
     canonical_read_state_body,
     verify_user_origin,
 )
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.db.sqlite.write import write_transaction
 from base.host.boundary.untyped import object_of
 
 _MARK = canonical_read_state_body(ReadStateAction.MARK)
@@ -299,9 +299,6 @@ def test_signed_int64_ceiling_is_accepted(action: ReadStateAction, body: bytes) 
     assert proof.body == body
 
 
-@pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
-)
 def test_replayed_operation_survives_handoff_but_rejections_leave_no_writes(tmp_path: Path) -> None:
     genesis = signed_membership(user_read_state_ingress=frozenset({"mba", "mini"}))
     trust = verify_document(genesis)

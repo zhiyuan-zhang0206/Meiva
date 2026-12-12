@@ -1,6 +1,5 @@
 import asyncio
 import os
-import sqlite3
 import subprocess
 import sys
 from _thread import LockType
@@ -25,7 +24,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from base.daemon.health import RouteHandler
 from base.daemon.schedules.occurrence import ClaimRejectionReason, OccurrenceKey, OccurrenceRecord
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.lifecycle.instance import (
@@ -35,10 +34,6 @@ from services.agent_runner.agent_host.lifecycle.instance import (
 from services.agent_runner.agent_host.tests.boot.owner_local_boot_probe import (
     INBOUND_BODY,
     CommittedWake,
-)
-
-pytestmark = pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
 )
 
 

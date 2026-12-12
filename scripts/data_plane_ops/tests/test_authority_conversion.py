@@ -7,7 +7,6 @@ import os
 from collections import Counter
 from hashlib import sha256
 from pathlib import Path
-from sqlite3 import sqlite_version_info
 from typing import Any, TypedDict
 from uuid import UUID
 
@@ -33,7 +32,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import OPERATOR, ClusterTrust
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.db.sqlite.write import write_transaction
 from base.host.atomic_io import fsync_parent
 from scripts.data_plane_ops.authority_conversion.__main__ import main, preflight
 from scripts.data_plane_ops.authority_conversion.source import CutError, read_cut
@@ -422,7 +421,6 @@ def _agent_db(tmp_path: Path, alias: int) -> tuple[Path, UUID]:
     return tmp_path / "staging/publication-stage/agents" / identity / "agent.db", UUID(identity)
 
 
-@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
 def test_cli_stages_exact_ids_and_seen_and_replays(tmp_path: Path) -> None:
     content = _cut(
         [
@@ -481,7 +479,6 @@ def _assert_staged_ledgers(tmp_path: Path) -> None:
         assert read_state(conn).seen_id == 0
 
 
-@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
 def test_second_agent_sql_abort_rolls_back_batch_and_allows_rerun(tmp_path: Path) -> None:
     content = _cut(
         [
@@ -519,7 +516,6 @@ def test_second_agent_sql_abort_rolls_back_batch_and_allows_rerun(tmp_path: Path
         assert [row.id for row in read_publications(conn, limit=10)] == [7, 12]
 
 
-@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
 def test_seen_refusal_rolls_back_publications(tmp_path: Path) -> None:
     content = _cut(
         [
@@ -549,7 +545,6 @@ def test_refused_cut_cannot_create_the_publication_stage(tmp_path: Path) -> None
     assert not (tmp_path / "staging/publication-stage").exists()
 
 
-@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
 def test_staged_empty_ledger_has_zero_seen_and_no_manual_marker(tmp_path: Path) -> None:
     assert _stage(tmp_path, _cut([_agent(1)])) == 0
     database, _ = _agent_db(tmp_path, 1)
@@ -613,7 +608,6 @@ def _placement_fixture(
     return ["--placement-input", str(plan), pinned, str(evidence)], trust
 
 
-@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
 def test_signed_origin_is_replayed_without_granting_write_authority(tmp_path: Path) -> None:
     content = _cut([_agent(1), _publication(7, content="legacy reply")])
     placement, _ = _placement_fixture(tmp_path, content)
@@ -652,7 +646,6 @@ def test_origin_preflight_rejects_before_creating_target(tmp_path: Path, fault: 
     assert not (tmp_path / "staging").exists()
 
 
-@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
 @pytest.mark.parametrize("status", [AuthorityStatus.ACTIVE, AuthorityStatus.FROZEN])
 def test_origin_retry_preserves_existing_authority(tmp_path: Path, status: AuthorityStatus) -> None:
     content = _cut([_agent(1)])
@@ -672,7 +665,6 @@ def test_origin_retry_preserves_existing_authority(tmp_path: Path, status: Autho
         assert store.read(conn).status is status
 
 
-@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
 def test_seen_conflict_rolls_back_the_signed_origin(tmp_path: Path) -> None:
     content = _cut(
         [
