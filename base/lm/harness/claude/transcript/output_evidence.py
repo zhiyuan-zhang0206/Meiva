@@ -470,6 +470,31 @@ def read_located_row(
     return LocatedRow(fields)
 
 
+def read_record_span(
+    claude_home: Path, workspace: Path, session: str, *, low: int, end: int, max_bytes: int
+) -> bytes | LocatorMiss:
+    if not 0 <= low < end:
+        return LocatorMiss("unreadable")
+    if end - low > max_bytes:
+        return LocatorMiss("over_budget")
+    try:
+        root, parts = _record_parts(claude_home, workspace, session)
+        with os.fdopen(_open_record(root, parts), "rb") as handle:
+            opened = os.fstat(handle.fileno())
+            if not S_ISREG(opened.st_mode):
+                return LocatorMiss("unreadable")
+            if opened.st_size < end:
+                return LocatorMiss("truncated")
+            _ = handle.seek(low)
+            data = handle.read(end - low)
+            closed = os.fstat(handle.fileno())
+    except (OSError, ValueError):
+        return LocatorMiss("unreadable")
+    if len(data) != end - low or (closed.st_dev, closed.st_ino) != (opened.st_dev, opened.st_ino):
+        return LocatorMiss("source_changed")
+    return data
+
+
 def _prefix(claude_home: Path, locator: RecordLocator) -> bytes | LocatorMiss:
     end = locator.ref.end
     try:

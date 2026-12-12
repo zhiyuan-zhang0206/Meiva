@@ -666,6 +666,9 @@ root = "base/agents/observation/tests"
 root = "base/agents/questions/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "base/agents/runtime_events/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "base/agents/sdk/tests"
 
 [[tool.pyright.executionEnvironments]]

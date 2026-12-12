@@ -1,10 +1,12 @@
-exports = ["boundaries.py", "input_locations.py", "live_drafts.py", "model.py", "pending_publication.py", "pickup_order.py", "reader.py", "record_publication.py", "store.py", "timing.py", "usage.py"]
+exports = ["boundaries.py", "input_locations.py", "live_drafts.py", "model.py", "pending_publication.py", "pickup_order.py", "provider_binding.py", "reader.py", "record_publication.py", "store.py", "timing.py", "usage.py"]
 
 [uses]
 "boundaries.py" = ["model.py", "store.py"]
 "pending_publication.py" = ["model.py", "record_publication.py", "timing.py"]
+"provider_binding.py" = []
 "reader.py" = ["model.py", "pickup_order.py"]
 "store.py" = ["model.py"]
+"tests" = ["provider_binding.py"]
 "usage.py" = ["model.py"]
 
 [purity]
