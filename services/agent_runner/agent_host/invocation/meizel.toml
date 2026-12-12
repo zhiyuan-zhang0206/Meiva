@@ -1,4 +1,4 @@
-exports = ["driver.py"]
+exports = ["driver.py", "owner_local.py"]
 
 [uses]
 
