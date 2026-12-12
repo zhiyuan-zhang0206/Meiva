@@ -1,21 +1,31 @@
+import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Final, Literal
 
-from base.host.boundary.untyped import object_of
+from pydantic import TypeAdapter
 
-ReferenceMode = Literal["naive", "prefix"]
-_MODES: Final = ("naive", "prefix")
+from base.host.boundary.untyped import object_of, object_sequence
+
+PublicationMode = Literal["naive", "prefix", "sdk"]
 _KEY_BYTES: Final = 32
+_SUGGESTIONS: Final = TypeAdapter(tuple[str, ...])
+_SELECT: Final = (
+    "SELECT id, source_key, runtime_source_key, mode, content, suggestions, created_at "
+    "FROM agent_publications "
+)
 
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS agent_publications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source_key TEXT NOT NULL UNIQUE CHECK (source_key <> ''),
-    runtime_source_key BLOB NOT NULL CHECK (length(runtime_source_key) = 32),
-    mode TEXT NOT NULL CHECK (mode IN ('naive', 'prefix')),
-    created_at TEXT NOT NULL
+    runtime_source_key BLOB CHECK (runtime_source_key IS NULL OR length(runtime_source_key) = 32),
+    mode TEXT NOT NULL CHECK (mode IN ('naive', 'prefix', 'sdk')),
+    content TEXT,
+    suggestions TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    CHECK (runtime_source_key IS NULL OR (content IS NULL AND mode IN ('naive', 'prefix')))
 )
 """
 
@@ -23,16 +33,18 @@ CREATE TABLE IF NOT EXISTS agent_publications (
 class PublicationKeyConflictError(ValueError):
     def __init__(self, publication_id: int) -> None:
         self.publication_id = publication_id
-        super().__init__("This publication key already identifies a different reference")
+        super().__init__("This publication key already identifies a different publication")
 
 
 @dataclass(frozen=True, slots=True)
-class PublicationRef:
+class StoredPublication:
     id: int
     source_key: str
-    runtime_source_key: bytes
-    mode: ReferenceMode
+    mode: PublicationMode
     created_at: datetime
+    runtime_source_key: bytes | None = None
+    content: str | None = None
+    suggestions: tuple[str, ...] = ()
     replayed: bool = False
 
 
@@ -53,56 +65,104 @@ def append_publication_reference(
     business_key: str,
     runtime_source_key: bytes,
     *,
-    mode: ReferenceMode,
+    mode: PublicationMode,
     created_at: datetime,
-) -> PublicationRef:
-    if len(runtime_source_key) != _KEY_BYTES or mode not in _MODES or not business_key:
+) -> StoredPublication:
+    if len(runtime_source_key) != _KEY_BYTES or mode == "sdk":
         raise ValueError("Expected a canonical automatic reply reference")
-    if created_at.tzinfo is None:
-        raise ValueError("created_at must be timezone-aware")
-    cursor = conn.execute(
-        "INSERT INTO agent_publications (source_key, runtime_source_key, mode, created_at) "
-        "VALUES (?, ?, ?, ?) ON CONFLICT (source_key) DO NOTHING",
-        (business_key, runtime_source_key, mode, created_at.astimezone(UTC).isoformat()),
-    )
-    stored = _by_key(conn, business_key)
-    if stored.runtime_source_key != runtime_source_key or stored.mode != mode:
-        raise PublicationKeyConflictError(stored.id)
-    return PublicationRef(
-        stored.id,
-        stored.source_key,
-        stored.runtime_source_key,
-        stored.mode,
-        stored.created_at,
-        replayed=cursor.rowcount == 0,
+    return _append(
+        conn,
+        StoredPublication(0, business_key, mode, created_at, runtime_source_key=runtime_source_key),
     )
 
 
-def read_publication_refs(
+def append_publication_content(
+    conn: sqlite3.Connection,
+    business_key: str,
+    content: str,
+    *,
+    mode: PublicationMode,
+    suggestions: tuple[str, ...] = (),
+    created_at: datetime,
+) -> StoredPublication:
+    if not content:
+        raise ValueError("Inline publication content must be non-empty")
+    return _append(
+        conn,
+        StoredPublication(
+            0, business_key, mode, created_at, content=content, suggestions=suggestions
+        ),
+    )
+
+
+def read_publications(
     conn: sqlite3.Connection, *, after_id: int = 0, limit: int
-) -> list[PublicationRef]:
-    rows = conn.execute(
-        "SELECT id, source_key, runtime_source_key, mode, created_at FROM agent_publications "
-        "WHERE id > ? ORDER BY id LIMIT ?",
+) -> list[StoredPublication]:
+    cursor = conn.execute(
+        _SELECT + "WHERE id > ? ORDER BY id LIMIT ?",
         (after_id, limit),
-    ).fetchall()
-    return [_ref(row) for row in rows]
+    )
+    return [_stored(row) for row in object_sequence(cursor.fetchall())]
 
 
-def _by_key(conn: sqlite3.Connection, business_key: str) -> PublicationRef:
-    row = conn.execute(
-        "SELECT id, source_key, runtime_source_key, mode, created_at FROM agent_publications "
-        "WHERE source_key = ?",
-        (business_key,),
-    ).fetchone()
-    if row is None:
+def _append(conn: sqlite3.Connection, wanted: StoredPublication) -> StoredPublication:
+    if not wanted.source_key or wanted.created_at.tzinfo is None:
+        raise ValueError("A publication needs a business key and an aware timestamp")
+    cursor = conn.execute(
+        "INSERT INTO agent_publications "
+        "(source_key, runtime_source_key, mode, content, suggestions, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (source_key) DO NOTHING",
+        (
+            wanted.source_key,
+            wanted.runtime_source_key,
+            wanted.mode,
+            wanted.content,
+            json.dumps(wanted.suggestions),
+            wanted.created_at.astimezone(UTC).isoformat(),
+        ),
+    )
+    row = conn.execute(_SELECT + "WHERE source_key = ?", (wanted.source_key,))
+    fetched = object_of(row.fetchone)
+    if fetched is None:
         raise LookupError("publication vanished inside its own transaction")
-    return _ref(row)
+    stored = _stored(fetched)
+    if (stored.runtime_source_key, stored.mode, stored.content, stored.suggestions) != (
+        wanted.runtime_source_key,
+        wanted.mode,
+        wanted.content,
+        wanted.suggestions,
+    ):
+        raise PublicationKeyConflictError(stored.id)
+    return replace(stored, replayed=cursor.rowcount == 0)
 
 
-def _ref(row: object) -> PublicationRef:
+def _stored(row: object) -> StoredPublication:
     match row:
-        case (int() as pid, str() as key, bytes() as ref, "naive" | "prefix" as mode, str() as at):
-            return PublicationRef(pid, key, ref, mode, datetime.fromisoformat(at))
+        case (
+            int() as pid,
+            str() as key,
+            bytes() | None as ref,
+            str() as mode,
+            str() | None as content,
+            str() as suggestions,
+            str() as at,
+        ):
+            return StoredPublication(
+                pid,
+                key,
+                _mode(mode),
+                datetime.fromisoformat(at),
+                runtime_source_key=ref,
+                content=content,
+                suggestions=_SUGGESTIONS.validate_json(suggestions),
+            )
         case _:
             raise ValueError("Malformed publication row")
+
+
+def _mode(value: str) -> PublicationMode:
+    match value:
+        case "naive" | "prefix" | "sdk":
+            return value
+        case _:
+            raise ValueError("Malformed publication mode")
