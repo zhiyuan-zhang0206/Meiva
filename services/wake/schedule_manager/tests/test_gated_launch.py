@@ -115,7 +115,10 @@ class _MultiAgentHost:
             _AGENT_B: {},
         }
 
-    def occurrence_store(self, agent: UUID) -> OccurrenceStorePort:
+    def occurrence_store(
+        self, agent: UUID, *, settle_while_frozen: bool = False
+    ) -> OccurrenceStorePort:
+        del settle_while_frozen
         return _AgentOccurrenceStore(self._custody, self._gate, self._stores[agent])
 
     def start_occurrence[Run](

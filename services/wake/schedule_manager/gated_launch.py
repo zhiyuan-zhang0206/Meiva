@@ -16,11 +16,11 @@ from base.daemon.schedules.occurrence import (
     OccurrenceKey,
     OccurrenceRecord,
     OccurrenceStorePort,
-    OccurrenceTransition,
     TransitionStoreResult,
 )
 from base.host.boundary.untyped import object_of
 from base.native_process.process_control import ProcessControl
+from services.wake.schedule_manager.occurrence_consumer import settle_occurrence
 from services.wake.schedule_manager.run_custody import (
     SYSTEM_PROCESS_IDENTITY_CONTROL,
     GroupLiveness,
@@ -101,7 +101,9 @@ class GatedOccurrenceDispatchResult:
 
 
 class AgentOccurrenceHostPort(Protocol):
-    def occurrence_store(self, agent: UUID) -> OccurrenceStorePort: ...
+    def occurrence_store(
+        self, agent: UUID, *, settle_while_frozen: bool = False
+    ) -> OccurrenceStorePort: ...
 
     def start_occurrence[Run](
         self,
@@ -261,16 +263,12 @@ def _await_gated_child_and_settle(
         and returncode == 0
         and read_outcome_ok(handle.outcome_path, expected_run_id=handle.run_claim.run_id)
     )
-    store = host.occurrence_store(handle.agent_id)
-    transition = (
-        OccurrenceTransition.MARK_COMPLETED
-        if known_completed
-        else OccurrenceTransition.MARK_EXECUTION_UNKNOWN
-    )
-    trans_res = store.transition_occurrence(
+    store = host.occurrence_store(handle.agent_id, settle_while_frozen=True)
+    trans_res = settle_occurrence(
+        store,
         handle.claim_record.key,
-        transition,
         expected_generation=handle.claim_record.owner_generation,
+        known_completed=known_completed,
     )
     return GatedChildSettlement(
         returncode=returncode,

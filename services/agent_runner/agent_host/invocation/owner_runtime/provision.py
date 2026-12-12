@@ -5,6 +5,7 @@ from uuid import UUID
 
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
+from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import PlacementLink, verify_placement_chain
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import (
@@ -111,11 +112,9 @@ def _stored_authority(writes: OwnerLocalWrites, agent: UUID) -> AuthorityState |
         return None if table.fetchone() is None else authority.read(connection)
 
 
-def _install_membership(
-    writes: OwnerLocalWrites, documents: Sequence[MembershipDocument]
+def verify_configured_membership(
+    log: MembershipLog, documents: Sequence[MembershipDocument]
 ) -> ClusterTrust:
-    node = writes.node
-    log = node.membership
     offered: ClusterTrust | None = None
     for version, document in enumerate(documents, start=1):
         if document.version != version:
@@ -131,7 +130,29 @@ def _install_membership(
             raise PeerContractError("configured membership genesis differs from the pinned digest")
     if offered is None:
         raise PeerContractError("configured membership is empty")
+    return offered
 
+
+def require_membership_prefix(
+    held: ClusterTrust | None, documents: Sequence[MembershipDocument]
+) -> int:
+    if held is None:
+        return 0
+    version = held.revision.version
+    if (
+        version > len(documents)
+        or body_digest(documents[version - 1].signing_bytes()) != held.revision.digest
+    ):
+        raise PeerContractError("configured membership does not extend the committed head")
+    return version
+
+
+def _install_membership(
+    writes: OwnerLocalWrites, documents: Sequence[MembershipDocument]
+) -> ClusterTrust:
+    node = writes.node
+    log = node.membership
+    offered = verify_configured_membership(log, documents)
     with (
         node.commit_gate,
         write_transaction(
@@ -139,13 +160,7 @@ def _install_membership(
         ) as connection,
     ):
         log.create_schema(connection)
-        held = log.read(connection)
-        version = 0 if held is None else held.revision.version
-        if held is not None and (
-            version > len(documents)
-            or body_digest(documents[version - 1].signing_bytes()) != held.revision.digest
-        ):
-            raise PeerContractError("configured membership does not extend the committed head")
+        version = require_membership_prefix(log.read(connection), documents)
         for document in documents[version:]:
             log.append(connection, document)
     _ = offered.require_active(node.local_node)

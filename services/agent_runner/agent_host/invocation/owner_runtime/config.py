@@ -5,12 +5,13 @@ import re
 from collections.abc import Sequence
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.placement import PlacementLink
 from base.cluster.authority.peer_contract.wire import decode_placement_link
@@ -18,8 +19,10 @@ from base.cluster.authority.peer_contract.wire import decode_placement_link
 type Port = Annotated[int, Field(ge=1, le=65535)]
 type HexKey = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type PositiveSeconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+type ScheduleID = Annotated[str, Field(pattern=r"^[1-9][0-9]*$")]
 type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 
+_PROTECTED_STATE = frozenset({"run", "state"})
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{32,256}")
 
 
@@ -46,9 +49,21 @@ class RouteConfig(StrictJSON):
 class AgentConfig(RouteConfig):
     workspace: Path
     activate: bool
+    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX] = Harness.CLAUDE_CODE
+    provider_home: Path | None = None
     claude_config_dir: Path | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
     initial_session_id: str | None = None
+    enable_schedules: bool = False
+    schedule_script_digests: dict[ScheduleID, HexKey] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_provider_home(self) -> Self:
+        if self.claude_config_dir is not None and (
+            self.harness is not Harness.CLAUDE_CODE or self.provider_home is not None
+        ):
+            raise ValueError("claude_config_dir is an exclusive Claude Code provider-home override")
+        return self
 
 
 class PeerConfig(StrictJSON):
@@ -83,8 +98,10 @@ class NodeConfig(StrictJSON):
     membership: Annotated[list[SignedDocument], Field(min_length=1)]
     agents: list[AgentConfig]
     routes: list[RouteConfig] = Field(default_factory=list)
-    claude: Path
-    claude_config_dir: Path
+    claude: Path | None = None
+    claude_config_dir: Path | None = None
+    codex: Path | None = None
+    codex_home: Path | None = None
     port: Port
     local_token_file: Path
     peer: PeerConfig | None = None
@@ -98,7 +115,20 @@ class NodeConfig(StrictJSON):
             raise ValueError("agent IDs in agents and routes must be unique")
         if self.peer is not None and self.peer.port == self.port:
             raise ValueError("local and peer listeners must have distinct ports")
+        for agent in self.agents:
+            if agent.activate:
+                _ = self.provider_for(agent)
         return self
+
+    def provider_for(self, agent: AgentConfig) -> tuple[Path, Path]:
+        if agent.harness is Harness.CODEX:
+            executable, default_home = self.codex, self.codex_home
+        else:
+            executable, default_home = self.claude, self.claude_config_dir
+        provider_home = agent.provider_home or agent.claude_config_dir or default_home
+        if executable is None or provider_home is None:
+            raise ValueError(f"{agent.harness.value} requires an executable and a provider home")
+        return executable, provider_home
 
 
 def read_config(path: Path, *, home: Path) -> NodeConfig:
@@ -123,6 +153,16 @@ def require_directory(path: Path) -> Path:
     if not path.is_absolute() or not path.is_dir():
         raise ValueError(f"an existing absolute directory is required: {path}")
     return path.resolve()
+
+
+def require_external_directory(path: Path, *, home: Path) -> Path:
+    directory = require_directory(path)
+    if any(
+        directory.is_relative_to(home / name) or (home / name).is_relative_to(directory)
+        for name in _PROTECTED_STATE
+    ):
+        raise ValueError("workspace and provider files must be separate from authority state")
+    return directory
 
 
 def require_executable(path: Path) -> Path:

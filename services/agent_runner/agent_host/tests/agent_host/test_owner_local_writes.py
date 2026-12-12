@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from asyncio import CancelledError, create_task
 from asyncio import Event as AsyncEvent
 from collections.abc import Callable
@@ -50,15 +51,18 @@ from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
     RevokedNodeError,
 )
+from base.daemon.schedules import owner_definition, sqlite_store
 from base.daemon.schedules.occurrence import (
     ClaimRejectionReason,
     OccurrenceKey,
+    OccurrenceRecord,
     OccurrenceState,
     OccurrenceTransition,
     TransitionRejectionReason,
 )
 from base.db.sqlite.write import write_transaction
 from base.host.boundary.untyped import object_of
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
@@ -67,6 +71,9 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnNotSubmittedError,
     OwnerTurnResult,
     OwnerTurnStatus,
+)
+from services.wake.schedule_manager.owner_local import (
+    OwnerScheduleRunner,
 )
 
 
@@ -176,6 +183,96 @@ def _accept(host: OwnerLocalWrites, *, generation: int = 0):
 
 def _datapath(state: Path) -> Path:
     return state / str(AGENT) / "agent.db"
+
+
+def _seed_owner_schedules(
+    path: Path, nominal: datetime, script: str
+) -> owner_definition.OwnerScheduleDefinition:
+    definition = owner_definition.OwnerScheduleDefinition(
+        schedule_id=10,
+        trigger_kind="at",
+        script=script,
+        timeout_seconds=20,
+        next_launch_at=nominal,
+        enabled=True,
+        run_at=nominal,
+        cron_expr=None,
+        interval_seconds=None,
+        timezone="UTC",
+        secret_env_vars=(),
+    )
+    with write_transaction(_datapath(path), darwin=False, timeout_s=0) as conn:
+        owner_definition.install_owner_schedule_schema(conn)
+        owner_definition.import_owner_schedule(conn, definition)
+        owner_definition.import_owner_schedule(
+            conn, definition.model_copy(update={"schedule_id": 1})
+        )
+        for schedule_id, state in (
+            (2, OccurrenceState.EXECUTION_UNKNOWN),
+            (3, OccurrenceState.CLAIMED),
+        ):
+            owner_definition.import_owner_schedule(
+                conn, definition.model_copy(update={"schedule_id": schedule_id})
+            )
+            sqlite_store.insert_occurrence(
+                conn, OccurrenceRecord(OccurrenceKey(str(schedule_id), nominal), state, 0)
+            )
+    return definition
+
+
+def test_owner_schedule_child_runs_offline_once_through_restart_and_handoff(tmp_path: Path) -> None:
+    source_path, target_path = tmp_path / "source", tmp_path / "target"
+    source, target = _host(source_path, "mini"), _host(target_path, "air")
+    origin = signed_origin()
+    source.activate(AGENT, (origin,))
+    observed = tmp_path / "runs"
+    nominal = datetime.now(UTC)
+    definition = _seed_owner_schedules(
+        source_path,
+        nominal,
+        f"from pathlib import Path\nwith Path({str(observed)!r}).open('a') as out:\n    out.write('ran\\n')\n",
+    )
+    home = tmp_path / "child-home"
+    runner = OwnerScheduleRunner(
+        host=source,
+        interpreter=Path(sys.executable),
+        launch_env={"MEIVA_HOME": str(home), "MEIVA_GATEWAY_URL": "http://127.0.0.1:9"},
+        now=lambda: datetime.now(UTC),
+        process_control=SYSTEM_PROCESS_CONTROL,
+        permit_script=lambda agent, schedule_id, digest: (
+            (agent, schedule_id, digest) == (AGENT, 10, definition.script_digest)
+        ),
+    )
+
+    def deny(_agent: UUID, _schedule: int, _digest: str) -> bool:
+        return False
+
+    assert replace(runner, permit_script=deny).run_due(AGENT, tmp_path) == ()
+    assert source.occurrence_store(AGENT).read_occurrence(OccurrenceKey("1", nominal)) is None
+    (started,) = runner.run_due(AGENT, tmp_path)
+    assert started.settlement is not None and started.settlement.known_completed
+    assert replace(runner).run_due(AGENT, tmp_path) == ()
+    with write_transaction(_datapath(source_path), darwin=False, timeout_s=0) as conn:
+        advanced = owner_definition.read_owner_schedule(conn, 10)
+        assert advanced is not None and advanced.next_launch_at is None and not advanced.enabled
+
+    source.freeze_for_transfer(AGENT)
+    assert runner.is_drained(AGENT)
+    _ = copyfile(_datapath(source_path), _datapath(target_path))
+    chain = (origin, signed_handoff(origin, "air"))
+    source.observe(AGENT, chain)
+    target.activate(AGENT, chain)
+    assert replace(runner, host=target).run_due(AGENT, tmp_path) == ()
+    states = tuple(
+        target.occurrence_store(AGENT).read_occurrence(OccurrenceKey(str(schedule_id), nominal))
+        for schedule_id in (10, 2, 3)
+    )
+    assert states == (
+        OccurrenceRecord(OccurrenceKey("10", nominal), OccurrenceState.COMPLETED, 0),
+        OccurrenceRecord(OccurrenceKey("2", nominal), OccurrenceState.EXECUTION_UNKNOWN, 0),
+        OccurrenceRecord(OccurrenceKey("3", nominal), OccurrenceState.CLAIMED, 0),
+    )
+    assert observed.read_text() == "ran\n"
 
 
 def _turn_request(content: str, *, generation: int = 0) -> InboundRequest:
@@ -499,8 +596,9 @@ def test_handoff_replays_on_new_local_head_and_keeps_terminal_occurrence(tmp_pat
     original = _accept(old).receipt
     key = OccurrenceKey("plan", datetime(2026, 12, 12, tzinfo=UTC))
     assert old.claim_occurrence(AGENT, key).inserted
-    done = old.transition_occurrence(
-        AGENT, key, OccurrenceTransition.MARK_COMPLETED, expected_generation=0
+    old.freeze_for_transfer(AGENT)
+    done = old.occurrence_store(AGENT, settle_while_frozen=True).transition_occurrence(
+        key, OccurrenceTransition.MARK_COMPLETED, expected_generation=0
     )
     assert done.record is not None and done.record.state is OccurrenceState.COMPLETED
     _ = copyfile(_datapath(old_path), _datapath(new_path))
@@ -513,7 +611,6 @@ def test_handoff_replays_on_new_local_head_and_keeps_terminal_occurrence(tmp_pat
     assert not_owner.decision.reason is TransitionRejectionReason.NOT_OWNER
     assert not_owner.record is None
 
-    old.freeze_for_transfer(AGENT)
     chain = (origin, signed_handoff(origin, "air"))
     old.observe(AGENT, chain)
     with pytest.raises(NotCurrentOwnerError, match="re-route"):
