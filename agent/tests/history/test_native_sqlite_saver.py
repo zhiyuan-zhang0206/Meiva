@@ -86,7 +86,7 @@ def _required_original_writer(conn: sqlite3.Connection) -> None:
 def _saver(
     database: Path,
     *,
-    settle: Callable[[sqlite3.Connection, CheckpointSeal], None] | None = None,
+    settle: Callable[[sqlite3.Connection, str, CheckpointSeal], None] | None = None,
     incarnation: RuntimeIncarnation | None = None,
 ) -> SQLiteNativeSaver:
     return SQLiteNativeSaver(
@@ -186,12 +186,14 @@ async def test_new_process_resumes_lost_child_without_rerunning_completed_siblin
         assert [message.id for message in as_messages(messages)] == ["first", "second"]
 
 
-def _record_receipt(conn: sqlite3.Connection, seal: CheckpointSeal) -> None:
+def _record_receipt(conn: sqlite3.Connection, _checkpoint_id: str, seal: CheckpointSeal) -> None:
     _ = conn.execute("INSERT INTO receipt_evidence (turn) VALUES (?)", (seal.turn,))
 
 
-def _fail_during_settlement(conn: sqlite3.Connection, seal: CheckpointSeal) -> None:
-    _record_receipt(conn, seal)
+def _fail_during_settlement(
+    conn: sqlite3.Connection, checkpoint_id: str, seal: CheckpointSeal
+) -> None:
+    _record_receipt(conn, checkpoint_id, seal)
     raise ValueError("failed after staging receipt")
 
 

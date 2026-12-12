@@ -106,25 +106,24 @@ async def claim_node_impl(
     ctx = runtime.context
     require_native_harness(ctx.harness)
 
-    # ── Container mode ──
-    if ctx.ops_pool is None:
+    pool = ctx.ops_pool
+    claim = ctx.claim_native_inbox
+    # Eval runs directly from supplied state. An explicit owner claim is a
+    # hosted admission even when the persistence backend has no pool.
+    if pool is None and claim is None:
         if state.halted:
             return Command[ClaimGoto](goto=END)
         return Command[ClaimGoto](update={"halted": False}, goto=BEFORE_TURN)
 
     agent_id = agent_id_from_config(config)
 
-    claim = ctx.claim_native_inbox
     try:
-        batch = (
-            await claim()
-            if claim is not None
-            else await claim_inbound_batch(
-                ctx.ops_pool,
-                agent_id,
-                incarnation=ctx.original_incarnation,
-            )
-        )
+        if claim is not None:
+            batch = await claim()
+        elif pool is not None:
+            batch = await claim_inbound_batch(pool, agent_id, incarnation=ctx.original_incarnation)
+        else:
+            raise RuntimeError("Native claim requires an inbox reader")
     except RuntimeOwnershipLostError:
         return Command[ClaimGoto](update={"exit_requested": True}, goto=END)
     if not batch:

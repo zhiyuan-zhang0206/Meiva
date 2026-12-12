@@ -43,7 +43,7 @@ class SQLiteCheckpointAccess:
     read: Callable[[], AbstractContextManager[Connection]]
     write: Callable[[], AbstractContextManager[Connection]]
     require_original_writer: Callable[[Connection], None]
-    settle: Callable[[Connection, CheckpointSeal], None] | None = None
+    settle: Callable[[Connection, str, CheckpointSeal], None] | None = None
     original_incarnation: RuntimeIncarnation | None = None
 
 
@@ -126,7 +126,7 @@ class SQLiteNativeSaver(BasePostgresSaver):
             store = SQLiteCheckpointStore(conn, self._codec)
             saved, replay = store.write_checkpoint(config, checkpoint, metadata, new_versions)
             if not replay and seal is not None and native_checkpoint_needs_settlement(seal):
-                self._settle(conn, store, config, parent, seal)
+                self._settle(conn, store, config, parent, checkpoint["id"], seal)
         return bind_checkpoint_incarnation(saved, incumbent)
 
     def _settle(
@@ -135,6 +135,7 @@ class SQLiteNativeSaver(BasePostgresSaver):
         store: SQLiteCheckpointStore,
         config: RunnableConfig,
         parent: str | None,
+        checkpoint_id: str,
         seal: CheckpointSeal,
     ) -> None:
         staged = final_checkpoint_writes(config)
@@ -143,7 +144,7 @@ class SQLiteNativeSaver(BasePostgresSaver):
             raise RuntimeError("native settlement checkpoint requires staged writes and settlement")
         for batch in step:
             store.put_writes(config, batch.writes, batch.task_id, batch.task_path)
-        self._access.settle(conn, seal)
+        self._access.settle(conn, checkpoint_id, seal)
 
     async def aput_writes(
         self,
