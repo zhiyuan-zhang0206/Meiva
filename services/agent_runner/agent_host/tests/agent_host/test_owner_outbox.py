@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 
+from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
@@ -22,6 +23,7 @@ from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
     UserIngressNotAuthorizedError,
     body_digest,
+    verify_membership,
 )
 from base.cluster.authority.peer_contract.user_origin import (
     AuthorizedUserOrigin,
@@ -33,7 +35,10 @@ from base.cluster.authority.peer_contract.user_origin import (
 )
 from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
-from services.agent_runner.agent_host.invocation.owner_outbox import PublicationOutboxConflictError
+from services.agent_runner.agent_host.invocation.owner_outbox import (
+    PublicationOutboxConflictError,
+    PublicationOutboxScopeError,
+)
 
 pytestmark = pytest.mark.skipif(
     sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
@@ -69,7 +74,7 @@ def _proof(
     action = ReadStateAction.ADVANCE_SEEN
     body = canonical_read_state_body(action, up_to_id=cursor)
     request = UserOriginRequest(
-        cluster_id=CLUSTER,
+        cluster_id=trust.cluster_id,
         ingress_node=ingress,
         audience_node=audience,
         principal_kind="cluster",
@@ -155,9 +160,40 @@ def test_existing_queue_cannot_be_resigned_after_reprovisioning(tmp_path: Path) 
     writes, trust = _writer(tmp_path)
     first = writes.enqueue_publication_read_state(_proof(trust))
     reprovisioned = replace(writes, node=replace(writes.node, local_node="air"))
-    assert reprovisioned.pending_publication_read_state(limit=10) == []
-    second = reprovisioned.enqueue_publication_read_state(_proof(trust, ingress="air"))
-    assert second.queue_id != first.queue_id
+    with pytest.raises(PublicationOutboxScopeError):
+        _ = reprovisioned.pending_publication_read_state(limit=10)
+    with pytest.raises(PublicationOutboxScopeError):
+        _ = reprovisioned.enqueue_publication_read_state(_proof(trust, ingress="air"))
+
+    cluster = "another-cluster"
+    genesis = signed_membership(cluster=cluster, user_read_state_ingress=frozenset({"mba"}))
+    operator = public_key(KEYS["operator"])
+    other_trust = verify_membership(
+        cluster_id=cluster,
+        operator_key=operator,
+        document=genesis,
+        held=None,
+        verify=verify_ed25519,
+    )
+    log = MembershipLog(cluster, operator, other_trust.revision.digest)
+    other_cluster = replace(writes, node=replace(writes.node, membership=log))
+    other_cluster.append_membership(genesis)
+    with pytest.raises(PublicationOutboxScopeError):
+        _ = other_cluster.pending_publication_read_state(limit=10)
+    with pytest.raises(PublicationOutboxScopeError):
+        _ = other_cluster.enqueue_publication_read_state(_proof(other_trust))
+
     assert [pending.receipt for pending in writes.pending_publication_read_state(limit=10)] == [
         first
     ]
+
+
+@pytest.mark.parametrize(
+    ("after_id", "limit"), [(2**63, 1), (0, 2**63), (-1, 1), (0, 0), (0, True)]
+)
+def test_pending_page_rejects_values_outside_the_sqlite_integer_range(
+    tmp_path: Path, after_id: int, limit: int
+) -> None:
+    writes, _ = _writer(tmp_path)
+    with pytest.raises(ValueError, match="invalid read-state outbox page"):
+        _ = writes.pending_publication_read_state(after_id=after_id, limit=limit)

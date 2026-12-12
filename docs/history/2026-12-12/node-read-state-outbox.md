@@ -13,3 +13,7 @@ or generating another queue record.
 Each durable command stays in its issuing cluster and ingress scope. If an
 existing database is reopened under a different enrollment, that identity cannot
 read or re-sign commands accepted by the old ingress.
+
+The node database now binds one queue scope on first use and rejects a different
+enrollment before reading or writing queue records. This rejects accidental reuse
+of the database by a second ingress.
