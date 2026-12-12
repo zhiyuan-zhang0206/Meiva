@@ -301,7 +301,9 @@ def test_combined_stage_uses_same_db_and_reopens_read_only(tmp_path: Path) -> No
         assert observed.pending_writes == [("legacy-task", "pending", "native-pending")]
     receipt = tmp_path / "staging/publication-stage/receipt.json"
     before = receipt.read_bytes()
+    database_before = database.read_bytes()
     assert _stage_all(tmp_path, content, signed, copies) == 0
+    assert database.read_bytes() == database_before
     assert receipt.read_bytes() == before
     native = json.loads(before)["agents"][0]["native_checkpoints"]
     assert native["cold_read_leaves"] == [["", "01"]]
@@ -310,6 +312,35 @@ def test_combined_stage_uses_same_db_and_reopens_read_only(tmp_path: Path) -> No
         "checkpoint_blobs": 1,
         "checkpoint_writes": 1,
     }
+
+
+@pytest.mark.skipif(
+    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin"
+)
+def test_completed_stage_refuses_agent_directory_link_outside_staging(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    content = _provider_cut(native=_native_rows())
+    signed, _ = placement_fixture(tmp_path, content)
+    copies = _copies(tmp_path)
+    assert _stage_all(tmp_path, content, signed, copies) == 0
+    database, _ = agent_db(tmp_path, 1)
+    receipt = tmp_path / "staging/publication-stage/receipt.json"
+    receipt_before = receipt.read_bytes()
+    database_before = database.read_bytes()
+    outside = tmp_path / "outside-agent"
+    _ = database.parent.rename(outside)
+    outside.chmod(0o755)
+    database.parent.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(SystemExit) as failed:
+        _ = _stage_all(tmp_path, content, signed, copies)
+
+    assert failed.value.code == 2
+    assert "staging directory" in capsys.readouterr().err
+    assert outside.stat().st_mode & 0o777 == 0o755
+    assert (outside / database.name).read_bytes() == database_before
+    assert receipt.read_bytes() == receipt_before
 
 
 @pytest.mark.skipif(

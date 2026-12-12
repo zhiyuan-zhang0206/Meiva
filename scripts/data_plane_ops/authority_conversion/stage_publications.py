@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from sqlite3 import Connection
+from sqlite3 import Connection, sqlite_version_info
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
@@ -19,10 +20,7 @@ from base.agents.to_user.delivery.sqlite_store import (
 )
 from base.cluster.authority.peer_contract.placement import PlacementLink
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
-from base.db.sqlite.write import read_transaction, write_transaction
-from base.host.atomic_io import fsync_parent
-from base.host.private_storage import private_file_problem
-from base.paths.private_dir import ensure_private_dir
+from base.db.sqlite.write import read_transaction, verify_sqlite_version, write_transaction
 from scripts.data_plane_ops.authority_conversion.manifests import manifest_bytes, publish_manifest
 from scripts.data_plane_ops.authority_conversion.native_source import (
     NativeImport,
@@ -43,6 +41,12 @@ from scripts.data_plane_ops.authority_conversion.provider_stage import (
     verify_providers,
 )
 from scripts.data_plane_ops.authority_conversion.source import CutError, FrozenCut
+from scripts.data_plane_ops.authority_conversion.staging_path import (
+    StagingDatabase,
+    StagingDirectory,
+    staging_database,
+    staging_directory,
+)
 
 _SCOPE_MANIFEST = "scope.json"
 _RESULT_MANIFEST = "receipt.json"
@@ -125,24 +129,17 @@ def _verify(
     return actual
 
 
-def _destination(database: Path) -> None:
-    for path in (database, database.with_suffix(".db-wal"), database.with_suffix(".db-shm")):
-        problem = private_file_problem(path)
-        if problem is not None:
-            raise CutError(f"staging file {path.name} {problem}")
-        if path.exists() and path.stat().st_nlink != 1:
-            raise CutError(f"staging file {path.name} is shared by multiple names")
-
-
 def _read_agent(
     stage: PublicationStage,
     *,
-    database: Path,
+    database: StagingDatabase,
     authority: AgentAuthorityStore,
     expected: _AgentImport,
     origin: PlacementLink | None,
 ) -> tuple[list[StoredPublication], list[tuple[str, str]]]:
-    with read_transaction(database, timeout_s=stage.timeout_s) as conn:
+    with read_transaction(
+        database.path, timeout_s=stage.timeout_s, verify_path=database.verify
+    ) as conn:
         observed = _verify(conn, authority=authority, expected=expected, origin=origin)
         native_leaves = [] if expected.native is None else read_native_leaves(conn, expected.native)
     return observed, native_leaves
@@ -151,46 +148,52 @@ def _read_agent(
 def _stage_agent(
     stage: PublicationStage,
     *,
-    root: Path,
+    root: StagingDirectory,
     expected: _AgentImport,
     origins: VerifiedOrigins | None,
     completed: bool,
 ) -> tuple[list[StoredPublication], list[tuple[str, str]]]:
     authority = AgentAuthorityStore(stage.cluster_id, expected.agent, stage.local_node)
-    database = root / str(expected.agent) / "agent.db"
-    _destination(database)
     origin = None if origins is None else origins.links[expected.agent]
-    step = "authority"
+    step = "open staging database"
     try:
-        if completed:
+        with (
+            staging_directory(
+                Path(str(expected.agent)), parent=root, create=not completed
+            ) as directory,
+            staging_database(directory, create=not completed) as database,
+        ):
+            if not completed:
+                step = "authority"
+                with write_transaction(
+                    database.path,
+                    darwin=stage.darwin,
+                    timeout_s=stage.timeout_s,
+                    verify_path=database.verify,
+                ) as conn:
+                    stage_origin(conn, authority=authority, origins=origins)
+                    step = "agent_publications"
+                    ensure_publication_schema(conn)
+                    _ = import_publications(conn, expected.publications)
+                    step = f"agent_publication_seen ({expected.alias},)"
+                    import_seen_position(
+                        conn, seen_id=expected.seen_id, latest_delivery_id=latest_publication_id
+                    )
+                    if expected.providers is not None:
+                        step = "runtime_record_bindings"
+                        import_providers(conn, expected.providers)
+                    if expected.native is not None:
+                        step = "native checkpoints"
+                        import_native(conn, expected.native)
+                    step = "reconcile before commit"
+                    _ = _verify(conn, authority=authority, expected=expected, origin=origin)
             step = "reopen and reconcile"
-            return _read_agent(
+            observed, native_leaves = _read_agent(
                 stage, database=database, authority=authority, expected=expected, origin=origin
             )
-        _ = ensure_private_dir(database.parent)
-        with write_transaction(database, darwin=stage.darwin, timeout_s=stage.timeout_s) as conn:
-            stage_origin(conn, authority=authority, origins=origins)
-            step = "agent_publications"
-            ensure_publication_schema(conn)
-            _ = import_publications(conn, expected.publications)
-            step = f"agent_publication_seen ({expected.alias},)"
-            import_seen_position(
-                conn, seen_id=expected.seen_id, latest_delivery_id=latest_publication_id
-            )
-            if expected.providers is not None:
-                step = "runtime_record_bindings"
-                import_providers(conn, expected.providers)
-            if expected.native is not None:
-                step = "native checkpoints"
-                import_native(conn, expected.native)
-            step = "reconcile before commit"
-            _ = _verify(conn, authority=authority, expected=expected, origin=origin)
-        step = "reopen and reconcile"
-        observed, native_leaves = _read_agent(
-            stage, database=database, authority=authority, expected=expected, origin=origin
-        )
-        fsync_parent(database)
-        fsync_parent(database.parent)
+            if not completed:
+                os.fsync(directory.fd)
+                os.fsync(root.fd)
     except PublicationKeyConflictError as error:
         raise CutError(
             f"agent {expected.alias}, agent_publications ({error.publication_id},): {error}"
@@ -228,7 +231,6 @@ def stage_publications(
     providers: dict[int, list[ProviderImport]] | None,
     native: dict[int, NativeImport] | None,
 ) -> None:
-    stage_dir = ensure_private_dir(staging_dir / "publication-stage")
     scope_data: dict[str, object] = {
         "version": 1,
         "source_sha256": cut.sha256,
@@ -242,16 +244,46 @@ def stage_publications(
     if native is not None:
         scope_data["native_checkpoints"] = True
     scope = manifest_bytes(scope_data)
-    publish_manifest(stage_dir / _SCOPE_MANIFEST, scope)
-    fsync_parent(stage_dir)
-    agents_dir = ensure_private_dir(stage_dir / "agents")
-    fsync_parent(agents_dir)
-    receipt_path = stage_dir / _RESULT_MANIFEST
-    completed = receipt_path.exists()
+    imports = _agent_imports(cut, publications, providers, native)
+    if imports:
+        verify_sqlite_version(sqlite_version_info)
+    with (
+        staging_directory(staging_dir) as staging,
+        staging_directory(Path("publication-stage"), parent=staging, create=True) as stage_dir,
+    ):
+        publish_manifest(stage_dir.path / _SCOPE_MANIFEST, scope)
+        os.fsync(staging.fd)
+        receipt_path = stage_dir.path / _RESULT_MANIFEST
+        completed = receipt_path.exists()
+        with staging_directory(
+            Path("agents"), parent=stage_dir, create=not completed
+        ) as agents_dir:
+            if not completed:
+                os.fsync(stage_dir.fd)
+            receipts = _agent_receipts(
+                stage, root=agents_dir, imports=imports, origins=origins, completed=completed
+            )
+            agents_dir.verify()
+        payload: dict[str, object] = {
+            "version": 1,
+            "scope_sha256": sha256(scope).hexdigest(),
+            "agents": receipts,
+        }
+        publish_manifest(receipt_path, manifest_bytes(payload))
+
+
+def _agent_receipts(
+    stage: PublicationStage,
+    *,
+    root: StagingDirectory,
+    imports: list[_AgentImport],
+    origins: VerifiedOrigins | None,
+    completed: bool,
+) -> list[dict[str, object]]:
     receipts: list[dict[str, object]] = []
-    for expected in _agent_imports(cut, publications, providers, native):
+    for expected in imports:
         observed, native_leaves = _stage_agent(
-            stage, root=agents_dir, expected=expected, origins=origins, completed=completed
+            stage, root=root, expected=expected, origins=origins, completed=completed
         )
         receipt: dict[str, object] = {
             "agent_uuid": str(expected.agent),
@@ -285,9 +317,4 @@ def stage_publications(
                 "cold_read_leaves": native_leaves,
             }
         receipts.append(receipt)
-    payload: dict[str, object] = {
-        "version": 1,
-        "scope_sha256": sha256(scope).hexdigest(),
-        "agents": receipts,
-    }
-    publish_manifest(receipt_path, manifest_bytes(payload))
+    return receipts
