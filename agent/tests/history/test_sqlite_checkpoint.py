@@ -17,8 +17,12 @@ from agent.runtime.native.sqlite_checkpoint import (
     read_native_checkpoint,
 )
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
 from base.host.boundary.untyped import object_mapping
+
+pytestmark = pytest.mark.skipif(
+    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
+)
 
 _THREAD = "42"
 _DELTA = '{"counters_since_delta_snapshot":{"messages":[1,0]}}'
