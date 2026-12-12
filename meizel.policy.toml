@@ -35,6 +35,7 @@ skills-scope = "names"
 [sections.single-owner]
 "*" = "reasons"
 postgres-dial-owners = "names"
+sqlite-connect-owners = "names"
 usage-ledger-insert-owners = "names"
 usage-ledger-reprice-owners = "names"
 usage-ledger-writer-owners = "names"
@@ -411,6 +412,7 @@ postgres-dial-owners = [
     "base/db/connections.py",
 ]
 
+sqlite-connect-owners = ["base/db/sqlite/write.py"]
 usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
 usage-ledger-reprice-owners = ["services/upkeep/events_maintenance/ledger_repricing.py"]
 usage-ledger-writer-owners = ["base/lm/usage/__init__.py", "base/lm/usage/receipt.py"]
@@ -423,6 +425,16 @@ bootstrap-mirror-owners = ["base/host/env/bootstrap.py"]
 "base/cluster/dataplane/pg_tools.py" = "provisions the throwaway Postgres it just started; run config-free by scripts/ci/migration_smoke.py"
 "base/host/db_authority/unit.py" = "probes an installed unit capability's own runner login at the served endpoint, the credential under test"
 "cli/commands/data_plane/cluster_instance.py" = "proves the running postmaster demands a password by dialing a role that cannot exist, with no credential"
+
+[single-owner.sqlite-connect]
+"base/lm/usage/receipt.py" = "legacy usage receipt spool owns its separate file and lock until authority storage cutover"
+"gateway/tests/bootstrap/lifespan/test_gateway_lifespan.py" = "reads the legacy usage receipt spool in a fixture to check shutdown persistence"
+"gateway/tests/transfer/test_transfer_fences.py" = "seeds and inspects temporary provider databases to exercise transfer"
+"ops/agent_transfer/agy_transfer.py" = "reads and merges Antigravity-owned databases, including an in-memory snapshot"
+"ops/agent_transfer/harness_transfer.py" = "transfers Codex-owned databases with their original schema and temporary copies"
+"ops/agent_transfer/tests/test_harness_transfer.py" = "seeds and inspects temporary provider databases to exercise transfer"
+"services/agent_runner/agent_host/tests/runtime/shutdown/test_usage_receipt_shutdown.py" = "reads the separate usage receipt spool to verify shutdown persistence"
+"services/derived/memory_indexer/embeddings/tests/test_usage_receipts.py" = "reads the separate usage receipt spool in a fixture"
 
 # no-os-environ (scripts.rules.state.no_os_environ): environment variables that tests may set live, and
 # the test files that exercise the settings-free boundary. Production files that read the
