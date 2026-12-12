@@ -197,3 +197,50 @@ def test_pending_page_rejects_values_outside_the_sqlite_integer_range(
     writes, _ = _writer(tmp_path)
     with pytest.raises(ValueError, match="invalid read-state outbox page"):
         _ = writes.pending_publication_read_state(after_id=after_id, limit=limit)
+
+
+@pytest.mark.parametrize("missing_table", [False, True], ids=["missing-row", "missing-table"])
+def test_nonempty_outbox_cannot_be_rebound_after_losing_scope(
+    tmp_path: Path, missing_table: bool
+) -> None:
+    writes, trust = _writer(tmp_path)
+    receipt = writes.enqueue_publication_read_state(_proof(trust))
+    database = writes.node.node_database
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        if missing_table:
+            _ = conn.execute("DROP TABLE publication_read_outbox_scope")
+        else:
+            _ = conn.execute("DELETE FROM publication_read_outbox_scope")
+
+    replacement = replace(writes, node=replace(writes.node, local_node="air", commit_gate=Lock()))
+    error = "nonempty node outbox has no enrollment binding"
+    with pytest.raises(PublicationOutboxScopeError, match=error):
+        _ = replacement.pending_publication_read_state(after_id=receipt.queue_id, limit=10)
+    with pytest.raises(PublicationOutboxScopeError, match=error):
+        _ = replacement.enqueue_publication_read_state(_proof(trust, ingress="air"))
+    with pytest.raises(PublicationOutboxScopeError, match=error):
+        _ = writes.enqueue_publication_read_state(_proof(trust))
+
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        assert conn.execute("SELECT id FROM publication_read_outbox").fetchall() == [
+            (receipt.queue_id,)
+        ]
+        assert conn.execute(
+            "SELECT name FROM sqlite_schema WHERE name = 'publication_read_outbox_scope'"
+        ).fetchone() == (None if missing_table else ("publication_read_outbox_scope",))
+        if not missing_table:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM publication_read_outbox_scope"
+            ).fetchone() == (0,)
+
+
+def test_empty_outbox_binds_once_and_reopens_in_the_same_scope(tmp_path: Path) -> None:
+    writes, trust = _writer(tmp_path)
+    assert writes.pending_publication_read_state(limit=10) == []
+    reopened = replace(writes, node=replace(writes.node, commit_gate=Lock()))
+    assert reopened.pending_publication_read_state(limit=10) == []
+    replacement = replace(reopened, node=replace(reopened.node, local_node="air"))
+    with pytest.raises(PublicationOutboxScopeError, match="different enrollment"):
+        _ = replacement.pending_publication_read_state(limit=10)
+    receipt = reopened.enqueue_publication_read_state(_proof(trust))
+    assert [row.receipt for row in writes.pending_publication_read_state(limit=10)] == [receipt]

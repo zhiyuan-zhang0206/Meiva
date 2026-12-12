@@ -51,7 +51,7 @@ class PendingPublicationReadState:
     body: bytes = field(repr=False)
 
 
-def _require_scope(conn: Connection, cluster_id: str, ingress_node: str) -> None:
+def _initialize_or_require_scope(conn: Connection, cluster_id: str, ingress_node: str) -> None:
     if not conn.in_transaction:
         raise RuntimeError("outbox scope must be checked in the node transaction")
     _ = conn.execute(_SCOPE_SCHEMA)
@@ -60,15 +60,18 @@ def _require_scope(conn: Connection, cluster_id: str, ingress_node: str) -> None
     )
     scope = (cluster_id, ingress_node)
     bound = object_of(query.fetchone)
+    if bound is not None and bound != scope:
+        raise PublicationOutboxScopeError("node outbox belongs to a different enrollment")
+    _ = conn.execute(_SCHEMA)
     if bound is None:
+        existing = conn.execute("SELECT 1 FROM publication_read_outbox LIMIT 1")
+        if object_of(existing.fetchone) is not None:
+            raise PublicationOutboxScopeError("nonempty node outbox has no enrollment binding")
         _ = conn.execute(
             "INSERT INTO publication_read_outbox_scope (singleton, cluster_id, ingress_node) "
             "VALUES (1, ?, ?)",
             scope,
         )
-    elif bound != scope:
-        raise PublicationOutboxScopeError("node outbox belongs to a different enrollment")
-    _ = conn.execute(_SCHEMA)
 
 
 def enqueue_read_state(conn: Connection, proof: AuthorizedUserOrigin) -> QueuedPublicationReadState:
@@ -77,7 +80,7 @@ def enqueue_read_state(conn: Connection, proof: AuthorizedUserOrigin) -> QueuedP
     principal = proof.principal
     key = request.operation_key
     command = (str(target), ReadStateAction(request.action).value, proof.body)
-    _require_scope(conn, request.cluster_id, request.ingress_node)
+    _initialize_or_require_scope(conn, request.cluster_id, request.ingress_node)
     existing = conn.execute(
         """
         SELECT id, target_agent, action, body FROM publication_read_outbox
@@ -119,7 +122,7 @@ def read_pending(
         or not 0 < limit <= MAX_SEQ
     ):
         raise ValueError("invalid read-state outbox page")
-    _require_scope(conn, cluster_id, ingress_node)
+    _initialize_or_require_scope(conn, cluster_id, ingress_node)
     query = conn.execute(
         """
         SELECT id, principal, operation_key, target_agent, action, body

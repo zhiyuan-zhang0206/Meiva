@@ -17,3 +17,7 @@ read or re-sign commands accepted by the old ingress.
 The node database now binds one queue scope on first use and rejects a different
 enrollment before reading or writing queue records. This rejects accidental reuse
 of the database by a second ingress.
+
+Only an empty queue can establish its enrollment. A partial database copy can
+contain commands without the binding, so assigning that queue to the next
+authorized ingress would permit it to resume commands accepted elsewhere.
