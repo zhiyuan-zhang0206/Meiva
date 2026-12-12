@@ -1,0 +1,117 @@
+from itertools import chain
+from pathlib import Path
+from sqlite3 import Connection
+from uuid import UUID
+
+from base.agents.runtime_events.owner_resume import read_claude_resume
+from base.agents.runtime_events.provider_binding import (
+    iter_record_binding_batches,
+    read_record_binding_range,
+    staged_record_binding_batches,
+)
+from base.api_contracts.agent_contract import Harness
+from base.lm.harness.claude.transcript.window import project_record_path
+from services.agent_runner.agent_host.invocation.owner_turn_store import (
+    has_turn_schema,
+    latest_completed,
+)
+from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnResult
+from services.agent_runner.agent_host.invocation.provider.claude_record import (
+    ClaudeOwnerRecord,
+    read_owner_reply,
+)
+from services.agent_runner.agent_host.invocation.provider.codex_record import (
+    CodexOwnerRecord,
+    read_codex_owner_reply,
+)
+
+from .config import AgentConfig, NodeConfig, require_external_directory
+
+
+class ResumeEvidenceError(ValueError): ...
+
+
+def verify_initial_session(
+    connection: Connection | None,
+    entry: AgentConfig,
+    config: NodeConfig,
+    *,
+    home: Path,
+) -> str | None:
+    try:
+        previous = _previous_session(connection) if connection is not None else None
+        if previous is not None:
+            _match_hint(entry, previous.session_id)
+            _verify_completed(previous, entry, config, home=home)
+            return None
+        selected = (
+            read_claude_resume(connection, agent=entry.agent) if connection is not None else None
+        )
+        if selected is None or connection is None:
+            _match_hint(entry, None)
+            return None
+        return _verify_imported(connection, selected, entry, config, home=home)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ResumeEvidenceError(str(exc)) from exc
+
+
+def _match_hint(entry: AgentConfig, session: str | None) -> None:
+    if entry.initial_session_id is not None and entry.initial_session_id != session:
+        raise ResumeEvidenceError(
+            "configured initial session conflicts with durable provider evidence"
+        )
+
+
+def _previous_session(connection: Connection) -> OwnerTurnResult | None:
+    record = latest_completed(connection) if has_turn_schema(connection) else None
+    return None if record is None else record.result
+
+
+def _record_paths(entry: AgentConfig, config: NodeConfig, *, home: Path) -> tuple[Path, Path]:
+    _, provider = config.provider_for(entry)
+    return (
+        require_external_directory(entry.workspace, home=home),
+        require_external_directory(provider, home=home),
+    )
+
+
+def _verify_completed(
+    result: OwnerTurnResult, entry: AgentConfig, config: NodeConfig, *, home: Path
+) -> None:
+    if result.harness != entry.harness.value:
+        raise ResumeEvidenceError("configured harness conflicts with the completed provider turn")
+    workspace, provider = _record_paths(entry, config, home=home)
+    if entry.harness is Harness.CLAUDE_CODE:
+        claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
+        if (claude.session_id, claude.turn_id) != (result.session_id, result.provider_turn_id):
+            raise ResumeEvidenceError("completed Claude turn disagrees with its provider evidence")
+        _ = read_owner_reply(provider, workspace, claude)
+    else:
+        codex = CodexOwnerRecord.model_validate_json(result.evidence_ref)
+        if (codex.session_id, codex.turn_id) != (result.session_id, result.provider_turn_id):
+            raise ResumeEvidenceError("completed Codex turn disagrees with its provider evidence")
+        _ = read_codex_owner_reply(provider, codex)
+
+
+def _verify_imported(
+    conn: Connection, selected: UUID, entry: AgentConfig, config: NodeConfig, *, home: Path
+) -> str:
+    scope = read_record_binding_range(conn, selected)
+    if (
+        scope is None
+        or scope.harness != entry.harness.value
+        or scope.harness != "claude_code"
+        or scope.sealed_end <= scope.floor
+    ):
+        raise ResumeEvidenceError("selected provider binding cannot prove the configured harness")
+    if str(UUID(scope.session_id)) != scope.session_id:
+        raise ResumeEvidenceError("selected Claude session is not canonical")
+    _match_hint(entry, scope.session_id)
+    workspace, provider = _record_paths(entry, config, home=home)
+    record = project_record_path(provider, workspace, scope.session_id)
+    locators = chain.from_iterable(
+        part.locators for part in iter_record_binding_batches(conn, selected)
+    )
+    for _ in staged_record_binding_batches(record, scope, locators):
+        pass
+    return scope.session_id

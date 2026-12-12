@@ -172,3 +172,13 @@ string) to the lowercase SHA-256 of its reviewed script. This config admits
 only the reviewed script bytes. Schedules use the interpreter that launched
 the owner host and a node-local environment. They run independently of the
 chat inbox and use the Agent's SQLite occurrence journal to settle once.
+
+An imported Claude session starts from a provider binding selected in the
+Agent's own SQLite database during offline conversion. The host verifies the
+committed Agent placement and the selected record's sealed bytes at the
+configured workspace and provider home before authorizing launch. A supplied
+`initial_session_id` is a consistency check against that evidence. A
+contradiction keeps the Agent outside the active roster. Once an owner has
+completed a turn, its SQLite turn and sealed provider evidence take precedence
+over the conversion binding. A fresh Agent without resume evidence starts a
+fresh provider session and accepts no configured resume hint.
