@@ -17,6 +17,7 @@ from scripts.data_plane_ops.authority_conversion.references import (
 from scripts.data_plane_ops.authority_conversion.source import CutError, FrozenCut, Row, RowKey
 
 type PublicationForm = Literal["reference", "inline", "absent"]
+type RowRejections = dict[str, dict[RowKey, Rejection]]
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -39,16 +40,28 @@ def _digest_set(digests: list[str]) -> str:
     return sha256("".join(sorted(digests)).encode("ascii")).hexdigest()
 
 
+def _legacy_agent_id(row: Row, bindings: dict[RowKey, Row]) -> int | None:
+    if row.table != "runtime_source_watermarks":
+        return row.agent_id
+    binding = bindings.get(row.key[:1])
+    return None if binding is None else binding.agent_id
+
+
 def _table_report(
     source_count: int,
     rows: list[Row],
     rejections: dict[RowKey, Rejection],
+    bindings: dict[RowKey, Row],
 ) -> dict[str, object]:
     validated: list[str] = []
     refused: list[str] = []
     entries: list[dict[str, object]] = []
     for row in sorted(rows, key=lambda item: (item.key, item.digest)):
-        entry: dict[str, object] = {"key": row.key, "sha256": row.digest, "agent_id": row.agent_id}
+        entry: dict[str, object] = {
+            "key": row.key,
+            "sha256": row.digest,
+            "agent_id": _legacy_agent_id(row, bindings),
+        }
         rejection = rejections.get(row.key)
         if rejection is None:
             validated.append(row.digest)
@@ -123,17 +136,19 @@ def _resolve_publications(
 
 
 def _source_rejections(
-    tables: dict[str, list[Row]], identities: dict[int, AgentIdentity]
-) -> dict[str, dict[RowKey, Rejection]]:
+    tables: dict[str, list[Row]],
+    identities: dict[int, AgentIdentity],
+    bindings: dict[RowKey, Row],
+    additional: RowRejections | None,
+) -> RowRejections:
     rejections: dict[str, dict[RowKey, Rejection]] = defaultdict(dict)
     checkpoints = index_rows(tables["checkpoints"])
-    bindings = index_rows(tables["runtime_record_bindings"])
     for table, rows in tables.items():
         duplicates = Counter(row.key for row in rows)
         for row in rows:
             if duplicates[row.key] > 1:
                 rejections[table][row.key] = Rejection("duplicate_source_key")
-            elif row.agent_id not in identities:
+            elif _legacy_agent_id(row, bindings) not in identities:
                 rejections[table][row.key] = Rejection("missing_agent")
 
     for key, rejection in checkpoint_rejections(tables["checkpoints"]).items():
@@ -147,11 +162,22 @@ def _source_rejections(
         rejection = event_rejection(row, bindings=bindings, checkpoints=checkpoints)
         if rejection is not None:
             _ = rejections[row.table].setdefault(row.key, rejection)
+    if additional is not None:
+        _merge_rejections(rejections, additional)
     return rejections
 
 
+def _merge_rejections(target: RowRejections, additional: RowRejections) -> None:
+    for table, failures in additional.items():
+        for key, failure in failures.items():
+            _ = target[table].setdefault(key, failure)
+
+
 def plan_manifest(
-    cut: FrozenCut, *, publication_forms: Mapping[str, PublicationForm | Rejection]
+    cut: FrozenCut,
+    *,
+    publication_forms: Mapping[str, PublicationForm | Rejection],
+    additional_rejections: RowRejections | None = None,
 ) -> tuple[bytes, bool]:
     tables: dict[str, list[Row]] = {table: [] for table in cut.counts}
     for row in cut.rows:
@@ -159,7 +185,8 @@ def plan_manifest(
     identities = {row.agent_id: identity_for_row(cut, row) for row in tables["agents"]}
     if len({identity.agent_uuid for identity in identities.values()}) != len(identities):
         raise CutError("agent UUID collision")
-    rejections = _source_rejections(tables, identities)
+    bindings = index_rows(tables["runtime_record_bindings"])
+    rejections = _source_rejections(tables, identities, bindings, additional_rejections)
     publications = _resolve_publications(
         tables["agent_publications"],
         tables["agent_runtime_events"],
@@ -205,7 +232,7 @@ def plan_manifest(
         "source_sha256": cut.sha256,
         "agents": agents,
         "tables": {
-            table: _table_report(cut.counts[table], rows, rejections[table])
+            table: _table_report(cut.counts[table], rows, rejections[table], bindings)
             for table, rows in tables.items()
         },
     }

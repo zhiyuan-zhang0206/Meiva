@@ -3,16 +3,19 @@ from __future__ import annotations
 import sys
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
+from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 
 from base.host.atomic_io import fsync_parent
 from scripts.data_plane_ops.authority_conversion.manifests import publish_manifest
+from scripts.data_plane_ops.authority_conversion.native_source import prepare_native
 from scripts.data_plane_ops.authority_conversion.placement_input import (
     PlacementInputs,
     prepare_origins,
 )
-from scripts.data_plane_ops.authority_conversion.plan import plan_manifest
+from scripts.data_plane_ops.authority_conversion.plan import RowRejections, plan_manifest
+from scripts.data_plane_ops.authority_conversion.provider_source import prepare_providers
 from scripts.data_plane_ops.authority_conversion.publication_source import prepare_publications
 from scripts.data_plane_ops.authority_conversion.source import read_cut
 from scripts.data_plane_ops.authority_conversion.stage_publications import (
@@ -44,6 +47,23 @@ def preflight(
             cluster_id=publication_stage.cluster_id,
             local_node=publication_stage.local_node,
         )
+    providers = None
+    native = None
+    failures: RowRejections = {}
+    if not refused and publication_stage is not None:
+        if publication_stage.claude_records is not None:
+            providers, provider_rejections = prepare_providers(
+                cut, root=publication_stage.claude_records
+            )
+            failures.update(provider_rejections)
+        if publication_stage.native_checkpoints:
+            native, native_rejections = prepare_native(cut)
+            failures.update(native_rejections)
+    if failures:
+        evidence, _ = plan_manifest(cut, publication_forms=forms, additional_rejections=failures)
+        refusal_path = staging_dir / f"refused-evidence-{sha256(evidence).hexdigest()}.json"
+        publish_manifest(refusal_path, evidence, sync_parent=sync_parent)
+        return True
     publish_manifest(staging_dir / "source-manifest.json", content, sync_parent=sync_parent)
     if publication_stage is not None and not refused:
         stage_publications(
@@ -52,6 +72,8 @@ def preflight(
             stage=publication_stage,
             publications=publications,
             origins=origins,
+            providers=providers,
+            native=native,
         )
     return refused
 
@@ -65,6 +87,8 @@ class _Args(Namespace):
     local_node: str | None
     sqlite_timeout_s: float
     placement_input: list[str] | None
+    claude_records: Path | None
+    stage_native_checkpoints: bool
 
 
 def _parse_args(argv: list[str]) -> tuple[ArgumentParser, _Args]:
@@ -92,17 +116,40 @@ def _parse_args(argv: list[str]) -> tuple[ArgumentParser, _Args]:
         metavar=("PLAN", "SHA256", "EVIDENCE_DIR"),
         help="independently reviewed legacy owner plan and signed placement evidence",
     )
+    _ = parser.add_argument(
+        "--claude-records",
+        type=Path,
+        help="root of the isolated per-agent Claude record and workspace copies",
+    )
+    _ = parser.add_argument(
+        "--stage-native-checkpoints",
+        action="store_true",
+        help="stage and cold-read frozen native checkpoint rows",
+    )
     return parser, parser.parse_args(argv, namespace=_Args())
+
+
+def _placement_inputs(parser: ArgumentParser, args: _Args) -> PlacementInputs | None:
+    if args.placement_input is None:
+        if args.claude_records is not None or args.stage_native_checkpoints:
+            parser.error("provider and native staging require --placement-input")
+        return None
+    plan, digest, directory = args.placement_input
+    return PlacementInputs(Path(plan), digest, Path(directory))
 
 
 def _publication_stage(parser: ArgumentParser, args: _Args) -> PublicationStage | None:
     if not args.stage_publications:
-        if (
-            args.cluster_id is not None
-            or args.local_node is not None
-            or args.placement_input is not None
+        if args.stage_native_checkpoints or any(
+            option is not None
+            for option in (
+                args.cluster_id,
+                args.local_node,
+                args.placement_input,
+                args.claude_records,
+            )
         ):
-            parser.error("destination and placement options require --stage-publications")
+            parser.error("destination and evidence options require --stage-publications")
         return None
     cluster_id = args.cluster_id
     local_node = args.local_node
@@ -110,12 +157,15 @@ def _publication_stage(parser: ArgumentParser, args: _Args) -> PublicationStage 
         parser.error("--stage-publications requires --cluster-id and --local-node")
     if not isfinite(args.sqlite_timeout_s) or args.sqlite_timeout_s < 0:
         parser.error("--sqlite-timeout-s must be finite and nonnegative")
-    placement = None
-    if args.placement_input is not None:
-        plan, digest, directory = args.placement_input
-        placement = PlacementInputs(Path(plan), digest, Path(directory))
+    placement = _placement_inputs(parser, args)
     return PublicationStage(
-        cluster_id, local_node, sys.platform == "darwin", args.sqlite_timeout_s, placement
+        cluster_id,
+        local_node,
+        sys.platform == "darwin",
+        args.sqlite_timeout_s,
+        placement,
+        args.claude_records,
+        args.stage_native_checkpoints,
     )
 
 

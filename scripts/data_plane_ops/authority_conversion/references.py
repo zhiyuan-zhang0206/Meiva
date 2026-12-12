@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import NamedTuple
 from uuid import UUID
 
-from scripts.data_plane_ops.authority_conversion.source import Row, RowKey
+from scripts.data_plane_ops.authority_conversion.source import Row, RowKey, decode_json_object
 
 
 class Rejection(NamedTuple):
@@ -13,6 +13,16 @@ class Rejection(NamedTuple):
 
 def index_rows(rows: list[Row]) -> dict[RowKey, Row]:
     return {row.key: row for row in rows}
+
+
+def _compact_boundary(row: Row) -> bool:
+    metadata = row.value("metadata")
+    if isinstance(metadata, str):
+        try:
+            metadata = decode_json_object(metadata.encode())
+        except ValueError:
+            return False
+    return isinstance(metadata, dict) and metadata.get("compact_boundary") is True
 
 
 def checkpoint_rejections(rows: list[Row]) -> dict[RowKey, Rejection]:
@@ -31,11 +41,9 @@ def checkpoint_rejections(rows: list[Row]) -> dict[RowKey, Rejection]:
         parent_key = (*scope, parent)
         if parent_key in index and parent < row.text("checkpoint_id"):
             continue
-        metadata = row.value("metadata")
-        boundary = isinstance(metadata, dict) and metadata.get("compact_boundary") is True
         if parent_key in index:
             reason = "invalid_checkpoint_parent_order"
-        elif boundary and row.text("checkpoint_id") == earliest[scope]:
+        elif _compact_boundary(row) and row.text("checkpoint_id") == earliest[scope]:
             reason = "compaction_anchor_requires_cold_read_proof"
         else:
             reason = "missing_checkpoint_parent"
