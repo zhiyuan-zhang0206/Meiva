@@ -1,4 +1,8 @@
-"""Read subscription quota windows displayed by the official Claude Code CLI."""
+"""Read subscription quota windows displayed by the official Claude Code CLI.
+
+A setup-token panel can omit the close hint. In that layout the weekly reset
+marks the complete reading.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +18,9 @@ from meiva_builtins.plugins.meiva_usage.types import CardReading, RateWindow, Wi
 
 _WINDOW = re.compile(r"^[ \t]*(Current session|Current week \(all models\))[ \t]*$", re.MULTILINE)
 _PERCENT = re.compile(r"(\d+(?:\.\d+)?)% used")
-_RESET = re.compile(r"Resets (?:(\w{3} \d{1,2}), )?(\d{1,2}(?::\d{2})?\s*[ap]m) \(([^)]+)\)", re.I)
+_RESET = re.compile(
+    r"Resets (?:(\w{3} \d{1,2})(?:,| at) )?(\d{1,2}(?::\d{2})?\s*[ap]m) \(([^)]+)\)", re.I
+)
 
 
 def _reset_at(block: str, now: datetime) -> datetime | None:
@@ -51,7 +57,7 @@ def _parse_window(block: str, minutes: int, now: datetime) -> RateWindow | None:
 def parse_usage_panel(visible: str, now: datetime) -> WindowPair | None:
     if not re.search(r"Settings\s+Status\s+Config\s+Usage\s+Stats", visible):
         return None
-    if "Refreshing usage" in visible or not re.search(r"Esc to (?:cancel|close)", visible):
+    if "Refreshing usage" in visible:
         return None
     parts = _WINDOW.split(visible)
     windows = dict(zip(parts[1::2], parts[2::2], strict=True))
@@ -59,6 +65,11 @@ def parse_usage_panel(visible: str, now: datetime) -> WindowPair | None:
     weekly = _parse_window(
         windows.get("Current week (all models)", "").split("Current week", 1)[0], 10080, now
     )
+    has_close_hint = re.search(r"Esc to (?:cancel|close)", visible) is not None
+    if not has_close_hint and (
+        "Current session" in windows or weekly is None or weekly.resets_at is None
+    ):
+        return None
     return WindowPair(session=session, weekly=weekly) if session or weekly else None
 
 
