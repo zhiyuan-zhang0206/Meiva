@@ -117,10 +117,13 @@ class OwnerTurnExecutor:
                     current, status=OwnerTurnStatus.FAILED, failure_reason=proven_outcome
                 )
             else:
+                result = OwnerTurnResult.model_validate(proven_outcome)
+                if result.harness == "meiva":
+                    raise ValueError("Native completion must commit with its checkpoint")
                 terminal = replace(
                     current,
                     status=OwnerTurnStatus.COMPLETED,
-                    result=OwnerTurnResult.model_validate(proven_outcome),
+                    result=result,
                     failure_reason=None,
                 )
             return settle_turn(conn, current, self._publish(conn, terminal))
@@ -208,7 +211,47 @@ class OwnerTurnExecutor:
             if state.placement.generation != running.generation:
                 raise NotCurrentOwnerError("turn claim belongs to a superseded owner generation")
             _require_claim_receipt(conn, agent, running)
+            committed = read_turn(conn, running.inbox_id)
+            if (
+                committed is not None
+                and committed.generation == running.generation
+                and committed.status is OwnerTurnStatus.COMPLETED
+                and committed.result is not None
+                and committed.result.harness == "meiva"
+            ):
+                _require_claim_receipt(conn, agent, committed)
+                if terminal.result is not None and terminal.result != committed.result:
+                    raise ValueError("Native outcome differs from the committed checkpoint")
+                return committed
+            if terminal.result is not None and terminal.result.harness == "meiva":
+                terminal = replace(
+                    running,
+                    status=OwnerTurnStatus.RECONCILIATION_REQUIRED,
+                    failure_reason=OwnerTurnFailure.EXECUTION_UNCERTAIN,
+                )
             return settle_turn(conn, running, self._publish(conn, terminal))
+
+    def require_running_claim(self, conn: Connection, request: OwnerTurnInput) -> OwnerTurnRecord:
+        receipt = request.inbound.receipt
+        claim = read_turn(conn, receipt.inbox_id)
+        if (
+            claim is None
+            or claim.status is not OwnerTurnStatus.RUNNING
+            or claim.generation != request.generation
+            or not claim.matches(request.inbound.receipt)
+            or read_inbound_fact(conn, receipt.agent, receipt.inbox_id) != request.inbound
+        ):
+            raise NotCurrentOwnerError("Native checkpoint has no matching owner turn claim")
+        return claim
+
+    def commit_native_checkpoint(
+        self, conn: Connection, request: OwnerTurnInput, result: OwnerTurnResult
+    ) -> None:
+        if result.harness != "meiva":
+            raise ValueError("Native checkpoint requires a Native turn result")
+        claim = self.require_running_claim(conn, request)
+        terminal = replace(claim, status=OwnerTurnStatus.COMPLETED, result=result)
+        _ = settle_turn(conn, claim, self._publish(conn, terminal))
 
     def _publish(self, conn: Connection, record: OwnerTurnRecord) -> OwnerTurnRecord:
         if record.result is None or record.result.reply_ref is None:
@@ -225,7 +268,7 @@ class OwnerTurnExecutor:
 
 def _require_claim_receipt(conn: Connection, agent: UUID, claim: OwnerTurnRecord) -> None:
     fact = read_inbound_fact(conn, agent, claim.inbox_id)
-    if fact is None or not _same_receipt(claim, fact):
+    if fact is None or not claim.matches(fact.receipt):
         raise ValueError("owner turn no longer matches its accepted inbox receipt")
 
 
@@ -237,13 +280,6 @@ def _validate_claim(
     _require_claim_receipt(conn, agent, claim)
 
 
-def _same_receipt(record: OwnerTurnRecord, fact: OwnerInboundFact) -> bool:
-    return (record.inbox_operation_id, record.receipt_digest) == (
-        fact.receipt.inbox_operation_id,
-        fact.receipt.digest,
-    )
-
-
 def _turn_for_fact(
     conn: Connection, fact: OwnerInboundFact, *, exists: bool, generation: int
 ) -> OwnerTurnRecord | None:
@@ -252,7 +288,7 @@ def _turn_for_fact(
         record is not None and record.generation > generation
     ):
         raise ValueError("inbox or turn receipt belongs to an uncommitted generation")
-    if record is not None and not _same_receipt(record, fact):
+    if record is not None and not record.matches(fact.receipt):
         raise ValueError("owner turn no longer matches its accepted inbox receipt")
     return record
 

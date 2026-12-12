@@ -1,10 +1,11 @@
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from base.agents.history.runtime_locators import RecordHarness
+from base.agents.inbox.owner_write import DeliveryReceipt
 from base.agents.inbox.sqlite_store import OwnerInboundFact
 
 _Reference = Annotated[str, Field(min_length=1, max_length=16384, pattern=r"\S")]
@@ -29,7 +30,7 @@ class OwnerTurnNotSubmittedError(RuntimeError): ...
 class OwnerTurnResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
-    harness: RecordHarness
+    harness: RecordHarness | Literal["meiva"]
     session_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
     provider_turn_id: str = Field(min_length=1, max_length=256, pattern=r"\S")
     evidence_ref: _Reference
@@ -53,3 +54,10 @@ class OwnerTurnRecord:
     result: OwnerTurnResult | None = None
     publication_id: int | None = None
     failure_reason: OwnerTurnFailure | None = None
+
+    def matches(self, receipt: DeliveryReceipt) -> bool:
+        return (self.inbox_id, self.inbox_operation_id, self.receipt_digest) == (
+            receipt.inbox_id,
+            receipt.inbox_operation_id,
+            receipt.digest,
+        )

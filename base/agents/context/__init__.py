@@ -220,8 +220,8 @@ class MeivaContext:
     conn — single-conn alternative silently dies after server idle timeout
     (an agent lost 5h of checkpoints exactly this way). Eval container path does
     not need an inbound queue (graph runs one round of ainvoke per case);
-    pass None so _claim takes the container early-return path without
-    touching the queue."""
+    pass None without a claim reader to take the container early-return
+    path without touching the queue."""
 
     @property
     def native_turn(self) -> NativeTurn | None:
