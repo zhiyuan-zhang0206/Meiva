@@ -15,7 +15,7 @@ import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useStore } from "@/lib/state/store";
 import { useUserSettings } from "@/lib/state/use-user-settings";
 
-import type { AgentRow } from "@/lib/contracts/types";
+import type { AgentRow, ManualUnreadCommand } from "@/lib/contracts/types";
 
 import { SidebarBody } from "./body";
 import { useSidebarDirectory } from "./directory";
@@ -24,7 +24,7 @@ import { SidebarHeader } from "./header";
 import { SearchOverlay } from "./search-overlay";
 import { SidebarIconButton } from "./icon-button";
 import { SpawnPopover } from "./spawn-popover";
-import type { DesktopProps, ManualUnreadCommand, MobileProps, Props } from "./types";
+import type { DesktopProps, MobileProps, Props } from "./types";
 import { FLEX, FLEX_COL, ICON_SIZE_CLASS } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
@@ -60,7 +60,7 @@ export function AgentSidebar(props: Props) {
   const openSearch = useCallback(() => setSearchOpen(true), []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
 
-  const { agents, pendingActions, pendingSpawnCount, writeManualUnread } = props;
+  const { agents, pendingActions, pendingSpawnCount } = props;
 
   const sidebarOpen = isNarrow ? mobileSidebarOpen : !collapsed;
   // meiva:note
@@ -90,10 +90,10 @@ export function AgentSidebar(props: Props) {
     [setActiveId, setMobileSidebarOpen],
   );
 
-  const updateManualUnread = useCallback(async (id: number, command: ManualUnreadCommand) => {
-    if (!writeManualUnread) return;
+  const updateManualUnread = useCallback(async (uuid: string, id: number, command: ManualUnreadCommand) => {
     try {
-      await writeManualUnread(id, command);
+      const outcome = await client.writePublicationReadState(uuid, command, client.newOperationKey());
+      if (outcome.state === "queued") return;
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: AGENT_DIRECTORY_QUERY_KEY }),
@@ -102,16 +102,16 @@ export function AgentSidebar(props: Props) {
     } catch {
       showToast(t(command.action === "mark" ? "markUnreadFailed" : "clearUnreadFailed"));
     }
-  }, [queryClient, showToast, t, writeManualUnread]);
+  }, [client, queryClient, showToast, t]);
 
   const handleSelect = useCallback((agent: AgentRow) => {
     selectAgent(agent.agent_id);
-    if (agent.manual_unread_revision != null) {
-      void updateManualUnread(agent.agent_id, { action: "clear", observedRevision: agent.manual_unread_revision });
+    if (agent.agent_uuid && agent.manual_unread_revision != null) {
+      void updateManualUnread(agent.agent_uuid, agent.agent_id, { action: "clear", observed_revision: agent.manual_unread_revision });
     }
   }, [selectAgent, updateManualUnread]);
 
-  const markUnread = writeManualUnread ? (id: number) => updateManualUnread(id, { action: "mark" }) : undefined;
+  const markUnread = (uuid: string, id: number) => updateManualUnread(uuid, id, { action: "mark" });
   const { setOpen: setInspectorOpen } = useInspectorOpen();
   const onInspect: NonNullable<DesktopProps["onInspect"]> = (id, section) => {
     selectAgent(id);

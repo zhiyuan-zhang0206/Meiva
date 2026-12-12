@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from base.agents.to_user.delivery.read_state import (
     AdvanceSeen,
     ClearManualUnread,
     MarkManualUnread,
+    PublicationAttention,
     PublicationReadState,
     ReadStateCommand,
     ReadStateOperationConflictError,
@@ -15,7 +17,15 @@ from base.agents.to_user.delivery.read_state import (
     decode_read_state_command,
     import_seen_position,
     initialize_read_state,
+    read_publication_attention,
+    read_publication_feed_page,
     read_state,
+)
+from base.agents.to_user.delivery.sqlite_store import (
+    StoredPublication,
+    ensure_publication_schema,
+    import_publications,
+    latest_publication_id,
 )
 from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
 
@@ -111,6 +121,72 @@ def test_rejected_receipt_rolls_back_even_if_outer_transaction_commits(tmp_path:
         _ = conn.execute("DROP TRIGGER fail_receipt")
         assert apply(conn, MarkManualUnread(), "mark") == PublicationReadState(0, 1)
         assert apply(conn, MarkManualUnread(), "mark") == PublicationReadState(0, 1)
+
+
+def test_publication_attention_projects_visible_deliveries_and_manual_marker(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "agent.db"
+    created_at = datetime(2026, 12, 12, tzinfo=UTC)
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        ensure_publication_schema(conn)
+        initialize_read_state(conn)
+        _ = import_publications(conn, [StoredPublication(2, "absent", "prefix", created_at)])
+        assert latest_publication_id(conn) == 2
+        assert read_publication_attention(conn) == PublicationAttention(False, None)
+        _ = apply(conn, MarkManualUnread(), "manual")
+        _ = import_publications(
+            conn, [StoredPublication(4, "visible", "sdk", created_at, content="Ready")]
+        )
+        assert read_publication_attention(conn) == PublicationAttention(True, "1")
+        _ = apply_read_state(
+            conn,
+            AdvanceSeen(4),
+            principal="reader",
+            operation_key="advance",
+            latest_delivery_id=latest_publication_id,
+        )
+
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        assert read_publication_attention(conn) == PublicationAttention(False, "1")
+        _ = apply(conn, ClearManualUnread(1), "explicit-open")
+        assert read_publication_attention(conn) == PublicationAttention(False, None)
+
+
+def test_publication_feed_uses_snapshot_cursor_and_chronological_selection(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    created_at = datetime(2026, 12, 12, tzinfo=UTC)
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        ensure_publication_schema(conn)
+        initialize_read_state(conn)
+        _ = import_publications(
+            conn,
+            [
+                StoredPublication(2, "absent", "prefix", created_at),
+                StoredPublication(
+                    4, "reference", "prefix", created_at, runtime_source_key=b"r" * 32
+                ),
+                StoredPublication(6, "visible", "sdk", created_at, content="Ready"),
+                StoredPublication(8, "later-absent", "prefix", created_at),
+            ],
+        )
+        assert latest_publication_id(conn) == 8
+        _ = apply_read_state(
+            conn,
+            AdvanceSeen(4),
+            principal="reader",
+            operation_key="advance",
+            latest_delivery_id=latest_publication_id,
+        )
+        pending = read_publication_feed_page(conn, pending=True, after_id=2, limit=2, newest=True)
+        assert pending.seen_id == 4
+        assert [row.id for row in pending.items] == [6]
+
+        newest = read_publication_feed_page(conn, pending=False, after_id=0, limit=2, newest=True)
+        assert [row.id for row in newest.items] == [4, 6]
+
+        older = read_publication_feed_page(conn, pending=False, after_id=0, limit=1, newest=False)
+        assert [row.id for row in older.items] == [4]
 
 
 @pytest.mark.parametrize("old_seen_id", [0, 4])

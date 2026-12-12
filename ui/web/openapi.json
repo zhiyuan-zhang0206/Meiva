@@ -2460,6 +2460,73 @@
       }
     },
     "/api/agents/{agent_id}/user-messages": {
+      "post": {
+        "summary": "Post Message",
+        "operationId": "post_message_api_agents__agent_id__user_messages_post",
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Agent Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "Idempotency-Scope",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Idempotency-Scope"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishMessage"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserMessage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "get": {
         "summary": "Get Messages",
         "operationId": "get_messages_api_agents__agent_id__user_messages_get",
@@ -2539,86 +2606,20 @@
             }
           }
         }
-      },
-      "post": {
-        "summary": "Post Message",
-        "operationId": "post_message_api_agents__agent_id__user_messages_post",
-        "parameters": [
-          {
-            "name": "agent_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Agent Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128,
-              "title": "Idempotency-Key"
-            }
-          },
-          {
-            "name": "Idempotency-Scope",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Idempotency-Scope"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PublishMessage"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserMessage"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
       }
     },
-    "/api/keyed/v1/agents/{agent_id}/user-messages/seen": {
+    "/api/keyed/v1/agents/{agent_id}/user-messages/read-state": {
       "post": {
-        "summary": "Mark Seen",
-        "operationId": "mark_seen_api_keyed_v1_agents__agent_id__user_messages_seen_post",
+        "summary": "Write",
+        "operationId": "write_api_keyed_v1_agents__agent_id__user_messages_read_state_post",
         "parameters": [
           {
             "name": "agent_id",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "integer",
+              "type": "string",
+              "format": "uuid7",
               "title": "Agent Id"
             }
           },
@@ -2632,15 +2633,6 @@
               "maxLength": 128,
               "title": "Idempotency-Key"
             }
-          },
-          {
-            "name": "Idempotency-Scope",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Idempotency-Scope"
-            }
           }
         ],
         "requestBody": {
@@ -2648,7 +2640,26 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MarkSeen"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AdvancePublicationSeen"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MarkPublicationUnread"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ClearPublicationUnread"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "action",
+                  "mapping": {
+                    "advance_seen": "#/components/schemas/AdvancePublicationSeen",
+                    "mark": "#/components/schemas/MarkPublicationUnread",
+                    "clear": "#/components/schemas/ClearPublicationUnread"
+                  }
+                },
+                "title": "Body"
               }
             }
           }
@@ -2659,10 +2670,20 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SeenResult"
+                  "$ref": "#/components/schemas/PublicationReadResult"
                 }
               }
             }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationReadQueued"
+                }
+              }
+            },
+            "description": "Accepted"
           },
           "422": {
             "description": "Validation Error",
@@ -6920,6 +6941,75 @@
           }
         }
       }
+    },
+    "/api/keyed/v1/agents/{agent_id}/user-messages/seen": {
+      "post": {
+        "summary": "Mark Seen",
+        "operationId": "mark_seen_api_keyed_v1_agents__agent_id__user_messages_seen_post",
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Agent Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "Idempotency-Scope",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Idempotency-Scope"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkSeen"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeenResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7089,6 +7179,28 @@
           "ended_at"
         ],
         "title": "ActiveDraftBlock"
+      },
+      "AdvancePublicationSeen": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "advance_seen",
+            "title": "Action"
+          },
+          "up_to_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "minimum": 1.0,
+            "title": "Up To Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "up_to_id"
+        ],
+        "title": "AdvancePublicationSeen"
       },
       "AgentAvailability": {
         "properties": {
@@ -9449,6 +9561,27 @@
           "options"
         ],
         "title": "ChoiceQuestion"
+      },
+      "ClearPublicationUnread": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "clear",
+            "title": "Action"
+          },
+          "observed_revision": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Observed Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "observed_revision"
+        ],
+        "title": "ClearPublicationUnread"
       },
       "ClusterPanel": {
         "properties": {
@@ -12146,6 +12279,21 @@
         "title": "MachineStatus",
         "description": "A machines-table row state — augmented with live probe results.\n\n`online` / `paused` come from each machine's ops `status_probe`: the last one\nthe heartbeat liveness pass made (the default read, see `observed_at`), or a\ndial within the configured roster deadline (a fresh read):\n- online=True + paused has a value: probe succeeded\n- online=False + paused=None: probe failed (network unreachable /\n  gateway down)\n- online=True + paused=None: ops server responded, but the operation failed\n  or its response did not match ClusterStatus (abnormal)"
       },
+      "MarkPublicationUnread": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "mark",
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "MarkPublicationUnread"
+      },
       "MarkSeen": {
         "properties": {
           "up_to_id": {
@@ -13221,6 +13369,57 @@
         ],
         "title": "PluginStat",
         "description": "One declared status-panel card's current value (task #2911).\n\nThe declaration half (existence, label) arrives via\n`GET /api/ui/contributions` (`UiStatContribution`); this is the runtime\nhalf, keyed by `(plugin, id)` and joined against the declaration by the\nconsole. Values are NOT windowed: the window selector governs the\nconsole's own aggregates, while a usage meter's \"current\" is a\npoint-in-time fact and would be meaningless averaged over a horizon.\n\n`updated_at` is when the plugin last wrote the row — the console renders\nits age, so a refresh that stopped running cannot pass for a fresh value."
+      },
+      "PublicationReadQueued": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "const": "queued",
+            "title": "State",
+            "default": "queued"
+          },
+          "operation_key": {
+            "type": "string",
+            "title": "Operation Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operation_key"
+        ],
+        "title": "PublicationReadQueued"
+      },
+      "PublicationReadResult": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "const": "applied",
+            "title": "State",
+            "default": "applied"
+          },
+          "seen_id": {
+            "type": "integer",
+            "title": "Seen Id"
+          },
+          "manual_unread_revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Unread Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seen_id",
+          "manual_unread_revision"
+        ],
+        "title": "PublicationReadResult"
       },
       "PublishMessage": {
         "properties": {

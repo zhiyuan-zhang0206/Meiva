@@ -1,19 +1,16 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import type { BackendTimelineItem, UserMessage } from "../contracts/types";
 import { isLiveOverlayId } from "../fold";
 import { useApi } from "../transport/transport-context";
 
-export function useUserMessages(agentId: number | null) {
+export function useUserMessages(agentId: number | null, target: number | string | null) {
   const api = useApi();
+  const cachePrefix = ["user-messages", agentId] as const;
   return useQuery({
-    queryKey: ["user-messages", agentId],
-    queryFn: ({ signal }) => {
-      if (agentId === null) throw new Error("User messages require an agent");
-      return api.getUserMessages(agentId, signal);
-    },
-    enabled: agentId !== null,
+    queryKey: typeof target === "number" ? cachePrefix : [...cachePrefix, target],
+    queryFn: target === null ? skipToken : ({ signal }) => api.getUserMessages(target, signal),
     staleTime: Infinity,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",

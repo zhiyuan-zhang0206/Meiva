@@ -220,6 +220,7 @@ export function homePageProps(): HomePageProps {
     agents: {
       agents: state.agents,
       ancestors: [],
+      nodes: undefined,
       activeAgent: state.agents.find((agent) => agent.agent_id === state.activeId),
       activeId: state.activeId,
       pendingActions: {},
@@ -358,6 +359,7 @@ export async function resetHomePageTestState() {
     getReplySuggestion: transport.getReplySuggestion,
     getUserMessages: transport.getUserMessages,
     markUserMessagesSeen: transport.markUserMessagesSeen,
+    writePublicationReadState: transport.writePublicationReadState,
   };
   vi.clearAllMocks();
   window.sessionStorage.clear();

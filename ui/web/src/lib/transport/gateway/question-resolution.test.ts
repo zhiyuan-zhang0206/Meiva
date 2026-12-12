@@ -81,21 +81,32 @@ describe("guarded browser question submission", () => {
   });
 });
 
-describe("advancing an agent's seen position", () => {
-  it("posts the id bound to the agent's own path with the caller's principal-scoped key", async () => {
-    answer = { kind: "json", status: 200, body: { seen_id: 41, advanced: true } };
-    await expect(rig.api.markUserMessagesSeen(7, { up_to_id: 41 }, "seen-intent")).resolves.toEqual({ seen_id: 41, advanced: true });
+describe("updating publication read state", () => {
+  const uuid = "0190a000-0000-7000-8000-000000000007";
+  it.each([
+    { action: "advance_seen", up_to_id: 41 },
+    { action: "mark" },
+    { action: "clear", observed_revision: "9007199254740993" },
+  ] as const)("posts %j to the same principal-scoped agent path", async (command) => {
+    answer = { kind: "json", status: 200, body: { state: "applied", seen_id: 41, manual_unread_revision: null } };
+    await expect(rig.api.writePublicationReadState(uuid, command, "read-intent")).resolves.toEqual(answer.body);
     const [request] = gateway.requests;
-    expect(request.path).toBe("/api/keyed/v1/agents/7/user-messages/seen");
+    expect(request.path).toBe(`/api/keyed/v1/agents/${uuid}/user-messages/read-state`);
     expect(request.method).toBe("POST");
-    expect(request.headers["idempotency-key"]).toBe("seen-intent");
+    expect(request.headers["idempotency-key"]).toBe("read-intent");
     expect(request.headers["idempotency-scope"]).toBe("principal-v1");
-    expect(JSON.parse(request.body)).toEqual({ up_to_id: 41 });
+    expect(JSON.parse(request.body)).toEqual(command);
+  });
+
+  it("reports a durable remote queue acceptance as queued", async () => {
+    answer = { kind: "json", status: 202, body: { state: "queued", operation_key: "read-intent" } };
+    await expect(rig.api.writePublicationReadState(uuid, { action: "mark" }, "read-intent")).resolves.toEqual(answer.body);
+    expect(gateway.requests).toHaveLength(1);
   });
 
   it("rejects a refusal without an automatic retry", async () => {
     answer = { kind: "json", status: 404, body: { detail: "agent 7 does not exist" } };
-    await expect(rig.api.markUserMessagesSeen(7, { up_to_id: 41 }, "seen-intent")).rejects.toMatchObject({ status: 404 });
+    await expect(rig.api.writePublicationReadState(uuid, { action: "mark" }, "read-intent")).rejects.toMatchObject({ status: 404 });
     expect(gateway.requests).toHaveLength(1);
   });
 });

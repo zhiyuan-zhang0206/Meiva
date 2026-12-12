@@ -309,33 +309,46 @@ describe("handleSelect and lifecycle forwarding", () => {
 });
 
 describe("Manual unread", () => {
+  const uuid = "0190a000-0000-7000-8000-000000000007";
+  const applied = { state: "applied", seen_id: 0, manual_unread_revision: null } as const;
   it.each([false, true])("marks only the chosen agent and clears on explicit opening (mobile=%s)", async (mobile) => {
-    const agents = [makeAgent({ agent_id: 7 }), makeAgent({ agent_id: 8 })];
+    const agents = [makeAgent({ agent_id: 7, agent_uuid: uuid }), makeAgent({ agent_id: 8 })];
     const viewport = mobile ? { mobileSidebarOpen: true, media: NARROW_MEDIA } : {};
-    const writeManualUnread = vi.fn().mockResolvedValue(undefined);
-    const { rerender } = wrap(<AgentSidebar {...handlers} agents={agents} writeManualUnread={writeManualUnread} />, {}, { activeId: 7, ...viewport });
+    const writeManualUnread = transport.writePublicationReadState.mockResolvedValue(applied);
+    const { rerender } = wrap(<AgentSidebar {...handlers} agents={agents} />, {}, { activeId: 7, ...viewport });
 
     openRowMenu(7);
     fireEvent.click(screen.getByRole("menuitem", { name: "Mark as unread" }));
-    await waitFor(() => expect(writeManualUnread).toHaveBeenCalledExactlyOnceWith(7, { action: "mark" }));
+    await waitFor(() => expect(writeManualUnread).toHaveBeenCalledExactlyOnceWith(uuid, { action: "mark" }, expect.any(String)));
     expect(screen.queryByRole("img", { name: "Marked as unread" })).toBeNull();
 
     const marked = [{ ...agents[0], manual_unread_revision: "42" }, agents[1]];
-    rerender(<AgentSidebar {...handlers} agents={marked} writeManualUnread={writeManualUnread} />);
+    rerender(<AgentSidebar {...handlers} agents={marked} />);
     expect(screen.getByRole("img", { name: "Marked as unread" })).toBeTruthy();
     expect(writeManualUnread).toHaveBeenCalledTimes(1);
 
     fireEvent.click(rowButton(7));
-    await waitFor(() => expect(writeManualUnread).toHaveBeenLastCalledWith(7, {
-      action: "clear", observedRevision: "42",
-    }));
+    await waitFor(() => expect(writeManualUnread).toHaveBeenLastCalledWith(uuid, {
+      action: "clear", observed_revision: "42",
+    }, expect.any(String)));
     expect(writeManualUnread).toHaveBeenCalledTimes(2);
   });
 
+  it("awaits the roster projection when a mark is durably queued", async () => {
+    transport.writePublicationReadState.mockResolvedValue({ state: "queued", operation_key: "queued" });
+    wrap(<AgentSidebar {...handlers} agents={[makeAgent({ agent_id: 7, agent_uuid: uuid })]} />);
+
+    openRowMenu(7);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark as unread" }));
+    await waitFor(() => expect(transport.writePublicationReadState).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("img", { name: "Marked as unread" })).toBeNull();
+    expect(useStore.getState().toast).toBeNull();
+  });
+
   it("keeps the real attention state and exposes a permission failure through the toast", async () => {
-    const writeManualUnread = vi.fn().mockRejectedValue(new Error("Forbidden"));
-    const agents = [makeAgent({ agent_id: 7 })];
-    wrap(<AgentSidebar {...handlers} agents={agents} writeManualUnread={writeManualUnread} />);
+    transport.writePublicationReadState.mockRejectedValue(new Error("Forbidden"));
+    const agents = [makeAgent({ agent_id: 7, agent_uuid: uuid })];
+    wrap(<AgentSidebar {...handlers} agents={agents} />);
 
     openRowMenu(7);
     fireEvent.click(screen.getByRole("menuitem", { name: "Mark as unread" }));

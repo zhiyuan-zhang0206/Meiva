@@ -70,6 +70,7 @@ type AgentsView = Pick<
   ReturnType<typeof useAgents>,
   | "agents"
   | "ancestors"
+  | "nodes"
   | "activeAgent"
   | "activeId"
   | "pendingActions"
@@ -160,6 +161,7 @@ export function HomePageView(props: HomePageProps) {
   const { isNarrow, isLarge } = breakpoint;
   const {
     agents: roster,
+    nodes,
     activeAgent,
     activeId,
     pendingActions,
@@ -245,10 +247,14 @@ export function HomePageView(props: HomePageProps) {
       />
     </ErrorBoundary>
   );
+  const publicationTarget = activeAgent?.agent_id === activeId
+    ? activeAgent.agent_uuid ?? (nodes == null ? activeAgent.agent_id : null)
+    : null;
   const mainColumn = (
     <HomeContent
         activeId={activeId}
         activeAgent={activeAgent}
+        publicationTarget={publicationTarget}
         switchingConversation={switchingConversation}
         onUnhide={activeAgent?.display_to_user === false
           ? () => void setAgentVisibility(activeAgent.agent_id, true)
@@ -313,6 +319,7 @@ export function HomePageView(props: HomePageProps) {
 interface HomeContentProps {
   activeId: number | null;
   activeAgent: AgentRow | undefined;
+  publicationTarget: number | string | null;
   switchingConversation: boolean;
   onUnhide?: () => void;
   agentsLoading: boolean;
@@ -337,6 +344,7 @@ interface HomeContentProps {
 function HomeContent({
   activeId,
   activeAgent,
+  publicationTarget,
   switchingConversation,
   onUnhide,
   agentsLoading,
@@ -498,7 +506,7 @@ function HomeContent({
   const timelineWorking = turnActive && activeAgentRunning;
   const composerMode: "disabled" | "idle" | "busy" =
     activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
-  const publications = useUserMessages(activeId);
+  const publications = useUserMessages(activeId, publicationTarget);
   const questions = useQuestions(activeId);
   const pendingQuestions = questions.awaiting;
   const mobileAttention = useMobileAttention(breakpoint.isNarrow);
@@ -541,6 +549,7 @@ function HomeContent({
   const openedQuiet = opened.agentId === activeId && opened.quiet;
   const seenReveal = useSeenPosition({
     agentId: activeId,
+    publicationTarget,
     feed: {
       seenId: publications.data?.seen_id,
       messages: publications.data?.items ?? NO_PUBLICATIONS,

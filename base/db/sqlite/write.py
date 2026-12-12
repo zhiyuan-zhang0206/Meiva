@@ -60,3 +60,14 @@ def write_transaction(
         _ = conn.execute("BEGIN IMMEDIATE")
         yield conn
         _ = conn.execute("COMMIT")
+
+
+@contextmanager
+def read_transaction(database: Path, *, timeout_s: float) -> Generator[sqlite3.Connection]:
+    verify_sqlite_version(sqlite3.sqlite_version_info)
+    uri = f"{database.absolute().as_uri()}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=timeout_s, autocommit=True)) as conn:
+        _ = conn.execute("PRAGMA query_only=ON")
+        _ = conn.execute("BEGIN")
+        yield conn
+        _ = conn.execute("COMMIT")
