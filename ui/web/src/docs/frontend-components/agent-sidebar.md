@@ -132,7 +132,10 @@ against the `relative` `<li>`, whose `6px` horizontal padding places the bar
 content boundary). The pill stays non-positioned, keeping
 `TreeGuides` visible. The list and row each contribute 6px of horizontal
 padding, giving the pill a 12px inset on both sides and clearing the 10px
-overlay scrollbar. The bar carries the specific `aria-label` and `title` (`Question awaiting an answer`
+overlay scrollbar. While the runner is offline, the same bar turns red and names the offline state.
+Recovery reveals the current attention state, including any read that occurred
+during the outage. The bar itself never changes the seen position.
+The bar carries the specific `aria-label` and `title` (`Question awaiting an answer`
 outranking `Unread update from the agent`), and the hover card (`agent-hover-card.tsx`) still shows
 the distinct question mark or orange dot icon. Attention is binary and does not represent open reply requests: the roster carries
 `has_pending_question` and `has_unread_user_messages` (restored 2026-11-10,

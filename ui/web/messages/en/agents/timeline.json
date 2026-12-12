@@ -68,5 +68,12 @@
   "quoteExpand": "Show full quote",
   "quoteCollapse": "Collapse quote",
   "quoteSource": "Quoted · {author}",
-  "quoteUnavailable": "Original message is currently unavailable."
+  "quoteUnavailable": "Original message is currently unavailable.",
+  "bodyUnavailable": {
+    "title": "Content temporarily unavailable",
+    "read_timeout": "Request timed out",
+    "read_failed": "Read failed",
+    "record_pending": "Record pending",
+    "unknown": "Reason unknown"
+  }
 }
