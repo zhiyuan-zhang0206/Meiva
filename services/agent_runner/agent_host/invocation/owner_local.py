@@ -202,15 +202,31 @@ class OwnerLocalWrites:
 
     def claim_occurrence(self, agent: UUID, key: OccurrenceKey) -> ClaimStoreResult:
         with self._local_agent_transaction(agent) as (conn, state):
-            custody = self._custody(state)
-            if not custody.is_owner or custody.frozen:
-                return ClaimStoreResult(evaluate_claim(key, None, custody), None, inserted=False)
-            current = read_occurrence(conn, key)
-            decision = evaluate_claim(key, current, custody)
-            if decision.next_record is None:
-                return ClaimStoreResult(decision, current, inserted=False)
-            insert_occurrence(conn, decision.next_record)
-            return ClaimStoreResult(decision, decision.next_record, inserted=True)
+            return self._claim_occurrence(conn, key, self._custody(state))
+
+    def start_occurrence[Run](
+        self, agent: UUID, key: OccurrenceKey, *, start: Callable[[OccurrenceRecord], Run]
+    ) -> tuple[ClaimStoreResult, Run | None]:
+        with self.node.commit_gate:
+            _ = self._read_trust()
+            with self._transaction(self._agent_database(agent)) as conn:
+                state = self._authority(agent).read(conn)
+                claim = self._claim_occurrence(conn, key, self._custody(state))
+            if not claim.inserted or claim.record is None:
+                return claim, None
+            return claim, start(claim.record)
+
+    def _claim_occurrence(
+        self, conn: Connection, key: OccurrenceKey, custody: CustodyGate
+    ) -> ClaimStoreResult:
+        if not custody.is_owner or custody.frozen:
+            return ClaimStoreResult(evaluate_claim(key, None, custody), None, inserted=False)
+        current = read_occurrence(conn, key)
+        decision = evaluate_claim(key, current, custody)
+        if decision.next_record is None:
+            return ClaimStoreResult(decision, current, inserted=False)
+        insert_occurrence(conn, decision.next_record)
+        return ClaimStoreResult(decision, decision.next_record, inserted=True)
 
     def transition_occurrence(
         self, agent: UUID, key: OccurrenceKey, transition: OccurrenceTransition
@@ -292,7 +308,10 @@ class OwnerLocalWrites:
         return trust
 
     def _agent_database(self, agent: UUID) -> Path:
-        return self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
+        database = self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
+        if database.resolve() != database:
+            raise ValueError("agent database must belong to the locked daemon home")
+        return database
 
     def _authority(self, agent: UUID) -> AgentAuthorityStore:
         return AgentAuthorityStore(

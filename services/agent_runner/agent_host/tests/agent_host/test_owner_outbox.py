@@ -33,12 +33,15 @@ from base.cluster.authority.peer_contract.user_origin import (
     canonical_read_state_body,
     verify_user_origin,
 )
+from base.daemon.health import RouteHandler
 from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_outbox import (
     PublicationOutboxConflictError,
     PublicationOutboxScopeError,
 )
+from services.agent_runner.agent_host.lifecycle.instance import take_instance_lock
 
 pytestmark = pytest.mark.skipif(
     sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
@@ -244,3 +247,45 @@ def test_empty_outbox_binds_once_and_reopens_in_the_same_scope(tmp_path: Path) -
         _ = replacement.pending_publication_read_state(limit=10)
     receipt = reopened.enqueue_publication_read_state(_proof(trust))
     assert [row.receipt for row in writes.pending_publication_read_state(limit=10)] == [receipt]
+
+
+def test_mounted_outbox_restarts_and_checks_committed_membership(tmp_path: Path) -> None:
+    genesis = signed_membership(user_read_state_ingress=frozenset({"mba"}))
+    trust = verify_document(genesis)
+    membership = MembershipLog(CLUSTER, public_key(KEYS["operator"]), trust.revision.digest)
+    mounts: list[OwnerLocalWrites] = []
+
+    def bind_routes(writes: OwnerLocalWrites) -> dict[tuple[str, str], RouteHandler]:
+        mounts.append(writes)
+        return {}
+
+    boot = OwnerLocalBoot(
+        membership,
+        timeout_s=0,
+        admit_inbound=lambda _principal, _target: False,
+        waker=_Wake(),
+        bind_routes=bind_routes,
+    )
+    first = take_instance_lock(tmp_path)
+    try:
+        _ = boot.mount(first, local_node="mba", darwin=False)
+        (writer,) = mounts
+        writer.append_membership(genesis)
+        receipt = writer.enqueue_publication_read_state(_proof(trust))
+    finally:
+        first.close()
+
+    second = take_instance_lock(tmp_path)
+    try:
+        _ = boot.mount(second, local_node="mba", darwin=False)
+        restarted = mounts[-1]
+        assert restarted.node.node_database == second.home / "state" / "node.db"
+        assert restarted.enqueue_publication_read_state(_proof(trust, audience="air")) == receipt
+        assert [item.receipt for item in restarted.pending_publication_read_state(limit=10)] == [
+            receipt
+        ]
+        restarted.append_membership(signed_membership(version=2, previous=trust.revision))
+        with pytest.raises(UserIngressNotAuthorizedError):
+            _ = restarted.enqueue_publication_read_state(_proof(trust))
+    finally:
+        second.close()
