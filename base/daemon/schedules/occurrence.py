@@ -68,8 +68,8 @@ def _validate_schedule_id(schedule_id: str) -> str:
 
 
 def _validate_generation(owner_generation: int) -> int:
-    if isinstance(owner_generation, bool):
-        raise TypeError("owner_generation must be an int, not bool")
+    if type(owner_generation) is not int:
+        raise TypeError("owner_generation must be an int")
     if owner_generation < 0:
         raise ValueError("owner_generation must be non-negative")
     return owner_generation
@@ -226,12 +226,16 @@ def evaluate_transition(
     current: OccurrenceRecord,
     transition: OccurrenceTransition,
     custody: CustodyGate,
+    *,
+    expected_generation: int,
 ) -> TransitionDecision:
     if not custody.is_owner:
         return _rejected_transition(TransitionRejectionReason.NOT_OWNER)
     if custody.frozen:
         return _rejected_transition(TransitionRejectionReason.FROZEN)
-    if custody.owner_generation != current.owner_generation:
+    if current.owner_generation != _validate_generation(expected_generation) or (
+        custody.owner_generation != current.owner_generation
+    ):
         return _rejected_transition(TransitionRejectionReason.GENERATION_MISMATCH)
     if current.state is OccurrenceState.COMPLETED:
         return _rejected_transition(TransitionRejectionReason.ALREADY_COMPLETED)
@@ -254,4 +258,6 @@ class OccurrenceStorePort(Protocol):
         self,
         key: OccurrenceKey,
         transition: OccurrenceTransition,
+        *,
+        expected_generation: int,
     ) -> TransitionStoreResult: ...

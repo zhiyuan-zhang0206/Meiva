@@ -89,6 +89,7 @@ def _run_launcher_and_settle(
     store: OccurrenceStorePort,
     key: OccurrenceKey,
     claim_res: ClaimStoreResult,
+    claimed_generation: int,
     launcher: Callable[[OccurrenceKey], bool],
     lease: LaunchLease,
 ) -> OccurrenceDispatchResult:
@@ -102,7 +103,11 @@ def _run_launcher_and_settle(
         lease.release()
 
     if caught_error is not None or launcher_completed is None:
-        trans_res = store.transition_occurrence(key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN)
+        trans_res = store.transition_occurrence(
+            key,
+            OccurrenceTransition.MARK_EXECUTION_UNKNOWN,
+            expected_generation=claimed_generation,
+        )
         outcome = (
             OccurrenceLaunchOutcome.SETTLED_UNKNOWN
             if trans_res.transitioned
@@ -131,7 +136,11 @@ def _run_launcher_and_settle(
         if launcher_completed
         else OccurrenceTransition.MARK_EXECUTION_UNKNOWN
     )
-    trans_res = store.transition_occurrence(key, target_transition)
+    trans_res = store.transition_occurrence(
+        key,
+        target_transition,
+        expected_generation=claimed_generation,
+    )
     if not trans_res.transitioned:
         _log.warning(
             "occurrence %s@%s post-launch transition %s rejected: reason=%s",
@@ -199,13 +208,14 @@ def admit_and_run_occurrence(
             pre_launch_rejection=admission.reason,
         )
 
-    return _run_launcher_and_settle(store, key, claim_res, launcher, admission.lease)
+    return _run_launcher_and_settle(store, key, claim_res, claimed_gen, launcher, admission.lease)
 
 
 def settle_occurrence(
     store: OccurrenceStorePort,
     key: OccurrenceKey,
     *,
+    expected_generation: int,
     known_completed: bool,
 ) -> TransitionStoreResult:
     transition = (
@@ -213,4 +223,4 @@ def settle_occurrence(
         if known_completed
         else OccurrenceTransition.MARK_EXECUTION_UNKNOWN
     )
-    return store.transition_occurrence(key, transition)
+    return store.transition_occurrence(key, transition, expected_generation=expected_generation)

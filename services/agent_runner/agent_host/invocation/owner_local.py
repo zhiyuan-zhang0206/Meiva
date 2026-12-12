@@ -229,7 +229,12 @@ class OwnerLocalWrites:
         return ClaimStoreResult(decision, decision.next_record, inserted=True)
 
     def transition_occurrence(
-        self, agent: UUID, key: OccurrenceKey, transition: OccurrenceTransition
+        self,
+        agent: UUID,
+        key: OccurrenceKey,
+        transition: OccurrenceTransition,
+        *,
+        expected_generation: int,
     ) -> TransitionStoreResult:
         with self._local_agent_transaction(agent) as (conn, state):
             custody = self._custody(state)
@@ -246,7 +251,12 @@ class OwnerLocalWrites:
             current = read_occurrence(conn, key)
             if current is None:
                 raise KeyError(key)
-            decision = evaluate_transition(current, OccurrenceTransition(transition), custody)
+            decision = evaluate_transition(
+                current,
+                OccurrenceTransition(transition),
+                custody,
+                expected_generation=expected_generation,
+            )
             if decision.next_record is None:
                 return TransitionStoreResult(decision, current, transitioned=False)
             update_occurrence(conn, decision.next_record)
@@ -334,6 +344,12 @@ class _AgentOccurrences:
         return self.writer.claim_occurrence(self.agent, key)
 
     def transition_occurrence(
-        self, key: OccurrenceKey, transition: OccurrenceTransition
+        self,
+        key: OccurrenceKey,
+        transition: OccurrenceTransition,
+        *,
+        expected_generation: int,
     ) -> TransitionStoreResult:
-        return self.writer.transition_occurrence(self.agent, key, transition)
+        return self.writer.transition_occurrence(
+            self.agent, key, transition, expected_generation=expected_generation
+        )
