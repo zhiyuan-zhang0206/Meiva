@@ -7,11 +7,21 @@ import os
 from collections import Counter
 from hashlib import sha256
 from pathlib import Path
+from sqlite3 import sqlite_version_info
 from typing import Any, TypedDict
 from uuid import UUID
 
 import pytest
 
+from base.agents.to_user.delivery.read_state import import_seen_position, read_state
+from base.agents.to_user.delivery.sqlite_store import (
+    append_publication_content,
+    ensure_publication_schema,
+    latest_publication_id,
+    read_publications,
+)
+from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
+from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
 from base.host.atomic_io import fsync_parent
 from scripts.data_plane_ops.authority_conversion.__main__ import main, preflight
 from scripts.data_plane_ops.authority_conversion.source import CutError, read_cut
@@ -300,6 +310,7 @@ def test_invalid_legacy_publication_keeps_a_refused_disposition(tmp_path: Path) 
         ("suggestions", ["directive", 2]),
         ("created_at", "2025-02-03T04:05:06"),
         ("created_at", None),
+        ("created_at", "0001-01-01T00:00:00+01:00"),
         ("id", (1 << 63) - 1),
         ("id", 0),
         ("id", -7),
@@ -321,6 +332,8 @@ def test_unimportable_publication_is_a_refused_source_row(
     assert ledger["rows"][0]["key"] == [publication["row"]["id"]]
     assert ledger["rows"][0]["sha256"] == expected
     assert ledger["rows"][0]["status"] == "refused"
+    if value == (1 << 63) - 1:
+        assert ledger["rows"][0]["reason"] == "publication_id_exhausted"
 
 
 def test_manifest_directory_sync_failure_is_retried_after_link(tmp_path: Path) -> None:
@@ -362,3 +375,166 @@ def test_preflight_preserves_the_last_extendable_publication_id(tmp_path: Path) 
     assert status == 0
     assert manifest["agents"][0]["publication_upper_bound"] == publication_id
     assert manifest["tables"]["agent_publications"]["rows"][0]["key"] == [publication_id]
+
+
+def _stage(tmp_path: Path, content: bytes, *, node: str = "test-node") -> int:
+    source = tmp_path / "source.ndjson"
+    _ = source.write_bytes(content)
+    return main(
+        [
+            str(source),
+            "--sha256",
+            sha256(content).hexdigest(),
+            "--staging-dir",
+            str(tmp_path / "staging"),
+            "--stage-publications",
+            "--cluster-id",
+            "test-cluster",
+            "--local-node",
+            node,
+        ]
+    )
+
+
+def _agent_db(tmp_path: Path, alias: int) -> tuple[Path, UUID]:
+    manifest = json.loads((tmp_path / "staging/source-manifest.json").read_bytes())
+    identity = next(row["agent_uuid"] for row in manifest["agents"] if row["legacy_alias"] == alias)
+    return tmp_path / "staging/publication-stage/agents" / identity / "agent.db", UUID(identity)
+
+
+@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
+def test_cli_stages_exact_ids_and_seen_and_replays(tmp_path: Path) -> None:
+    content = _cut(
+        [
+            _agent(1),
+            _agent(2),
+            _pg_row(
+                "runtime_record_bindings",
+                binding_id=_BINDING,
+                agent_id=1,
+                epoch=0,
+                session_id="synthetic",
+            ),
+            _event(),
+            _publication(2, reference=_SOURCE_KEY),
+            _publication(7, content="legacy inline", mode="sdk"),
+            _publication(12),
+            _publication(19, agent_id=2, content="other"),
+            _pg_row("agent_publication_seen", agent_id=1, seen_id=3),
+        ]
+    )
+    assert _stage(tmp_path, content) == 0
+    receipt_path = tmp_path / "staging/publication-stage/receipt.json"
+    pinned = receipt_path.read_bytes()
+    assert _stage(tmp_path, content) == 0
+    assert receipt_path.read_bytes() == pinned
+    _assert_staged_ledgers(tmp_path)
+    receipt = json.loads(pinned)
+    assert [row["publication_count"] for row in receipt["agents"]] == [3, 1]
+    assert receipt["agents"][1]["seen_source_sha256"] is None
+    with pytest.raises(SystemExit) as rejected:
+        _stage(tmp_path, content, node="different-node")
+    assert rejected.value.code == 2
+
+
+def _assert_staged_ledgers(tmp_path: Path) -> None:
+    database, agent = _agent_db(tmp_path, 1)
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        ledger = read_publications(conn, limit=10)
+        assert [row.id for row in ledger] == [2, 7, 12]
+        assert ledger[0].runtime_source_key == bytes.fromhex(_SOURCE_KEY[2:])
+        assert ledger[1].content == "legacy inline"
+        assert ledger[2].content is None and ledger[2].runtime_source_key is None
+        assert ledger[1].created_at.isoformat() == "2025-02-03T04:05:06.123456+00:00"
+        assert read_state(conn).seen_id == 3
+        assert read_state(conn).manual_unread_revision is None
+        assert AgentAuthorityStore("test-cluster", agent, "test-node").read(conn).status is None
+        assert (
+            append_publication_content(
+                conn, "allocator-probe", "synthetic", mode="sdk", created_at=ledger[1].created_at
+            ).id
+            == 13
+        )
+    other_db, _ = _agent_db(tmp_path, 2)
+    with write_transaction(other_db, darwin=False, timeout_s=0) as conn:
+        assert latest_publication_id(conn) == 19
+        assert read_state(conn).seen_id == 0
+
+
+@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
+def test_second_agent_sql_abort_rolls_back_batch_and_allows_rerun(tmp_path: Path) -> None:
+    content = _cut(
+        [
+            _agent(1),
+            _agent(2),
+            _publication(1, content="first agent"),
+            _publication(7, agent_id=2, content="first row"),
+            _publication(12, agent_id=2),
+        ]
+    )
+    _ = _run(tmp_path, content)
+    database, _ = _agent_db(tmp_path, 2)
+    database.parent.mkdir(parents=True)
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        ensure_publication_schema(conn)
+        _ = conn.execute("""
+            CREATE TRIGGER fixture_abort BEFORE INSERT ON agent_publications
+            WHEN NEW.id = 12
+            BEGIN
+                SELECT RAISE(ABORT, 'synthetic second insert refused');
+            END
+        """)
+    with pytest.raises(SystemExit) as rejected:
+        _stage(tmp_path, content)
+    assert rejected.value.code == 2
+    assert not (tmp_path / "staging/publication-stage/receipt.json").exists()
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        assert read_publications(conn, limit=10) == []
+        _ = conn.execute("DROP TRIGGER fixture_abort")
+    first_db, _ = _agent_db(tmp_path, 1)
+    with write_transaction(first_db, darwin=False, timeout_s=0) as conn:
+        assert latest_publication_id(conn) == 1
+    assert _stage(tmp_path, content) == 0
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        assert [row.id for row in read_publications(conn, limit=10)] == [7, 12]
+
+
+@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
+def test_seen_refusal_rolls_back_publications(tmp_path: Path) -> None:
+    content = _cut(
+        [
+            _agent(1),
+            _publication(7, content="legacy body"),
+            _pg_row("agent_publication_seen", agent_id=1, seen_id=3),
+        ]
+    )
+    _ = _run(tmp_path, content)
+    database, _ = _agent_db(tmp_path, 1)
+    database.parent.mkdir(parents=True)
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        ensure_publication_schema(conn)
+        import_seen_position(conn, seen_id=0, latest_delivery_id=latest_publication_id)
+    with pytest.raises(SystemExit) as rejected:
+        _stage(tmp_path, content)
+    assert rejected.value.code == 2
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        assert read_publications(conn, limit=10) == []
+        assert read_state(conn).seen_id == 0
+
+
+def test_refused_cut_cannot_create_the_publication_stage(tmp_path: Path) -> None:
+    content = _cut([_agent(1), _publication((1 << 63) - 1, content="legacy inline")])
+    assert _stage(tmp_path, content) == 1
+    assert (tmp_path / "staging/source-manifest.json").exists()
+    assert not (tmp_path / "staging/publication-stage").exists()
+
+
+@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
+def test_staged_empty_ledger_has_zero_seen_and_no_manual_marker(tmp_path: Path) -> None:
+    assert _stage(tmp_path, _cut([_agent(1)])) == 0
+    database, _ = _agent_db(tmp_path, 1)
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        assert read_publications(conn, limit=1) == []
+        assert latest_publication_id(conn) == 0
+        assert read_state(conn).seen_id == 0
+        assert read_state(conn).manual_unread_revision is None

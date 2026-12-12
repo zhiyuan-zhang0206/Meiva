@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from hashlib import sha256
-from re import fullmatch
 from typing import Literal
 
 from base.agents.incarnation.identity import AgentIdentity, build_agent_uuid
-from base.api_contracts.user_delivery import PublishMessage, UserDeliveryMode
 from scripts.data_plane_ops.authority_conversion.references import (
     Rejection,
     checkpoint_rejections,
@@ -22,7 +21,7 @@ type PublicationForm = Literal["reference", "inline", "absent"]
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
-def _identity(cut: FrozenCut, row: Row) -> AgentIdentity:
+def identity_for_row(cut: FrozenCut, row: Row) -> AgentIdentity:
     created = datetime.fromisoformat(row.text("created_at"))
     if created.utcoffset() is None:
         raise CutError(f"{row.table} {row.key}: created_at lacks a timezone")
@@ -34,32 +33,6 @@ def _identity(cut: FrozenCut, row: Row) -> AgentIdentity:
     return AgentIdentity(
         build_agent_uuid(timestamp_ms=timestamp_ms, random_bytes=entropy), row.agent_id
     )
-
-
-def _publication_form(row: Row) -> PublicationForm:
-    mode = UserDeliveryMode(row.text("mode"))
-    message = PublishMessage.model_validate(
-        {"content": row.value("content"), "suggestions": row.value("suggestions")},
-        strict=True,
-    )
-    created_at = datetime.fromisoformat(row.text("created_at"))
-    publication_id = row.integer("id", minimum=1)
-    if (
-        not row.text("source_key")
-        or created_at.utcoffset() is None
-        or publication_id == (1 << 63) - 1
-    ):
-        raise CutError(f"{row.table} {row.key}: invalid publication key, date or extendable id")
-    reference = row.nullable_text("runtime_source_key")
-    if reference is not None:
-        if (
-            message.content is not None
-            or mode is UserDeliveryMode.SDK
-            or fullmatch(r"\\x[0-9a-f]{64}", reference) is None
-        ):
-            raise CutError(f"{row.table} {row.key}: invalid reference publication")
-        return "reference"
-    return "inline" if message.content is not None else "absent"
 
 
 def _digest_set(digests: list[str]) -> str:
@@ -116,6 +89,7 @@ def _resolve_publications(
     rows: list[Row],
     events: list[Row],
     rejected_events: dict[RowKey, Rejection],
+    forms: Mapping[str, PublicationForm | Rejection],
     rejections: dict[RowKey, Rejection],
 ) -> dict[int, list[dict[str, object]]]:
     replies = _eligible_replies(events, rejected_events)
@@ -124,10 +98,9 @@ def _resolve_publications(
     )
     result: dict[int, list[dict[str, object]]] = defaultdict(list)
     for row in sorted(rows, key=lambda item: item.key):
-        try:
-            form = _publication_form(row)
-        except ValueError:
-            _ = rejections.setdefault(row.key, Rejection("invalid_publication_representation"))
+        form = forms[row.digest]
+        if isinstance(form, Rejection):
+            _ = rejections.setdefault(row.key, form)
             continue
         source_key = row.text("source_key")
         if source_keys[row.agent_id, source_key] > 1:
@@ -177,11 +150,13 @@ def _source_rejections(
     return rejections
 
 
-def plan_manifest(cut: FrozenCut) -> tuple[bytes, bool]:
+def plan_manifest(
+    cut: FrozenCut, *, publication_forms: Mapping[str, PublicationForm | Rejection]
+) -> tuple[bytes, bool]:
     tables: dict[str, list[Row]] = {table: [] for table in cut.counts}
     for row in cut.rows:
         tables[row.table].append(row)
-    identities = {row.agent_id: _identity(cut, row) for row in tables["agents"]}
+    identities = {row.agent_id: identity_for_row(cut, row) for row in tables["agents"]}
     if len({identity.agent_uuid for identity in identities.values()}) != len(identities):
         raise CutError("agent UUID collision")
     rejections = _source_rejections(tables, identities)
@@ -189,6 +164,7 @@ def plan_manifest(cut: FrozenCut) -> tuple[bytes, bool]:
         tables["agent_publications"],
         tables["agent_runtime_events"],
         rejections["agent_runtime_events"],
+        publication_forms,
         rejections["agent_publications"],
     )
 
