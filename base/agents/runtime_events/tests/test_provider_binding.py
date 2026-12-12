@@ -16,14 +16,10 @@ from base.agents.runtime_events.provider_binding import (
     read_record_binding,
     verify_record_binding,
 )
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.db.sqlite.write import write_transaction
 from base.lm.harness.claude.transcript.output_evidence import LocatorMiss, read_record_span
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
-
-pytestmark = pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
-)
 
 WORKSPACE = Path("/synthetic/workspace")
 SESSION = "2a38010f-0000-4000-8000-000000000001"

@@ -1,4 +1,3 @@
-import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -33,7 +32,7 @@ from base.cluster.authority.peer_contract.trust import OPERATOR, MembershipDocum
 from base.cluster.authority.peer_contract.wire import decode_user_origin_request
 from base.daemon.health import RouteHandler
 from base.daemon.http_transport import start_daemon_http
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.db.sqlite.write import write_transaction
 from base.host.net.tests.local_http import closed_port_url
 from gateway.agents.to_user.node_publication_feed import (
     AuthorizedFeedDisplay,
@@ -62,11 +61,6 @@ from gateway.tests.auth.gateway_config import gateway_test_config, gateway_test_
 from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.lifecycle.instance import take_instance_lock
-
-pytestmark = pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
-)
-
 
 _PATH = "/api/keyed/v1/agents/{agent_id}/user-messages/read-state"
 

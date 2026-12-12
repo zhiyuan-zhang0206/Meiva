@@ -27,11 +27,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     import_publications,
     latest_publication_id,
 )
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
-
-pytestmark = pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
-)
+from base.db.sqlite.write import write_transaction
 
 
 def apply(
