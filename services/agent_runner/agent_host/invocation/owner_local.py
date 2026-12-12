@@ -19,18 +19,30 @@ from base.agents.inbox.owner_write import (
     OriginPrincipal,
     OwnerFacts,
     OwnerWake,
+    StaleOwnerRouteError,
+    UnprovenFutureRouteError,
     decide_inbound,
     require_inbound_authority,
 )
 from base.agents.inbox.sqlite_store import insert_inbound, install_inbox_schema, read_receipt
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.to_user.delivery.read_state import (
+    PublicationReadState,
+    apply_read_state,
+    decode_read_state_command,
+    initialize_read_state,
+)
+from base.agents.to_user.delivery.sqlite_store import (
+    ensure_publication_schema,
+    latest_publication_id,
+)
 from base.cluster.authority.peer_contract.authority import (
     AuthorityState,
     AuthorityStatus,
     authorize_agent_origin,
 )
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import PlacementLink
+from base.cluster.authority.peer_contract.placement import PlacementLink, PlacementPrefix
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
@@ -40,6 +52,8 @@ from base.cluster.authority.peer_contract.trust import (
 )
 from base.cluster.authority.peer_contract.user_origin import (
     AuthorizedUserOrigin,
+    ReadStateAction,
+    UserOriginRequest,
     UserOriginScopeError,
     verify_user_origin,
 )
@@ -137,6 +151,62 @@ class OwnerLocalWrites:
                 limit=limit,
             )
 
+    def read_route_snapshot(
+        self, target: UUID
+    ) -> tuple[ClusterTrust, PlacementPrefix, tuple[PlacementLink, ...]]:
+        with self.node.commit_gate:
+            trust = self._read_trust()
+            database = self._agent_database(target)
+            if not database.is_file():
+                raise NotCurrentOwnerError(f"no known placement for agent {target}")
+            with self._transaction(database) as conn:
+                state, chain = self._authority(target).read_placement_evidence(conn)
+            if state.placement.owner_node is None:
+                raise NotCurrentOwnerError(f"no known placement for agent {target}")
+            return trust, state.placement, chain
+
+    def update_publication_read_state(
+        self,
+        target: UUID,
+        request: UserOriginRequest,
+        body: bytes,
+        *,
+        action: ReadStateAction,
+    ) -> PublicationReadState:
+        with self.node.commit_gate:
+            trust = self._read_trust()
+            verified = verify_user_origin(
+                trust,
+                request,
+                local_node=self.node.local_node,
+                target_agent=target,
+                action=action,
+                body=body,
+            )
+            database = self._agent_database(target)
+            if not database.is_file():
+                raise NotCurrentOwnerError(f"no active local owner for agent {target}")
+            with self._transaction(database) as conn:
+                state = self._authority(target).read(conn)
+                self._require_local_head(state)
+                if state.status is AuthorityStatus.FROZEN:
+                    raise AgentFrozenError(f"agent {target} is frozen for transfer; retry later")
+                if not state.writable:
+                    raise NotCurrentOwnerError(f"no active local owner for agent {target}")
+                current = state.placement.generation
+                routed = verified.request.routed_generation
+                if routed < current:
+                    raise StaleOwnerRouteError(routed, current)
+                if routed > current:
+                    raise UnprovenFutureRouteError(routed, current)
+                return apply_read_state(
+                    conn,
+                    decode_read_state_command(verified.body),
+                    principal=verified.principal,
+                    operation_key=verified.request.operation_key,
+                    latest_delivery_id=latest_publication_id,
+                )
+
     def activate(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
         with self.node.commit_gate:
             trust = self._read_trust()
@@ -146,6 +216,8 @@ class OwnerLocalWrites:
                 authority.activate(conn, trust=trust, chain=chain)
                 install_inbox_schema(conn)
                 install_occurrence_schema(conn)
+                ensure_publication_schema(conn)
+                initialize_read_state(conn)
 
     def observe(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
         with self.node.commit_gate:
