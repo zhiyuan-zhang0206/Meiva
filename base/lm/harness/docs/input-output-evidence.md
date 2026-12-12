@@ -50,6 +50,14 @@ count. The comparison runs against the existing projection-based scanner in
   keys, incomplete scans and
   inconsistent snapshots defer adoption.
 
+The Claude reader also returns where its evidence sits
+([turn record](../claude/transcript/output_evidence.py)): the input row, the output
+row or the closing row, each named by byte offset in the CLI's record file, and
+`record_end`, the end of the last complete row of the same one read. A later or
+resumed read of the same record keeps the offsets of earlier rows. Rows of an
+earlier turn that appear after its successor input, and a trailing half row,
+leave the verdict indeterminate.
+
 A persisted-undelivered result supplies the original attempt for adoption.
 The continuation model validates an ordered, frozen cohort, a distinct stdin
 attempt and key, a timezone-aware deadline, a legal state, and the final recheck seal. The

@@ -1,9 +1,10 @@
 exports = ["lifecycle_commands.py", "lifecycle_signals.py", "restart_transition.py", "tests", "visibility.py", "workspace_generation.py", "write_lease.py"]
 
 [uses]
-"tests" = ["restart_transition.py"]
+"tests" = ["identity.py", "restart_transition.py"]
 
 [purity]
 "lifecycle_signals.py" = "strict"
 "__init__.py" = "strict"
 "restart_transition.py" = "strict"
+"identity.py" = "strict"

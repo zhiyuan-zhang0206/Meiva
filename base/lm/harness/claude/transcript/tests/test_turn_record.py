@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.output_evidence import (
+    ClaudeTurnRecord,
+    read_claude_turn_record,
+)
+from base.lm.harness.session.evidence.model import (
+    AbsentInSealedSegment,
+    ConfirmedOutput,
+    Indeterminate,
+    InputAttempt,
+    RecordBinding,
+)
+
+SESSION = "5a0c2c41-7760-4f78-b985-6f62d3a92a8b"
+FIXTURE = Path(__file__).parent / "fixtures" / "subagents" / "main.jsonl"
+INPUT_A = "72114e33-0b94-4916-a88f-eaaced41f575"
+INPUT_B = "4d8f3a3a-7b81-49f4-8ef0-8230573eae08"
+ANSWER_A = "e82f6b4f-223e-4bbd-855f-3ac033c1c634"
+BUDGET = 1024 * 1024
+
+
+def _attempt(key: str) -> InputAttempt:
+    return InputAttempt(RecordBinding("binding-1", SESSION, 1), f"attempt-{key}", key)
+
+
+def _rows(first: int, stop: int) -> list[bytes]:
+    lines = FIXTURE.read_bytes().splitlines()[21:28]
+    chosen = lines[first - 21 : stop - 21]
+    return [
+        line.replace(INPUT_A.encode(), key_uuid("A").encode()).replace(
+            INPUT_B.encode(), key_uuid("B").encode()
+        )
+        for line in chosen
+    ]
+
+
+def _write(path: Path, rows: list[bytes]) -> None:
+    _ = path.write_bytes(b"".join(row + b"\n" for row in rows))
+
+
+def _read(path: Path, key: str) -> ClaudeTurnRecord:
+    return read_claude_turn_record(path, _attempt(key), max_bytes=BUDGET)
+
+
+def _row_at(path: Path, offset: int, end: int) -> dict[str, object]:
+    return json.loads(path.read_bytes()[offset:end])
+
+
+def test_one_read_names_the_input_and_output_rows(tmp_path: Path) -> None:
+    path = tmp_path / f"{SESSION}.jsonl"
+    _write(path, _rows(21, 26))
+    record = _read(path, "A")
+    assert isinstance(record.reconciled.output, ConfirmedOutput)
+    assert record.reconciled.output.output_key == f"claude:{ANSWER_A}"
+    assert record.input_row is not None and record.output_row is not None
+    assert _row_at(path, record.input_row.offset, record.input_row.end)["uuid"] == key_uuid("A")
+    assert _row_at(path, record.output_row.offset, record.output_row.end)["uuid"] == ANSWER_A
+    assert record.record_end == path.stat().st_size
+
+
+def test_resume_keeps_the_earlier_turn_evidence_and_adds_the_successor(tmp_path: Path) -> None:
+    path = tmp_path / f"{SESSION}.jsonl"
+    _write(path, _rows(21, 26))
+    before = _read(path, "A")
+    _write(path, _rows(21, 28))
+    after = _read(path, "A")
+    assert after.reconciled == before.reconciled
+    assert (after.input_row, after.output_row) == (before.input_row, before.output_row)
+    assert (
+        after.record_end
+        > before.record_end
+        == path.stat().st_size - len(b"".join(_rows(26, 28))) - 2
+    )
+    successor = _read(path, "B")
+    assert isinstance(successor.reconciled.output, ConfirmedOutput)
+    assert successor.input_row is not None and successor.input_row.offset >= before.record_end
+
+
+def test_a_late_row_of_the_first_turn_leaves_it_ambiguous(tmp_path: Path) -> None:
+    path = tmp_path / f"{SESSION}.jsonl"
+    rows = _rows(21, 28)
+    late = json.loads(rows[3])
+    late["uuid"] = "late-block"
+    late["parentUuid"] = ANSWER_A
+    _write(path, [*rows, json.dumps(late).encode()])
+    record = _read(path, "A")
+    assert record.reconciled.output == Indeterminate("ambiguous")
+    assert record.output_row is None and record.cut_row is None
+    assert record.input_row is not None
+
+
+@pytest.mark.parametrize("cut", [1, 40])
+def test_a_half_row_after_a_crash_is_unsealed_not_absent(tmp_path: Path, cut: int) -> None:
+    path = tmp_path / f"{SESSION}.jsonl"
+    rows = _rows(21, 28)
+    _ = path.write_bytes(b"".join(row + b"\n" for row in rows[:5]) + rows[5][:cut])
+    record = _read(path, "A")
+    assert record.reconciled.output == Indeterminate("unsealed")
+    assert record.reconciled.delivery == "unknown"
+    assert (record.input_row, record.output_row, record.cut_row, record.record_end) == (
+        None,
+        None,
+        None,
+        0,
+    )
+
+
+def _row(kind: str, uuid: str, parent: str | None, **fields: object) -> dict[str, object]:
+    return {
+        "type": kind,
+        "uuid": uuid,
+        "parentUuid": parent,
+        "sessionId": SESSION,
+        "timestamp": "2026-12-12T00:00:00.000Z",
+        "isSidechain": False,
+        **fields,
+    }
+
+
+def _write_dicts(path: Path, rows: list[dict[str, object]]) -> None:
+    _write(path, [json.dumps(row).encode() for row in rows])
+
+
+def _input_row(key: str, parent: str | None) -> dict[str, object]:
+    return _row("user", key_uuid(key), parent, message={"role": "user", "content": key})
+
+
+def test_proven_absence_names_the_closing_row(tmp_path: Path) -> None:
+    path = tmp_path / f"{SESSION}.jsonl"
+    seal = _row(
+        "assistant",
+        "seal",
+        key_uuid("A"),
+        message={
+            "role": "assistant",
+            "id": "msg-1",
+            "stop_reason": "end_turn",
+            "content": [{"type": "thinking"}],
+        },
+    )
+    _write_dicts(path, [_input_row("A", None), seal, _input_row("B", "seal")])
+    record = _read(path, "A")
+    assert isinstance(record.reconciled.output, AbsentInSealedSegment)
+    assert record.cut_row is not None and record.output_row is None
+    assert _row_at(path, record.cut_row.offset, record.cut_row.end)["uuid"] == "seal"
+
+
+def test_multi_block_row_output_names_the_row(tmp_path: Path) -> None:
+    path = tmp_path / f"{SESSION}.jsonl"
+    message = {
+        "role": "assistant",
+        "id": "msg-1",
+        "stop_reason": "end_turn",
+        "content": [{"type": "thinking"}, {"type": "text", "text": "answer"}],
+    }
+    _write_dicts(
+        path, [_input_row("A", None), _row("assistant", "both", key_uuid("A"), message=message)]
+    )
+    record = _read(path, "A")
+    assert isinstance(record.reconciled.output, ConfirmedOutput)
+    assert record.reconciled.output.output_key == "claude:both:1"
+    assert record.output_row is not None and record.cut_row is None
+    assert _row_at(path, record.output_row.offset, record.output_row.end)["uuid"] == "both"
