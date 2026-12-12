@@ -41,7 +41,7 @@ def verify_write_connection(readback: Mapping[str, object], *, darwin: bool) -> 
 
 
 @contextmanager
-def write_transaction(
+def _write_connection(
     database: Path, *, darwin: bool, timeout_s: float
 ) -> Generator[sqlite3.Connection]:
     verify_sqlite_version(sqlite3.sqlite_version_info)
@@ -57,9 +57,31 @@ def write_transaction(
                         f"PRAGMA {name} returned an invalid readback"
                     )
         verify_write_connection(readback, darwin=darwin)
+        yield conn
+
+
+@contextmanager
+def write_transaction(
+    database: Path, *, darwin: bool, timeout_s: float
+) -> Generator[sqlite3.Connection]:
+    with _write_connection(database, darwin=darwin, timeout_s=timeout_s) as conn:
         _ = conn.execute("BEGIN IMMEDIATE")
         yield conn
         _ = conn.execute("COMMIT")
+
+
+def backup_to(
+    snapshot: sqlite3.Connection, database: Path, *, darwin: bool, timeout_s: float
+) -> None:
+    if not snapshot.in_transaction:
+        raise WriteConnectionRejectedError("a backup requires an open read transaction")
+    with _write_connection(database, darwin=darwin, timeout_s=timeout_s) as destination:
+        snapshot.backup(destination, progress=_reject_backup_contention)
+
+
+def _reject_backup_contention(status: int, _remaining: int, _total: int) -> None:
+    if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        raise WriteConnectionRejectedError("SQLite backup could not obtain its transaction locks")
 
 
 @contextmanager
