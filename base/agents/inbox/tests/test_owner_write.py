@@ -62,6 +62,18 @@ def test_same_key_from_another_principal_is_a_separate_operation() -> None:
     assert writer.accept(_request(principal="user:u2")).inserted
 
 
+def test_inbox_operation_identity_uses_authenticated_scope_and_key() -> None:
+    receipt = _writer().accept(_request()).receipt
+    changed_scope = (
+        replace(receipt, agent=uuid.UUID("01939f3e-7c1a-7d4b-8a52-3f1c9e0b6a12")),
+        replace(receipt, principal=OriginPrincipal("user:u2")),
+        replace(receipt, operation_key=OperationKey("op-2")),
+    )
+    assert len({r.inbox_operation_id for r in (receipt, *changed_scope)}) == 4
+    moved = replace(receipt, generation=2, inbox_id=19)
+    assert moved.inbox_operation_id == receipt.inbox_operation_id
+
+
 def test_key_reuse_with_different_content_is_rejected() -> None:
     writer = _writer()
     _ = writer.accept(_request())

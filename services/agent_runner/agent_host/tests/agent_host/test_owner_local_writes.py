@@ -23,6 +23,7 @@ from base.agents.inbox.owner_write import (
     UnprovenFutureRouteError,
     WrongTargetError,
 )
+from base.agents.inbox.sqlite_store import read_inbound_fact, read_inbound_facts
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -183,6 +184,17 @@ def test_signed_inbound_wakes_after_commit_and_replays(tmp_path: Path) -> None:
     replay = _accept(host)
     assert first.inserted and not replay.inserted and first.receipt == replay.receipt
     assert isinstance(host.waker, _Wake) and host.waker.calls == [AGENT, AGENT]
+    with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
+        assert conn.execute("SELECT inbox_operation_id FROM owner_inbox_receipts").fetchone() == (
+            first.receipt.inbox_operation_id,
+        )
+        (fact,) = read_inbound_facts(conn, AGENT, after_id=0, limit=1)
+        assert fact.receipt == first.receipt and fact.content == "hello from another runner"
+        assert read_inbound_fact(conn, AGENT, first.receipt.inbox_id) == fact
+        assert read_inbound_fact(conn, AGENT, first.receipt.inbox_id + 1) is None
+        assert read_inbound_facts(conn, AGENT, after_id=first.receipt.inbox_id, limit=1) == []
+        with pytest.raises(ValueError, match="identity does not match"):
+            _ = read_inbound_fact(conn, OTHER_AGENT, first.receipt.inbox_id)
     body = _body()
     envelope = signed_request(agent=OTHER_AGENT, body=body)
     with pytest.raises(InvalidSignatureError):
@@ -306,6 +318,9 @@ def test_handoff_replays_on_new_local_head_and_keeps_terminal_occurrence(tmp_pat
     new.activate(AGENT, chain)
     replay = _accept(new)
     assert replay.receipt == original and not replay.inserted
+    with write_transaction(_datapath(new_path), darwin=False, timeout_s=0) as conn:
+        fact = read_inbound_fact(conn, AGENT, original.inbox_id)
+        assert fact is not None and fact.receipt.inbox_operation_id == original.inbox_operation_id
     repeated = new.claim_occurrence(AGENT, key)
     assert repeated.decision.reason is ClaimRejectionReason.ALREADY_COMPLETED
     stale = new.transition_occurrence(AGENT, key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN)
