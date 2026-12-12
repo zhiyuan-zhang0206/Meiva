@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from base.lm.harness.claude.transcript.parse import ParseState, parse_row
 from base.lm.harness.claude.transcript.window import EntryParser
 from base.lm.harness.session.transcript.entries import Anomaly, AnomalyKind, Order
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
@@ -41,3 +42,13 @@ def test_the_same_kind_of_another_cli_is_a_kind_of_its_own(loguru_records: LogRe
         unread.report(cli, anomaly)
     said = loguru_records.extras(event="harness_record_row_unread")
     assert [extra["cli"] for extra in said] == ["Claude Code", "Codex"]
+
+
+def test_the_cli_2_1_346_route_row_is_bookkeeping_not_an_unknown_kind() -> None:
+    row = {
+        "type": "api-request-route",
+        "provider": "anthropic",
+        "credential": "login",
+        "sessionId": "5a0c2c41-7760-4f78-b985-6f62d3a92a8b",
+    }
+    assert parse_row(ParseState(), row, line=0)[1] == ()

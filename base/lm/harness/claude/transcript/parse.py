@@ -73,6 +73,7 @@ _BOOKKEEPING = frozenset(
         "api-request",
         "api-request-shape",
         "api-request-blob",
+        "api-request-route",
     }
 )
 _CONTEXT_ATTACHMENTS = frozenset(
