@@ -11,6 +11,7 @@ from base.agents.to_user.delivery.read_state import (
     ReadStateCommand,
     ReadStateOperationConflictError,
     apply_read_state,
+    import_seen_position,
     initialize_read_state,
     read_state,
 )
@@ -108,3 +109,30 @@ def test_rejected_receipt_rolls_back_even_if_outer_transaction_commits(tmp_path:
         _ = conn.execute("DROP TRIGGER fail_receipt")
         assert apply(conn, MarkManualUnread(), "mark") == PublicationReadState(0, 1)
         assert apply(conn, MarkManualUnread(), "mark") == PublicationReadState(0, 1)
+
+
+@pytest.mark.parametrize("old_seen_id", [0, 4])
+def test_import_preserves_an_old_cursor_and_checks_its_durable_upper_bound(
+    tmp_path: Path, old_seen_id: int
+) -> None:
+    database = tmp_path / "agent.db"
+
+    def latest(conn: sqlite3.Connection) -> int:
+        assert conn.in_transaction
+        return 5
+
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        with pytest.raises(ValueError, match="newest delivery"):
+            import_seen_position(conn, seen_id=6, latest_delivery_id=latest)
+        import_seen_position(conn, seen_id=old_seen_id, latest_delivery_id=latest)
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        import_seen_position(conn, seen_id=old_seen_id, latest_delivery_id=latest)
+        with pytest.raises(ReadStateOperationConflictError, match="conflicts"):
+            import_seen_position(conn, seen_id=1, latest_delivery_id=latest)
+        assert read_state(conn) == PublicationReadState(old_seen_id, None)
+        assert apply(conn, MarkManualUnread(), "first-mark") == PublicationReadState(old_seen_id, 1)
+        assert apply(conn, ClearManualUnread(1), "open") == PublicationReadState(old_seen_id, None)
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        with pytest.raises(ReadStateOperationConflictError, match="owner operation receipts"):
+            import_seen_position(conn, seen_id=old_seen_id, latest_delivery_id=latest)
+        assert read_state(conn) == PublicationReadState(old_seen_id, None)

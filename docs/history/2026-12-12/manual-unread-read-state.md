@@ -19,3 +19,13 @@ current attention state. The separate marker keeps the delivery and
 notification accounting tied to real messages.
 
 [Sidebar offline presentation](sidebar-offline-presentation.md)
+
+
+## Importing previous read positions
+
+An offline import retains the old cursor because it retains the publication
+IDs it refers to. Reusing the existing reader scope prevents a migration from
+bringing back old notifications. Seed the cursor in the same staging
+transaction as the publication import, before activation. The first manual
+marker starts at generation one. An import retry accepts the identical cursor
+before owner operations begin and rejects conflicting or live state.

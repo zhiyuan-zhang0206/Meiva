@@ -63,6 +63,32 @@ def initialize_read_state(conn: sqlite3.Connection) -> None:
     )
 
 
+def import_seen_position(
+    conn: sqlite3.Connection, *, seen_id: int, latest_delivery_id: LatestDeliveryId
+) -> None:
+    if not conn.in_transaction:
+        raise RuntimeError("read state import requires the staging transaction")
+    if not 0 <= seen_id <= latest_delivery_id(conn):
+        raise ValueError("imported seen position must be within the agent's newest delivery")
+
+    initialize_read_state(conn)
+    if conn.execute("SELECT 1 FROM publication_read_receipts LIMIT 1").fetchone() is not None:
+        raise ReadStateOperationConflictError("read state already has owner operation receipts")
+    cursor = conn.execute("SELECT seen_id, manual_generation FROM publication_read_state")
+    match object_of(cursor.fetchone):
+        case None:
+            _ = conn.execute(
+                "INSERT INTO publication_read_state (singleton, seen_id) VALUES (1, ?)",
+                (seen_id,),
+            )
+        case (int() as stored, 0) if stored == seen_id:
+            return
+        case _:
+            raise ReadStateOperationConflictError(
+                "imported seen position conflicts with read state"
+            )
+
+
 def read_state(conn: sqlite3.Connection) -> PublicationReadState:
     row = conn.execute(
         "SELECT seen_id, CASE WHEN manual_unread = 1 THEN manual_generation END "
