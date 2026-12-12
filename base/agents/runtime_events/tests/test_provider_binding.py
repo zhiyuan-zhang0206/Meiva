@@ -12,6 +12,7 @@ from base.agents.runtime_events.provider_binding import (
     UnsupportedHarnessError,
     ensure_binding_schema,
     import_record_binding,
+    list_record_binding_ids,
     read_record_binding,
     verify_record_binding,
 )
@@ -308,3 +309,13 @@ def test_a_link_swapped_in_after_the_first_read_is_never_followed(
     assert verify_record_binding(
         home, WORKSPACE, stored, max_bytes=1 << 20, read_span=read_then_swap
     ).ok
+
+
+def test_the_binding_inventory_lists_every_stored_binding(conn: sqlite3.Connection) -> None:
+    assert list_record_binding_ids(conn) == ()
+    lines = _lines()
+    other = UUID("0198c1a0-0000-7000-8000-000000000002")
+    _ = import_record_binding(conn, _batch(lines), start_anchor=START)
+    second = _batch(lines).model_copy(update={"binding_id": other})
+    _ = import_record_binding(conn, second, start_anchor=START)
+    assert list_record_binding_ids(conn) == (BINDING, other)

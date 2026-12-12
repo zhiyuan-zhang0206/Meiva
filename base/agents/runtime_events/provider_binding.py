@@ -30,6 +30,7 @@ _INSERT_HEADER: Final = (
     "binding_revision, placement_revision, record_revision, floor, sealed_end, seal_anchor, "
     "start_anchor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
 )
+_SELECT_IDS: Final = "SELECT binding_id FROM provider_record_bindings ORDER BY binding_id"
 _SELECT_LOCATORS: Final = (
     'SELECT seq, source_key, start, "end", block, anchor FROM provider_record_locators '
     "WHERE binding_id = ? ORDER BY start, seq"
@@ -203,6 +204,19 @@ def read_record_binding(conn: sqlite3.Connection, binding_id: UUID) -> StoredBin
         return None
     rows = object_sequence(conn.execute(_SELECT_LOCATORS, (str(binding_id),)).fetchall())
     return _stored(header, rows)
+
+
+def list_record_binding_ids(conn: sqlite3.Connection) -> tuple[UUID, ...]:
+    rows = object_sequence(conn.execute(_SELECT_IDS).fetchall())
+    return tuple(UUID(_binding_id(row)) for row in rows)
+
+
+def _binding_id(row: object) -> str:
+    match row:
+        case (str() as binding_id,):
+            return binding_id
+        case _:
+            raise ValueError("Malformed provider binding id row")
 
 
 def verify_record_binding(
