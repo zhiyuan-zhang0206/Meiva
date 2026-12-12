@@ -89,7 +89,7 @@ def _reject_constant(value: str) -> JsonValue:
     raise CutError(f"invalid JSON constant {value}")
 
 
-def _object(raw: bytes) -> dict[str, JsonValue]:
+def decode_json_object(raw: bytes) -> dict[str, JsonValue]:
     return _OBJECT.validate_python(
         json.loads(
             raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant
@@ -99,7 +99,7 @@ def _object(raw: bytes) -> dict[str, JsonValue]:
 
 
 def _row(raw: bytes) -> Row:
-    document = _object(raw)
+    document = decode_json_object(raw)
     table = document.get("table")
     values = document.get("row")
     if (
@@ -129,7 +129,7 @@ def _row(raw: bytes) -> Row:
 
 
 def _header(raw: bytes) -> tuple[UUID, str, dict[str, int]]:
-    header = _object(raw)
+    header = decode_json_object(raw)
     snapshot = header.get("snapshot")
     namespace = header.get("source_namespace")
     counts = header.get("counts")

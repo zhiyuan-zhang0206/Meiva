@@ -20,7 +20,19 @@ from base.agents.to_user.delivery.sqlite_store import (
     latest_publication_id,
     read_publications,
 )
+from base.cluster.authority.peer_contract.authority import AuthorityStatus
+from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
+from base.cluster.authority.peer_contract.tests.signing import (
+    CLUSTER,
+    KEYS,
+    OTHER_AGENT,
+    public_key,
+    signed_link,
+    signed_membership,
+    verify_document,
+)
+from base.cluster.authority.peer_contract.trust import OPERATOR, ClusterTrust
 from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
 from base.host.atomic_io import fsync_parent
 from scripts.data_plane_ops.authority_conversion.__main__ import main, preflight
@@ -377,7 +389,14 @@ def test_preflight_preserves_the_last_extendable_publication_id(tmp_path: Path) 
     assert manifest["tables"]["agent_publications"]["rows"][0]["key"] == [publication_id]
 
 
-def _stage(tmp_path: Path, content: bytes, *, node: str = "test-node") -> int:
+def _stage(
+    tmp_path: Path,
+    content: bytes,
+    *,
+    node: str = "test-node",
+    cluster: str = "test-cluster",
+    placement: list[str] | None = None,
+) -> int:
     source = tmp_path / "source.ndjson"
     _ = source.write_bytes(content)
     return main(
@@ -389,9 +408,10 @@ def _stage(tmp_path: Path, content: bytes, *, node: str = "test-node") -> int:
             str(tmp_path / "staging"),
             "--stage-publications",
             "--cluster-id",
-            "test-cluster",
+            cluster,
             "--local-node",
             node,
+            *(placement or []),
         ]
     )
 
@@ -538,3 +558,171 @@ def test_staged_empty_ledger_has_zero_seen_and_no_manual_marker(tmp_path: Path) 
         assert latest_publication_id(conn) == 0
         assert read_state(conn).seen_id == 0
         assert read_state(conn).manual_unread_revision is None
+
+
+def _write_signed_pair(path: Path, payload: bytes, signature: bytes) -> None:
+    _ = path.with_suffix(".json").write_bytes(payload)
+    _ = path.with_suffix(".sig").write_bytes(signature)
+
+
+def _placement_fixture(
+    tmp_path: Path, content: bytes, *, fault: str = ""
+) -> tuple[list[str], ClusterTrust]:
+    source_digest = sha256(content).hexdigest()
+    _, _, preflight = _run(tmp_path, content, staging="identity-preview")
+    agent = UUID(preflight["agents"][0]["agent_uuid"])
+    evidence = tmp_path / "evidence"
+    membership = evidence / "membership"
+    membership.mkdir(parents=True)
+    (evidence / "origins").mkdir()
+    genesis = signed_membership()
+    initial = verify_document(genesis).revision
+    current = signed_membership(version=2, previous=initial)
+    trust = verify_document(current, held=initial)
+    supplied = current
+    if fault == "membership_head":
+        supplied = signed_membership(version=2, previous=initial, revoked=frozenset({"air"}))
+    _write_signed_pair(membership / "1", genesis.signing_bytes(), genesis.signature)
+    _write_signed_pair(membership / "2", supplied.signing_bytes(), supplied.signature)
+    owner = "air" if fault == "owner" else "mini"
+    kind = LinkKind.BIRTH if fault == "kind" else LinkKind.ORIGIN
+    origin = signed_link(
+        index=0,
+        owner=owner,
+        kind=kind,
+        previous=None,
+        signer=OPERATOR,
+        agent=OTHER_AGENT if fault == "uuid" else agent,
+    )
+    signature = b"x" * 64 if fault == "signature" else origin.signature
+    _write_signed_pair(evidence / "origins" / str(agent), origin.signing_bytes(), signature)
+    plan = tmp_path / "reviewed-placement.json"
+    keys: dict[str, object] = {
+        "version": 1,
+        "source_sha256": source_digest,
+        "cluster_id": CLUSTER,
+        "operator_public_key": public_key(KEYS["operator"]).hex(),
+        "genesis_digest": initial.digest,
+        "membership_version": trust.revision.version,
+        "membership_digest": trust.revision.digest,
+        "owners": [{"alias": 9 if fault == "alias" else 1, "owner_node": "mini"}],
+    }
+    raw = json.dumps(keys).encode()
+    _ = plan.write_bytes(raw)
+    pinned = "0" * 64 if fault == "plan_digest" else sha256(raw).hexdigest()
+    return ["--placement-input", str(plan), pinned, str(evidence)], trust
+
+
+@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
+def test_signed_origin_is_replayed_without_granting_write_authority(tmp_path: Path) -> None:
+    content = _cut([_agent(1), _publication(7, content="legacy reply")])
+    placement, _ = _placement_fixture(tmp_path, content)
+    assert _stage(tmp_path, content, node="mini", cluster=CLUSTER, placement=placement) == 0
+    database, agent = _agent_db(tmp_path, 1)
+    store = AgentAuthorityStore(CLUSTER, agent, "mini")
+    receipt = tmp_path / "staging/publication-stage/receipt.json"
+    before = receipt.read_bytes()
+    evidence_path = tmp_path / "evidence/origins" / str(agent)
+    payload = evidence_path.with_suffix(".json").read_bytes()
+    signature = evidence_path.with_suffix(".sig").read_bytes()
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        state, chain = store.read_placement_evidence(conn)
+        assert state.status is AuthorityStatus.RELINQUISHED
+        assert not state.writable
+        assert chain[0].generation == 0
+        assert (chain[0].signing_bytes(), chain[0].signature) == (payload, signature)
+        assert latest_publication_id(conn) == 7
+    assert _stage(tmp_path, content, node="mini", cluster=CLUSTER, placement=placement) == 0
+    assert receipt.read_bytes() == before
+    assert (
+        json.loads(before)["agents"][0]["origin_evidence_sha256"]
+        == sha256(payload + signature).hexdigest()
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", ["alias", "owner", "uuid", "kind", "signature", "plan_digest", "membership_head"]
+)
+def test_origin_preflight_rejects_before_creating_target(tmp_path: Path, fault: str) -> None:
+    content = _cut([_agent(1)])
+    placement, _ = _placement_fixture(tmp_path, content, fault=fault)
+    with pytest.raises(SystemExit) as rejected:
+        _stage(tmp_path, content, node="mini", cluster=CLUSTER, placement=placement)
+    assert rejected.value.code == 2
+    assert not (tmp_path / "staging").exists()
+
+
+@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
+@pytest.mark.parametrize("status", [AuthorityStatus.ACTIVE, AuthorityStatus.FROZEN])
+def test_origin_retry_preserves_existing_authority(tmp_path: Path, status: AuthorityStatus) -> None:
+    content = _cut([_agent(1)])
+    placement, trust = _placement_fixture(tmp_path, content)
+    assert _stage(tmp_path, content, node="mini", cluster=CLUSTER, placement=placement) == 0
+    database, agent = _agent_db(tmp_path, 1)
+    store = AgentAuthorityStore(CLUSTER, agent, "mini")
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        _, chain = store.read_placement_evidence(conn)
+        store.activate(conn, trust=trust, chain=chain)
+        if status is AuthorityStatus.FROZEN:
+            store.freeze_for_transfer(conn)
+    with pytest.raises(SystemExit) as rejected:
+        _stage(tmp_path, content, node="mini", cluster=CLUSTER, placement=placement)
+    assert rejected.value.code == 2
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        assert store.read(conn).status is status
+
+
+@pytest.mark.skipif(sqlite_version_info < MIN_SQLITE_VERSION, reason="requires writer SQLite pin")
+def test_seen_conflict_rolls_back_the_signed_origin(tmp_path: Path) -> None:
+    content = _cut(
+        [
+            _agent(1),
+            _publication(7, content="legacy reply"),
+            _pg_row("agent_publication_seen", agent_id=1, seen_id=3),
+        ]
+    )
+    placement, _ = _placement_fixture(tmp_path, content)
+    _ = _run(tmp_path, content)
+    database, _ = _agent_db(tmp_path, 1)
+    database.parent.mkdir(parents=True)
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        ensure_publication_schema(conn)
+        import_seen_position(conn, seen_id=0, latest_delivery_id=latest_publication_id)
+    with pytest.raises(SystemExit) as rejected:
+        _stage(tmp_path, content, node="mini", cluster=CLUSTER, placement=placement)
+    assert rejected.value.code == 2
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        assert (
+            conn.execute("SELECT 1 FROM sqlite_schema WHERE name = 'placement_link'").fetchone()
+            is None
+        )
+        assert latest_publication_id(conn) == 0
+    assert not (tmp_path / "staging/publication-stage/receipt.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("key", "duplicate_value", "valid_value"),
+    [("membership_version", 1, 2), ("owner_node", "air", "mini")],
+)
+def test_origin_plan_rejects_matching_hash_with_duplicate_key(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    key: str,
+    duplicate_value: int | str,
+    valid_value: int | str,
+) -> None:
+    content = _cut([_agent(1)])
+    placement, _ = _placement_fixture(tmp_path, content)
+    plan_path = Path(placement[1])
+    original = plan_path.read_bytes()
+    field = f"{json.dumps(key)}: {json.dumps(valid_value)}".encode()
+    extra = f"{json.dumps(key)}: {json.dumps(duplicate_value)}, ".encode()
+    assert original.count(field) == 1
+    ambiguous = original.replace(field, extra + field, 1)
+    _ = plan_path.write_bytes(ambiguous)
+    placement[2] = sha256(ambiguous).hexdigest()
+    with pytest.raises(SystemExit) as rejected:
+        _stage(tmp_path, content, node="mini", cluster=CLUSTER, placement=placement)
+    assert rejected.value.code == 2
+    assert f"duplicate JSON key {key!r}" in capsys.readouterr().err
+    assert not (tmp_path / "staging").exists()

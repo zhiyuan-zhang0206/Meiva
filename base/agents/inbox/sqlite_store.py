@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
 
@@ -8,12 +9,16 @@ from base.agents.inbox.owner_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
+    inbox_operation_id,
+    request_digest,
 )
-from base.host.boundary.untyped import object_of
+from base.api_contracts.runtime_event import MAX_SEQ
+from base.host.boundary.untyped import object_of, object_sequence
 
 _INBOX_SCHEMA = """
 CREATE TABLE IF NOT EXISTS owner_inbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inbox_operation_id TEXT NOT NULL UNIQUE,
     principal TEXT NOT NULL,
     kind TEXT NOT NULL,
     content TEXT NOT NULL,
@@ -27,6 +32,7 @@ CREATE TABLE IF NOT EXISTS owner_inbox_receipts (
     generation INTEGER NOT NULL CHECK (generation >= 0),
     digest TEXT NOT NULL,
     inbox_id INTEGER NOT NULL UNIQUE CHECK (inbox_id > 0),
+    inbox_operation_id TEXT NOT NULL UNIQUE,
     PRIMARY KEY (principal, operation_key)
 ) STRICT, WITHOUT ROWID
 """
@@ -40,47 +46,173 @@ def install_inbox_schema(conn: Connection) -> None:
 def read_receipt(
     conn: Connection, agent: UUID, principal: OriginPrincipal, operation_key: OperationKey
 ) -> DeliveryReceipt | None:
+    operation_id = inbox_operation_id(agent, principal, operation_key)
     query = conn.execute(
         """
-        SELECT generation, digest, inbox_id
-        FROM owner_inbox_receipts
-        WHERE principal = ? AND operation_key = ?
+        WITH inbox_ids(id) AS (
+            SELECT inbox_id FROM owner_inbox_receipts WHERE principal = ? AND operation_key = ?
+            UNION
+            SELECT id FROM owner_inbox WHERE inbox_operation_id = ?
+        )
+        SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
+               receipts.generation, receipts.digest, receipts.inbox_operation_id,
+               inbox.principal, inbox.inbox_operation_id,
+               inbox.kind, inbox.content, inbox.payload_json
+        FROM inbox_ids
+        LEFT JOIN owner_inbox AS inbox ON inbox.id = inbox_ids.id
+        LEFT JOIN owner_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
         """,
-        (principal.value, operation_key.value),
+        (principal.value, operation_key.value, operation_id),
     )
-    match object_of(query.fetchone):
-        case None:
+    match object_sequence(query.fetchall()):
+        case []:
             return None
-        case (int() as generation, str() as digest, int() as inbox_id):
-            return DeliveryReceipt(agent, generation, principal, operation_key, digest, inbox_id)
+        case [row]:
+            receipt = _inbound_fact(agent, row).receipt
+            if receipt.inbox_operation_id != operation_id:
+                raise ValueError("committed inbox fact belongs to a different operation")
+            return receipt
         case _:
-            raise ValueError("invalid owner inbox receipt row")
+            raise ValueError("inbox operation has conflicting committed rows")
 
 
 def insert_inbound(
     conn: Connection, request: InboundRequest, *, generation: int, digest: str
 ) -> DeliveryReceipt:
+    operation_id = inbox_operation_id(request.agent, request.principal, request.operation_key)
     query = conn.execute(
         """
-        INSERT INTO owner_inbox (principal, kind, content, payload_json)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO owner_inbox (inbox_operation_id, principal, kind, content, payload_json)
+        VALUES (?, ?, ?, ?, ?)
         RETURNING id
         """,
-        (request.principal.value, request.kind, request.content, request.payload_json),
+        (
+            operation_id,
+            request.principal.value,
+            request.kind,
+            request.content,
+            request.payload_json,
+        ),
     )
     match object_of(query.fetchone):
         case (int() as inbox_id,):
             pass
         case _:
             raise RuntimeError("owner inbox insert did not return an id")
+    receipt = DeliveryReceipt(
+        request.agent, generation, request.principal, request.operation_key, digest, inbox_id
+    )
     _ = conn.execute(
         """
         INSERT INTO owner_inbox_receipts
-            (principal, operation_key, generation, digest, inbox_id)
-        VALUES (?, ?, ?, ?, ?)
+            (principal, operation_key, generation, digest, inbox_id, inbox_operation_id)
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
-        (request.principal.value, request.operation_key.value, generation, digest, inbox_id),
+        (
+            request.principal.value,
+            request.operation_key.value,
+            generation,
+            digest,
+            inbox_id,
+            operation_id,
+        ),
     )
-    return DeliveryReceipt(
-        request.agent, generation, request.principal, request.operation_key, digest, inbox_id
+    return receipt
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerInboundFact:
+    receipt: DeliveryReceipt
+    kind: str
+    content: str
+    payload_json: str | None
+
+
+def read_inbound_facts(
+    conn: Connection, agent: UUID, *, after_id: int, limit: int
+) -> list[OwnerInboundFact]:
+    if (
+        type(after_id) is not int
+        or not 0 <= after_id <= MAX_SEQ
+        or type(limit) is not int
+        or not 0 < limit <= MAX_SEQ
+    ):
+        raise ValueError("invalid inbox facts page")
+    return _read_inbound_facts(conn, agent, after_id=after_id, through_id=MAX_SEQ, limit=limit)
+
+
+def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> OwnerInboundFact | None:
+    if type(inbox_id) is not int or not 0 < inbox_id <= MAX_SEQ:
+        raise ValueError("invalid numeric inbox cursor")
+    rows = _read_inbound_facts(conn, agent, after_id=inbox_id - 1, through_id=inbox_id, limit=1)
+    return rows[0] if rows else None
+
+
+def _read_inbound_facts(
+    conn: Connection, agent: UUID, *, after_id: int, through_id: int, limit: int
+) -> list[OwnerInboundFact]:
+    if not conn.in_transaction:
+        raise RuntimeError("inbox facts must share the owner snapshot transaction")
+    rows = conn.execute(
+        """
+        WITH input_ids(id) AS (
+            SELECT id FROM owner_inbox
+            WHERE id > ? AND id <= ? ORDER BY id LIMIT ?
+        ), receipt_ids(id) AS (
+            SELECT inbox_id FROM owner_inbox_receipts
+            WHERE inbox_id > ? AND inbox_id <= ? ORDER BY inbox_id LIMIT ?
+        ), inbox_ids(id) AS (
+            SELECT id FROM input_ids
+            UNION
+            SELECT id FROM receipt_ids
+            ORDER BY id LIMIT ?
+        )
+        SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
+               receipts.generation, receipts.digest, receipts.inbox_operation_id,
+               inbox.principal, inbox.inbox_operation_id,
+               inbox.kind, inbox.content, inbox.payload_json
+        FROM inbox_ids
+        LEFT JOIN owner_inbox AS inbox ON inbox.id = inbox_ids.id
+        LEFT JOIN owner_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
+        ORDER BY inbox_ids.id
+        """,
+        (after_id, through_id, limit, after_id, through_id, limit, limit),
     )
+    return [_inbound_fact(agent, row) for row in object_sequence(rows.fetchall())]
+
+
+def _inbound_fact(agent: UUID, row: object) -> OwnerInboundFact:
+    match row:
+        case (
+            int() as inbox_id,
+            str() as principal,
+            str() as key,
+            int() as generation,
+            str() as digest,
+            str() as operation_id,
+            str() as inbox_principal,
+            str() as inbox_identity,
+            str() as kind,
+            str() as content,
+            (str() | None) as payload,
+        ):
+            receipt = DeliveryReceipt(
+                agent,
+                generation,
+                OriginPrincipal(principal),
+                OperationKey(key),
+                digest,
+                inbox_id,
+            )
+            if receipt.inbox_operation_id != operation_id or operation_id != inbox_identity:
+                raise ValueError("stored inbox operation identity does not match its receipt")
+            if inbox_principal != principal:
+                raise ValueError("stored inbox principal does not match its receipt")
+            request = InboundRequest(
+                agent, generation, receipt.principal, receipt.operation_key, kind, content, payload
+            )
+            if request_digest(request) != digest:
+                raise ValueError("stored inbox request digest does not match its receipt")
+            return OwnerInboundFact(receipt, kind, content, payload)
+        case _:
+            raise ValueError("incomplete or malformed committed inbox and receipt pair")
