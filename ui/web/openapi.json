@@ -7262,18 +7262,6 @@
             "title": "Has Unread User Messages",
             "default": false
           },
-          "manual_unread_revision": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[1-9][0-9]{0,18}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Manual Unread Revision"
-          },
           "harness_exit_code": {
             "anyOf": [
               {
@@ -7296,6 +7284,30 @@
               }
             ],
             "title": "Harness Exit At"
+          },
+          "agent_uuid": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Uuid"
+          },
+          "manual_unread_revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Unread Revision"
           }
         },
         "type": "object",
@@ -7559,18 +7571,6 @@
             "type": "boolean",
             "title": "Has Unread User Messages",
             "default": false
-          },
-          "manual_unread_revision": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[1-9][0-9]{0,18}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Manual Unread Revision"
           },
           "harness_exit_code": {
             "anyOf": [
@@ -8139,6 +8139,20 @@
             },
             "type": "array",
             "title": "Ancestors"
+          },
+          "nodes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/RosterNodeState"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nodes"
           }
         },
         "type": "object",
@@ -14212,6 +14226,31 @@
         ],
         "title": "RetryLaunchRequest",
         "description": "One deliberate retry of the attempt the caller actually observed."
+      },
+      "RosterNodeState": {
+        "properties": {
+          "watermark": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watermark"
+          },
+          "liveness_state": {
+            "$ref": "#/components/schemas/LivenessState"
+          }
+        },
+        "type": "object",
+        "required": [
+          "watermark",
+          "liveness_state"
+        ],
+        "title": "RosterNodeState"
       },
       "RuntimeAttachmentBody": {
         "properties": {

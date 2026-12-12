@@ -38,6 +38,11 @@ from base.cluster.authority.peer_contract.trust import (
     PeerRequest,
     authenticate_peer,
 )
+from base.cluster.authority.peer_contract.user_origin import (
+    AuthorizedUserOrigin,
+    UserOriginScopeError,
+    verify_user_origin,
+)
 from base.daemon.schedules.occurrence import (
     ClaimStoreResult,
     CustodyGate,
@@ -58,6 +63,13 @@ from base.daemon.schedules.sqlite_store import (
     update_occurrence,
 )
 from base.db.sqlite.write import write_transaction
+
+from .owner_outbox import (
+    PendingPublicationReadState,
+    QueuedPublicationReadState,
+    enqueue_read_state,
+    read_pending,
+)
 
 
 class _PeerInbound(BaseModel):
@@ -92,6 +104,38 @@ class OwnerLocalWrites:
         with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
             self.node.membership.create_schema(conn)
             self.node.membership.append(conn, document)
+
+    def enqueue_publication_read_state(
+        self, proof: AuthorizedUserOrigin
+    ) -> QueuedPublicationReadState:
+        request = proof.request
+        if request.ingress_node != self.node.local_node:
+            raise UserOriginScopeError("outbox commands must originate at this node")
+        with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
+            trust = self._committed_trust(conn)
+            verified = verify_user_origin(
+                trust,
+                request,
+                local_node=request.audience_node,
+                target_agent=request.target_agent,
+                action=request.action,
+                body=proof.body,
+            )
+            return enqueue_read_state(conn, verified)
+
+    def pending_publication_read_state(
+        self, *, after_id: int = 0, limit: int
+    ) -> list[PendingPublicationReadState]:
+        with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
+            trust = self._committed_trust(conn)
+            _ = trust.require_user_read_state_ingress(self.node.local_node)
+            return read_pending(
+                conn,
+                cluster_id=trust.cluster_id,
+                ingress_node=self.node.local_node,
+                after_id=after_id,
+                limit=limit,
+            )
 
     def activate(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
         with self.node.commit_gate:
@@ -158,15 +202,31 @@ class OwnerLocalWrites:
 
     def claim_occurrence(self, agent: UUID, key: OccurrenceKey) -> ClaimStoreResult:
         with self._local_agent_transaction(agent) as (conn, state):
-            custody = self._custody(state)
-            if not custody.is_owner or custody.frozen:
-                return ClaimStoreResult(evaluate_claim(key, None, custody), None, inserted=False)
-            current = read_occurrence(conn, key)
-            decision = evaluate_claim(key, current, custody)
-            if decision.next_record is None:
-                return ClaimStoreResult(decision, current, inserted=False)
-            insert_occurrence(conn, decision.next_record)
-            return ClaimStoreResult(decision, decision.next_record, inserted=True)
+            return self._claim_occurrence(conn, key, self._custody(state))
+
+    def start_occurrence[Run](
+        self, agent: UUID, key: OccurrenceKey, *, start: Callable[[OccurrenceRecord], Run]
+    ) -> tuple[ClaimStoreResult, Run | None]:
+        with self.node.commit_gate:
+            _ = self._read_trust()
+            with self._transaction(self._agent_database(agent)) as conn:
+                state = self._authority(agent).read(conn)
+                claim = self._claim_occurrence(conn, key, self._custody(state))
+            if not claim.inserted or claim.record is None:
+                return claim, None
+            return claim, start(claim.record)
+
+    def _claim_occurrence(
+        self, conn: Connection, key: OccurrenceKey, custody: CustodyGate
+    ) -> ClaimStoreResult:
+        if not custody.is_owner or custody.frozen:
+            return ClaimStoreResult(evaluate_claim(key, None, custody), None, inserted=False)
+        current = read_occurrence(conn, key)
+        decision = evaluate_claim(key, current, custody)
+        if decision.next_record is None:
+            return ClaimStoreResult(decision, current, inserted=False)
+        insert_occurrence(conn, decision.next_record)
+        return ClaimStoreResult(decision, decision.next_record, inserted=True)
 
     def transition_occurrence(
         self, agent: UUID, key: OccurrenceKey, transition: OccurrenceTransition
@@ -238,14 +298,20 @@ class OwnerLocalWrites:
 
     def _read_trust(self) -> ClusterTrust:
         with self._transaction(self.node.node_database) as conn:
-            trust = self.node.membership.read(conn)
+            return self._committed_trust(conn)
+
+    def _committed_trust(self, conn: Connection) -> ClusterTrust:
+        trust = self.node.membership.read(conn)
         if trust is None:
             raise NotCurrentOwnerError("signed node membership has not been installed")
         _ = trust.require_active(self.node.local_node)
         return trust
 
     def _agent_database(self, agent: UUID) -> Path:
-        return self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
+        database = self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
+        if database.resolve() != database:
+            raise ValueError("agent database must belong to the locked daemon home")
+        return database
 
     def _authority(self, agent: UUID) -> AgentAuthorityStore:
         return AgentAuthorityStore(

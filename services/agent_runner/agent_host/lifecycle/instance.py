@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -11,15 +12,48 @@ from base.paths import run_dir
 
 _INSTANCE_LOCK = "agent_host.lock"
 
-__all__ = ["host_serving", "release_instance_lock", "take_instance_lock"]
+__all__ = ["HeldInstanceLock", "host_serving", "take_instance_lock"]
+
+
+class HeldInstanceLock:
+    def __init__(self, configured_home: Path) -> None:
+        self._home = configured_home.resolve()
+        runtime = run_dir(self._home)
+        if runtime.resolve() != runtime:
+            raise ValueError("agent-host run directory must belong to the canonical home")
+        self._fd: int | None = acquire_instance_lock(runtime, _INSTANCE_LOCK)
+        self._owner_mounted = False
+
+    @property
+    def home(self) -> Path:
+        return self._home
+
+    def claim_owner_home(self) -> Path:
+        if self._fd is None:
+            raise RuntimeError("owner-local mount requires a held instance lock")
+        if self._owner_mounted:
+            raise RuntimeError("owner-local writer already mounted")
+        lock_path = run_dir(self._home) / _INSTANCE_LOCK
+        held = os.fstat(self._fd)
+        current = lock_path.stat(follow_symlinks=False)
+        if not os.path.samestat(held, current):
+            raise RuntimeError("agent-host instance lock no longer matches the canonical home")
+        self._owner_mounted = True
+        return self._home
+
+    def close(self) -> None:
+        fd = self._fd
+        if fd is not None:
+            self._fd = None
+            release_instance_lock(fd)
 
 
 # meiva:note
 # One agent host serves a home. The lock on `<home>/run/agent_host.lock` lasts as long as
 # the host and its fd is never inherited by an exec child. A second host exits at once.
-def take_instance_lock(home: Path) -> int:
+def take_instance_lock(home: Path) -> HeldInstanceLock:
     try:
-        return acquire_instance_lock(run_dir(home), _INSTANCE_LOCK)
+        return HeldInstanceLock(home)
     except AlreadyRunningError as exc:
         logger.error(
             "[agent-host] {error}; another agent host is serving this home, exiting",
