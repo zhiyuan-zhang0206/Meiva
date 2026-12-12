@@ -51,3 +51,40 @@ its corresponding local session record to remain resolvable.
 Native batches read the named root checkpoint in a read-only snapshot after a
 caller-supplied manifest check proves epoch membership and the sealed extent.
 A compact boundary's legacy shape cache is independent of this read.
+
+## Staged provider history
+
+A staged external history import preserves the source binding UUID, agent and
+session identity, epoch, binding and placement revisions, and original sealed
+range. The SQLite range owns its ordered proof parts. Adjacent parts share a
+byte boundary and anchor, including spans without event locators. A single row
+with more than 128 event locators can occupy consecutive parts with the same
+seal. Event sequences and source keys remain unique across the binding.
+
+`staged_record_binding_batches` takes the staged JSONL path and locators in
+`(start, seq)` order. It scans the sealed interval in logical-byte order, checks
+the final anchor against the source cut, and checks located blocks with the
+provider's cold reader. A compressed Codex rollout keeps its decompressed
+coordinates. Codex checks the rollout's thread header and declared thread IDs,
+Claude checks declared main-session IDs, and Antigravity uses the conversation
+path or the archived binding path because its JSONL rows lack a session ID.
+The staging manifest binds the supplied path and any sidecars to the frozen
+source. Where the source locator represents a Meiva inbox item, supply the
+frozen sent-input projection to the body parser. Antigravity accepts frozen
+input-binding locations as well as the provider input ledger. Its timing
+sidecar identifies the original file inode. Preserve the sidecar as evidence
+and account for unavailable native timing after a copy to another inode.
+
+A scan uses bounded record slabs, up to 128 locators at a time, and a bounded
+preceding context window. The full interval can exceed 16 MiB. A single row
+larger than the byte budget, an invalid line, a moved boundary, an unavailable
+body, or an incoherent anchor rejects the import. The caller passes the stream
+through `import_record_bindings` in one open write transaction. Exhausting
+that stream is part of verification, and the savepoint rolls back every part
+if a late check fails. Retrying with a different range or parts conflicts.
+
+Cold reads use `read_record_binding_range` and exhaust
+`iter_record_binding_batches` to compare the staged range and all its locators.
+`read_record_binding` still reads a single part with locators. The schema
+installer upgrades legacy Claude rows in one savepoint, and the read API also
+accepts the legacy layout on a read-only connection.
