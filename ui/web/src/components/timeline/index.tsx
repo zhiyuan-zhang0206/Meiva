@@ -89,6 +89,8 @@ interface Props {
   onCancelBackgroundLoadOlder?: () => boolean;
 
   loading?: boolean;
+  catchingUp?: boolean;
+  runnerOffline?: boolean;
   maxWidthCss?: string;
   // meiva:note
   // Where a first visit opens: the first delivery past the reader's seen position once that is
@@ -120,6 +122,8 @@ export const TimelineView = memo(function TimelineView({
   onLoadOlder,
   onCancelBackgroundLoadOlder,
   loading = false,
+  catchingUp = false,
+  runnerOffline = false,
   maxWidthCss,
   reveal = DECIDED_NO_REVEAL,
   onOpeningShown,
@@ -423,7 +427,7 @@ export const TimelineView = memo(function TimelineView({
     setTurnAnnouncement(turnActive ? t("agentResponding") : t("agentResponseComplete"));
   }
 
-  const showRing = loading || !visible;
+  const showRing = !runnerOffline && (loading || !visible || catchingUp);
   return (
     <TimelineImageScope value={imageScope}>
     <QuoteNavigation.Provider value={navigateQuote}>
@@ -431,7 +435,7 @@ export const TimelineView = memo(function TimelineView({
     <div ref={wrapperRef} className={cn("relative", FLEX_1, MIN_H_0, OVERFLOW_HIDDEN)}>
       {onQuote ? <QuoteSelection scope={wrapperRef} items={items} agentId={Number(threadKey)} onQuote={onQuote} /> : null}
       {quoteStatus ? <div role="status" className="absolute bottom-12 left-4 z-40 rounded border border-border bg-background px-3 py-2 text-sm">{quoteStatus}</div> : null}
-      <LoadOlderSpinner loadingOlder={readerLoadingOlder && !showRing} />
+      <LoadOlderSpinner loadingOlder={readerLoadingOlder && !showRing && !runnerOffline} />
       {hasMoreOlder && onLoadOlder ? <LoadOlderKeyboardButton loading={loadingOlder} onClick={pullOlderPage} /> : null}
       <ColdLoadSpinner show={showRing} />
       <ConnectionNotice />

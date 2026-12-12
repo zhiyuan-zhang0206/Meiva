@@ -1,4 +1,4 @@
-exports = ["body-unavailable.tsx", "freshness.tsx", "inbox-receipt.tsx"]
+exports = ["body-unavailable.tsx", "timeline-status.tsx"]
 
 [uses]
-"freshness.test.tsx" = ["freshness.tsx"]
+"timeline-status.test.tsx" = ["body-unavailable.tsx", "timeline-status.tsx"]

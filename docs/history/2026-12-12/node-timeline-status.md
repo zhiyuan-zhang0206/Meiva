@@ -16,3 +16,6 @@ the receiving owner to commit. Processing and completion describe the inbox
 message, even when the agent has other work in progress.
 
 [Runner-local authority design](https://github.com/zhiyuan-zhang0206/Meiva/pull/9684)
+
+Update: User review simplified the visible states and removed the timing
+readouts. See [the revised presentation](simplify-node-timeline-status.md).
