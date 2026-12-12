@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 from base.agents.inbox.owner_write import (
-    AgentUuid,
     InboundRequest,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
-    OwnerSupersededError,
     StaleOwnerRouteError,
+    UnprovenFutureRouteError,
     WriteConnectionRejectedError,
     accept_and_wake,
     verify_sqlite_version,
@@ -24,26 +25,13 @@ def _request(
     *, key: str = "op-1", content: str = "hello", generation: int = 0, principal: str = "user:u1"
 ) -> InboundRequest:
     return InboundRequest(
-        agent=AgentUuid(AGENT),
-        owner_generation=generation,
+        agent=uuid.UUID(AGENT),
+        routed_generation=generation,
         principal=OriginPrincipal(principal),
         operation_key=OperationKey(key),
         kind="chat",
         content=content,
     )
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "not-a-uuid",
-        "5d5e1a6e-1b6e-4c7e-8e0e-0a1b2c3d4e5f",
-        AGENT.upper(),
-    ],
-)
-def test_agent_identity_must_be_canonical_uuid7(value: str) -> None:
-    with pytest.raises(ValueError):
-        AgentUuid(value)
 
 
 def test_retry_replays_the_original_receipt_without_a_second_row() -> None:
@@ -65,7 +53,7 @@ def test_key_reuse_with_different_content_is_rejected() -> None:
     writer = FakeOwnerInboxWriter()
     _ = writer.accept(_request())
     with pytest.raises(OperationKeyConflictError):
-        writer.accept(_request(content="changed"))
+        _ = writer.accept(_request(content="changed"))
 
 
 def test_lost_response_is_recoverable_by_lookup() -> None:
@@ -75,21 +63,28 @@ def test_lost_response_is_recoverable_by_lookup() -> None:
     assert writer.lookup(sent.principal, sent.operation_key) == receipt
 
 
-def test_stale_route_is_rejected_and_newer_proof_supersedes_owner() -> None:
+def test_stale_and_unproven_future_routes_are_rejected_without_a_write() -> None:
     writer = FakeOwnerInboxWriter(generation=2)
     with pytest.raises(StaleOwnerRouteError):
-        writer.accept(_request(generation=1))
-    with pytest.raises(OwnerSupersededError):
-        writer.accept(_request(generation=3))
-    assert not writer.inbox
+        _ = writer.accept(_request(generation=1))
+    with pytest.raises(UnprovenFutureRouteError):
+        _ = writer.accept(_request(generation=3))
+    assert not writer.inbox and writer.generation == 2
 
 
-def test_owner_below_the_proven_generation_does_not_replay() -> None:
-    writer = FakeOwnerInboxWriter(generation=1)
-    _ = writer.accept(_request(generation=1))
-    writer.generation = 0
-    with pytest.raises(OwnerSupersededError):
-        writer.accept(_request(generation=1))
+def test_current_generation_is_accepted() -> None:
+    writer = FakeOwnerInboxWriter(generation=2)
+    assert writer.accept(_request(generation=2)).inserted
+
+
+def test_only_a_verified_placement_fact_raises_the_generation() -> None:
+    writer = FakeOwnerInboxWriter(generation=2)
+    with pytest.raises(UnprovenFutureRouteError):
+        _ = writer.accept(_request(generation=3))
+    writer.generation = 3
+    assert writer.accept(_request(generation=3)).inserted
+    with pytest.raises(StaleOwnerRouteError):
+        _ = writer.accept(_request(key="op-2", generation=2))
 
 
 def test_replay_survives_an_owner_generation_bump() -> None:

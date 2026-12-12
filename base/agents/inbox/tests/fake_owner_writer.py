@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
 
 from base.agents.inbox.owner_write import (
-    AgentUuid,
     DeliveryReceipt,
     DeliveryResult,
     InboundRequest,
@@ -54,6 +54,6 @@ class FakeOwnerInboxWriter:
 class RecordingWake:
     log: list[str]
 
-    def wake(self, agent: AgentUuid) -> None:
+    def wake(self, agent: uuid.UUID) -> None:
         _ = agent
         self.log.append("wake")

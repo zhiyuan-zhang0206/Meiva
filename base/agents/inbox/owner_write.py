@@ -12,7 +12,6 @@ from typing import Final, Protocol
 
 __all__ = [
     "MIN_SQLITE_VERSION",
-    "AgentUuid",
     "DeliveryReceipt",
     "DeliveryResult",
     "InboundRequest",
@@ -21,7 +20,6 @@ __all__ = [
     "OperationKeyConflictError",
     "OriginPrincipal",
     "OwnerInboxWriter",
-    "OwnerSupersededError",
     "OwnerWake",
     "Replay",
     "StaleOwnerRouteError",
@@ -49,18 +47,6 @@ def _token(name: str, value: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class AgentUuid:
-    value: str
-
-    def __post_init__(self) -> None:
-        parsed = uuid.UUID(self.value)
-        if parsed.version != 7 or parsed.variant != uuid.RFC_4122:
-            raise ValueError(f"agent identity must be an RFC 9562 UUIDv7, got {self.value!r}")
-        if str(parsed) != self.value:
-            raise ValueError(f"agent identity must be canonical lowercase, got {self.value!r}")
-
-
-@dataclass(frozen=True, slots=True)
 class OriginPrincipal:
     value: str
 
@@ -78,8 +64,8 @@ class OperationKey:
 
 @dataclass(frozen=True, slots=True)
 class InboundRequest:
-    agent: AgentUuid
-    owner_generation: int
+    agent: uuid.UUID
+    routed_generation: int
     principal: OriginPrincipal
     operation_key: OperationKey
     kind: str
@@ -87,14 +73,14 @@ class InboundRequest:
     payload_json: str | None = None
 
     def __post_init__(self) -> None:
-        if self.owner_generation < 0:
+        if self.routed_generation < 0:
             raise ValueError("owner generation must not be negative")
         _ = _token("inbound kind", self.kind)
 
 
 def request_digest(request: InboundRequest) -> str:
     canonical = json.dumps(
-        [request.agent.value, request.kind, request.content, request.payload_json],
+        [str(request.agent), request.kind, request.content, request.payload_json],
         ensure_ascii=False,
         separators=(",", ":"),
     )
@@ -103,7 +89,7 @@ def request_digest(request: InboundRequest) -> str:
 
 @dataclass(frozen=True, slots=True)
 class DeliveryReceipt:
-    agent: AgentUuid
+    agent: uuid.UUID
     generation: int
     principal: OriginPrincipal
     operation_key: OperationKey
@@ -127,11 +113,13 @@ class StaleOwnerRouteError(RuntimeError):
         super().__init__(f"route targets generation {requested}; owner is at {current}")
 
 
-class OwnerSupersededError(RuntimeError):
+class UnprovenFutureRouteError(RuntimeError):
     def __init__(self, requested: int, current: int) -> None:
         self.requested = requested
         self.current = current
-        super().__init__(f"request proves generation {requested}; this owner is at {current}")
+        super().__init__(
+            f"route claims generation {requested} ahead of this owner at {current}; reject and re-route"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,8 +135,8 @@ class Replay:
 def decide_inbound(
     existing: DeliveryReceipt | None, request: InboundRequest, *, local_generation: int
 ) -> Insert | Replay:
-    if request.owner_generation > local_generation:
-        raise OwnerSupersededError(request.owner_generation, local_generation)
+    if request.routed_generation > local_generation:
+        raise UnprovenFutureRouteError(request.routed_generation, local_generation)
     digest = request_digest(request)
     if existing is not None:
         if existing.digest != digest:
@@ -157,8 +145,8 @@ def decide_inbound(
                 f"{request.principal.value!r} already identifies a different inbound"
             )
         return Replay(existing)
-    if request.owner_generation < local_generation:
-        raise StaleOwnerRouteError(request.owner_generation, local_generation)
+    if request.routed_generation < local_generation:
+        raise StaleOwnerRouteError(request.routed_generation, local_generation)
     return Insert(digest)
 
 
@@ -171,7 +159,7 @@ class OwnerInboxWriter(Protocol):
 
 
 class OwnerWake(Protocol):
-    def wake(self, agent: AgentUuid) -> None: ...
+    def wake(self, agent: uuid.UUID) -> None: ...
 
 
 def accept_and_wake(
