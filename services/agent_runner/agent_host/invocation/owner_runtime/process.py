@@ -41,7 +41,7 @@ from .config import (
     require_executable,
     require_external_directory,
 )
-from .provision import provision
+from .provision import ProvisionedNode, provision
 from .routes import LocalRoutes
 from .schedules import ScheduleLaunch, start_schedule_tasks
 
@@ -73,12 +73,12 @@ class _WakeAgents:
 
 
 def _harness_configs(
-    process: OwnerProcess, home: Path, active: frozenset[UUID]
+    process: OwnerProcess, home: Path, provisioned: ProvisionedNode
 ) -> dict[UUID, OwnerHarnessConfig]:
     config = process.config
     result: dict[UUID, OwnerHarnessConfig] = {}
     for entry in config.agents:
-        if entry.agent not in active:
+        if entry.agent not in provisioned.local_agents:
             continue
         executable, provider_home = config.provider_for(entry)
         result[entry.agent] = OwnerHarnessConfig(
@@ -88,6 +88,7 @@ def _harness_configs(
             executable=require_executable(executable),
             provider_home=require_external_directory(provider_home, home=home),
             model=entry.model,
+            initial_session_id=provisioned.initial_sessions.get(entry.agent),
         )
     return result
 
@@ -115,9 +116,9 @@ async def serve_owner(
         lambda _: {},
     )
     writes = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
-    provisioned = await asyncio.to_thread(provision, writes, config)
+    provisioned = await asyncio.to_thread(provision, writes, config, home=home)
     active.update(provisioned.local_agents)
-    harness_configs = _harness_configs(process, home, provisioned.local_agents)
+    harness_configs = _harness_configs(process, home, provisioned)
     harness = OwnerHarnessAdapter(
         harness_configs, timeout_seconds=config.turn_timeout_s, clock=process.clock
     )

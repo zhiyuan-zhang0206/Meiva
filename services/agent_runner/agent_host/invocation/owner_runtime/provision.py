@@ -1,6 +1,9 @@
 import logging
-from collections.abc import Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
+from sqlite3 import Connection
 from uuid import UUID
 
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
@@ -19,7 +22,8 @@ from base.cluster.authority.peer_contract.wire import decode_membership_document
 from base.db.sqlite.write import read_transaction, write_transaction
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 
-from .config import NodeConfig
+from .config import AgentConfig, NodeConfig
+from .resume import ResumeEvidenceError, verify_initial_session
 
 _log = logging.getLogger(__name__)
 
@@ -30,25 +34,19 @@ class _ConfiguredPlacement:
     chain: Sequence[PlacementLink]
     local: bool
     activate: bool = False
-    initial_session_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ProvisionedNode:
     trust: ClusterTrust
     local_agents: frozenset[UUID]
+    initial_sessions: Mapping[UUID, str]
 
 
-def provision(writes: OwnerLocalWrites, config: NodeConfig) -> ProvisionedNode:
+def provision(writes: OwnerLocalWrites, config: NodeConfig, *, home: Path) -> ProvisionedNode:
     documents = tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     placements = [
-        _ConfiguredPlacement(
-            entry.agent,
-            entry.chain(),
-            local=True,
-            activate=entry.activate,
-            initial_session_id=entry.initial_session_id,
-        )
+        _ConfiguredPlacement(entry.agent, entry.chain(), local=True, activate=entry.activate)
         for entry in config.agents
     ]
     placements.extend(
@@ -61,6 +59,8 @@ def provision(writes: OwnerLocalWrites, config: NodeConfig) -> ProvisionedNode:
 
     trust = _install_membership(writes, documents)
     active: set[UUID] = set()
+    sessions: dict[UUID, str] = {}
+    entries = {entry.agent: entry for entry in config.agents}
     for placement in placements:
         directory = writes.node.agent_state_dir / str(placement.agent)
         if directory.resolve() != directory:
@@ -68,48 +68,88 @@ def provision(writes: OwnerLocalWrites, config: NodeConfig) -> ProvisionedNode:
         directory.mkdir(mode=0o700, exist_ok=True)
         if not placement.activate:
             writes.observe(placement.agent, placement.chain)
-        elif _open_local_placement(writes, trust, placement):
+            continue
+        admitted, initial_session = _open_local_placement(
+            writes, trust, placement, entries[placement.agent], config, home=home
+        )
+        if admitted:
             active.add(placement.agent)
-    return ProvisionedNode(trust, frozenset(active))
+            if initial_session is not None:
+                sessions[placement.agent] = initial_session
+    return ProvisionedNode(trust, frozenset(active), sessions)
 
 
 def _open_local_placement(
-    writes: OwnerLocalWrites, trust: ClusterTrust, placement: _ConfiguredPlacement
+    writes: OwnerLocalWrites,
+    trust: ClusterTrust,
+    placement: _ConfiguredPlacement,
+    entry: AgentConfig,
+    config: NodeConfig,
+    *,
+    home: Path,
+) -> tuple[bool, str | None]:
+    with _agent_snapshot(writes, placement.agent) as conn:
+        current = _stored_authority(writes, placement.agent, conn)
+        if not _allows_start(trust, placement, current):
+            return False, None
+        try:
+            session = verify_initial_session(conn, entry, config, home=home)
+        except ResumeEvidenceError as exc:
+            _log.error(
+                "Agent %s stays inactive because its provider resume was refused: %s",
+                entry.agent,
+                exc,
+            )
+            return False, None
+        if session is not None and (current is None or current.placement.generation < 0):
+            _log.error("Agent %s cannot resume an import without committed placement", entry.agent)
+            return False, None
+    if placement.chain[-1].generation == 0:
+        writes.activate(placement.agent, placement.chain)
+    return True, session
+
+
+def _allows_start(
+    trust: ClusterTrust, placement: _ConfiguredPlacement, current: AuthorityState | None
 ) -> bool:
     head = placement.chain[-1]
-    current = _stored_authority(writes, placement.agent)
     if current is not None:
         offered = verify_placement_chain(trust, held=current.placement, chain=placement.chain)
         if offered.generation < current.placement.generation:
             return False
         if current.status is AuthorityStatus.FROZEN and offered == current.placement:
             return False
-    if placement.initial_session_id is not None:
-        _log.error(
-            "Agent %s stays inactive because its initial session is unverified", placement.agent
-        )
-        return False
-    if head.generation == 0:
-        writes.activate(placement.agent, placement.chain)
-        return True
-    if current is None or not current.writable or current.placement.generation != head.generation:
+    if head.generation != 0 and (
+        current is None or not current.writable or current.placement.generation != head.generation
+    ):
         raise PeerContractError("a noninitial placement must be activated by the transfer protocol")
     return True
 
 
-def _stored_authority(writes: OwnerLocalWrites, agent: UUID) -> AuthorityState | None:
+@contextmanager
+def _agent_snapshot(writes: OwnerLocalWrites, agent: UUID) -> Generator[Connection | None]:
     node = writes.node
     database = node.agent_state_dir / str(agent) / "agent.db"
     if database.resolve() != database:
         raise ValueError("agent database must belong to the locked daemon home")
     if not database.is_file():
-        return None
-    authority = AgentAuthorityStore(node.membership.cluster_id, agent, node.local_node)
+        yield None
+        return
     with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as connection:
-        table = connection.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_authority'"
-        )
-        return None if table.fetchone() is None else authority.read(connection)
+        yield connection
+
+
+def _stored_authority(
+    writes: OwnerLocalWrites, agent: UUID, conn: Connection | None
+) -> AuthorityState | None:
+    if conn is None:
+        return None
+    node = writes.node
+    authority = AgentAuthorityStore(node.membership.cluster_id, agent, node.local_node)
+    table = conn.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_authority'"
+    )
+    return None if table.fetchone() is None else authority.read(conn)
 
 
 def verify_configured_membership(
