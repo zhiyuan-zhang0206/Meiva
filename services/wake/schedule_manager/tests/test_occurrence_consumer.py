@@ -112,13 +112,20 @@ class _InMemoryOccurrenceStore:
         self,
         key: OccurrenceKey,
         transition: OccurrenceTransition,
+        *,
+        expected_generation: int,
     ) -> TransitionStoreResult:
         slot = key.as_tuple()
         current = self._records.get(slot)
         if current is None:
             raise ValueError("cannot transition missing occurrence")
         live_custody = self._custody.read_custody(key.schedule_id)
-        decision = evaluate_transition(current, transition, live_custody)
+        decision = evaluate_transition(
+            current,
+            transition,
+            live_custody,
+            expected_generation=expected_generation,
+        )
         if not decision.admitted or decision.next_record is None:
             return TransitionStoreResult(decision=decision, record=current, transitioned=False)
         self._records[slot] = decision.next_record
@@ -186,7 +193,7 @@ def test_unknown_outcome_marks_execution_unknown_and_never_redispatches() -> Non
     assert retry.claim.decision.reason is ClaimRejectionReason.EXECUTION_UNKNOWN
     assert launches == 1
 
-    settled = settle_occurrence(store, key, known_completed=True)
+    settled = settle_occurrence(store, key, expected_generation=2, known_completed=True)
     assert settled.transitioned is True
     assert store.read_occurrence(key) == OccurrenceRecord(
         key=key, state=OccurrenceState.COMPLETED, owner_generation=2
