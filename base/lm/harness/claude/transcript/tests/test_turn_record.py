@@ -257,3 +257,22 @@ def test_an_unknown_or_unchained_row_after_the_seal_is_still_refused(
         stray = _row("attachment", "stray", "not-in-the-chain", attachment={"type": "date"})
     _write_dicts(path, [*_sealed_turn(), stray])
     assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
+
+
+def test_an_unsealed_continuation_of_the_final_message_after_trailing_rows_is_not_sealed(
+    tmp_path: Path,
+) -> None:
+    path = _record_path(tmp_path)
+    first = _sealed_turn()
+    continuation = _row(
+        "assistant",
+        "more",
+        "hooks",
+        message={
+            "role": "assistant",
+            "id": "msg-1",
+            "content": [{"type": "thinking", "thinking": ""}],
+        },
+    )
+    _write_dicts(path, [*first, *_trailing_rows_the_cli_chains_after_the_final_row(), continuation])
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")

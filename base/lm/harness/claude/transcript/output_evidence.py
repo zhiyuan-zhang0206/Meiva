@@ -245,12 +245,18 @@ def _observe(
     chain.ancestors.add(uuid)
     if _new_assistant_message_after_seal(chain, fields, message_id):
         return False
-    if chain.seal is not None and entries and message_id != chain.final_message:
+    if chain.seal is not None and entries and not _seals_final_message(entries, message_id, chain):
         return False
     if chain.output is None and (key := output_key(entries)) is not None:
         chain.output, chain.output_ref = key, _row_ref(row, uuid)
     _observe_end(chain, row, entries, uuid, message_id)
     return True
+
+
+def _seals_final_message(
+    entries: Sequence[AnyEntry], message_id: str | None, chain: _ParentChain
+) -> bool:
+    return message_id == chain.final_message and any(isinstance(e, TurnEnd) for e in entries)
 
 
 def _new_assistant_message_after_seal(
