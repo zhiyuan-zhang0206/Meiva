@@ -5,7 +5,7 @@ import sqlite3
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from shutil import copyfile
@@ -53,7 +53,7 @@ from base.daemon.schedules.occurrence import (
     TransitionRejectionReason,
 )
 from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
-from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 
 pytestmark = pytest.mark.skipif(
     sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
@@ -122,17 +122,16 @@ def _host(
     genesis = signed_membership()
     trust = verify_document(genesis)
     log = MembershipLog(CLUSTER, public_key(KEYS["operator"]), trust.revision.digest)
-    host = OwnerLocalWrites(
+    owner_node = OwnerLocalNode(
         state,
         state / "node.db",
         log,
         node,
         darwin=False,
         timeout_s=0,
-        admit_inbound=admit_inbound,
-        waker=_Wake(wake),
-        _commit_lock=Lock() if gate is None else gate,
+        commit_gate=Lock() if gate is None else gate,
     )
+    host = OwnerLocalWrites(owner_node, admit_inbound=admit_inbound, waker=_Wake(wake))
     host.append_membership(genesis)
     source = signed_link(
         index=0,
@@ -161,7 +160,7 @@ def _body(*, generation: int = 0, agent: UUID = AGENT) -> bytes:
 def _accept(host: OwnerLocalWrites, *, generation: int = 0):
     body = _body(generation=generation)
     return host.accept_peer(
-        AGENT, signed_request(agent=OTHER_AGENT, audience=host.local_node, body=body), body
+        AGENT, signed_request(agent=OTHER_AGENT, audience=host.node.local_node, body=body), body
     )
 
 
@@ -191,6 +190,25 @@ def test_signed_inbound_wakes_after_commit_and_replays(tmp_path: Path) -> None:
     lookup = signed_request(agent=OTHER_AGENT, body=body, action="inbox.lookup")
     with pytest.raises(PeerContractError, match="another node or action"):
         _ = host.accept_peer(AGENT, lookup, body)
+
+
+def test_retry_after_wake_failure_recovers_receipt_and_wakes_again(tmp_path: Path) -> None:
+    attempts: list[UUID] = []
+
+    def wake(agent: UUID) -> None:
+        attempts.append(agent)
+        if len(attempts) == 1:
+            raise OSError("wake interrupted")
+
+    host = _host(tmp_path, "mini", wake=wake)
+    host.activate(AGENT, (signed_origin(),))
+    with pytest.raises(OSError, match="wake interrupted"):
+        _ = _accept(host)
+    with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
+        assert conn.execute("SELECT count(*) FROM owner_inbox_receipts").fetchone() == (1,)
+    replay = _accept(replace(host))
+    assert not replay.inserted
+    assert attempts == [AGENT, AGENT]
 
 
 def test_receipt_write_failure_rolls_back_inbox_and_skips_wake(tmp_path: Path) -> None:
@@ -224,7 +242,10 @@ def test_wrong_target_and_unapproved_or_future_route_do_not_read_receipts(tmp_pa
     with pytest.raises(WrongTargetError):
         _ = host.accept_peer(AGENT, signed_request(agent=OTHER_AGENT, body=wrong), wrong)
 
-    denied = _host(tmp_path, "mini", admit_inbound=lambda _principal, _agent: False)
+    def deny(_principal: OriginPrincipal, _agent: UUID) -> bool:
+        return False
+
+    denied = replace(host, admit_inbound=deny)
     with pytest.raises(PrincipalNotAuthorizedError):
         _ = _accept(denied)
 
@@ -320,9 +341,10 @@ def test_inflight_inbound_commits_before_waiting_revocation(tmp_path: Path) -> N
     gate = _ObservedGate()
     host = _host(tmp_path, "mini", admit_inbound=suspend_admission, gate=gate)
     host.activate(AGENT, (signed_origin(),))
+    membership_writer = OwnerLocalWrites(host.node, host.admit_inbound, host.waker)
 
     def revoke_and_check_receipt() -> None:
-        host.append_membership(_revocation())
+        membership_writer.append_membership(_revocation())
         with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
             assert conn.execute("SELECT count(*) FROM owner_inbox_receipts").fetchone() == (1,)
 
@@ -338,24 +360,28 @@ def test_inflight_inbound_commits_before_waiting_revocation(tmp_path: Path) -> N
         assert incoming.result(timeout=5).inserted
         revocation.result(timeout=5)
 
+    reopened = replace(host)
+    with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
+        assert conn.execute("SELECT count(*) FROM owner_inbox_receipts").fetchone() == (1,)
     with pytest.raises(RevokedNodeError):
-        _ = _accept(host)
+        _ = _accept(reopened)
 
 
 def test_inbound_waiting_on_membership_uses_committed_revocation(tmp_path: Path) -> None:
     gate = _ObservedGate()
     host = _host(tmp_path, "mini", gate=gate)
     host.activate(AGENT, (signed_origin(),))
+    membership_writer = OwnerLocalWrites(host.node, host.admit_inbound, host.waker)
 
     def check_committed_membership() -> None:
-        with write_transaction(host.node_database, darwin=False, timeout_s=0) as conn:
-            committed = host.membership.read(conn)
+        with write_transaction(host.node.node_database, darwin=False, timeout_s=0) as conn:
+            committed = host.node.membership.read(conn)
             assert committed is not None and committed.revision.version == 2
 
     gate.pause_once = True
     gate.before_unlock = check_committed_membership
     with ThreadPoolExecutor(max_workers=2) as pool:
-        revocation = pool.submit(host.append_membership, _revocation())
+        revocation = pool.submit(membership_writer.append_membership, _revocation())
         try:
             assert gate.acquired.wait(timeout=5)
             incoming = pool.submit(_accept, host)

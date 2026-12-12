@@ -2,10 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
-from threading import Lock
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -73,24 +72,29 @@ class _PeerInbound(BaseModel):
 
 
 @dataclass(frozen=True, slots=True)
-class OwnerLocalWrites:
+class OwnerLocalNode:
     agent_state_dir: Path
     node_database: Path
     membership: MembershipLog
     local_node: str
     darwin: bool
     timeout_s: float
+    commit_gate: AbstractContextManager[object]
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerLocalWrites:
+    node: OwnerLocalNode
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
     waker: OwnerWake
-    _commit_lock: AbstractContextManager[object] = field(default_factory=Lock, repr=False)
 
     def append_membership(self, document: MembershipDocument) -> None:
-        with self._commit_lock, self._transaction(self.node_database) as conn:
-            self.membership.create_schema(conn)
-            self.membership.append(conn, document)
+        with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
+            self.node.membership.create_schema(conn)
+            self.node.membership.append(conn, document)
 
     def activate(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
-        with self._commit_lock:
+        with self.node.commit_gate:
             trust = self._read_trust()
             with self._transaction(self._agent_database(agent)) as conn:
                 authority = self._authority(agent)
@@ -100,7 +104,7 @@ class OwnerLocalWrites:
                 install_occurrence_schema(conn)
 
     def observe(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
-        with self._commit_lock:
+        with self.node.commit_gate:
             trust = self._read_trust()
             with self._transaction(self._agent_database(agent)) as conn:
                 authority = self._authority(agent)
@@ -113,14 +117,18 @@ class OwnerLocalWrites:
             self._authority(agent).freeze_for_transfer(conn)
 
     def accept_peer(self, target: UUID, envelope: PeerRequest, body: bytes) -> DeliveryResult:
-        with self._commit_lock:
+        with self.node.commit_gate:
             trust = self._read_trust()
             peer = authenticate_peer(
-                trust, envelope, audience_node=self.local_node, action="inbox.accept", body=body
+                trust,
+                envelope,
+                audience_node=self.node.local_node,
+                action="inbox.accept",
+                body=body,
             )
             with self._transaction(self._agent_database(peer.agent)) as source:
                 held = self._authority(peer.agent).read(source).placement
-            origin = authorize_agent_origin(trust, peer, local_node=self.local_node, held=held)
+            origin = authorize_agent_origin(trust, peer, local_node=self.node.local_node, held=held)
             inbound = _PeerInbound.model_validate_json(origin.peer.body)
             request = InboundRequest(
                 parse_agent_uuid(inbound.agent),
@@ -204,7 +212,7 @@ class OwnerLocalWrites:
         )
 
     def _custody(self, state: AuthorityState) -> CustodyGate:
-        is_owner = state.placement.owner_node == self.local_node and state.status in {
+        is_owner = state.placement.owner_node == self.node.local_node and state.status in {
             AuthorityStatus.ACTIVE,
             AuthorityStatus.FROZEN,
         }
@@ -215,7 +223,7 @@ class OwnerLocalWrites:
     def _require_local_head(self, state: AuthorityState) -> None:
         if (
             state.status is AuthorityStatus.RELINQUISHED
-            or state.placement.owner_node != self.local_node
+            or state.placement.owner_node != self.node.local_node
         ):
             raise NotCurrentOwnerError(
                 f"agent {state.placement.agent} has no active owner here; re-route"
@@ -223,27 +231,29 @@ class OwnerLocalWrites:
 
     @contextmanager
     def _local_agent_transaction(self, agent: UUID) -> Generator[tuple[Connection, AuthorityState]]:
-        with self._commit_lock:
+        with self.node.commit_gate:
             _ = self._read_trust()
             with self._transaction(self._agent_database(agent)) as conn:
                 yield conn, self._authority(agent).read(conn)
 
     def _read_trust(self) -> ClusterTrust:
-        with self._transaction(self.node_database) as conn:
-            trust = self.membership.read(conn)
+        with self._transaction(self.node.node_database) as conn:
+            trust = self.node.membership.read(conn)
         if trust is None:
             raise NotCurrentOwnerError("signed node membership has not been installed")
-        _ = trust.require_active(self.local_node)
+        _ = trust.require_active(self.node.local_node)
         return trust
 
     def _agent_database(self, agent: UUID) -> Path:
-        return self.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
+        return self.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
 
     def _authority(self, agent: UUID) -> AgentAuthorityStore:
-        return AgentAuthorityStore(self.membership.cluster_id, agent, local_node=self.local_node)
+        return AgentAuthorityStore(
+            self.node.membership.cluster_id, agent, local_node=self.node.local_node
+        )
 
     def _transaction(self, database: Path) -> AbstractContextManager[Connection]:
-        return write_transaction(database, darwin=self.darwin, timeout_s=self.timeout_s)
+        return write_transaction(database, darwin=self.node.darwin, timeout_s=self.node.timeout_s)
 
 
 @dataclass(frozen=True, slots=True)
