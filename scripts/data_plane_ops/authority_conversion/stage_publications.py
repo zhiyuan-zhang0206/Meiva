@@ -17,12 +17,19 @@ from base.agents.to_user.delivery.sqlite_store import (
     latest_publication_id,
     read_publications,
 )
+from base.cluster.authority.peer_contract.placement import PlacementLink
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.db.sqlite.write import write_transaction
 from base.host.atomic_io import fsync_parent
 from base.host.private_storage import private_file_problem
 from base.paths.private_dir import ensure_private_dir
 from scripts.data_plane_ops.authority_conversion.manifests import manifest_bytes, publish_manifest
+from scripts.data_plane_ops.authority_conversion.placement_input import (
+    PlacementInputs,
+    VerifiedOrigins,
+    stage_origin,
+    verify_staged_origin,
+)
 from scripts.data_plane_ops.authority_conversion.plan import identity_for_row
 from scripts.data_plane_ops.authority_conversion.source import CutError, FrozenCut
 
@@ -36,6 +43,7 @@ class PublicationStage:
     local_node: str
     darwin: bool
     timeout_s: float
+    placement_inputs: PlacementInputs | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,15 +84,14 @@ def _agent_imports(
     return agents
 
 
-def _unactivated(conn: Connection, authority: AgentAuthorityStore) -> None:
-    if authority.read(conn).status is not None:
-        raise CutError("destination already has authority")
-
-
 def _verify(
-    conn: Connection, *, authority: AgentAuthorityStore, expected: _AgentImport
+    conn: Connection,
+    *,
+    authority: AgentAuthorityStore,
+    expected: _AgentImport,
+    origin: PlacementLink | None,
 ) -> list[StoredPublication]:
-    _unactivated(conn, authority)
+    verify_staged_origin(conn, authority=authority, origin=origin)
     actual = read_publications(conn, limit=len(expected.publications) + 1)
     if actual != expected.publications:
         raise CutError("publication ledger readback differs from the source")
@@ -104,16 +111,20 @@ def _destination(database: Path) -> None:
 
 
 def _write_agent(
-    stage: PublicationStage, *, root: Path, expected: _AgentImport
+    stage: PublicationStage,
+    *,
+    root: Path,
+    expected: _AgentImport,
+    origins: VerifiedOrigins | None,
 ) -> list[StoredPublication]:
     authority = AgentAuthorityStore(stage.cluster_id, expected.agent, stage.local_node)
     database = ensure_private_dir(root / str(expected.agent)) / "agent.db"
     _destination(database)
+    origin = None if origins is None else origins.links[expected.agent]
     step = "authority"
     try:
         with write_transaction(database, darwin=stage.darwin, timeout_s=stage.timeout_s) as conn:
-            authority.create_schema(conn)
-            _unactivated(conn, authority)
+            stage_origin(conn, authority=authority, origins=origins)
             step = "agent_publications"
             ensure_publication_schema(conn)
             _ = import_publications(conn, expected.publications)
@@ -122,10 +133,10 @@ def _write_agent(
                 conn, seen_id=expected.seen_id, latest_delivery_id=latest_publication_id
             )
             step = "reconcile before commit"
-            _ = _verify(conn, authority=authority, expected=expected)
+            _ = _verify(conn, authority=authority, expected=expected, origin=origin)
         step = "reopen and reconcile"
         with write_transaction(database, darwin=stage.darwin, timeout_s=stage.timeout_s) as conn:
-            observed = _verify(conn, authority=authority, expected=expected)
+            observed = _verify(conn, authority=authority, expected=expected, origin=origin)
         fsync_parent(database)
         fsync_parent(database.parent)
     except PublicationKeyConflictError as error:
@@ -161,34 +172,37 @@ def stage_publications(
     staging_dir: Path,
     stage: PublicationStage,
     publications: dict[str, StoredPublication],
+    origins: VerifiedOrigins | None,
 ) -> None:
     stage_dir = ensure_private_dir(staging_dir / "publication-stage")
-    scope = manifest_bytes(
-        {
-            "version": 1,
-            "source_sha256": cut.sha256,
-            "cluster_id": stage.cluster_id,
-            "local_node": stage.local_node,
-        }
-    )
+    scope_data: dict[str, object] = {
+        "version": 1,
+        "source_sha256": cut.sha256,
+        "cluster_id": stage.cluster_id,
+        "local_node": stage.local_node,
+    }
+    if origins is not None:
+        scope_data["placement_plan_sha256"] = origins.plan_sha256
+    scope = manifest_bytes(scope_data)
     publish_manifest(stage_dir / _SCOPE_MANIFEST, scope)
     fsync_parent(stage_dir)
     agents_dir = ensure_private_dir(stage_dir / "agents")
     fsync_parent(agents_dir)
     receipts: list[dict[str, object]] = []
     for expected in _agent_imports(cut, publications):
-        observed = _write_agent(stage, root=agents_dir, expected=expected)
-        receipts.append(
-            {
-                "agent_uuid": str(expected.agent),
-                "legacy_alias": expected.alias,
-                "publication_count": len(observed),
-                "publication_source_digests": expected.publication_digests,
-                "publication_destination_sha256": _publication_digest(observed),
-                "seen_id": expected.seen_id,
-                "seen_source_sha256": expected.seen_digest,
-            }
-        )
+        observed = _write_agent(stage, root=agents_dir, expected=expected, origins=origins)
+        receipt: dict[str, object] = {
+            "agent_uuid": str(expected.agent),
+            "legacy_alias": expected.alias,
+            "publication_count": len(observed),
+            "publication_source_digests": expected.publication_digests,
+            "publication_destination_sha256": _publication_digest(observed),
+            "seen_id": expected.seen_id,
+            "seen_source_sha256": expected.seen_digest,
+        }
+        if origins is not None:
+            receipt["origin_evidence_sha256"] = origins.evidence_sha256(expected.agent)
+        receipts.append(receipt)
     payload: dict[str, object] = {
         "version": 1,
         "scope_sha256": sha256(scope).hexdigest(),

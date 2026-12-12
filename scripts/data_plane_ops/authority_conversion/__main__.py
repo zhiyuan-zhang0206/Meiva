@@ -8,6 +8,10 @@ from pathlib import Path
 
 from base.host.atomic_io import fsync_parent
 from scripts.data_plane_ops.authority_conversion.manifests import publish_manifest
+from scripts.data_plane_ops.authority_conversion.placement_input import (
+    PlacementInputs,
+    prepare_origins,
+)
 from scripts.data_plane_ops.authority_conversion.plan import plan_manifest
 from scripts.data_plane_ops.authority_conversion.publication_source import prepare_publications
 from scripts.data_plane_ops.authority_conversion.source import read_cut
@@ -28,10 +32,26 @@ def preflight(
     cut = read_cut(source.read_bytes(), expected_sha256=expected_sha256)
     publications, forms = prepare_publications(cut)
     content, refused = plan_manifest(cut, publication_forms=forms)
+    origins = None
+    if (
+        not refused
+        and publication_stage is not None
+        and publication_stage.placement_inputs is not None
+    ):
+        origins = prepare_origins(
+            cut,
+            inputs=publication_stage.placement_inputs,
+            cluster_id=publication_stage.cluster_id,
+            local_node=publication_stage.local_node,
+        )
     publish_manifest(staging_dir / "source-manifest.json", content, sync_parent=sync_parent)
     if publication_stage is not None and not refused:
         stage_publications(
-            cut, staging_dir=staging_dir, stage=publication_stage, publications=publications
+            cut,
+            staging_dir=staging_dir,
+            stage=publication_stage,
+            publications=publications,
+            origins=origins,
         )
     return refused
 
@@ -44,6 +64,7 @@ class _Args(Namespace):
     cluster_id: str | None
     local_node: str | None
     sqlite_timeout_s: float
+    placement_input: list[str] | None
 
 
 def _parse_args(argv: list[str]) -> tuple[ArgumentParser, _Args]:
@@ -65,30 +86,42 @@ def _parse_args(argv: list[str]) -> tuple[ArgumentParser, _Args]:
     _ = parser.add_argument(
         "--sqlite-timeout-s", type=float, default=5.0, help="SQLite writer wait in seconds"
     )
+    _ = parser.add_argument(
+        "--placement-input",
+        nargs=3,
+        metavar=("PLAN", "SHA256", "EVIDENCE_DIR"),
+        help="independently reviewed legacy owner plan and signed placement evidence",
+    )
     return parser, parser.parse_args(argv, namespace=_Args())
+
+
+def _publication_stage(parser: ArgumentParser, args: _Args) -> PublicationStage | None:
+    if not args.stage_publications:
+        if (
+            args.cluster_id is not None
+            or args.local_node is not None
+            or args.placement_input is not None
+        ):
+            parser.error("destination and placement options require --stage-publications")
+        return None
+    cluster_id = args.cluster_id
+    local_node = args.local_node
+    if cluster_id is None or not cluster_id.strip() or local_node is None or not local_node.strip():
+        parser.error("--stage-publications requires --cluster-id and --local-node")
+    if not isfinite(args.sqlite_timeout_s) or args.sqlite_timeout_s < 0:
+        parser.error("--sqlite-timeout-s must be finite and nonnegative")
+    placement = None
+    if args.placement_input is not None:
+        plan, digest, directory = args.placement_input
+        placement = PlacementInputs(Path(plan), digest, Path(directory))
+    return PublicationStage(
+        cluster_id, local_node, sys.platform == "darwin", args.sqlite_timeout_s, placement
+    )
 
 
 def main(argv: list[str]) -> int:
     parser, args = _parse_args(argv)
-    stage = None
-    if args.stage_publications:
-        if (
-            not args.cluster_id
-            or not args.cluster_id.strip()
-            or not args.local_node
-            or not args.local_node.strip()
-        ):
-            parser.error("--stage-publications requires --cluster-id and --local-node")
-        if not isfinite(args.sqlite_timeout_s) or args.sqlite_timeout_s < 0:
-            parser.error("--sqlite-timeout-s must be finite and nonnegative")
-        stage = PublicationStage(
-            args.cluster_id,
-            args.local_node,
-            sys.platform == "darwin",
-            args.sqlite_timeout_s,
-        )
-    elif args.cluster_id is not None or args.local_node is not None:
-        parser.error("--cluster-id and --local-node require --stage-publications")
+    stage = _publication_stage(parser, args)
     try:
         refused = preflight(
             args.source,
