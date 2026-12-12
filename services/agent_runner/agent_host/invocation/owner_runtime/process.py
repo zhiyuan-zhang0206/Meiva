@@ -103,11 +103,11 @@ async def serve_owner(
     wake = _WakeAgents(
         asyncio.get_running_loop(), {agent: asyncio.Event() for agent in local_candidates}
     )
-    local = OriginPrincipal(f"local:{config.node}")
+    operator = OriginPrincipal(f"operator:{config.cluster}")
     known = frozenset(f"agent:{entry.agent}" for entry in (*config.agents, *config.routes))
 
     def admit(principal: OriginPrincipal, agent: UUID) -> bool:
-        return agent in active and (principal == local or principal.value in known)
+        return agent in active and (principal == operator or principal.value in known)
 
     boot = OwnerLocalBoot(
         MembershipLog(config.cluster, bytes.fromhex(config.operator_key), config.genesis_digest),
@@ -134,7 +134,7 @@ async def serve_owner(
             serving, config.peer, provisioned.trust, writes, home, process.image
         )
         delivery = None if peer is None else peer.delivery
-        local_routes = LocalRoutes(writes, turns, active, local)
+        local_routes = LocalRoutes(writes, turns, active, operator)
         server = await start_health_server(
             "agent_host",
             config.port,

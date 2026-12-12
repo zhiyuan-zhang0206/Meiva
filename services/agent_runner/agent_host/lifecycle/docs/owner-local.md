@@ -108,3 +108,7 @@ pending response means the sender's outbox committed. Re-submit the same
 request to read its settled receipt after the target commits and signs the
 acknowledgement. The original peer request and the acknowledgement are verified
 against committed membership and placement.
+
+The loopback owner inbox attributes its authenticated operator to the stable
+`operator:{cluster}` principal. This preserves the inbox operation key and its
+receipt when a retry reaches another node serving the same cluster operator.

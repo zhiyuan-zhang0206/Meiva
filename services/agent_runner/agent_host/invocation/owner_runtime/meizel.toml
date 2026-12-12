@@ -1,4 +1,4 @@
-exports = ["__main__.py"]
+exports = ["__main__.py", "config.py"]
 
 [uses]
 "__main__.py" = ["config.py", "process.py"]
