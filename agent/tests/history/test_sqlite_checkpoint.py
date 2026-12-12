@@ -15,9 +15,10 @@ from agent.runtime.native.sqlite_checkpoint import (
     InvalidNativeCheckpointError,
     import_native_checkpoints,
     read_native_checkpoint,
+    verify_native_checkpoint_inventory,
 )
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.db.sqlite.write import MIN_SQLITE_VERSION, read_transaction, write_transaction
 from base.host.boundary.untyped import object_mapping
 
 pytestmark = pytest.mark.skipif(
@@ -302,3 +303,61 @@ def test_import_visits_each_checkpoint_once_on_chain_and_fork(tmp_path: Path) ->
             )
             assert checkpoint is not None
             assert checkpoint.checkpoint["channel_values"]["messages"] == [seed, added]
+
+
+@pytest.mark.parametrize(
+    ("mutation", "table", "key", "detail"),
+    [
+        (None, None, (), ""),
+        (
+            "DELETE FROM native_checkpoints",
+            "checkpoints",
+            (_THREAD, "", "01"),
+            "missing stored row",
+        ),
+        (
+            "INSERT INTO native_checkpoint_blobs (thread_id, checkpoint_ns, channel, version, type, blob) "
+            "VALUES ('42', '', 'messages', 'extra', 'empty', NULL)",
+            "checkpoint_blobs",
+            (_THREAD, "", "messages", "extra"),
+            "unexpected stored row",
+        ),
+        (
+            "UPDATE native_checkpoint_writes SET thread_id = '43'",
+            "checkpoint_writes",
+            ("43", "", "01", "task", -1),
+            "different thread",
+        ),
+        (
+            """UPDATE native_checkpoints SET metadata = '{ "step": 1 }'""",
+            "checkpoints",
+            (_THREAD, "", "01"),
+            "differs from frozen cut",
+        ),
+    ],
+)
+def test_verify_frozen_inventory_after_reopen(
+    tmp_path: Path, mutation: str | None, table: str | None, key: tuple[object, ...], detail: str
+) -> None:
+    path = tmp_path / "agent.db"
+    rows = [_checkpoint("01", metadata='{"step":1}', versions={"messages": "1"})]
+    blobs = [_blob("messages", "1", _DeltaSnapshot([]))]
+    writes = [_write("01", "task", "", -1, "messages", [])]
+    with write_transaction(path, darwin=False, timeout_s=1) as conn:
+        import_native_checkpoints(
+            conn, thread_id=_THREAD, checkpoints=rows, blobs=blobs, writes=writes
+        )
+        if mutation is not None:
+            _ = conn.execute(mutation)
+
+    with read_transaction(path, timeout_s=1) as conn:
+        if table is None:
+            verify_native_checkpoint_inventory(
+                conn, thread_id=_THREAD, checkpoints=rows, blobs=blobs, writes=writes
+            )
+            return
+        with pytest.raises(InvalidNativeCheckpointError, match=detail) as failed:
+            verify_native_checkpoint_inventory(
+                conn, thread_id=_THREAD, checkpoints=rows, blobs=blobs, writes=writes
+            )
+        assert (failed.value.table, failed.value.key) == (table, key)

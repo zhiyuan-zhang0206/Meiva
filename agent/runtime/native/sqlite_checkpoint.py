@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from sqlite3 import Connection
+from sqlite3 import Connection, OperationalError
 from typing import Annotated, NamedTuple
 
 from langchain_core.runnables import RunnableConfig
@@ -19,7 +19,13 @@ from langgraph.checkpoint.base import (
 )
 from langgraph.checkpoint.postgres.base import BasePostgresSaver
 from langgraph.checkpoint.serde.types import TASKS
-from pydantic import JsonValue, TypeAdapter, ValidatorFunctionWrapHandler, WrapValidator
+from pydantic import (
+    JsonValue,
+    TypeAdapter,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
+)
 
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
@@ -48,6 +54,17 @@ _SCHEMA = (
         channel TEXT NOT NULL, type TEXT, blob BLOB NOT NULL,
         PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
     ) STRICT, WITHOUT ROWID""",
+)
+_CHECKPOINT_ROWS = (
+    "SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
+    "FROM native_checkpoints"
+)
+_BLOB_ROWS = (
+    "SELECT thread_id, checkpoint_ns, channel, version, type, blob FROM native_checkpoint_blobs"
+)
+_WRITE_ROWS = (
+    "SELECT thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob "
+    "FROM native_checkpoint_writes"
 )
 _JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
 _SELECTED_BLOB = TypeAdapter(tuple[str, str, str | None, bytes | None])
@@ -100,6 +117,10 @@ class CheckpointWriteRow(NamedTuple):
     channel: str
     type: str | None
     blob: bytes
+
+
+_BLOB_ROW = TypeAdapter(CheckpointBlobRow)
+_WRITE_ROW = TypeAdapter(CheckpointWriteRow)
 
 
 class InvalidNativeCheckpointError(ValueError):
@@ -164,28 +185,9 @@ def _store_rows(
     blobs: dict[tuple[object, ...], CheckpointBlobRow],
     writes: dict[tuple[object, ...], CheckpointWriteRow],
 ) -> None:
-    stored = (
-        object_sequence(
-            conn.execute(
-                "SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
-                "FROM native_checkpoints WHERE thread_id = ?",
-                (thread_id,),
-            ).fetchall()
-        ),
-        object_sequence(
-            conn.execute(
-                "SELECT thread_id, checkpoint_ns, channel, version, type, blob "
-                "FROM native_checkpoint_blobs WHERE thread_id = ?",
-                (thread_id,),
-            ).fetchall()
-        ),
-        object_sequence(
-            conn.execute(
-                "SELECT thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob "
-                "FROM native_checkpoint_writes WHERE thread_id = ?",
-                (thread_id,),
-            ).fetchall()
-        ),
+    stored = tuple(
+        object_sequence(conn.execute(select + " WHERE thread_id = ?", (thread_id,)).fetchall())
+        for select in (_CHECKPOINT_ROWS, _BLOB_ROWS, _WRITE_ROWS)
     )
     if any(stored):
         for existing, incoming, table in zip(
@@ -214,6 +216,79 @@ def _store_rows(
         "INSERT INTO native_checkpoint_writes (thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         writes.values(),
+    )
+
+
+def _verify_inventory_rows[Row: tuple[object, ...]](
+    conn: Connection,
+    select: str,
+    adapter: TypeAdapter[Row],
+    rows: Sequence[Row],
+    key_of: Callable[[Row], tuple[object, ...]],
+    *,
+    table: str,
+    thread_id: str,
+) -> None:
+    expected = _row_map(rows, key_of, table=table, thread_id=thread_id)
+    try:
+        stored = object_sequence(conn.execute(select).fetchall())
+    except OperationalError as exc:
+        raise InvalidNativeCheckpointError(table, (thread_id,), "cannot read stored rows") from exc
+    for raw in stored:
+        try:
+            row = adapter.validate_python(raw, strict=True)
+        except ValidationError as exc:
+            raise InvalidNativeCheckpointError(
+                table, (thread_id,), "invalid stored row shape"
+            ) from exc
+        key = key_of(row)
+        if key[0] != thread_id:
+            raise InvalidNativeCheckpointError(
+                table, key, "stored row belongs to a different thread"
+            )
+        if key not in expected:
+            raise InvalidNativeCheckpointError(table, key, "unexpected stored row")
+        if expected.pop(key) != row:
+            raise InvalidNativeCheckpointError(table, key, "stored row differs from frozen cut")
+    if expected:
+        raise InvalidNativeCheckpointError(table, next(iter(expected)), "missing stored row")
+
+
+def verify_native_checkpoint_inventory(
+    conn: Connection,
+    *,
+    thread_id: str,
+    checkpoints: Sequence[CheckpointRow],
+    blobs: Sequence[CheckpointBlobRow],
+    writes: Sequence[CheckpointWriteRow],
+) -> None:
+    _require_transaction(conn)
+    _verify_inventory_rows(
+        conn,
+        _CHECKPOINT_ROWS,
+        _ROW,
+        checkpoints,
+        _checkpoint_key,
+        table="checkpoints",
+        thread_id=thread_id,
+    )
+    _verify_inventory_rows(
+        conn,
+        _BLOB_ROWS,
+        _BLOB_ROW,
+        blobs,
+        _blob_key,
+        table="checkpoint_blobs",
+        thread_id=thread_id,
+    )
+    _verify_inventory_rows(
+        conn,
+        _WRITE_ROWS,
+        _WRITE_ROW,
+        writes,
+        _write_key,
+        table="checkpoint_writes",
+        thread_id=thread_id,
     )
 
 
