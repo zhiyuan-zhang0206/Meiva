@@ -2,7 +2,8 @@ exports = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "inp
 
 [uses]
 "plugin_schedules.py" = []
-"tests" = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py"]
+"tests" = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "occurrence.py"]
 
 [purity]
 "__init__.py" = "strict"
+"occurrence.py" = "strict"
