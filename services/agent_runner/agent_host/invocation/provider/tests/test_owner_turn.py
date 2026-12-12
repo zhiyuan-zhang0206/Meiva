@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import psutil
@@ -9,8 +11,13 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.lm.harness.claude.transcript.output_evidence import (
+    ClaudeRecordFloor,
+    capture_claude_record_floor,
+)
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     prove_owner_turn,
     read_owner_reply,
@@ -62,11 +69,18 @@ async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
     config: OwnerHarnessConfig,
 ) -> None:
     first = await _run(config, "key-1", "first")
-    assert first.status == "completed", first
+    assert first.status == "completed" and first.session_id is not None, first
     one = prove_owner_turn(config.provider_home, config.workspace, first.session_id, "key-1")
     resumed = await _run(config, "key-2", "next", first.session_id)
-    assert resumed.status == "completed", resumed
-    two = prove_owner_turn(config.provider_home, config.workspace, resumed.session_id, "key-2")
+    assert resumed.status == "completed" and resumed.session_id is not None, resumed
+    two = prove_owner_turn(
+        config.provider_home,
+        config.workspace,
+        resumed.session_id,
+        "key-2",
+        floor=resumed.record_floor,
+    )
+    assert two.start > one.start
     assert resumed.session_id == first.session_id
     assert read_owner_reply(config.provider_home, config.workspace, one) == "reply 1: first"
     assert read_owner_reply(config.provider_home, config.workspace, two) == "reply 2: next"
@@ -77,7 +91,7 @@ async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
 
     path = project_record_path(config.provider_home, config.workspace, first.session_id)
     _ = path.write_bytes(path.read_bytes().replace(b"reply 1: first", b"reply 1: falsE"))
-    with pytest.raises(RuntimeError, match="sealed prefix"):
+    with pytest.raises(RuntimeError, match="sealed span"):
         _ = read_owner_reply(config.provider_home, config.workspace, one)
 
 
@@ -100,7 +114,7 @@ async def test_live_success_without_record_stop_does_not_prove_completion(
     config: OwnerHarnessConfig,
 ) -> None:
     result = await _run(config, "live-only", "omit transcript stop")
-    assert result.status == "completed", result
+    assert result.status == "completed" and result.session_id is not None, result
     with pytest.raises(RuntimeError, match="closing row"):
         _ = prove_owner_turn(config.provider_home, config.workspace, result.session_id, "live-only")
 
@@ -115,3 +129,79 @@ async def test_cancel_reaps_process_without_admitting_a_result(config: OwnerHarn
     with pytest.raises(asyncio.CancelledError):
         _ = await task
     assert not psutil.pid_exists(int(_launches(config)[0].split()[-1]))
+
+
+async def test_turn_only_passes_configured_authentication_keys(config: OwnerHarnessConfig) -> None:
+    matched = replace(
+        config,
+        environ={
+            **config.environ,
+            "HTTPS_PROXY": "https://fixture.invalid:8443",
+            "ANTHROPIC_API_KEY": "provided-fixture",
+            "ANTHROPIC_AUTH_TOKEN": "provided-fixture",
+            "OPENAI_API_KEY": "provided-fixture",
+            "MEIVA_CLUSTER_SECRET": "provided-fixture",
+        },
+    )
+    result = await _run(matched, "env", "check provider environment")
+    assert result.status == "completed" and result.session_id is not None, result
+    evidence = prove_owner_turn(config.provider_home, config.workspace, result.session_id, "env")
+    assert read_owner_reply(config.provider_home, config.workspace, evidence) == (
+        "explicit proxy and no ambient credentials"
+    )
+
+
+async def test_resume_verifies_only_new_records_when_history_exceeds_budget(
+    config: OwnerHarnessConfig,
+) -> None:
+    first = await _run(config, "first", "opening")
+    assert first.status == "completed" and first.session_id is not None
+    record = project_record_path(config.provider_home, config.workspace, first.session_id)
+    opening = prove_owner_turn(config.provider_home, config.workspace, first.session_id, "first")
+    line = (json.dumps({"type": "mode", "padding": "x" * (1024 * 1024)}) + "\n").encode()
+    with record.open("ab") as output:
+        for _ in range(17):
+            _ = output.write(line)
+    floor = record.stat().st_size
+    assert floor > MAX_BLOCK_BYTES
+    resumed = await _run(config, "second", "continued", first.session_id)
+    assert resumed.status == "completed" and resumed.record_floor is not None
+    continued = prove_owner_turn(
+        config.provider_home,
+        config.workspace,
+        first.session_id,
+        "second",
+        floor=resumed.record_floor,
+    )
+    assert continued.start == floor
+    assert read_owner_reply(config.provider_home, config.workspace, continued).endswith(
+        ": continued"
+    )
+    assert read_owner_reply(config.provider_home, config.workspace, opening) == "reply 1: opening"
+
+    with record.open("r+b") as stream:
+        _ = stream.seek(floor - 2)
+        _ = stream.write(b" ")
+    with pytest.raises(RuntimeError, match="source_changed"):
+        _ = prove_owner_turn(
+            config.provider_home,
+            config.workspace,
+            first.session_id,
+            "second",
+            floor=resumed.record_floor,
+        )
+
+
+def test_appended_row_over_budget_has_no_completion_proof(config: OwnerHarnessConfig) -> None:
+    session_id = "0190a000-0000-7536-8406-fefa6ac4f77a"
+    record = project_record_path(config.provider_home, config.workspace, session_id)
+    record.parent.mkdir(parents=True)
+    _ = record.write_bytes(b'{"type":"mode"}\n')
+    floor = capture_claude_record_floor(config.provider_home, config.workspace, session_id)
+    assert isinstance(floor, ClaudeRecordFloor)
+    with record.open("ab") as output:
+        _ = output.write(b'{"type":"mode","oversized":"' + b"x" * MAX_BLOCK_BYTES + b'"}\n')
+    with pytest.raises(RuntimeError, match="over_budget"):
+        _ = prove_owner_turn(
+            config.provider_home, config.workspace, session_id, "oversize", floor=floor
+        )

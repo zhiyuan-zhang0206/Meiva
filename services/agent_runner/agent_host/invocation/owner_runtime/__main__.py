@@ -10,29 +10,15 @@ from pathlib import Path
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.db.sqlite.write import verify_sqlite_version
 from base.native_process.loaded_commit import LoadedCommit
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
+from ..provider.owner_turn import OWNER_HARNESS_ENV_KEYS
 from .config import read_config, read_local_token, require_directory
 from .process import OwnerProcess, digest_local_token, serve_owner
+from .schedules import ScheduleLaunch
 
-_PROVIDER_ENV = frozenset(
-    {
-        "PATH",
-        "TMPDIR",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "HTTPS_PROXY",
-        "HTTP_PROXY",
-        "NO_PROXY",
-        "SSL_CERT_FILE",
-        "NODE_EXTRA_CA_CERTS",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_BASE_URL",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-    }
-)
+_LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
 
 
 class _OwnerArguments(argparse.Namespace):
@@ -63,20 +49,28 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     home = require_directory(args.home)
     verify_sqlite_version(sqlite3.sqlite_version_info)
-    config = read_config(args.config, home=home)
-    token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
-    environment = {key: value for key, value in os.environ.items() if key in _PROVIDER_ENV}
-    environment["HOME"] = str(home)
-    process = OwnerProcess(
-        config,
-        LoadedCommit.capture(),
-        token_digest,
-        environment,
-        sys.platform == "darwin",
-        Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS),
-    )
     instance = take_instance_lock(home)
     try:
+        config = read_config(args.config, home=home)
+        token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
+        parent_environment = dict(os.environ)
+        environment = {
+            key: value for key, value in parent_environment.items() if key in OWNER_HARNESS_ENV_KEYS
+        }
+        environment["HOME"] = str(home)
+        schedule_environment = {
+            key: value for key, value in parent_environment.items() if key in _LOCAL_ENV
+        }
+        schedule_environment.update(HOME=str(home), MEIVA_HOME=str(home))
+        process = OwnerProcess(
+            config,
+            LoadedCommit.capture(),
+            token_digest,
+            environment,
+            sys.platform == "darwin",
+            Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS),
+            ScheduleLaunch(Path(sys.executable), schedule_environment, SYSTEM_PROCESS_CONTROL),
+        )
         asyncio.run(_run(instance, process))
     finally:
         instance.close()

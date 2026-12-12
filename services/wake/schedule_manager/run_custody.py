@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import signal
+import stat
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -60,6 +62,7 @@ class _SystemProcessIdentityControl:
 
 
 SYSTEM_PROCESS_IDENTITY_CONTROL: ProcessIdentityControl = _SystemProcessIdentityControl()
+_RUN_STATE_MAX_BYTES = 8192
 
 
 @dataclass(frozen=True)
@@ -132,7 +135,9 @@ def write_run_claim(work_dir: Path, claim: RunClaim) -> Path:
             }
         ),
     }
-    write_text_atomic(path, json.dumps(payload, sort_keys=True) + "\n", sync_file=False)
+    write_text_atomic(
+        path, json.dumps(payload, sort_keys=True) + "\n", mode=0o600, sync_parent=True
+    )
     return path
 
 
@@ -157,17 +162,17 @@ def register_run_member(
         )
     if not member.live():
         raise psutil.NoSuchProcess(pid, msg="declarative payload exited during capture")
-    write_run_claim(work_dir, replace(reading.claim, member=member))
+    _ = write_run_claim(work_dir, replace(reading.claim, member=member))
     return member
 
 
 def read_run_claim(work_dir: Path, schedule_id: int, run_id: int) -> ClaimReading:
     path = claim_path(work_dir, run_id)
     try:
-        raw = object_of(json.loads, path.read_text(encoding="utf-8"))
+        raw = read_run_state_json(path)
     except FileNotFoundError:
         return ClaimReading(ClaimReadState.ABSENT, None, "no run claim")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         return ClaimReading(ClaimReadState.UNREADABLE, None, f"run claim unreadable: {exc}")
     if not _is_dict(raw):
         return ClaimReading(ClaimReadState.UNREADABLE, None, "run claim is not an object")
@@ -182,6 +187,19 @@ def read_run_claim(work_dir: Path, schedule_id: int, run_id: int) -> ClaimReadin
             "run claim identity does not match its schedule run",
         )
     return ClaimReading(ClaimReadState.PRESENT, claim, "run claim loaded")
+
+
+def read_run_state_json(path: Path) -> object:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= _RUN_STATE_MAX_BYTES:
+            raise ValueError("schedule run state must be a bounded regular file")
+        data = stream.read(_RUN_STATE_MAX_BYTES + 1)
+        after = os.fstat(stream.fileno())
+        if before.st_size != len(data) or before.st_mtime_ns != after.st_mtime_ns:
+            raise ValueError("schedule run state changed during read")
+    return object_of(json.loads, data)
 
 
 def clear_run_claim(work_dir: Path, run_id: int) -> None:

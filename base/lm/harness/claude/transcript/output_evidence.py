@@ -473,6 +473,81 @@ def read_located_row(
     return LocatedRow(fields)
 
 
+_RECORD_FLOOR_ANCHOR_BYTES = 64
+
+
+@dataclass(frozen=True, slots=True)
+class ClaudeRecordFloor:
+    offset: int
+    device: int
+    inode: int
+    anchor: str
+
+
+def _floor_anchor(fd: int, offset: int) -> str | None:
+    boundary = min(offset, _RECORD_FLOOR_ANCHOR_BYTES)
+    data = os.pread(fd, boundary, offset - boundary)
+    if len(data) != boundary or (offset > 0 and not data.endswith(b"\n")):
+        return None
+    return sha256(data).hexdigest()
+
+
+def capture_claude_record_floor(
+    home: Path, workspace: Path, session: str
+) -> ClaudeRecordFloor | LocatorMiss:
+    try:
+        root, parts = _record_parts(home, workspace, session)
+        with os.fdopen(_open_record(root, parts), "rb") as stream:
+            fd = stream.fileno()
+            opened = os.fstat(fd)
+            if not S_ISREG(opened.st_mode):
+                return LocatorMiss("unreadable")
+            anchor = _floor_anchor(fd, opened.st_size)
+            if anchor is None or file_signature(opened) != file_signature(os.fstat(fd)):
+                return LocatorMiss("source_changed")
+            return ClaudeRecordFloor(opened.st_size, opened.st_dev, opened.st_ino, anchor)
+    except (OSError, ValueError):
+        return LocatorMiss("unreadable")
+
+
+def _matches_floor(fd: int, opened: os.stat_result, floor: ClaudeRecordFloor) -> bool:
+    return (
+        floor.offset <= opened.st_size
+        and (floor.device, floor.inode) == (opened.st_dev, opened.st_ino)
+        and _floor_anchor(fd, floor.offset) == floor.anchor
+    )
+
+
+def read_claude_record_append(
+    home: Path, workspace: Path, session: str, *, floor: ClaudeRecordFloor | None, max_bytes: int
+) -> bytes | LocatorMiss:
+    try:
+        root, parts = _record_parts(home, workspace, session)
+        with os.fdopen(_open_record(root, parts), "rb") as stream:
+            fd = stream.fileno()
+            opened = os.fstat(fd)
+            if not S_ISREG(opened.st_mode):
+                return LocatorMiss("unreadable")
+            if floor is not None and not _matches_floor(fd, opened, floor):
+                return LocatorMiss("source_changed")
+            start = floor.offset if floor is not None else 0
+            extent = opened.st_size - start
+            if not 0 < extent <= max_bytes:
+                return LocatorMiss("over_budget" if extent > max_bytes else "unreadable")
+            _ = stream.seek(start)
+            data = stream.read(extent)
+            if len(data) != extent or file_signature(opened) != file_signature(os.fstat(fd)):
+                return LocatorMiss("source_changed")
+            return data
+    except (OSError, ValueError):
+        return LocatorMiss("unreadable")
+
+
+def inspect_claude_append(data: bytes, attempt: InputAttempt) -> ClaudeTurnRecord:
+    rows = jsonl_rows(data)
+    return _unread(attempt, rows) if isinstance(rows, Indeterminate) else _judge(rows, attempt)
+
+
 def read_record_span(
     claude_home: Path, workspace: Path, session: str, *, low: int, end: int, max_bytes: int
 ) -> bytes | LocatorMiss:

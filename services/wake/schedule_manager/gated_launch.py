@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 from collections.abc import Callable, Mapping
@@ -16,11 +15,10 @@ from base.daemon.schedules.occurrence import (
     OccurrenceKey,
     OccurrenceRecord,
     OccurrenceStorePort,
-    OccurrenceTransition,
     TransitionStoreResult,
 )
-from base.host.boundary.untyped import object_of
 from base.native_process.process_control import ProcessControl
+from services.wake.schedule_manager.occurrence_consumer import settle_occurrence
 from services.wake.schedule_manager.run_custody import (
     SYSTEM_PROCESS_IDENTITY_CONTROL,
     GroupLiveness,
@@ -29,6 +27,7 @@ from services.wake.schedule_manager.run_custody import (
     capture_run_leader,
     clear_run_claim,
     kill_run_group,
+    read_run_state_json,
     write_run_claim,
 )
 
@@ -61,6 +60,7 @@ class FixedScheduleLaunchRequest:
     env: Mapping[str, str]
     deadline: datetime
     outcome_path: Path
+    expected_generation: int | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.schedule_id, bool) or self.schedule_id < 1:
@@ -71,6 +71,9 @@ class FixedScheduleLaunchRequest:
             raise ValueError("command_prefix must be non-empty")
         if self.deadline.tzinfo is None or self.deadline.utcoffset() is None:
             raise ValueError("deadline must be timezone-aware")
+        generation = self.expected_generation
+        if generation is not None and (type(generation) is not int or generation < 0):
+            raise ValueError("expected owner generation must be a nonnegative integer")
 
 
 @dataclass(frozen=True)
@@ -101,7 +104,9 @@ class GatedOccurrenceDispatchResult:
 
 
 class AgentOccurrenceHostPort(Protocol):
-    def occurrence_store(self, agent: UUID) -> OccurrenceStorePort: ...
+    def occurrence_store(
+        self, agent: UUID, *, settle_while_frozen: bool = False
+    ) -> OccurrenceStorePort: ...
 
     def start_occurrence[Run](
         self,
@@ -149,12 +154,19 @@ def _start_and_register_gated_child(
     process_control: ProcessControl,
     before_gate_release: Callable[[GatedChildHandle], None] | None = None,
 ) -> GatedChildHandle:
+    if (
+        request.expected_generation is not None
+        and request.expected_generation != claim_record.owner_generation
+    ):
+        raise ValueError("schedule launch request belongs to another owner generation")
     request.work_dir.mkdir(parents=True, exist_ok=True)
+    custody_dir = request.outcome_path.parent
+    custody_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     request.outcome_path.unlink(missing_ok=True)
     read_fd, write_fd = os.pipe()
     child: subprocess.Popen[bytes] | None = None
     try:
-        with (request.work_dir / "latest.log").open("wb") as output:
+        with (custody_dir / "latest.log").open("wb") as output:
             child = subprocess.Popen(  # noqa: S603
                 (*request.command_prefix, str(read_fd)),
                 cwd=request.work_dir,
@@ -175,7 +187,7 @@ def _start_and_register_gated_child(
             leader.pid,
             request.deadline,
         )
-        _ = write_run_claim(request.work_dir, run_claim)
+        _ = write_run_claim(custody_dir, run_claim)
         handle = GatedChildHandle(
             agent_id=request.agent_id,
             claim_record=claim_record,
@@ -188,7 +200,7 @@ def _start_and_register_gated_child(
             before_gate_release(handle)
         _release_launch_gate(write_fd)
     except Exception:
-        _cleanup_failed_launch(child, request.work_dir, request.run_id)
+        _cleanup_failed_launch(child, custody_dir, request.run_id)
         raise
     finally:
         _close_fd(read_fd)
@@ -198,8 +210,8 @@ def _start_and_register_gated_child(
 
 def read_outcome_ok(path: Path, *, expected_run_id: int) -> bool:
     try:
-        raw = object_of(json.loads, path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = read_run_state_json(path)
+    except (OSError, ValueError, RecursionError):
         return False
     if not _is_dict(raw):
         return False
@@ -231,7 +243,7 @@ def _kill_group_on_timeout(
     with suppress(subprocess.TimeoutExpired):
         _ = handle.child.wait(timeout=0.5)
     if observation.group is GroupLiveness.EMPTY:
-        clear_run_claim(handle.work_dir, handle.run_claim.run_id)
+        clear_run_claim(handle.outcome_path.parent, handle.run_claim.run_id)
     return observation.group
 
 
@@ -261,16 +273,12 @@ def _await_gated_child_and_settle(
         and returncode == 0
         and read_outcome_ok(handle.outcome_path, expected_run_id=handle.run_claim.run_id)
     )
-    store = host.occurrence_store(handle.agent_id)
-    transition = (
-        OccurrenceTransition.MARK_COMPLETED
-        if known_completed
-        else OccurrenceTransition.MARK_EXECUTION_UNKNOWN
-    )
-    trans_res = store.transition_occurrence(
+    store = host.occurrence_store(handle.agent_id, settle_while_frozen=True)
+    trans_res = settle_occurrence(
+        store,
         handle.claim_record.key,
-        transition,
         expected_generation=handle.claim_record.owner_generation,
+        known_completed=known_completed,
     )
     return GatedChildSettlement(
         returncode=returncode,

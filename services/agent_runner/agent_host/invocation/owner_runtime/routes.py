@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
@@ -21,6 +21,7 @@ from base.agents.inbox.owner_write import (
     UnprovenFutureRouteError,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -98,7 +99,7 @@ def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
 class LocalRoutes:
     writes: OwnerLocalWrites
     turns: OwnerTurnExecutor
-    agents: Collection[UUID]
+    agents: Mapping[UUID, Harness]
     local_principal: OriginPrincipal
 
     def build(self, delivery: AgentMessageDelivery | None) -> RouteMap:
@@ -165,7 +166,7 @@ class LocalRoutes:
                         {
                             "agent": str(agent),
                             "generation": placement.generation,
-                            "harness": "claude_code",
+                            "harness": self.agents[agent].value,
                             "node": placement.owner_node,
                         }
                     )

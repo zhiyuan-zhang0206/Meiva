@@ -3,15 +3,17 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.output_evidence import (
+    ClaudeRecordFloor,
     LocatorMiss,
-    read_claude_turn_record,
+    inspect_claude_append,
+    read_claude_record_append,
     read_record_span,
 )
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
@@ -28,6 +30,9 @@ from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 # meiva:link base/lm/harness/docs/owner-turn.md
 
 
+class ClaudeOwnerRecordError(RuntimeError): ...
+
+
 class ClaudeOwnerRecord(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
@@ -35,42 +40,71 @@ class ClaudeOwnerRecord(BaseModel):
     session_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     turn_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     stop_id: str = Field(min_length=1, max_length=256)
-    end: int = Field(gt=0, le=MAX_BLOCK_BYTES)
+    start: int = Field(default=0, ge=0)
+    end: int = Field(gt=0)
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def check_span(self) -> Self:
+        if not 0 < self.end - self.start <= MAX_BLOCK_BYTES:
+            raise ValueError("Claude sealed turn exceeds its record span budget")
+        return self
 
 
 def prove_owner_turn(
-    home: Path, workspace: Path, session: str, input_key: str
+    home: Path,
+    workspace: Path,
+    session: str,
+    input_key: str,
+    *,
+    floor: ClaudeRecordFloor | None = None,
 ) -> ClaudeOwnerRecord:
+    data = read_claude_record_append(
+        home, workspace, session, floor=floor, max_bytes=MAX_BLOCK_BYTES
+    )
+    if isinstance(data, LocatorMiss):
+        raise ClaudeOwnerRecordError(f"Claude appended record could not be verified: {data.reason}")
     attempt = InputAttempt(RecordBinding(session, session, 1), input_key, input_key)
-    observed = read_claude_turn_record(home, workspace, attempt, max_bytes=MAX_BLOCK_BYTES)
-    source, stop = observed.source, observed.seal_row
+    observed = inspect_claude_append(data, attempt)
+    stop = observed.seal_row
     if (
-        source is None
-        or stop is None
+        stop is None
         or observed.input_row is None
         or not isinstance(observed.reconciled.output, ConfirmedOutput)
         or observed.input_row.uuid != key_uuid(input_key)
     ):
-        raise RuntimeError("Claude record does not prove this turn's input and closing row")
+        raise ClaudeOwnerRecordError(
+            "Claude record does not prove this turn's input and closing row"
+        )
+    start = floor.offset if floor is not None else 0
     return ClaudeOwnerRecord(
         session_id=session,
         turn_id=observed.input_row.uuid,
         stop_id=stop.uuid,
-        end=stop.end,
-        digest=source.prefix_sha256[stop.end],
+        start=start,
+        end=start + stop.end,
+        digest=sha256(data[: stop.end]).hexdigest(),
     )
 
 
 def read_owner_reply(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> str:
-    data = read_record_span(
-        home, workspace, evidence.session_id, low=0, end=evidence.end, max_bytes=MAX_BLOCK_BYTES
+    read_start = max(0, evidence.start - 1)
+    span = read_record_span(
+        home,
+        workspace,
+        evidence.session_id,
+        low=read_start,
+        end=evidence.end,
+        max_bytes=MAX_BLOCK_BYTES + 1,
     )
-    if isinstance(data, LocatorMiss) or sha256(data).hexdigest() != evidence.digest:
-        raise RuntimeError("Claude reply record no longer matches its sealed prefix")
+    if isinstance(span, LocatorMiss) or (evidence.start and span[:1] != b"\n"):
+        raise ClaudeOwnerRecordError("Claude reply record no longer matches its sealed span")
+    data = span[evidence.start - read_start :]
+    if sha256(data).hexdigest() != evidence.digest:
+        raise ClaudeOwnerRecordError("Claude reply record no longer matches its sealed span")
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate) or not rows:
-        raise RuntimeError("Claude reply record cannot be decoded")
+        raise ClaudeOwnerRecordError("Claude reply record cannot be decoded")
     message_id = _stop_message(rows[-1], evidence)
     return _reply_text(rows, evidence, message_id)
 
@@ -85,7 +119,7 @@ def _stop_message(stop: RecordRow, evidence: ClaudeOwnerRecord) -> str:
         or not isinstance(message_id := message.get("id"), str)
         or not any(isinstance(entry, TurnEnd) for entry in entries)
     ):
-        raise RuntimeError("Claude reply record has an unexpected closing row")
+        raise ClaudeOwnerRecordError("Claude reply record has an unexpected closing row")
     return message_id
 
 
@@ -104,7 +138,7 @@ def _reply_text(rows: Sequence[RecordRow], evidence: ClaudeOwnerRecord, message_
                 entry.text for entry in entries if isinstance(entry, AgentText) and entry.complete
             )
     if not seen_input:
-        raise RuntimeError("Claude reply record has no matching input")
+        raise ClaudeOwnerRecordError("Claude reply record has no matching input")
     return "\n".join(texts)
 
 

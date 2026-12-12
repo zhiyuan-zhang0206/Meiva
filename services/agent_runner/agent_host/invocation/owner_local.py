@@ -82,6 +82,7 @@ from base.daemon.schedules.occurrence import (
     CustodyGate,
     OccurrenceKey,
     OccurrenceRecord,
+    OccurrenceState,
     OccurrenceStorePort,
     OccurrenceTransition,
     TransitionDecision,
@@ -505,8 +506,16 @@ class OwnerLocalWrites:
         self.waker.wake(request.agent)
         return result
 
-    def occurrence_store(self, agent: UUID) -> OccurrenceStorePort:
-        return _AgentOccurrences(self, parse_agent_uuid(agent))
+    def occurrence_store(
+        self, agent: UUID, *, settle_while_frozen: bool = False
+    ) -> OccurrenceStorePort:
+        return _AgentOccurrences(self, parse_agent_uuid(agent), settle_while_frozen)
+
+    def agent_schedule_state(self, agent: UUID) -> Path:
+        directory = self._agent_database(agent).parent / "schedule-runs"
+        if directory.resolve() != directory:
+            raise ValueError("schedule evidence directory must belong to the owner database")
+        return directory
 
     def _read_occurrence(self, agent: UUID, key: OccurrenceKey) -> OccurrenceRecord | None:
         with self._local_agent_transaction(agent) as (conn, state):
@@ -552,6 +561,7 @@ class OwnerLocalWrites:
         transition: OccurrenceTransition,
         *,
         expected_generation: int,
+        settle_while_frozen: bool = False,
     ) -> TransitionStoreResult:
         with self._local_agent_transaction(agent) as (conn, state):
             custody = self._custody(state)
@@ -560,7 +570,7 @@ class OwnerLocalWrites:
                     admitted=False, reason=TransitionRejectionReason.NOT_OWNER, next_record=None
                 )
                 return TransitionStoreResult(decision, None, transitioned=False)
-            if custody.frozen:
+            if custody.frozen and not settle_while_frozen:
                 decision = TransitionDecision(
                     admitted=False, reason=TransitionRejectionReason.FROZEN, next_record=None
                 )
@@ -568,6 +578,10 @@ class OwnerLocalWrites:
             current = read_occurrence(conn, key)
             if current is None:
                 raise KeyError(key)
+            if custody.frozen and current.state is OccurrenceState.CLAIMED:
+                custody = CustodyGate(
+                    is_owner=True, frozen=False, owner_generation=custody.owner_generation
+                )
             decision = evaluate_transition(
                 current,
                 OccurrenceTransition(transition),
@@ -680,6 +694,7 @@ def _validate_read_state_result(raw: bytes) -> None:
 class _AgentOccurrences:
     writer: OwnerLocalWrites
     agent: UUID
+    settle_while_frozen: bool
 
     def read_occurrence(self, key: OccurrenceKey) -> OccurrenceRecord | None:
         return self.writer._read_occurrence(self.agent, key)
@@ -695,5 +710,9 @@ class _AgentOccurrences:
         expected_generation: int,
     ) -> TransitionStoreResult:
         return self.writer.transition_occurrence(
-            self.agent, key, transition, expected_generation=expected_generation
+            self.agent,
+            key,
+            transition,
+            expected_generation=expected_generation,
+            settle_while_frozen=self.settle_while_frozen,
         )

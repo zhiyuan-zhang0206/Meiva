@@ -15,7 +15,6 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError, OriginPrincipal
-from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.trust import ClusterTrust
@@ -35,14 +34,20 @@ from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExec
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
-from .config import NodeConfig, PeerConfig, read_node_key, require_directory, require_executable
+from .config import (
+    NodeConfig,
+    PeerConfig,
+    read_node_key,
+    require_executable,
+    require_external_directory,
+)
 from .provision import provision
 from .routes import LocalRoutes
+from .schedules import ScheduleLaunch, start_schedule_tasks
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
 _PEER_TIMEOUT_S = 5.0
-_PROTECTED_STATE = frozenset({"run", "state"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +58,7 @@ class OwnerProcess:
     environ: Mapping[str, str]
     darwin: bool
     clock: Clock
+    schedules: ScheduleLaunch
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,32 +76,20 @@ def _harness_configs(
     process: OwnerProcess, home: Path, active: frozenset[UUID]
 ) -> dict[UUID, OwnerHarnessConfig]:
     config = process.config
-    if not active:
-        return {}
-    executable = require_executable(config.claude)
-    default_provider = require_directory(config.claude_config_dir)
-    return {
-        entry.agent: OwnerHarnessConfig(
-            harness=Harness.CLAUDE_CODE,
-            workspace=_external_data(entry.workspace, home=home),
+    result: dict[UUID, OwnerHarnessConfig] = {}
+    for entry in config.agents:
+        if entry.agent not in active:
+            continue
+        executable, provider_home = config.provider_for(entry)
+        result[entry.agent] = OwnerHarnessConfig(
+            harness=entry.harness,
+            workspace=require_external_directory(entry.workspace, home=home),
             environ=process.environ,
-            executable=executable,
-            provider_home=_external_data(entry.claude_config_dir or default_provider, home=home),
+            executable=require_executable(executable),
+            provider_home=require_external_directory(provider_home, home=home),
             model=entry.model,
         )
-        for entry in config.agents
-        if entry.agent in active
-    }
-
-
-def _external_data(path: Path, *, home: Path) -> Path:
-    directory = require_directory(path)
-    if any(
-        directory.is_relative_to(home / name) or (home / name).is_relative_to(directory)
-        for name in _PROTECTED_STATE
-    ):
-        raise ValueError("workspace and provider files must be separate from authority state")
-    return directory
+    return result
 
 
 async def serve_owner(
@@ -136,7 +130,8 @@ async def serve_owner(
     async with AsyncExitStack() as serving:
         peer = await _start_peer(serving, config.peer, provisioned.trust, writes, home)
         delivery = None if peer is None else peer.delivery
-        local_routes = LocalRoutes(writes, turns, active, operator)
+        provider_roster = {agent: entry.harness for agent, entry in harness_configs.items()}
+        local_routes = LocalRoutes(writes, turns, provider_roster, operator)
         server = await start_health_server(
             "agent_host",
             config.port,
@@ -149,6 +144,15 @@ async def serve_owner(
         _log.info("Owner-local agent host ready on 127.0.0.1:%s", config.port)
 
         async with asyncio.TaskGroup() as tasks:
+            start_schedule_tasks(
+                tasks,
+                writes,
+                config,
+                process.schedules,
+                process.clock.now,
+                {agent: harness.workspace for agent, harness in harness_configs.items()},
+                stop,
+            )
             for agent in active:
                 _ = tasks.create_task(
                     _run_inbox(turns, agent, wake.pending[agent], stop, poll_s=config.poll_s)
