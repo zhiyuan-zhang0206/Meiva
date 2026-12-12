@@ -74,9 +74,9 @@ export type HarnessCapabilities = Schemas["HarnessCapabilities"];
 export type WireAgentRow = Schemas["AgentRow"];
 export type WireAgentCard = Schemas["AgentCard"];
 export type AgentLineage = Schemas["AgentLineage"];
-export interface AgentRoster { agents: AgentRow[]; ancestors: AgentLineage[] }
 export interface AgentDirectoryPage { agents: AgentRow[]; next_cursor: number | null }
 export type WireAgentRoster = Schemas["AgentRoster"];
+export type AgentRoster = Omit<WireAgentRoster, "agents"> & { agents: AgentRow[] };
 export type WireAgentDirectoryPage = Schemas["AgentDirectoryPage"];
 
 // meiva:note
