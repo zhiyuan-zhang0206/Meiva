@@ -310,3 +310,19 @@ def test_unrepresentable_timestamp_rejects_the_whole_batch(conn: sqlite3.Connect
         )
     assert read_publications(conn, limit=10) == []
     assert _append(conn, "fresh", REF_B).id == 1
+
+
+def test_sdk_retry_with_a_new_clock_returns_the_original_publication(
+    conn: sqlite3.Connection,
+) -> None:
+    first = append_publication_content(conn, "sdk-1", "hello", mode="sdk", created_at=NOW)
+    later = NOW + timedelta(seconds=30)
+    again = append_publication_content(conn, "sdk-1", "hello", mode="sdk", created_at=later)
+    assert (again.id, again.replayed, again.created_at) == (first.id, True, NOW)
+    ref = _append(conn, "turn-1", REF_A)
+    assert (
+        append_publication_reference(
+            conn, "turn-1", REF_A, mode="naive", created_at=later
+        ).created_at
+        == ref.created_at
+    )

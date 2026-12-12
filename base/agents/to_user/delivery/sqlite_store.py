@@ -12,6 +12,7 @@ from base.host.boundary.untyped import object_of, object_sequence
 
 PublicationMode = Literal["naive", "prefix", "sdk"]
 _KEY_BYTES: Final = 32
+_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 MAX_PUBLICATION_ID: Final = 2**63 - 1
 _INSERT: Final = (
     "INSERT INTO agent_publications "
@@ -227,7 +228,7 @@ def _append(conn: sqlite3.Connection, wanted: StoredPublication) -> StoredPublic
         if stored is None:
             raise LookupError("publication vanished inside its own transaction")
         return stored
-    if replace(stored, id=0) != replace(wanted, id=0):
+    if replace(stored, id=0, created_at=_EPOCH) != replace(wanted, id=0, created_at=_EPOCH):
         raise PublicationKeyConflictError(stored.id)
     return replace(stored, replayed=True)
 
