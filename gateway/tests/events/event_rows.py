@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 
@@ -11,7 +12,7 @@ __all__ = ["audit_event"]
 
 
 # meiva:note
-# Commit one `audit_events` row and return its event uid.
+# Commit one audit row using the same Python wall clock as the gateway's relative windows.
 def audit_event(
     db: psycopg.Connection,
     name: str,
@@ -24,12 +25,13 @@ def audit_event(
     attributes: str = "{}",
 ) -> int:
     uid = uuid.uuid4().int % (1 << 62)
+    ts = datetime.now(UTC) - timedelta(minutes=minutes_ago)
     db.execute(
         "INSERT INTO audit_events (event_uid, ts, trace_id, agent_id, machine, process, "
         "event_name, level, source, attributes) "
-        "VALUES (%s, now() - (%s * interval '1 minute'), %s, %s, %s, 'test', %s, %s, 'test', "
+        "VALUES (%s, %s, %s, %s, %s, 'test', %s, %s, 'test', "
         "%s::jsonb)",
-        (uid, minutes_ago, trace_id, agent_id, machine, name, level, attributes),
+        (uid, ts, trace_id, agent_id, machine, name, level, attributes),
     )
     db.commit()
     return uid
