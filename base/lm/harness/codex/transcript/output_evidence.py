@@ -45,12 +45,8 @@ def inspect_codex(
     if isinstance(record, Indeterminate):
         return ReconciledInput(attempt, "unknown", record)
     rows = record.rows
-    threads = [_payload(row).get("id") for row in rows if row.fields.get("type") == "session_meta"]
-    if not threads or any(thread != attempt.binding.session for thread in threads):
-        return ReconciledInput(attempt, "unknown", Indeterminate("source_changed"))
-    if any(
-        _payload(row).get("thread_id", attempt.binding.session) != attempt.binding.session
-        for row in rows
+    if not any(row.fields.get("type") == "session_meta" for row in rows) or not all(
+        rollout_row_matches_thread(row.fields, attempt.binding.session) for row in rows
     ):
         return ReconciledInput(attempt, "unknown", Indeterminate("source_changed"))
     anchor = _input(rows, attempt.input_key)
@@ -64,8 +60,19 @@ def inspect_codex(
     return in_segment(attempt, proof, segment.output, segment.seal)
 
 
+def rollout_row_matches_thread(row: Mapping[str, object], thread: str) -> bool:
+    payload = _row_payload(row)
+    return payload.get("thread_id", thread) == thread and (
+        row.get("type") != "session_meta" or payload.get("id") == thread
+    )
+
+
 def _payload(row: RecordRow) -> Mapping[str, object]:
-    payload = row.fields.get("payload")
+    return _row_payload(row.fields)
+
+
+def _row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
+    payload = row.get("payload")
     return payload if is_object_dict(payload) else {}
 
 
