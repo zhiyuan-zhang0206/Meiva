@@ -4,6 +4,14 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from pydantic import TypeAdapter
+
+from base.api_contracts.user_delivery import (
+    AdvancePublicationSeen,
+    ClearPublicationUnread,
+    MarkPublicationUnread,
+    PublicationReadCommand,
+)
 from base.host.boundary.untyped import object_of
 
 
@@ -30,6 +38,18 @@ class ClearManualUnread:
 
 type ReadStateCommand = AdvanceSeen | MarkManualUnread | ClearManualUnread
 type LatestDeliveryId = Callable[[sqlite3.Connection], int]
+
+_READ_COMMAND: TypeAdapter[PublicationReadCommand] = TypeAdapter(PublicationReadCommand)
+
+
+def decode_read_state_command(verified_body: bytes) -> ReadStateCommand:
+    match _READ_COMMAND.validate_json(verified_body):
+        case AdvancePublicationSeen(up_to_id=cursor):
+            return AdvanceSeen(cursor)
+        case MarkPublicationUnread():
+            return MarkManualUnread()
+        case ClearPublicationUnread(observed_revision=revision):
+            return ClearManualUnread(int(revision))
 
 
 class ReadStateOperationConflictError(ValueError):

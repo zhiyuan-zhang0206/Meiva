@@ -2,6 +2,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from base.agents.to_user.delivery.read_state import (
     AdvanceSeen,
@@ -11,6 +12,7 @@ from base.agents.to_user.delivery.read_state import (
     ReadStateCommand,
     ReadStateOperationConflictError,
     apply_read_state,
+    decode_read_state_command,
     import_seen_position,
     initialize_read_state,
     read_state,
@@ -174,3 +176,32 @@ def test_savepoint_cleanup_failure_prevents_an_outer_commit(
         assert conn.execute("SELECT COUNT(*) FROM publication_read_receipts").fetchone() == (0,)
         _ = conn.execute("DROP TRIGGER IF EXISTS fail_receipt")
         assert apply(conn, MarkManualUnread(), "mark") == PublicationReadState(0, 1)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b'{"action":"advance_seen","up_to_id":1}', AdvanceSeen(1)),
+        (b'{"action":"mark"}', MarkManualUnread()),
+        (
+            b'{"action":"clear","observed_revision":"9007199254740993"}',
+            ClearManualUnread(9007199254740993),
+        ),
+    ],
+)
+def test_decode_read_state_command(body: bytes, expected: ReadStateCommand) -> None:
+    assert decode_read_state_command(body) == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"action":"clear","observed_revision":"0"}',
+        b'{"action":"clear","observed_revision":"9223372036854775808"}',
+        b'{"action":"advance_seen","up_to_id":true}',
+        b'{"action":"advance_seen","up_to_id":9223372036854775808}',
+    ],
+)
+def test_decode_rejects_unsupported_read_operands(body: bytes) -> None:
+    with pytest.raises(ValidationError):
+        _ = decode_read_state_command(body)
