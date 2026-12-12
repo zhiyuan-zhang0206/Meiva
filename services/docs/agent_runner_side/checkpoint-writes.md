@@ -102,7 +102,26 @@ an identical checkpoint reuses the completed transaction; a conflicting ID or
 channel version fails. Delta reads use the same typed codecs and parent walk as
 the importer.
 
-The hosted factory currently constructs the PostgreSQL saver. To run the
-owner SQLite adapter on that path, the runner must supply owner-local Native
-admission, stop and settlement ports and the timeline projection wired to the
-same transaction.
+`OwnerNativeTurn` binds this saver to an existing `OwnerTurnExecutor` claim
+and exposes that claim through the Native graph's inbox port. The Node snapshot
+transaction checks the local signed placement and generation. Each mutation
+also checks the exact accepted inbox fact and running receipt. The final
+checkpoint must seal that chat with a consume verdict. Settlement writes the
+completion and any reply publication reference on the same connection as the
+checkpoint and its staged writes. A cold reader resolves the referenced
+checkpoint using the Native history decoder. Opening a new turn after a restart
+reads committed state, and an interrupted claim with uncertain effects remains
+pending reconciliation.
+
+This binding covers one plain text chat with naive reply delivery. The
+composition root supplies the verified admission and its original numeric
+LangGraph thread. A frozen owner can drain its existing claim under the same
+generation. Stops, deferrals, and SDK delivery require their own settlement
+support before broader admission.
+
+The Hosted factory currently constructs the PostgreSQL saver. Hosted Native
+stop fencing, polling and terminal stop settlement use the operations pool
+through `hosted_native_stops`. `TurnCheckpoints` uses PostgreSQL for recovery
+and flush, and the Hosted turn driver uses PostgreSQL for abort settlement
+and timeline boundaries. The standalone owner's composition currently
+selects the External runtime.
