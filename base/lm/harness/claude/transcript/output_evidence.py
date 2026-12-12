@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
+from typing import Literal
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
@@ -16,7 +18,12 @@ from base.lm.harness.session.evidence.model import (
     VerifiedInputBinding,
     in_segment,
 )
-from base.lm.harness.session.evidence.record import RecordRow, read_record
+from base.lm.harness.session.evidence.record import (
+    RecordRow,
+    json_object,
+    read_bytes,
+    read_record,
+)
 from base.lm.harness.session.transcript.entries import Anomaly, AnyEntry, HumanInput, TurnEnd
 
 # meiva:link base/lm/harness/docs/input-output-evidence.md
@@ -304,3 +311,75 @@ def read_claude_turn_record(
 
 def _row_ref(row: RecordRow, uuid: str) -> RowRef:
     return RowRef(row.offset, row.end, uuid)
+
+
+@dataclass(frozen=True, slots=True)
+class RecordLocator:
+    workspace: str
+    session: str
+    ref: RowRef
+    prefix_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class LocatedRow:
+    fields: Mapping[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class LocatorMiss:
+    reason: Literal["truncated", "replaced", "wrong_record", "unreadable", "over_budget"]
+
+
+def locate_row(
+    path: Path, workspace: str, session: str, ref: RowRef, *, max_bytes: int
+) -> RecordLocator | LocatorMiss:
+    data = _prefix(path, session, ref.end, max_bytes)
+    if isinstance(data, LocatorMiss):
+        return data
+    digest = sha256(data[: ref.end]).hexdigest()
+    locator = RecordLocator(workspace, session, ref, digest)
+    found = _row(data, locator)
+    return locator if isinstance(found, LocatedRow) else found
+
+
+def read_located_row(
+    path: Path, locator: RecordLocator, *, max_bytes: int
+) -> LocatedRow | LocatorMiss:
+    ref = locator.ref
+    data = _prefix(path, locator.session, ref.end, max_bytes)
+    if isinstance(data, LocatorMiss):
+        return data
+    if sha256(data[: ref.end]).hexdigest() != locator.prefix_sha256:
+        return LocatorMiss("replaced")
+    return _row(data, locator)
+
+
+def _prefix(path: Path, session: str, end: int, max_bytes: int) -> bytes | LocatorMiss:
+    if path.name != f"{session}.jsonl":
+        return LocatorMiss("wrong_record")
+    data = read_bytes(path, max_bytes)
+    if isinstance(data, Indeterminate):
+        return LocatorMiss("over_budget" if data.reason == "over_budget" else "unreadable")
+    return data if len(data) >= end else LocatorMiss("truncated")
+
+
+def _row(data: bytes, locator: RecordLocator) -> LocatedRow | LocatorMiss:
+    ref = locator.ref
+    if (
+        not 0 <= ref.offset < ref.end
+        or (ref.offset > 0 and data[ref.offset - 1 : ref.offset] != b"\n")
+        or data[ref.end - 1 : ref.end] != b"\n"
+    ):
+        return LocatorMiss("replaced")
+    try:
+        fields = json_object(data[ref.offset : ref.end])
+    except (ValueError, RecursionError):
+        return LocatorMiss("unreadable")
+    if (
+        fields.get("uuid") != ref.uuid
+        or fields.get("sessionId") != locator.session
+        or fields.get("cwd") != locator.workspace
+    ):
+        return LocatorMiss("wrong_record")
+    return LocatedRow(fields)

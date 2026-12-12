@@ -58,6 +58,13 @@ resumed read of the same record keeps the offsets of earlier rows. Rows of an
 earlier turn that appear after its successor input, and a trailing half row,
 leave the verdict indeterminate.
 
+A `RecordLocator` pins one such row to its record: the workspace, the session
+(the file is `<session>.jsonl`), the row's offsets and the digest of every byte
+up to the row's end. Reading it back succeeds across appends. A file shorter
+than the row is `truncated`; other bytes before the row, whatever the length,
+is `replaced`; a file of another session or workspace is `wrong_record`. Only an
+exact match returns the row, and a miss carries no text of the file.
+
 A persisted-undelivered result supplies the original attempt for adoption.
 The continuation model validates an ordered, frozen cohort, a distinct stdin
 attempt and key, a timezone-aware deadline, a legal state, and the final recheck seal. The
