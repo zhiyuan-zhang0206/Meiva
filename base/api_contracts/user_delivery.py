@@ -1,8 +1,10 @@
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from base.api_contracts.runtime_event import ConfirmedSeq
 
 
 class UserDeliveryMode(StrEnum):
@@ -68,3 +70,31 @@ class SeenResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     seen_id: int
     advanced: bool
+
+
+class AdvancePublicationSeen(MarkSeen):
+    action: Literal["advance_seen"]
+
+
+class MarkPublicationUnread(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["mark"]
+
+
+class ClearPublicationUnread(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["clear"]
+    observed_revision: ConfirmedSeq
+
+
+PublicationReadCommand = Annotated[
+    AdvancePublicationSeen | MarkPublicationUnread | ClearPublicationUnread,
+    Field(discriminator="action"),
+]
+
+
+class PublicationReadResult(BaseModel):
+    seen_id: int
+    manual_unread_revision: ConfirmedSeq | None

@@ -13,11 +13,11 @@ export const ATTENTION_LABEL_KEY = {
 } as const satisfies Record<AgentAttention, string>;
 
 export function agentAttention(
-  agent: Pick<AgentRow, "has_pending_question" | "has_unread_user_messages" | "manualUnreadRevision">,
+  agent: Pick<AgentRow, "has_pending_question" | "has_unread_user_messages" | "manual_unread_revision">,
   reading: boolean,
 ): AgentAttention | null {
   if (agent.has_pending_question) return "question";
-  if (agent.manualUnreadRevision != null) return "manual_unread";
+  if (agent.manual_unread_revision != null) return "manual_unread";
   if (agent.has_unread_user_messages && !reading) return "unread";
   return null;
 }

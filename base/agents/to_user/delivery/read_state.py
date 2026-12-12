@@ -1,6 +1,7 @@
 # meiva:link docs/history/2026-12-12/manual-unread-read-state.md
 
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from base.host.boundary.untyped import object_of
@@ -28,6 +29,7 @@ class ClearManualUnread:
 
 
 type ReadStateCommand = AdvanceSeen | MarkManualUnread | ClearManualUnread
+type LatestDeliveryId = Callable[[sqlite3.Connection], int]
 
 
 class ReadStateOperationConflictError(ValueError):
@@ -81,7 +83,7 @@ def apply_read_state(
     *,
     principal: str,
     operation_key: str,
-    newest_delivery: int = 0,
+    latest_delivery_id: LatestDeliveryId,
 ) -> PublicationReadState:
     if not conn.in_transaction:
         raise RuntimeError("read state requires an authorized owner transaction")
@@ -106,7 +108,7 @@ def apply_read_state(
 
     _ = conn.execute("SAVEPOINT publication_read_command")
     try:
-        _mutate(conn, command, newest_delivery)
+        _mutate(conn, command, latest_delivery_id)
         result = read_state(conn)
         _ = conn.execute(
             "INSERT INTO publication_read_receipts "
@@ -132,10 +134,12 @@ def _fingerprint(command: ReadStateCommand) -> str:
             return f"clear_manual_unread:{observed_revision}"
 
 
-def _mutate(conn: sqlite3.Connection, command: ReadStateCommand, newest_delivery: int) -> None:
+def _mutate(
+    conn: sqlite3.Connection, command: ReadStateCommand, latest_delivery_id: LatestDeliveryId
+) -> None:
     match command:
         case AdvanceSeen(up_to_id):
-            if not 0 < up_to_id <= newest_delivery:
+            if not 0 < up_to_id <= latest_delivery_id(conn):
                 raise ValueError("seen position must be within the agent's newest delivery")
             _ = conn.execute(
                 "INSERT INTO publication_read_state (singleton, seen_id) VALUES (1, ?) "

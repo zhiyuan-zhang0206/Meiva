@@ -1,9 +1,11 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from base.agents.to_user.delivery.read_state import ReadStateOperationConflictError
 from base.agents.to_user.delivery.reference import StoredPublication, read_publication_feed
 from base.agents.to_user.delivery.store import (
     DeliveryConflictError,
@@ -13,6 +15,8 @@ from base.agents.to_user.delivery.store import (
 )
 from base.api_contracts.user_delivery import (
     MarkSeen,
+    PublicationReadCommand,
+    PublicationReadResult,
     PublishMessage,
     SeenResult,
     UserDeliveryMode,
@@ -23,6 +27,7 @@ from base.events.live.announce import publish_agent_updated
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.keyed_operations import existing_receipt, operation_key, save_receipt
 from gateway.agents.to_user.publication_body import publication_bodies
+from gateway.http.auth.request_principal import AuthPrincipal, PrincipalScopeError, keyed_principal
 from gateway.http.config import gateway_clock, gateway_config, gateway_state
 
 router = APIRouter()
@@ -120,3 +125,36 @@ async def mark_seen(
     if result.advanced:
         await publish_agent_updated(gateway_state(request).bus, agent_id)
     return result
+
+
+type NodePublicationReadWriter = Callable[
+    [str, AuthPrincipal, str, PublicationReadCommand], Awaitable[PublicationReadResult]
+]
+
+
+def node_read_state_router(write_read_state: NodePublicationReadWriter) -> APIRouter:
+    node_router = APIRouter()
+
+    @node_router.post("/api/keyed/v1/agents/{agent_id}/user-messages/read-state")
+    async def write(
+        agent_id: str,
+        body: PublicationReadCommand,
+        request: Request,
+        operation: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+    ) -> PublicationReadResult:
+        try:
+            principal = keyed_principal(request, operation)
+        except PrincipalScopeError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            return await write_read_state(agent_id, principal, operation, body)
+        except PermissionError as exc:
+            raise HTTPException(403, "Permission denied for publication read state") from exc
+        except LookupError as exc:
+            raise HTTPException(404, "Agent not found") from exc
+        except ReadStateOperationConflictError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    return node_router

@@ -2070,6 +2070,7 @@ export interface components {
             observation: components["schemas"]["AgentObservation"];
             has_pending_question: boolean;
             has_unread_user_messages: boolean;
+            manual_unread_revision?: string | null;
             harness_exit_code?: number | null;
             harness_exit_at?: string | null;
         };
@@ -2112,6 +2113,7 @@ export interface components {
             observation: components["schemas"]["AgentObservation"];
             has_pending_question: boolean;
             has_unread_user_messages: boolean;
+            manual_unread_revision?: string | null;
             harness_exit_code?: number | null;
             harness_exit_at?: string | null;
             permanent_reject_streak: number;

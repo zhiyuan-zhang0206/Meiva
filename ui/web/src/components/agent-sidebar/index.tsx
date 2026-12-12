@@ -106,8 +106,8 @@ export function AgentSidebar(props: Props) {
 
   const handleSelect = useCallback((agent: AgentRow) => {
     selectAgent(agent.agent_id);
-    if (agent.manualUnreadRevision != null) {
-      void updateManualUnread(agent.agent_id, { action: "clear", observedRevision: agent.manualUnreadRevision });
+    if (agent.manual_unread_revision != null) {
+      void updateManualUnread(agent.agent_id, { action: "clear", observedRevision: agent.manual_unread_revision });
     }
   }, [selectAgent, updateManualUnread]);
 

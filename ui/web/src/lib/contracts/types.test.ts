@@ -36,7 +36,7 @@ const wireCard: Required<WireAgentCard> = {
   label: "card", machine: "test-host", supports_vision: true, liveness_state: "unknown",
   llm_model: "claude-opus-4-8", reasoning_effort: "high",
   availability, observation: { runtime_owner: "unknown" }, has_pending_question: false,
-  has_unread_user_messages: false,
+  has_unread_user_messages: false, manual_unread_revision: "9007199254740993",
   harness_exit_code: null, harness_exit_at: null,
 };
 function card(overrides: Partial<WireAgentCard>): Required<WireAgentCard> {

@@ -40,6 +40,7 @@ from base.api_contracts.agent_contract import (
     LivenessState,
     harness_capabilities,
 )
+from base.api_contracts.runtime_event import ConfirmedSeq
 from base.db.rows import query_all, query_one
 from base.lm.catalog import ModelCatalog
 
@@ -79,6 +80,7 @@ class AgentCard(AgentLineage):
     observation: AgentObservation
     has_pending_question: bool
     has_unread_user_messages: bool = False
+    manual_unread_revision: ConfirmedSeq | None = None
     # meiva:note
     # Same three states as the snapshot (task #5616): None = running / never recorded
     # (the built-in meiva loop has no child), 0 = normal exit, non-zero = abnormal.

@@ -324,7 +324,7 @@ describe("Manual unread", () => {
     await waitFor(() => expect(writeManualUnread).toHaveBeenCalledExactlyOnceWith(7, { action: "mark" }));
     expect(screen.queryByRole("img", { name: "Marked as unread" })).toBeNull();
 
-    const marked = [{ ...agents[0], manualUnreadRevision: "42" }, agents[1]];
+    const marked = [{ ...agents[0], manual_unread_revision: "42" }, agents[1]];
     rerender(<AgentSidebar {...handlers} agents={marked} writeManualUnread={writeManualUnread} />);
     expect(screen.getByRole("img", { name: "Marked as unread" })).toBeTruthy();
     expect(writeManualUnread).toHaveBeenCalledTimes(1);
