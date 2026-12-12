@@ -9,6 +9,8 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
 from base.lm.harness.session.evidence.entries import output_key
 from base.lm.harness.session.evidence.model import (
+    AbsentInSealedSegment,
+    ConfirmedOutput,
     Indeterminate,
     InputAttempt,
     ReconciledInput,
@@ -40,7 +42,11 @@ def inspect_claude(path: Path | None, attempt: InputAttempt, *, max_bytes: int) 
     record = read_record(path, max_bytes=max_bytes)
     if isinstance(record, Indeterminate):
         return ReconciledInput(attempt, "unknown", record)
-    rows = tuple(row for row in record.rows if row.fields.get("isSidechain") is not True)
+    return inspect_claude_rows(record.rows, attempt)
+
+
+def inspect_claude_rows(all_rows: Sequence[RecordRow], attempt: InputAttempt) -> ReconciledInput:
+    rows = tuple(row for row in all_rows if row.fields.get("isSidechain") is not True)
     anchor = _input(rows, attempt)
     if anchor is None:
         return ReconciledInput(attempt, "unknown", Indeterminate("ambiguous"))
@@ -252,3 +258,47 @@ def _observe_block(
         return False
     chain.blocks[message_id] = index + 1
     return True
+
+
+@dataclass(frozen=True, slots=True)
+class RowRef:
+    offset: int
+    end: int
+    uuid: str
+
+
+@dataclass(frozen=True, slots=True)
+class ClaudeTurnRecord:
+    reconciled: ReconciledInput
+    input_row: RowRef | None
+    output_row: RowRef | None
+    cut_row: RowRef | None
+    record_end: int
+
+
+def read_claude_turn_record(
+    path: Path | None, attempt: InputAttempt, *, max_bytes: int
+) -> ClaudeTurnRecord:
+    snapshot = read_record(path, max_bytes=max_bytes)
+    if isinstance(snapshot, Indeterminate):
+        return ClaudeTurnRecord(
+            ReconciledInput(attempt, "unknown", snapshot), None, None, None, record_end=0
+        )
+    rows = snapshot.rows
+    reconciled = inspect_claude_rows(rows, attempt)
+    output = reconciled.output
+    return ClaudeTurnRecord(
+        reconciled,
+        _ref(rows, reconciled.attribution.proof_ref)
+        if isinstance(reconciled.attribution, VerifiedInputBinding)
+        else None,
+        _ref(rows, output.output_key) if isinstance(output, ConfirmedOutput) else None,
+        _ref(rows, output.closed_cut_ref) if isinstance(output, AbsentInSealedSegment) else None,
+        record_end=rows[-1].end if rows else 0,
+    )
+
+
+def _ref(rows: Sequence[RecordRow], key: str) -> RowRef | None:
+    uuid = key.removeprefix("claude:")
+    found = [row for row in rows if row.fields.get("uuid") == uuid]
+    return RowRef(found[0].offset, found[0].end, uuid) if len(found) == 1 else None
