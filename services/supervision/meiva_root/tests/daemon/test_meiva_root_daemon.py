@@ -129,8 +129,13 @@ def _units_of(response: ResponsePayload) -> list[dict[str, object]]:
     return cast("list[dict[str, object]]", result["units"])
 
 
-def _assert_alive(pid: int) -> None:
-    os.kill(pid, 0)
+def _assert_alive(pid: int, *, failure_log: str | None = None) -> None:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError as exc:
+        if failure_log is not None:
+            exc.add_note(failure_log)
+        raise
 
 
 def _wait_dead(pid: int, *, timeout: float = 5.0) -> None:
@@ -624,8 +629,9 @@ def test_failed_shutdown_reports_error_and_exits_without_another_stop(short_tmp:
         try:
             assert client.shutdown()["ok"]
             assert proc.wait(timeout=5) != 0
-            assert "unit svc did not stop" in _read_log(log)
-            _assert_alive(child)
+            detail = _read_log(log)
+            assert "unit svc did not stop" in detail
+            _assert_alive(child, failure_log=detail)
             assert not (run_dir / "custody").exists()
         finally:
             _kill_quietly(child)
@@ -660,7 +666,7 @@ def test_unknown_monitor_failure_exits_and_preserves_cleanup_refusal(
             assert "unknown-monitor-primary" in detail
             if child is not None:
                 assert "unit svc did not stop" in detail
-                _assert_alive(child)
+                _assert_alive(child, failure_log=detail)
             assert not (run_dir / "custody").exists()
         finally:
             if child is not None:

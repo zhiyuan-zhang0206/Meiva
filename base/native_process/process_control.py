@@ -15,8 +15,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
+import select
+from contextlib import closing
 from typing import Protocol
+
+from base.native_process.os_platform import is_linux, is_macos
+from base.native_process.pidfd import open_process
 
 
 class ProcessControl(Protocol):
@@ -60,3 +66,43 @@ class _SystemProcessControl:
 
 
 SYSTEM_PROCESS_CONTROL: ProcessControl = _SystemProcessControl()
+
+
+async def wait_for_exit_notification(pid: int) -> None:
+    # meiva:link services/supervision/meiva_root/docs/closure.md
+    try:
+        if is_linux():
+            await _wait_with_pidfd(pid)
+        elif is_macos():
+            with closing(select.kqueue()) as queue:
+                event = select.kevent(
+                    pid,
+                    filter=select.KQ_FILTER_PROC,
+                    flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                    fflags=select.KQ_NOTE_EXIT,
+                )
+                _ = queue.control([event], 0)
+                await _wait_until_readable(queue.fileno())
+    except OSError:
+        return
+
+
+async def _wait_with_pidfd(pid: int) -> None:
+    try:
+        descriptor = open_process(pid)
+    except RuntimeError:
+        return
+    try:
+        await _wait_until_readable(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+async def _wait_until_readable(descriptor: int) -> None:
+    loop = asyncio.get_running_loop()
+    readable = asyncio.Event()
+    loop.add_reader(descriptor, readable.set)
+    try:
+        await readable.wait()
+    finally:
+        _ = loop.remove_reader(descriptor)

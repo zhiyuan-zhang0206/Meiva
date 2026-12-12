@@ -64,6 +64,11 @@ group, and cancellation still propagate to root. Explicit stop, restart and
 daemon shutdown continue to report refusals to their callers.
 
 The watcher reaps the direct child, publishes its exit and drops that generation.
+Root launches the child with `Popen` and retains its watcher until native reap.
+Linux process descriptors and macOS kqueue notify the watcher of exit when
+available. Otherwise the watcher polls at the same cadence as the process group
+checks. Cancelling the watcher or closing the loop leaves a refused child alive.
+Signals stay under root's explicit stop policy.
 An unexpected exit is eligible for the existing health scheduler's replacement;
 no historical custody file blocks spawning. Operator intent, input-seal validation
 and recorded restart failures retain their existing owners.

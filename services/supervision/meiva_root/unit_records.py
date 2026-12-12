@@ -14,6 +14,7 @@ from typing import Protocol
 
 from base.native_process.ownership import OwnedProcess
 from base.native_process.root_control.ipc import UnitState
+from services.supervision.meiva_root.child_process import ChildProcess
 from services.supervision.meiva_root.intent_store import (
     CallerFacts,
     IntentSource,
@@ -32,7 +33,7 @@ class Generation:
     cancellation completion does not certify a native reap and cannot set it.
     """
 
-    proc: asyncio.subprocess.Process
+    proc: ChildProcess
     started_at: float
     seq: int = 0
     identity: OwnedProcess | None = None
