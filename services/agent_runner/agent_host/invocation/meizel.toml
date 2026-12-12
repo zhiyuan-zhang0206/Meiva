@@ -1,6 +1,8 @@
-exports = ["driver.py", "owner_boot.py", "owner_local.py", "owner_outbox.py", "owner_turn.py", "owner_turn_types.py"]
+exports = ["owner_harness.py", "provider", "driver.py", "owner_boot.py", "owner_local.py", "owner_outbox.py", "owner_turn.py", "owner_turn_types.py"]
 
 [uses]
+"owner_harness.py" = ["owner_turn_types.py", "provider"]
+"provider" = []
 "owner_boot.py" = ["owner_local.py"]
 "owner_local.py" = ["owner_outbox.py"]
 "owner_turn.py" = ["owner_local.py", "owner_turn_store.py", "owner_turn_types.py"]

@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+import psutil
+import pytest
+
+from base.api_contracts.agent_contract import Harness
+from base.clock.tests.fakes import system_clock
+from base.lm.harness.claude.transcript.window import project_record_path
+from base.lm.harness.delivery import HarnessInput
+from services.agent_runner.agent_host.invocation.provider.claude_record import (
+    prove_owner_turn,
+    read_owner_reply,
+)
+from services.agent_runner.agent_host.invocation.provider.owner_turn import (
+    OwnerHarnessConfig,
+    OwnerHarnessOutcome,
+    run_owner_turn,
+)
+
+
+@pytest.fixture
+def config(tmp_path: Path) -> OwnerHarnessConfig:
+    root = tmp_path.resolve()
+    workspace, home = root / "work", root / "provider"
+    workspace.mkdir()
+    home.mkdir()
+    stub = root / "claude"
+    script = Path(__file__).with_name("owner_claude_cli.py")
+    _ = stub.write_text(
+        f"#!{sys.executable}\n{script.read_text(encoding='utf-8')}", encoding="utf-8"
+    )
+    stub.chmod(0o700)
+    return OwnerHarnessConfig(Harness.CLAUDE_CODE, workspace, {"HOME": str(root)}, stub, home)
+
+
+async def _run(
+    cfg: OwnerHarnessConfig,
+    key: str,
+    content: str,
+    resume: str | None = None,
+    *,
+    timeout_seconds: float = 10,
+) -> OwnerHarnessOutcome:
+    return await run_owner_turn(
+        cfg,
+        HarnessInput.of(key, content),
+        resume=resume,
+        timeout_seconds=timeout_seconds,
+        clock=system_clock(),
+    )
+
+
+def _launches(config: OwnerHarnessConfig) -> list[str]:
+    return (config.provider_home / "launches").read_text(encoding="utf-8").splitlines()
+
+
+async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
+    config: OwnerHarnessConfig,
+) -> None:
+    first = await _run(config, "key-1", "first")
+    assert first.status == "completed", first
+    one = prove_owner_turn(config.provider_home, config.workspace, first.session_id, "key-1")
+    resumed = await _run(config, "key-2", "next", first.session_id)
+    assert resumed.status == "completed", resumed
+    two = prove_owner_turn(config.provider_home, config.workspace, resumed.session_id, "key-2")
+    assert resumed.session_id == first.session_id
+    assert read_owner_reply(config.provider_home, config.workspace, one) == "reply 1: first"
+    assert read_owner_reply(config.provider_home, config.workspace, two) == "reply 2: next"
+    assert _launches(config)[0].startswith(f"new {first.session_id} ")
+    assert _launches(config)[1].startswith(f"resume {first.session_id} ")
+    assert len({line.split()[-1] for line in _launches(config)}) == 2
+    assert all(not psutil.pid_exists(int(line.split()[-1])) for line in _launches(config))
+
+    path = project_record_path(config.provider_home, config.workspace, first.session_id)
+    _ = path.write_bytes(path.read_bytes().replace(b"reply 1: first", b"reply 1: falsE"))
+    with pytest.raises(RuntimeError, match="sealed prefix"):
+        _ = read_owner_reply(config.provider_home, config.workspace, one)
+
+
+@pytest.mark.parametrize("prompt", ["disconnect", "wait"])
+async def test_uncertain_turn_is_not_launched_again(
+    config: OwnerHarnessConfig, prompt: str
+) -> None:
+    result = await _run(config, "possibly-sent", prompt, timeout_seconds=1.5)
+    assert result.status == "unknown", result
+    attempts = _launches(config)
+    assert len(attempts) == 1
+    assert await _run(config, "possibly-sent", prompt) == OwnerHarnessOutcome(
+        "unknown", result.session_id, "fresh session already has a record"
+    )
+    assert _launches(config) == attempts
+    assert not psutil.pid_exists(int(attempts[0].split()[-1]))
+
+
+async def test_live_success_without_record_stop_does_not_prove_completion(
+    config: OwnerHarnessConfig,
+) -> None:
+    result = await _run(config, "live-only", "omit transcript stop")
+    assert result.status == "completed", result
+    with pytest.raises(RuntimeError, match="closing row"):
+        _ = prove_owner_turn(config.provider_home, config.workspace, result.session_id, "live-only")
+
+
+async def test_cancel_reaps_process_without_admitting_a_result(config: OwnerHarnessConfig) -> None:
+    task = asyncio.create_task(_run(config, "cancelled", "wait"))
+    async with asyncio.timeout(5):
+        while not (config.provider_home / "launches").exists():
+            await asyncio.sleep(0.025)
+        await asyncio.sleep(0.15)
+    _ = task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        _ = await task
+    assert not psutil.pid_exists(int(_launches(config)[0].split()[-1]))

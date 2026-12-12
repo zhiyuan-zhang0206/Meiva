@@ -1,0 +1,47 @@
+# Runner-owned external turns
+
+The owner daemon admits a single local inbox operation before dispatch. The
+external adapter receives the explicit executable, canonical workspace, provider
+home and stable inbox operation key. It launches the normal provider session
+transport directly with an explicit child environment. No Postgres, Redis,
+or gateway is needed for the dispatch and record read. Provider authentication
+and any tools invoked during a turn keep their own dependencies.
+
+## Claude Code
+
+`OwnerHarnessConfig.provider_home` is the Claude configuration directory, separate
+from the workspace. An existing agent supplies its migrated provider session UUID
+for the first local turn. Later turns resume the last confirmed session in that
+same workspace. A fresh launch gets a deterministic provider UUID in the input
+key's namespace. Input and session UUIDs are distinct. An already existing fresh
+record or a missing resume record requires reconciliation.
+
+The session driver sends one input through the SDK's stream-JSON transport and
+accepts only a result attributed to that input. It closes the session and checks
+observed process isolation before returning. A failure before handing the input
+to the transport can be recorded as unsubmitted. A timeout, interruption,
+disconnect, uncertain teardown or provider failure after dispatch requires
+reconciliation. The attempt deadline covers startup, dispatch and result
+observation. Cleanup follows it and has its own provider cancellation bounds.
+
+The owner adapter also requires Claude's JSONL evidence for the input and closing
+row. A reference contains the session and input UUIDs, stop row identity, prefix
+length and SHA-256. The provider record supplies the final assistant message.
+Its bytes remain in that record. Later appends do not change earlier references.
+A transferred copy verifies under the new canonical workspace when that copy
+preserves the sealed bytes and is staged at the provider's project path. The
+online proof reader currently admits a record within the shared 16 MiB record
+read budget. An over-budget or ambiguous record requires reconciliation.
+
+## Process verification
+
+`services/agent_runner/agent_host/invocation/provider/tests/test_owner_turn.py` invokes the configured executable as a
+child of the actual Claude Agent SDK. Its local fixture speaks the stdio protocol,
+writes the configured workspace's transcript, and records process launches.
+It verifies fresh and resumed argument selection, separate child processes,
+matching transcript prefixes, restart-safe stable fresh identity, timeout,
+cancellation, disconnect, and a live success missing a durable stop. This
+fixture has no credentials and sends no network requests. A Preview can install
+it with a shebang pointing to the Preview interpreter and pass it as the
+configured Claude executable. Provider behavior against a real account requires
+its own isolated provider configuration and acceptance run.
