@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from asyncio import CancelledError, create_task
+from asyncio import Event as AsyncEvent
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
@@ -17,7 +19,9 @@ import pytest
 
 from base.agents.inbox.owner_write import (
     AgentFrozenError,
+    InboundRequest,
     NotCurrentOwnerError,
+    OperationKey,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
     UnprovenFutureRouteError,
@@ -56,6 +60,14 @@ from base.daemon.schedules.occurrence import (
 from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerTurnFailure,
+    OwnerTurnInput,
+    OwnerTurnNotSubmittedError,
+    OwnerTurnResult,
+    OwnerTurnStatus,
+)
 
 pytestmark = pytest.mark.skipif(
     sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
@@ -168,6 +180,191 @@ def _accept(host: OwnerLocalWrites, *, generation: int = 0):
 
 def _datapath(state: Path) -> Path:
     return state / str(AGENT) / "agent.db"
+
+
+def _turn_request(content: str, *, generation: int = 0) -> InboundRequest:
+    return InboundRequest(
+        AGENT,
+        generation,
+        OriginPrincipal(f"agent:{OTHER_AGENT}"),
+        OperationKey(content),
+        "chat",
+        content,
+    )
+
+
+def _turn_time() -> datetime:
+    return datetime(2026, 12, 13, tzinfo=UTC)
+
+
+def _turn_result(content: str) -> OwnerTurnResult:
+    return OwnerTurnResult(
+        harness="claude_code",
+        session_id="session-one",
+        provider_turn_id=content,
+        evidence_ref=f"confirmed:{content}",
+        reply_ref=f"reply:{content}",
+    )
+
+
+def _publication_reference(state: Path, publication_id: int) -> bytes:
+    with write_transaction(_datapath(state), darwin=False, timeout_s=0) as conn:
+        row = object_of(
+            conn.execute("SELECT id, content, runtime_source_key FROM agent_publications").fetchone
+        )
+        match row:
+            case (int() as published, None, bytes() as key) if published == publication_id:
+                return key
+            case _:
+                raise AssertionError(f"expected reference-only publication, got {row!r}")
+
+
+async def test_owner_turn_claim_concurrent_delivery_and_freeze(tmp_path: Path) -> None:
+    source = _host(tmp_path, "mini")
+    source.activate(AGENT, (signed_origin(),))
+    first_request = _turn_request("first")
+    first = source.accept(first_request)
+    _ = source.accept(_turn_request("second"))
+    entered, finish = AsyncEvent(), AsyncEvent()
+    attempts: list[OwnerTurnInput] = []
+
+    async def execute(turn: OwnerTurnInput) -> OwnerTurnResult:
+        attempts.append(turn)
+        entered.set()
+        _ = await finish.wait()
+        return _turn_result(turn.inbound.content)
+
+    async def resolve(agent: UUID, result: OwnerTurnResult) -> str:
+        assert agent == AGENT
+        assert result.reply_ref is not None
+        return result.reply_ref
+
+    runner = OwnerTurnExecutor(source, execute, _turn_time, resolve)
+    ((pending, input_fact),) = runner.read_page(AGENT, limit=1)
+    assert pending is None and input_fact.receipt == first.receipt and input_fact.content == "first"
+
+    task = create_task(runner.run_next(AGENT))
+    _ = await entered.wait()
+    running = runner.read(AGENT, first.receipt.inbox_id)
+    assert running is not None and running.status is OwnerTurnStatus.RUNNING
+    assert runner.read_page(AGENT, limit=1) == ((running, input_fact),)
+    assert source.accept(first_request).receipt == first.receipt
+    assert await runner.run_next(AGENT) is None
+    source.freeze_for_transfer(AGENT)
+    assert not runner.is_drained(AGENT)
+    finish.set()
+    completed = await task
+    assert completed is not None and completed.status is OwnerTurnStatus.COMPLETED
+    assert (
+        completed.publication_id is not None
+        and await runner.read_reply(AGENT, completed.inbox_id) == "reply:first"
+    )
+    assert runner.is_drained(AGENT)
+    assert await runner.run_next(AGENT) is None
+    source_key = _publication_reference(tmp_path, completed.publication_id)
+    assert await runner.read_publication_reply(AGENT, source_key) == "reply:first"
+    assert len(attempts) == 1
+
+
+async def test_owner_turn_cold_resumes_on_new_owner_with_inherited_input(tmp_path: Path) -> None:
+    source_path, target_path = tmp_path / "source", tmp_path / "target"
+    source, target = _host(source_path, "mini"), _host(target_path, "air")
+    origin = signed_origin()
+    source.activate(AGENT, (origin,))
+    first = source.accept(_turn_request("first"))
+    second = source.accept(_turn_request("second"))
+    attempts: list[OwnerTurnInput] = []
+
+    async def execute(turn: OwnerTurnInput) -> OwnerTurnResult:
+        attempts.append(turn)
+        return _turn_result(turn.inbound.content)
+
+    runner = OwnerTurnExecutor(source, execute, _turn_time)
+    completed = await runner.run_next(AGENT)
+    assert completed is not None and completed.result is not None
+    source.freeze_for_transfer(AGENT)
+
+    _ = copyfile(_datapath(source_path), _datapath(target_path))
+    chain = (origin, signed_handoff(origin, "air"))
+    source.observe(AGENT, chain)
+    with pytest.raises(NotCurrentOwnerError):
+        _ = await runner.run_next(AGENT)
+    target.activate(AGENT, chain)
+    reopened = OwnerTurnExecutor(target, execute, _turn_time)
+    assert reopened.recover(AGENT) is None
+    assert reopened.read(AGENT, first.receipt.inbox_id) == completed
+    resumed = await reopened.run_next(AGENT)
+    assert resumed is not None and resumed.inbox_id == second.receipt.inbox_id
+    assert resumed.generation == 1 and attempts[1].inbound.receipt.generation == 0
+    assert attempts[0].previous is None and attempts[1].previous == completed.result
+    assert await reopened.run_next(AGENT) is None and len(attempts) == 2
+
+
+async def test_owner_turn_restart_requires_reconciliation_before_more_execution(
+    tmp_path: Path,
+) -> None:
+    host = _host(tmp_path, "mini")
+    host.activate(AGENT, (signed_origin(),))
+    first = host.accept(_turn_request("interrupted")).receipt
+    second = host.accept(_turn_request("next")).receipt
+
+    async def interrupted(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        raise CancelledError
+
+    earlier = OwnerTurnExecutor(host, interrupted, _turn_time)
+    with pytest.raises(CancelledError):
+        _ = await earlier.run_next(AGENT)
+    assert not earlier.is_drained(AGENT)
+
+    async def rejected(turn: OwnerTurnInput) -> OwnerTurnResult:
+        assert turn.inbound.receipt == second
+        raise OwnerTurnNotSubmittedError("provider never started")
+
+    restarted = OwnerTurnExecutor(host, rejected, _turn_time)
+    recovered = restarted.recover(AGENT)
+    assert recovered is not None and recovered.status is OwnerTurnStatus.RECONCILIATION_REQUIRED
+    assert recovered.failure_reason is OwnerTurnFailure.DAEMON_RESTART
+    assert restarted.recover(AGENT) is None and restarted.is_drained(AGENT)
+    assert await restarted.run_next(AGENT) is None
+    assert restarted.read(AGENT, second.inbox_id) is None
+    proven = restarted.reconcile(
+        AGENT, first.inbox_id, proven_outcome=OwnerTurnFailure.NOT_SUBMITTED
+    )
+    assert proven.status is OwnerTurnStatus.FAILED and proven.inbox_id == first.inbox_id
+    next_turn = await restarted.run_next(AGENT)
+    assert next_turn is not None and next_turn.status is OwnerTurnStatus.FAILED
+    assert next_turn.failure_reason is OwnerTurnFailure.NOT_SUBMITTED
+
+
+async def test_owner_turn_settlement_rolls_back_reply_with_failed_journal_update(
+    tmp_path: Path,
+) -> None:
+    host = _host(tmp_path, "mini")
+    host.activate(AGENT, (signed_origin(),))
+    receipt = host.accept(_turn_request("first")).receipt
+    result = _turn_result("first")
+
+    async def execute(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
+            _ = conn.execute("""
+                CREATE TRIGGER fail_settlement BEFORE UPDATE ON owner_turns
+                WHEN NEW.status = 'completed'
+                BEGIN SELECT RAISE(ABORT, 'settlement fault'); END
+            """)
+        return result
+
+    executor = OwnerTurnExecutor(host, execute, _turn_time)
+    with pytest.raises(sqlite3.IntegrityError, match="settlement fault"):
+        _ = await executor.run_next(AGENT)
+    with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
+        assert conn.execute("SELECT id FROM agent_publications").fetchall() == []
+        _ = conn.execute("DROP TRIGGER fail_settlement")
+    running = executor.read(AGENT, receipt.inbox_id)
+    assert running is not None and running.status is OwnerTurnStatus.RUNNING
+    assert executor.recover(AGENT) is not None
+    recovered = executor.reconcile(AGENT, receipt.inbox_id, proven_outcome=result)
+    assert recovered.status is OwnerTurnStatus.COMPLETED and recovered.publication_id is not None
+    assert await executor.run_next(AGENT) is None
 
 
 def test_signed_inbound_wakes_after_commit_and_replays(tmp_path: Path) -> None:

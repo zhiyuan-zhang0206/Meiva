@@ -223,21 +223,18 @@ class OwnerTurnExecutor:
         return replace(record, publication_id=publication.id)
 
 
-def _require_claim_receipt(
-    conn: Connection, agent: UUID, claim: OwnerTurnRecord
-) -> OwnerInboundFact:
+def _require_claim_receipt(conn: Connection, agent: UUID, claim: OwnerTurnRecord) -> None:
     fact = read_inbound_fact(conn, agent, claim.inbox_id)
     if fact is None or not _same_receipt(claim, fact):
         raise ValueError("owner turn no longer matches its accepted inbox receipt")
-    return fact
 
 
 def _validate_claim(
     conn: Connection, agent: UUID, claim: OwnerTurnRecord, *, current_generation: int
-) -> OwnerInboundFact:
+) -> None:
     if claim.generation > current_generation:
         raise ValueError("owner turn was claimed by an uncommitted generation")
-    return _require_claim_receipt(conn, agent, claim)
+    _require_claim_receipt(conn, agent, claim)
 
 
 def _same_receipt(record: OwnerTurnRecord, fact: OwnerInboundFact) -> bool:
