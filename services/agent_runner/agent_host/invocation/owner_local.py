@@ -7,7 +7,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 
 from base.agents.inbox.owner_write import (
     AgentFrozenError,
@@ -15,7 +15,6 @@ from base.agents.inbox.owner_write import (
     InboundRequest,
     Insert,
     NotCurrentOwnerError,
-    OperationKey,
     OriginPrincipal,
     OwnerFacts,
     OwnerWake,
@@ -99,6 +98,7 @@ from base.daemon.schedules.sqlite_store import (
 )
 from base.db.sqlite.write import read_transaction, write_transaction
 
+from .agent_message_wire import INBOX_ACCEPT, PeerInbound
 from .owner_outbox import (
     PendingPublicationReadState,
     PublicationOutboxAttemptError,
@@ -111,17 +111,6 @@ from .owner_outbox import (
     record_attempt,
     settle_attempt,
 )
-
-
-class _PeerInbound(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    agent: str
-    routed_generation: int
-    operation_key: str
-    kind: str
-    content: str
-    payload_json: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -503,22 +492,14 @@ class OwnerLocalWrites:
                 trust,
                 envelope,
                 audience_node=self.node.local_node,
-                action="inbox.accept",
+                action=INBOX_ACCEPT,
                 body=body,
             )
             with self._transaction(self._agent_database(peer.agent)) as source:
                 held = self._authority(peer.agent).read(source).placement
             origin = authorize_agent_origin(trust, peer, local_node=self.node.local_node, held=held)
-            inbound = _PeerInbound.model_validate_json(origin.peer.body)
-            request = InboundRequest(
-                parse_agent_uuid(inbound.agent),
-                inbound.routed_generation,
-                OriginPrincipal(origin.principal),
-                OperationKey(inbound.operation_key),
-                inbound.kind,
-                inbound.content,
-                inbound.payload_json,
-            )
+            inbound = PeerInbound.model_validate_json(origin.peer.body)
+            request = inbound.inbound(OriginPrincipal(origin.principal))
             with self._transaction(self._agent_database(target)) as conn:
                 result = self._accept(conn, request, target=target)
         self.waker.wake(request.agent)
