@@ -27,7 +27,6 @@ from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.lifecycle.instance import (
-    release_instance_lock,
     take_instance_lock,
 )
 
@@ -100,6 +99,7 @@ def _mount_test_ports(writes: OwnerLocalWrites) -> dict[tuple[str, str], RouteHa
 
 async def run(home: Path) -> None:
     held = take_instance_lock(home)
+    home = held.home
     try:
         trust = verify_document(signed_membership())
         boot = OwnerLocalBoot(
@@ -111,7 +111,7 @@ async def run(home: Path) -> None:
             waker=CommittedWake(home),
             bind_routes=_mount_test_ports,
         )
-        routes = boot.mount(home, local_node="mini", darwin=False)
+        routes = boot.mount(held, local_node="mini", darwin=False)
         server = await start_health_server(
             "agent_host", 0, home=home, image=LoadedCommit(home, None), extra_routes=routes
         )
@@ -127,7 +127,7 @@ async def run(home: Path) -> None:
         finally:
             await stop_health_server(server)
     finally:
-        release_instance_lock(held)
+        held.close()
 
 
 if __name__ == "__main__":

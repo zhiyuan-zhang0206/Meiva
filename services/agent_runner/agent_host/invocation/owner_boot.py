@@ -1,6 +1,5 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
@@ -8,6 +7,7 @@ from base.agents.inbox.owner_write import OriginPrincipal, OwnerWake
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,9 +19,9 @@ class OwnerLocalBoot:
     bind_routes: Callable[[OwnerLocalWrites], Mapping[tuple[str, str], RouteHandler]]
 
     def mount(
-        self, home: Path, *, local_node: str, darwin: bool
+        self, instance: HeldInstanceLock, *, local_node: str, darwin: bool
     ) -> dict[tuple[str, str], RouteHandler]:
-        state = home.resolve() / "state"
+        state = instance.claim_owner_home() / "state"
         agents = state / "agents"
         node_database = state / "node.db"
         if any(path.resolve() != path for path in (state, agents, node_database)):

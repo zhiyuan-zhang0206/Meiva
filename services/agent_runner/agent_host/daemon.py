@@ -138,7 +138,7 @@ from .lifecycle.graceful_exit import (
     serve_until_exit,
     write_exit_restart,
 )
-from .lifecycle.instance import take_instance_lock
+from .lifecycle.instance import HeldInstanceLock, take_instance_lock
 from .lifecycle.native_checkpoints import build_checkpointer as build_checkpointer
 from .lifecycle.native_checkpoints import build_native_checkpoints
 from .pools import build_control_pool, build_shared_pool
@@ -168,13 +168,15 @@ def pidfile_path(config: ConfigBoot, *, runtime: Path) -> Path:
     return _endpoint(config, runtime=runtime).pidfile
 
 
-def _claim_pidfile(endpoint: ServiceEndpoint) -> None:
+def _claim_pidfile(config: ConfigBoot, *, runtime: Path) -> ServiceEndpoint:
+    endpoint = _endpoint(config, runtime=runtime)
     if is_running(endpoint):
         host_log.info("[agent-host] daemon already running (pidfile=%s), exiting", endpoint.pidfile)
         sys.exit(1)
     if not acquire_pidfile(endpoint.pidfile, _MODULE, pid=os.getpid()):
         host_log.info("[agent-host] could not acquire pidfile %s, exiting", endpoint.pidfile)
         sys.exit(1)
+    return endpoint
 
 
 # meiva:note
@@ -363,7 +365,7 @@ async def serve_host_lifecycle(
     read_planned: Callable[[], bool],
     clients: ClientSet | None = None,
     usage_receipts: UsageReceiptRuntime | None = None,
-    instance_lock: int | None = None,
+    instance_lock: HeldInstanceLock | None = None,
     pidfile: Path,
 ) -> None:
     beat: asyncio.Task[Exception | None] | None = None
@@ -464,8 +466,8 @@ async def run(
         )
     )
     instance_lock = take_instance_lock(home)
-    endpoint = _endpoint(config, runtime=run_dir(home))
-    _claim_pidfile(endpoint)
+    home = instance_lock.home
+    endpoint = _claim_pidfile(config, runtime=run_dir(home))
     clear_host_exit_message(home)
     from agent.process_boot import init_process_scope, land_cluster_extensions, process_trace_config
     from base.telemetry.otlp.trace_readiness import PROCESS_RECORDING
@@ -504,7 +506,9 @@ async def run(
         land_cluster_extensions(db, home=home)
         local_machine = machine.name()
         owner_routes = (
-            owner_local.mount(home, local_node=local_machine, darwin=sys.platform == "darwin")
+            owner_local.mount(
+                instance_lock, local_node=local_machine, darwin=sys.platform == "darwin"
+            )
             if owner_local is not None
             else {}
         )

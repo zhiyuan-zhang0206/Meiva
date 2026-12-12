@@ -17,7 +17,7 @@ from ...pidfile import remove_pidfile
 from .dispatcher import TurnScheduler
 from .host import AgentHost
 from .host_beat import close_ownership_beat
-from .lifecycle.instance import release_instance_lock
+from .lifecycle.instance import HeldInstanceLock
 from .pools import close_host_pools
 
 host_log = logging.getLogger("services.agent_runner.agent_host.daemon")
@@ -58,14 +58,14 @@ async def close_process_owners(
     *,
     clients: ClientSet | None = None,
     usage_receipts: UsageReceiptRuntime | None = None,
-    instance_lock: int | None = None,
+    instance_lock: HeldInstanceLock | None = None,
     pidfile: Path,
     primary: BaseException | None = None,
 ) -> None:
     try:
         async with AsyncExitStack() as cleanup:
             if instance_lock is not None:
-                cleanup.callback(release_instance_lock, instance_lock)
+                cleanup.callback(instance_lock.close)
             cleanup.callback(remove_pidfile, pidfile)
             cleanup.push_async_callback(close_joined_host_pools, host, workload_pool, control_pool)
             if host is None and clients is not None:

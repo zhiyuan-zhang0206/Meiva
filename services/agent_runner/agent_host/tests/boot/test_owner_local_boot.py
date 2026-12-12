@@ -30,7 +30,6 @@ from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoo
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.lifecycle.instance import (
     host_serving,
-    release_instance_lock,
     take_instance_lock,
 )
 from services.agent_runner.agent_host.tests.boot.owner_local_boot_probe import (
@@ -132,7 +131,7 @@ def test_schedule_start_records_claim_before_launch_and_freeze_blocks_next(tmp_p
     )
     held = take_instance_lock(tmp_path)
     try:
-        _ = boot.mount(tmp_path, local_node="mini", darwin=False)
+        _ = boot.mount(held, local_node="mini", darwin=False)
         (writes,) = writers
         writes.append_membership(signed_membership())
         writes.activate(AGENT, (signed_origin(),))
@@ -174,4 +173,57 @@ def test_schedule_start_records_claim_before_launch_and_freeze_blocks_next(tmp_p
                     child.kill()
                     _ = child.wait(timeout=5)
     finally:
-        release_instance_lock(held)
+        held.close()
+
+
+def test_mount_uses_the_locked_home_after_the_configured_alias_moves(tmp_path: Path) -> None:
+    first_home = tmp_path / "first"
+    second_home = tmp_path / "second"
+    configured = tmp_path / "configured"
+    configured.symlink_to(first_home, target_is_directory=True)
+    first = take_instance_lock(configured)
+    try:
+        configured.unlink()
+        configured.symlink_to(second_home, target_is_directory=True)
+        second = take_instance_lock(configured)
+        writers: list[OwnerLocalWrites] = []
+
+        def capture(writes: OwnerLocalWrites) -> dict[tuple[str, str], RouteHandler]:
+            writers.append(writes)
+            return {}
+
+        trust = verify_document(signed_membership())
+        boot = OwnerLocalBoot(
+            MembershipLog(CLUSTER, public_key(KEYS["operator"]), trust.revision.digest),
+            timeout_s=0,
+            admit_inbound=lambda _principal, _agent: False,
+            waker=CommittedWake(tmp_path),
+            bind_routes=capture,
+        )
+        try:
+            _ = boot.mount(first, local_node="mini", darwin=False)
+            _ = boot.mount(second, local_node="mini", darwin=False)
+            with pytest.raises(RuntimeError, match="already mounted"):
+                _ = boot.mount(first, local_node="mini", darwin=False)
+            for writes, home in zip(writers, (first_home, second_home), strict=True):
+                assert writes.node.node_database == home / "state" / "node.db"
+                writes.append_membership(signed_membership())
+                assert writes.node.node_database.is_file()
+        finally:
+            second.close()
+        with pytest.raises(RuntimeError, match="requires a held instance lock"):
+            _ = boot.mount(second, local_node="mini", darwin=False)
+    finally:
+        first.close()
+
+
+def test_replaced_instance_lock_cannot_claim_the_owner_mount(tmp_path: Path) -> None:
+    held = take_instance_lock(tmp_path)
+    try:
+        lock_path = tmp_path / "run" / "agent_host.lock"
+        _ = lock_path.rename(lock_path.with_suffix(".old"))
+        lock_path.touch()
+        with pytest.raises(RuntimeError, match="no longer matches"):
+            _ = held.claim_owner_home()
+    finally:
+        held.close()
