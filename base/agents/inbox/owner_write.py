@@ -7,10 +7,10 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Protocol
 
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 __all__ = [
     "AgentFrozenError",
@@ -25,7 +25,6 @@ __all__ = [
     "OwnerFacts",
     "OwnerInboxWriter",
     "OwnerWake",
-    "PlacementStatus",
     "PrincipalNotAuthorizedError",
     "Replay",
     "StaleOwnerRouteError",
@@ -33,6 +32,7 @@ __all__ = [
     "accept_and_wake",
     "decide_inbound",
     "request_digest",
+    "require_inbound_authority",
 ]
 
 _MAX_TOKEN = 256
@@ -136,17 +136,11 @@ class Replay:
     receipt: DeliveryReceipt
 
 
-class PlacementStatus(StrEnum):
-    ACTIVE = "active"
-    FROZEN = "frozen"
-    RELINQUISHED = "relinquished"
-
-
 @dataclass(frozen=True, slots=True)
 class OwnerFacts:
     agent: uuid.UUID
     generation: int
-    status: PlacementStatus
+    status: AuthorityStatus | None
     principal_authorized: bool
 
 
@@ -162,20 +156,24 @@ class AgentFrozenError(RuntimeError): ...
 class PrincipalNotAuthorizedError(PermissionError): ...
 
 
-def decide_inbound(
-    existing: DeliveryReceipt | None, request: InboundRequest, *, facts: OwnerFacts
-) -> Insert | Replay:
+def require_inbound_authority(request: InboundRequest, *, facts: OwnerFacts) -> int:
     if request.agent != facts.agent:
         raise WrongTargetError(f"this database holds agent {facts.agent}, not {request.agent}")
-    if facts.status is PlacementStatus.RELINQUISHED:
-        raise NotCurrentOwnerError(f"agent {facts.agent} was handed off; redirect the sender")
-    if facts.status is PlacementStatus.FROZEN:
+    if facts.status is AuthorityStatus.FROZEN:
         raise AgentFrozenError(f"agent {facts.agent} is frozen for transfer; retry later")
+    if facts.status is not AuthorityStatus.ACTIVE:
+        raise NotCurrentOwnerError(f"agent {facts.agent} has no active owner here; re-route")
     if not facts.principal_authorized:
         raise PrincipalNotAuthorizedError(request.principal.value)
     local_generation = facts.generation
     if request.routed_generation > local_generation:
         raise UnprovenFutureRouteError(request.routed_generation, local_generation)
+    return local_generation
+
+
+def decide_inbound(
+    existing: DeliveryReceipt | None, request: InboundRequest, *, owner_generation: int
+) -> Insert | Replay:
     digest = request_digest(request)
     if existing is not None:
         if existing.digest != digest:
@@ -184,17 +182,13 @@ def decide_inbound(
                 f"{request.principal.value!r} already identifies a different inbound"
             )
         return Replay(existing)
-    if request.routed_generation < local_generation:
-        raise StaleOwnerRouteError(request.routed_generation, local_generation)
+    if request.routed_generation < owner_generation:
+        raise StaleOwnerRouteError(request.routed_generation, owner_generation)
     return Insert(digest)
 
 
 class OwnerInboxWriter(Protocol):
     def accept(self, request: InboundRequest) -> DeliveryResult: ...
-
-    def lookup(
-        self, principal: OriginPrincipal, operation_key: OperationKey
-    ) -> DeliveryReceipt | None: ...
 
 
 class OwnerWake(Protocol):

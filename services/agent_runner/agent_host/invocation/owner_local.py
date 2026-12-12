@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Generator, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from sqlite3 import Connection
+from threading import Lock
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from base.agents.inbox.owner_write import (
+    AgentFrozenError,
+    DeliveryResult,
+    InboundRequest,
+    Insert,
+    NotCurrentOwnerError,
+    OperationKey,
+    OriginPrincipal,
+    OwnerFacts,
+    OwnerWake,
+    decide_inbound,
+    require_inbound_authority,
+)
+from base.agents.inbox.sqlite_store import insert_inbound, install_inbox_schema, read_receipt
+from base.agents.incarnation.identity import parse_agent_uuid
+from base.cluster.authority.peer_contract.authority import (
+    AuthorityState,
+    AuthorityStatus,
+    authorize_agent_origin,
+)
+from base.cluster.authority.peer_contract.membership_store import MembershipLog
+from base.cluster.authority.peer_contract.placement import PlacementLink
+from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
+from base.cluster.authority.peer_contract.trust import (
+    ClusterTrust,
+    MembershipDocument,
+    PeerRequest,
+    authenticate_peer,
+)
+from base.daemon.schedules.occurrence import (
+    ClaimStoreResult,
+    CustodyGate,
+    OccurrenceKey,
+    OccurrenceRecord,
+    OccurrenceStorePort,
+    OccurrenceTransition,
+    TransitionDecision,
+    TransitionRejectionReason,
+    TransitionStoreResult,
+    evaluate_claim,
+    evaluate_transition,
+)
+from base.daemon.schedules.sqlite_store import (
+    insert_occurrence,
+    install_occurrence_schema,
+    read_occurrence,
+    update_occurrence,
+)
+from base.db.sqlite.write import write_transaction
+
+
+class _PeerInbound(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    agent: str
+    routed_generation: int
+    operation_key: str
+    kind: str
+    content: str
+    payload_json: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerLocalWrites:
+    agent_state_dir: Path
+    node_database: Path
+    membership: MembershipLog
+    local_node: str
+    darwin: bool
+    timeout_s: float
+    admit_inbound: Callable[[OriginPrincipal, UUID], bool]
+    waker: OwnerWake
+    _commit_lock: AbstractContextManager[object] = field(default_factory=Lock, repr=False)
+
+    def append_membership(self, document: MembershipDocument) -> None:
+        with self._commit_lock, self._transaction(self.node_database) as conn:
+            self.membership.create_schema(conn)
+            self.membership.append(conn, document)
+
+    def activate(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
+        with self._commit_lock:
+            trust = self._read_trust()
+            with self._transaction(self._agent_database(agent)) as conn:
+                authority = self._authority(agent)
+                authority.create_schema(conn)
+                authority.activate(conn, trust=trust, chain=chain)
+                install_inbox_schema(conn)
+                install_occurrence_schema(conn)
+
+    def observe(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
+        with self._commit_lock:
+            trust = self._read_trust()
+            with self._transaction(self._agent_database(agent)) as conn:
+                authority = self._authority(agent)
+                authority.create_schema(conn)
+                authority.observe(conn, trust=trust, chain=chain)
+
+    def freeze_for_transfer(self, agent: UUID) -> None:
+        with self._local_agent_transaction(agent) as (conn, state):
+            self._require_local_head(state)
+            self._authority(agent).freeze_for_transfer(conn)
+
+    def accept_peer(self, target: UUID, envelope: PeerRequest, body: bytes) -> DeliveryResult:
+        with self._commit_lock:
+            trust = self._read_trust()
+            peer = authenticate_peer(
+                trust, envelope, audience_node=self.local_node, action="inbox.accept", body=body
+            )
+            with self._transaction(self._agent_database(peer.agent)) as source:
+                held = self._authority(peer.agent).read(source).placement
+            origin = authorize_agent_origin(trust, peer, local_node=self.local_node, held=held)
+            inbound = _PeerInbound.model_validate_json(origin.peer.body)
+            request = InboundRequest(
+                parse_agent_uuid(inbound.agent),
+                inbound.routed_generation,
+                OriginPrincipal(origin.principal),
+                OperationKey(inbound.operation_key),
+                inbound.kind,
+                inbound.content,
+                inbound.payload_json,
+            )
+            with self._transaction(self._agent_database(target)) as conn:
+                result = self._accept(conn, request, target=target)
+        self.waker.wake(request.agent)
+        return result
+
+    def occurrence_store(self, agent: UUID) -> OccurrenceStorePort:
+        return _AgentOccurrences(self, parse_agent_uuid(agent))
+
+    def _read_occurrence(self, agent: UUID, key: OccurrenceKey) -> OccurrenceRecord | None:
+        with self._local_agent_transaction(agent) as (conn, state):
+            custody = self._custody(state)
+            if not custody.is_owner:
+                raise NotCurrentOwnerError(f"agent {agent} has no active owner here; re-route")
+            if custody.frozen:
+                raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
+            return read_occurrence(conn, key)
+
+    def claim_occurrence(self, agent: UUID, key: OccurrenceKey) -> ClaimStoreResult:
+        with self._local_agent_transaction(agent) as (conn, state):
+            custody = self._custody(state)
+            if not custody.is_owner or custody.frozen:
+                return ClaimStoreResult(evaluate_claim(key, None, custody), None, inserted=False)
+            current = read_occurrence(conn, key)
+            decision = evaluate_claim(key, current, custody)
+            if decision.next_record is None:
+                return ClaimStoreResult(decision, current, inserted=False)
+            insert_occurrence(conn, decision.next_record)
+            return ClaimStoreResult(decision, decision.next_record, inserted=True)
+
+    def transition_occurrence(
+        self, agent: UUID, key: OccurrenceKey, transition: OccurrenceTransition
+    ) -> TransitionStoreResult:
+        with self._local_agent_transaction(agent) as (conn, state):
+            custody = self._custody(state)
+            if not custody.is_owner:
+                decision = TransitionDecision(
+                    admitted=False, reason=TransitionRejectionReason.NOT_OWNER, next_record=None
+                )
+                return TransitionStoreResult(decision, None, transitioned=False)
+            if custody.frozen:
+                decision = TransitionDecision(
+                    admitted=False, reason=TransitionRejectionReason.FROZEN, next_record=None
+                )
+                return TransitionStoreResult(decision, None, transitioned=False)
+            current = read_occurrence(conn, key)
+            if current is None:
+                raise KeyError(key)
+            decision = evaluate_transition(current, OccurrenceTransition(transition), custody)
+            if decision.next_record is None:
+                return TransitionStoreResult(decision, current, transitioned=False)
+            update_occurrence(conn, decision.next_record)
+            return TransitionStoreResult(decision, decision.next_record, transitioned=True)
+
+    def _accept(self, conn: Connection, request: InboundRequest, *, target: UUID) -> DeliveryResult:
+        state = self._authority(target).read(conn)
+        self._require_local_head(state)
+        facts = OwnerFacts(
+            target,
+            state.placement.generation,
+            state.status,
+            self.admit_inbound(request.principal, target),
+        )
+        generation = require_inbound_authority(request, facts=facts)
+        receipt = read_receipt(conn, target, request.principal, request.operation_key)
+        decision = decide_inbound(receipt, request, owner_generation=generation)
+        if not isinstance(decision, Insert):
+            return DeliveryResult(decision.receipt, inserted=False)
+        return DeliveryResult(
+            insert_inbound(conn, request, generation=generation, digest=decision.digest),
+            inserted=True,
+        )
+
+    def _custody(self, state: AuthorityState) -> CustodyGate:
+        is_owner = state.placement.owner_node == self.local_node and state.status in {
+            AuthorityStatus.ACTIVE,
+            AuthorityStatus.FROZEN,
+        }
+        return CustodyGate(
+            is_owner, state.status is AuthorityStatus.FROZEN, max(0, state.placement.generation)
+        )
+
+    def _require_local_head(self, state: AuthorityState) -> None:
+        if (
+            state.status is AuthorityStatus.RELINQUISHED
+            or state.placement.owner_node != self.local_node
+        ):
+            raise NotCurrentOwnerError(
+                f"agent {state.placement.agent} has no active owner here; re-route"
+            )
+
+    @contextmanager
+    def _local_agent_transaction(self, agent: UUID) -> Generator[tuple[Connection, AuthorityState]]:
+        with self._commit_lock:
+            _ = self._read_trust()
+            with self._transaction(self._agent_database(agent)) as conn:
+                yield conn, self._authority(agent).read(conn)
+
+    def _read_trust(self) -> ClusterTrust:
+        with self._transaction(self.node_database) as conn:
+            trust = self.membership.read(conn)
+        if trust is None:
+            raise NotCurrentOwnerError("signed node membership has not been installed")
+        _ = trust.require_active(self.local_node)
+        return trust
+
+    def _agent_database(self, agent: UUID) -> Path:
+        return self.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
+
+    def _authority(self, agent: UUID) -> AgentAuthorityStore:
+        return AgentAuthorityStore(self.membership.cluster_id, agent, local_node=self.local_node)
+
+    def _transaction(self, database: Path) -> AbstractContextManager[Connection]:
+        return write_transaction(database, darwin=self.darwin, timeout_s=self.timeout_s)
+
+
+@dataclass(frozen=True, slots=True)
+class _AgentOccurrences:
+    writer: OwnerLocalWrites
+    agent: UUID
+
+    def read_occurrence(self, key: OccurrenceKey) -> OccurrenceRecord | None:
+        return self.writer._read_occurrence(self.agent, key)
+
+    def claim_occurrence(self, key: OccurrenceKey) -> ClaimStoreResult:
+        return self.writer.claim_occurrence(self.agent, key)
+
+    def transition_occurrence(
+        self, key: OccurrenceKey, transition: OccurrenceTransition
+    ) -> TransitionStoreResult:
+        return self.writer.transition_occurrence(self.agent, key, transition)
