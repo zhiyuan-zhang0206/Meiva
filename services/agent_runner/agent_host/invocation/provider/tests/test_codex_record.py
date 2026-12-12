@@ -3,9 +3,13 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+import zstandard
 
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from services.agent_runner.agent_host.invocation.provider.codex_record import (
+    CodexOwnerRecord,
     CodexOwnerRecordError,
+    capture_codex_record_floor,
     prove_codex_owner_turn,
     read_codex_owner_reply,
 )
@@ -107,5 +111,45 @@ def test_codex_reply_proof_pins_native_input_turn_and_prefix(tmp_path: Path) -> 
     assert read_codex_owner_reply(home, accepted) == "answer"
 
     _ = path.write_text(record.replace("answer", "edited"), encoding="utf-8")
-    with pytest.raises(CodexOwnerRecordError, match="sealed prefix"):
+    with pytest.raises(CodexOwnerRecordError, match="sealed span"):
         _ = read_codex_owner_reply(home, accepted)
+
+
+def test_codex_long_archive_reads_new_span_and_legacy_reference(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    original = "".join(json.dumps(row) + "\n" for row in _messages())
+    _ = path.write_text(original, encoding="utf-8")
+    before = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    old = CodexOwnerRecord.model_validate_json(
+        before.model_dump_json(exclude={"start", "header_digest"})
+    )
+    another_turn, another_key = str(UUID(int=3)), "later-owner-codex-input"
+    opaque = (
+        json.dumps(
+            {"type": "event_msg", "payload": {"type": "token_count", "padding": "x" * 1024**2}}
+        )
+        + "\n"
+    ).encode()
+    with path.open("ab") as output:
+        for _ in range(17):
+            _ = output.write(opaque)
+    floor = capture_codex_record_floor(home, _SESSION)
+    assert floor.offset > MAX_BLOCK_BYTES
+    resumed = "".join(json.dumps(row) + "\n" for row in _messages()[1:])
+    resumed = (
+        resumed.replace(_TURN, another_turn).replace(_KEY, another_key).replace("answer", "resumed")
+    )
+    with path.open("a", encoding="utf-8") as output:
+        _ = output.write(resumed)
+    continued = prove_codex_owner_turn(home, _SESSION, another_turn, another_key, floor=floor)
+    assert continued.start == floor.offset
+    assert read_codex_owner_reply(home, continued) == "resumed"
+
+    archive = path.with_suffix(".jsonl.zst")
+    with path.open("rb") as raw, archive.open("wb") as compressed:
+        _ = zstandard.ZstdCompressor().copy_stream(raw, compressed)
+    path.unlink()
+    assert read_codex_owner_reply(home, old) == "answer"
+    assert read_codex_owner_reply(home, continued) == "resumed"

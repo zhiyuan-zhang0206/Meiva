@@ -36,6 +36,8 @@ from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ
 from base.log import logger
 
+from .codex_record import CodexOwnerRecordError, CodexRecordFloor, capture_codex_record_floor
+
 # meiva:link base/lm/harness/docs/owner-turn.md
 
 OWNER_HARNESS_ENV_KEYS = NETWORK_PROXY_KEYS | frozenset(
@@ -87,6 +89,7 @@ class OwnerHarnessOutcome:
     detail: str | None = None
     provider_turn_id: str | None = None
     record_floor: ClaudeRecordFloor | None = None
+    codex_floor: CodexRecordFloor | None = None
 
 
 class OwnerHarnessStreamError(RuntimeError): ...
@@ -193,7 +196,14 @@ async def run_owner_turn(
         case Harness.CLAUDE_CODE:
             return await _run_claude(config, input, resume, timeout_seconds, clock)
         case Harness.CODEX:
-            return await _run_session(_codex(config, clock), input, resume, resume, timeout_seconds)
+            return await _run_session(
+                _codex(config, clock),
+                input,
+                resume,
+                resume,
+                timeout_seconds,
+                codex_home=config.provider_home if resume is not None else None,
+            )
         case _:
             return OwnerHarnessOutcome("not_submitted", resume, "unsupported owner harness")
 
@@ -243,14 +253,21 @@ async def _run_session(
     resume: str | None,
     expected: str | None,
     timeout_seconds: float,
+    *,
+    codex_home: Path | None = None,
 ) -> OwnerHarnessOutcome:
     observed = _Observed()
     submitted = False
+    codex_floor = None
     outcome = OwnerHarnessOutcome("not_submitted", expected)
     try:
         async with asyncio.timeout(timeout_seconds):
             await session.start(resume=resume)
             expected = _opened_identity(session, expected)
+            if codex_home is not None:
+                codex_floor = await asyncio.to_thread(
+                    capture_codex_record_floor, codex_home, expected
+                )
             submitted = True
             await session.deliver((input,))
             terminal = await observed.wait(session, input.key, expected)
@@ -259,6 +276,8 @@ async def _run_session(
         if submitted:
             await _interrupt(session, observed.turn_id)
         raise
+    except CodexOwnerRecordError as error:
+        outcome = OwnerHarnessOutcome("unknown", expected, str(error))
     except Exception as error:
         if submitted:
             await _interrupt(session, observed.turn_id)
@@ -273,7 +292,7 @@ async def _run_session(
             outcome = OwnerHarnessOutcome("unknown", expected, "provider shutdown failed")
     if submitted and session.close_isolated is not True:
         return OwnerHarnessOutcome("unknown", expected, "provider process isolation unconfirmed")
-    return outcome
+    return replace(outcome, codex_floor=codex_floor)
 
 
 def _opened_identity(session: _Session, expected: str | None) -> str:
