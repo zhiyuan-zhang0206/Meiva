@@ -312,3 +312,40 @@ async def test_node_gateway_cold_boot_resume_and_replay(
     launches = (home / "claude-config" / "launches").read_text(encoding="utf-8").splitlines()
     assert [line.split()[:2] for line in launches] == [["new", session], ["resume", session]]
     assert (home / "state" / "agents" / str(AGENT) / "agent.db").is_file()
+
+
+async def test_node_gateway_works_with_peer_interface_absent(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    owner_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
+    config = _configure(home, owner_port)
+    node = _RECEIPT.validate_json(config.read_bytes())
+    key_path = home / "peer-key"
+    _ = key_path.write_text(KEYS["mini"].private_bytes_raw().hex(), encoding="ascii")
+    key_path.chmod(0o600)
+    node["peer"] = {
+        "host": "192.0.2.23",
+        "protected_peer_network": "192.0.2.0/24",
+        "port": peer_port,
+        "node_key_file": str(key_path),
+        "endpoints": {},
+    }
+    _ = config.write_text(json.dumps(node), encoding="utf-8")
+    async with (
+        _serve(home, "owner.log", partial(_start_owner, home, config)),
+        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            trust_env=False,
+            timeout=10,
+        ) as web,
+    ):
+        _ = await _get_when(web, "/api/node/agents", lambda response: response.status_code == 200)
+        accepted = await _submit(web, "local-without-peer", "local without peer")
+        _ = await _completed(web, accepted["inbox_id"], "reply 1: local without peer")
+
+    assert "Peer listener is waiting for its configured interface" in (
+        home / "owner.log"
+    ).read_text(encoding="utf-8")
