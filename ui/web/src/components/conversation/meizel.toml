@@ -1,4 +1,4 @@
-exports = ["composer.tsx", "pending-strip.tsx", "pending-questions.tsx", "upload-button.tsx"]
+exports = ["composer.tsx", "node-status", "pending-strip.tsx", "pending-questions.tsx", "upload-button.tsx"]
 
 [uses]
 "composer-attachments.test.tsx" = ["composer.tsx"]

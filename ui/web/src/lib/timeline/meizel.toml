@@ -1,4 +1,4 @@
-exports = ["image-dimensions-cache.ts", "live-compact.ts", "reveal", "runtime-timeline-pool.ts", "timeline-view.ts", "timeline-width.ts", "timeline.ts", "use-runtime-timeline.ts"]
+exports = ["image-dimensions-cache.ts", "live-compact.ts", "node-timeline-status.ts", "reveal", "runtime-timeline-pool.ts", "timeline-view.ts", "timeline-width.ts", "timeline.ts", "use-runtime-timeline.ts"]
 
 [uses]
 "runtime-timeline-pool.ts" = ["runtime-timeline-store.ts", "timeline-view.ts"]

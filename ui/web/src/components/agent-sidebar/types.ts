@@ -4,11 +4,14 @@ import type { InspectorActivitySection } from "@/lib/state/store";
 import type { Harness } from "@/lib/harness/harness";
 import type { AgentRow, AgentLineage } from "@/lib/contracts/types";
 
+export type ManualUnreadCommand = { action: "mark" } | { action: "clear"; observedRevision: string };
+
 export interface Props {
   /** Server-driven agent list (TanStack Query cache, kept in sync by useAgents via SSE). */
   agents: AgentRow[];
   ancestors?: AgentLineage[];
   onVisibility?: (id: number, visible: boolean) => void;
+  writeManualUnread?: (id: number, command: ManualUnreadCommand) => Promise<void>;
   /** Per-agent lifecycle pending state (mutation isPending → row spinner). */
   pendingActions: Record<number, PendingAction>;
   /** Number of SpawningRow placeholders to render (in-flight spawns awaiting AgentSpawned). */
@@ -31,7 +34,8 @@ export interface InnerProps {
   directory: ReturnType<typeof useSidebarDirectory>;
   ancestors?: AgentLineage[];
   activeId: number | null;
-  onSelect: (id: number) => void;
+  onSelect: (agent: AgentRow) => void;
+  onMarkUnread?: (id: number) => Promise<void>;
   onInspect?: (id: number, section: InspectorActivitySection) => void;
   onVisibility?: (id: number, visible: boolean) => void;
   onSpawn: (opts: { machine?: string; model?: string; reasoning_effort?: string; harness?: Harness }) => void;

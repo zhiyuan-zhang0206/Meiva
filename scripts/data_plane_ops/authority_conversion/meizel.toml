@@ -1,0 +1,14 @@
+exports = ["__main__.py", "source.py"]
+
+[uses]
+"__main__.py" = ["plan.py", "source.py"]
+"plan.py" = ["references.py", "source.py"]
+"references.py" = ["source.py"]
+
+[roots]
+"__main__.py" = { kinds = ["argv"], why = "The offline operator explicitly supplies the pinned cut and staging manifest directory" }
+
+[purity]
+"plan.py" = "strict"
+"references.py" = "strict"
+"source.py" = "strict"

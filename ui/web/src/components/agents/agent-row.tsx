@@ -10,7 +10,7 @@
 import { isImeComposition } from "@/lib/input/enter-to-send";
 
 import * as Popover from "@radix-ui/react-popover";
-import { CloudOff, Eye, EyeOff, GitFork, Pencil, RotateCw, Shrink } from "lucide-react";
+import { Eye, EyeOff, GitFork, Mail, Pencil, RotateCw, Shrink } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 
@@ -23,7 +23,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import type { AgentAttention } from "@/lib/agents/agent-attention";
+import { ATTENTION_LABEL_KEY } from "@/lib/agents/agent-attention";
 import { useAgentAttention } from "@/lib/agents/use-agent-attention";
 import type { AgentRow } from "@/lib/contracts/types";
 import type { InspectorActivitySection } from "@/lib/state/store";
@@ -67,6 +67,7 @@ export interface AgentRowProps {
    *  vertical line at that depth (the family branch has ended). */
   ancestorsIsLast: readonly boolean[];
   onSelect: () => void;
+  onMarkUnread?: () => Promise<void>;
   onInspect?: (section: InspectorActivitySection) => void;
   onVisibility?: (show: boolean) => void;
   onRestart: (message: string) => void;
@@ -77,11 +78,6 @@ export interface AgentRowProps {
   onRename: (label: string) => void;
   onCompact: () => void;
 }
-
-const ATTENTION_LABEL = {
-  question: "statusPendingQuestion",
-  unread: "statusUnread",
-} as const satisfies Record<AgentAttention, string>;
 
 /** Per-level indent (px). 14 = 1px guide line + surrounding spacing. */
 const INDENT = 14;
@@ -128,6 +124,7 @@ export function AgentRow({
   depth,
   ancestorsIsLast,
   onSelect,
+  onMarkUnread,
   onInspect,
   onVisibility,
   onRestart,
@@ -142,15 +139,16 @@ export function AgentRow({
   const pendingRenameRef = useRef(false);
   const focusRenameOnCloseRef = useRef(false);
   const [forkOpen, setForkOpen] = useState(false);
+  const [markingUnread, setMarkingUnread] = useState(false);
 
   const offline = agent.liveness_state === "offline";
   const working = isAgentRunning(agent);
   // meiva:note
-  // Unified sidebar pending state: either a pending question or unread delivery
-  // lights the inset orange bar while keeping title styling.
+  // Runner reachability takes precedence over attention on the existing bar.
+  // Attention keeps its own read and question state while the runner is offline.
   // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
   const attention = useAgentAttention(agent);
-  const replyLabel = attention === null ? null : t(ATTENTION_LABEL[attention]);
+  const barLabel = offline ? t("statusOffline") : attention === null ? null : t(ATTENTION_LABEL_KEY[attention]);
 
   // #ID and label coexist, complementing each other: `#180 · screen-permission` or `#180` (when there's no label)
   const displayLabel = label ? `#${agent.agent_id} · ${label}` : `#${agent.agent_id}`;
@@ -161,6 +159,16 @@ export function AgentRow({
   const submit = () => {
     onRename(draft);
     setEditing(false);
+  };
+
+  const markUnread = async () => {
+    if (!onMarkUnread || markingUnread) return;
+    setMarkingUnread(true);
+    try {
+      await onMarkUnread();
+    } finally {
+      setMarkingUnread(false);
+    }
   };
 
   const restart = () => {
@@ -228,7 +236,6 @@ export function AgentRow({
               )}
             >
               {!visible && <EyeOff role="img" aria-label={t("hidden")} className="size-3 shrink-0 opacity-60" />}
-              {offline && <CloudOff role="img" aria-label={t("statusOffline")} className="size-3 shrink-0 text-destructive" />}
               {agent.availability?.reason.startsWith("launch_") && (
                 <span className="shrink-0 rounded bg-destructive/15 px-1 text-[9px] text-destructive"
                   title={t("launchFailed")}>
@@ -304,13 +311,16 @@ export function AgentRow({
                 </div>
               </>
             )}
-            {!editing && replyLabel ? (
+            {!editing && barLabel ? (
               <span
                 role="img"
-                aria-label={replyLabel}
-                title={replyLabel}
+                aria-label={barLabel}
+                title={barLabel}
                 data-testid="attention-bar"
-                className="pointer-events-none absolute right-[10px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full bg-meiva-sunset-orange"
+                className={cn(
+                  "pointer-events-none absolute right-[10px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full",
+                  offline ? "bg-destructive" : "bg-meiva-sunset-orange",
+                )}
               />
             ) : null}
           </div>
@@ -339,6 +349,11 @@ export function AgentRow({
         >
           <Pencil /> {t("menuRename")}
         </ContextMenuItem>
+        {onMarkUnread && (
+          <ContextMenuItem onSelect={() => void markUnread()} disabled={markingUnread}>
+            <Mail /> {t("menuMarkUnread")}
+          </ContextMenuItem>
+        )}
         {onVisibility && (
           <ContextMenuItem onSelect={toggleVisibility}>
             {visible ? <EyeOff /> : <Eye />} {visibilityLabel}

@@ -98,6 +98,59 @@ class _DialBindings:
         )
 
 
+_SQLITE_OPENERS = {
+    "sqlite3.connect",
+    "sqlite3.dbapi2.connect",
+    "aiosqlite.connect",
+    "aiosqlite.core.connect",
+    "langgraph.checkpoint.sqlite.SqliteSaver.from_conn_string",
+    "langgraph.checkpoint.sqlite.aio.AsyncSqliteSaver.from_conn_string",
+}
+_SQLITE_OPENER_IMPORTS = _SQLITE_OPENERS | {
+    "sqlite3.*",
+    "sqlite3.dbapi2.*",
+    "aiosqlite.*",
+    "aiosqlite.core.*",
+}
+
+
+def _absolute_import_bindings(node: ast.Import | ast.ImportFrom) -> set[tuple[str, str]]:
+    if isinstance(node, ast.Import):
+        bindings = set[tuple[str, str]]()
+        for alias in node.names:
+            root = alias.name.partition(".")[0]
+            bindings.add((alias.asname, alias.name) if alias.asname else (root, root))
+        return bindings
+    if node.level or node.module is None:
+        return set()
+    return {(alias.asname or alias.name, f"{node.module}.{alias.name}") for alias in node.names}
+
+
+def _sqlite_connections(tree: ast.Module, _roots: tuple[str, ...]) -> list[int]:
+    imports = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+    bindings = set[tuple[str, str]]()
+    lines = set[int]()
+    for node in imports:
+        current = _absolute_import_bindings(node)
+        bindings.update(current)
+        if any(qualified in _SQLITE_OPENER_IMPORTS for _, qualified in current):
+            lines.add(node.lineno)
+    references = {
+        local + opener[len(qualified) :]
+        for local, qualified in bindings
+        for opener in _SQLITE_OPENERS
+        if opener.startswith(qualified + ".")
+    }
+    lines.update(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr in {"connect", "from_conn_string"}
+        and ast.unparse(node) in references
+    )
+    return sorted(lines)
+
+
 def _unsubscript(node: ast.expr) -> ast.expr:
     return node.value if isinstance(node, ast.Subscript) else node
 
@@ -166,6 +219,7 @@ def decision_table(policy: allowances.Policy) -> dict[str, Decision]:
     owners = frozenset(policy.names("single-owner", "postgres-dial-owners"))
     return {
         **_runtime_state_decisions(policy),
+        **_sqlite_owner_decision(policy),
         "postgres-dial": Decision(
             owners=owners,
             find=_postgres_dials,
@@ -176,6 +230,21 @@ def decision_table(policy: allowances.Policy) -> dict[str, Decision]:
             ),
             why=_POSTGRES_DIAL_WHY,
             allowed=policy.reasons("single-owner", "postgres-dial"),
+        ),
+    }
+
+
+def _sqlite_owner_decision(policy: allowances.Policy) -> dict[str, Decision]:
+    owners = _state_owners(policy, "sqlite-connect-owners")
+    if not owners:
+        return {}
+    return {
+        "sqlite-connect": Decision(
+            owners=owners,
+            find=_sqlite_connections,
+            fix="open platform SQLite transactions through base/db/sqlite/write.py",
+            why="all authority database writers must validate durability and share transaction control",
+            allowed=policy.reasons("single-owner", "sqlite-connect"),
         ),
     }
 

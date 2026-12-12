@@ -28,6 +28,7 @@ import { cn } from "@/lib/format/utils";
 import { harnessLabel } from "@/lib/harness/harness";
 import { useCoarsePointer } from "@/lib/input/use-coarse-pointer";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
+import { ATTENTION_LABEL_KEY } from "@/lib/agents/agent-attention";
 import { useAgentAttention } from "@/lib/agents/use-agent-attention";
 
 export const AGENT_HOVER_OPEN_DELAY_MS = 400;
@@ -301,7 +302,7 @@ export function AgentHoverCard({
           {attention !== null ? (
             <p className={cn("items-center gap-1.5 text-[10.5px]", FLEX)}>
               <AttentionMark question={attention === "question"} />
-              <span>{t(attention === "question" ? "statusPendingQuestion" : "statusUnread")}</span>
+              <span>{t(ATTENTION_LABEL_KEY[attention])}</span>
             </p>
           ) : null}
 

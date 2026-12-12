@@ -1,6 +1,8 @@
-exports = ["driver.py"]
+exports = ["driver.py", "owner_boot.py", "owner_local.py", "owner_outbox.py"]
 
 [uses]
+"owner_boot.py" = ["owner_local.py"]
+"owner_local.py" = ["owner_outbox.py"]
 
 [purity]
 "__init__.py" = "strict"

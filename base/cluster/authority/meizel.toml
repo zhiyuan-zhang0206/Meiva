@@ -1,4 +1,4 @@
-exports = ["groups.py", "monitor.py", "roles.py", "tests"]
+exports = ["groups.py", "monitor.py", "peer_contract", "roles.py", "tests"]
 
 
 [uses]

@@ -105,6 +105,65 @@ def test_the_owner_module_itself_is_exempt() -> None:
     assert decisions.owner_bypasses(tree, "base/db/connections.py", (), _TABLE) == {}
 
 
+_SQLITE_POLICY = (
+    _POLICY.replace(
+        'postgres-dial-owners = "names"\n',
+        'postgres-dial-owners = "names"\nsqlite-connect-owners = "names"\n',
+    )
+    + 'sqlite-connect-owners = ["base/db/sqlite/write.py"]\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "line"),
+    [
+        ("import sqlite3\nsqlite3.connect('agent.db')", 2),
+        ("import aiosqlite as sql\nopen_db = sql.connect", 2),
+        ("from sqlite3 import connect as open_db\nopen_db('agent.db')", 1),
+        ("import sqlite3.dbapi2\nsqlite3.dbapi2.connect('agent.db')", 2),
+        ("import sqlite3\nsqlite3.dbapi2.connect('agent.db')", 2),
+        ("import sqlite3 as sql\nsql.dbapi2.connect('agent.db')", 2),
+        ("from aiosqlite import core as sql\nsql.connect('agent.db')", 2),
+        (
+            "from langgraph.checkpoint.sqlite import SqliteSaver\n"
+            "SqliteSaver.from_conn_string('agent.db')",
+            2,
+        ),
+        (
+            "from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver as Saver\n"
+            "open_db = Saver.from_conn_string",
+            2,
+        ),
+        (
+            "import langgraph.checkpoint.sqlite as sql\n"
+            "sql.aio.AsyncSqliteSaver.from_conn_string('agent.db')",
+            2,
+        ),
+    ],
+)
+def test_sqlite_connect_references_require_the_owner(source: str, line: int) -> None:
+    table = decisions.decision_table(allowances.parse(_SQLITE_POLICY)[0])
+    assert decisions.owner_bypasses(_parse(source), "gateway/db.py", (), table) == {
+        "gateway/db.py::sqlite-connect": [line]
+    }
+    assert decisions.owner_bypasses(_parse(source), "base/db/sqlite/write.py", (), table) == {}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from langgraph.checkpoint.postgres import PostgresSaver as Saver\n"
+        "Saver.from_conn_string('postgres://example/db')",
+        "import langgraph.checkpoint.postgres.aio as pg\n"
+        "pg.AsyncPostgresSaver.from_conn_string('postgres://example/db')",
+        "from langgraph.checkpoint.sqlite import SqliteSaver\nSqliteSaver(owned_conn)",
+    ],
+)
+def test_sqlite_boundary_permits_other_savers_and_connections_it_already_owns(source: str) -> None:
+    table = decisions.decision_table(allowances.parse(_SQLITE_POLICY)[0])
+    assert decisions.owner_bypasses(_parse(source), "gateway/db.py", (), table) == {}
+
+
 def test_allowlist_entry_is_stale_once_the_module_stops_bypassing() -> None:
     decision = decisions.Decision(
         owners=frozenset({"base/owner.py"}),

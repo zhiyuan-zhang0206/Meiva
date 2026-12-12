@@ -1,4 +1,4 @@
-exports = ["document.py", "publication_body.py", "publications.py"]
+exports = ["document.py", "publication_body.py", "publications.py", "read_state_origin.py"]
 
 [uses]
 "publications.py" = ["publication_body.py"]

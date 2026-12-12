@@ -3,7 +3,7 @@ exports = ["daemon.py", "host.py", "host_beat.py", "invocation", "lifecycle", "r
 [uses]
 "timeline" = ["runtime_timeline.py", "scheduling"]
 "scheduling" = ["runtime_timeline.py"]
-"daemon.py" = ["dispatcher.py", "exec_memory_guard.py", "health_routes.py", "host.py", "host_beat.py", "lifecycle", "pools.py", "process_shutdown.py", "runtime_timeline.py", "timeline", "stdout_log.py"]
+"daemon.py" = ["dispatcher.py", "exec_memory_guard.py", "health_routes.py", "host.py", "host_beat.py", "invocation", "lifecycle", "pools.py", "process_shutdown.py", "runtime_timeline.py", "timeline", "stdout_log.py"]
 "dispatcher.py" = ["scheduling"]
 "health_routes.py" = ["dispatcher.py", "host.py", "runtime.py"]
 "host.py" = ["dispatcher.py", "invocation", "lifecycle", "runtime.py", "runtime_timeline.py", "scheduling", "settlement.py", "timeline"]
@@ -20,4 +20,4 @@ exports = ["daemon.py", "host.py", "host_beat.py", "invocation", "lifecycle", "r
 "__init__.py" = "strict"
 
 [roots]
-"daemon.py" = { kinds = ["clock", "cwd", "environ", "home", "pid", "random"], why = "the agent host process entry: it reads the parent environment, working directory and account home once at boot to build the exec children's ParentFacts (read_parent_facts), draws every host identity and credential from one secure generator, and holds the process pid; it reads the account home and the process timers once and hands them to the contexts and the event bus the host builds" }
+"daemon.py" = { kinds = ["clock", "cwd", "environ", "home", "pid", "platform", "random"], why = "the agent host process entry: it reads the parent environment, working directory and account home once at boot to build the exec children's ParentFacts (read_parent_facts), draws every host identity and credential from one secure generator, and holds the process pid; it reads the account home and the process timers once and hands them to the contexts and the event bus the host builds" }

@@ -1,4 +1,4 @@
-exports = ["creation.py", "eval_guard.py", "history", "inbound_provenance.py", "keyed_operations.py", "launch", "launch_retry.py", "lifecycle.py", "questions", "reply_suggestion", "router.py", "schemas.py", "state.py", "system_note.py", "tests", "to_user", "transfer"]
+exports = ["creation.py", "eval_guard.py", "history", "inbound_provenance.py", "keyed_operations.py", "launch", "launch_retry.py", "lifecycle.py", "questions", "reply_suggestion", "roster_read.py", "router.py", "schemas.py", "state.py", "system_note.py", "tests", "to_user", "transfer"]
 
 [uses]
 "creation.py" = ["launch"]
@@ -7,9 +7,9 @@ exports = ["creation.py", "eval_guard.py", "history", "inbound_provenance.py", "
 "lifecycle.py" = ["inbound_provenance.py", "launch"]
 "questions" = ["inbound_provenance.py", "keyed_operations.py", "schemas.py"]
 "reply_suggestion" = ["eval_guard.py", "history", "keyed_operations.py", "to_user"]
-"router.py" = ["creation.py", "schemas.py"]
+"router.py" = ["creation.py", "roster_read.py", "schemas.py"]
 "state.py" = ["eval_guard.py", "inbound_provenance.py", "schemas.py", "system_note.py"]
-"tests" = ["launch", "schemas.py", "state.py"]
+"tests" = ["launch", "roster_read.py", "router.py", "schemas.py", "state.py"]
 "transfer" = ["launch"]
 "to_user" = ["eval_guard.py", "history", "keyed_operations.py"]
 

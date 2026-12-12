@@ -130,6 +130,7 @@ function SidebarAgentRow({
   agent, depth, ancestorsIsLast, ...props
 }: InnerProps & { agent: AgentRow; depth: number; ancestorsIsLast: readonly boolean[] }) {
   const id = agent.agent_id;
+  const { onMarkUnread } = props;
   return (
     <AgentRowItem
       agent={agent}
@@ -138,7 +139,8 @@ function SidebarAgentRow({
       pending={props.pendingActions[id]}
       depth={depth}
       ancestorsIsLast={ancestorsIsLast}
-      onSelect={() => props.onSelect(id)}
+      onSelect={() => props.onSelect(agent)}
+      onMarkUnread={onMarkUnread && (() => onMarkUnread(id))}
       onInspect={props.onInspect && ((section) => props.onInspect?.(id, section))}
       onVisibility={props.onVisibility && ((visible) => props.onVisibility?.(id, visible))}
       onRestart={(msg) => props.onRestart(id, msg)}

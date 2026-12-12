@@ -59,6 +59,7 @@ from gateway.agents.reply_suggestion import feedback as suggestion_feedback_rout
 from gateway.agents.reply_suggestion import router as reply_suggestion_router
 from gateway.agents.reply_suggestion.configuration import reply_suggestion_policy
 from gateway.agents.reply_suggestion.service import ReplySuggestionService
+from gateway.agents.roster_read import AgentRosterAppState, read_pg_roster
 from gateway.agents.to_user import document as to_user_router
 from gateway.agents.to_user import publications as publications_router
 from gateway.agents.transfer import router as agents_transfer_router
@@ -162,6 +163,7 @@ _log = logging.getLogger(__name__)
 # object the root assigns them to.
 class GatewayServerState(
     CatalogAppState,
+    AgentRosterAppState,
     inspect_router.InspectAppState,
     frontend_telemetry_router.FrontendTelemetryAppState,
     grafana_router.GrafanaAppState,
@@ -528,6 +530,7 @@ def create_app(
             reserve_receipt=usage_receipts.reserve,
         )
     state.catalog = catalog
+    state.read_agent_roster = read_pg_roster
     state.command_catalog = CommandCatalog.system(
         skills=partial(
             load_skill_names,

@@ -4,7 +4,7 @@ exports = ["activate_runtime_timeline.py", "backfill_runtime_event_times.py", "c
 "activate_runtime_timeline.py" = ["runtime_timeline_activation"]
 "backfill_runtime_event_times.py" = ["runtime_timeline_activation"]
 "rebind_runtime_record.py" = ["rebind_evidence.py"]
-"tests" = ["activate_runtime_timeline.py", "backfill_runtime_event_times.py", "close_idle_runtime_turns.py", "close_prior_runtime_binding.py", "rotate_data_plane_secrets.py", "stage_runtime_timeline.py"]
+"tests" = ["authority_conversion", "activate_runtime_timeline.py", "backfill_runtime_event_times.py", "close_idle_runtime_turns.py", "close_prior_runtime_binding.py", "rotate_data_plane_secrets.py", "stage_runtime_timeline.py"]
 
 [roots]
 "rebind_runtime_record.py" = { kinds = ["argv", "environ", "clock"], why = "operator entry point reads the reviewed plan and connection settings and binds the audit clock" }

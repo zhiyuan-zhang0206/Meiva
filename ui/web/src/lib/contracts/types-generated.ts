@@ -2072,6 +2072,8 @@ export interface components {
             has_unread_user_messages: boolean;
             harness_exit_code?: number | null;
             harness_exit_at?: string | null;
+            agent_uuid?: string | null;
+            manual_unread_revision?: string | null;
         };
         AgentCost: {
             cost_usd: number;
@@ -2205,6 +2207,9 @@ export interface components {
         AgentRoster: {
             agents: components["schemas"]["AgentCard"][];
             ancestors: components["schemas"]["AgentLineage"][];
+            nodes?: {
+                [key: string]: components["schemas"]["RosterNodeState"];
+            } | null;
         };
         AgentRow: {
             agent_id: number;
@@ -3153,6 +3158,10 @@ export interface components {
         };
         RetryLaunchRequest: {
             expected_prior_attempt_id: string;
+        };
+        RosterNodeState: {
+            watermark: string | null;
+            liveness_state: components["schemas"]["LivenessState"];
         };
         RuntimeAttachmentBody: {
             type: "attachment";

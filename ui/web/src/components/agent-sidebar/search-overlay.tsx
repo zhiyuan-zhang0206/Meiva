@@ -27,7 +27,7 @@ export function SearchOverlay({
   searchQuery: string;
   onSearchQueryChange: (q: string) => void;
   agents: AgentRow[];
-  onSelect: (id: number) => void;
+  onSelect: (agent: AgentRow) => void;
 }) {
   const t = useTranslations("sidebar");
   const agentText = useTranslations("agentRow");
@@ -112,7 +112,7 @@ export function SearchOverlay({
                   type="button"
                   data-testid={`overlay-result-${a.agent_id}`}
                   onClick={() => {
-                    onSelect(a.agent_id);
+                    onSelect(a);
                     onClose();
                   }}
                   className={cn("w-full items-center gap-2 px-3 py-2 text-left font-mono text-xs text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground", FLEX)}

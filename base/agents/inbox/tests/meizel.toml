@@ -1,1 +1,4 @@
-exports = ["inbound_helpers.py"]
+exports = ["fake_owner_writer.py", "inbound_helpers.py"]
+
+[uses]
+"test_owner_write.py" = ["fake_owner_writer.py"]
