@@ -1,2 +1,3 @@
 [uses]
+"test_owner_local_boot.py" = ["owner_local_boot_probe.py", "owner_local_child.py"]
 "test_native_lazy_boot.py" = ["native_lazy_probe.py"]
