@@ -171,7 +171,7 @@ export function createApi(http: Http) {
 
     getAgentRoster: (signal?: AbortSignal): Promise<AgentRoster> =>
       f("/api/agents/roster", { signal }).then(ok<WireAgentRoster>).then((roster) => ({
-        agents: roster.agents.map(projectAgentStatus), ancestors: roster.ancestors,
+        ...roster, agents: roster.agents.map(projectAgentStatus),
       })),
 
     listAgents: (options: { query?: string; beforeId?: number; limit?: number; displayToUser?: boolean; signal?: AbortSignal } = {}): Promise<AgentDirectoryPage> => {
