@@ -98,41 +98,55 @@ class _DialBindings:
         )
 
 
-_SQLITE_MODULES = {"sqlite3", "sqlite3.dbapi2", "aiosqlite", "aiosqlite.core"}
+_SQLITE_OPENERS = {
+    "sqlite3.connect",
+    "sqlite3.dbapi2.connect",
+    "aiosqlite.connect",
+    "aiosqlite.core.connect",
+    "langgraph.checkpoint.sqlite.SqliteSaver.from_conn_string",
+    "langgraph.checkpoint.sqlite.aio.AsyncSqliteSaver.from_conn_string",
+}
+_SQLITE_OPENER_IMPORTS = _SQLITE_OPENERS | {
+    "sqlite3.*",
+    "sqlite3.dbapi2.*",
+    "aiosqlite.*",
+    "aiosqlite.core.*",
+}
 
 
-def _sqlite_module_names(node: ast.Import | ast.ImportFrom) -> set[str]:
+def _absolute_import_bindings(node: ast.Import | ast.ImportFrom) -> set[tuple[str, str]]:
     if isinstance(node, ast.Import):
-        names = {a.asname or a.name for a in node.names if a.name in _SQLITE_MODULES}
-        names.update({name.split(".")[0] for name in names if "." in name})
-        return names
-    if node.level:
+        bindings = set[tuple[str, str]]()
+        for alias in node.names:
+            root = alias.name.partition(".")[0]
+            bindings.add((alias.asname, alias.name) if alias.asname else (root, root))
+        return bindings
+    if node.level or node.module is None:
         return set()
-    return {a.asname or a.name for a in node.names if f"{node.module}.{a.name}" in _SQLITE_MODULES}
-
-
-def _imports_sqlite_opener(node: ast.ImportFrom) -> bool:
-    return (
-        node.level == 0
-        and node.module in _SQLITE_MODULES
-        and any(a.name in {"connect", "*"} for a in node.names)
-    )
+    return {(alias.asname or alias.name, f"{node.module}.{alias.name}") for alias in node.names}
 
 
 def _sqlite_connections(tree: ast.Module, _roots: tuple[str, ...]) -> list[int]:
     imports = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
-    module_names = {name for node in imports for name in _sqlite_module_names(node)}
-    lines = {
-        node.lineno
-        for node in imports
-        if isinstance(node, ast.ImportFrom) and _imports_sqlite_opener(node)
+    bindings = set[tuple[str, str]]()
+    lines = set[int]()
+    for node in imports:
+        current = _absolute_import_bindings(node)
+        bindings.update(current)
+        if any(qualified in _SQLITE_OPENER_IMPORTS for _, qualified in current):
+            lines.add(node.lineno)
+    references = {
+        local + opener[len(qualified) :]
+        for local, qualified in bindings
+        for opener in _SQLITE_OPENERS
+        if opener.startswith(qualified + ".")
     }
     lines.update(
         node.lineno
         for node in ast.walk(tree)
         if isinstance(node, ast.Attribute)
-        and node.attr == "connect"
-        and ast.unparse(node.value) in module_names
+        and node.attr in {"connect", "from_conn_string"}
+        and ast.unparse(node) in references
     )
     return sorted(lines)
 
