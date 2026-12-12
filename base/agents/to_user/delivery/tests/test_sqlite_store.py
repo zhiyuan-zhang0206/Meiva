@@ -22,12 +22,8 @@ from base.agents.to_user.delivery.sqlite_store import (
     read_present_publications,
     read_publications,
 )
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.db.sqlite.write import write_transaction
 from base.host.boundary.untyped import object_of
-
-pytestmark = pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
-)
 
 NOW = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
 NAIVE = NOW.replace(tzinfo=None)

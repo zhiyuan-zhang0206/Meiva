@@ -41,11 +41,7 @@ from base.cluster.authority.peer_contract.trust import (
     StaleMembershipError,
     body_digest,
 )
-from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
-
-_TEST_SQLITE = pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
-)
+from base.db.sqlite.write import write_transaction
 
 
 def _deny_commit(action: int, operation: str | None, *_args: str | None) -> int:
@@ -54,7 +50,6 @@ def _deny_commit(action: int, operation: str | None, *_args: str | None) -> int:
     return sqlite3.SQLITE_OK
 
 
-@_TEST_SQLITE
 def test_membership_log_recovers_only_signed_committed_history(tmp_path: Path) -> None:
     def write():
         return write_transaction(tmp_path / "node.db", darwin=False, timeout_s=0)
@@ -99,7 +94,6 @@ def test_membership_log_recovers_only_signed_committed_history(tmp_path: Path) -
             log.append(conn, future)
 
 
-@_TEST_SQLITE
 def test_agent_authority_persists_scope_freeze_and_handoff_atomically(tmp_path: Path) -> None:
     def write():
         return write_transaction(tmp_path / "agent.db", darwin=False, timeout_s=0)
@@ -152,7 +146,6 @@ def test_agent_authority_persists_scope_freeze_and_handoff_atomically(tmp_path: 
             _ = store.read(conn)
 
 
-@_TEST_SQLITE
 @pytest.mark.parametrize(
     "corruption",
     [
@@ -183,7 +176,6 @@ def test_membership_read_rejects_inconsistent_committed_head(
         _ = log.read(conn)
 
 
-@_TEST_SQLITE
 def test_copied_active_authority_is_readable_without_foreign_write_rights(tmp_path: Path) -> None:
     source = tmp_path / "source.db"
     target = tmp_path / "target.db"
@@ -210,7 +202,6 @@ def test_copied_active_authority_is_readable_without_foreign_write_rights(tmp_pa
         assert activated.writable and activated.placement.generation == 1
 
 
-@_TEST_SQLITE
 def test_consumer_uses_committed_membership_and_the_route_bound_body(tmp_path: Path) -> None:
     def write(name: str):
         return write_transaction(tmp_path / name, darwin=False, timeout_s=0)

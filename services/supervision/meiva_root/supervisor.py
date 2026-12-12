@@ -9,8 +9,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 
 import psutil
@@ -31,6 +32,7 @@ from base.native_process.root_control.ipc import (
     ok_response,
 )
 from services.supervision.meiva_root import intent_store, unit_ledger
+from services.supervision.meiva_root.child_process import ChildSpawn, spawn_child
 from services.supervision.meiva_root.failure_state import UnitFailureFacts
 from services.supervision.meiva_root.intent_store import (
     CallerFacts,
@@ -67,8 +69,6 @@ from services.supervision.meiva_root.unit_records import (
 
 _log = logging.getLogger(__name__)
 
-
-type ChildSpawn = Callable[..., Awaitable[asyncio.subprocess.Process]]
 type ArgvTransform = Callable[[str, Sequence[str]], Sequence[str]]
 
 
@@ -93,7 +93,7 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
         self._clock = clock
         self._root_pid = root_pid
         # meiva:note
-        # The child-process launcher (`None` means `asyncio.create_subprocess_exec`) and entry
+        # The child-process launcher (`None` means the root-owned launcher) and entry
         # environment. `--wiring` may install a launcher or layer launch-env repairs
         # (`set_launch_env`) before `start()`; each manifest overlays its own names.
         self.spawn: ChildSpawn | None = spawn
@@ -688,7 +688,7 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
         log_fd = os.open(log_path, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o644)
         try:
             env = self.launch_environ() | dict(manifest.env)
-            launcher = self.spawn or asyncio.create_subprocess_exec
+            launcher = self.spawn or partial(spawn_child, poll_s=self._config.stop_group_poll_s)
             plain = list(manifest.exec)
             argv = (
                 self._argv_transform(manifest.id, plain)
@@ -720,7 +720,7 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
             proc=proc,
             started_at=self._clock.monotonic(),
             seq=runtime.spawn_seq,
-            identity=identity,
+            identity=identity if proc.returncode is None else None,
             rewritten=argv != plain,
             log_offset=log_offset,
         )
@@ -732,8 +732,8 @@ class Supervisor(LeftBehindMixin, StoppingMixin):
         # gone; it is written before the watch starts so no exit path can leave a
         # live process nobody recorded.
         # meiva:link services/supervision/meiva_root/docs/meiva_root.md
-        if identity is not None:
-            unit_ledger.write(self._run_dir, manifest.id, identity)
+        if generation.identity is not None:
+            unit_ledger.write(self._run_dir, manifest.id, generation.identity)
         watch = asyncio.create_task(self._watch(runtime, generation))
         self._retain_watch(watch, generation)
         runtime.watch_task = watch

@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import math
 import signal
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
+from collections.abc import AsyncGenerator, Iterable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +22,7 @@ from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
 from base.native_process.root_control.ipc import UnitState
 from base.sessions.posixproc import process_group_has_live_members
+from services.supervision.meiva_root.child_process import ChildProcess, ChildSpawn
 from services.supervision.meiva_root.unit_records import Generation, UnitRuntime
 
 # meiva:note
@@ -613,11 +614,11 @@ def rewrite_state(*, installed: bool, retired: bool) -> str:
 # The rewrite is a preference, not a requirement: a launcher that refuses the wrapped argv costs one
 # attempt, never a unit that cannot start.
 async def launch_with_fallback(
-    launcher: Callable[..., Awaitable[asyncio.subprocess.Process]],
+    launcher: ChildSpawn,
     argv: Sequence[str],
     plain: Sequence[str],
     **options: object,
-) -> asyncio.subprocess.Process:
+) -> ChildProcess:
     if list(argv) == list(plain):
         return await launcher(*plain, **options)
     try:

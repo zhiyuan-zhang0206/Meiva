@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from contextlib import suppress
 from pathlib import Path
 from time import monotonic
 from typing import Any, cast
@@ -201,17 +202,20 @@ async def test_group_descendant_closing_within_window_after_leader_exits_stops_w
     await wait_file(ready)
     await wait_file(child_file)
     child_pid = int(child_file.read_text())
+    child = psutil.Process(child_pid)
     try:
         result = await owner.down("worker")
         assert cast("list[dict[str, Any]]", result["units"])[0]["action"] == "stopped"
         assert closed.read_text() == "graceful-child-done\n"
-        assert not psutil.pid_exists(child_pid)
+        assert _gone(child_pid)
         assert recorder.events("root_unit_stop_escalated") == []
         assert recorder.events("root_unit_stop_aborted") == []
     finally:
-        with pytest.raises(psutil.NoSuchProcess):
-            psutil.Process(child_pid).kill()
-        await owner.shutdown()
+        try:
+            await owner.shutdown()
+        finally:
+            with suppress(psutil.NoSuchProcess):
+                child.kill()
 
 
 async def test_group_descendant_ignoring_term_after_leader_exits_is_escalated_with_sigkill(
