@@ -15,7 +15,8 @@ from base.cluster.authority.peer_contract.authority import (
 )
 from base.cluster.authority.peer_contract.placement import PlacementLink, PlacementPrefix
 from base.cluster.authority.peer_contract.sqlite_write import atomic_authority_write
-from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
+from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError, body_digest
+from base.cluster.authority.peer_contract.wire import decode_placement_link
 from base.host.boundary.untyped import object_of, object_sequence
 
 __all__ = ["AgentAuthorityStore"]
@@ -35,7 +36,8 @@ class AgentAuthorityStore:
                 digest TEXT NOT NULL,
                 owner_node TEXT NOT NULL,
                 payload BLOB NOT NULL,
-                signature BLOB NOT NULL
+                signature BLOB NOT NULL,
+                evidence_digest TEXT NOT NULL
             ) STRICT
         """)
         _ = connection.execute("""
@@ -82,6 +84,39 @@ class AgentAuthorityStore:
         ):
             raise PeerContractError("authority row does not match the accepted placement head")
         return AuthorityState(prefix, AuthorityStatus(status), local_node=self.local_node)
+
+    def read_placement_evidence(
+        self, connection: Connection
+    ) -> tuple[AuthorityState, tuple[PlacementLink, ...]]:
+        state = self.read(connection)
+        rows = connection.execute(
+            "SELECT payload, signature, evidence_digest FROM placement_link ORDER BY generation"
+        )
+        chain: list[PlacementLink] = []
+        for index, row in enumerate(object_sequence(rows.fetchall())):
+            match row:
+                case (bytes() as payload, bytes() as signature, str() as evidence_digest):
+                    link = decode_placement_link(payload, signature)
+                    if body_digest(payload + signature) != evidence_digest:
+                        raise PeerContractError(
+                            "signed placement bytes differ from committed evidence"
+                        )
+                case _:
+                    raise PeerContractError("accepted placement evidence is malformed")
+            if (link.cluster_id, link.agent, link.generation) != (
+                self.cluster_id,
+                self.agent,
+                index,
+            ):
+                raise PeerContractError(
+                    "accepted placement evidence belongs to another scope or generation"
+                )
+            chain.append(link)
+        if tuple(link.digest() for link in chain) != state.placement.digests:
+            raise PeerContractError("signed placement evidence does not match the committed prefix")
+        if chain and chain[-1].owner_node != state.placement.owner_node:
+            raise PeerContractError("signed placement evidence does not match the committed owner")
+        return state, tuple(chain)
 
     def activate(
         self,
@@ -137,15 +172,18 @@ class AgentAuthorityStore:
             return
         with atomic_authority_write(connection):
             for link in chain[len(current.placement.digests) :]:
+                payload = link.signing_bytes()
                 _ = connection.execute(
-                    "INSERT INTO placement_link (generation, digest, owner_node, payload, signature) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO placement_link "
+                    "(generation, digest, owner_node, payload, signature, evidence_digest) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
                     (
                         link.generation,
                         link.digest(),
                         link.owner_node,
-                        link.signing_bytes(),
+                        payload,
                         link.signature,
+                        body_digest(payload + link.signature),
                     ),
                 )
             _ = connection.execute(

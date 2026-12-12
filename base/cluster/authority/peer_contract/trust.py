@@ -11,6 +11,7 @@ from dataclasses import InitVar, dataclass, field
 from typing import Final
 
 __all__ = [
+    "ED25519_SIGNATURE_BYTES",
     "OPERATOR",
     "AuthenticatedPeer",
     "ClusterTrust",
@@ -35,6 +36,7 @@ __all__ = [
     "verify_membership",
 ]
 
+ED25519_SIGNATURE_BYTES: Final = 64
 OPERATOR: Final = "operator"
 _VERIFIED: Final = object()
 _MEMBERSHIP_DOMAIN: Final = "meiva.membership.v1"
