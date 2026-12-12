@@ -342,7 +342,7 @@ def test_extension_prefix_and_equal_chains_reconcile() -> None:
 
 def _read_committed(update: AuthorityUpdate | None) -> AuthorityState:
     assert update is not None
-    return AuthorityState(update.placement, update.status)
+    return AuthorityState(update.placement, update.status, local_node=update.placement.owner_node)
 
 
 def _active(*chain: PlacementLink) -> AuthorityState:
@@ -569,9 +569,10 @@ def test_origin_uses_its_signed_generation_and_current_membership() -> None:
 
 def test_authority_storage_uses_lowercase_and_rejects_unknown_status() -> None:
     held = _verified(_origin())
-    assert AuthorityState(held, AuthorityStatus("active")).writable
+    assert not AuthorityState(held, AuthorityStatus("active")).writable
+    assert AuthorityState(held, AuthorityStatus("active"), local_node="mini").writable
     assert AuthorityState(held, AuthorityStatus("frozen")).status is AuthorityStatus.FROZEN
-    assert not AuthorityState(held, AuthorityStatus("relinquished")).writable
+    assert not AuthorityState(held, AuthorityStatus("relinquished"), local_node="mini").writable
     with pytest.raises(ValueError):
         _ = AuthorityStatus("ACTIVE")
     with pytest.raises(ValueError):

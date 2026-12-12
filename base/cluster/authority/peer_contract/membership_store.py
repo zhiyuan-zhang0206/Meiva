@@ -7,6 +7,7 @@ from pydantic import ConfigDict, TypeAdapter, with_config
 from typing_extensions import TypedDict
 
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
+from base.cluster.authority.peer_contract.sqlite_write import atomic_authority_write
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
     MembershipDocument,
@@ -15,7 +16,7 @@ from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
     verify_membership,
 )
-from base.host.boundary.untyped import object_sequence
+from base.host.boundary.untyped import object_of, object_sequence
 
 __all__ = ["MembershipLog"]
 
@@ -51,6 +52,13 @@ class MembershipLog:
                 PRIMARY KEY (cluster_id, version)
             ) STRICT
         """)
+        _ = connection.execute("""
+            CREATE TABLE IF NOT EXISTS membership_head (
+                cluster_id TEXT PRIMARY KEY NOT NULL,
+                version INTEGER NOT NULL CHECK (version >= 1),
+                digest TEXT NOT NULL
+            ) STRICT
+        """)
 
     def read(self, connection: Connection) -> ClusterTrust | None:
         self._require_transaction(connection)
@@ -66,6 +74,12 @@ class MembershipLog:
                     current = self._read_revision(version, digest, payload, signature, current)
                 case _:
                     raise PeerContractError("stored membership revision is malformed")
+        head_query = connection.execute(
+            "SELECT version, digest FROM membership_head WHERE cluster_id = ?", (self.cluster_id,)
+        )
+        expected = None if current is None else (current.revision.version, current.revision.digest)
+        if object_of(head_query.fetchone) != expected:
+            raise PeerContractError("signed membership history does not match the committed head")
         return current
 
     def append(self, connection: Connection, document: MembershipDocument) -> None:
@@ -74,16 +88,22 @@ class MembershipLog:
         revision = self._verify(document, held).revision
         if revision == held:
             return
-        _ = connection.execute(
-            "INSERT INTO membership_log VALUES (?, ?, ?, ?, ?)",
-            (
-                self.cluster_id,
-                revision.version,
-                revision.digest,
-                document.signing_bytes(),
-                document.signature,
-            ),
-        )
+        with atomic_authority_write(connection):
+            _ = connection.execute(
+                "INSERT INTO membership_log VALUES (?, ?, ?, ?, ?)",
+                (
+                    self.cluster_id,
+                    revision.version,
+                    revision.digest,
+                    document.signing_bytes(),
+                    document.signature,
+                ),
+            )
+            _ = connection.execute(
+                "INSERT INTO membership_head VALUES (?, ?, ?) "
+                "ON CONFLICT(cluster_id) DO UPDATE SET version = excluded.version, digest = excluded.digest",
+                (self.cluster_id, revision.version, revision.digest),
+            )
 
     def _read_revision(
         self,

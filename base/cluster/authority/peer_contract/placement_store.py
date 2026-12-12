@@ -14,6 +14,7 @@ from base.cluster.authority.peer_contract.authority import (
     observe_supersession,
 )
 from base.cluster.authority.peer_contract.placement import PlacementLink, PlacementPrefix
+from base.cluster.authority.peer_contract.sqlite_write import atomic_authority_write
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
 from base.host.boundary.untyped import object_of, object_sequence
 
@@ -24,6 +25,7 @@ __all__ = ["AgentAuthorityStore"]
 class AgentAuthorityStore:
     cluster_id: str
     agent: UUID
+    local_node: str
 
     def create_schema(self, connection: Connection) -> None:
         self._require_transaction(connection)
@@ -72,25 +74,24 @@ class AgentAuthorityStore:
         owner_node, digests = self._read_prefix(connection)
         prefix = PlacementPrefix(self.cluster_id, self.agent, owner_node, digests)
         if generation is None and status is None and not digests:
-            return AuthorityState(prefix)
+            return AuthorityState(prefix, local_node=self.local_node)
         if (
             type(generation) is not int
             or generation != prefix.generation
             or not isinstance(status, str)
         ):
             raise PeerContractError("authority row does not match the accepted placement head")
-        return AuthorityState(prefix, AuthorityStatus(status))
+        return AuthorityState(prefix, AuthorityStatus(status), local_node=self.local_node)
 
     def activate(
         self,
         connection: Connection,
         *,
         trust: ClusterTrust,
-        local_node: str,
         chain: Sequence[PlacementLink],
     ) -> None:
         current = self.read(connection)
-        update = activate_authority(trust, local_node=local_node, current=current, chain=chain)
+        update = activate_authority(trust, local_node=self.local_node, current=current, chain=chain)
         self._write_update(connection, current, update, chain)
 
     def observe(
@@ -102,8 +103,8 @@ class AgentAuthorityStore:
 
     def freeze_for_transfer(self, connection: Connection) -> None:
         current = self.read(connection)
-        if current.status is not AuthorityStatus.ACTIVE:
-            raise PeerContractError("ordinary transfer freeze requires active authority")
+        if not current.writable:
+            raise PeerContractError("ordinary transfer freeze requires active local authority")
         self._write_update(connection, current, freeze_authority(current), ())
 
     def _read_prefix(self, connection: Connection) -> tuple[str | None, tuple[str, ...]]:
@@ -134,21 +135,22 @@ class AgentAuthorityStore:
     ) -> None:
         if update is None:
             return
-        for link in chain[len(current.placement.digests) :]:
+        with atomic_authority_write(connection):
+            for link in chain[len(current.placement.digests) :]:
+                _ = connection.execute(
+                    "INSERT INTO placement_link VALUES (?, ?, ?, ?, ?)",
+                    (
+                        link.generation,
+                        link.digest(),
+                        link.owner_node,
+                        link.signing_bytes(),
+                        link.signature,
+                    ),
+                )
             _ = connection.execute(
-                "INSERT INTO placement_link VALUES (?, ?, ?, ?, ?)",
-                (
-                    link.generation,
-                    link.digest(),
-                    link.owner_node,
-                    link.signing_bytes(),
-                    link.signature,
-                ),
+                "UPDATE owner_authority SET generation = ?, status = ? WHERE singleton = 1",
+                (update.placement.generation, update.status.value),
             )
-        _ = connection.execute(
-            "UPDATE owner_authority SET generation = ?, status = ? WHERE singleton = 1",
-            (update.placement.generation, update.status.value),
-        )
 
     def _require_transaction(self, connection: Connection) -> None:
         if not connection.in_transaction:
