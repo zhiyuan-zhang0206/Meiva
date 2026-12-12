@@ -38,7 +38,9 @@ and signed artifacts.
 
 The command below holds the same exclusive home lock as agent-host. Run it
 while agent-host is stopped on the corresponding node. Invoke the matching
-node command with that node's home, name and raw 32-byte private key file.
+node command with that node's home, name and the same private key file used
+by the owner runtime. The file holds the lowercase hexadecimal key and must
+be inside the node home with owner-only permissions.
 The operator key and genesis digest are the pinned public values used to
 verify the committed membership already in `state/node.db`.
 

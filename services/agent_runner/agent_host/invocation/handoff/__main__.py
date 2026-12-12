@@ -1,5 +1,4 @@
 import argparse
-import os
 import sys
 from pathlib import Path
 from threading import Lock
@@ -12,10 +11,10 @@ from base.agents.incarnation.identity import parse_agent_uuid
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import PlacementLink
 from base.cluster.authority.peer_contract.wire import decode_placement_link
-from base.host.private_storage import open_private_file
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
 from ..owner_local import OwnerLocalNode, OwnerLocalWrites
+from ..owner_runtime.config import read_node_key
 from . import HandoffAck, HandoffOffer, HandoffTrees, OwnerHandoff
 
 
@@ -66,7 +65,7 @@ def _parse_options(argv: list[str]) -> _Options:
         "--genesis", required=True, help="pinned signed membership genesis digest"
     )
     _ = parser.add_argument(
-        "--signing-key-file", type=Path, required=True, help="32-byte raw node key"
+        "--signing-key-file", type=Path, required=True, help="private owner-runtime node key file"
     )
     phase = parser.add_subparsers(dest="phase", required=True)
     freeze = phase.add_parser("freeze")
@@ -137,8 +136,9 @@ def main(argv: list[str], *, darwin: bool) -> None:
         node_db = state / "node.db"
         if any(path.resolve() != path for path in (state, agents, node_db)):
             raise ValueError("handoff state must belong to the locked daemon home")
-        with os.fdopen(open_private_file(str(options.signing_key_file), os.O_RDONLY), "rb") as key:
-            signer = Ed25519PrivateKey.from_private_bytes(key.read(33))
+        signer = Ed25519PrivateKey.from_private_bytes(
+            read_node_key(options.signing_key_file, home=instance.home)
+        )
         node = OwnerLocalNode(
             agents,
             node_db,

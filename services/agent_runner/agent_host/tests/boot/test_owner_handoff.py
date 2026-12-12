@@ -86,7 +86,7 @@ class _TestNode:
         keyfile = self.home / "key"
         self.agent_db.parent.mkdir(parents=True)
         self.agent_db.parent.with_name(str(OTHER_AGENT)).mkdir()
-        _ = keyfile.write_bytes(KEYS[self.node].private_bytes_raw())
+        _ = keyfile.write_text(KEYS[self.node].private_bytes_raw().hex(), encoding="ascii")
         keyfile.chmod(0o600)
         host = self.host()
         host.append_membership(signed_membership())
