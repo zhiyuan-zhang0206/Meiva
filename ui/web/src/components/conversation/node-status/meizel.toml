@@ -1,0 +1,4 @@
+exports = ["body-unavailable.tsx", "freshness.tsx", "inbox-receipt.tsx"]
+
+[uses]
+"freshness.test.tsx" = ["freshness.tsx"]

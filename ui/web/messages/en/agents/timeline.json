@@ -68,5 +68,34 @@
   "quoteExpand": "Show full quote",
   "quoteCollapse": "Collapse quote",
   "quoteSource": "Quoted · {author}",
-  "quoteUnavailable": "Original message is currently unavailable."
+  "quoteUnavailable": "Original message is currently unavailable.",
+  "inboxReceipt": {
+    "queued": "Queued",
+    "delivered": "Delivered to inbox",
+    "processing": "Claimed by agent",
+    "done": "Inbox processing complete",
+    "unknown": "Unknown receipt status"
+  },
+  "bodyUnavailable": {
+    "title": "Content temporarily unavailable",
+    "owner_unreachable": "The runner that stores this message is unreachable.",
+    "read_timeout": "The request for this message timed out.",
+    "read_failed": "Could not load this message from its runner.",
+    "record_pending": "The timeline is waiting for a readable record.",
+    "unknown": "The reason is unknown."
+  },
+  "freshness": {
+    "running": "Running",
+    "idle": "Idle",
+    "lastRunning": "Last seen running",
+    "lastIdle": "Last seen idle",
+    "executionUnknown": "Agent status unknown",
+    "current": "Timeline up to date",
+    "behind": "Timeline behind",
+    "owner_unreachable": "Runner unreachable",
+    "unknown": "Timeline freshness unknown",
+    "indexedThrough": "Indexed through {age}",
+    "noWatermark": "No timeline data received yet",
+    "providerActivity": "Provider activity {age}"
+  }
 }
