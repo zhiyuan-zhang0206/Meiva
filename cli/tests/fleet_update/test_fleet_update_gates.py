@@ -455,9 +455,7 @@ def test_down_refuses_when_floor_rises_after_prepare(
         )
         assert not any(kind in {"stop", "switch", "silence-open"} for kind, _ in cluster.effects)
         assert all(cluster.host_up.values())
-        assert any(
-            "-m cli.fleet_update.probes prepare " in command for _, command in cluster.commands
-        )
+        assert any('"$W" prepare ' in command for _, command in cluster.commands)
     finally:
         with connect_url(db_url, autocommit=True) as conn:
             _ = conn.execute(

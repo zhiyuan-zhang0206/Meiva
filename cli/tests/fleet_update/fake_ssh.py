@@ -240,21 +240,21 @@ class Sim:
         return self._verify_or_effect(alias, host, command, emit)
 
     def _verify_or_effect(self, alias: str, host: State, command: str, emit: list[str]) -> int:
-        if "-m cli.fleet_update.probes " in command:
-            return self._fleet_probe(alias, command, emit)
+        if prepare_args := command.partition('"$W" prepare ')[2]:
+            target = prepare_args.split(maxsplit=1)[0]
+            return self._fleet_probe(alias, "prepare", target, emit)
+        if marker := command.partition("-m cli.fleet_update.probes ")[2]:
+            return self._fleet_probe(alias, marker.split(maxsplit=1)[0], host["head"], emit)
         if "verify" in command:
             return self._verify(alias, command, emit)
         return self._effect_for(alias, host, command, emit)
 
-    def _fleet_probe(self, alias: str, command: str, emit: list[str]) -> int:
-        phase = command.split("-m cli.fleet_update.probes ", 1)[1].split(maxsplit=1)[0]
+    def _fleet_probe(self, alias: str, phase: str, target: str, emit: list[str]) -> int:
         override = self.s["probe_replies"].get(f"{phase}|{alias}")
         if override is not None:
             rc, reply = override
             emit.append(reply)
             return rc
-        host = self.s["hosts"][alias]
-        target = self.s["new"] if phase == "prepare" else host["head"]
         if phase == "supervision":
             emit.append(f"FLEET_SUPERVISION={target} {'d' * 64} 2 running units")
         elif phase == "refresh-mirror":
@@ -475,7 +475,7 @@ def _stop_guard(path: Path, alias: str, command: str) -> int:
 def main(argv: list[str]) -> int:
     alias, command = argv[-2], argv[-1]
     path = Path(os.environ["FLEET_CLUSTER_STATE"])
-    if "-m cli.fleet_update.probes stop-guard " in command:
+    if '"$W" stop-guard ' in command:
         return _stop_guard(path, alias, command)
     stdin = sys.stdin.buffer.read().decode("utf-8")
     barrier_violation = _wait_barrier(path, alias, command)

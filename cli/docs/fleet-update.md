@@ -94,7 +94,11 @@ again after the start.
 ## One runner never strands the cluster
 
 Every selected host must pass host preflight, fetch, dependency pre-stage and the target
-compatibility checks before the outage silence opens or any service stops. A refusal names
+compatibility checks before the outage silence opens or any service stops. Harness prestage
+and staged readiness read the catalog from the same target commit. Reusing the serving
+interpreter when dependencies are unchanged warms caches without preparing a second virtualenv.
+The target source takes priority over the serving checkout and its editable install. A source
+mismatch refuses the step before an external harness installer runs. A refusal names
 the failed host and step. During stop and switch, a failing runner can be *deferred*: later
 waves skip it and the healthy hosts finish the update. If the rollout changes the database
 schema, a failed runner stop aborts before the gateway stop and the runners already stopped

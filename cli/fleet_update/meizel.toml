@@ -6,10 +6,10 @@ exports = ["__init__.py", "inputs.py", "scheduled_worker.py", "down.py", "sessio
 "down.py" = ["choices.py", "fleet_gate.py", "oneshot.py", "plan", "prestage.py", "probes", "programs.py", "session.py"]
 "fleet_gate.py" = ["plan", "session.py", "untyped.py"]
 "fleet_verify.py" = ["choices.py", "plan", "probes", "session.py"]
-"probes" = ["choices.py", "plan", "session.py", "untyped.py"]
+"probes" = ["choices.py", "plan", "session.py", "target_source.py", "untyped.py"]
 "oneshot.py" = ["plan"]
 "plan" = ["untyped.py"]
-"prestage.py" = ["plan"]
+"prestage.py" = ["plan", "target_source.py"]
 "programs.py" = ["plan", "session.py"]
 "session.py" = ["plan"]
 "up.py" = ["choices.py", "fleet_verify.py", "oneshot.py", "plan", "probes", "programs.py", "session.py"]
@@ -21,6 +21,7 @@ exports = ["__init__.py", "inputs.py", "scheduled_worker.py", "down.py", "sessio
 [purity]
 "oneshot.py" = "strict"
 "prestage.py" = "strict"
+"target_source.py" = "strict"
 "untyped.py" = "strict"
 
 [roots]
