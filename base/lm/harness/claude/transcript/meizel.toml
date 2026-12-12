@@ -6,7 +6,7 @@ exports = ["output_evidence.py", "parse.py", "seam.py", "window.py"]
 "parse.py" = []
 "seam.py" = ["parse.py"]
 "window.py" = ["parse.py"]
-"tests" = ["parse.py", "window.py"]
+"tests" = ["output_evidence.py", "parse.py", "window.py"]
 
 [purity]
 "output_evidence.py" = { mode = "off", why = "reads the explicit parent transcript for an input attempt" }
