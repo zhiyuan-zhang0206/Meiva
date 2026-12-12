@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from base.api_contracts.runtime_event import ConfirmedSeq
+from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 
 
 class UserDeliveryMode(StrEnum):
@@ -72,8 +72,11 @@ class SeenResult(BaseModel):
     advanced: bool
 
 
-class AdvancePublicationSeen(MarkSeen):
+class AdvancePublicationSeen(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     action: Literal["advance_seen"]
+    up_to_id: int = Field(strict=True, ge=1, le=MAX_SEQ)
 
 
 class MarkPublicationUnread(BaseModel):
@@ -96,5 +99,11 @@ PublicationReadCommand = Annotated[
 
 
 class PublicationReadResult(BaseModel):
+    state: Literal["applied"] = "applied"
     seen_id: int
     manual_unread_revision: ConfirmedSeq | None
+
+
+class PublicationReadQueued(BaseModel):
+    state: Literal["queued"] = "queued"
+    operation_key: str

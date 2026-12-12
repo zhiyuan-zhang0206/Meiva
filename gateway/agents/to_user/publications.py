@@ -1,9 +1,11 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import UUID7, BaseModel
 
 from base.agents.to_user.delivery.read_state import ReadStateOperationConflictError
 from base.agents.to_user.delivery.reference import StoredPublication, read_publication_feed
@@ -16,6 +18,7 @@ from base.agents.to_user.delivery.store import (
 from base.api_contracts.user_delivery import (
     MarkSeen,
     PublicationReadCommand,
+    PublicationReadQueued,
     PublicationReadResult,
     PublishMessage,
     SeenResult,
@@ -132,21 +135,29 @@ async def mark_seen(
     return result
 
 
+class NodeReadStateRouteConflictError(RuntimeError): ...
+
+
 type NodePublicationReadWriter = Callable[
-    [str, AuthPrincipal, str, PublicationReadCommand], Awaitable[PublicationReadResult]
+    [UUID, AuthPrincipal, str, PublicationReadCommand],
+    Awaitable[PublicationReadResult | PublicationReadQueued],
 ]
 
 
 def node_read_state_router(write_read_state: NodePublicationReadWriter) -> APIRouter:
     node_router = APIRouter()
 
-    @node_router.post("/api/keyed/v1/agents/{agent_id}/user-messages/read-state")
+    @node_router.post(
+        "/api/keyed/v1/agents/{agent_id}/user-messages/read-state",
+        response_model=PublicationReadResult,
+        responses={202: {"model": PublicationReadQueued}},
+    )
     async def write(
-        agent_id: str,
+        agent_id: UUID7,
         body: PublicationReadCommand,
         request: Request,
         operation: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
-    ) -> PublicationReadResult:
+    ) -> PublicationReadResult | JSONResponse:
         try:
             principal = keyed_principal(request, operation)
         except PrincipalScopeError as exc:
@@ -154,14 +165,18 @@ def node_read_state_router(write_read_state: NodePublicationReadWriter) -> APIRo
         if not has_human_credential(request):
             raise HTTPException(403, "Permission denied for publication read state")
         try:
-            return await write_read_state(agent_id, principal, operation, body)
+            result = await write_read_state(agent_id, principal, operation, body)
         except PermissionError as exc:
             raise HTTPException(403, "Permission denied for publication read state") from exc
         except LookupError as exc:
             raise HTTPException(404, "Agent not found") from exc
-        except ReadStateOperationConflictError as exc:
+        except (NodeReadStateRouteConflictError, ReadStateOperationConflictError) as exc:
             raise HTTPException(409, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+        if isinstance(result, PublicationReadQueued):
+            return JSONResponse(status_code=202, content=result.model_dump(mode="json"))
+        return result
 
     return node_router
