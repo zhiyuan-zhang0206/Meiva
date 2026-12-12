@@ -31,3 +31,11 @@ completed occurrence. Existing claims and uncertain outcomes remain available
 for reconciliation and prevent another launch of that occurrence after a
 daemon restart or transfer. A freeze admits no fresh occurrence and leaves the
 old owner able to settle a child admitted by that ownership generation.
+
+An owner-local supervisor and its payload register native process custody in
+the Agent's platform state directory. The supervisor publishes the run outcome
+there through a synced atomic write. A restart adopts an outcome only when the
+committed schedule claim, Agent, owner generation, nominal slot and native run
+identity agree and the recorded process group has drained. A valid success can
+settle the SQLite claim and advance its cursor without invoking the payload
+again. Older claims with workspace-only outcomes require reconciliation.

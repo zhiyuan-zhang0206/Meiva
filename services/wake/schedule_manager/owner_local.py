@@ -11,7 +11,7 @@ from typing import Protocol
 from uuid import UUID
 
 from base.cluster.authority.peer_contract.authority import AuthorityState
-from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceState
+from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
 from base.daemon.schedules.owner_definition import (
     OwnerScheduleDefinition,
     advance_owner_schedule,
@@ -26,6 +26,14 @@ from services.wake.schedule_manager.gated_launch import (
     GatedChildHandle,
     GatedOccurrenceDispatchResult,
     dispatch_gated_occurrence,
+    read_outcome_ok,
+)
+from services.wake.schedule_manager.occurrence_consumer import settle_occurrence
+from services.wake.schedule_manager.run_custody import (
+    SYSTEM_PROCESS_IDENTITY_CONTROL,
+    GroupLiveness,
+    observe_run_group,
+    read_run_claim,
 )
 
 _log = logging.getLogger(__name__)
@@ -49,6 +57,8 @@ class OwnerScheduleConfigurationError(RuntimeError): ...
 
 
 class OwnerScheduleHostPort(AgentOccurrenceHostPort, Protocol):
+    def agent_schedule_state(self, agent: UUID) -> Path: ...
+
     def local_turn_transaction(
         self, agent: UUID, *, write: bool
     ) -> AbstractContextManager[tuple[Connection, AuthorityState]]: ...
@@ -120,13 +130,19 @@ class OwnerScheduleRunner:
         if nominal is None or nominal > now:
             return None
         key = OccurrenceKey(str(definition.schedule_id), nominal)
-        if not self._admit_or_advance(agent, definition, key, now):
+        slot = self._admit_or_advance(agent, definition, key, now)
+        if slot is None:
+            return None
+        generation, existing = slot
+        if existing is not None:
+            if existing.owner_generation == generation:
+                self._recover(agent, definition, existing)
             return None
         if not self.permit_script(agent, definition.schedule_id, definition.script_digest):
             raise OwnerScheduleConfigurationError(
                 f"schedule {definition.schedule_id} lacks approval for its script digest"
             )
-        request = self._request(agent, workspace, definition, key, now)
+        request = self._request(agent, workspace, definition, key, now, generation=generation)
 
         def materialize(handle: GatedChildHandle) -> None:
             write_text_atomic(handle.work_dir / "run.py", definition.script, sync_file=True)
@@ -147,16 +163,51 @@ class OwnerScheduleRunner:
         definition: OwnerScheduleDefinition,
         key: OccurrenceKey,
         now: datetime,
-    ) -> bool:
+    ) -> tuple[int, OccurrenceRecord | None] | None:
         with self.host.local_turn_transaction(agent, write=True) as (conn, authority):
             if not authority.writable:
-                return False
+                return None
             existing = read_occurrence(conn, key)
-            if existing is None:
-                return True
-            if existing.state is OccurrenceState.COMPLETED:
-                advance_owner_schedule(conn, definition, finished_at=now)
-            return False
+            generation = authority.placement.generation
+            if existing is not None:
+                if existing.owner_generation > generation:
+                    raise ValueError("schedule occurrence is from an uncommitted owner generation")
+                if existing.state is OccurrenceState.COMPLETED:
+                    advance_owner_schedule(conn, definition, finished_at=now)
+                    return None
+            return generation, existing
+
+    def _recover(
+        self, agent: UUID, definition: OwnerScheduleDefinition, existing: OccurrenceRecord
+    ) -> None:
+        state_dir, run_id = self._run_location(agent, existing.key, existing.owner_generation)
+        if not read_outcome_ok(state_dir / "outcome.json", expected_run_id=run_id):
+            return
+        native_claim = read_run_claim(state_dir, definition.schedule_id, run_id).claim
+        if native_claim is None or native_claim.member is None:
+            return
+        ownership = observe_run_group(
+            native_claim,
+            process_control=self.process_control,
+            identity_control=SYSTEM_PROCESS_IDENTITY_CONTROL,
+        )
+        if ownership.group is not GroupLiveness.EMPTY:
+            return
+        _ = settle_occurrence(
+            self.host.occurrence_store(agent, settle_while_frozen=True),
+            existing.key,
+            expected_generation=existing.owner_generation,
+            known_completed=True,
+        )
+        _ = self._admit_or_advance(agent, definition, existing.key, self.now())
+
+    def _run_location(self, agent: UUID, key: OccurrenceKey, generation: int) -> tuple[Path, int]:
+        identity = f"{agent}:{key.schedule_id}:{key.nominal_fire_at_iso}:{generation}"
+        run_key = sha256(identity.encode("ascii")).hexdigest()
+        directory = self.host.agent_schedule_state(agent) / run_key
+        if directory.resolve() != directory:
+            raise OwnerScheduleConfigurationError("schedule evidence path must belong to the owner")
+        return directory, int(run_key[:15], 16) + 1
 
     def _request(
         self,
@@ -165,22 +216,21 @@ class OwnerScheduleRunner:
         definition: OwnerScheduleDefinition,
         key: OccurrenceKey,
         now: datetime,
+        *,
+        generation: int,
     ) -> FixedScheduleLaunchRequest:
         if not workspace.is_absolute() or not self.interpreter.is_absolute():
             raise OwnerScheduleConfigurationError(
                 "schedule workspace and interpreter must be absolute"
             )
-        run_key = sha256(
-            f"{agent}:{key.schedule_id}:{key.nominal_fire_at_iso}".encode("ascii")
-        ).hexdigest()
-        run_id = int(run_key[:15], 16) + 1
+        state_dir, run_id = self._run_location(agent, key, generation)
         root = workspace.resolve(strict=True)
-        work_dir = root / "schedules" / key.schedule_id / run_key
+        work_dir = root / "schedules" / key.schedule_id / state_dir.name
         if work_dir.resolve() != work_dir:
             raise OwnerScheduleConfigurationError(
                 "schedule run directory must belong to the workspace"
             )
-        outcome_path = work_dir / "outcome.json"
+        outcome_path = state_dir / "outcome.json"
         env = self._environment(agent, definition, key)
         deadline = now + timedelta(seconds=definition.timeout_seconds)
         command_prefix = (
@@ -204,6 +254,7 @@ class OwnerScheduleRunner:
             env,
             deadline,
             outcome_path,
+            expected_generation=generation,
         )
 
     def _environment(
