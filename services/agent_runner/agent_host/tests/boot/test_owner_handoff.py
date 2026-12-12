@@ -1,5 +1,4 @@
 import json
-import sqlite3
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -35,7 +34,7 @@ from base.daemon.schedules.occurrence import (
     OccurrenceKey,
     OccurrenceTransition,
 )
-from base.db.sqlite.write import MIN_SQLITE_VERSION, read_transaction
+from base.db.sqlite.write import read_transaction
 from services.agent_runner.agent_host.invocation.handoff import (
     HandoffAck,
     HandoffError,
@@ -154,9 +153,6 @@ def _tree_args(trees: HandoffTrees) -> tuple[str, ...]:
 
 
 def test_offline_handoff_transfers_live_wal_and_recovers_lost_outputs(tmp_path: Path) -> None:
-    if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
-        pytest.skip("requires the platform SQLite writer")
-
     trust = verify_document(signed_membership())
     log = MembershipLog(CLUSTER, trust.operator_key, trust.revision.digest)
     source, target, third = (
