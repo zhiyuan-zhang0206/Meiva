@@ -400,3 +400,6 @@ def test_runner_outcome_writer_includes_matching_run_id(tmp_path: Path) -> None:
     )
     assert gated_launch.read_outcome_ok(outcome_path, expected_run_id=7) is True
     assert gated_launch.read_outcome_ok(outcome_path, expected_run_id=8) is False
+    substituted = tmp_path / "substituted.json"
+    substituted.symlink_to(outcome_path)
+    assert gated_launch.read_outcome_ok(substituted, expected_run_id=7) is False

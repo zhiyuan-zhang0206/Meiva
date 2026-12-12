@@ -41,7 +41,9 @@ def write_single_round_outcome(
         "note": note,
         "run_id": run_id,
     }
-    write_text_atomic(path, json.dumps(payload, sort_keys=True) + "\n", sync_file=False)
+    write_text_atomic(
+        path, json.dumps(payload, sort_keys=True) + "\n", mode=0o600, sync_parent=True
+    )
 
 
 def _hard_kill_own_group(exit_code: int) -> Never:
@@ -125,8 +127,8 @@ def run_single_round(
             )
             os.close(payload_read_fd)
             payload_read_fd = -1
-            register_run_member(
-                Path.cwd(),
+            _ = register_run_member(
+                outcome_path.parent,
                 schedule_id,
                 run_id,
                 child.pid,

@@ -511,6 +511,12 @@ class OwnerLocalWrites:
     ) -> OccurrenceStorePort:
         return _AgentOccurrences(self, parse_agent_uuid(agent), settle_while_frozen)
 
+    def agent_schedule_state(self, agent: UUID) -> Path:
+        directory = self._agent_database(agent).parent / "schedule-runs"
+        if directory.resolve() != directory:
+            raise ValueError("schedule evidence directory must belong to the owner database")
+        return directory
+
     def _read_occurrence(self, agent: UUID, key: OccurrenceKey) -> OccurrenceRecord | None:
         with self._local_agent_transaction(agent) as (conn, state):
             custody = self._custody(state)
