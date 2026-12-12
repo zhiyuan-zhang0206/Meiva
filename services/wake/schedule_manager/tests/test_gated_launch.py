@@ -115,7 +115,10 @@ class _MultiAgentHost:
             _AGENT_B: {},
         }
 
-    def occurrence_store(self, agent: UUID) -> OccurrenceStorePort:
+    def occurrence_store(
+        self, agent: UUID, *, settle_while_frozen: bool = False
+    ) -> OccurrenceStorePort:
+        del settle_while_frozen
         return _AgentOccurrenceStore(self._custody, self._gate, self._stores[agent])
 
     def start_occurrence[Run](
@@ -397,3 +400,6 @@ def test_runner_outcome_writer_includes_matching_run_id(tmp_path: Path) -> None:
     )
     assert gated_launch.read_outcome_ok(outcome_path, expected_run_id=7) is True
     assert gated_launch.read_outcome_ok(outcome_path, expected_run_id=8) is False
+    substituted = tmp_path / "substituted.json"
+    substituted.symlink_to(outcome_path)
+    assert gated_launch.read_outcome_ok(substituted, expected_run_id=7) is False

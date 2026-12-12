@@ -1,6 +1,7 @@
-exports = ["claude_record.py", "owner_turn.py"]
+exports = ["claude_record.py", "codex_record.py", "owner_turn.py"]
 
 [uses]
 "claude_record.py" = []
-"owner_turn.py" = []
-"tests" = ["claude_record.py", "owner_turn.py"]
+"codex_record.py" = []
+"owner_turn.py" = ["codex_record.py"]
+"tests" = ["claude_record.py", "codex_record.py", "owner_turn.py"]

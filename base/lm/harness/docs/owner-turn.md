@@ -7,6 +7,13 @@ transport directly with an explicit child environment. No Postgres, Redis,
 or gateway is needed for the dispatch and record read. Provider authentication
 and any tools invoked during a turn keep their own dependencies.
 
+The standalone host passes an allowlisted environment. The configured
+provider home supplies the login profile. The Claude adapter also accepts the
+explicit `CLAUDE_CODE_OAUTH_TOKEN` from the process environment and neither
+provider adopts an ambient API key. Network proxy settings use the explicit
+environment passed to the session. Custom provider endpoints and trust
+configuration belong in the provider profile or configured executable.
+
 ## Claude Code
 
 `OwnerHarnessConfig.provider_home` is the Claude configuration directory, separate
@@ -25,13 +32,41 @@ reconciliation. The attempt deadline covers startup, dispatch and result
 observation. Cleanup follows it and has its own provider cancellation bounds.
 
 The owner adapter also requires Claude's JSONL evidence for the input and closing
-row. A reference contains the session and input UUIDs, stop row identity, prefix
-length and SHA-256. The provider record supplies the final assistant message.
-Its bytes remain in that record. Later appends do not change earlier references.
+row. Before resuming it checks the previous local proof, when present, and
+captures the known record's byte floor, file identity, and a small boundary
+digest. It then reads only the append window after that floor. One fresh or
+resumed turn's append is bounded by the shared 16 MiB read budget. A larger
+append, including a single row larger than the budget, requires reconciliation
+after dispatch. Prior history can exceed this bound.
+
+A reference contains the session and input UUIDs, stop row identity, the byte
+span and its SHA-256. The provider record supplies the final assistant message.
+Its bytes remain in that record. Later appends preserve earlier references.
 A transferred copy verifies under the new canonical workspace when that copy
-preserves the sealed bytes and is staged at the provider's project path. The
-online proof reader currently admits a record within the shared 16 MiB record
-read budget. An over-budget or ambiguous record requires reconciliation.
+preserves the sealed bytes and is staged at the provider's project path.
+
+## Codex
+
+The owner sets `CODEX_HOME` to the configured provider home and opens the real
+Codex app-server on stdio in the workspace. On resume it verifies the thread
+reported by the app-server before submitting a new input. Its turn reference
+uses the native turn ID, the app-server's input key, and a SHA-256 over the
+rollout through the matching `task_complete` row. The rollout must verify that
+the app-server input key belonged to that exact native turn. A known native
+environment-context row before the user input can accompany a fresh thread.
+The owner cold-reads the reply from the task completion row when its prefix
+still verifies.
+
+A resumed turn uses the app-server's restored plain rollout after opening
+the thread. The owner checks the previous local proof when present, captures
+the byte floor, and verifies the bounded append. Its SHA-256 covers only that
+span. The original session header is verified separately. Plain and compressed
+cold readers preserve decompressed byte offsets, including older references
+that start at zero. Reading an archived span may stream through preceding
+bytes without retaining them. The header and one turn's append each use the
+shared 16 MiB read budget. If the app-server cannot restore a plain rollout
+before dispatch, the owner holds the input for reconciliation without
+submitting it.
 
 ## Process verification
 

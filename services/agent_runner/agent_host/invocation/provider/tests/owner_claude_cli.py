@@ -6,7 +6,18 @@ import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import TypeGuard, cast
+
+
+def _object(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict)
+
+
+def _decode(line: str) -> dict[str, object]:
+    value = cast(object, json.loads(line))
+    if not _object(value):
+        raise TypeError("expected JSON object")
+    return value
 
 
 def _emit(value: dict[str, object]) -> None:
@@ -26,14 +37,22 @@ def _append(record: Path, value: dict[str, object]) -> None:
         _ = stream.write(json.dumps(value) + "\n")
 
 
+def _previous_turns(record: Path) -> tuple[str | None, int]:
+    parent, count = None, 0
+    if not record.exists():
+        return parent, count
+    with record.open(encoding="utf-8") as rows:
+        for line in rows:
+            row = _decode(line)
+            if row.get("type") == "assistant" and isinstance(key := row.get("uuid"), str):
+                parent, count = key, count + 1
+    return parent, count
+
+
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
-    prior = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
-    parent = cast(dict[str, object], json.loads(prior[-1]))["uuid"] if prior else None
+    parent, count = _previous_turns(record)
     content = inbound["message"]
-    if not isinstance(content, dict):
-        raise TypeError("expected an input message")
-    prompt = cast(dict[str, object], content).get("content")
-    if not isinstance(prompt, str):
+    if not _object(content) or not isinstance(prompt := content.get("content"), str):
         raise TypeError("expected one text input")
     common = {
         "sessionId": session,
@@ -51,7 +70,21 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         raise SystemExit(3)
     if prompt == "wait":
         return
-    answer = f"reply {len(prior) // 2 + 1}: {prompt}"
+    answer = f"reply {count + 1}: {prompt}"
+    if prompt == "check provider environment":
+        credential_keys = (
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "OPENAI_API_KEY",
+            "MEIVA_CLUSTER_SECRET",
+        )
+        leaked = any(os.environ.get(name) for name in credential_keys)
+        proxy = os.environ.get("HTTPS_PROXY")
+        answer = (
+            "explicit proxy and no ambient credentials"
+            if (proxy == "https://fixture.invalid:8443" and not leaked)
+            else "unexpected provider environment"
+        )
     message = {
         "role": "assistant",
         "id": f"msg-{key}",
@@ -97,7 +130,7 @@ def main() -> None:
     with (config / "launches").open("a", encoding="utf-8") as stream:
         _ = stream.write(f"{mode} {session} {os.getpid()}\n")
     for line in sys.stdin:
-        frame = cast(dict[str, object], json.loads(line))
+        frame = _decode(line)
         if frame["type"] == "control_request":
             _emit(
                 {
@@ -110,10 +143,7 @@ def main() -> None:
                 }
             )
             request = frame["request"]
-            if (
-                isinstance(request, dict)
-                and cast(dict[str, object], request).get("subtype") == "initialize"
-            ):
+            if _object(request) and request.get("subtype") == "initialize":
                 _emit(
                     {
                         "type": "system",

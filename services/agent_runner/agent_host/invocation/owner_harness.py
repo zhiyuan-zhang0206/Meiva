@@ -12,8 +12,14 @@ from services.agent_runner.agent_host.invocation.provider.claude_record import (
     prove_owner_turn,
     read_owner_reply,
 )
+from services.agent_runner.agent_host.invocation.provider.codex_record import (
+    CodexOwnerRecord,
+    prove_codex_owner_turn,
+    read_codex_owner_reply,
+)
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerHarnessConfig,
+    OwnerHarnessOutcome,
     run_owner_turn,
 )
 
@@ -39,13 +45,15 @@ class OwnerHarnessAdapter:
         config = self._configs[inbound.receipt.agent]
         if inbound.kind != "chat" or not inbound.content.strip():
             raise OwnerTurnNotSubmittedError("Owner harness accepts text chat input")
-        if config.harness is not Harness.CLAUDE_CODE:
+        if config.harness not in (Harness.CLAUDE_CODE, Harness.CODEX):
             raise OwnerTurnNotSubmittedError("No owner-local record verifier for this harness")
         previous = request.previous
         if previous is not None and previous.harness != config.harness.value:
             raise OwnerTurnNotSubmittedError(
                 "The confirmed provider session belongs to a different harness"
             )
+        if previous is not None:
+            _ = await asyncio.to_thread(_read_reply, config, previous)
         resume = previous.session_id if previous is not None else config.initial_session_id
         input_key = inbound.receipt.inbox_operation_id
         result = await run_owner_turn(
@@ -57,30 +65,64 @@ class OwnerHarnessAdapter:
         )
         if result.status == "not_submitted":
             raise OwnerTurnNotSubmittedError(result.detail or "Provider startup failed")
-        if result.status != "completed":
+        if result.status != "completed" or result.session_id is None:
             raise RuntimeError(result.detail or "Provider outcome is unknown")
-        evidence = await asyncio.to_thread(
-            prove_owner_turn, config.provider_home, config.workspace, result.session_id, input_key
-        )
-        body = await asyncio.to_thread(
-            read_owner_reply, config.provider_home, config.workspace, evidence
-        )
-        ref = evidence.model_dump_json()
-        return OwnerTurnResult(
-            harness="claude_code",
-            session_id=evidence.session_id,
-            provider_turn_id=evidence.turn_id,
-            evidence_ref=ref,
-            reply_ref=ref if body.strip() else None,
-        )
+        return await asyncio.to_thread(_verified_result, config, result, input_key)
 
     async def read_reply(self, agent: UUID, result: OwnerTurnResult) -> str:
         config = self._configs[agent]
         if result.harness != config.harness.value or result.reply_ref != result.evidence_ref:
             raise RuntimeError("The provider reply reference is inconsistent with the turn")
-        evidence = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
-        if (evidence.session_id, evidence.turn_id) != (result.session_id, result.provider_turn_id):
-            raise RuntimeError("The provider reply reference names a different turn")
-        return await asyncio.to_thread(
-            read_owner_reply, config.provider_home, config.workspace, evidence
+        return await asyncio.to_thread(_read_reply, config, result)
+
+
+def _verified_result(
+    config: OwnerHarnessConfig, outcome: OwnerHarnessOutcome, input_key: str
+) -> OwnerTurnResult:
+    if outcome.session_id is None:
+        raise RuntimeError("Provider outcome has no session identity")
+    if config.harness is Harness.CODEX:
+        if outcome.provider_turn_id is None:
+            raise RuntimeError("Codex result has no native turn identity")
+        codex = prove_codex_owner_turn(
+            config.provider_home,
+            outcome.session_id,
+            outcome.provider_turn_id,
+            input_key,
+            floor=outcome.codex_floor,
         )
+        body = read_codex_owner_reply(config.provider_home, codex)
+        evidence, harness = codex, "codex"
+    else:
+        claude = prove_owner_turn(
+            config.provider_home,
+            config.workspace,
+            outcome.session_id,
+            input_key,
+            floor=outcome.record_floor,
+        )
+        body = read_owner_reply(config.provider_home, config.workspace, claude)
+        evidence, harness = claude, "claude_code"
+    ref = evidence.model_dump_json()
+    return OwnerTurnResult(
+        harness=harness,
+        session_id=evidence.session_id,
+        provider_turn_id=evidence.turn_id,
+        evidence_ref=ref,
+        reply_ref=ref if body.strip() else None,
+    )
+
+
+def _read_reply(config: OwnerHarnessConfig, result: OwnerTurnResult) -> str:
+    if result.harness == "codex":
+        codex = CodexOwnerRecord.model_validate_json(result.evidence_ref)
+        _check_identity(result, codex.session_id, codex.turn_id)
+        return read_codex_owner_reply(config.provider_home, codex)
+    claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
+    _check_identity(result, claude.session_id, claude.turn_id)
+    return read_owner_reply(config.provider_home, config.workspace, claude)
+
+
+def _check_identity(result: OwnerTurnResult, session_id: str, turn_id: str) -> None:
+    if (session_id, turn_id) != (result.session_id, result.provider_turn_id):
+        raise RuntimeError("The provider reply reference names a different turn")

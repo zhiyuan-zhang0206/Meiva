@@ -1,6 +1,6 @@
 # Owner-local agent host
 
-The standalone Claude Code host starts from explicit node configuration and
+The standalone owner-local host runs Claude Code and Codex from explicit node configuration. It
 takes the same per-home `run/agent_host.lock` as the existing agent host. It
 uses the node's signed membership log and each local Agent's SQLite authority.
 It opens its own listeners without starting the legacy gateway, PostgreSQL,
@@ -9,11 +9,10 @@ minimum linked SQLite version.
 
 ## Startup configuration
 
-Create an explicit node home, separate workspace and Claude config directories,
+Create an explicit node home, separate workspace and provider configuration directories,
 and a private local operator token file inside the home. Generate the token
-from at least 32 random bytes. Restrict its mode to `0600`. Use a Claude config
-directory provisioned for this node and the intended workspace. Fresh Agents
-start new Claude sessions.
+from at least 32 random bytes. Restrict its mode to `0600`. Use a provider configuration
+directory provisioned for this node and the intended workspace.
 
 Configure the node in `<node-home>/node.json`. The following fields are the minimal
 shape for a fresh single-node Agent. Replace every placeholder with evidence or
@@ -59,10 +58,15 @@ reject stale membership, reconcile previously running turns, and scan durable
 inbox entries. A provider turn whose outcome remains unknown is held for
 reconciliation. Newly accepted inbox items stay visible in the timeline.
 
-Set `agents[].claude_config_dir` to override the node default and
-`agents[].model` to pin the Claude model. Later turns resume from the most
-recent proved local result. An Agent with a configured `initial_session_id`
-stays inactive until its binding can be verified.
+An Agent defaults to `harness: "claude_code"` and uses the node's `claude`
+and `claude_config_dir` paths. Set `harness: "codex"` for an Agent that should
+use the node's `codex` and `codex_home` paths. In a mixed node, configure both
+executables. `agents[].provider_home` overrides the selected provider's
+default directory. Existing Claude configuration may use
+`agents[].claude_config_dir` for that override. Set `agents[].model` to
+choose the model. Later turns resume from the most recent proved local result.
+An activation request with a configured initial session stays outside the
+active roster until the session is verified against the Agent's own binding.
 `turn_timeout_s` defaults to 300 seconds and `poll_s` to one second. A terminal
 interrupt stops new admission and lets current work settle. A forced stop may
 leave a turn in reconciliation after restart.
@@ -74,6 +78,37 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   -m services.agent_runner.agent_host.invocation.owner_runtime \
   --home "$NODE_HOME" --config "$NODE_HOME/node.json"
 ```
+
+## Creating a new local Agent
+
+A signed node configuration may begin with an empty `agents` list. Install
+the current operator-signed membership and the enrolled node private key first.
+While the owner process is stopped, allocate an Agent using an existing workspace
+parent directory outside the node's authority and run directories.
+
+```bash
+MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
+  -m services.agent_runner.agent_host.invocation.owner_runtime.birth \
+  --home "$NODE_HOME" --config "$NODE_HOME/node.json" \
+  --node-key-file "$NODE_HOME/node-key" --workspace-root "$WORKSPACE_ROOT" \
+  --operation-key first-new-agent
+```
+
+The command acquires the node's instance lock, verifies the private key against
+the current signed local membership, allocates a UUIDv7 and creates a fresh child
+workspace. It appends the signed generation-zero `BIRTH` to the existing
+configuration. The next startup verifies the proof and activates the new Agent.
+The node private key stays in its protected file. Its public key is already in
+the operator-pinned roster.
+
+Keep the same operation key and arguments if a creation is interrupted. The
+durable reservation owns the allocated UUID and binds the fresh workspace to the
+configuration update. An interruption during directory allocation can leave an
+empty, unconfigured directory. The command prints the committed workspace and a
+signed `route` object. An operator can add that object to the `routes` array
+on another enrolled node and restart it to recognize the new Agent. Configure
+the peer endpoint and the new owner's remote routes separately for bilateral
+delivery.
 
 ## Local API
 
@@ -91,6 +126,10 @@ The Node gateway uses this token on its internal requests.
 Re-submit the same operation key and content after a lost response to obtain
 the original receipt. Reusing the key for different content returns HTTP 409.
 `GET /healthz` reports the loaded image and listener identity.
+
+The loopback owner inbox attributes its authenticated operator to the stable
+`operator:{cluster}` principal. This preserves the inbox operation key and its
+receipt when a retry reaches another node serving the same cluster operator.
 
 ## Peer API
 
@@ -125,10 +164,11 @@ request to read its settled receipt after the target commits and signs the
 acknowledgement. The original peer request and the acknowledgement are verified
 against committed membership and placement.
 
-The loopback owner inbox attributes its authenticated operator to the stable
-`operator:{cluster}` principal. This preserves the inbox operation key and its
-receipt when a retry reaches another node serving the same cluster operator.
+## Schedules
 
-An initial provider session in configuration cannot authorize resume. An
-activation request with an unverified initial session stays outside the active
-roster. Restarts consume completed sessions from the owner turn journal.
+Enable an Agent's runner with `agents[].enable_schedules: true`. In the same
+entry, `schedule_script_digests` maps each approved local schedule ID (a decimal
+string) to the lowercase SHA-256 of its reviewed script. This config admits
+only the reviewed script bytes. Schedules use the interpreter that launched
+the owner host and a node-local environment. They run independently of the
+chat inbox and use the Agent's SQLite occurrence journal to settle once.
