@@ -4,19 +4,21 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Protocol
 
 from base.daemon.schedules.occurrence import (
     ClaimStoreResult,
-    CustodyGate,
     OccurrenceKey,
     OccurrenceStorePort,
     OccurrenceTransition,
-    ScheduleCustodyPort,
     TransitionRejectionReason,
     TransitionStoreResult,
 )
 
 __all__ = [
+    "LaunchAdmission",
+    "LaunchAdmissionPort",
+    "LaunchLease",
     "OccurrenceDispatchResult",
     "OccurrenceLaunchOutcome",
     "admit_and_run_occurrence",
@@ -29,13 +31,35 @@ _log = logging.getLogger(__name__)
 class OccurrenceLaunchOutcome(StrEnum):
     NOT_ADMITTED = "not_admitted"
     ABORTED_BEFORE_LAUNCH = "aborted_before_launch"
-    COMPLETED = "completed"
-    UNKNOWN = "unknown"
+    SETTLED_COMPLETED = "settled_completed"
+    SETTLED_UNKNOWN = "settled_unknown"
+    SETTLEMENT_REJECTED = "settlement_rejected"
+
+
+class LaunchLease(Protocol):
+    def release(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class LaunchAdmission:
+    admitted: bool
+    reason: TransitionRejectionReason | None
+    lease: LaunchLease | None
+
+
+class LaunchAdmissionPort(Protocol):
+    def acquire_launch(
+        self,
+        occurrence: OccurrenceKey,
+        claimed_generation: int,
+    ) -> LaunchAdmission: ...
 
 
 @dataclass(frozen=True)
 class OccurrenceDispatchResult:
     launched: bool
+    launcher_completed: bool | None
+    settled: bool
     outcome: OccurrenceLaunchOutcome
     claim: ClaimStoreResult
     transition: TransitionStoreResult | None
@@ -43,17 +67,14 @@ class OccurrenceDispatchResult:
     error: Exception | None = None
 
 
-def _pre_launch_rejection(
-    gate: CustodyGate,
-    claimed_generation: int,
-) -> TransitionRejectionReason | None:
-    if not gate.is_owner:
-        return TransitionRejectionReason.NOT_OWNER
-    if gate.frozen:
-        return TransitionRejectionReason.FROZEN
-    if gate.owner_generation != claimed_generation:
-        return TransitionRejectionReason.GENERATION_MISMATCH
-    return None
+def _invoke_launcher(
+    launcher: Callable[[OccurrenceKey], bool],
+    key: OccurrenceKey,
+) -> bool:
+    completed = launcher(key)
+    if not isinstance(completed, bool):
+        raise TypeError("occurrence launcher must return bool")
+    return completed
 
 
 def _run_launcher_and_settle(
@@ -61,36 +82,48 @@ def _run_launcher_and_settle(
     key: OccurrenceKey,
     claim_res: ClaimStoreResult,
     launcher: Callable[[OccurrenceKey], bool],
+    lease: LaunchLease | None,
 ) -> OccurrenceDispatchResult:
+    launcher_completed: bool | None = None
+    caught_error: Exception | None = None
     try:
-        completed = launcher(key)
+        launcher_completed = _invoke_launcher(launcher, key)
     except Exception as exc:
+        caught_error = exc
+    finally:
+        if lease is not None:
+            lease.release()
+
+    if caught_error is not None or launcher_completed is None:
         trans_res = store.transition_occurrence(key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN)
+        outcome = (
+            OccurrenceLaunchOutcome.SETTLED_UNKNOWN
+            if trans_res.transitioned
+            else OccurrenceLaunchOutcome.SETTLEMENT_REJECTED
+        )
         _log.warning(
-            "occurrence %s@%s launcher raised %s; transition=%s reason=%s",
+            "occurrence %s@%s launcher raised %s; settled=%s reason=%s",
             key.schedule_id,
             key.nominal_fire_at_iso,
-            type(exc).__name__,
+            type(caught_error).__name__ if caught_error is not None else "Unknown",
             trans_res.transitioned,
             trans_res.decision.reason,
         )
         return OccurrenceDispatchResult(
             launched=True,
-            outcome=OccurrenceLaunchOutcome.UNKNOWN,
+            launcher_completed=None,
+            settled=trans_res.transitioned,
+            outcome=outcome,
             claim=claim_res,
             transition=trans_res,
-            error=exc,
+            error=caught_error,
         )
-
-    if not isinstance(completed, bool):
-        raise TypeError("occurrence launcher must return bool")
 
     target_transition = (
         OccurrenceTransition.MARK_COMPLETED
-        if completed
+        if launcher_completed
         else OccurrenceTransition.MARK_EXECUTION_UNKNOWN
     )
-    outcome = OccurrenceLaunchOutcome.COMPLETED if completed else OccurrenceLaunchOutcome.UNKNOWN
     trans_res = store.transition_occurrence(key, target_transition)
     if not trans_res.transitioned:
         _log.warning(
@@ -100,8 +133,16 @@ def _run_launcher_and_settle(
             target_transition.value,
             trans_res.decision.reason,
         )
+        outcome = OccurrenceLaunchOutcome.SETTLEMENT_REJECTED
+    elif launcher_completed:
+        outcome = OccurrenceLaunchOutcome.SETTLED_COMPLETED
+    else:
+        outcome = OccurrenceLaunchOutcome.SETTLED_UNKNOWN
+
     return OccurrenceDispatchResult(
         launched=True,
+        launcher_completed=launcher_completed,
+        settled=trans_res.transitioned,
         outcome=outcome,
         claim=claim_res,
         transition=trans_res,
@@ -113,10 +154,10 @@ def admit_and_run_occurrence(
     key: OccurrenceKey,
     launcher: Callable[[OccurrenceKey], bool],
     *,
-    pre_launch_custody: ScheduleCustodyPort | None = None,
+    launch_admission: LaunchAdmissionPort | None = None,
 ) -> OccurrenceDispatchResult:
     claim_res = store.claim_occurrence(key)
-    if not claim_res.inserted:
+    if not claim_res.inserted or claim_res.record is None:
         _log.info(
             "occurrence %s@%s not admitted: reason=%s",
             key.schedule_id,
@@ -125,30 +166,36 @@ def admit_and_run_occurrence(
         )
         return OccurrenceDispatchResult(
             launched=False,
+            launcher_completed=None,
+            settled=False,
             outcome=OccurrenceLaunchOutcome.NOT_ADMITTED,
             claim=claim_res,
             transition=None,
         )
 
-    if pre_launch_custody is not None and claim_res.record is not None:
-        gate = pre_launch_custody.read_custody(key.schedule_id)
-        rejection = _pre_launch_rejection(gate, claim_res.record.owner_generation)
-        if rejection is not None:
+    lease: LaunchLease | None = None
+    if launch_admission is not None:
+        claimed_gen = claim_res.record.owner_generation
+        admission = launch_admission.acquire_launch(key, claimed_gen)
+        if not admission.admitted:
             _log.warning(
                 "occurrence %s@%s aborted after claim before launch: reason=%s",
                 key.schedule_id,
                 key.nominal_fire_at_iso,
-                rejection,
+                admission.reason,
             )
             return OccurrenceDispatchResult(
                 launched=False,
+                launcher_completed=None,
+                settled=False,
                 outcome=OccurrenceLaunchOutcome.ABORTED_BEFORE_LAUNCH,
                 claim=claim_res,
                 transition=None,
-                pre_launch_rejection=rejection,
+                pre_launch_rejection=admission.reason,
             )
+        lease = admission.lease
 
-    return _run_launcher_and_settle(store, key, claim_res, launcher)
+    return _run_launcher_and_settle(store, key, claim_res, launcher, lease)
 
 
 def settle_occurrence(
