@@ -6,6 +6,7 @@ import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 
 def _emit(value: dict[str, object]) -> None:
@@ -27,9 +28,12 @@ def _append(record: Path, value: dict[str, object]) -> None:
 
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     prior = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
-    parent = json.loads(prior[-1])["uuid"] if prior else None
+    parent = cast(dict[str, object], json.loads(prior[-1]))["uuid"] if prior else None
     content = inbound["message"]
-    if not isinstance(content, dict) or not isinstance(prompt := content.get("content"), str):
+    if not isinstance(content, dict):
+        raise TypeError("expected an input message")
+    prompt = cast(dict[str, object], content).get("content")
+    if not isinstance(prompt, str):
         raise TypeError("expected one text input")
     common = {
         "sessionId": session,
@@ -93,7 +97,7 @@ def main() -> None:
     with (config / "launches").open("a", encoding="utf-8") as stream:
         _ = stream.write(f"{mode} {session} {os.getpid()}\n")
     for line in sys.stdin:
-        frame: dict[str, object] = json.loads(line)
+        frame = cast(dict[str, object], json.loads(line))
         if frame["type"] == "control_request":
             _emit(
                 {
@@ -106,7 +110,10 @@ def main() -> None:
                 }
             )
             request = frame["request"]
-            if isinstance(request, dict) and request.get("subtype") == "initialize":
+            if (
+                isinstance(request, dict)
+                and cast(dict[str, object], request).get("subtype") == "initialize"
+            ):
                 _emit(
                     {
                         "type": "system",
