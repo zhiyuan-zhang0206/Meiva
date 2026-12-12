@@ -49,13 +49,16 @@ def signed_membership(
     version: int = 1,
     previous: MembershipRevision | None = None,
     revoked: frozenset[str] = frozenset(),
+    user_read_state_ingress: frozenset[str] = frozenset(),
     signer: str = "operator",
     nodes: tuple[NodeKey, ...] | None = None,
 ) -> MembershipDocument:
     if nodes is None:
         nodes = tuple(NodeKey(n, public_key(KEYS[n])) for n in ("mini", "air", "mba"))
     previous_digest = None if previous is None else previous.digest
-    unsigned = MembershipDocument(cluster, version, previous_digest, nodes, revoked, b"")
+    unsigned = MembershipDocument(
+        cluster, version, previous_digest, nodes, revoked, user_read_state_ingress, b""
+    )
     return replace(unsigned, signature=KEYS[signer].sign(unsigned.signing_bytes()))
 
 
