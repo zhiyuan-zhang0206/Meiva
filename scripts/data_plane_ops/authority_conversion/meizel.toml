@@ -1,12 +1,15 @@
 exports = ["__main__.py", "source.py"]
 
 [uses]
-"__main__.py" = ["plan.py", "source.py"]
+"__main__.py" = ["manifests.py", "plan.py", "publication_source.py", "source.py", "stage_publications.py"]
+"manifests.py" = ["source.py"]
+"publication_source.py" = ["plan.py", "references.py", "source.py"]
+"stage_publications.py" = ["manifests.py", "plan.py", "source.py"]
 "plan.py" = ["references.py", "source.py"]
 "references.py" = ["source.py"]
 
 [roots]
-"__main__.py" = { kinds = ["argv"], why = "The offline operator explicitly supplies the pinned cut and staging manifest directory" }
+"__main__.py" = { kinds = ["argv", "platform"], why = "The offline operator explicitly supplies the pinned cut and staging manifest directory" }
 
 [purity]
 "plan.py" = "strict"

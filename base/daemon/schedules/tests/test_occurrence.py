@@ -56,13 +56,17 @@ class _InMemoryOccurrenceStore:
         self,
         key: OccurrenceKey,
         transition: OccurrenceTransition,
+        *,
+        expected_generation: int,
     ) -> TransitionStoreResult:
         slot = key.as_tuple()
         current = self._records.get(slot)
         if current is None:
             raise ValueError("cannot transition missing occurrence")
         live_custody = self._custody.read_custody(key.schedule_id)
-        decision = evaluate_transition(current, transition, live_custody)
+        decision = evaluate_transition(
+            current, transition, live_custody, expected_generation=expected_generation
+        )
         if not decision.admitted or decision.next_record is None:
             return TransitionStoreResult(decision=decision, record=current, transitioned=False)
         self._records[slot] = decision.next_record
@@ -230,19 +234,25 @@ def test_transition_rejects_after_freeze_and_handoff_to_next_generation() -> Non
     assert claimed.inserted is True
 
     custody.gate = CustodyGate(is_owner=True, frozen=True, owner_generation=7)
-    frozen_trans = store.transition_occurrence(key, OccurrenceTransition.MARK_COMPLETED)
+    frozen_trans = store.transition_occurrence(
+        key, OccurrenceTransition.MARK_COMPLETED, expected_generation=7
+    )
     assert frozen_trans.transitioned is False
     assert frozen_trans.decision.reason is TransitionRejectionReason.FROZEN
     assert store.read_occurrence(key) == claimed.record
 
     custody.gate = CustodyGate(is_owner=False, frozen=False, owner_generation=8)
-    lost_owner_trans = store.transition_occurrence(key, OccurrenceTransition.MARK_COMPLETED)
+    lost_owner_trans = store.transition_occurrence(
+        key, OccurrenceTransition.MARK_COMPLETED, expected_generation=7
+    )
     assert lost_owner_trans.transitioned is False
     assert lost_owner_trans.decision.reason is TransitionRejectionReason.NOT_OWNER
     assert store.read_occurrence(key) == claimed.record
 
     custody.gate = CustodyGate(is_owner=True, frozen=False, owner_generation=8)
-    stale_gen_trans = store.transition_occurrence(key, OccurrenceTransition.MARK_COMPLETED)
+    stale_gen_trans = store.transition_occurrence(
+        key, OccurrenceTransition.MARK_COMPLETED, expected_generation=7
+    )
     assert stale_gen_trans.transitioned is False
     assert stale_gen_trans.decision.reason is TransitionRejectionReason.GENERATION_MISMATCH
     assert store.read_occurrence(key) == claimed.record
@@ -266,7 +276,9 @@ def test_consumer_ports_prevent_duplicate_and_unknown_reexecution() -> None:
     assert replay_claim.decision.reason is ClaimRejectionReason.ALREADY_CLAIMED
     assert replay_claim.record == claim_res.record
 
-    unknown_res = store.transition_occurrence(k_utc, OccurrenceTransition.MARK_EXECUTION_UNKNOWN)
+    unknown_res = store.transition_occurrence(
+        k_utc, OccurrenceTransition.MARK_EXECUTION_UNKNOWN, expected_generation=7
+    )
     assert unknown_res.transitioned is True
     assert unknown_res.record is not None
     assert unknown_res.record.state is OccurrenceState.EXECUTION_UNKNOWN
@@ -282,21 +294,25 @@ def test_consumer_ports_prevent_completed_regression_and_stale_replay() -> None:
     key = OccurrenceKey("sched-43", datetime(2026, 12, 12, 0, 0, tzinfo=UTC))
 
     _ = store.claim_occurrence(key)
-    unknown_res = store.transition_occurrence(key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN)
+    unknown_res = store.transition_occurrence(
+        key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN, expected_generation=7
+    )
     idempotent_unknown = store.transition_occurrence(
-        key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN
+        key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN, expected_generation=7
     )
     assert idempotent_unknown.transitioned is False
     assert idempotent_unknown.decision.reason is TransitionRejectionReason.ALREADY_IN_TARGET_STATE
     assert idempotent_unknown.record == unknown_res.record
 
-    settled_res = store.transition_occurrence(key, OccurrenceTransition.MARK_COMPLETED)
+    settled_res = store.transition_occurrence(
+        key, OccurrenceTransition.MARK_COMPLETED, expected_generation=7
+    )
     assert settled_res.transitioned is True
     assert settled_res.record is not None
     assert settled_res.record.state is OccurrenceState.COMPLETED
 
     blocked_regression = store.transition_occurrence(
-        key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN
+        key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN, expected_generation=7
     )
     assert blocked_regression.transitioned is False
     assert blocked_regression.decision.reason is TransitionRejectionReason.ALREADY_COMPLETED

@@ -25,14 +25,21 @@ from services.wake.schedule_manager import engine
 from services.wake.schedule_manager.run_custody import register_run_member
 
 
-def _write_single_round_outcome(
-    path: Path, *, ok: bool, returncode: int, timed_out: bool, note: str | None
+def write_single_round_outcome(
+    path: Path,
+    *,
+    ok: bool,
+    returncode: int,
+    timed_out: bool,
+    note: str | None,
+    run_id: int,
 ) -> None:
     payload = {
         "ok": ok,
         "returncode": returncode,
         "timed_out": timed_out,
         "note": note,
+        "run_id": run_id,
     }
     write_text_atomic(path, json.dumps(payload, sort_keys=True) + "\n", sync_file=False)
 
@@ -83,12 +90,13 @@ def run_single_round(
 
     def interrupted(signum: int, _frame: object) -> None:
         try:
-            _write_single_round_outcome(
+            write_single_round_outcome(
                 outcome_path,
                 ok=False,
                 returncode=128 + signum,
                 timed_out=False,
                 note="cancelled",
+                run_id=run_id,
             )
         finally:
             _hard_kill_own_group(128 + signum)
@@ -137,21 +145,23 @@ def run_single_round(
         except subprocess.TimeoutExpired:
             note = f"timed out after {timeout_seconds}s"
             try:
-                _write_single_round_outcome(
+                write_single_round_outcome(
                     outcome_path,
                     ok=False,
                     returncode=124,
                     timed_out=True,
                     note=note,
+                    run_id=run_id,
                 )
             finally:
                 _hard_kill_own_group(124)
-        _write_single_round_outcome(
+        write_single_round_outcome(
             outcome_path,
             ok=returncode == 0,
             returncode=returncode,
             timed_out=False,
             note=None if returncode == 0 else f"process exited {returncode}",
+            run_id=run_id,
         )
         return returncode
     finally:

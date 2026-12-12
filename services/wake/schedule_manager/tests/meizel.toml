@@ -1,2 +1,3 @@
 [uses]
 "test_run_custody_group_probe.py" = ["group_probe_child.py"]
+"test_gated_launch.py" = ["gated_child_probe.py"]

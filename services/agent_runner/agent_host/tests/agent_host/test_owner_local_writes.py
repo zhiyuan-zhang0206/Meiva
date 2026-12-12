@@ -291,7 +291,9 @@ def test_frozen_owner_cannot_read_receipt_or_occurrence(tmp_path: Path) -> None:
     assert store.claim_occurrence(key).decision.reason is ClaimRejectionReason.FROZEN
     with pytest.raises(AgentFrozenError):
         _ = store.read_occurrence(key)
-    result = store.transition_occurrence(key, OccurrenceTransition.MARK_COMPLETED)
+    result = store.transition_occurrence(
+        key, OccurrenceTransition.MARK_COMPLETED, expected_generation=1
+    )
     assert result.decision.reason is TransitionRejectionReason.FROZEN
     assert result.record is None
 
@@ -304,12 +306,19 @@ def test_handoff_replays_on_new_local_head_and_keeps_terminal_occurrence(tmp_pat
     original = _accept(old).receipt
     key = OccurrenceKey("plan", datetime(2026, 12, 12, tzinfo=UTC))
     assert old.claim_occurrence(AGENT, key).inserted
-    done = old.transition_occurrence(AGENT, key, OccurrenceTransition.MARK_COMPLETED)
+    done = old.transition_occurrence(
+        AGENT, key, OccurrenceTransition.MARK_COMPLETED, expected_generation=0
+    )
     assert done.record is not None and done.record.state is OccurrenceState.COMPLETED
     _ = copyfile(_datapath(old_path), _datapath(new_path))
     with pytest.raises(NotCurrentOwnerError):
         _ = _accept(new)
     assert new.claim_occurrence(AGENT, key).decision.reason is ClaimRejectionReason.NOT_OWNER
+    not_owner = new.occurrence_store(AGENT).transition_occurrence(
+        key, OccurrenceTransition.MARK_COMPLETED, expected_generation=1
+    )
+    assert not_owner.decision.reason is TransitionRejectionReason.NOT_OWNER
+    assert not_owner.record is None
 
     old.freeze_for_transfer(AGENT)
     chain = (origin, signed_handoff(origin, "air"))
@@ -324,7 +333,9 @@ def test_handoff_replays_on_new_local_head_and_keeps_terminal_occurrence(tmp_pat
         assert fact is not None and fact.receipt.inbox_operation_id == original.inbox_operation_id
     repeated = new.claim_occurrence(AGENT, key)
     assert repeated.decision.reason is ClaimRejectionReason.ALREADY_COMPLETED
-    stale = new.transition_occurrence(AGENT, key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN)
+    stale = new.transition_occurrence(
+        AGENT, key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN, expected_generation=0
+    )
     assert stale.decision.reason is TransitionRejectionReason.GENERATION_MISMATCH
     assert stale.record is not None and stale.record.state is OccurrenceState.COMPLETED
 
@@ -410,6 +421,45 @@ def test_inbound_waiting_on_membership_uses_committed_revocation(tmp_path: Path)
             _ = incoming.result(timeout=5)
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
         assert conn.execute("SELECT count(*) FROM owner_inbox_receipts").fetchone() == (0,)
+
+
+def test_settlement_checks_the_handle_generation_against_the_committed_claim(
+    tmp_path: Path,
+) -> None:
+    previous = _host(tmp_path / "mini", "mini")
+    current = _host(tmp_path / "air", "air")
+    origin = signed_origin()
+    previous.activate(AGENT, (origin,))
+    key = OccurrenceKey("plan", datetime(2026, 12, 12, tzinfo=UTC))
+    stale_claim = previous.claim_occurrence(AGENT, key)
+    assert stale_claim.record is not None
+
+    previous.freeze_for_transfer(AGENT)
+    chain = (origin, signed_handoff(origin, "air"))
+    previous.observe(AGENT, chain)
+    current.activate(AGENT, chain)
+    store = current.occurrence_store(AGENT)
+    current_claim = store.claim_occurrence(key)
+    assert current_claim.record is not None
+    assert current_claim.record.owner_generation == stale_claim.record.owner_generation + 1
+
+    stale = store.transition_occurrence(
+        key,
+        OccurrenceTransition.MARK_COMPLETED,
+        expected_generation=stale_claim.record.owner_generation,
+    )
+    assert stale.decision.reason is TransitionRejectionReason.GENERATION_MISMATCH
+    assert not stale.transitioned
+    assert stale.record == current_claim.record
+    assert store.read_occurrence(key) == current_claim.record
+
+    settled = store.transition_occurrence(
+        key,
+        OccurrenceTransition.MARK_COMPLETED,
+        expected_generation=current_claim.record.owner_generation,
+    )
+    assert settled.transitioned and settled.record is not None
+    assert settled.record.state is OccurrenceState.COMPLETED
 
 
 @pytest.mark.parametrize(
