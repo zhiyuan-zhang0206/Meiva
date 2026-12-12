@@ -698,3 +698,31 @@ def test_seen_conflict_rolls_back_the_signed_origin(tmp_path: Path) -> None:
         )
         assert latest_publication_id(conn) == 0
     assert not (tmp_path / "staging/publication-stage/receipt.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("key", "duplicate_value", "valid_value"),
+    [("membership_version", 1, 2), ("owner_node", "air", "mini")],
+)
+def test_origin_plan_rejects_matching_hash_with_duplicate_key(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    key: str,
+    duplicate_value: int | str,
+    valid_value: int | str,
+) -> None:
+    content = _cut([_agent(1)])
+    placement, _ = _placement_fixture(tmp_path, content)
+    plan_path = Path(placement[1])
+    original = plan_path.read_bytes()
+    field = f"{json.dumps(key)}: {json.dumps(valid_value)}".encode()
+    extra = f"{json.dumps(key)}: {json.dumps(duplicate_value)}, ".encode()
+    assert original.count(field) == 1
+    ambiguous = original.replace(field, extra + field, 1)
+    _ = plan_path.write_bytes(ambiguous)
+    placement[2] = sha256(ambiguous).hexdigest()
+    with pytest.raises(SystemExit) as rejected:
+        _stage(tmp_path, content, node="mini", cluster=CLUSTER, placement=placement)
+    assert rejected.value.code == 2
+    assert f"duplicate JSON key {key!r}" in capsys.readouterr().err
+    assert not (tmp_path / "staging").exists()

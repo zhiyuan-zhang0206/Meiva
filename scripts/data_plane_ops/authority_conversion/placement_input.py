@@ -24,7 +24,11 @@ from base.cluster.authority.peer_contract.wire import (
     decode_placement_link,
 )
 from scripts.data_plane_ops.authority_conversion.plan import identity_for_row
-from scripts.data_plane_ops.authority_conversion.source import CutError, FrozenCut
+from scripts.data_plane_ops.authority_conversion.source import (
+    CutError,
+    FrozenCut,
+    decode_json_object,
+)
 
 type Hex32Bytes = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
@@ -46,7 +50,7 @@ class _ReviewedPlacementPlan(BaseModel):
     genesis_digest: Hex32Bytes
     membership_version: Annotated[int, Field(gt=0)]
     membership_digest: Hex32Bytes
-    owners: tuple[_LegacyOwner, ...]
+    owners: list[_LegacyOwner]
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +121,7 @@ def prepare_origins(
     content = inputs.plan.read_bytes()
     if sha256(content).hexdigest() != inputs.sha256:
         raise CutError("reviewed placement plan SHA-256 mismatch")
-    plan = _ReviewedPlacementPlan.model_validate_json(content)
+    plan = _ReviewedPlacementPlan.model_validate(decode_json_object(content))
     if (plan.source_sha256, plan.cluster_id) != (cut.sha256, cluster_id):
         raise CutError("placement plan belongs to a different source cut or target cluster")
     owners = {owner.alias: owner.owner_node for owner in plan.owners}
