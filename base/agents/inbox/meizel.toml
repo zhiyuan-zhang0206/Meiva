@@ -5,7 +5,8 @@ exports = ["attention", "chat_delivery.py", "compact.py", "harness_notice.py", "
 "control_delivery.py" = ["insert.py"]
 "harness_notice.py" = ["insert.py", "wake.py"]
 "insert.py" = ["wake.py"]
-"tests" = ["chat_delivery.py", "compact.py", "harness_notice.py", "insert.py", "wake.py"]
+"tests" = ["chat_delivery.py", "compact.py", "harness_notice.py", "insert.py", "owner_write.py", "wake.py"]
 
 [purity]
+"owner_write.py" = "strict"
 "__init__.py" = "strict"
