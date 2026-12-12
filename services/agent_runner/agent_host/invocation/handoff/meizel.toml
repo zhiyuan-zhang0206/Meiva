@@ -1,0 +1,13 @@
+exports = ["__init__.py", "__main__.py"]
+
+[uses]
+"__init__.py" = ["evidence.py", "files.py", "receiver.py", "source.py", "state.py"]
+"__main__.py" = ["__init__.py"]
+"files.py" = ["evidence.py"]
+"journal.py" = ["evidence.py"]
+"receiver.py" = ["evidence.py", "files.py", "journal.py", "state.py"]
+"source.py" = ["evidence.py", "files.py", "journal.py", "state.py"]
+"state.py" = ["evidence.py"]
+
+[roots]
+"__main__.py" = { kinds = ["argv", "platform"], why = "offline operator process parses the handoff phase and selects platform-specific durable I/O" }

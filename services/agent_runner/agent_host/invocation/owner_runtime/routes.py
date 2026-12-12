@@ -1,0 +1,238 @@
+import asyncio
+import json
+import logging
+from collections.abc import Awaitable, Callable, Collection
+from dataclasses import dataclass
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import Field, ValidationError
+
+from base.agents.inbox.owner_write import (
+    AgentFrozenError,
+    DeliveryReceipt,
+    InboundRequest,
+    NotCurrentOwnerError,
+    OperationKey,
+    OperationKeyConflictError,
+    OriginPrincipal,
+    PrincipalNotAuthorizedError,
+    StaleOwnerRouteError,
+    UnprovenFutureRouteError,
+)
+from base.agents.incarnation.identity import parse_agent_uuid
+from base.api_contracts.runtime_event import MAX_SEQ
+from base.daemon.health import RouteHandler
+from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
+from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnRecord
+
+from .config import InboxID, StrictJSON
+
+_log = logging.getLogger(__name__)
+type JSONAnswer = tuple[int, bytes, str]
+type RouteMap = dict[tuple[str, str], RouteHandler]
+
+
+class _Submit(StrictJSON):
+    agent: UUID
+    operation_key: str
+    content: str
+
+
+class _ReadTurn(StrictJSON):
+    agent: UUID
+    inbox_id: InboxID
+
+
+class _Timeline(StrictJSON):
+    agent: UUID
+    after_id: Annotated[int, Field(ge=0, le=MAX_SEQ)] = 0
+    limit: Annotated[int, Field(ge=1, le=64)] = 32
+
+
+class _Send(_Submit):
+    source: UUID
+
+
+def _json(status: int, response: dict[str, object]) -> JSONAnswer:
+    return status, json.dumps(response).encode(), "application/json"
+
+
+def _receipt(receipt: DeliveryReceipt) -> dict[str, object]:
+    return {
+        "agent": str(receipt.agent),
+        "generation": receipt.generation,
+        "operation_key": receipt.operation_key.value,
+        "digest": receipt.digest,
+        "inbox_id": receipt.inbox_id,
+        "inbox_operation_id": receipt.inbox_operation_id,
+    }
+
+
+def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
+    async def handle(body: bytes) -> JSONAnswer:
+        try:
+            return await route(body)
+        except ValidationError:
+            return _json(400, {"error": "invalid request payload"})
+        except PrincipalNotAuthorizedError:
+            return _json(404, {"error": "agent is not registered on this owner"})
+        except (
+            AgentFrozenError,
+            NotCurrentOwnerError,
+            StaleOwnerRouteError,
+            UnprovenFutureRouteError,
+        ):
+            return _json(503, {"error": "local owner is unavailable"})
+        except OperationKeyConflictError:
+            return _json(409, {"error": "operation key identifies another message"})
+        except ValueError:
+            return _json(400, {"error": "invalid request values"})
+
+    return handle
+
+
+@dataclass(frozen=True, slots=True)
+class LocalRoutes:
+    writes: OwnerLocalWrites
+    turns: OwnerTurnExecutor
+    agents: Collection[UUID]
+    local_principal: OriginPrincipal
+
+    def build(self, delivery: AgentMessageDelivery | None) -> RouteMap:
+        routes = {
+            ("POST", "/owner-local/inbox"): _errors(self.submit),
+            ("POST", "/owner-local/turns"): _errors(self.read_turn),
+            ("POST", "/owner-local/roster"): _errors(self.read_roster),
+            ("POST", "/owner-local/timeline"): _errors(self.read_timeline),
+        }
+        if delivery is not None:
+
+            async def send(body: bytes) -> JSONAnswer:
+                return await self.send(body, delivery)
+
+            routes["POST", "/owner-local/send"] = _errors(send)
+        return routes
+
+    def require_agent(self, raw: UUID) -> UUID:
+        agent = parse_agent_uuid(raw)
+        if agent not in self.agents:
+            raise PrincipalNotAuthorizedError(str(agent))
+        return agent
+
+    async def submit(self, body: bytes) -> JSONAnswer:
+        message = _Submit.model_validate_json(body)
+        agent = self.require_agent(message.agent)
+        operation_key = OperationKey(message.operation_key)
+
+        def commit() -> dict[str, object]:
+            _, placement, _ = self.writes.read_route_snapshot(agent)
+            result = self.writes.accept(
+                InboundRequest(
+                    agent,
+                    placement.generation,
+                    self.local_principal,
+                    operation_key,
+                    "chat",
+                    message.content,
+                )
+            )
+            return {**_receipt(result.receipt), "inserted": result.inserted}
+
+        return _json(200, await asyncio.to_thread(commit))
+
+    async def read_turn(self, body: bytes) -> JSONAnswer:
+        query = _ReadTurn.model_validate_json(body)
+        agent = self.require_agent(query.agent)
+        turn = await asyncio.to_thread(self.turns.read, agent, query.inbox_id)
+        if turn is None:
+            return _json(404, {"error": "turn not yet claimed"})
+        response = await self._render_turn(agent, turn)
+        status = 503 if response.get("reply_unavailable") else 200
+        return _json(status, response)
+
+    async def read_roster(self, body: bytes) -> JSONAnswer:
+        _ = StrictJSON.model_validate_json(body)
+
+        def snapshot() -> list[dict[str, object]]:
+            agents: list[dict[str, object]] = []
+            for agent in sorted(self.agents):
+                _, placement, _ = self.writes.read_route_snapshot(agent)
+                if placement.owner_node == self.writes.node.local_node:
+                    agents.append(
+                        {
+                            "agent": str(agent),
+                            "generation": placement.generation,
+                            "harness": "claude_code",
+                            "node": placement.owner_node,
+                        }
+                    )
+            return agents
+
+        return _json(200, {"agents": await asyncio.to_thread(snapshot)})
+
+    async def read_timeline(self, body: bytes) -> JSONAnswer:
+        query = _Timeline.model_validate_json(body)
+        agent = self.require_agent(query.agent)
+        page = await asyncio.to_thread(
+            self.turns.read_page, agent, after_id=query.after_id, limit=query.limit + 1
+        )
+        entries: list[dict[str, object]] = []
+        for turn, fact in page[: query.limit]:
+            details = (
+                {
+                    "inbox_id": fact.receipt.inbox_id,
+                    "generation": fact.receipt.generation,
+                    "status": "received",
+                    "result": None,
+                    "publication_id": None,
+                    "failure_reason": None,
+                    "reply": None,
+                }
+                if turn is None
+                else await self._render_turn(agent, turn)
+            )
+            entries.append({**details, "input": fact.content, "kind": fact.kind})
+        next_id = page[query.limit - 1][1].receipt.inbox_id if len(page) > query.limit else None
+        return _json(200, {"entries": entries, "next_after_id": next_id})
+
+    async def _render_turn(self, agent: UUID, turn: OwnerTurnRecord) -> dict[str, object]:
+        response: dict[str, object] = {
+            "inbox_id": turn.inbox_id,
+            "generation": turn.generation,
+            "status": turn.status.value,
+            "result": None if turn.result is None else turn.result.model_dump(mode="json"),
+            "publication_id": turn.publication_id,
+            "failure_reason": turn.failure_reason,
+        }
+        if turn.result is None or turn.result.reply_ref is None:
+            return {**response, "reply": None}
+        try:
+            reply = await self.turns.read_reply(agent, turn.inbox_id)
+        except (LookupError, ValueError, OSError, RuntimeError) as exc:
+            _log.warning(
+                "Owner reply evidence unavailable for agent %s: %s", agent, type(exc).__name__
+            )
+            return {**response, "reply": None, "reply_unavailable": True}
+        return {**response, "reply": reply}
+
+    async def send(self, body: bytes, delivery: AgentMessageDelivery) -> JSONAnswer:
+        message = _Send.model_validate_json(body)
+        source = self.require_agent(message.source)
+        target = parse_agent_uuid(message.agent)
+        key = OperationKey(message.operation_key)
+        result = await asyncio.to_thread(
+            delivery.enqueue, source, target, key, message.content, kind="chat"
+        )
+        return _json(
+            200,
+            {
+                "source": str(result.source),
+                "agent": str(result.target),
+                "operation_key": result.operation_key.value,
+                "queued": result.receipt is None,
+                "receipt": None if result.receipt is None else _receipt(result.receipt),
+            },
+        )

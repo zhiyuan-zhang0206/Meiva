@@ -58,6 +58,7 @@ class ClaudeTurnRecord:
     cut_row: RowRef | None
     record_end: int
     source: RecordSource | None = None
+    seal_row: RowRef | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +108,9 @@ def _judge(all_rows: Sequence[RecordRow], attempt: InputAttempt) -> ClaudeTurnRe
     proof = SegmentProof(attempt.binding, anchor.uuid, anchor.uuid, attribution)
     reconciled = in_segment(attempt, proof, segment.output, segment.seal)
     cut = segment.seal_ref if segment.output is None else None
-    return ClaudeTurnRecord(reconciled, anchor.ref, segment.output_ref, cut, end)
+    return ClaudeTurnRecord(
+        reconciled, anchor.ref, segment.output_ref, cut, end, seal_row=segment.seal_ref
+    )
 
 
 def _input(rows: Sequence[RecordRow], attempt: InputAttempt) -> _Input | None:
@@ -342,7 +345,7 @@ def read_claude_turn_record(
     if isinstance(rows, Indeterminate):
         return _unread(attempt, rows)
     judged = _judge(rows, attempt)
-    refs = (judged.input_row, judged.output_row, judged.cut_row)
+    refs = (judged.input_row, judged.output_row, judged.cut_row, judged.seal_row)
     return replace(
         judged,
         source=RecordSource(

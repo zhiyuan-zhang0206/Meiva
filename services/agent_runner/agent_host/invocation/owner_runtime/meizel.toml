@@ -1,0 +1,13 @@
+exports = ["__main__.py", "config.py"]
+
+[uses]
+"__main__.py" = ["config.py", "process.py"]
+"process.py" = ["config.py", "provision.py", "routes.py"]
+"provision.py" = ["config.py"]
+"routes.py" = ["config.py"]
+
+[purity]
+"__init__.py" = "strict"
+
+[roots]
+"__main__.py" = { kinds = ["argv", "clock", "environ", "platform"], why = "standalone owner-local host entry reads explicit launch flags and captures provider environment and the host clock" }
