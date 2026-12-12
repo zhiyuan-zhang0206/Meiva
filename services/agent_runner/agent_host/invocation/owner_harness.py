@@ -52,6 +52,8 @@ class OwnerHarnessAdapter:
             raise OwnerTurnNotSubmittedError(
                 "The confirmed provider session belongs to a different harness"
             )
+        if previous is not None and config.harness is Harness.CLAUDE_CODE:
+            _ = await asyncio.to_thread(_read_reply, config, previous)
         resume = previous.session_id if previous is not None else config.initial_session_id
         input_key = inbound.receipt.inbox_operation_id
         result = await run_owner_turn(
@@ -89,7 +91,11 @@ def _verified_result(
         evidence, harness = codex, "codex"
     else:
         claude = prove_owner_turn(
-            config.provider_home, config.workspace, outcome.session_id, input_key
+            config.provider_home,
+            config.workspace,
+            outcome.session_id,
+            input_key,
+            floor=outcome.record_floor,
         )
         body = read_owner_reply(config.provider_home, config.workspace, claude)
         evidence, harness = claude, "claude_code"
