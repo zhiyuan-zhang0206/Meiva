@@ -14,8 +14,10 @@ __all__ = [
     "OccurrenceRecord",
     "OccurrenceState",
     "OccurrenceStorePort",
+    "OccurrenceTransition",
     "ScheduleCustodyPort",
     "TransitionStoreResult",
+    "apply_occurrence_transition",
     "canonical_nominal_fire_at",
     "evaluate_claim",
     "mark_completed",
@@ -27,6 +29,11 @@ class OccurrenceState(StrEnum):
     CLAIMED = "claimed"
     EXECUTION_UNKNOWN = "execution_unknown"
     COMPLETED = "completed"
+
+
+class OccurrenceTransition(StrEnum):
+    MARK_EXECUTION_UNKNOWN = "mark_execution_unknown"
+    MARK_COMPLETED = "mark_completed"
 
 
 class ClaimRejectionReason(StrEnum):
@@ -112,7 +119,8 @@ class ClaimDecision:
 
 @dataclass(frozen=True)
 class ClaimStoreResult:
-    record: OccurrenceRecord
+    decision: ClaimDecision
+    record: OccurrenceRecord | None
     inserted: bool
 
 
@@ -180,18 +188,35 @@ def mark_completed(record: OccurrenceRecord) -> OccurrenceRecord:
     )
 
 
-class OccurrenceStorePort(Protocol):
-    def read_occurrence(self, key: OccurrenceKey) -> OccurrenceRecord | None: ...
-
-    def claim_occurrence(self, record: OccurrenceRecord) -> ClaimStoreResult: ...
-
-    def transition_occurrence(
-        self,
-        record: OccurrenceRecord,
-        *,
-        expected_state: OccurrenceState,
-    ) -> TransitionStoreResult: ...
+def apply_occurrence_transition(
+    current: OccurrenceRecord,
+    transition: OccurrenceTransition,
+) -> OccurrenceRecord:
+    if current.state is OccurrenceState.COMPLETED:
+        raise ValueError("completed occurrence is terminal and cannot transition")
+    if transition is OccurrenceTransition.MARK_EXECUTION_UNKNOWN:
+        return mark_execution_unknown(current)
+    return mark_completed(current)
 
 
 class ScheduleCustodyPort(Protocol):
     def read_custody(self, schedule_id: str) -> CustodyGate: ...
+
+
+class OccurrenceStorePort(Protocol):
+    def read_occurrence(self, key: OccurrenceKey) -> OccurrenceRecord | None: ...
+
+    def claim_occurrence(
+        self,
+        key: OccurrenceKey,
+        *,
+        custody_port: ScheduleCustodyPort,
+    ) -> ClaimStoreResult: ...
+
+    def transition_occurrence(
+        self,
+        key: OccurrenceKey,
+        transition: OccurrenceTransition,
+        *,
+        owner_generation: int,
+    ) -> TransitionStoreResult: ...
