@@ -183,6 +183,34 @@ completed commands. A valid ACK attests the owner's committed result for that
 attempt, including a no-op recorded by the owner. The writer owns the commit
 and the receipt, and the verifier authenticates the attestation.
 
+## Publication feed read authorization
+
+`PublicationFeedGrant` lets the operator authorize an ingress node for the
+single `publication.feed.read` action. The grant binds the cluster and the
+version and digest of committed membership. The operator key from that trust
+snapshot verifies the grant, and the current active member key verifies the
+ingress request. Advancing membership invalidates previous grants. The
+operator can issue grants for the new revision to the ingress nodes that
+retain access. This preserves the pinned genesis and every original signed
+membership document.
+
+After checking the human credential and the target's feed access policy, the
+ingress signs the target UUID, routed owner and generation, principal and
+canonical query digest against the grant's scope. The query has four explicit
+fields. `after_id` is a nonnegative signed int64 and `limit` is 1 through 200,
+matching the existing feed. `pending` and `newest` are booleans. The verifier
+returns the typed query that the owner uses for the snapshot read.
+
+The verifier requires the ingress node identity from the independently
+authenticated connection and checks it against the signed ingress. The
+owner responds over that same authenticated channel. Transport without peer
+identity can exercise this contract through trusted in-process calls or
+isolated fixtures. The owner adapter verifies the proof under its node gate,
+checks the owner and exact routed generation in the agent database, and
+reads the page, its cursor and body references in one read-only snapshot.
+Publication feed grants give only read access. Read-state write proofs are a
+separate contract.
+
 ## Reading evidence and decoding peer payloads
 
 `wire.py` decodes existing canonical signing bytes and the separate Ed25519
