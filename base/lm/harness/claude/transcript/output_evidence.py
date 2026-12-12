@@ -9,8 +9,6 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
 from base.lm.harness.session.evidence.entries import output_key
 from base.lm.harness.session.evidence.model import (
-    AbsentInSealedSegment,
-    ConfirmedOutput,
     Indeterminate,
     InputAttempt,
     ReconciledInput,
@@ -25,9 +23,26 @@ from base.lm.harness.session.transcript.entries import Anomaly, AnyEntry, HumanI
 
 
 @dataclass(frozen=True, slots=True)
+class RowRef:
+    offset: int
+    end: int
+    uuid: str
+
+
+@dataclass(frozen=True, slots=True)
+class ClaudeTurnRecord:
+    reconciled: ReconciledInput
+    input_row: RowRef | None
+    output_row: RowRef | None
+    cut_row: RowRef | None
+    record_end: int
+
+
+@dataclass(frozen=True, slots=True)
 class _Input:
     position: int
     uuid: str
+    ref: RowRef
     joined: bool
     prompt_id: str | None
 
@@ -35,32 +50,42 @@ class _Input:
 @dataclass(frozen=True, slots=True)
 class _Segment:
     output: str | None
+    output_ref: RowRef | None
     seal: str
+    seal_ref: RowRef
 
 
 def inspect_claude(path: Path | None, attempt: InputAttempt, *, max_bytes: int) -> ReconciledInput:
     record = read_record(path, max_bytes=max_bytes)
     if isinstance(record, Indeterminate):
         return ReconciledInput(attempt, "unknown", record)
-    return inspect_claude_rows(record.rows, attempt)
+    return _judge(record.rows, attempt).reconciled
 
 
-def inspect_claude_rows(all_rows: Sequence[RecordRow], attempt: InputAttempt) -> ReconciledInput:
+def _judge(all_rows: Sequence[RecordRow], attempt: InputAttempt) -> ClaudeTurnRecord:
     rows = tuple(row for row in all_rows if row.fields.get("isSidechain") is not True)
+    end = all_rows[-1].end if all_rows else 0
     anchor = _input(rows, attempt)
     if anchor is None:
-        return ReconciledInput(attempt, "unknown", Indeterminate("ambiguous"))
+        return ClaudeTurnRecord(
+            ReconciledInput(attempt, "unknown", Indeterminate("ambiguous")), None, None, None, end
+        )
     attribution = VerifiedInputBinding("provider_key", attempt.input_key, f"claude:{anchor.uuid}")
     if anchor.joined:
-        return ReconciledInput(attempt, "in_context", Indeterminate("ambiguous"), attribution)
+        joined = ReconciledInput(attempt, "in_context", Indeterminate("ambiguous"), attribution)
+        return ClaudeTurnRecord(joined, anchor.ref, None, None, end)
     try:
         segment = _segment(rows[anchor.position + 1 :], anchor, attempt.binding.session)
     except (TypeError, ValueError, OverflowError):
-        return ReconciledInput(attempt, "unknown", Indeterminate("unreadable"))
+        unreadable = ReconciledInput(attempt, "unknown", Indeterminate("unreadable"))
+        return ClaudeTurnRecord(unreadable, None, None, None, end)
     if isinstance(segment, Indeterminate):
-        return ReconciledInput(attempt, "in_context", segment, attribution)
+        undecided = ReconciledInput(attempt, "in_context", segment, attribution)
+        return ClaudeTurnRecord(undecided, anchor.ref, None, None, end)
     proof = SegmentProof(attempt.binding, anchor.uuid, anchor.uuid, attribution)
-    return in_segment(attempt, proof, segment.output, segment.seal)
+    reconciled = in_segment(attempt, proof, segment.output, segment.seal)
+    cut = segment.seal_ref if segment.output is None else None
+    return ClaudeTurnRecord(reconciled, anchor.ref, segment.output_ref, cut, end)
 
 
 def _input(rows: Sequence[RecordRow], attempt: InputAttempt) -> _Input | None:
@@ -89,6 +114,7 @@ def _input(rows: Sequence[RecordRow], attempt: InputAttempt) -> _Input | None:
                 _Input(
                     position,
                     uuid,
+                    _row_ref(row, uuid),
                     fields.get("type") == "attachment",
                     prompt if isinstance(prompt, str) else None,
                 )
@@ -105,6 +131,8 @@ class _ParentChain:
     seal: TurnEnd | None = None
     seal_uuid: str | None = None
     final_message: str | None = None
+    output_ref: RowRef | None = None
+    seal_ref: RowRef | None = None
 
 
 def _segment(rows: Sequence[RecordRow], anchor: _Input, session: str) -> _Segment | Indeterminate:
@@ -119,14 +147,14 @@ def _segment(rows: Sequence[RecordRow], anchor: _Input, session: str) -> _Segmen
             ) or _has_late_rows(chain, rows[position + 1 :], successor.wire_id, session):
                 return Indeterminate("ambiguous")
             break
-        if not _observe(chain, fields, entries, session):
+        if not _observe(chain, row, entries, session):
             return Indeterminate("ambiguous")
     else:
         if chain.output is None:
             return Indeterminate("unsealed")
-    if chain.seal is None or chain.tip != chain.seal_uuid:
+    if chain.seal is None or chain.seal_ref is None or chain.tip != chain.seal_uuid:
         return Indeterminate("unsealed")
-    return _Segment(chain.output, chain.seal.key)
+    return _Segment(chain.output, chain.output_ref, chain.seal.key, chain.seal_ref)
 
 
 def _independent_successor(
@@ -178,8 +206,9 @@ def _assistant_message_id(fields: Mapping[str, object]) -> str | None:
 
 
 def _observe(
-    chain: _ParentChain, fields: Mapping[str, object], entries: Sequence[AnyEntry], session: str
+    chain: _ParentChain, row: RecordRow, entries: Sequence[AnyEntry], session: str
 ) -> bool:
+    fields = row.fields
     uuid = fields.get("uuid")
     if not entries and uuid is None:
         return True
@@ -194,8 +223,9 @@ def _observe(
     chain.ancestors.add(uuid)
     if _new_assistant_message_after_seal(chain, fields, message_id):
         return False
-    chain.output = chain.output or output_key(entries)
-    _observe_end(chain, fields, entries, uuid, message_id)
+    if chain.output is None and (key := output_key(entries)) is not None:
+        chain.output, chain.output_ref = key, _row_ref(row, uuid)
+    _observe_end(chain, row, entries, uuid, message_id)
     return True
 
 
@@ -211,16 +241,17 @@ def _new_assistant_message_after_seal(
 
 def _observe_end(
     chain: _ParentChain,
-    fields: Mapping[str, object],
+    row: RecordRow,
     entries: Sequence[AnyEntry],
     uuid: str,
     message_id: str | None,
 ) -> None:
-    if fields.get("isAbortedMidStream") is True or message_id is None:
+    if row.fields.get("isAbortedMidStream") is True or message_id is None:
         return
     for entry in entries:
         if isinstance(entry, TurnEnd):
             chain.seal, chain.seal_uuid, chain.final_message = entry, uuid, message_id
+            chain.seal_ref = _row_ref(row, uuid)
 
 
 def _extends_tip(
@@ -260,22 +291,6 @@ def _observe_block(
     return True
 
 
-@dataclass(frozen=True, slots=True)
-class RowRef:
-    offset: int
-    end: int
-    uuid: str
-
-
-@dataclass(frozen=True, slots=True)
-class ClaudeTurnRecord:
-    reconciled: ReconciledInput
-    input_row: RowRef | None
-    output_row: RowRef | None
-    cut_row: RowRef | None
-    record_end: int
-
-
 def read_claude_turn_record(
     path: Path | None, attempt: InputAttempt, *, max_bytes: int
 ) -> ClaudeTurnRecord:
@@ -284,21 +299,8 @@ def read_claude_turn_record(
         return ClaudeTurnRecord(
             ReconciledInput(attempt, "unknown", snapshot), None, None, None, record_end=0
         )
-    rows = snapshot.rows
-    reconciled = inspect_claude_rows(rows, attempt)
-    output = reconciled.output
-    return ClaudeTurnRecord(
-        reconciled,
-        _ref(rows, reconciled.attribution.proof_ref)
-        if isinstance(reconciled.attribution, VerifiedInputBinding)
-        else None,
-        _ref(rows, output.output_key) if isinstance(output, ConfirmedOutput) else None,
-        _ref(rows, output.closed_cut_ref) if isinstance(output, AbsentInSealedSegment) else None,
-        record_end=rows[-1].end if rows else 0,
-    )
+    return _judge(snapshot.rows, attempt)
 
 
-def _ref(rows: Sequence[RecordRow], key: str) -> RowRef | None:
-    uuid = key.removeprefix("claude:")
-    found = [row for row in rows if row.fields.get("uuid") == uuid]
-    return RowRef(found[0].offset, found[0].end, uuid) if len(found) == 1 else None
+def _row_ref(row: RecordRow, uuid: str) -> RowRef:
+    return RowRef(row.offset, row.end, uuid)

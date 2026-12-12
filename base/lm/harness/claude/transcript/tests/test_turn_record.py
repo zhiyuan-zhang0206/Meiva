@@ -11,6 +11,7 @@ from base.lm.harness.claude.transcript.output_evidence import (
     read_claude_turn_record,
 )
 from base.lm.harness.session.evidence.model import (
+    AbsentInSealedSegment,
     ConfirmedOutput,
     Indeterminate,
     InputAttempt,
@@ -109,3 +110,61 @@ def test_a_half_row_after_a_crash_is_unsealed_not_absent(tmp_path: Path, cut: in
         None,
         0,
     )
+
+
+def _row(kind: str, uuid: str, parent: str | None, **fields: object) -> dict[str, object]:
+    return {
+        "type": kind,
+        "uuid": uuid,
+        "parentUuid": parent,
+        "sessionId": SESSION,
+        "timestamp": "2026-12-12T00:00:00.000Z",
+        "isSidechain": False,
+        **fields,
+    }
+
+
+def _write_dicts(path: Path, rows: list[dict[str, object]]) -> None:
+    _write(path, [json.dumps(row).encode() for row in rows])
+
+
+def _input_row(key: str, parent: str | None) -> dict[str, object]:
+    return _row("user", key_uuid(key), parent, message={"role": "user", "content": key})
+
+
+def test_proven_absence_names_the_closing_row(tmp_path: Path) -> None:
+    path = tmp_path / f"{SESSION}.jsonl"
+    seal = _row(
+        "assistant",
+        "seal",
+        key_uuid("A"),
+        message={
+            "role": "assistant",
+            "id": "msg-1",
+            "stop_reason": "end_turn",
+            "content": [{"type": "thinking"}],
+        },
+    )
+    _write_dicts(path, [_input_row("A", None), seal, _input_row("B", "seal")])
+    record = _read(path, "A")
+    assert isinstance(record.reconciled.output, AbsentInSealedSegment)
+    assert record.cut_row is not None and record.output_row is None
+    assert _row_at(path, record.cut_row.offset, record.cut_row.end)["uuid"] == "seal"
+
+
+def test_multi_block_row_output_names_the_row(tmp_path: Path) -> None:
+    path = tmp_path / f"{SESSION}.jsonl"
+    message = {
+        "role": "assistant",
+        "id": "msg-1",
+        "stop_reason": "end_turn",
+        "content": [{"type": "thinking"}, {"type": "text", "text": "answer"}],
+    }
+    _write_dicts(
+        path, [_input_row("A", None), _row("assistant", "both", key_uuid("A"), message=message)]
+    )
+    record = _read(path, "A")
+    assert isinstance(record.reconciled.output, ConfirmedOutput)
+    assert record.reconciled.output.output_key == "claude:both:1"
+    assert record.output_row is not None and record.cut_row is None
+    assert _row_at(path, record.output_row.offset, record.output_row.end)["uuid"] == "both"
