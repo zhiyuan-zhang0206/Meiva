@@ -27,7 +27,12 @@ from base.events.live.announce import publish_agent_updated
 from gateway.agents.eval_guard import deny_isolated_result_read
 from gateway.agents.keyed_operations import existing_receipt, operation_key, save_receipt
 from gateway.agents.to_user.publication_body import publication_bodies
-from gateway.http.auth.request_principal import AuthPrincipal, PrincipalScopeError, keyed_principal
+from gateway.http.auth.request_principal import (
+    AuthPrincipal,
+    PrincipalScopeError,
+    has_human_credential,
+    keyed_principal,
+)
 from gateway.http.config import gateway_clock, gateway_config, gateway_state
 
 router = APIRouter()
@@ -146,6 +151,8 @@ def node_read_state_router(write_read_state: NodePublicationReadWriter) -> APIRo
             principal = keyed_principal(request, operation)
         except PrincipalScopeError as exc:
             raise HTTPException(422, str(exc)) from exc
+        if not has_human_credential(request):
+            raise HTTPException(403, "Permission denied for publication read state")
         try:
             return await write_read_state(agent_id, principal, operation, body)
         except PermissionError as exc:
