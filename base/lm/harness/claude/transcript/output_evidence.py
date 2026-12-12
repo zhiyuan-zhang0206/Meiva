@@ -245,7 +245,7 @@ def _observe(
     chain.ancestors.add(uuid)
     if _new_assistant_message_after_seal(chain, fields, message_id):
         return False
-    if chain.seal is not None and entries and not _seals_final_message(entries, message_id, chain):
+    if not _admitted_after_seal(chain, fields, entries, message_id):
         return False
     if chain.output is None and (key := output_key(entries)) is not None:
         chain.output, chain.output_ref = key, _row_ref(row, uuid)
@@ -253,10 +253,23 @@ def _observe(
     return True
 
 
-def _seals_final_message(
-    entries: Sequence[AnyEntry], message_id: str | None, chain: _ParentChain
+def _admitted_after_seal(
+    chain: _ParentChain,
+    fields: Mapping[str, object],
+    entries: Sequence[AnyEntry],
+    message_id: str | None,
 ) -> bool:
-    return message_id == chain.final_message and any(isinstance(e, TurnEnd) for e in entries)
+    if chain.seal is None or not entries:
+        return True
+    return message_id == chain.final_message and _closing(fields, entries, message_id) is not None
+
+
+def _closing(
+    fields: Mapping[str, object], entries: Sequence[AnyEntry], message_id: str | None
+) -> TurnEnd | None:
+    if fields.get("isAbortedMidStream") is True or message_id is None:
+        return None
+    return next((entry for entry in entries if isinstance(entry, TurnEnd)), None)
 
 
 def _new_assistant_message_after_seal(
@@ -276,12 +289,9 @@ def _observe_end(
     uuid: str,
     message_id: str | None,
 ) -> None:
-    if row.fields.get("isAbortedMidStream") is True or message_id is None:
-        return
-    for entry in entries:
-        if isinstance(entry, TurnEnd):
-            chain.seal, chain.seal_uuid, chain.final_message = entry, uuid, message_id
-            chain.seal_ref = _row_ref(row, uuid)
+    if (entry := _closing(row.fields, entries, message_id)) is not None and message_id is not None:
+        chain.seal, chain.seal_uuid, chain.final_message = entry, uuid, message_id
+        chain.seal_ref = _row_ref(row, uuid)
 
 
 def _extends_tip(
