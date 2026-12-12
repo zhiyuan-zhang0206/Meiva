@@ -196,7 +196,7 @@ def _trailing_rows_the_cli_chains_after_the_final_row() -> list[dict[str, object
 
 
 def test_rows_the_cli_chains_after_the_final_row_do_not_unseal_the_turn(tmp_path: Path) -> None:
-    path = tmp_path / f"{SESSION}.jsonl"
+    path = _record_path(tmp_path)
     _write_dicts(path, [*_sealed_turn(), *_trailing_rows_the_cli_chains_after_the_final_row()])
     sealed = _read(path, "A")
     assert isinstance(sealed.reconciled.output, ConfirmedOutput)
@@ -204,7 +204,7 @@ def test_rows_the_cli_chains_after_the_final_row_do_not_unseal_the_turn(tmp_path
 
 
 def test_a_successor_after_the_trailing_rows_closes_the_turn(tmp_path: Path) -> None:
-    path = tmp_path / f"{SESSION}.jsonl"
+    path = _record_path(tmp_path)
     _write_dicts(
         path,
         [
@@ -220,7 +220,7 @@ def test_a_successor_after_the_trailing_rows_closes_the_turn(tmp_path: Path) -> 
 def test_a_successor_forked_from_the_seal_past_the_trailing_rows_is_ambiguous(
     tmp_path: Path,
 ) -> None:
-    path = tmp_path / f"{SESSION}.jsonl"
+    path = _record_path(tmp_path)
     _write_dicts(
         path,
         [
@@ -233,7 +233,7 @@ def test_a_successor_forked_from_the_seal_past_the_trailing_rows_is_ambiguous(
 
 
 def test_a_conversation_row_after_the_seal_is_ambiguous(tmp_path: Path) -> None:
-    path = tmp_path / f"{SESSION}.jsonl"
+    path = _record_path(tmp_path)
     result = _row(
         "user",
         "late-result",
@@ -250,7 +250,7 @@ def test_a_conversation_row_after_the_seal_is_ambiguous(tmp_path: Path) -> None:
 def test_an_unknown_or_unchained_row_after_the_seal_is_still_refused(
     tmp_path: Path, trailing_kind: str
 ) -> None:
-    path = tmp_path / f"{SESSION}.jsonl"
+    path = _record_path(tmp_path)
     if trailing_kind == "unknown-type-row":
         stray = _row("mystery-row", "stray", "seal")
     else:
