@@ -21,6 +21,7 @@ from gateway.agents.creation import (
     create_and_launch_agent,
     scoped_creation_key,
 )
+from gateway.agents.roster_read import AgentRosterAppState
 from gateway.agents.schemas import (
     AgentRow,
     AgentVisibilityPatch,
@@ -32,7 +33,13 @@ from gateway.http.auth.request_principal import (
     SCOPE_HEADER,
     has_user_interaction_credential,
 )
-from gateway.http.config import gateway_clock, gateway_ensure_harnesses, gateway_rpc, gateway_state
+from gateway.http.config import (
+    gateway_clock,
+    gateway_ensure_harnesses,
+    gateway_rpc,
+    gateway_state,
+    state_as,
+)
 from gateway.http.model_catalog import (
     catalog_for_observation,
     request_catalog,
@@ -180,20 +187,7 @@ async def get_agents(
 )
 async def get_agent_roster(request: Request) -> roster.AgentRoster:
 
-    state = gateway_state(request)
-    activity, _ = await read_runtime_activity(
-        state.db, bus=state.bus, now=gateway_clock(request).now().timestamp()
-    )
-
-    def read() -> roster.AgentRoster:
-        with state.db_pool.connection() as conn:
-            return roster.select_roster(
-                conn,
-                catalog=catalog_for_observation(request_catalog(request)),
-                activity=activity,
-            )
-
-    return await asyncio.to_thread(read)
+    return await state_as(request, AgentRosterAppState).read_agent_roster(request)
 
 
 def _patch_label_blocking(
