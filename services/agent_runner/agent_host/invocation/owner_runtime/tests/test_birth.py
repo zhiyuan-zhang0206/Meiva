@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from pathlib import Path
 from threading import Lock
@@ -5,9 +6,20 @@ from uuid import UUID
 
 import pytest
 
+from base.agents.history.runtime_locators import RecordBodyLocator, anchor_digest, source_key
 from base.agents.inbox.owner_write import OperationKey
+from base.agents.runtime_events.owner_resume import record_claude_resume
+from base.agents.runtime_events.provider_binding import (
+    RecordBindingRange,
+    ensure_binding_schema,
+    import_record_bindings,
+    iter_record_binding_batches,
+    staged_record_binding_batches,
+)
+from base.cluster.authority.peer_contract.authority import AuthorityStatus
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
+from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
@@ -18,8 +30,10 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import OPERATOR, PeerContractError, body_digest
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.atomic_io import write_text_atomic
+from base.lm.harness.claude.transcript.window import project_record_path
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, extend_jsonl_anchor
 from base.native_process.root_control.instance_lock import AlreadyRunningError
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_runtime.birth import (
@@ -135,8 +149,20 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
     request, old_agent = _fixture(tmp_path)
     result = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
     config = read_config(request.config, home=request.home)
+    writes = _writer(request, config)
+    active = provision(writes, config, home=request.home).local_agents
+    active_restarted = provision(
+        writes, read_config(request.config, home=request.home), home=request.home
+    ).local_agents
+    assert active == active_restarted == {old_agent.agent, _BIRTH_AGENT}
+    _, place, evidence = writes.read_route_snapshot(_BIRTH_AGENT)
+    assert (place.generation, place.owner_node) == (0, "mini")
+    assert evidence == result.route.chain()
+
+
+def _writer(request: BirthRequest, config: NodeConfig) -> OwnerLocalWrites:
     agents = request.home / "state" / "agents"
-    agents.mkdir()
+    agents.mkdir(parents=True, exist_ok=True)
     node = OwnerLocalNode(
         agents,
         agents.parent / "node.db",
@@ -146,15 +172,7 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
         2,
         Lock(),
     )
-    writes = OwnerLocalWrites(node, lambda _principal, _agent: True, _NoWake())
-    active = provision(writes, config).local_agents
-    active_restarted = provision(
-        writes, read_config(request.config, home=request.home)
-    ).local_agents
-    assert active == active_restarted == {old_agent.agent, _BIRTH_AGENT}
-    _, place, evidence = writes.read_route_snapshot(_BIRTH_AGENT)
-    assert (place.generation, place.owner_node) == (0, "mini")
-    assert evidence == result.route.chain()
+    return OwnerLocalWrites(node, lambda _principal, _agent: True, _NoWake())
 
 
 def test_birth_rejects_other_enrolled_key_and_replaced_workspace(tmp_path: Path) -> None:
@@ -213,3 +231,105 @@ def test_birth_requires_daemon_instance_lock(tmp_path: Path) -> None:
             _ = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
     finally:
         lock.close()
+
+
+def test_initial_activation_requires_agent_bound_provider_resume(tmp_path: Path) -> None:
+    request, entry = _fixture(tmp_path.resolve())
+    config = read_config(request.config, home=request.home)
+    writes = _writer(request, config)
+    wrong = entry.model_copy(update={"initial_session_id": "11111111-1111-4111-8111-111111111111"})
+    wrong_config = config.model_copy(update={"agents": [wrong]})
+    assert provision(writes, wrong_config, home=request.home).local_agents == frozenset()
+
+    database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+    assert not database.exists()
+    writes.observe(AGENT, entry.chain())
+    record, session = _seed_provider_binding(database, entry, config)
+    authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
+    assert provision(writes, wrong_config, home=request.home).local_agents == frozenset()
+    with read_transaction(database, timeout_s=2) as conn:
+        assert authority.read(conn).status is AuthorityStatus.RELINQUISHED
+
+    correct = provision(writes, config, home=request.home)
+    assert correct.local_agents == {AGENT}
+    assert correct.initial_sessions == {AGENT: session}
+    _ = record.write_bytes(record.read_bytes().replace(b"tail verified", b"tail modified"))
+    assert provision(writes, config, home=request.home).local_agents == frozenset()
+
+
+def _seed_provider_binding(
+    database: Path, entry: AgentConfig, config: NodeConfig
+) -> tuple[Path, str]:
+    session = "2a38010f-0000-4000-8000-000000000001"
+    binding_id = UUID("0198c1a0-0000-7000-8000-000000000001")
+    first = _claude_reply_row(session, "head", "original reply")
+    last = _claude_reply_row(session, "tail", "tail verified")
+    first_line = json.dumps(first).encode() + b"\n"
+    last_line = json.dumps(last).encode() + b"\n"
+    gap = json.dumps({"type": "submit-queue", "payload": "a" * (256 * 1024)}).encode() + b"\n"
+    data = first_line + gap * 65 + last_line
+    assert len(data) > MAX_BLOCK_BYTES
+    _, provider = config.provider_for(entry)
+    record = project_record_path(provider, entry.workspace, session)
+    record.parent.mkdir(parents=True)
+    _ = record.write_bytes(data)
+    start = "00" * 32
+    scope = RecordBindingRange(
+        wire_version=1,
+        agent_id=7,
+        epoch=1,
+        harness="claude_code",
+        session_id=session,
+        binding_id=binding_id,
+        binding_revision=1,
+        placement_revision=0,
+        record_revision="fixture-1",
+        floor=0,
+        sealed_end=len(data),
+        start_anchor=start,
+        seal_anchor=extend_jsonl_anchor(start, data),
+    )
+    locators = (
+        RecordBodyLocator(
+            seq="1",
+            source_key=source_key(7, "record", "head", "row"),
+            start=0,
+            end=len(first_line),
+            block=0,
+            anchor=anchor_digest(first),
+        ),
+        RecordBodyLocator(
+            seq="2",
+            source_key=source_key(7, "record", "tail", "row"),
+            start=len(data) - len(last_line),
+            end=len(data),
+            block=0,
+            anchor=anchor_digest(last),
+        ),
+    )
+    with write_transaction(database, darwin=False, timeout_s=2) as conn:
+        ensure_binding_schema(conn)
+        assert not import_record_bindings(
+            conn, scope, staged_record_binding_batches(record, scope, locators)
+        )
+        record_claude_resume(conn, agent=AGENT, binding_id=binding_id)
+    with read_transaction(database, timeout_s=2) as conn:
+        parts = tuple(iter_record_binding_batches(conn, binding_id))
+    assert len(parts) > 2 and parts[-1].locators == locators[-1:]
+    return record, session
+
+
+def _claude_reply_row(session: str, row_id: str, text: str) -> dict[str, object]:
+    return {
+        "uuid": row_id,
+        "type": "assistant",
+        "sessionId": session,
+        "timestamp": "2026-12-12T08:00:00.000Z",
+        "isSidechain": False,
+        "message": {
+            "id": row_id,
+            "role": "assistant",
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": text}],
+        },
+    }
