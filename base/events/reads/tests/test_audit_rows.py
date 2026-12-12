@@ -12,7 +12,7 @@ def _record(
     db: psycopg.Connection,
     name: str,
     *,
-    hours_ago: float = 0.0,
+    ts: datetime | None = None,
     uid: int | None = None,
     agent_id: int | None = 5,
     target: int | None = None,
@@ -22,8 +22,8 @@ def _record(
     db.execute(
         "INSERT INTO audit_events (event_uid, ts, machine, process, event_name, level, source, "
         "agent_id, target_agent_id) "
-        "VALUES (%s, now() - (%s * interval '1 hour'), 'm', 'p', %s, %s, 'test', %s, %s)",
-        (event_uid, hours_ago, name, level, agent_id, target),
+        "VALUES (%s, %s, 'm', 'p', %s, %s, 'test', %s, %s)",
+        (event_uid, datetime.now(UTC) if ts is None else ts, name, level, agent_id, target),
     )
     db.commit()
     return event_uid
@@ -60,8 +60,9 @@ def test_rows_carry_the_stream_shape_and_the_unsigned_stream_id(
 
 
 def test_paging_uses_a_lookahead_and_either_direction(db_conn: psycopg.Connection) -> None:
+    now = datetime.now(UTC)
     for hours in (3, 2, 1):
-        _record(db_conn, "spawn", hours_ago=hours)
+        _record(db_conn, "spawn", ts=now - timedelta(hours=hours))
 
     newest, more = audit_rows.query_events(db_conn, limit=2)
     oldest, _ = audit_rows.query_events(db_conn, limit=2, direction="forward")
@@ -91,13 +92,17 @@ def test_tier_filters_split_audit_rows_by_level(db_conn: psycopg.Connection) -> 
 
 
 def test_the_window_bounds_are_inclusive(db_conn: psycopg.Connection) -> None:
-    _record(db_conn, "spawn", hours_ago=10)
-    _record(db_conn, "spawn", hours_ago=2)
-    now = datetime.now(UTC)
+    start = datetime(2026, 12, 12, 12, tzinfo=UTC)
+    end = start + timedelta(hours=3)
+    step = timedelta(microseconds=1)
+    _record(db_conn, "spawn", ts=start - step)
+    _record(db_conn, "spawn", ts=start)
+    _record(db_conn, "spawn", ts=end)
+    _record(db_conn, "spawn", ts=end + step)
 
-    rows, _ = audit_rows.query_events(db_conn, from_=now - timedelta(hours=3), to=now)
+    rows, _ = audit_rows.query_events(db_conn, from_=start, to=end)
 
-    assert len(rows) == 1
+    assert [row["ts"] for row in rows] == [end, start]
 
 
 def test_edge_counts_group_per_agent_target_and_name_and_skip_incomplete_edges(
@@ -105,7 +110,9 @@ def test_edge_counts_group_per_agent_target_and_name_and_skip_incomplete_edges(
 ) -> None:
     _record(db_conn, "spawn", agent_id=1, target=2)
     _record(db_conn, "send_message", agent_id=1, target=2)
-    _record(db_conn, "send_message", agent_id=1, target=2, hours_ago=5)
+    _record(
+        db_conn, "send_message", agent_id=1, target=2, ts=datetime.now(UTC) - timedelta(hours=5)
+    )
     _record(db_conn, "send_message", agent_id=None, target=2)
     _record(db_conn, "terminate", agent_id=1, target=2)
 
