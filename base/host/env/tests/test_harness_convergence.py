@@ -65,9 +65,9 @@ def test_needs_cli_update_pinned() -> None:
     pinned = CATALOG["claude"]
     assert needs_cli_update(pinned, "") is True
     assert needs_cli_update(pinned, "2.1.290") is True
-    assert needs_cli_update(pinned, "2.1.321") is True
-    assert needs_cli_update(pinned, "2.1.322") is False
-    assert needs_cli_update(pinned, "2.1.323") is True
+    assert needs_cli_update(pinned, "2.1.322") is True
+    assert needs_cli_update(pinned, "2.1.346") is False
+    assert needs_cli_update(pinned, "2.1.347") is True
 
 
 def test_needs_cli_update_unpinned_agy() -> None:
@@ -137,7 +137,7 @@ def test_skips_up_to_date_clis_without_installing(tmp_path: Path) -> None:
     meiva_home.mkdir()
 
     runner = FakeShellRunner()
-    runner.handle("claude", CommandResult(exit_code=0, stdout="claude 2.1.322\n", stderr=""))
+    runner.handle("claude", CommandResult(exit_code=0, stdout="claude 2.1.346\n", stderr=""))
 
     report = converge_local_harness_clis(
         user_home=user_home,
@@ -154,7 +154,7 @@ def test_skips_up_to_date_clis_without_installing(tmp_path: Path) -> None:
     assert len(report.failed) == 0
     assert len(report.outcomes) == 1
     assert report.outcomes[0].status == "up_to_date"
-    assert report.outcomes[0].installed_version == "2.1.322"
+    assert report.outcomes[0].installed_version == "2.1.346"
     assert len(runner.calls) == 1
 
 
