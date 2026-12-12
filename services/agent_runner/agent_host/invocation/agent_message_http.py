@@ -1,6 +1,6 @@
 import asyncio
 from base64 import b64decode, b64encode
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 import httpx
@@ -90,6 +90,7 @@ def _decode(raw: bytes) -> AgentMessagePacket:
 class AgentMessagePeerExchange:
     client: httpx.AsyncClient
     endpoint_for: Callable[[str], httpx.URL]
+    resolve_endpoint: Callable[[httpx.URL], Awaitable[httpx.URL]] | None = None
 
     async def __call__(self, packet: AgentMessagePacket) -> AgentMessagePacket:
         try:
@@ -98,6 +99,8 @@ class AgentMessagePeerExchange:
             raise ConnectionError("agent message target has no configured peer endpoint") from exc
         if endpoint.scheme not in {"http", "https"} or not endpoint.host or endpoint.userinfo:
             raise PeerContractError("invalid agent message peer endpoint")
+        if self.resolve_endpoint is not None:
+            endpoint = await self.resolve_endpoint(endpoint)
         url = endpoint.copy_with(path=AGENT_MESSAGE_PEER_PATH, query=None, fragment=None)
         raw = bytearray()
         try:

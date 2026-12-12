@@ -1,9 +1,13 @@
 import asyncio
+import errno
 import logging
+import socket
 from collections.abc import Mapping
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
+from functools import partial
 from hashlib import sha256
+from ipaddress import ip_address
 from pathlib import Path
 from uuid import UUID
 
@@ -37,6 +41,7 @@ from .routes import LocalRoutes
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
+_PEER_TIMEOUT_S = 5.0
 _PROTECTED_STATE = frozenset({"run", "state"})
 
 
@@ -129,9 +134,7 @@ async def serve_owner(
         _ = await asyncio.to_thread(turns.recover, agent)
 
     async with AsyncExitStack() as serving:
-        peer = await _start_peer(
-            serving, config.peer, provisioned.trust, writes, home, process.image
-        )
+        peer = await _start_peer(serving, config.peer, provisioned.trust, writes, home)
         delivery = None if peer is None else peer.delivery
         local_routes = LocalRoutes(writes, turns, active, operator)
         server = await start_health_server(
@@ -151,12 +154,13 @@ async def serve_owner(
                     _run_inbox(turns, agent, wake.pending[agent], stop, poll_s=config.poll_s)
                 )
             if peer is not None:
+                _ = tasks.create_task(
+                    _serve_peer_listener(peer, home, process.image, stop, poll_s=config.poll_s)
+                )
                 for agent in active:
                     _ = tasks.create_task(_run_outbox(peer, agent, stop, poll_s=config.poll_s))
             _ = await stop.wait()
             await stop_health_server(server)
-            if peer is not None:
-                await stop_health_server(peer.server)
             for signal in wake.pending.values():
                 signal.set()
 
@@ -184,7 +188,7 @@ async def _run_inbox(
 class _PeerWorker:
     delivery: AgentMessageDelivery
     exchange: AgentMessagePeerExchange
-    server: asyncio.Server
+    config: PeerConfig
 
 
 async def _start_peer(
@@ -193,34 +197,65 @@ async def _start_peer(
     trust: ClusterTrust,
     writes: OwnerLocalWrites,
     home: Path,
-    image: LoadedCommit,
 ) -> _PeerWorker | None:
     if peer is None:
         return None
     signer = Ed25519PrivateKey.from_private_bytes(read_node_key(peer.node_key_file, home=home))
     if signer.public_key().public_bytes_raw() != trust.require_active(writes.node.local_node):
         raise ValueError("node private key does not match the node's enrolled public key")
-    endpoints = {node: _peer_endpoint(url) for node, url in peer.endpoints.items()}
+    endpoints = {node: _peer_endpoint(url, peer) for node, url in peer.endpoints.items()}
     for node in endpoints:
         _ = trust.require_active(node)
     delivery = AgentMessageDelivery(writes, signer.sign)
-    client = await serving.enter_async_context(httpx.AsyncClient(timeout=5.0, trust_env=False))
-    exchange = AgentMessagePeerExchange(client, endpoints.__getitem__)
-    peer_route = ("POST", AGENT_MESSAGE_PEER_PATH)
-    server = await start_health_server(
-        "owner_peer",
-        peer.port,
-        home=home,
-        image=image,
-        host=peer.host,
-        extra_routes={peer_route: agent_message_peer_route(delivery)},
-        body_limits={peer_route: MAX_AGENT_MESSAGE_PACKET_BYTES},
+    client = await serving.enter_async_context(
+        httpx.AsyncClient(timeout=_PEER_TIMEOUT_S, trust_env=False)
     )
-    _ = serving.push_async_callback(stop_health_server, server)
-    return _PeerWorker(delivery, exchange, server)
+    exchange = AgentMessagePeerExchange(
+        client, endpoints.__getitem__, partial(_resolve_peer_endpoint, peer)
+    )
+    return _PeerWorker(delivery, exchange, peer)
 
 
-def _peer_endpoint(raw: str) -> httpx.URL:
+async def _serve_peer_listener(
+    peer: _PeerWorker,
+    home: Path,
+    image: LoadedCommit,
+    stop: asyncio.Event,
+    *,
+    poll_s: float,
+) -> None:
+    peer_route = ("POST", AGENT_MESSAGE_PEER_PATH)
+    handler = agent_message_peer_route(peer.delivery)
+    waiting_for_interface = False
+    while not stop.is_set():
+        try:
+            server = await start_health_server(
+                "owner_peer",
+                peer.config.port,
+                home=home,
+                image=image,
+                host=peer.config.host,
+                extra_routes={peer_route: handler},
+                body_limits={peer_route: MAX_AGENT_MESSAGE_PACKET_BYTES},
+            )
+        except OSError as exc:
+            # meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
+            if exc.errno not in {None, errno.EADDRNOTAVAIL}:
+                raise
+            if not waiting_for_interface:
+                _log.warning("Peer listener is waiting for its configured interface")
+                waiting_for_interface = True
+            with suppress(TimeoutError):
+                _ = await asyncio.wait_for(stop.wait(), timeout=poll_s)
+        else:
+            try:
+                _ = await stop.wait()
+            finally:
+                await stop_health_server(server)
+            return
+
+
+def _peer_endpoint(raw: str, peer: PeerConfig) -> httpx.URL:
     endpoint = httpx.URL(raw)
     if (
         endpoint.scheme not in {"http", "https"}
@@ -231,7 +266,37 @@ def _peer_endpoint(raw: str) -> httpx.URL:
         or endpoint.fragment
     ):
         raise ValueError("peer endpoint must be an absolute base HTTP(S) URL")
+    if endpoint.scheme == "http":
+        try:
+            address = ip_address(endpoint.host)
+        except ValueError:
+            if endpoint.host != "localhost" and peer.protected_peer_network is None:
+                raise ValueError("Plaintext peer DNS requires a protected peer network") from None
+        else:
+            if not peer.admits_plaintext(address):
+                raise ValueError("Plaintext peer endpoint is outside the protected peer network")
     return endpoint
+
+
+async def _resolve_peer_endpoint(peer: PeerConfig, endpoint: httpx.URL) -> httpx.URL:
+    if endpoint.scheme == "https":
+        return endpoint
+    if endpoint.host == "localhost":
+        return endpoint.copy_with(host="127.0.0.1")
+    loop = asyncio.get_running_loop()
+    try:
+        results = await loop.getaddrinfo(
+            endpoint.host, endpoint.port or 80, type=socket.SOCK_STREAM
+        )
+    except socket.gaierror as exc:
+        raise ConnectionError("Plaintext peer endpoint cannot be resolved") from exc
+    for _, _, _, _, address_info in results:
+        address = ip_address(address_info[0])
+        if peer.admits_plaintext(address):
+            return endpoint.copy_with(host=str(address))
+    raise ConnectionError(
+        "Plaintext peer endpoint has no address inside the protected peer network"
+    )
 
 
 async def _run_outbox(

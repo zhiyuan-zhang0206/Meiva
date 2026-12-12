@@ -12,9 +12,8 @@ minimum linked SQLite version.
 Create an explicit node home, separate workspace and Claude config directories,
 and a private local operator token file inside the home. Generate the token
 from at least 32 random bytes. Restrict its mode to `0600`. Use a Claude config
-directory provisioned for this node and the intended workspace. Use an operator
-reviewed provider session ID for an imported Agent if its first local turn
-needs to resume an existing session.
+directory provisioned for this node and the intended workspace. Fresh Agents
+start new Claude sessions.
 
 Configure the node in `<node-home>/node.json`. The following fields are the minimal
 shape for a fresh single-node Agent. Replace every placeholder with evidence or
@@ -60,9 +59,10 @@ reject stale membership, reconcile previously running turns, and scan durable
 inbox entries. A provider turn whose outcome remains unknown is held for
 reconciliation. Newly accepted inbox items stay visible in the timeline.
 
-Set `agents[].claude_config_dir` to override the node default, `agents[].model`
-to pin the Claude model, and `agents[].initial_session_id` for the first turn of a
-verified import. Later turns resume from the most recent proved local result.
+Set `agents[].claude_config_dir` to override the node default and
+`agents[].model` to pin the Claude model. Later turns resume from the most
+recent proved local result. An Agent with a configured `initial_session_id`
+stays inactive until its binding can be verified.
 `turn_timeout_s` defaults to 300 seconds and `poll_s` to one second. A terminal
 interrupt stops new admission and lets current work settle. A forced stop may
 leave a turn in reconciliation after restart.
@@ -95,12 +95,28 @@ the original receipt. Reusing the key for different content returns HTTP 409.
 ## Peer API
 
 Add `routes` with `agent` and `placement` for each remote Agent the node needs
-to route to or admit as an origin. Configure a separate listener in
-`peer` with `host`, `port`, `node_key_file`, and `endpoints`. Use
-the private peer network for this listener. The Node private key file contains
-32 bytes as lowercase hex and has mode `0600` inside the node home. Its public
-key must match the signed membership. Each `endpoints` key is a node ID, and
-its value is that node's peer listener base HTTP(S) URL.
+to route to or admit as an origin. The optional `peer` section has a separate
+`port`, `node_key_file`, and `endpoints`. The peer listener binds
+`127.0.0.1` by default. The Node private key file contains 32 bytes as lowercase
+hex and is owner-only inside the node home. Its public key must match the signed
+membership. Each `endpoints` key is a node ID, and its value is that node's
+peer listener base HTTP(S) URL.
+
+For direct peer HTTP, set `protected_peer_network` to the protected segment's
+CIDR and set `host` to this node's specific address on that segment. DNS
+endpoints resolve at send time. The sender connects to an approved address
+inside the declared segment. A missing peer interface is retried in the
+background while the local owner continues to serve its loopback API and
+process inbox entries. When the single validated bind address is missing,
+Python's asyncio may report the address failure as an unnumbered OSError
+after dropping the unavailable socket.
+
+Peer HTTP carries signed message content in plaintext. Use an encrypted
+overlay for deployment or an isolated container network for Preview. The
+operator supplies these protections when declaring the CIDR. On a network
+requiring HTTPS, keep the peer listener on loopback and forward the peer
+route through an HTTPS terminator on that node. Configure the terminator's
+HTTPS origin for the other nodes.
 
 The loopback operator route `/owner-local/send` accepts a local Agent UUID
 under `source`, with target `agent`, `operation_key`, and `content`. A

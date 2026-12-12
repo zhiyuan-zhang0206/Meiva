@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Sequence
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from pathlib import Path
 from typing import Annotated, Self
 from uuid import UUID
@@ -51,10 +52,27 @@ class AgentConfig(RouteConfig):
 
 
 class PeerConfig(StrictJSON):
-    host: Annotated[str, Field(min_length=1)]
+    host: str = "127.0.0.1"
     port: Port
     node_key_file: Path
     endpoints: dict[str, str]
+    protected_peer_network: IPv4Network | IPv6Network | None = None
+
+    def admits_plaintext(self, address: IPv4Address | IPv6Address) -> bool:
+        network = self.protected_peer_network
+        return address.is_loopback or (
+            network is not None
+            and address in network
+            and not (address.is_global or address.is_multicast or address.is_unspecified)
+        )
+
+    @model_validator(mode="after")
+    def validate_bind(self) -> Self:
+        if not self.admits_plaintext(ip_address(self.host)):
+            raise ValueError(
+                "Plaintext peer listener must bind to loopback or its protected peer network"
+            )
+        return self
 
 
 class NodeConfig(StrictJSON):
