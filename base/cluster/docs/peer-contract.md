@@ -7,10 +7,18 @@ the pinned operator key, and the latest committed membership and agent state.
 
 ## Membership and placement
 
-Persist the membership revision as a cluster, version and SHA-256 digest of the
-canonical signed document. `verify_membership` rejects a lower version and a
-different canonical document at the same version. Reordering members leaves the
-digest unchanged.
+Persist the membership revision with the cluster, version, SHA-256 digest of
+the canonical signed document, the current key roster and retired key bindings.
+`verify_membership` rejects a lower version and a different canonical document
+at the same version. Reordering members leaves the digest unchanged.
+
+A public key binds one canonical node. Duplicate keys in a signed membership
+document fail verification, including when a duplicate belongs to a revoked
+node. Revocation, removal and key rotation retire the old binding. Later
+documents can enroll a fresh key and must preserve the retirement of the old
+key under every node name. A runner joining an existing cluster installs a
+trusted durable revision or verifies the membership history so that it starts
+with the same retired bindings.
 
 For each agent, persist the cluster and agent UUID, the head owner, and the
 ordered SHA-256 digests of accepted links in a `PlacementPrefix`. The empty

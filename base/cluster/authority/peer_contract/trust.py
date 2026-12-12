@@ -118,13 +118,14 @@ class MembershipRevision:
     cluster_id: str
     version: int
     digest: str
+    keys: tuple[NodeKey, ...]
+    retired_keys: frozenset[NodeKey]
 
 
 @dataclass(frozen=True, slots=True)
 class ClusterTrust:
     revision: MembershipRevision
     operator_key: bytes
-    keys: tuple[NodeKey, ...]
     revoked: frozenset[str]
     verify: SignatureVerifier = field(repr=False, compare=False)
     _verified: InitVar[object]
@@ -138,7 +139,7 @@ class ClusterTrust:
         return self.revision.cluster_id
 
     def key_of(self, node_id: str) -> bytes:
-        for node in self.keys:
+        for node in self.revision.keys:
             if node.node_id == node_id:
                 return node.public_key
         raise UnknownNodeError(f"node {node_id!r} is not enrolled")
@@ -164,30 +165,58 @@ def verify_membership(
         raise PeerContractError("membership version must be a nonnegative integer")
     signed = document.signing_bytes()
     check_signature(verify, operator_key, signed, document.signature)
-    revision = MembershipRevision(cluster_id, document.version, body_digest(signed))
+    digest = body_digest(signed)
     if held is not None:
-        _check_revision(held, revision)
-    if len({node.node_id for node in document.nodes}) != len(document.nodes):
-        raise PeerContractError("membership repeats a node id")
+        _check_revision(held, document.version, digest)
+    retired_keys = _retired_member_keys(document, held)
     return ClusterTrust(
-        revision=revision,
+        revision=MembershipRevision(
+            cluster_id=cluster_id,
+            version=document.version,
+            digest=digest,
+            keys=tuple(sorted(document.nodes, key=lambda node: node.node_id)),
+            retired_keys=retired_keys,
+        ),
         operator_key=operator_key,
-        keys=document.nodes,
         revoked=document.revoked,
         verify=verify,
         _verified=_VERIFIED,
     )
 
 
-def _check_revision(held: MembershipRevision, offered: MembershipRevision) -> None:
-    if offered.version < held.version:
-        raise StaleMembershipError(
-            f"membership v{offered.version} is older than held v{held.version}"
+def _check_revision(held: MembershipRevision, version: int, digest: str) -> None:
+    if version < held.version:
+        raise StaleMembershipError(f"membership v{version} is older than held v{held.version}")
+    if version == held.version and digest != held.digest:
+        raise MembershipConflictError(f"membership v{version} differs from the held document")
+
+
+def _retired_member_keys(
+    document: MembershipDocument, held: MembershipRevision | None
+) -> frozenset[NodeKey]:
+    offered = {node.node_id: node.public_key for node in document.nodes}
+    if len(offered) != len(document.nodes):
+        raise PeerContractError("membership repeats a node id")
+    if len(set(offered.values())) != len(offered):
+        raise PeerContractError("membership shares a public key across node ids")
+
+    retired: dict[bytes, NodeKey] = {}
+    if held is not None:
+        retired.update((node.public_key, node) for node in held.retired_keys)
+        retired.update(
+            (node.public_key, node)
+            for node in held.keys
+            if offered.get(node.node_id) != node.public_key
         )
-    if offered.version == held.version and offered.digest != held.digest:
-        raise MembershipConflictError(
-            f"membership v{offered.version} differs from the held document"
-        )
+    for node in document.nodes:
+        retired_node = retired.get(node.public_key)
+        if node.node_id in document.revoked:
+            if retired_node is not None and retired_node.node_id != node.node_id:
+                raise PeerContractError("membership changes the node id of a retired public key")
+            retired[node.public_key] = node
+        elif retired_node is not None:
+            raise RevokedNodeError(f"node {node.node_id!r} claims a retired public key")
+    return frozenset(retired.values())
 
 
 @dataclass(frozen=True, slots=True)

@@ -75,8 +75,10 @@ def _membership(
     version: int = 1,
     revoked: frozenset[str] = frozenset(),
     signer: str = "operator",
+    nodes: tuple[NodeKey, ...] | None = None,
 ) -> MembershipDocument:
-    nodes = tuple(NodeKey(n, _public(KEYS[n])) for n in ("mini", "air", "mba"))
+    if nodes is None:
+        nodes = tuple(NodeKey(n, _public(KEYS[n])) for n in ("mini", "air", "mba"))
     unsigned = MembershipDocument(cluster, version, nodes, revoked, b"\0" * 64)
     return replace(unsigned, signature=KEYS[signer].sign(unsigned.signing_bytes()))
 
@@ -223,6 +225,64 @@ def test_duplicate_member_keys_cannot_change_meaning_when_reordered() -> None:
     signed = replace(duplicate, signature=KEYS["operator"].sign(duplicate.signing_bytes()))
     with pytest.raises(PeerContractError, match="repeats a node id"):
         _ = _verify_membership(signed)
+
+
+@pytest.mark.parametrize("revoke_original", [False, True])
+def test_a_public_key_cannot_authenticate_two_nodes(revoke_original: bool) -> None:
+    revoked: frozenset[str] = frozenset({"air"}) if revoke_original else frozenset()
+    nodes = (*_membership().nodes, NodeKey("air-alias", _public(KEYS["air"])))
+    with pytest.raises(PeerContractError, match="shares a public key"):
+        _ = _verify_membership(_membership(nodes=nodes, revoked=revoked))
+
+
+@pytest.mark.parametrize("node_id", ["air", "air-alias"])
+def test_retired_key_cannot_reenroll_after_its_record_leaves_the_roster(node_id: str) -> None:
+    original = _verify_membership(_membership())
+    revoked = _verify_membership(
+        _membership(version=2, revoked=frozenset({"air"})), held=original.revision
+    )
+    remaining = tuple(node for node in original.revision.keys if node.node_id != "air")
+    pruned = _verify_membership(_membership(version=3, nodes=remaining), held=revoked.revision)
+    retired = NodeKey("air", _public(KEYS["air"]))
+    assert pruned.revision.retired_keys == frozenset({retired})
+
+    attempted = _membership(version=4, nodes=(*remaining, NodeKey(node_id, retired.public_key)))
+    with pytest.raises(RevokedNodeError, match="retired public key"):
+        _ = _verify_membership(attempted, held=pruned.revision)
+    if node_id != retired.node_id:
+        with pytest.raises(PeerContractError, match="changes the node id"):
+            _ = _verify_membership(
+                _membership(version=4, nodes=attempted.nodes, revoked=frozenset({node_id})),
+                held=pruned.revision,
+            )
+
+    replacement = NodeKey(node_id, _public(KEYS["evil"]))
+    reenrolled = _verify_membership(
+        _membership(version=4, nodes=(*remaining, replacement)), held=pruned.revision
+    )
+    historical = _link(index=0, owner="air", kind=LinkKind.BIRTH, previous=None, signer="air")
+    assert (
+        verify_placement_chain(
+            reenrolled, held=_verified(historical), chain=(historical,)
+        ).owner_node
+        == "air"
+    )
+
+    unsigned = replace(_request(sender="air"), sender_node=node_id)
+    signed = replace(unsigned, signature=KEYS["evil"].sign(unsigned.signing_bytes()))
+    assert _peer(signed, trust=reenrolled).node_id == node_id
+    legacy = replace(unsigned, signature=KEYS["air"].sign(unsigned.signing_bytes()))
+    with pytest.raises(InvalidSignatureError):
+        _ = _peer(legacy, trust=reenrolled)
+
+
+def test_reassignment_cannot_skip_the_key_retirement_boundary() -> None:
+    held = _trust().revision
+    renamed = tuple(
+        replace(node, node_id="air-alias") if node.node_id == "air" else node for node in held.keys
+    )
+    with pytest.raises(RevokedNodeError, match="retired public key"):
+        _ = _verify_membership(_membership(version=2, nodes=renamed), held=held)
 
 
 def test_revoked_or_unknown_head_owner_cannot_be_first_accepted() -> None:
