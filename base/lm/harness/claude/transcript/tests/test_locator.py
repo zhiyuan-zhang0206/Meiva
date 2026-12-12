@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 from dataclasses import fields, replace
 from pathlib import Path
@@ -166,3 +167,59 @@ def test_an_unreadable_record_binds_no_locator(record: Path) -> None:
     assert unread.source is None
     ref = RowRef(0, 1, "x")
     assert bind_locator(unread, ref) is None
+
+
+def _swap_for_link(target: Path, real: Path) -> None:
+    moved = real.with_name(real.name + ".real")
+    _ = target.rename(moved)
+    target.symlink_to(moved)
+
+
+def test_a_trusted_root_alias_binds_and_reads_back(record: Path, tmp_path: Path) -> None:
+    _write(record, _lines()[:5])
+    alias = tmp_path / "alias"
+    alias.symlink_to(record.parents[2])
+    bound = read_claude_turn_record(
+        alias, WORKSPACE, InputAttempt(RecordBinding("b", SESSION, 1), "a", "A"), max_bytes=BUDGET
+    )
+    assert bound.output_row is not None
+    locator = bind_locator(bound, bound.output_row)
+    assert locator is not None
+    assert isinstance(read_located_row(alias, locator, max_bytes=BUDGET), LocatedRow)
+    assert isinstance(read_located_row(record.parents[2], locator, max_bytes=BUDGET), LocatedRow)
+
+
+def test_a_linked_project_or_record_is_refused_on_the_first_read(
+    record: Path, tmp_path: Path
+) -> None:
+    _write(record, _lines()[:5])
+    attempt = InputAttempt(RecordBinding("b", SESSION, 1), "a", "A")
+    linked_file = tmp_path / "file-link"
+    project = project_record_path(linked_file, WORKSPACE, SESSION)
+    project.parent.mkdir(parents=True)
+    project.symlink_to(record)
+    linked_dir = tmp_path / "dir-link"
+    linked_project = project_record_path(linked_dir, WORKSPACE, SESSION)
+    linked_project.parent.parent.mkdir(parents=True)
+    linked_project.parent.symlink_to(record.parent)
+    for home in (linked_file, linked_dir):
+        read = read_claude_turn_record(home, WORKSPACE, attempt, max_bytes=BUDGET)
+        assert read.source is None and read.reconciled.output == Indeterminate("unreadable")
+
+
+def test_a_link_placed_after_binding_is_refused_on_read_back(record: Path) -> None:
+    _, locator = _bound(record, _lines())
+    _swap_for_link(record, record)
+    assert _fetch(record, locator) == LocatorMiss("unreadable")
+    record.unlink()
+    record.with_name(record.name + ".real").rename(record)
+    assert isinstance(_fetch(record, locator), LocatedRow)
+    _swap_for_link(record.parent, record.parent)
+    assert _fetch(record, locator) == LocatorMiss("unreadable")
+
+
+def test_a_special_file_is_refused_without_blocking(record: Path) -> None:
+    os.mkfifo(record)
+    attempt = InputAttempt(RecordBinding("b", SESSION, 1), "a", "A")
+    read = read_claude_turn_record(record.parents[2], WORKSPACE, attempt, max_bytes=BUDGET)
+    assert read.source is None and read.reconciled.output == Indeterminate("unreadable")

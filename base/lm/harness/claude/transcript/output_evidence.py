@@ -316,11 +316,10 @@ def _observe_block(
 def read_claude_turn_record(
     claude_home: Path, workspace: Path, attempt: InputAttempt, *, max_bytes: int
 ) -> ClaudeTurnRecord:
-    path = project_record_path(claude_home, workspace, attempt.binding.session)
-    opened = _open_whole(path, max_bytes)
+    opened = _open_whole(claude_home, workspace, attempt.binding.session, max_bytes)
     if isinstance(opened, Indeterminate):
         return _unread(attempt, opened)
-    data, info = opened
+    data, info, path = opened
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate):
         return _unread(attempt, rows)
@@ -330,7 +329,7 @@ def read_claude_turn_record(
         judged,
         source=RecordSource(
             str(workspace),
-            os.path.realpath(path),
+            path,
             attempt.binding.session,
             info.st_dev,
             info.st_ino,
@@ -339,11 +338,39 @@ def read_claude_turn_record(
     )
 
 
-def _open_whole(path: Path, max_bytes: int) -> tuple[bytes, os.stat_result] | Indeterminate:
+def _record_parts(claude_home: Path, workspace: Path, session: str) -> tuple[str, tuple[str, ...]]:
+    parts = project_record_path(claude_home, workspace, session).relative_to(claude_home).parts
+    if len(parts) != 3 or any(part in ("", ".", "..") or "/" in part for part in parts):
+        raise ValueError("The session does not name one record file")
+    return os.path.realpath(claude_home), parts
+
+
+def _open_record(claude_home: Path, workspace: Path, session: str) -> tuple[int, str]:
+    root, parts = _record_parts(claude_home, workspace, session)
+    opened: list[int] = []
+    try:
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        opened.append(directory)
+        for part in parts[:-1]:
+            directory = os.open(
+                part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory
+            )
+            opened.append(directory)
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        for descriptor in opened:
+            os.close(descriptor)
+    return fd, str(Path(root, *parts))
+
+
+def _open_whole(
+    claude_home: Path, workspace: Path, session: str, max_bytes: int
+) -> tuple[bytes, os.stat_result, str] | Indeterminate:
     if max_bytes <= 0:
         return Indeterminate("over_budget")
     try:
-        with path.open("rb") as handle:
+        fd, path = _open_record(claude_home, workspace, session)
+        with os.fdopen(fd, "rb") as handle:
             before = os.fstat(handle.fileno())
             if not S_ISREG(before.st_mode):
                 return Indeterminate("unreadable")
@@ -351,11 +378,11 @@ def _open_whole(path: Path, max_bytes: int) -> tuple[bytes, os.stat_result] | In
                 return Indeterminate("over_budget")
             data = handle.read(before.st_size)
             after = os.fstat(handle.fileno())
-    except OSError:
+    except (OSError, ValueError):
         return Indeterminate("unreadable")
     if file_signature(before) != file_signature(after) or len(data) != before.st_size:
         return Indeterminate("source_changed")
-    return data, before
+    return data, before, path
 
 
 def _unread(attempt: InputAttempt, why: Indeterminate) -> ClaudeTurnRecord:
@@ -409,10 +436,7 @@ def read_located_row(
         return LocatorMiss("unreadable")
     if ref.end > max_bytes:
         return LocatorMiss("over_budget")
-    path = project_record_path(claude_home, Path(locator.workspace), locator.session)
-    if os.path.realpath(path) != locator.path:
-        return LocatorMiss("wrong_record")
-    data = _prefix(path, locator)
+    data = _prefix(claude_home, locator)
     if isinstance(data, LocatorMiss):
         return data
     if sha256(data).hexdigest() != locator.prefix_sha256:
@@ -428,10 +452,14 @@ def read_located_row(
     return LocatedRow(fields)
 
 
-def _prefix(path: Path, locator: RecordLocator) -> bytes | LocatorMiss:
+def _prefix(claude_home: Path, locator: RecordLocator) -> bytes | LocatorMiss:
     end = locator.ref.end
     try:
-        with path.open("rb") as handle:
+        root, parts = _record_parts(claude_home, Path(locator.workspace), locator.session)
+        if str(Path(root, *parts)) != locator.path:
+            return LocatorMiss("wrong_record")
+        fd, _ = _open_record(claude_home, Path(locator.workspace), locator.session)
+        with os.fdopen(fd, "rb") as handle:
             opened = os.fstat(handle.fileno())
             if not S_ISREG(opened.st_mode):
                 return LocatorMiss("unreadable")
@@ -441,7 +469,7 @@ def _prefix(path: Path, locator: RecordLocator) -> bytes | LocatorMiss:
                 return LocatorMiss("truncated")
             data = handle.read(end)
             closed = os.fstat(handle.fileno())
-    except OSError:
+    except (OSError, ValueError):
         return LocatorMiss("unreadable")
     if len(data) != end or closed.st_size < end or closed.st_ino != locator.inode:
         return LocatorMiss("source_changed")
