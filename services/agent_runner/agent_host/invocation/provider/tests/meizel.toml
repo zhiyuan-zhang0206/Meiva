@@ -1,2 +1,3 @@
 [uses]
+"test_codex_record.py" = []
 "test_owner_turn.py" = []

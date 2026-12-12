@@ -44,7 +44,12 @@ def inspect_codex(
     record = read_record(path, max_bytes=max_bytes, compressed=compressed)
     if isinstance(record, Indeterminate):
         return ReconciledInput(attempt, "unknown", record)
-    rows = record.rows
+    return inspect_codex_rows(record.rows, attempt, receipt=receipt)
+
+
+def inspect_codex_rows(
+    rows: Sequence[RecordRow], attempt: InputAttempt, *, receipt: CodexInputReceipt | None = None
+) -> ReconciledInput:
     threads = [_payload(row).get("id") for row in rows if row.fields.get("type") == "session_meta"]
     if not threads or any(thread != attempt.binding.session for thread in threads):
         return ReconciledInput(attempt, "unknown", Indeterminate("source_changed"))
@@ -142,7 +147,7 @@ def _observe(turn: _Turn, row: RecordRow, anchor: CodexInputReceipt) -> bool:
         if isinstance(native_turn, str) and native_turn:
             return _foreign_event(turn, row, native_turn, anchor.turn_id)
     if turn.started and kind == "response_item":
-        return _observe_response(turn, row, payload)
+        return _observe_response(turn, row, payload, anchor.turn_id)
     if not turn.started or turn.successor_cut is not None:
         return True
     if kind == "event_msg":
@@ -186,8 +191,12 @@ def _foreign_root(
     return None
 
 
-def _observe_response(turn: _Turn, row: RecordRow, payload: Mapping[str, object]) -> bool:
+def _observe_response(
+    turn: _Turn, row: RecordRow, payload: Mapping[str, object], native_turn: str
+) -> bool:
     kind, role = payload.get("type"), payload.get("role")
+    if kind == "message" and _provider_context(payload, native_turn):
+        return not turn.input_seen
     if kind in (
         "function_call",
         "custom_tool_call",
@@ -207,6 +216,22 @@ def _observe_response(turn: _Turn, row: RecordRow, payload: Mapping[str, object]
         turn.unattributed_output = True
         return True
     return kind in ("reasoning", "configuration_update", "additional_tools")
+
+
+def _provider_context(payload: Mapping[str, object], turn: str) -> bool:
+    metadata = payload.get("internal_chat_message_metadata_passthrough")
+    if not is_object_dict(metadata) or metadata.get("turn_id") != turn:
+        return False
+    kinds, role = metadata.get("content_item_kinds"), payload.get("role")
+    provenance = metadata.get("content_item_metadata")
+    harness = {"provenance": {"type": "harness", "hook": False}}
+    if role == "user":
+        return kinds == ["environments.environment_context"] and provenance == [harness]
+    return (
+        role == "developer"
+        and kinds == ["host_skills.instructions", "permissions.instructions"]
+        and provenance == [{"provenance": {"type": "skills"}}, harness]
+    )
 
 
 def _observe_raw_tool(turn: _Turn, kind: str, payload: Mapping[str, object]) -> bool:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import psutil
@@ -62,10 +63,10 @@ async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
     config: OwnerHarnessConfig,
 ) -> None:
     first = await _run(config, "key-1", "first")
-    assert first.status == "completed", first
+    assert first.status == "completed" and first.session_id is not None, first
     one = prove_owner_turn(config.provider_home, config.workspace, first.session_id, "key-1")
     resumed = await _run(config, "key-2", "next", first.session_id)
-    assert resumed.status == "completed", resumed
+    assert resumed.status == "completed" and resumed.session_id is not None, resumed
     two = prove_owner_turn(config.provider_home, config.workspace, resumed.session_id, "key-2")
     assert resumed.session_id == first.session_id
     assert read_owner_reply(config.provider_home, config.workspace, one) == "reply 1: first"
@@ -100,7 +101,7 @@ async def test_live_success_without_record_stop_does_not_prove_completion(
     config: OwnerHarnessConfig,
 ) -> None:
     result = await _run(config, "live-only", "omit transcript stop")
-    assert result.status == "completed", result
+    assert result.status == "completed" and result.session_id is not None, result
     with pytest.raises(RuntimeError, match="closing row"):
         _ = prove_owner_turn(config.provider_home, config.workspace, result.session_id, "live-only")
 
@@ -115,3 +116,23 @@ async def test_cancel_reaps_process_without_admitting_a_result(config: OwnerHarn
     with pytest.raises(asyncio.CancelledError):
         _ = await task
     assert not psutil.pid_exists(int(_launches(config)[0].split()[-1]))
+
+
+async def test_turn_only_passes_configured_authentication_keys(config: OwnerHarnessConfig) -> None:
+    matched = replace(
+        config,
+        environ={
+            **config.environ,
+            "HTTPS_PROXY": "https://fixture.invalid:8443",
+            "ANTHROPIC_API_KEY": "provided-fixture",
+            "ANTHROPIC_AUTH_TOKEN": "provided-fixture",
+            "OPENAI_API_KEY": "provided-fixture",
+            "MEIVA_CLUSTER_SECRET": "provided-fixture",
+        },
+    )
+    result = await _run(matched, "env", "check provider environment")
+    assert result.status == "completed" and result.session_id is not None, result
+    evidence = prove_owner_turn(config.provider_home, config.workspace, result.session_id, "env")
+    assert read_owner_reply(config.provider_home, config.workspace, evidence) == (
+        "explicit proxy and no ambient credentials"
+    )
