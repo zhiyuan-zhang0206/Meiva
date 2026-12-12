@@ -73,6 +73,28 @@ retained for service stop/join. A true stalled turn that cannot unwind retains
 its slot and requires supervisor recovery; backlog recovery does not weaken
 that resource boundary.
 
+## Owner-local external turns
+
+The [owner-local turn executor](../../agent_runner/agent_host/invocation/owner_turn.py)
+uses the existing inbox and the receipt's operation identity. It checks the node's
+committed membership and the Agent's committed owner in the platform SQLite
+transaction before it admits one chat or agent message at a time. The claim commits
+before the provider is called. Timeline readers can see accepted messages while
+they are still waiting for a turn.
+
+The adapter returns a provider session, turn and proof reference. The executor
+commits that result with any user publication, storing a locator in place of the
+reply body. The reader resolves the body from the provider record. After a
+restart or handoff, new work uses the last committed provider binding.
+
+The daemon calls `recover` before starting turns. A surviving running claim
+requires reconciliation and blocks later turns for that Agent. An authorized
+operator can settle it through the executor with independently verified output
+or verified non-submission. Recovery and reconciliation never launch the
+original input again. A transfer freeze blocks admission and permits a claim
+from that generation to settle. The transfer waits for that claim and provider
+resources to drain before taking the SQLite snapshot.
+
 ## Key Dependencies
 - [Root deployment wiring](../../supervision/meiva_root_glue/docs/meiva_root_glue.md) — root probes and supervises the selected service manifest.
 - [Background Services Overview](../services.md) — the upper-level index of grouping and capability distribution
