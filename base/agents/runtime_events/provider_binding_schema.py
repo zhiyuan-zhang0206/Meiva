@@ -58,11 +58,20 @@ _RENAME_LEGACY: Final = (
     "ALTER TABLE provider_record_locators RENAME TO provider_record_locators_v1",
 )
 _COPY_LEGACY: Final = (
-    "INSERT INTO provider_record_bindings SELECT * FROM provider_record_bindings_v1",
-    "INSERT INTO provider_record_parts "
-    "SELECT binding_id,0,floor,sealed_end,seal_anchor,start_anchor FROM provider_record_bindings_v1",
-    "INSERT INTO provider_record_locators "
-    'SELECT binding_id,0,seq,source_key,start,"end",block,anchor FROM provider_record_locators_v1',
+    """INSERT INTO provider_record_bindings
+        (binding_id, agent_id, epoch, harness, session_id, binding_revision, placement_revision,
+         record_revision, floor, sealed_end, seal_anchor, start_anchor)
+        SELECT binding_id, agent_id, epoch, harness, session_id, binding_revision, placement_revision,
+               record_revision, floor, sealed_end, seal_anchor, start_anchor
+        FROM provider_record_bindings_v1""",
+    """INSERT INTO provider_record_parts
+        (binding_id, part_index, floor, sealed_end, seal_anchor, start_anchor)
+        SELECT binding_id, 0, floor, sealed_end, seal_anchor, start_anchor
+        FROM provider_record_bindings_v1""",
+    """INSERT INTO provider_record_locators
+        (binding_id, part_index, seq, source_key, start, "end", block, anchor)
+        SELECT binding_id, 0, seq, source_key, start, "end", block, anchor
+        FROM provider_record_locators_v1""",
     "DROP TABLE provider_record_locators_v1",
     "DROP TABLE provider_record_bindings_v1",
 )
