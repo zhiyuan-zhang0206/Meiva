@@ -31,6 +31,7 @@ __all__ = [
     "WrongTargetError",
     "accept_and_wake",
     "decide_inbound",
+    "inbox_operation_id",
     "request_digest",
     "require_inbound_authority",
 ]
@@ -91,6 +92,14 @@ def request_digest(request: InboundRequest) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def inbox_operation_id(agent: uuid.UUID, principal: OriginPrincipal, key: OperationKey) -> str:
+    identity = json.dumps(
+        ["meiva.inbox-operation.v1", str(agent), principal.value, key.value],
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(identity.encode("ascii")).hexdigest()
+
+
 @dataclass(frozen=True, slots=True)
 class DeliveryReceipt:
     agent: uuid.UUID
@@ -99,6 +108,10 @@ class DeliveryReceipt:
     operation_key: OperationKey
     digest: str
     inbox_id: int
+
+    @property
+    def inbox_operation_id(self) -> str:
+        return inbox_operation_id(self.agent, self.principal, self.operation_key)
 
 
 @dataclass(frozen=True, slots=True)
