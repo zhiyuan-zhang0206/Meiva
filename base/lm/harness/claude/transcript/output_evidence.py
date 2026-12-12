@@ -11,6 +11,7 @@ from typing import Literal
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
+from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session.evidence.entries import output_key
 from base.lm.harness.session.evidence.model import (
     Indeterminate,
@@ -22,9 +23,9 @@ from base.lm.harness.session.evidence.model import (
 )
 from base.lm.harness.session.evidence.record import (
     RecordRow,
+    file_signature,
     json_object,
     jsonl_rows,
-    read_bytes,
     read_record,
 )
 from base.lm.harness.session.transcript.entries import Anomaly, AnyEntry, HumanInput, TurnEnd
@@ -41,6 +42,7 @@ class RowRef:
 
 @dataclass(frozen=True, slots=True)
 class RecordSource:
+    workspace: str
     path: str
     session: str
     device: int
@@ -312,39 +314,48 @@ def _observe_block(
 
 
 def read_claude_turn_record(
-    path: Path | None, attempt: InputAttempt, *, max_bytes: int
+    claude_home: Path, workspace: Path, attempt: InputAttempt, *, max_bytes: int
 ) -> ClaudeTurnRecord:
-    unknown = Indeterminate("unreadable")
-    if path is None:
-        return _unread(attempt, unknown)
-    try:
-        before = path.stat()
-    except OSError:
-        return _unread(attempt, unknown)
-    data = read_bytes(path, max_bytes)
-    if isinstance(data, Indeterminate):
-        return _unread(attempt, data)
+    path = project_record_path(claude_home, workspace, attempt.binding.session)
+    opened = _open_whole(path, max_bytes)
+    if isinstance(opened, Indeterminate):
+        return _unread(attempt, opened)
+    data, info = opened
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate):
         return _unread(attempt, rows)
-    try:
-        after = path.stat()
-    except OSError:
-        return _unread(attempt, unknown)
-    if (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino):
-        return _unread(attempt, Indeterminate("source_changed"))
     judged = _judge(rows, attempt)
     refs = (judged.input_row, judged.output_row, judged.cut_row)
     return replace(
         judged,
         source=RecordSource(
+            str(workspace),
             os.path.realpath(path),
             attempt.binding.session,
-            before.st_dev,
-            before.st_ino,
+            info.st_dev,
+            info.st_ino,
             {ref.end: sha256(data[: ref.end]).hexdigest() for ref in refs if ref is not None},
         ),
     )
+
+
+def _open_whole(path: Path, max_bytes: int) -> tuple[bytes, os.stat_result] | Indeterminate:
+    if max_bytes <= 0:
+        return Indeterminate("over_budget")
+    try:
+        with path.open("rb") as handle:
+            before = os.fstat(handle.fileno())
+            if not S_ISREG(before.st_mode):
+                return Indeterminate("unreadable")
+            if before.st_size > max_bytes:
+                return Indeterminate("over_budget")
+            data = handle.read(before.st_size)
+            after = os.fstat(handle.fileno())
+    except OSError:
+        return Indeterminate("unreadable")
+    if file_signature(before) != file_signature(after) or len(data) != before.st_size:
+        return Indeterminate("source_changed")
+    return data, before
 
 
 def _unread(attempt: InputAttempt, why: Indeterminate) -> ClaudeTurnRecord:
@@ -378,48 +389,41 @@ class LocatorMiss:
     ]
 
 
-def bind_locator(record: ClaudeTurnRecord, ref: RowRef, workspace: str) -> RecordLocator | None:
+def bind_locator(record: ClaudeTurnRecord, ref: RowRef) -> RecordLocator | None:
     source = record.source
-    digest = source.prefix_sha256.get(ref.end) if source else None
-    if (
-        source is None
-        or digest is None
-        or ref not in (record.input_row, record.output_row, record.cut_row)
-    ):
+    if source is None or ref not in (record.input_row, record.output_row, record.cut_row):
+        return None
+    digest = source.prefix_sha256.get(ref.end)
+    if digest is None:
         return None
     return RecordLocator(
-        workspace, source.session, source.path, source.device, source.inode, ref, digest
+        source.workspace, source.session, source.path, source.device, source.inode, ref, digest
     )
 
 
 def read_located_row(
-    path: Path, locator: RecordLocator, *, max_bytes: int
+    claude_home: Path, locator: RecordLocator, *, max_bytes: int
 ) -> LocatedRow | LocatorMiss:
     ref = locator.ref
-    if os.path.realpath(path) != locator.path:
-        return LocatorMiss("wrong_record")
+    if not 0 <= ref.offset < ref.end:
+        return LocatorMiss("unreadable")
     if ref.end > max_bytes:
         return LocatorMiss("over_budget")
+    path = project_record_path(claude_home, Path(locator.workspace), locator.session)
+    if os.path.realpath(path) != locator.path:
+        return LocatorMiss("wrong_record")
     data = _prefix(path, locator)
     if isinstance(data, LocatorMiss):
         return data
     if sha256(data).hexdigest() != locator.prefix_sha256:
         return LocatorMiss("replaced")
-    if (
-        not 0 <= ref.offset < ref.end
-        or (ref.offset > 0 and data[ref.offset - 1 : ref.offset] != b"\n")
-        or data[ref.end - 1 :] != b"\n"
-    ):
+    if (ref.offset > 0 and data[ref.offset - 1 : ref.offset] != b"\n") or not data.endswith(b"\n"):
         return LocatorMiss("replaced")
     try:
         fields = json_object(data[ref.offset :])
     except (ValueError, RecursionError):
         return LocatorMiss("unreadable")
-    if (
-        fields.get("uuid") != ref.uuid
-        or fields.get("sessionId") != locator.session
-        or fields.get("cwd") != locator.workspace
-    ):
+    if fields.get("uuid") != ref.uuid or fields.get("sessionId") != locator.session:
         return LocatorMiss("wrong_record")
     return LocatedRow(fields)
 

@@ -58,17 +58,22 @@ resumed read of the same record keeps the offsets of earlier rows. Rows of an
 earlier turn that appear after its successor input, and a trailing half row,
 leave the verdict indeterminate.
 
-A `RecordLocator` is bound only from the turn record whose single read produced
-a row reference (`bind_locator`): that read also records the resolved file path,
-its device and inode, and the digest of every byte up to the row's end. A
-reference that the record did not name binds nothing. Reading back resolves the
-caller's path first (another path is `wrong_record`, with no read), then reads
-only the bytes up to the row's end, so later appends, a half tail row or a long
-tail neither evict the row nor change the answer. A shorter file is `truncated`;
-another file at the path, or other bytes before the row's end, is `replaced`;
-a row of another session or workspace is `wrong_record`. A miss carries no text.
-The inode identifies the file on this machine only; rebinding after a move to
-another machine is a trusted importer's decision, not this reader's.
+The Claude turn record opens only the file the trusted binding names: the
+Claude home, the workspace and the session give
+`<home>/projects/<workspace slug>/<session>.jsonl`, and a record under another
+name or project is never read. The bytes, the device and inode, and the digest
+of every byte up to each named row's end come from one descriptor, so the file
+identity and the content are the same read. A `RecordLocator` is bound only from
+that record (`bind_locator`); a reference the record did not name binds nothing.
+Reading back resolves the same path from the Claude home and the locator's
+workspace and session (a different resolved path is `wrong_record`, with no
+read), rejects a corrupt range before any read, and reads only the bytes up to
+the row's end, so later appends, a half tail row or a long tail neither evict the
+row nor change the answer. A shorter file is `truncated`; another file at the
+path, or other bytes before the row's end, is `replaced`; a row of another
+session is `wrong_record`. A miss carries no text. The inode identifies the file
+on this machine only; rebinding after a move to another machine is a trusted
+importer's decision, not this reader's.
 
 A persisted-undelivered result supplies the original attempt for adoption.
 The continuation model validates an ordered, frozen cohort, a distinct stdin
