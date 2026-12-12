@@ -1,0 +1,11 @@
+# Durable read-state acceptance belongs to the ingress node
+
+The ingress node can commit acceptance while the target owner is unreachable. That
+commit authorizes a queued response. The target's own durable acknowledgement will
+establish delivery once the dispatcher and acknowledgement boundary are connected.
+
+The queue checks the signed ingress grant against committed membership before
+any lookup, under the same node gate and transaction. Routing information can
+change during a transfer, so the key binds the principal to the agent UUID and
+canonical command. A retry can seek the current owner without changing the command
+or generating another queue record.

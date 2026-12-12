@@ -38,6 +38,11 @@ from base.cluster.authority.peer_contract.trust import (
     PeerRequest,
     authenticate_peer,
 )
+from base.cluster.authority.peer_contract.user_origin import (
+    AuthorizedUserOrigin,
+    UserOriginScopeError,
+    verify_user_origin,
+)
 from base.daemon.schedules.occurrence import (
     ClaimStoreResult,
     CustodyGate,
@@ -58,6 +63,13 @@ from base.daemon.schedules.sqlite_store import (
     update_occurrence,
 )
 from base.db.sqlite.write import write_transaction
+
+from .owner_outbox import (
+    PendingPublicationReadState,
+    QueuedPublicationReadState,
+    enqueue_read_state,
+    read_pending,
+)
 
 
 class _PeerInbound(BaseModel):
@@ -92,6 +104,31 @@ class OwnerLocalWrites:
         with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
             self.node.membership.create_schema(conn)
             self.node.membership.append(conn, document)
+
+    def enqueue_publication_read_state(
+        self, proof: AuthorizedUserOrigin
+    ) -> QueuedPublicationReadState:
+        request = proof.request
+        if request.ingress_node != self.node.local_node:
+            raise UserOriginScopeError("outbox commands must originate at this node")
+        with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
+            trust = self._committed_trust(conn)
+            verified = verify_user_origin(
+                trust,
+                request,
+                local_node=request.audience_node,
+                target_agent=request.target_agent,
+                action=request.action,
+                body=proof.body,
+            )
+            return enqueue_read_state(conn, verified)
+
+    def pending_publication_read_state(
+        self, *, after_id: int = 0, limit: int
+    ) -> list[PendingPublicationReadState]:
+        with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
+            _ = self._committed_trust(conn).require_user_read_state_ingress(self.node.local_node)
+            return read_pending(conn, after_id=after_id, limit=limit)
 
     def activate(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
         with self.node.commit_gate:
@@ -238,7 +275,10 @@ class OwnerLocalWrites:
 
     def _read_trust(self) -> ClusterTrust:
         with self._transaction(self.node.node_database) as conn:
-            trust = self.node.membership.read(conn)
+            return self._committed_trust(conn)
+
+    def _committed_trust(self, conn: Connection) -> ClusterTrust:
+        trust = self.node.membership.read(conn)
         if trust is None:
             raise NotCurrentOwnerError("signed node membership has not been installed")
         _ = trust.require_active(self.node.local_node)
