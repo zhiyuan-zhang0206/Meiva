@@ -7,7 +7,7 @@ import { useCallback, useMemo, useState } from "react";
 
 import { useApi } from "@/lib/transport/transport-context";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
-import { AGENTS_QUERY_KEY, AGENT_DIRECTORY_QUERY_KEY } from "@/lib/fold/agents";
+import { AGENTS_QUERY_KEY, AGENT_DETAIL_QUERY_KEY, AGENT_DIRECTORY_QUERY_KEY } from "@/lib/fold/agents";
 import { inspectLiveQueryKey } from "@/lib/inspector/inspector-queries";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { errMsg } from "@/lib/contracts/errors";
@@ -24,12 +24,13 @@ import { SidebarHeader } from "./header";
 import { SearchOverlay } from "./search-overlay";
 import { SidebarIconButton } from "./icon-button";
 import { SpawnPopover } from "./spawn-popover";
-import type { DesktopProps, MobileProps, Props } from "./types";
+import type { DesktopProps, ManualUnreadCommand, MobileProps, Props } from "./types";
 import { FLEX, FLEX_COL, ICON_SIZE_CLASS } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
 export function AgentSidebar(props: Props) {
   const client = useApi();
+  const t = useTranslations("agentRow");
   // R4 layer 4: one responsive mechanism — breakpoint + conditional render.
   // The desktop rail and the mobile drawer are mutually exclusive surfaces;
   // only the active one mounts (the old always-mounted pair hid the inactive
@@ -59,7 +60,7 @@ export function AgentSidebar(props: Props) {
   const openSearch = useCallback(() => setSearchOpen(true), []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
 
-  const { agents, pendingActions, pendingSpawnCount } = props;
+  const { agents, pendingActions, pendingSpawnCount, writeManualUnread } = props;
 
   const sidebarOpen = isNarrow ? mobileSidebarOpen : !collapsed;
   // meiva:note
@@ -81,7 +82,7 @@ export function AgentSidebar(props: Props) {
   }, [agents, pages]);
 
   // Mobile: auto-close the drawer after selecting an agent.
-  const handleSelect = useCallback(
+  const selectAgent = useCallback(
     (id: number) => {
       setActiveId(id);
       setMobileSidebarOpen(false);
@@ -89,9 +90,31 @@ export function AgentSidebar(props: Props) {
     [setActiveId, setMobileSidebarOpen],
   );
 
+  const updateManualUnread = useCallback(async (id: number, command: ManualUnreadCommand) => {
+    if (!writeManualUnread) return;
+    try {
+      await writeManualUnread(id, command);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: AGENT_DIRECTORY_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: [...AGENT_DETAIL_QUERY_KEY, id] }),
+      ]);
+    } catch {
+      showToast(t(command.action === "mark" ? "markUnreadFailed" : "clearUnreadFailed"));
+    }
+  }, [queryClient, showToast, t, writeManualUnread]);
+
+  const handleSelect = useCallback((agent: AgentRow) => {
+    selectAgent(agent.agent_id);
+    if (agent.manualUnreadRevision != null) {
+      void updateManualUnread(agent.agent_id, { action: "clear", observedRevision: agent.manualUnreadRevision });
+    }
+  }, [selectAgent, updateManualUnread]);
+
+  const markUnread = writeManualUnread ? (id: number) => updateManualUnread(id, { action: "mark" }) : undefined;
   const { setOpen: setInspectorOpen } = useInspectorOpen();
   const onInspect: NonNullable<DesktopProps["onInspect"]> = (id, section) => {
-    handleSelect(id);
+    selectAgent(id);
     void queryClient.invalidateQueries({ queryKey: inspectLiveQueryKey(id) });
     useStore.getState().setInspectorFocus({ agentId: id, section });
     setInspectorOpen(true);
@@ -120,6 +143,7 @@ export function AgentSidebar(props: Props) {
         directory={directory}
         activeId={activeId}
         onSelect={handleSelect}
+        onMarkUnread={markUnread}
         onInspect={onInspect}
         onVisibility={props.onVisibility}
         onSpawn={props.onSpawn}
@@ -142,6 +166,7 @@ export function AgentSidebar(props: Props) {
         directory={directory}
         activeId={activeId}
         onSelect={handleSelect}
+        onMarkUnread={markUnread}
         onInspect={onInspect}
         onVisibility={props.onVisibility}
         onSpawn={props.onSpawn}

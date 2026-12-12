@@ -17,6 +17,12 @@ describe("agentAttention", () => {
     expect(agentAttention({ has_pending_question: true, has_unread_user_messages: true }, false)).toBe("question");
   });
 
+  it("shows manual unread on an already open conversation with no unseen deliveries", () => {
+    expect(agentAttention({ ...quiet, manualUnreadRevision: "8" }, true)).toBe("manual_unread");
+    expect(agentAttention({ ...quiet, manualUnreadRevision: null }, true)).toBeNull();
+    expect(agentAttention({ ...quiet, manualUnreadRevision: "8", has_pending_question: true }, true)).toBe("question");
+  });
+
   it("hides the dot of the conversation being read, never the question", () => {
     expect(agentAttention({ ...quiet, has_unread_user_messages: true }, true)).toBeNull();
     expect(agentAttention({ has_pending_question: true, has_unread_user_messages: true }, true)).toBe("question");

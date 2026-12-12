@@ -88,6 +88,7 @@ export type AgentRow = Omit<
   "observation" | "display_to_user" | AgentActivityCount
 > & Partial<Pick<WireAgentCard, AgentActivityCount>> & {
   readonly display_to_user?: boolean;
+  readonly manualUnreadRevision?: string | null;
   readonly observation?: WireAgentCard["observation"] | null;
 };
 
