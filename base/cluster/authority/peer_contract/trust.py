@@ -275,6 +275,7 @@ class AuthenticatedPeer:
     generation: int
     action: str
     body_digest: str
+    body: bytes = field(repr=False)
     _verified: InitVar[object]
 
     def __post_init__(self, _verified: object) -> None:
@@ -295,6 +296,7 @@ def authenticate_peer(
         raise PeerContractError("request is addressed to another node or action")
     if type(request.generation) is not int or request.generation < 0:
         raise PeerContractError("request origin generation must be a nonnegative integer")
+    body = bytes(body)
     if request.body_digest != body_digest(body):
         raise InvalidSignatureError("body does not match the signed digest")
     key = trust.require_active(request.sender_node)
@@ -307,5 +309,6 @@ def authenticate_peer(
         generation=request.generation,
         action=request.action,
         body_digest=request.body_digest,
+        body=body,
         _verified=_VERIFIED,
     )
