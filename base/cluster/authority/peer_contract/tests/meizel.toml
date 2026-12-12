@@ -2,3 +2,4 @@
 "signing.py" = []
 "test_peer_contract.py" = ["signing.py"]
 "test_stores.py" = ["signing.py"]
+"test_user_origin.py" = ["signing.py"]

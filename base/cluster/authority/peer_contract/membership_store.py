@@ -29,6 +29,7 @@ class _SignedMembership(TypedDict):
     previous: str | None
     nodes: list[tuple[str, str]]
     revoked: list[str]
+    user_read_state_ingress: list[str]
 
 
 _SIGNED_MEMBERSHIP = TypeAdapter(_SignedMembership)
@@ -121,6 +122,7 @@ class MembershipLog:
             previous_digest=signed["previous"],
             nodes=tuple(NodeKey(node, bytes.fromhex(key)) for node, key in signed["nodes"]),
             revoked=frozenset(signed["revoked"]),
+            user_read_state_ingress=frozenset(signed["user_read_state_ingress"]),
             signature=signature,
         )
         held = None if current is None else current.revision
