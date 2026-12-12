@@ -16,11 +16,8 @@ from base.agents.inbox.owner_write import (
     PrincipalNotAuthorizedError,
     StaleOwnerRouteError,
     UnprovenFutureRouteError,
-    WriteConnectionRejectedError,
     WrongTargetError,
     accept_and_wake,
-    verify_sqlite_version,
-    verify_write_connection,
 )
 from base.agents.inbox.tests.fake_owner_writer import FakeOwnerInboxWriter, RecordingWake
 from base.agents.incarnation.identity import InvalidAgentIdentityError
@@ -117,25 +114,6 @@ def test_commit_precedes_wake_and_replay_wakes_again() -> None:
     _ = accept_and_wake(writer, wake, _request())
     _ = accept_and_wake(writer, wake, _request())
     assert writer.log == ["commit", "wake", "replay", "wake"]
-
-
-def test_sqlite_version_floor() -> None:
-    verify_sqlite_version((3, 51, 3))
-    verify_sqlite_version((3, 55, 0))
-    with pytest.raises(WriteConnectionRejectedError):
-        verify_sqlite_version((3, 50, 4))
-
-
-def test_write_connection_readback_is_enforced_per_platform() -> None:
-    linux = {"journal_mode": "wal", "synchronous": 2}
-    verify_write_connection(linux, darwin=False)
-    with pytest.raises(WriteConnectionRejectedError):
-        verify_write_connection(linux, darwin=True)
-    verify_write_connection({**linux, "fullfsync": 1, "checkpoint_fullfsync": 1}, darwin=True)
-    with pytest.raises(WriteConnectionRejectedError):
-        verify_write_connection({"journal_mode": "delete", "synchronous": 2}, darwin=False)
-    with pytest.raises(WriteConnectionRejectedError):
-        verify_write_connection({"journal_mode": "wal", "synchronous": 1}, darwin=False)
 
 
 def test_relinquished_source_redirects_even_for_a_stored_receipt() -> None:

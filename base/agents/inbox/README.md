@@ -79,7 +79,3 @@ receipt visible in one local transaction, wakes the scheduler, then answers with
   generation or status.
 - **Wake order**: commit, then wake, then answer. A replay wakes again, so a crash between an
   earlier commit and its wake cannot strand the inbound.
-- **Write connections**: `fullfsync`, `checkpoint_fullfsync` and `synchronous` are per-connection
-  settings. One factory sets each pragma, reads it back and rejects a connection on any
-  difference (`verify_write_connection`). The linked SQLite must be at least
-  `MIN_SQLITE_VERSION` (`verify_sqlite_version`). No other code opens a write connection.

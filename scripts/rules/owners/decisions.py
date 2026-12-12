@@ -98,6 +98,45 @@ class _DialBindings:
         )
 
 
+_SQLITE_MODULES = {"sqlite3", "sqlite3.dbapi2", "aiosqlite", "aiosqlite.core"}
+
+
+def _sqlite_module_names(node: ast.Import | ast.ImportFrom) -> set[str]:
+    if isinstance(node, ast.Import):
+        names = {a.asname or a.name for a in node.names if a.name in _SQLITE_MODULES}
+        names.update({name.split(".")[0] for name in names if "." in name})
+        return names
+    if node.level:
+        return set()
+    return {a.asname or a.name for a in node.names if f"{node.module}.{a.name}" in _SQLITE_MODULES}
+
+
+def _imports_sqlite_opener(node: ast.ImportFrom) -> bool:
+    return (
+        node.level == 0
+        and node.module in _SQLITE_MODULES
+        and any(a.name in {"connect", "*"} for a in node.names)
+    )
+
+
+def _sqlite_connections(tree: ast.Module, _roots: tuple[str, ...]) -> list[int]:
+    imports = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+    module_names = {name for node in imports for name in _sqlite_module_names(node)}
+    lines = {
+        node.lineno
+        for node in imports
+        if isinstance(node, ast.ImportFrom) and _imports_sqlite_opener(node)
+    }
+    lines.update(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr == "connect"
+        and ast.unparse(node.value) in module_names
+    )
+    return sorted(lines)
+
+
 def _unsubscript(node: ast.expr) -> ast.expr:
     return node.value if isinstance(node, ast.Subscript) else node
 
@@ -166,6 +205,7 @@ def decision_table(policy: allowances.Policy) -> dict[str, Decision]:
     owners = frozenset(policy.names("single-owner", "postgres-dial-owners"))
     return {
         **_runtime_state_decisions(policy),
+        **_sqlite_owner_decision(policy),
         "postgres-dial": Decision(
             owners=owners,
             find=_postgres_dials,
@@ -176,6 +216,21 @@ def decision_table(policy: allowances.Policy) -> dict[str, Decision]:
             ),
             why=_POSTGRES_DIAL_WHY,
             allowed=policy.reasons("single-owner", "postgres-dial"),
+        ),
+    }
+
+
+def _sqlite_owner_decision(policy: allowances.Policy) -> dict[str, Decision]:
+    owners = _state_owners(policy, "sqlite-connect-owners")
+    if not owners:
+        return {}
+    return {
+        "sqlite-connect": Decision(
+            owners=owners,
+            find=_sqlite_connections,
+            fix="open platform SQLite transactions through base/db/sqlite/write.py",
+            why="all authority database writers must validate durability and share transaction control",
+            allowed=policy.reasons("single-owner", "sqlite-connect"),
         ),
     }
 
