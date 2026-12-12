@@ -11,12 +11,14 @@ from base.host.boundary.untyped import object_of, object_sequence
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS publication_read_outbox (
     id INTEGER PRIMARY KEY,
+    cluster_id TEXT NOT NULL,
+    ingress_node TEXT NOT NULL,
     principal TEXT NOT NULL,
     operation_key TEXT NOT NULL,
     target_agent TEXT NOT NULL,
     action TEXT NOT NULL,
     body BLOB NOT NULL,
-    UNIQUE (principal, operation_key)
+    UNIQUE (cluster_id, ingress_node, principal, operation_key)
 ) STRICT
 """
 
@@ -48,14 +50,15 @@ def enqueue_read_state(conn: Connection, proof: AuthorizedUserOrigin) -> QueuedP
     target = parse_agent_uuid(request.target_agent)
     principal = proof.principal
     key = request.operation_key
+    scope = (request.cluster_id, request.ingress_node)
     command = (str(target), ReadStateAction(request.action).value, proof.body)
     _install_schema(conn)
     existing = conn.execute(
         """
         SELECT id, target_agent, action, body FROM publication_read_outbox
-        WHERE principal = ? AND operation_key = ?
+        WHERE cluster_id = ? AND ingress_node = ? AND principal = ? AND operation_key = ?
         """,
-        (principal, key),
+        (*scope, principal, key),
     )
     match object_of(existing.fetchone):
         case (int() as queue_id, str() as target_value, str() as action, bytes() as body):
@@ -65,11 +68,11 @@ def enqueue_read_state(conn: Connection, proof: AuthorizedUserOrigin) -> QueuedP
             inserted = conn.execute(
                 """
                 INSERT INTO publication_read_outbox
-                    (principal, operation_key, target_agent, action, body)
-                VALUES (?, ?, ?, ?, ?)
+                    (cluster_id, ingress_node, principal, operation_key, target_agent, action, body)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """,
-                (principal, key, *command),
+                (*scope, principal, key, *command),
             )
             match object_of(inserted.fetchone):
                 case (int() as queue_id,):
@@ -82,7 +85,7 @@ def enqueue_read_state(conn: Connection, proof: AuthorizedUserOrigin) -> QueuedP
 
 
 def read_pending(
-    conn: Connection, *, after_id: int, limit: int
+    conn: Connection, *, cluster_id: str, ingress_node: str, after_id: int, limit: int
 ) -> list[PendingPublicationReadState]:
     if after_id < 0 or limit <= 0:
         raise ValueError("invalid read-state outbox page")
@@ -90,9 +93,11 @@ def read_pending(
     query = conn.execute(
         """
         SELECT id, principal, operation_key, target_agent, action, body
-        FROM publication_read_outbox WHERE id > ? ORDER BY id LIMIT ?
+        FROM publication_read_outbox
+        WHERE cluster_id = ? AND ingress_node = ? AND id > ?
+        ORDER BY id LIMIT ?
         """,
-        (after_id, limit),
+        (cluster_id, ingress_node, after_id, limit),
     )
     pending: list[PendingPublicationReadState] = []
     for row in object_sequence(query.fetchall()):

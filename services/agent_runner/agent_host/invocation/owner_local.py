@@ -127,8 +127,15 @@ class OwnerLocalWrites:
         self, *, after_id: int = 0, limit: int
     ) -> list[PendingPublicationReadState]:
         with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
-            _ = self._committed_trust(conn).require_user_read_state_ingress(self.node.local_node)
-            return read_pending(conn, after_id=after_id, limit=limit)
+            trust = self._committed_trust(conn)
+            _ = trust.require_user_read_state_ingress(self.node.local_node)
+            return read_pending(
+                conn,
+                cluster_id=trust.cluster_id,
+                ingress_node=self.node.local_node,
+                after_id=after_id,
+                limit=limit,
+            )
 
     def activate(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
         with self.node.commit_gate:

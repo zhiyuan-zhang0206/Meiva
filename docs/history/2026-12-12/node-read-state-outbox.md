@@ -9,3 +9,7 @@ any lookup, under the same node gate and transaction. Routing information can
 change during a transfer, so the key binds the principal to the agent UUID and
 canonical command. A retry can seek the current owner without changing the command
 or generating another queue record.
+
+Each durable command stays in its issuing cluster and ingress scope. If an
+existing database is reopened under a different enrollment, that identity cannot
+read or re-sign commands accepted by the old ingress.

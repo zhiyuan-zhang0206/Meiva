@@ -149,3 +149,15 @@ def test_failed_commit_never_returns_queued(
     assert writes.pending_publication_read_state(limit=10) == []
     delivered_to_queue = writes.enqueue_publication_read_state(proof)
     assert writes.pending_publication_read_state(limit=10)[0].receipt == delivered_to_queue
+
+
+def test_existing_queue_cannot_be_resigned_after_reprovisioning(tmp_path: Path) -> None:
+    writes, trust = _writer(tmp_path)
+    first = writes.enqueue_publication_read_state(_proof(trust))
+    reprovisioned = replace(writes, node=replace(writes.node, local_node="air"))
+    assert reprovisioned.pending_publication_read_state(limit=10) == []
+    second = reprovisioned.enqueue_publication_read_state(_proof(trust, ingress="air"))
+    assert second.queue_id != first.queue_id
+    assert [pending.receipt for pending in writes.pending_publication_read_state(limit=10)] == [
+        first
+    ]
