@@ -1,0 +1,15 @@
+# Publication delivery
+
+`sqlite_store.py` is the per-agent SQLite `agent_publications` ledger. Every function takes the
+connection of the caller's already-open write transaction (`base.db.sqlite.write.write_transaction`);
+it opens no connection and checks no authority.
+
+- Row classes: reference (`runtime_source_key` bytes(32), no content, mode naive/prefix), inline
+  (content, any mode including `sdk`), absent (neither; import only, keeps its id).
+- `latest_publication_id` is the real `MAX(id)` over all classes (AdvanceSeen and import bound).
+- `import_publications` keeps legacy ids. The whole batch is prechecked (strict runtime types,
+  valid UTC offset, `PublishMessage` content and suggestion rules, id range `1..2**63-1`, id and key
+  conflicts inside the batch and the database) before any write, so a conflict or data error writes
+  nothing and moves no sequence. A real SQL failure propagates unchanged and must leave the caller's
+  write transaction, which rolls back as a whole; never catch it inside that transaction and commit.
+- The Postgres maximum id imports; later appends raise `PublicationIdExhaustedError` before any write.
