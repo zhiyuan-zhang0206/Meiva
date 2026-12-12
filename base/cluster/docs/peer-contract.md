@@ -1,6 +1,6 @@
 # Signed placement and owner authority
 
-`base/cluster/authority/peer_contract/` defines the data and pure decisions for
+`base/cluster/authority/peer_contract/` defines the decisions and durable record formats for
 runner-local authority (pull request #9684). The runtime supplies parsed input,
 the pinned operator key, and the latest committed membership and agent state.
 `ed25519.verify_ed25519` is the production signature verifier.
@@ -86,7 +86,37 @@ local principal admission policy.
 The trust boundary is the runtime path from parsing untrusted input through
 verification to the guarded local transaction. It carries the verified action
 and body into that same operation and supplies current persisted state. Python
-data types help trusted code keep these roles distinct. At this stage the
-module defines the pure interface. The database and transport wiring belong to
-the runner transfer and inbox implementation. UUIDv7 validation belongs to
+data types help trusted code keep these roles distinct. UUIDv7 validation belongs to
 the agent identity boundary in `base/agents/incarnation/identity.py`.
+
+## SQLite store interfaces
+
+The node database's `MembershipLog` pins the operator key and the canonical
+digest of version 1. It appends the exact signed payload and signature under
+the cluster and version. `read` replays the signed history and checks the
+stored metadata against it. The daemon reads from a fresh transaction after
+commit before publishing the revision. A missing version or invalid signature
+blocks advancement.
+
+The agent database's `AgentAuthorityStore` binds one local file to the cluster
+and agent UUID at schema creation. It stores each accepted placement link's
+signed payload and signature and keeps one authority row pointing at the
+current generation. `read` returns the prefix and decodes the status with
+`AuthorityStatus`. Activation, supersession and freeze run on the same
+connection as the authority read. Ordinary transfer freeze requires an active
+source. The previous owner retains the relinquished state for redirects.
+The handoff transaction commits accepted links and the authority row together.
+
+The caller obtains both write connections through
+`base.db.sqlite.write.write_transaction`. Store methods take the connection
+and leave commit and rollback to that factory. The target store reads authority
+on the same connection as its receipt or occurrence query. The daemon's
+commit gate serializes publication of node membership and the sender's accepted
+placement with receiving operations that depend on those facts. The gate
+covers the target commit. Network catch-up takes place outside the gate.
+
+The receiving route calls `authorize_agent_request` with its locally assigned
+action and the raw request body. It decodes `proof.peer.body`, the same
+immutable bytes that were verified, and uses the returned principal for local
+admission. Runtime membership fetch, publication, and inbox/occurrence adapters
+compose these interfaces at their entry points.

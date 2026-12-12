@@ -1,0 +1,155 @@
+# meiva:link base/cluster/docs/peer-contract.md
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from sqlite3 import Connection
+from uuid import UUID
+
+from base.cluster.authority.peer_contract.authority import (
+    AuthorityState,
+    AuthorityStatus,
+    AuthorityUpdate,
+    activate_authority,
+    freeze_authority,
+    observe_supersession,
+)
+from base.cluster.authority.peer_contract.placement import PlacementLink, PlacementPrefix
+from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
+from base.host.boundary.untyped import object_of, object_sequence
+
+__all__ = ["AgentAuthorityStore"]
+
+
+@dataclass(frozen=True, slots=True)
+class AgentAuthorityStore:
+    cluster_id: str
+    agent: UUID
+
+    def create_schema(self, connection: Connection) -> None:
+        self._require_transaction(connection)
+        _ = connection.execute("""
+            CREATE TABLE IF NOT EXISTS placement_link (
+                generation INTEGER PRIMARY KEY CHECK (generation >= 0),
+                digest TEXT NOT NULL,
+                owner_node TEXT NOT NULL,
+                payload BLOB NOT NULL,
+                signature BLOB NOT NULL
+            ) STRICT
+        """)
+        _ = connection.execute("""
+            CREATE TABLE IF NOT EXISTS owner_authority (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                cluster_id TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                generation INTEGER REFERENCES placement_link(generation),
+                status TEXT,
+                CHECK ((generation IS NULL) = (status IS NULL))
+            ) STRICT
+        """)
+        _ = connection.execute(
+            "INSERT OR IGNORE INTO owner_authority (singleton, cluster_id, agent) VALUES (1, ?, ?)",
+            (self.cluster_id, str(self.agent)),
+        )
+        _ = self.read(connection)
+
+    def read(self, connection: Connection) -> AuthorityState:
+        self._require_transaction(connection)
+        row = connection.execute(
+            "SELECT cluster_id, agent, generation, status FROM owner_authority WHERE singleton = 1"
+        )
+        match object_of(row.fetchone):
+            case (
+                str() as cluster_id,
+                str() as agent,
+                (int() | None) as generation,
+                (str() | None) as status,
+            ):
+                if (cluster_id, agent) != (self.cluster_id, str(self.agent)):
+                    raise PeerContractError("agent authority database belongs to another scope")
+            case _:
+                raise PeerContractError("agent authority scope is missing or malformed")
+
+        owner_node, digests = self._read_prefix(connection)
+        prefix = PlacementPrefix(self.cluster_id, self.agent, owner_node, digests)
+        if generation is None and status is None and not digests:
+            return AuthorityState(prefix)
+        if (
+            type(generation) is not int
+            or generation != prefix.generation
+            or not isinstance(status, str)
+        ):
+            raise PeerContractError("authority row does not match the accepted placement head")
+        return AuthorityState(prefix, AuthorityStatus(status))
+
+    def activate(
+        self,
+        connection: Connection,
+        *,
+        trust: ClusterTrust,
+        local_node: str,
+        chain: Sequence[PlacementLink],
+    ) -> None:
+        current = self.read(connection)
+        update = activate_authority(trust, local_node=local_node, current=current, chain=chain)
+        self._write_update(connection, current, update, chain)
+
+    def observe(
+        self, connection: Connection, *, trust: ClusterTrust, chain: Sequence[PlacementLink]
+    ) -> None:
+        current = self.read(connection)
+        update = observe_supersession(trust, current=current, chain=chain)
+        self._write_update(connection, current, update, chain)
+
+    def freeze_for_transfer(self, connection: Connection) -> None:
+        current = self.read(connection)
+        if current.status is not AuthorityStatus.ACTIVE:
+            raise PeerContractError("ordinary transfer freeze requires active authority")
+        self._write_update(connection, current, freeze_authority(current), ())
+
+    def _read_prefix(self, connection: Connection) -> tuple[str | None, tuple[str, ...]]:
+        rows = connection.execute(
+            "SELECT generation, digest, owner_node FROM placement_link ORDER BY generation"
+        )
+        digests: list[str] = []
+        head_owner: str | None = None
+        for expected, row in enumerate(object_sequence(rows.fetchall())):
+            match row:
+                case (int() as generation, str() as digest, str() as owner) if (
+                    generation == expected
+                ):
+                    digests.append(digest)
+                    head_owner = owner
+                case _:
+                    raise PeerContractError(
+                        "accepted placement is missing a generation or is malformed"
+                    )
+        return head_owner, tuple(digests)
+
+    def _write_update(
+        self,
+        connection: Connection,
+        current: AuthorityState,
+        update: AuthorityUpdate | None,
+        chain: Sequence[PlacementLink],
+    ) -> None:
+        if update is None:
+            return
+        for link in chain[len(current.placement.digests) :]:
+            _ = connection.execute(
+                "INSERT INTO placement_link VALUES (?, ?, ?, ?, ?)",
+                (
+                    link.generation,
+                    link.digest(),
+                    link.owner_node,
+                    link.signing_bytes(),
+                    link.signature,
+                ),
+            )
+        _ = connection.execute(
+            "UPDATE owner_authority SET generation = ?, status = ? WHERE singleton = 1",
+            (update.placement.generation, update.status.value),
+        )
+
+    def _require_transaction(self, connection: Connection) -> None:
+        if not connection.in_transaction:
+            raise PeerContractError("agent authority requires an open write transaction")

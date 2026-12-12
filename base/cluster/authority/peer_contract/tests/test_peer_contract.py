@@ -4,8 +4,6 @@ import uuid
 from dataclasses import asdict, replace
 
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.cluster.authority.peer_contract.authority import (
     AuthorityState,
@@ -31,15 +29,48 @@ from base.cluster.authority.peer_contract.placement import (
     reconcile_placement,
     verify_placement_chain,
 )
+from base.cluster.authority.peer_contract.tests.signing import (
+    AGENT,
+    CLUSTER,
+    EMPTY,
+    KEYS,
+    OTHER_AGENT,
+)
+from base.cluster.authority.peer_contract.tests.signing import (
+    authenticated_request as _peer,
+)
+from base.cluster.authority.peer_contract.tests.signing import (
+    cluster_trust as _trust,
+)
+from base.cluster.authority.peer_contract.tests.signing import (
+    public_key as _public,
+)
+from base.cluster.authority.peer_contract.tests.signing import (
+    signed_handoff as _handoff,
+)
+from base.cluster.authority.peer_contract.tests.signing import (
+    signed_link as _link,
+)
+from base.cluster.authority.peer_contract.tests.signing import (
+    signed_membership as _membership,
+)
+from base.cluster.authority.peer_contract.tests.signing import (
+    signed_origin as _origin,
+)
+from base.cluster.authority.peer_contract.tests.signing import (
+    signed_request as _request,
+)
+from base.cluster.authority.peer_contract.tests.signing import (
+    verified_placement as _verified,
+)
+from base.cluster.authority.peer_contract.tests.signing import (
+    verify_document as _verify_membership,
+)
 from base.cluster.authority.peer_contract.trust import (
     OPERATOR,
-    AuthenticatedPeer,
-    ClusterTrust,
     InvalidSignatureError,
     MembershipConflictError,
-    MembershipDocument,
     MembershipGapError,
-    MembershipRevision,
     NodeKey,
     PeerContractError,
     PeerRequest,
@@ -47,103 +78,11 @@ from base.cluster.authority.peer_contract.trust import (
     StaleMembershipError,
     UnknownNodeError,
     WrongClusterError,
-    authenticate_peer,
     body_digest,
     verify_membership,
 )
 
-CLUSTER = "preview-a"
-AGENT = uuid.UUID("0190a000-0000-7000-8000-000000000001")
-OTHER_AGENT = uuid.UUID("0190a000-0000-7000-8000-000000000002")
-EMPTY = PlacementPrefix(CLUSTER, AGENT)
 ABSENT = AuthorityState(EMPTY)
-
-
-def _key(name: str) -> Ed25519PrivateKey:
-    return Ed25519PrivateKey.from_private_bytes(name.encode().ljust(32, b"\0"))
-
-
-def _public(key: Ed25519PrivateKey) -> bytes:
-    return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-
-
-KEYS = {name: _key(name) for name in ("operator", "mini", "air", "mba", "evil")}
-
-
-def _membership(
-    *,
-    cluster: str = CLUSTER,
-    version: int = 1,
-    previous: MembershipRevision | None = None,
-    revoked: frozenset[str] = frozenset(),
-    signer: str = "operator",
-    nodes: tuple[NodeKey, ...] | None = None,
-) -> MembershipDocument:
-    if nodes is None:
-        nodes = tuple(NodeKey(n, _public(KEYS[n])) for n in ("mini", "air", "mba"))
-    previous_digest = None if previous is None else previous.digest
-    unsigned = MembershipDocument(cluster, version, previous_digest, nodes, revoked, b"")
-    return replace(unsigned, signature=KEYS[signer].sign(unsigned.signing_bytes()))
-
-
-def _verify_membership(
-    document: MembershipDocument, *, held: MembershipRevision | None = None
-) -> ClusterTrust:
-    return verify_membership(
-        cluster_id=CLUSTER,
-        operator_key=_public(KEYS["operator"]),
-        document=document,
-        held=held,
-        verify=verify_ed25519,
-    )
-
-
-def _trust(*, revoked: frozenset[str] = frozenset()) -> ClusterTrust:
-    return _verify_membership(_membership(revoked=revoked))
-
-
-def _link(
-    *,
-    index: int,
-    owner: str,
-    kind: LinkKind,
-    previous: PlacementLink | None,
-    signer: str,
-    cluster: str = CLUSTER,
-    agent: uuid.UUID = AGENT,
-) -> PlacementLink:
-    unsigned = PlacementLink(
-        cluster,
-        agent,
-        index,
-        owner,
-        kind,
-        None if previous is None else previous.digest(),
-        signer,
-        b"\0" * 64,
-    )
-    return replace(
-        unsigned,
-        signature=KEYS["operator" if signer == OPERATOR else signer].sign(unsigned.signing_bytes()),
-    )
-
-
-def _origin(owner: str = "mini") -> PlacementLink:
-    return _link(index=0, owner=owner, kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR)
-
-
-def _handoff(previous: PlacementLink, to: str, signer: str | None = None) -> PlacementLink:
-    return _link(
-        index=previous.generation + 1,
-        owner=to,
-        kind=LinkKind.HANDOFF,
-        previous=previous,
-        signer=signer or previous.owner_node,
-    )
-
-
-def _verified(*chain: PlacementLink) -> PlacementPrefix:
-    return verify_placement_chain(_trust(), held=EMPTY, chain=chain)
 
 
 def test_signed_origin_and_handoff_chain_verifies() -> None:
@@ -519,32 +458,6 @@ def test_redirect_must_be_signed_and_advance_both_the_route_and_durable_prefix()
         )
 
 
-def _request(
-    *,
-    sender: str = "mba",
-    audience: str = "mini",
-    body: bytes = b"{}",
-    cluster: str = CLUSTER,
-    agent: uuid.UUID = AGENT,
-    generation: int = 0,
-    action: str = "inbox.accept",
-) -> PeerRequest:
-    unsigned = PeerRequest(
-        cluster, sender, audience, agent, generation, action, body_digest(body), b""
-    )
-    return replace(unsigned, signature=KEYS[sender].sign(unsigned.signing_bytes()))
-
-
-def _peer(request: PeerRequest, *, trust: ClusterTrust | None = None) -> AuthenticatedPeer:
-    return authenticate_peer(
-        trust if trust is not None else _trust(),
-        request,
-        audience_node="mini",
-        action="inbox.accept",
-        body=b"{}",
-    )
-
-
 def test_peer_authentication_returns_all_signed_scope() -> None:
     peer = _peer(_request(generation=2))
     assert peer.cluster_id == CLUSTER
@@ -554,6 +467,7 @@ def test_peer_authentication_returns_all_signed_scope() -> None:
     assert peer.generation == 2
     assert peer.action == "inbox.accept"
     assert peer.body_digest == body_digest(b"{}")
+    assert peer.body == b"{}"
 
 
 def test_peer_authentication_rejects_wrong_destination_body_cluster_and_key() -> None:

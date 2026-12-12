@@ -3,7 +3,9 @@ exports = ["ed25519.py", "tests"]
 [uses]
 "authority.py" = ["placement.py", "trust.py"]
 "placement.py" = ["trust.py"]
-"tests" = ["authority.py", "ed25519.py", "placement.py", "trust.py"]
+"membership_store.py" = ["ed25519.py", "trust.py"]
+"placement_store.py" = ["authority.py", "placement.py", "trust.py"]
+"tests" = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", "placement_store.py", "trust.py"]
 
 [purity]
 "__init__.py" = "strict"

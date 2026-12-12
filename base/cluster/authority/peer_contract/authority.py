@@ -16,8 +16,10 @@ from base.cluster.authority.peer_contract.trust import (
     AuthenticatedPeer,
     ClusterTrust,
     PeerContractError,
+    PeerRequest,
     StaleMembershipError,
     WrongClusterError,
+    authenticate_peer,
 )
 
 __all__ = [
@@ -29,6 +31,7 @@ __all__ = [
     "UnprovenOriginError",
     "activate_authority",
     "authorize_agent_origin",
+    "authorize_agent_request",
     "freeze_authority",
     "observe_supersession",
 ]
@@ -142,3 +145,16 @@ def authorize_agent_origin(
     if peer.node_id != held.owner_node:
         raise PeerContractError("an agent origin must arrive from its owner node")
     return AuthorizedOrigin(peer, _verified=_VERIFIED)
+
+
+def authorize_agent_request(
+    trust: ClusterTrust,
+    request: PeerRequest,
+    *,
+    local_node: str,
+    action: str,
+    body: bytes,
+    held: PlacementPrefix,
+) -> AuthorizedOrigin:
+    peer = authenticate_peer(trust, request, audience_node=local_node, action=action, body=body)
+    return authorize_agent_origin(trust, peer, local_node=local_node, held=held)
