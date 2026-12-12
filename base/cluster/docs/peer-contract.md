@@ -163,6 +163,26 @@ under the node commit gate. A different revision requires the ingress to
 sign again. HTTP and B schedule/install entry points compose this contract
 with the existing write factory.
 
+## Publication read-state effect acknowledgement
+
+The owner signs a `PublicationReadAck` after its read-state transaction commits,
+using the result bytes from that operation's durable receipt. This response
+binds the cluster, the owner and ingress nodes, target UUID and accepted
+generation, the dispatch attempt digest and the result digest. The attempt
+digest covers the canonical `UserOriginRequest` payload followed by its
+64-byte signature. It binds the exact signed request, including the
+principal, operation key, action, and body digest. A redirect creates a
+different attempt digest for the same business command.
+
+The ingress uses `decode_publication_read_ack` to read the signed envelope.
+While holding the node gate, it verifies the original result bytes and the
+owner's signature against currently committed membership and the pending
+attempt in its node outbox. Only that attempt can settle the pending row in
+the same transaction. The ingress keeps the enqueue deduplication record for
+completed commands. A valid ACK attests the owner's committed result for that
+attempt, including a no-op recorded by the owner. The writer owns the commit
+and the receipt, and the verifier authenticates the attestation.
+
 ## Reading evidence and decoding peer payloads
 
 `wire.py` decodes existing canonical signing bytes and the separate Ed25519

@@ -6,15 +6,17 @@ exports = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", 
 "placement.py" = ["trust.py"]
 "membership_store.py" = ["ed25519.py", "sqlite_write.py", "trust.py", "wire.py"]
 "placement_store.py" = ["authority.py", "placement.py", "sqlite_write.py", "trust.py", "wire.py"]
+"publication_read_ack.py" = ["trust.py", "user_origin.py"]
 "sqlite_write.py" = ["trust.py"]
-"tests" = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", "placement_store.py", "trust.py", "user_origin.py", "wire.py"]
+"tests" = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", "placement_store.py", "publication_read_ack.py", "trust.py", "user_origin.py", "wire.py"]
 "user_origin.py" = ["trust.py"]
-"wire.py" = ["placement.py", "trust.py", "user_origin.py"]
+"wire.py" = ["placement.py", "publication_read_ack.py", "trust.py", "user_origin.py"]
 
 [purity]
 "__init__.py" = "strict"
 "authority.py" = "strict"
 "placement.py" = "strict"
+"publication_read_ack.py" = "strict"
 "trust.py" = "strict"
 "user_origin.py" = "strict"
 "wire.py" = "strict"

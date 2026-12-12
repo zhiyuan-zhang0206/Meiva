@@ -7,6 +7,7 @@ from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_confi
 
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
+from base.cluster.authority.peer_contract.publication_read_ack import PublicationReadAck
 from base.cluster.authority.peer_contract.trust import (
     ED25519_SIGNATURE_BYTES,
     MembershipDocument,
@@ -21,6 +22,7 @@ __all__ = [
     "decode_membership_document",
     "decode_peer_request",
     "decode_placement_link",
+    "decode_publication_read_ack",
     "decode_user_origin_request",
 ]
 
@@ -85,10 +87,25 @@ class _UserOriginPayload(TypedDict):
     membership_digest: _Digest
 
 
+@with_config(ConfigDict(extra="forbid", strict=True))
+class _PublicationReadAckPayload(TypedDict):
+    domain: str
+    cluster: str
+    owner: str
+    ingress: str
+    target: UUID
+    generation: _Generation
+    request: _Digest
+    result: _Digest
+
+
 _MEMBERSHIP: TypeAdapter[_MembershipPayload] = TypeAdapter(_MembershipPayload)
 _PLACEMENT: TypeAdapter[_PlacementPayload] = TypeAdapter(_PlacementPayload)
 _PEER: TypeAdapter[_PeerPayload] = TypeAdapter(_PeerPayload)
 _USER_ORIGIN: TypeAdapter[_UserOriginPayload] = TypeAdapter(_UserOriginPayload)
+_PUBLICATION_READ_ACK: TypeAdapter[_PublicationReadAckPayload] = TypeAdapter(
+    _PublicationReadAckPayload
+)
 
 
 class _SignedPayload(Protocol):
@@ -181,6 +198,23 @@ def decode_user_origin_request(payload: bytes, signature: bytes) -> UserOriginRe
             body_digest=raw["body"],
             membership_version=raw["membership_version"],
             membership_digest=raw["membership_digest"],
+            signature=bytes(signature),
+        ),
+    )
+
+
+def decode_publication_read_ack(payload: bytes, signature: bytes) -> PublicationReadAck:
+    raw = _decode(_PUBLICATION_READ_ACK, payload, signature)
+    return _require_canonical(
+        payload,
+        PublicationReadAck(
+            cluster_id=raw["cluster"],
+            owner_node=raw["owner"],
+            ingress_node=raw["ingress"],
+            target_agent=raw["target"],
+            generation=raw["generation"],
+            request_digest=raw["request"],
+            result_digest=raw["result"],
             signature=bytes(signature),
         ),
     )

@@ -11,6 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 from base.api_contracts.idempotency import validate_idempotency_key
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 from base.cluster.authority.peer_contract.trust import (
+    ED25519_SIGNATURE_BYTES,
     ClusterTrust,
     InvalidSignatureError,
     PeerContractError,
@@ -28,6 +29,7 @@ __all__ = [
     "UserOriginRequest",
     "UserOriginScopeError",
     "canonical_read_state_body",
+    "user_origin_attempt_digest",
     "verify_user_origin",
 ]
 
@@ -94,6 +96,12 @@ class AuthorizedUserOrigin:
     @property
     def principal(self) -> str:
         return f"{self.request.principal_kind}:{self.request.principal_subject}"
+
+
+def user_origin_attempt_digest(request: UserOriginRequest) -> str:
+    if len(request.signature) != ED25519_SIGNATURE_BYTES:
+        raise InvalidSignatureError("an Ed25519 signature must be 64 bytes")
+    return body_digest(request.signing_bytes() + request.signature)
 
 
 def canonical_read_state_body(
