@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Final, Literal
@@ -95,6 +96,12 @@ def append_publication_content(
     )
 
 
+def import_publications(
+    conn: sqlite3.Connection, rows: Iterable[StoredPublication]
+) -> list[StoredPublication]:
+    return [_import(conn, row) for row in rows]
+
+
 def read_publications(
     conn: sqlite3.Connection, *, after_id: int = 0, limit: int
 ) -> list[StoredPublication]:
@@ -103,6 +110,37 @@ def read_publications(
         (after_id, limit),
     )
     return [_stored(row) for row in object_sequence(cursor.fetchall())]
+
+
+def _import(conn: sqlite3.Connection, row: StoredPublication) -> StoredPublication:
+    if row.id < 1:
+        raise ValueError("An imported publication needs its legacy id")
+    cursor = conn.execute(
+        "INSERT INTO agent_publications "
+        "(id, source_key, runtime_source_key, mode, content, suggestions, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        (row.id, *_values(row)),
+    )
+    stored = _fetch(conn, "WHERE id = ?", row.id)
+    if stored is None or replace(stored, replayed=False) != replace(row, replayed=False):
+        raise PublicationKeyConflictError(row.id)
+    return replace(stored, replayed=cursor.rowcount == 0)
+
+
+def _values(row: StoredPublication) -> tuple[object, ...]:
+    return (
+        row.source_key,
+        row.runtime_source_key,
+        row.mode,
+        row.content,
+        json.dumps(row.suggestions),
+        row.created_at.astimezone(UTC).isoformat(),
+    )
+
+
+def _fetch(conn: sqlite3.Connection, where: str, key: object) -> StoredPublication | None:
+    fetched = object_of(conn.execute(_SELECT + where, (key,)).fetchone)
+    return None if fetched is None else _stored(fetched)
 
 
 def _append(conn: sqlite3.Connection, wanted: StoredPublication) -> StoredPublication:

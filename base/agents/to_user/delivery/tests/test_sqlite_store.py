@@ -13,6 +13,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     append_publication_content,
     append_publication_reference,
     ensure_publication_schema,
+    import_publications,
     latest_publication_id,
     read_publications,
 )
@@ -136,3 +137,31 @@ def test_reference_row_cannot_carry_content(conn: sqlite3.Connection) -> None:
             "created_at) VALUES ('k', ?, 'naive', 'x', '2026-12-12T00:00:00+00:00')",
             (REF_A,),
         )
+
+
+def _legacy(pid: int, key: str, **fields: object) -> StoredPublication:
+    return StoredPublication(pid, key, "sdk", NOW, **fields)  # pyright: ignore[reportArgumentType]
+
+
+def test_import_keeps_legacy_ids_and_next_id_follows_the_max(conn: sqlite3.Connection) -> None:
+    rows = [
+        StoredPublication(7, "auto", "naive", NOW, runtime_source_key=REF_A),
+        _legacy(12, "inline", content="hi", suggestions=("x",)),
+        _legacy(30, "gone"),
+    ]
+    assert [p.id for p in import_publications(conn, rows)] == [7, 12, 30]
+    assert latest_publication_id(conn) == 30
+    assert [p.replayed for p in import_publications(conn, rows)] == [True] * 3
+    assert _append(conn, "fresh", REF_B).id == 31
+    assert [p.id for p in read_publications(conn, limit=10)] == [7, 12, 30, 31]
+
+
+def test_import_conflicts_on_id_or_key_reuse(conn: sqlite3.Connection) -> None:
+    _ = import_publications(conn, [_legacy(5, "k", content="a")])
+    with pytest.raises(PublicationKeyConflictError):
+        _ = import_publications(conn, [_legacy(5, "k", content="b")])
+    with pytest.raises(PublicationKeyConflictError):
+        _ = import_publications(conn, [_legacy(6, "k", content="a")])
+    with pytest.raises(PublicationKeyConflictError):
+        _ = import_publications(conn, [_legacy(5, "other", content="a")])
+    assert latest_publication_id(conn) == 5
