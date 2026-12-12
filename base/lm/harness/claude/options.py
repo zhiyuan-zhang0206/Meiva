@@ -69,6 +69,10 @@ def option_values(
     values: dict[str, object] = {}
     if cli_path is not None:
         values["cli_path"] = cli_path
+    if config.new_session_id is not None:
+        if resume is not None or "session_id" not in option_fields:
+            raise ValueError("the installed Claude SDK cannot reserve this fresh session")
+        values["session_id"] = config.new_session_id
     if "thinking" in option_fields:
         values["thinking"] = {"type": "adaptive", "display": "summarized"}
     if "extra_args" not in option_fields:

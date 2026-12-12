@@ -130,6 +130,10 @@ def fork_source_available(record: SessionRecord, environ: Mapping[str, str]) -> 
     return False
 
 
+def explicit_claude_environ(environ: Mapping[str, str]) -> dict[str, str]:
+    return {**dict.fromkeys(process_environment(), ""), **environ}
+
+
 def open_session(
     harness: Harness,
     *,
@@ -151,7 +155,7 @@ def open_session(
     session_authority: SessionAuthority | None = None,
 ) -> HarnessSession:
     if harness is Harness.CLAUDE_CODE:
-        environ = {**dict.fromkeys(process_environment(), ""), **session_environ(environ)}
+        environ = explicit_claude_environ(session_environ(environ))
     if otlp_endpoint is not None:
         bypass = _with_collector_bypass(environ)
         if bypass is None:
