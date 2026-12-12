@@ -104,9 +104,10 @@ This mapping covers the gateway-capable roster and mounted HTTP/MCP routes. Four
 
 **Bulk migration.** Convert one frozen, consistent central PostgreSQL cut into one SQLite database per agent and a database for each node. Reuse a durable UUIDv7 and alias manifest on retries. Include the operator-signed initial owner and generation zero for each runnable import. Retired-node agents keep their identities and available history on a designated read-only archive node, with missing files marked explicitly and execution disabled. Inventory workspace paths, worktrees and provider files separately. Account for every supported native instance's resume and history, or record its explicit handoff. Reconcile each source table to an explicit destination or archive disposition. Compare per-agent row counts and canonical digests, reference integrity, pending operations, schedule claims, usage, and sampled history and quotes. Preserve exact numeric and timestamp meanings. A conversion-only rehearsal on a production PostgreSQL cut must pass this reconciliation before the switch. Its outputs stay inactive.
 
-The publication and seen staging slice is implemented. Its readback receipt
-covers that slice. Full cutover still requires the other source dispositions,
-the signed initial placement, and the pre-activation reconciliation gate.
+The publication and seen staging slice can retain operator-signed initial
+placement while leaving the agent inactive. Its receipt covers those facts.
+Full cutover still requires the complete signed inputs, the other source
+dispositions, and the pre-activation reconciliation gate.
 
 **Preview Cluster.** Rehearse conversion, the pre-activation rollback and the full cutover on at least three isolated nodes with a separate cluster ID and signing root. Keep real schedules and outbound tools disabled by default and use isolated fixtures for side effects. Run the core fault matrix first through Claude Code, Codex and Antigravity. With model connectivity preserved, stop the old gateway, PostgreSQL/PgBouncer and Redis. Test full isolation, a one-way blackhole, directory catch-up, duplicate/reordered delivery and lost acknowledgements. Verify cold start, local turns and schedules, owner transfer at every durable transition, redirects, node UI and stale projections. Native acceptance covers its adapter contract and existing behavior, including atomic claim and checkpoint, stop and resume, fork and inherited history.
 

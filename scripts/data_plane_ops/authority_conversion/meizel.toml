@@ -1,10 +1,11 @@
 exports = ["__main__.py", "source.py"]
 
 [uses]
-"__main__.py" = ["manifests.py", "plan.py", "publication_source.py", "source.py", "stage_publications.py"]
+"__main__.py" = ["manifests.py", "placement_input.py", "plan.py", "publication_source.py", "source.py", "stage_publications.py"]
 "manifests.py" = ["source.py"]
 "publication_source.py" = ["plan.py", "references.py", "source.py"]
-"stage_publications.py" = ["manifests.py", "plan.py", "source.py"]
+"placement_input.py" = ["plan.py", "source.py"]
+"stage_publications.py" = ["manifests.py", "placement_input.py", "plan.py", "source.py"]
 "plan.py" = ["references.py", "source.py"]
 "references.py" = ["source.py"]
 
