@@ -100,6 +100,19 @@ class DeliveryReceipt:
     digest: str
     inbox_id: int
 
+    @property
+    def inbox_operation_id(self) -> str:
+        identity = json.dumps(
+            [
+                "meiva.inbox-operation.v1",
+                str(self.agent),
+                self.principal.value,
+                self.operation_key.value,
+            ],
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(identity.encode("ascii")).hexdigest()
+
 
 @dataclass(frozen=True, slots=True)
 class DeliveryResult:
