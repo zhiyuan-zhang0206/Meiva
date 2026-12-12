@@ -62,14 +62,19 @@ def test_claude_oauth_probe_reads_weekly_only_panel(short_tmp: Path) -> None:
             "CLAUDE_CODE_OAUTH_TOKEN": "fixture",
             "ANTHROPIC_API_KEY": "must-not-be-forwarded",
         },
-        now=_CAPTURED_AT,
+        now=datetime(2026, 12, 12, 7, tzinfo=UTC),
     )
 
-    assert reading.status == "ok"
-    assert reading.detail == "7d 87% left"
+    assert reading.status == "warn"
+    assert reading.detail == "7d 5% left"
     [reset] = reading.resets
     assert reset.label == "7d"
-    assert reset.resets_at == datetime(2026, 12, 7, 14, tzinfo=UTC)
+    assert reset.resets_at == datetime(2026, 12, 14, 14, tzinfo=UTC)
+
+
+def test_claude_weekly_only_panel_waits_for_reset_without_close_hint() -> None:
+    visible = "Settings Status Config Usage Stats\nCurrent week (all models)\n95% used\n"
+    assert claude.parse_usage_panel(visible, _CAPTURED_AT) is None
 
 
 def test_claude_parses_session_only_when_panel_provides_it() -> None:

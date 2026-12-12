@@ -18,22 +18,6 @@ from meiva_builtins.plugins.meiva_usage.default_config import (
     contribute as contribute_default_config,
 )
 from meiva_builtins.plugins.meiva_usage.plugin import contribute as contribute_plugin
-from meiva_builtins.plugins.meiva_usage.schedules import contribute as contribute_schedules
-
-
-def test_only_claude_cli_collector_requests_setup_token() -> None:
-    config = UsageConfig(
-        collectors=(
-            CollectorConfig(id="claude", label="Claude", provider="claude", machine="host-a"),
-            CollectorConfig(
-                id="agy", label="Antigravity", provider="antigravity", machine="host-a"
-            ),
-        )
-    )
-
-    claude, agy = contribute_schedules(config)
-    assert claude.secret_env_vars == ("CLAUDE_CODE_OAUTH_TOKEN",)
-    assert agy.secret_env_vars == ()
 
 
 def test_valid_multi_account_config() -> None:

@@ -10,7 +10,6 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.packages.plugins.extensions import PluginContributions
 from base.packages.plugins.surface.schedules import StatCardSpec
 
@@ -215,8 +214,6 @@ class CollectorConfig(BaseModel):
     balance_as_of: str | None = None
 
     def secret_env_vars(self) -> tuple[str, ...]:
-        if self.provider == "claude":
-            return (OAUTH_TOKEN_ENV,)
         return (self.key_env,) if self.key_env is not None else ()
 
     def stat_cards(self) -> tuple[StatCardSpec, ...]:

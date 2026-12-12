@@ -50,7 +50,7 @@ def _interactive(exit_marker: Path | None, *, oauth: bool = False) -> None:
             fd,
             "Settings  Status  Config  Usage  Stats\n"
             "Current week (all models)\n"
-            "13% used\nResets Dec 7, 2pm (UTC)\nEsc to close\n",
+            "####|#   95% used\nResets Dec 14 at 10pm (Asia/Shanghai) · day 5 of 7\n",
         )
     else:
         _show(fd, "fixture quota panel ready\n")
