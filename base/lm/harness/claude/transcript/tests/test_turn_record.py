@@ -176,3 +176,127 @@ def test_multi_block_row_output_names_the_row(tmp_path: Path) -> None:
     assert record.reconciled.output.output_key == "claude:both:1"
     assert record.output_row is not None and record.cut_row is None
     assert _row_at(path, record.output_row.offset, record.output_row.end)["uuid"] == "both"
+
+
+def _sealed_turn(answer: str = "answer") -> list[dict[str, object]]:
+    message = {
+        "role": "assistant",
+        "id": "msg-1",
+        "stop_reason": "end_turn",
+        "content": [{"type": "text", "text": answer}],
+    }
+    return [_input_row("A", None), _row("assistant", "seal", key_uuid("A"), message=message)]
+
+
+def _trailing_rows_the_cli_chains_after_the_final_row() -> list[dict[str, object]]:
+    return [
+        _row("attachment", "snapshot", "seal", attachment={"type": "prompt_snapshot"}),
+        _row("system", "hooks", "snapshot", subtype="stop_hook_summary"),
+    ]
+
+
+def test_rows_the_cli_chains_after_the_final_row_do_not_unseal_the_turn(tmp_path: Path) -> None:
+    path = _record_path(tmp_path)
+    _write_dicts(path, [*_sealed_turn(), *_trailing_rows_the_cli_chains_after_the_final_row()])
+    sealed = _read(path, "A")
+    assert isinstance(sealed.reconciled.output, ConfirmedOutput)
+    assert sealed.output_row is not None and sealed.output_row.uuid == "seal"
+
+
+def test_a_successor_after_the_trailing_rows_closes_the_turn(tmp_path: Path) -> None:
+    path = _record_path(tmp_path)
+    _write_dicts(
+        path,
+        [
+            *_sealed_turn(),
+            *_trailing_rows_the_cli_chains_after_the_final_row(),
+            _input_row("B", "hooks"),
+        ],
+    )
+    assert isinstance(_read(path, "A").reconciled.output, ConfirmedOutput)
+    assert isinstance(_read(path, "B").reconciled.output, Indeterminate)
+
+
+def test_a_successor_forked_from_the_seal_past_the_trailing_rows_is_ambiguous(
+    tmp_path: Path,
+) -> None:
+    path = _record_path(tmp_path)
+    _write_dicts(
+        path,
+        [
+            *_sealed_turn(),
+            *_trailing_rows_the_cli_chains_after_the_final_row(),
+            _input_row("B", "seal"),
+        ],
+    )
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
+
+
+def test_a_conversation_row_after_the_seal_is_ambiguous(tmp_path: Path) -> None:
+    path = _record_path(tmp_path)
+    result = _row(
+        "user",
+        "late-result",
+        "hooks",
+        message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t"}]},
+    )
+    _write_dicts(
+        path, [*_sealed_turn(), *_trailing_rows_the_cli_chains_after_the_final_row(), result]
+    )
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
+
+
+@pytest.mark.parametrize("trailing_kind", ["unknown-type-row", "attachment"])
+def test_an_unknown_or_unchained_row_after_the_seal_is_still_refused(
+    tmp_path: Path, trailing_kind: str
+) -> None:
+    path = _record_path(tmp_path)
+    if trailing_kind == "unknown-type-row":
+        stray = _row("mystery-row", "stray", "seal")
+    else:
+        stray = _row("attachment", "stray", "not-in-the-chain", attachment={"type": "date"})
+    _write_dicts(path, [*_sealed_turn(), stray])
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
+
+
+def test_an_unsealed_continuation_of_the_final_message_after_trailing_rows_is_not_sealed(
+    tmp_path: Path,
+) -> None:
+    path = _record_path(tmp_path)
+    first = _sealed_turn()
+    continuation = _row(
+        "assistant",
+        "more",
+        "hooks",
+        message={
+            "role": "assistant",
+            "id": "msg-1",
+            "content": [{"type": "thinking", "thinking": ""}],
+        },
+    )
+    _write_dicts(path, [*first, *_trailing_rows_the_cli_chains_after_the_final_row(), continuation])
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
+
+
+@pytest.mark.parametrize("aborted", [False, True])
+def test_a_continuation_with_a_stop_reason_seals_only_when_it_was_not_aborted(
+    tmp_path: Path, aborted: bool
+) -> None:
+    path = _record_path(tmp_path)
+    ending = _row(
+        "assistant",
+        "more",
+        "hooks",
+        message={
+            "role": "assistant",
+            "id": "msg-1",
+            "stop_reason": "end_turn",
+            "content": [{"type": "thinking", "thinking": ""}],
+        },
+        isAbortedMidStream=aborted,
+    )
+    _write_dicts(
+        path, [*_sealed_turn(), *_trailing_rows_the_cli_chains_after_the_final_row(), ending]
+    )
+    output = _read(path, "A").reconciled.output
+    assert isinstance(output, Indeterminate) is aborted

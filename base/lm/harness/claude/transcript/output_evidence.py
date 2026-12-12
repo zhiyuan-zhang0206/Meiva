@@ -174,7 +174,7 @@ def _segment(rows: Sequence[RecordRow], anchor: _Input, session: str) -> _Segmen
     else:
         if chain.output is None:
             return Indeterminate("unsealed")
-    if chain.seal is None or chain.seal_ref is None or chain.tip != chain.seal_uuid:
+    if chain.seal is None or chain.seal_ref is None:
         return Indeterminate("unsealed")
     return _Segment(chain.output, chain.output_ref, chain.seal.key, chain.seal_ref)
 
@@ -195,7 +195,7 @@ def _independent_successor(
         and bool(successor.wire_id)
         and successor.wire_id == fields.get("uuid")
         and _extends_tip(chain, fields, session, successor.wire_id)
-        and fields.get("parentUuid") == chain.seal_uuid
+        and fields.get("parentUuid") == chain.tip
     )
 
 
@@ -245,10 +245,31 @@ def _observe(
     chain.ancestors.add(uuid)
     if _new_assistant_message_after_seal(chain, fields, message_id):
         return False
+    if not _admitted_after_seal(chain, fields, entries, message_id):
+        return False
     if chain.output is None and (key := output_key(entries)) is not None:
         chain.output, chain.output_ref = key, _row_ref(row, uuid)
     _observe_end(chain, row, entries, uuid, message_id)
     return True
+
+
+def _admitted_after_seal(
+    chain: _ParentChain,
+    fields: Mapping[str, object],
+    entries: Sequence[AnyEntry],
+    message_id: str | None,
+) -> bool:
+    if chain.seal is None or not entries:
+        return True
+    return message_id == chain.final_message and _closing(fields, entries, message_id) is not None
+
+
+def _closing(
+    fields: Mapping[str, object], entries: Sequence[AnyEntry], message_id: str | None
+) -> TurnEnd | None:
+    if fields.get("isAbortedMidStream") is True or message_id is None:
+        return None
+    return next((entry for entry in entries if isinstance(entry, TurnEnd)), None)
 
 
 def _new_assistant_message_after_seal(
@@ -268,12 +289,9 @@ def _observe_end(
     uuid: str,
     message_id: str | None,
 ) -> None:
-    if row.fields.get("isAbortedMidStream") is True or message_id is None:
-        return
-    for entry in entries:
-        if isinstance(entry, TurnEnd):
-            chain.seal, chain.seal_uuid, chain.final_message = entry, uuid, message_id
-            chain.seal_ref = _row_ref(row, uuid)
+    if (entry := _closing(row.fields, entries, message_id)) is not None and message_id is not None:
+        chain.seal, chain.seal_uuid, chain.final_message = entry, uuid, message_id
+        chain.seal_ref = _row_ref(row, uuid)
 
 
 def _extends_tip(
