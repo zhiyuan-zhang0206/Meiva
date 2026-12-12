@@ -1,0 +1,32 @@
+{
+  "title": "Meiva Node",
+  "token": "Node access token",
+  "connect": "Connect",
+  "disconnect": "Disconnect",
+  "loadingAgents": "Loading local agents…",
+  "emptyRoster": "This node has no active agents.",
+  "invalidToken": "The node did not accept this token.",
+  "rosterUnavailable": "The local agent roster is unavailable.",
+  "agent": "Agent UUID",
+  "owner": "{node} · Generation {generation}",
+  "timeline": "Conversation",
+  "refresh": "Refresh",
+  "loadMore": "Load more",
+  "timelineUnavailable": "The conversation is unavailable.",
+  "loadingTimeline": "Loading conversation…",
+  "emptyTimeline": "Send a message to begin.",
+  "message": "Message",
+  "sendMessage": "Send message",
+  "retryMessage": "Retry message",
+  "sendUnconfirmed": "Delivery could not be confirmed. Retry to check the same message.",
+  "input": "Message",
+  "reply": "Reply",
+  "replyUnavailable": "Provider evidence for this reply is currently unavailable.",
+  "status": {
+    "received": "Received",
+    "running": "Running",
+    "completed": "Completed",
+    "failed": "Failed",
+    "reconciliation_required": "Needs reconciliation"
+  }
+}

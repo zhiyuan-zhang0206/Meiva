@@ -11,12 +11,24 @@ and settings.
   selected-agent subscriptions and a separate alerts stream. HTTPS can share
   transports across pages; authoritative snapshots repair lifecycle state.
   See [frontend data flow](src/docs/frontend-data-flow/frontend-data-flow.md).
-- No Next rewrites proxy for `/api` — the frontend connects to the gateway
-  directly (`API_BASE` resolution in `src/lib/api.ts`); same-origin reverse
-  proxy in prod.
+- The legacy frontend connects to the gateway directly during development
+  (`API_BASE` resolution in `src/lib/transport/api.ts`), or via the same-origin
+  production reverse proxy.
 - State rules live in `src/docs/frontend-state/frontend-state.md` and
   `src/docs/frontend-data-flow/frontend-data-flow.md`; layout and component
   contracts live in `src/docs/frontend-components/frontend-components.md`.
+
+## Owner-local Node console
+
+Open `/node` to enter a Node gateway bearer and select an active Agent UUID.
+The page keeps the bearer and any unconfirmed message in memory. Retrying a
+send reuses its original operation key. Conversation input, turn status, and
+verified replies come from that node's owner-local state.
+
+Forward same-origin `/api/node/*` to the Node gateway. For a standalone Next
+preview, set `MEIVA_NODE_GATEWAY_URL` to that gateway's origin at startup or
+build time. The browser sends the public-facing Node gateway bearer. The
+gateway keeps the separate loopback owner token.
 
 ## Development
 

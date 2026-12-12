@@ -1,7 +1,8 @@
 exports = []
 
 [uses]
-"layout.tsx" = ["control", "globals.css"]
+"app-shell.tsx" = ["control"]
+"layout.tsx" = ["app-shell.tsx", "globals.css"]
 "page-dispatch.test.tsx" = ["page-test-mock.tsx", "page.tsx"]
 "page-test-mock.tsx" = ["home-view.tsx"]
 "page.test.tsx" = ["page-test-mock.tsx"]
