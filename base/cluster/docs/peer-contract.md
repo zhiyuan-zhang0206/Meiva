@@ -232,3 +232,6 @@ it when reading the evidence. This preserves the accepted historical proof
 after signer revocation. The daemon reads membership and this evidence under
 its shared node gate when building a route snapshot. Routing uses the
 verified placement head and current active membership.
+
+See the [owner-local handoff procedure](../../../services/agent_runner/agent_host/lifecycle/docs/owner-local-handoff.md)
+for the operator phases that freeze, transfer, and activate a complete agent database.
