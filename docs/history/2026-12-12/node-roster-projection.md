@@ -29,3 +29,10 @@ sources are the verified directory and placement stream with current read
 grants, the peer projection stream and reachability observations, and the
 owner's commit-backed publication read with visibility-aware presence. The gateway uses its existing reader
 until node composition supplies those sources.
+
+The review found two admission invariants. A placed card must carry the same
+canonical UUIDv7 as its verified placement before it can enter a snapshot.
+Roster assembly retains the supplied UUID and checks it against that binding.
+A node watermark must satisfy the roster cursor's sequence bounds before it
+can supersede an accepted snapshot. Rejecting a bad snapshot preserves the
+prior authorized data, independently of the node's reachability observation.

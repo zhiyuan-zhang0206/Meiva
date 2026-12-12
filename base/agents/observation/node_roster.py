@@ -4,16 +4,26 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
-from base.agents.incarnation.identity import AgentDirectoryEntry, AliasStatus
+from pydantic import TypeAdapter
+
+from base.agents.incarnation.identity import AgentDirectoryEntry, AliasStatus, parse_agent_uuid
 from base.agents.observation.roster import AgentCard, AgentLineage, AgentRoster, RosterNodeState
 from base.api_contracts.agent_contract import LivenessState
+from base.api_contracts.runtime_event import Seq
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
+
+_NODE_WATERMARK: TypeAdapter[Seq] = TypeAdapter(Seq)
 
 
 @dataclass(frozen=True, slots=True)
 class PlacedAgentCard:
     placement: PlacementPrefix
     card: AgentCard
+
+    def __post_init__(self) -> None:
+        agent = self.card.agent_uuid
+        if not isinstance(agent, UUID) or parse_agent_uuid(agent) != self.placement.agent:
+            raise ValueError("node roster card UUID must match its placement agent")
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,8 +32,9 @@ class NodeRosterSnapshot:
     cards: tuple[PlacedAgentCard, ...]
 
     def __post_init__(self) -> None:
-        if self.watermark < 0:
-            raise ValueError("roster watermark must be non-negative")
+        if type(self.watermark) is not int:
+            raise ValueError("node roster watermark must be an integer")
+        _ = _NODE_WATERMARK.validate_python(str(self.watermark))
         if len({entry.placement.agent for entry in self.cards}) != len(self.cards):
             raise ValueError("node roster snapshot repeats an agent UUID")
 
@@ -63,6 +74,7 @@ def _current_cards(
         for node, retained in snapshot.nodes.items()
         for placed in retained.cards
         if placed.placement.owner_node == node
+        and placed.card.agent_uuid == placed.placement.agent
         and snapshot.placements.get(placed.placement.agent) == placed.placement
     }
 
@@ -86,7 +98,6 @@ def project_roster(snapshot: AuthorizedRosterSnapshot) -> AgentRoster:
         cards[identity.agent_uuid] = card.model_copy(
             update={
                 "agent_id": identity.display_id,
-                "agent_uuid": identity.agent_uuid,
                 "label": entry.label,
                 "machine": owner,
                 "liveness_state": nodes[owner].liveness_state,

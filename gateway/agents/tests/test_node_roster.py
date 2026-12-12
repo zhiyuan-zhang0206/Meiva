@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -27,6 +28,7 @@ from base.api_contracts.agent_contract import (
     LivenessState,
     harness_capabilities,
 )
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.host.boundary.untyped import object_of
 from gateway.agents.roster_read import AgentRosterAppState, node_roster_reader
@@ -52,6 +54,7 @@ def _placement(n: int, owner: str, *links: str) -> PlacementPrefix:
 def _card(n: int) -> AgentCard:
     return AgentCard(
         agent_id=n,
+        agent_uuid=_uuid(n),
         spawner="user",
         fork_source_agent_id=None,
         status=AgentStatus.RUNNING,
@@ -230,6 +233,57 @@ def test_node_snapshot_ignores_duplicates_and_reordering() -> None:
     assert advance_node_snapshot(peer, NodeRosterSnapshot(7, ())) is peer
     with pytest.raises(ValueError, match="conflicting roster snapshots"):
         _ = advance_node_snapshot(peer, NodeRosterSnapshot(8, ()))
+
+
+@pytest.mark.parametrize("card_uuid", [None, _uuid(3)])
+def test_node_card_rejects_missing_or_mismatched_uuid(card_uuid: UUID | None) -> None:
+    card = _card(2).model_copy(
+        update={
+            "agent_uuid": card_uuid,
+            "manual_unread_revision": "13",
+            "has_pending_question": True,
+        }
+    )
+    with pytest.raises(ValueError, match="node roster card UUID must match"):
+        _ = PlacedAgentCard(_placement(2, "peer"), card)
+
+
+def test_node_card_rejects_non_v7_uuid_even_when_placement_matches() -> None:
+    legacy_uuid = UUID("00000000-0000-4000-8000-000000000002")
+    placement = replace(_placement(2, "peer"), agent=legacy_uuid)
+    card = _card(2).model_copy(update={"agent_uuid": legacy_uuid})
+    with pytest.raises(ValueError, match="UUIDv7"):
+        _ = PlacedAgentCard(placement, card)
+
+
+@pytest.mark.parametrize("invalid_watermark", [True, "9", -1, MAX_SEQ + 1])
+def test_invalid_node_watermark_leaves_cached_card_visible(
+    invalid_watermark: object, roster_client: tuple[TestClient, _RosterSource]
+) -> None:
+    client, source = roster_client
+    local, peer = source.snapshot.nodes["local"], source.snapshot.nodes["peer"]
+    source.snapshot = _snapshot(local, peer, online=LivenessState.ONLINE)
+    with pytest.raises(ValueError):
+        bad = NodeRosterSnapshot(cast(int, invalid_watermark), ())
+        source.snapshot = _snapshot(
+            local, advance_node_snapshot(peer, bad), online=LivenessState.ONLINE
+        )
+
+    still_cached = _read_roster(client)
+    assert still_cached.nodes is not None
+    assert still_cached.nodes["peer"] == RosterNodeState(
+        watermark="8", liveness_state=LivenessState.ONLINE
+    )
+    assert still_cached.agents[1].manual_unread_revision == "1"
+
+    fresh = advance_node_snapshot(peer, NodeRosterSnapshot(MAX_SEQ, peer.cards))
+    source.snapshot = _snapshot(local, fresh, online=LivenessState.ONLINE)
+    refreshed = _read_roster(client)
+    assert refreshed.nodes is not None
+    assert refreshed.nodes["peer"] == RosterNodeState(
+        watermark=str(MAX_SEQ), liveness_state=LivenessState.ONLINE
+    )
+    assert refreshed.agents[1].agent_uuid == _uuid(2)
 
 
 def test_node_roster_rejects_a_stale_owner_after_transfer() -> None:
