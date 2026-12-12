@@ -1,4 +1,4 @@
-exports = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", "placement_store.py", "tests", "trust.py"]
+exports = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", "placement_store.py", "tests", "trust.py", "user_origin.py"]
 
 [uses]
 "authority.py" = ["placement.py", "trust.py"]
