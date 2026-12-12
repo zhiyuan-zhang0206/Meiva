@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -103,3 +104,53 @@ def test_read_transaction_keeps_one_generation_of_the_wal_snapshot(tmp_path: Pat
 
     with read_transaction(database, timeout_s=0) as snapshot:
         assert snapshot.execute("SELECT id FROM entries ORDER BY id").fetchall() == [(1,), (2,)]
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_guard_checks_sqlite_resolved_path_before_using_connection(
+    tmp_path: Path, *, read_only: bool
+) -> None:
+    if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
+        pytest.skip("requires a supported SQLite build")
+    directory = tmp_path / "staging"
+    directory.mkdir()
+    alias = directory / "agent.db"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    database = outside / "agent.db"
+    with closing(sqlite3.connect(database, autocommit=True)) as conn:
+        _ = conn.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
+    before = database.read_bytes()
+
+    def verify_path(path: Path) -> None:
+        if path != alias:
+            raise ValueError("SQLite resolved a different path")
+        if directory.is_symlink():
+            pytest.fail("expected SQLite's resolved filename at the second check")
+        _ = directory.rename(tmp_path / "original")
+        directory.symlink_to(outside, target_is_directory=True)
+
+    transaction = (
+        read_transaction(alias, timeout_s=0, verify_path=verify_path)
+        if read_only
+        else write_transaction(alias, darwin=False, timeout_s=0, verify_path=verify_path)
+    )
+    with pytest.raises(ValueError, match="resolved a different path"), transaction:
+        pytest.fail("SQLite transaction reached its caller after the path changed")
+    assert database.read_bytes() == before
+
+
+def test_guarded_writer_cannot_create_the_database_by_filename(tmp_path: Path) -> None:
+    if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
+        pytest.skip("requires a supported SQLite build")
+    database = tmp_path / "absent.db"
+
+    def verify_path(path: Path) -> None:
+        assert path == database
+
+    with (
+        pytest.raises(sqlite3.OperationalError, match="unable to open"),
+        write_transaction(database, darwin=False, timeout_s=0, verify_path=verify_path),
+    ):
+        pytest.fail("guarded SQLite writer created the database by filename")
+    assert not database.exists()

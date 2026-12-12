@@ -1,6 +1,8 @@
 exports = ["alert_rules"]
 
 [uses]
+"test_authority_conversion.py" = ["authority_conversion_fixtures.py"]
+"test_authority_conversion_provider.py" = ["authority_conversion_fixtures.py"]
 "test_activate_runtime_timeline.py" = ["runtime_timeline_activation_support.py"]
 "test_activate_runtime_timeline_recovery_postgres.py" = ["runtime_timeline_activation_support.py"]
 "test_admit_runtime_timeline.py" = ["runtime_timeline_activation_support.py"]

@@ -15,10 +15,14 @@ _KEYS: dict[str, tuple[str, ...]] = {
     "agent_publications": ("id",),
     "agent_publication_seen": ("agent_id",),
     "checkpoints": ("thread_id", "checkpoint_ns", "checkpoint_id"),
+    "checkpoint_blobs": ("thread_id", "checkpoint_ns", "channel", "version"),
     "checkpoint_writes": ("thread_id", "checkpoint_ns", "checkpoint_id", "task_id", "idx"),
     "runtime_record_bindings": ("binding_id",),
+    "runtime_source_watermarks": ("binding_id", "source_kind"),
     "agent_runtime_events": ("agent_id", "seq"),
 }
+
+_REQUIRED_TABLES = _KEYS.keys() - {"runtime_source_watermarks", "checkpoint_blobs"}
 
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 _BIGINT_MAX = (1 << 63) - 1
@@ -39,7 +43,7 @@ class Row:
     def agent_id(self) -> int:
         if self.table == "agents":
             return self.integer("id", minimum=1)
-        if self.table in ("checkpoints", "checkpoint_writes"):
+        if self.table in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):
             thread = self.text("thread_id")
             if thread.isascii() and thread.isdecimal() and not thread.startswith("0"):
                 return int(thread)
@@ -141,7 +145,7 @@ def _header(raw: bytes) -> tuple[UUID, str, dict[str, int]]:
         or not isinstance(snapshot, str)
         or not snapshot.strip()
         or not isinstance(counts, dict)
-        or counts.keys() != _KEYS.keys()
+        or not _REQUIRED_TABLES <= counts.keys() <= _KEYS.keys()
     ):
         raise CutError("invalid version 1 source header or missing table inventory")
     inventory: dict[str, int] = {}
