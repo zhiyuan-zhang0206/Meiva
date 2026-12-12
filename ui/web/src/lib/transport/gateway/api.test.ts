@@ -145,6 +145,18 @@ describe("read endpoints reach their gateway route", () => {
     expect(requests()[0].path).toBe(path);
   });
 
+  it("preserves roster watermarks and independent reachability", async () => {
+    const nodes = {
+      local: { watermark: "9007199254740993", liveness_state: "online" },
+      peer: { watermark: "8", liveness_state: "offline" },
+      missing: { watermark: null, liveness_state: "online" },
+    };
+    answer = () => ({ kind: "json", body: { agents: [], ancestors: [], nodes } });
+    await expect(api().getAgentRoster()).resolves.toEqual({ agents: [], ancestors: [], nodes });
+    expect(requests()).toHaveLength(1);
+    expect(requests()[0]).toMatchObject({ method: "GET", path: "/api/agents/roster" });
+  });
+
   it("listAgents preserves status and visibility independently", async () => {
     const statuses = ["running", "idling", "idling"];
     answer = () => ({

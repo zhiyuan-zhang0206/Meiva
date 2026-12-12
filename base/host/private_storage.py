@@ -6,9 +6,11 @@ import errno
 import os
 import stat
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from base.host.atomic_io import fsync_parent
 from base.log import logger
 from base.paths.private_dir import (
     dir_refusal,
@@ -381,7 +383,9 @@ def _open_temporary(path: Path) -> tuple[int, Path]:
     return fd, Path(raw_path)
 
 
-def create_private_bytes(path: Path, data: bytes) -> None:
+def create_private_bytes(
+    path: Path, data: bytes, *, sync_parent: Callable[[Path], None] = fsync_parent
+) -> None:
     """Publish owner-only `data` at `path` complete or not at all; never overwrite.
 
     Two racing creators cannot both win: the loser gets `FileExistsError` and
@@ -397,11 +401,7 @@ def create_private_bytes(path: Path, data: bytes) -> None:
             file.flush()
             os.fsync(file.fileno())
         os.link(temporary, path)
-        directory_fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        sync_parent(path)
     finally:
         if fd != -1:
             os.close(fd)

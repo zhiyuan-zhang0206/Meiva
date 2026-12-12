@@ -420,6 +420,26 @@ describe("cold-load spinner", () => {
     expect(screen.queryByTestId("cold-load-spinner")).toBeNull();
     expect(screen.getByTestId("chat-markdown").textContent).toBe("hi");
   });
+  it("keeps retained rows mounted through catch-up, offline precedence, and recovery", () => {
+    const items = [makeItem({ kind: "agent_chat", payload: "Retained history" })];
+    const { rerender } = render(<TimelineView items={items} />);
+    const retained = screen.getByTestId("chat-markdown");
+
+    rerender(<TimelineView items={items} catchingUp readerLoadingOlder />);
+    expect(screen.getByTestId("cold-load-ring")).toBeTruthy();
+    expect(screen.getByTestId("load-older-spinner").getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByTestId("chat-markdown")).toBe(retained);
+
+    rerender(<TimelineView items={items} catchingUp runnerOffline readerLoadingOlder />);
+    expect(screen.queryByTestId("cold-load-ring")).toBeNull();
+    expect(screen.getByTestId("load-older-spinner").getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByTestId("chat-markdown")).toBe(retained);
+
+    rerender(<TimelineView items={items} />);
+    expect(screen.queryByTestId("cold-load-ring")).toBeNull();
+    expect(screen.getByTestId("chat-markdown")).toBe(retained);
+  });
+
   it("empty + not loading → no spinner (steady-state empty thread)", () => {
     render(<TimelineView items={[]} />);
     expect(screen.queryByTestId("cold-load-spinner")).toBeNull();

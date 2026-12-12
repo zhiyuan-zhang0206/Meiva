@@ -64,7 +64,7 @@ def session_file(environ: Mapping[str, str], workspace: Path, session_id: str) -
 # when the CLI filed it under another name.
 def transcript_path(claude_home: Path, workspace: Path, session_id: str) -> Path | None:
     slug = re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
-    own = claude_home / "projects" / slug / f"{session_id}.jsonl"
+    own = project_record_path(claude_home, workspace, session_id)
     if own.is_file():
         return own
     matches = sorted((claude_home / "projects").glob(f"*/{session_id}.jsonl"))
@@ -74,6 +74,11 @@ def transcript_path(claude_home: Path, workspace: Path, session_id: str) -> Path
     if own_dir:
         return own_dir[0]
     return max(matches, key=lambda path: (path.stat().st_mtime_ns, str(path)))
+
+
+def project_record_path(claude_home: Path, workspace: Path, session_id: str) -> Path:
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
+    return claude_home / "projects" / slug / f"{session_id}.jsonl"
 
 
 @dataclass(frozen=True, slots=True)

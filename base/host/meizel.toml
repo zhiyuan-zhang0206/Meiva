@@ -8,6 +8,7 @@ exports = ["atomic_io.py", "boundary", "config_validators.py", "converge", "db_a
 "git" = ["boundary", "proc.py"]
 "net" = ["__init__.py", "boundary"]
 "permissions_helper" = ["boundary", "converge", "net"]
+"private_storage.py" = ["atomic_io.py"]
 "remote_hosts" = ["boundary"]
 "system" = ["atomic_io.py", "boundary", "env", "proc.py", "runtime_interpreter.py", "tool_pins.py"]
 "tests" = ["atomic_io.py", "config_validators.py", "env", "private_storage.py", "proc.py", "remote_hosts", "resource", "system"]

@@ -131,7 +131,15 @@ export const navigation = fakeNavigation();
 
 const NO_ALERTS: FiringAlerts = { state: "ok", firing: 0, critical: 0, error: 0, warning: 0 };
 
-export function wrap(ui: ReactElement, settingOverrides: Record<string, unknown> = {}) {
+export function wrap(
+  ui: ReactElement,
+  settingOverrides: Record<string, unknown> = {},
+  {
+    activeId = state.activeId,
+    mobileSidebarOpen = state.mobileSidebarOpen,
+    media = state.media,
+  }: Partial<Pick<typeof state, "activeId" | "mobileSidebarOpen" | "media">> = {},
+) {
   const settings = { ...scenarioSettings(), ...settingOverrides };
   // meiva:note
   // The gateway is a small settings store: it answers what the cache was seeded with, and a
@@ -158,8 +166,8 @@ export function wrap(ui: ReactElement, settingOverrides: Record<string, unknown>
   transport.getModels.mockResolvedValue(defaultModels());
   transport.getHarnessAvailability.mockResolvedValue([]);
   useStore.setState({
-    activeId: state.activeId,
-    mobileSidebarOpen: state.mobileSidebarOpen,
+    activeId,
+    mobileSidebarOpen,
     searchQuery: state.searchQuery,
   });
   const queryClient = new QueryClient({
@@ -167,7 +175,7 @@ export function wrap(ui: ReactElement, settingOverrides: Record<string, unknown>
   });
   queryClient.setQueryData(FIRING_ALERTS_QUERY_KEY, NO_ALERTS);
   return renderWithProviders(ui, {
-    browser: fakeBrowser({ media: state.media }),
+    browser: fakeBrowser({ media }),
     settings,
     queryClient,
     wallNow: () => SCENARIO_NOW,

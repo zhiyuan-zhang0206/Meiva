@@ -1,8 +1,10 @@
-exports = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "inputs.py", "plugin_schedules.py", "watcher.py"]
+exports = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "inputs.py", "occurrence.py", "plugin_schedules.py", "sqlite_store.py", "watcher.py"]
 
 [uses]
+"sqlite_store.py" = ["occurrence.py"]
 "plugin_schedules.py" = []
-"tests" = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py"]
+"tests" = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "occurrence.py"]
 
 [purity]
 "__init__.py" = "strict"
+"occurrence.py" = "strict"

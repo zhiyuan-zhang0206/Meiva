@@ -10,11 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, NonNegativeInt, TypeAdapter
+from pydantic import BaseModel, Field, NonNegativeInt, TypeAdapter
 
 from base.agents.incarnation.visibility import agent_visibility_sql
 from base.agents.observation.activity import (
@@ -40,8 +41,13 @@ from base.api_contracts.agent_contract import (
     LivenessState,
     harness_capabilities,
 )
+from base.api_contracts.runtime_event import ConfirmedSeq, Seq
 from base.db.rows import query_all, query_one
 from base.lm.catalog import ModelCatalog
+
+
+def _omit_none(value: object) -> bool:
+    return value is None
 
 
 class AgentLineage(BaseModel):
@@ -54,7 +60,7 @@ class AgentLineage(BaseModel):
 
 # meiva:note
 # Scalar list state; selected-agent details and question bodies are separate reads.
-class AgentCard(AgentLineage):
+class _ScalarAgentCard(AgentLineage):
     display_to_user: bool = True
     active_schedules_count: NonNegativeInt = 0
     active_shells_count: NonNegativeInt = 0
@@ -86,7 +92,12 @@ class AgentCard(AgentLineage):
     harness_exit_at: datetime | None = None
 
 
-class AgentDirectoryCard(AgentCard):
+class AgentCard(_ScalarAgentCard):
+    agent_uuid: UUID | None = Field(default=None, exclude_if=_omit_none)
+    manual_unread_revision: ConfirmedSeq | None = None
+
+
+class AgentDirectoryCard(_ScalarAgentCard):
     permanent_reject_streak: int = 0
     last_permanent_reject_reason: str | None = None
 
@@ -98,11 +109,17 @@ class AgentDirectoryPage(BaseModel):
     next_cursor: int | None
 
 
+class RosterNodeState(BaseModel):
+    watermark: Seq | None
+    liveness_state: LivenessState
+
+
 class AgentRoster(BaseModel):
     """A coherent live tree. Ancestors carry links, never historical agent details."""
 
     agents: list[AgentCard]
     ancestors: list[AgentLineage]
+    nodes: dict[str, RosterNodeState] | None = Field(default=None, exclude_if=_omit_none)
 
 
 class MeivaWorker(BaseModel):
@@ -242,7 +259,7 @@ class _CardJsonRow:
     card: object
 
 
-def _card[CardT: AgentCard](
+def _card[CardT: _ScalarAgentCard](
     card_type: type[CardT],
     data: dict[str, object],
     *,
