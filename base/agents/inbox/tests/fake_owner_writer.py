@@ -10,6 +10,8 @@ from base.agents.inbox.owner_write import (
     Insert,
     OperationKey,
     OriginPrincipal,
+    OwnerFacts,
+    PlacementStatus,
     decide_inbound,
 )
 
@@ -18,16 +20,18 @@ __all__ = ["FakeOwnerInboxWriter", "RecordingWake"]
 
 @dataclass(slots=True)
 class FakeOwnerInboxWriter:
+    agent: uuid.UUID = field(default_factory=lambda: uuid.UUID(int=0))
     generation: int = 0
+    status: PlacementStatus = PlacementStatus.ACTIVE
+    authorized: bool = True
     log: list[str] = field(default_factory=list)
     receipts: dict[tuple[str, str], DeliveryReceipt] = field(default_factory=dict)
     inbox: list[InboundRequest] = field(default_factory=list)
 
     def accept(self, request: InboundRequest) -> DeliveryResult:
         slot = (request.principal.value, request.operation_key.value)
-        decision = decide_inbound(
-            self.receipts.get(slot), request, local_generation=self.generation
-        )
+        facts = OwnerFacts(self.agent, self.generation, self.status, self.authorized)
+        decision = decide_inbound(self.receipts.get(slot), request, facts=facts)
         if not isinstance(decision, Insert):
             self.log.append("replay")
             return DeliveryResult(decision.receipt, inserted=False)

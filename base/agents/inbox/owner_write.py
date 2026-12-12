@@ -8,22 +8,29 @@ import re
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Final, Protocol
 
 __all__ = [
     "MIN_SQLITE_VERSION",
+    "AgentFrozenError",
     "DeliveryReceipt",
     "DeliveryResult",
     "InboundRequest",
     "Insert",
+    "NotCurrentOwnerError",
     "OperationKey",
     "OperationKeyConflictError",
     "OriginPrincipal",
+    "OwnerFacts",
     "OwnerInboxWriter",
     "OwnerWake",
+    "PlacementStatus",
+    "PrincipalNotAuthorizedError",
     "Replay",
     "StaleOwnerRouteError",
     "WriteConnectionRejectedError",
+    "WrongTargetError",
     "accept_and_wake",
     "decide_inbound",
     "request_digest",
@@ -132,9 +139,44 @@ class Replay:
     receipt: DeliveryReceipt
 
 
+class PlacementStatus(StrEnum):
+    ACTIVE = "active"
+    FROZEN = "frozen"
+    RELINQUISHED = "relinquished"
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerFacts:
+    agent: uuid.UUID
+    generation: int
+    status: PlacementStatus
+    principal_authorized: bool
+
+
+class WrongTargetError(ValueError): ...
+
+
+class NotCurrentOwnerError(RuntimeError): ...
+
+
+class AgentFrozenError(RuntimeError): ...
+
+
+class PrincipalNotAuthorizedError(PermissionError): ...
+
+
 def decide_inbound(
-    existing: DeliveryReceipt | None, request: InboundRequest, *, local_generation: int
+    existing: DeliveryReceipt | None, request: InboundRequest, *, facts: OwnerFacts
 ) -> Insert | Replay:
+    if request.agent != facts.agent:
+        raise WrongTargetError(f"this database holds agent {facts.agent}, not {request.agent}")
+    if facts.status is PlacementStatus.RELINQUISHED:
+        raise NotCurrentOwnerError(f"agent {facts.agent} was handed off; redirect the sender")
+    if facts.status is PlacementStatus.FROZEN:
+        raise AgentFrozenError(f"agent {facts.agent} is frozen for transfer; retry later")
+    if not facts.principal_authorized:
+        raise PrincipalNotAuthorizedError(request.principal.value)
+    local_generation = facts.generation
     if request.routed_generation > local_generation:
         raise UnprovenFutureRouteError(request.routed_generation, local_generation)
     digest = request_digest(request)
