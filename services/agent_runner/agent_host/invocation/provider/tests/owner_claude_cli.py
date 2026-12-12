@@ -37,9 +37,20 @@ def _append(record: Path, value: dict[str, object]) -> None:
         _ = stream.write(json.dumps(value) + "\n")
 
 
+def _previous_turns(record: Path) -> tuple[str | None, int]:
+    parent, count = None, 0
+    if not record.exists():
+        return parent, count
+    with record.open(encoding="utf-8") as rows:
+        for line in rows:
+            row = _decode(line)
+            if row.get("type") == "assistant" and isinstance(key := row.get("uuid"), str):
+                parent, count = key, count + 1
+    return parent, count
+
+
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
-    prior = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
-    parent = _decode(prior[-1])["uuid"] if prior else None
+    parent, count = _previous_turns(record)
     content = inbound["message"]
     if not _object(content) or not isinstance(prompt := content.get("content"), str):
         raise TypeError("expected one text input")
@@ -59,7 +70,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         raise SystemExit(3)
     if prompt == "wait":
         return
-    answer = f"reply {len(prior) // 2 + 1}: {prompt}"
+    answer = f"reply {count + 1}: {prompt}"
     if prompt == "check provider environment":
         credential_keys = (
             "ANTHROPIC_API_KEY",

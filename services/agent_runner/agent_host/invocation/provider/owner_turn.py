@@ -25,6 +25,11 @@ from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.session import ClaudeSession
+from base.lm.harness.claude.transcript.output_evidence import (
+    ClaudeRecordFloor,
+    LocatorMiss,
+    capture_claude_record_floor,
+)
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.session import CodexSession
@@ -81,6 +86,7 @@ class OwnerHarnessOutcome:
     session_id: str | None
     detail: str | None = None
     provider_turn_id: str | None = None
+    record_floor: ClaudeRecordFloor | None = None
 
 
 class OwnerHarnessStreamError(RuntimeError): ...
@@ -185,15 +191,11 @@ async def run_owner_turn(
         _ = _require_session_id(resume)
     match config.harness:
         case Harness.CLAUDE_CODE:
-            expected = resume or key_uuid(f"owner-session:{input.key}")
-            if refusal := _preflight_claude(config, expected, fresh=resume is None):
-                return OwnerHarnessOutcome("unknown", expected, refusal)
-            session = _claude(config, clock, fresh=expected if resume is None else None)
+            return await _run_claude(config, input, resume, timeout_seconds, clock)
         case Harness.CODEX:
-            expected, session = resume, _codex(config, clock)
+            return await _run_session(_codex(config, clock), input, resume, resume, timeout_seconds)
         case _:
             return OwnerHarnessOutcome("not_submitted", resume, "unsupported owner harness")
-    return await _run_session(session, input, resume, expected, timeout_seconds)
 
 
 def _validate_directories(config: OwnerHarnessConfig) -> None:
@@ -203,13 +205,30 @@ def _validate_directories(config: OwnerHarnessConfig) -> None:
         raise ValueError("Owner harness provider home must be an existing directory")
 
 
-def _preflight_claude(config: OwnerHarnessConfig, expected: str, *, fresh: bool) -> str | None:
-    record = project_record_path(config.provider_home, config.workspace, expected)
-    if fresh and (record.exists() or record.is_symlink()):
-        return "fresh session already has a record"
-    if not fresh and not record.is_file():
-        return "resume record is missing"
-    return None
+async def _run_claude(
+    config: OwnerHarnessConfig,
+    input: HarnessInput,
+    resume: str | None,
+    timeout_seconds: float,
+    clock: SessionClock,
+) -> OwnerHarnessOutcome:
+    expected = resume or key_uuid(f"owner-session:{input.key}")
+    floor = None
+    if resume is None:
+        record = project_record_path(config.provider_home, config.workspace, expected)
+        if record.exists() or record.is_symlink():
+            return OwnerHarnessOutcome("unknown", expected, "fresh session already has a record")
+    else:
+        floor = await asyncio.to_thread(
+            capture_claude_record_floor, config.provider_home, config.workspace, resume
+        )
+        if isinstance(floor, LocatorMiss):
+            return OwnerHarnessOutcome(
+                "unknown", expected, f"unproved resume record: {floor.reason}"
+            )
+    session = _claude(config, clock, fresh=expected if resume is None else None)
+    outcome = await _run_session(session, input, resume, expected, timeout_seconds)
+    return replace(outcome, record_floor=floor)
 
 
 def _outcome(terminal: TurnCompleted, expected: str, turn: str | None) -> OwnerHarnessOutcome:

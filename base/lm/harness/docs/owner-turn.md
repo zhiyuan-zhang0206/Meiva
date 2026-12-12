@@ -32,13 +32,18 @@ reconciliation. The attempt deadline covers startup, dispatch and result
 observation. Cleanup follows it and has its own provider cancellation bounds.
 
 The owner adapter also requires Claude's JSONL evidence for the input and closing
-row. A reference contains the session and input UUIDs, stop row identity, prefix
-length and SHA-256. The provider record supplies the final assistant message.
-Its bytes remain in that record. Later appends do not change earlier references.
+row. Before resuming it checks the previous local proof, when present, and
+captures the known record's byte floor, file identity, and a small boundary
+digest. It then reads only the append window after that floor. One fresh or
+resumed turn's append is bounded by the shared 16 MiB read budget. A larger
+append, including a single row larger than the budget, requires reconciliation
+after dispatch. Prior history can exceed this bound.
+
+A reference contains the session and input UUIDs, stop row identity, the byte
+span and its SHA-256. The provider record supplies the final assistant message.
+Its bytes remain in that record. Later appends preserve earlier references.
 A transferred copy verifies under the new canonical workspace when that copy
-preserves the sealed bytes and is staged at the provider's project path. The
-online proof reader currently admits a record within the shared 16 MiB record
-read budget. An over-budget or ambiguous record requires reconciliation.
+preserves the sealed bytes and is staged at the provider's project path.
 
 ## Codex
 
