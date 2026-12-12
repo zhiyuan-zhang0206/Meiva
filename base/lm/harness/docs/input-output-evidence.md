@@ -58,6 +58,27 @@ resumed read of the same record keeps the offsets of earlier rows. Rows of an
 earlier turn that appear after its successor input, and a trailing half row,
 leave the verdict indeterminate.
 
+The Claude turn record opens only the file the trusted binding names: the
+Claude home, the workspace and the session give
+`<home>/projects/<workspace slug>/<session>.jsonl`. The Claude home may itself
+be an alias (it is resolved once, as the authorized root); below it nothing may
+be a link. The project directory and the record file are opened one component
+at a time relative to the descriptor of the directory above, with
+`O_NOFOLLOW`, so a link at either level fails the open, and the open of the
+record does not block on a FIFO. The descriptor must be a regular file before
+any byte is read. The bytes, the device and inode, and the digest of every byte
+up to each named row's end come from that one descriptor. A record under
+another name or project is never read. A `RecordLocator` is bound only from that
+record (`bind_locator`); a reference the record did not name binds nothing.
+Reading back rejects a corrupt range before any read, and reads only the bytes up to
+the row's end, so later appends, a half tail row or a long tail neither evict the
+row nor change the answer, after it names the same path (another is
+`wrong_record`, with no open) through the same descriptor-relative open. A shorter file is `truncated`; another file at the
+path, or other bytes before the row's end, is `replaced`; a row of another
+session is `wrong_record`. A miss carries no text. The inode identifies the file
+on this machine only; rebinding after a move to another machine is a trusted
+importer's decision, not this reader's.
+
 A persisted-undelivered result supplies the original attempt for adoption.
 The continuation model validates an ordered, frozen cohort, a distinct stdin
 attempt and key, a timezone-aware deadline, a legal state, and the final recheck seal. The
