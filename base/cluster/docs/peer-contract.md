@@ -126,7 +126,9 @@ The receiving route calls `authorize_agent_request` with its locally assigned
 action and the raw request body. It decodes `proof.peer.body`, the same
 immutable bytes that were verified, and uses the returned principal for local
 admission. Runtime membership fetch, publication, and inbox/occurrence adapters
-compose these interfaces at their entry points.
+compose these interfaces at their entry points. The
+[runner Agent message adapter](../../../services/agent_runner/agent_host/invocation/docs/agent-message-delivery.md)
+describes how the sender transports persisted messages and verifies delivery.
 
 ## User-message read-state origin
 
