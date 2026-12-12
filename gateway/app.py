@@ -164,6 +164,7 @@ _log = logging.getLogger(__name__)
 class GatewayServerState(
     CatalogAppState,
     AgentRosterAppState,
+    publications_router.NodePublicationReadAppState,
     inspect_router.InspectAppState,
     frontend_telemetry_router.FrontendTelemetryAppState,
     grafana_router.GrafanaAppState,
@@ -534,6 +535,7 @@ def create_app(
         )
     state.catalog = catalog
     state.read_agent_roster = read_agent_roster
+    state.publication_read_writer = publication_read_writer
     state.command_catalog = CommandCatalog.system(
         skills=partial(
             load_skill_names,
@@ -595,7 +597,7 @@ def create_app(
         reply_suggestion_router.router,
         publications_router.router,
         publication_feed,
-        publications_router.node_read_state_router(publication_read_writer),
+        publications_router.node_read_state_router,
         asks_router.router,
         suggestion_feedback_router.router,
         system_router.router,

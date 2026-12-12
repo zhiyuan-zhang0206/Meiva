@@ -38,11 +38,18 @@ from gateway.http.auth.request_principal import (
     has_human_credential,
     keyed_principal,
 )
-from gateway.http.config import gateway_clock, gateway_config, gateway_state
+from gateway.http.config import (
+    GatewayAppState,
+    gateway_clock,
+    gateway_config,
+    gateway_state,
+    state_as,
+)
 
 router = APIRouter()
 pg_publication_feed_router = APIRouter()
 pg_read_state_router = APIRouter()
+node_read_state_router = APIRouter()
 
 
 class UserMessageFeed(BaseModel):
@@ -190,41 +197,41 @@ type NodePublicationReadWriter = Callable[
 ]
 
 
-def node_read_state_router(write_read_state: NodePublicationReadWriter | None) -> APIRouter:
-    node_router = APIRouter()
+class NodePublicationReadAppState(GatewayAppState):
+    publication_read_writer: NodePublicationReadWriter | None
 
-    @node_router.post(
-        "/api/keyed/v1/agents/{agent_id}/user-messages/read-state",
-        response_model=PublicationReadResult,
-        responses={202: {"model": PublicationReadQueued}},
-    )
-    async def write(
-        agent_id: UUID7,
-        body: PublicationReadCommand,
-        request: Request,
-        operation: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
-    ) -> PublicationReadResult | JSONResponse:
-        try:
-            principal = keyed_principal(request, operation)
-        except PrincipalScopeError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        if not has_human_credential(request):
-            raise HTTPException(403, "Permission denied for publication read state")
-        if write_read_state is None:
-            raise HTTPException(503, "Publication read-state owner is unavailable")
-        try:
-            result = await write_read_state(agent_id, principal, operation, body)
-        except PermissionError as exc:
-            raise HTTPException(403, "Permission denied for publication read state") from exc
-        except LookupError as exc:
-            raise HTTPException(404, "Agent not found") from exc
-        except (NodeReadStateRouteConflictError, ReadStateOperationConflictError) as exc:
-            raise HTTPException(409, str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
 
-        if isinstance(result, PublicationReadQueued):
-            return JSONResponse(status_code=202, content=result.model_dump(mode="json"))
-        return result
+@node_read_state_router.post(
+    "/api/keyed/v1/agents/{agent_id}/user-messages/read-state",
+    response_model=PublicationReadResult,
+    responses={202: {"model": PublicationReadQueued}},
+)
+async def write(
+    agent_id: UUID7,
+    body: PublicationReadCommand,
+    request: Request,
+    operation: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+) -> PublicationReadResult | JSONResponse:
+    try:
+        principal = keyed_principal(request, operation)
+    except PrincipalScopeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not has_human_credential(request):
+        raise HTTPException(403, "Permission denied for publication read state")
+    write_read_state = state_as(request, NodePublicationReadAppState).publication_read_writer
+    if write_read_state is None:
+        raise HTTPException(503, "Publication read-state owner is unavailable")
+    try:
+        result = await write_read_state(agent_id, principal, operation, body)
+    except PermissionError as exc:
+        raise HTTPException(403, "Permission denied for publication read state") from exc
+    except LookupError as exc:
+        raise HTTPException(404, "Agent not found") from exc
+    except (NodeReadStateRouteConflictError, ReadStateOperationConflictError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
-    return node_router
+    if isinstance(result, PublicationReadQueued):
+        return JSONResponse(status_code=202, content=result.model_dump(mode="json"))
+    return result
