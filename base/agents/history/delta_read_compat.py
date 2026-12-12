@@ -46,7 +46,7 @@ from collections.abc import (
 from contextlib import contextmanager
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, Protocol
 
 from langchain_core.messages import (
     BaseMessage,
@@ -65,7 +65,6 @@ from langgraph.checkpoint.base import (
     CheckpointTuple,
     DeltaChannelHistory,
 )
-from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.serde.types import _DeltaSnapshot
 from langgraph.errors import EmptyChannelError
@@ -512,8 +511,14 @@ def _apply_reconstruction(
     return True
 
 
+class DeltaHistoryReader(Protocol):
+    def get_delta_channel_history(
+        self, *, config: RunnableConfig, channels: Sequence[str]
+    ) -> Mapping[str, DeltaChannelHistory]: ...
+
+
 def reconstruct_delta_messages(
-    checkpointer: PostgresSaver | AsyncPostgresSaver,
+    checkpointer: DeltaHistoryReader,
     tuple_: CheckpointTuple,
     *,
     span: ReadSpan | None = None,
