@@ -250,6 +250,10 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
         Idempotency.AT_LEAST_ONCE_WITH_KEY,
         note="advances the agent's monotonic seen cursor; the cursor and its receipt commit together",
     ),
+    ("POST", "/api/keyed/v1/agents/{agent_id}/user-messages/read-state"): RouteContract(
+        Idempotency.AT_LEAST_ONCE_WITH_KEY,
+        note="applied after the owner commits; queued after the ingress durably accepts",
+    ),
     ("GET", "/api/questions"): RouteContract(note="unresolved questions across the fleet"),
     ("GET", "/api/questions/open"): RouteContract(),
     ("GET", "/api/attention/counts"): RouteContract(),

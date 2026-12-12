@@ -15,6 +15,7 @@ from base.agents.to_user.delivery.store import (
     delivery_mode,
     publish,
 )
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.user_delivery import (
     MarkSeen,
     PublicationReadCommand,
@@ -25,6 +26,7 @@ from base.api_contracts.user_delivery import (
     UserDeliveryMode,
     UserMessage,
 )
+from base.cluster.authority.peer_contract.publication_feed import PublicationFeedQuery
 from base.db.transaction import write_transaction
 from base.events.live.announce import publish_agent_updated
 from gateway.agents.eval_guard import deny_isolated_result_read
@@ -36,9 +38,18 @@ from gateway.http.auth.request_principal import (
     has_human_credential,
     keyed_principal,
 )
-from gateway.http.config import gateway_clock, gateway_config, gateway_state
+from gateway.http.config import (
+    GatewayAppState,
+    gateway_clock,
+    gateway_config,
+    gateway_state,
+    state_as,
+)
 
 router = APIRouter()
+pg_publication_feed_router = APIRouter()
+pg_read_state_router = APIRouter()
+node_read_state_router = APIRouter()
 
 
 class UserMessageFeed(BaseModel):
@@ -47,7 +58,7 @@ class UserMessageFeed(BaseModel):
     items: list[UserMessage]
 
 
-@router.get(
+@pg_publication_feed_router.get(
     "/api/agents/{agent_id}/user-messages", dependencies=[Depends(deny_isolated_result_read)]
 )
 async def get_messages(
@@ -79,6 +90,48 @@ async def get_messages(
     return UserMessageFeed(mode=mode, seen_id=seen, items=items)
 
 
+type NodePublicationFeedReader = Callable[
+    [str, AuthPrincipal, PublicationFeedQuery], Awaitable[UserMessageFeed]
+]
+
+
+def node_publication_feed_router(read_feed: NodePublicationFeedReader | None) -> APIRouter:
+    node_router = APIRouter()
+
+    @node_router.get("/api/agents/{agent_id}/user-messages")
+    async def get_node_messages(
+        agent_id: str,
+        request: Request,
+        *,
+        pending: bool = False,
+        after_id: Annotated[int, Query(ge=0, le=MAX_SEQ)] = 0,
+        limit: Annotated[int, Query(ge=1, le=200)] = 100,
+        newest: bool = False,
+    ) -> UserMessageFeed:
+        principal = getattr(request.state, "auth_principal", None)
+        if not isinstance(principal, AuthPrincipal):
+            raise HTTPException(401, "Publication feed requires an authenticated principal")
+        if not has_human_credential(request):
+            raise HTTPException(403, "Permission denied for publication feed")
+        if read_feed is None:
+            raise HTTPException(503, "Publication feed owner is unavailable")
+        query = PublicationFeedQuery(pending=pending, after_id=after_id, limit=limit, newest=newest)
+        try:
+            return await read_feed(agent_id, principal, query)
+        except PermissionError as exc:
+            raise HTTPException(403, "Permission denied for publication feed") from exc
+        except LookupError as exc:
+            raise HTTPException(404, "Agent not found") from exc
+        except NodeReadStateRouteConflictError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ConnectionError as exc:
+            raise HTTPException(503, "Publication feed owner is unavailable") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    return node_router
+
+
 @router.post("/api/agents/{agent_id}/user-messages", status_code=201)
 async def post_message(
     agent_id: int,
@@ -105,7 +158,7 @@ async def post_message(
     return result
 
 
-@router.post("/api/keyed/v1/agents/{agent_id}/user-messages/seen")
+@pg_read_state_router.post("/api/keyed/v1/agents/{agent_id}/user-messages/seen")
 async def mark_seen(
     agent_id: int,
     body: MarkSeen,
@@ -144,39 +197,41 @@ type NodePublicationReadWriter = Callable[
 ]
 
 
-def node_read_state_router(write_read_state: NodePublicationReadWriter) -> APIRouter:
-    node_router = APIRouter()
+class NodePublicationReadAppState(GatewayAppState):
+    publication_read_writer: NodePublicationReadWriter | None
 
-    @node_router.post(
-        "/api/keyed/v1/agents/{agent_id}/user-messages/read-state",
-        response_model=PublicationReadResult,
-        responses={202: {"model": PublicationReadQueued}},
-    )
-    async def write(
-        agent_id: UUID7,
-        body: PublicationReadCommand,
-        request: Request,
-        operation: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
-    ) -> PublicationReadResult | JSONResponse:
-        try:
-            principal = keyed_principal(request, operation)
-        except PrincipalScopeError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        if not has_human_credential(request):
-            raise HTTPException(403, "Permission denied for publication read state")
-        try:
-            result = await write_read_state(agent_id, principal, operation, body)
-        except PermissionError as exc:
-            raise HTTPException(403, "Permission denied for publication read state") from exc
-        except LookupError as exc:
-            raise HTTPException(404, "Agent not found") from exc
-        except (NodeReadStateRouteConflictError, ReadStateOperationConflictError) as exc:
-            raise HTTPException(409, str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
 
-        if isinstance(result, PublicationReadQueued):
-            return JSONResponse(status_code=202, content=result.model_dump(mode="json"))
-        return result
+@node_read_state_router.post(
+    "/api/keyed/v1/agents/{agent_id}/user-messages/read-state",
+    response_model=PublicationReadResult,
+    responses={202: {"model": PublicationReadQueued}},
+)
+async def write(
+    agent_id: UUID7,
+    body: PublicationReadCommand,
+    request: Request,
+    operation: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)],
+) -> PublicationReadResult | JSONResponse:
+    try:
+        principal = keyed_principal(request, operation)
+    except PrincipalScopeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not has_human_credential(request):
+        raise HTTPException(403, "Permission denied for publication read state")
+    write_read_state = state_as(request, NodePublicationReadAppState).publication_read_writer
+    if write_read_state is None:
+        raise HTTPException(503, "Publication read-state owner is unavailable")
+    try:
+        result = await write_read_state(agent_id, principal, operation, body)
+    except PermissionError as exc:
+        raise HTTPException(403, "Permission denied for publication read state") from exc
+    except LookupError as exc:
+        raise HTTPException(404, "Agent not found") from exc
+    except (NodeReadStateRouteConflictError, ReadStateOperationConflictError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
-    return node_router
+    if isinstance(result, PublicationReadQueued):
+        return JSONResponse(status_code=202, content=result.model_dump(mode="json"))
+    return result

@@ -6,6 +6,7 @@ import pytest
 from base.db.sqlite.write import (
     MIN_SQLITE_VERSION,
     WriteConnectionRejectedError,
+    read_transaction,
     verify_sqlite_version,
     verify_write_connection,
     write_transaction,
@@ -63,3 +64,42 @@ def test_write_transaction_serializes_and_rolls_back(tmp_path: Path) -> None:
         raise ValueError("abort")
     with write_transaction(database, darwin=False, timeout_s=0) as conn:
         assert conn.execute("SELECT id FROM entries ORDER BY id").fetchall() == [(1,)]
+
+
+def test_read_transaction_cannot_create_or_change_an_agent_database(tmp_path: Path) -> None:
+    if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
+        pytest.skip("requires a supported SQLite build")
+    database = tmp_path / "agent #1?.db"
+    with (
+        pytest.raises(sqlite3.OperationalError, match="unable to open"),
+        read_transaction(database, timeout_s=0),
+    ):
+        pytest.fail("read-only snapshot created an absent database")
+    assert not database.exists()
+
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        _ = conn.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
+    with read_transaction(database, timeout_s=0) as conn:
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            _ = conn.execute("INSERT INTO entries (id) VALUES (1)")
+        _ = conn.execute("PRAGMA query_only=OFF")
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            _ = conn.execute("INSERT INTO entries (id) VALUES (1)")
+
+
+def test_read_transaction_keeps_one_generation_of_the_wal_snapshot(tmp_path: Path) -> None:
+    if sqlite3.sqlite_version_info < MIN_SQLITE_VERSION:
+        pytest.skip("requires a supported SQLite build")
+    database = tmp_path / "agent.db"
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        _ = conn.execute("CREATE TABLE entries (id INTEGER PRIMARY KEY)")
+        _ = conn.execute("INSERT INTO entries (id) VALUES (1)")
+
+    with read_transaction(database, timeout_s=0) as snapshot:
+        assert snapshot.execute("SELECT id FROM entries").fetchall() == [(1,)]
+        with write_transaction(database, darwin=False, timeout_s=0) as conn:
+            _ = conn.execute("INSERT INTO entries (id) VALUES (2)")
+        assert snapshot.execute("SELECT id FROM entries ORDER BY id").fetchall() == [(1,)]
+
+    with read_transaction(database, timeout_s=0) as snapshot:
+        assert snapshot.execute("SELECT id FROM entries ORDER BY id").fetchall() == [(1,), (2,)]

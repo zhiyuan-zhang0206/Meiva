@@ -30,6 +30,12 @@ _SELECT: Final = (
     "FROM agent_publications "
 )
 
+_PRESENT: Final = _SELECT + (
+    "WHERE id > ? AND (content IS NOT NULL OR runtime_source_key IS NOT NULL) "
+)
+_PRESENT_OLDEST: Final = _PRESENT + "ORDER BY id ASC LIMIT ?"
+_PRESENT_NEWEST: Final = _PRESENT + "ORDER BY id DESC LIMIT ?"
+
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS agent_publications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -125,6 +131,23 @@ def import_publications(
         if inserted:
             _ = conn.execute(_INSERT, (row.id, *_values(row)))
     return [replace(row, replayed=not inserted) for row, inserted in zip(batch, plan, strict=True)]
+
+
+def has_present_publication_after(conn: sqlite3.Connection, seen_id: int) -> bool:
+    cursor = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM agent_publications WHERE id > ? "
+        "AND (content IS NOT NULL OR runtime_source_key IS NOT NULL))",
+        (seen_id,),
+    )
+    return object_of(cursor.fetchone) == (1,)
+
+
+def read_present_publications(
+    conn: sqlite3.Connection, *, after_id: int, limit: int, newest: bool
+) -> list[StoredPublication]:
+    cursor = conn.execute(_PRESENT_NEWEST if newest else _PRESENT_OLDEST, (after_id, limit))
+    rows = [_stored(row) for row in object_sequence(cursor.fetchall())]
+    return rows[::-1] if newest else rows
 
 
 def read_publications(

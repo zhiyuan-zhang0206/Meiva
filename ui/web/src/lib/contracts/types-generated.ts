@@ -783,7 +783,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/keyed/v1/agents/{agent_id}/user-messages/seen": {
+    "/api/keyed/v1/agents/{agent_id}/user-messages/read-state": {
         parameters: {
             query?: never;
             header?: never;
@@ -792,7 +792,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["mark_seen_api_keyed_v1_agents__agent_id__user_messages_seen_post"];
+        post: operations["write_api_keyed_v1_agents__agent_id__user_messages_read_state_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2015,6 +2015,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/keyed/v1/agents/{agent_id}/user-messages/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["mark_seen_api_keyed_v1_agents__agent_id__user_messages_seen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2040,6 +2056,10 @@ export interface components {
             inbound_id?: number | null;
             browser_send_id?: string | null;
             is_error?: boolean | null;
+        };
+        AdvancePublicationSeen: {
+            action: "advance_seen";
+            up_to_id: number;
         };
         AgentAvailability: {
             reason: components["schemas"]["AvailabilityReason"];
@@ -2406,6 +2426,10 @@ export interface components {
             type: "multi_select" | "single_select";
             options: components["schemas"]["QuestionOption"][];
             allow_other: boolean;
+        };
+        ClearPublicationUnread: {
+            action: "clear";
+            observed_revision: string;
         };
         ClusterPanel: {
             current_machine: string;
@@ -2849,6 +2873,9 @@ export interface components {
             }[];
             resource?: components["schemas"]["ResourceSample"] | null;
         };
+        MarkPublicationUnread: {
+            action: "mark";
+        };
         MarkSeen: {
             up_to_id: number;
         };
@@ -3008,6 +3035,15 @@ export interface components {
             updated_at: string;
             updated_by: string | null;
             resets?: components["schemas"]["StatReset"][];
+        };
+        PublicationReadQueued: {
+            state: "queued";
+            operation_key: string;
+        };
+        PublicationReadResult: {
+            state: "applied";
+            seen_id: number;
+            manual_unread_revision: string | null;
         };
         PublishMessage: {
             content: string | null;
@@ -5280,21 +5316,20 @@ export interface operations {
             };
         };
     };
-    mark_seen_api_keyed_v1_agents__agent_id__user_messages_seen_post: {
+    write_api_keyed_v1_agents__agent_id__user_messages_read_state_post: {
         parameters: {
             query?: never;
             header: {
                 "Idempotency-Key": string;
-                "Idempotency-Scope": string;
             };
             path: {
-                agent_id: number;
+                agent_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MarkSeen"];
+                "application/json": components["schemas"]["AdvancePublicationSeen"] | components["schemas"]["MarkPublicationUnread"] | components["schemas"]["ClearPublicationUnread"];
             };
         };
         responses: {
@@ -5303,7 +5338,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SeenResult"];
+                    "application/json": components["schemas"]["PublicationReadResult"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicationReadQueued"];
                 };
             };
             422: {
@@ -7805,6 +7848,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_seen_api_keyed_v1_agents__agent_id__user_messages_seen_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "Idempotency-Scope": string;
+            };
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkSeen"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeenResult"];
                 };
             };
             422: {

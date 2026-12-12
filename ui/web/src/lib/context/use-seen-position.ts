@@ -81,6 +81,7 @@ export interface SeenReveal {
 
 interface Session {
   agentId: number;
+  target: number | string;
   look: number;
   baseline: number;
   entry: number | null;
@@ -102,6 +103,7 @@ interface Session {
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 export function useSeenPosition({
   agentId,
+  publicationTarget,
   feed,
   items,
   timelineLoading,
@@ -112,6 +114,7 @@ export function useSeenPosition({
   openingShown,
 }: {
   agentId: number | null;
+  publicationTarget: number | string | null;
   feed: SeenFeed;
   items: readonly BackendTimelineItem[];
   timelineLoading: boolean;
@@ -128,16 +131,17 @@ export function useSeenPosition({
   const visible = useDocumentVisible();
   const setReadingAgentId = useStore((state) => state.setReadingAgentId);
   const open = agentId !== null && visible;
+  const openWithFeed = open && publicationTarget !== null;
   const { seenId, messages, updatedAt, failed = false } = feed;
   const [looks, setLooks] = useState(0);
   const [session, setSession] = useState<Session | null>(null);
   const operationKeys = useRef(new Map<string, string>());
 
-  if (open ? session?.agentId !== agentId : session !== null) {
+  if (openWithFeed ? session?.agentId !== agentId || session.target !== publicationTarget : session !== null) {
     setLooks(looks + 1);
     setSession(
-      open
-        ? { agentId, look: looks + 1, baseline: updatedAt, entry: null, decided: false, olderPages: 0, waiting: null, reveal: null }
+      openWithFeed
+        ? { agentId, target: publicationTarget, look: looks + 1, baseline: updatedAt, entry: null, decided: false, olderPages: 0, waiting: null, reveal: null }
         : null,
     );
   } else if (session !== null && session.entry === null && seenId !== undefined && updatedAt > session.baseline) {
@@ -167,8 +171,8 @@ export function useSeenPosition({
   }, [agentId, open, setReadingAgentId]);
 
   useEffect(() => {
-    if (open) void cache.invalidateQueries({ queryKey: ["user-messages", agentId] });
-  }, [agentId, open, cache]);
+    if (openWithFeed) void cache.invalidateQueries({ queryKey: ["user-messages", agentId] });
+  }, [agentId, openWithFeed, publicationTarget, cache]);
 
   const olderPages = session?.olderPages ?? 0;
   useEffect(() => {
@@ -178,11 +182,11 @@ export function useSeenPosition({
   const ready = openingShown && session !== null && session.agentId === agentId && session.entry !== null;
   const newest = newestDeliveryId(messages);
   useEffect(() => {
-    if (!ready || seenId === undefined || newest === null || newest <= seenId) return;
+    if (!ready || publicationTarget === null || seenId === undefined || newest === null || newest <= seenId) return;
     const ended = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
-    const intent = `${agentId}:${newest}`;
+    const intent = `${publicationTarget}:${newest}`;
 
     const send = async () => {
       let key = operationKeys.current.get(intent);
@@ -191,7 +195,12 @@ export function useSeenPosition({
         operationKeys.current.set(intent, key);
       }
       try {
-        await api.markUserMessagesSeen(agentId, { up_to_id: newest }, key);
+        if (typeof publicationTarget === "number") {
+          await api.markUserMessagesSeen(publicationTarget, { up_to_id: newest }, key);
+        } else {
+          const outcome = await api.writePublicationReadState(publicationTarget, { action: "advance_seen", up_to_id: newest }, key);
+          if (outcome.state === "queued") return;
+        }
       } catch {
         const delay = SEEN_RETRY_DELAYS_MS.at(failures++);
         if (!ended.signal.aborted && delay !== undefined) timer = setTimeout(() => void send(), delay);
@@ -209,10 +218,10 @@ export function useSeenPosition({
       ended.abort();
       clearTimeout(timer);
     };
-  }, [api, cache, ready, agentId, seenId, newest, updatedAt]);
+  }, [api, cache, ready, agentId, publicationTarget, seenId, newest, updatedAt]);
 
-  if (!open) return NOT_OPEN;
-  if (session?.agentId !== agentId) return UNDECIDED;
+  if (!openWithFeed) return NOT_OPEN;
+  if (session?.agentId !== agentId || session.target !== publicationTarget) return UNDECIDED;
   return session.decided ? {
     decided: true,
     itemId: session.reveal?.itemId ?? null,

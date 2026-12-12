@@ -14,6 +14,7 @@ from base.api_contracts.user_delivery import (
     PublicationReadResult,
 )
 from gateway.agents.to_user.publications import (
+    NodePublicationReadAppState,
     NodeReadStateRouteConflictError,
     node_read_state_router,
 )
@@ -48,6 +49,9 @@ def read_client() -> Iterator[tuple[TestClient, list[WriteCall]]]:
         return PublicationReadResult(seen_id=12, manual_unread_revision=None)
 
     app = FastAPI()
+    state = NodePublicationReadAppState()
+    state.publication_read_writer = update
+    app.state = state
 
     @app.middleware("http")
     async def authenticate(
@@ -64,7 +68,7 @@ def read_client() -> Iterator[tuple[TestClient, list[WriteCall]]]:
             request.state.source_verified_by = fact
         return await call_next(request)
 
-    app.include_router(node_read_state_router(update))
+    app.include_router(node_read_state_router)
     with TestClient(app) as client:
         yield client, calls
 

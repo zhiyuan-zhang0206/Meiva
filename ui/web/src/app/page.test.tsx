@@ -106,12 +106,12 @@ describe("HomePage unseen deliveries", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     hooksState.activeId = 5;
-    hooksState.agents = [makeAgent({ agent_id: 5, status: "idling", has_unread_user_messages: true })];
+    hooksState.agents = [makeAgent({ agent_id: 5, agent_uuid: "0190a000-0000-7000-8000-000000000005", status: "idling", has_unread_user_messages: true })];
     hooksState.timelineItems = [makeItem({ item_id: "2.0", kind: "agent_chat", payload: "Done", source_message_id: "m1" })];
     transport.getUserMessages
       .mockResolvedValueOnce({ mode: "prefix", seen_id: 4, items: [unseen] })
       .mockResolvedValue({ mode: "prefix", seen_id: 9, items: [unseen] });
-    transport.markUserMessagesSeen.mockResolvedValue({ seen_id: 9, advanced: true });
+    transport.writePublicationReadState.mockResolvedValue({ state: "applied", seen_id: 9, manual_unread_revision: null });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -123,26 +123,50 @@ describe("HomePage unseen deliveries", () => {
     wrap(<HomePage />);
     await settle();
     expect(screen.getByTestId("timeline").getAttribute("data-reveal")).toBe("2.0");
-    expect(transport.markUserMessagesSeen).toHaveBeenCalledTimes(1);
-    expect(transport.markUserMessagesSeen).toHaveBeenCalledWith(5, { up_to_id: 9 }, expect.any(String));
+    expect(transport.getUserMessages).toHaveBeenCalledWith("0190a000-0000-7000-8000-000000000005", expect.any(AbortSignal));
+    expect(transport.writePublicationReadState).toHaveBeenCalledTimes(1);
+    expect(transport.writePublicationReadState).toHaveBeenCalledWith("0190a000-0000-7000-8000-000000000005", { action: "advance_seen", up_to_id: 9 }, expect.any(String));
   });
+
+  it("keeps the numeric feed and seen write for a loaded PG card", async () => {
+    const props = homePageProps();
+    const legacy = makeAgent({ agent_id: 5, status: "idling", has_unread_user_messages: true });
+    transport.markUserMessagesSeen.mockResolvedValue({ seen_id: 9, advanced: true });
+    wrap(<HomePageView {...props} agents={{ ...props.agents, agents: [legacy], activeAgent: legacy }} />);
+    await settle();
+    expect(transport.getUserMessages).toHaveBeenCalledWith(5, expect.any(AbortSignal));
+    expect(transport.markUserMessagesSeen).toHaveBeenCalledWith(5, { up_to_id: 9 }, expect.any(String));
+    expect(transport.writePublicationReadState).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, makeAgent({ agent_id: 5 })])(
+    "does not read or advance a Node feed without an authorized UUID card",
+    async (activeAgent) => {
+      const props = homePageProps();
+      wrap(<HomePageView {...props} agents={{ ...props.agents, activeAgent, nodes: {} }} />);
+      await settle();
+      expect(transport.getUserMessages).not.toHaveBeenCalled();
+      expect(transport.markUserMessagesSeen).not.toHaveBeenCalled();
+      expect(transport.writePublicationReadState).not.toHaveBeenCalled();
+    },
+  );
 
   it("does nothing while the page is hidden and acts when it returns", async () => {
     transport.getUserMessages.mockReset();
     transport.getUserMessages.mockResolvedValue({ mode: "prefix", seen_id: 4, items: [unseen] });
-    transport.markUserMessagesSeen.mockImplementationOnce(() => {
+    transport.writePublicationReadState.mockImplementationOnce(() => {
       transport.getUserMessages.mockResolvedValue({ mode: "prefix", seen_id: 9, items: [unseen] });
-      return { seen_id: 9, advanced: true };
+      return { state: "applied", seen_id: 9, manual_unread_revision: null };
     });
     setVisibility("hidden");
     wrap(<HomePage />);
     await settle();
-    expect(transport.markUserMessagesSeen).not.toHaveBeenCalled();
+    expect(transport.writePublicationReadState).not.toHaveBeenCalled();
     expect(screen.getByTestId("timeline").getAttribute("data-reveal")).toBe("");
     act(() => setVisibility("visible"));
     await settle();
-    expect(transport.markUserMessagesSeen).toHaveBeenCalledTimes(1);
-    expect(transport.markUserMessagesSeen).toHaveBeenCalledWith(5, { up_to_id: 9 }, expect.any(String));
+    expect(transport.writePublicationReadState).toHaveBeenCalledTimes(1);
+    expect(transport.writePublicationReadState).toHaveBeenCalledWith("0190a000-0000-7000-8000-000000000005", { action: "advance_seen", up_to_id: 9 }, expect.any(String));
     expect(screen.getByTestId("timeline").getAttribute("data-reveal")).toBe("2.0");
   });
 });

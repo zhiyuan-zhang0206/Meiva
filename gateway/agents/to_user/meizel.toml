@@ -1,10 +1,14 @@
-exports = ["document.py", "publication_body.py", "publications.py", "read_state_origin.py"]
+exports = ["document.py", "node_publication_feed.py", "node_read_delivery.py", "node_read_entry.py", "node_read_peer_http.py", "publication_body.py", "publications.py", "read_state_origin.py"]
 
 [uses]
+"node_publication_feed.py" = ["node_read_commands.py", "publications.py"]
 "publications.py" = ["publication_body.py"]
+"node_read_entry.py" = ["node_read_commands.py", "publications.py", "read_state_origin.py"]
+"node_read_delivery.py" = ["node_read_commands.py", "read_state_origin.py"]
+"node_read_peer_http.py" = ["node_read_delivery.py"]
 "document.py" = ["raw_receipt.py"]
 "raw_receipt.py" = []
-"tests" = ["document.py"]
+"tests" = ["document.py", "node_read_commands.py"]
 
 [purity]
 "__init__.py" = "strict"

@@ -90,7 +90,7 @@ export function useAgents(showError: (msg: string) => void) {
   const navigation = browser.navigation;
   const selectionStorage = browser.local;
   const roster = useAgentRoster();
-  const { agents, ancestors } = roster.data ?? EMPTY_ROSTER;
+  const { agents, ancestors, nodes } = roster.data ?? EMPTY_ROSTER;
   const activeId = useStore((state) => state.activeId);
   const setActiveId = useStore((state) => state.setActiveId);
   const hydrated = useRef(false);
@@ -175,5 +175,5 @@ export function useAgents(showError: (msg: string) => void) {
   const refresh = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY });
   }, [queryClient]);
-  return { agents, ancestors, activeAgent, activeId, setActiveId, isLoading: roster.isLoading, refresh, ...actions };
+  return { agents, ancestors, nodes, activeAgent, activeId, setActiveId, isLoading: roster.isLoading, refresh, ...actions };
 }

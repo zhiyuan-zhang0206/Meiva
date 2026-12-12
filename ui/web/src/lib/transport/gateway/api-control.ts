@@ -1,5 +1,7 @@
 import type {
   MarkUserMessagesSeen,
+  PublicationReadCommand,
+  PublicationReadOutcome,
   SuggestionFeedback,
   UserMessageFeed,
   UserMessagesSeen,
@@ -254,14 +256,17 @@ export function createControlApi(http: Http) {
       return f("/api/ui/contributions").then(ok<UiContributionsResponse>);
     },
 
-    getUserMessages: (agentId: number, signal?: AbortSignal, pending = false): Promise<UserMessageFeed> =>
-      f(`/api/agents/${agentId}/user-messages?pending=${pending}&newest=true&limit=100`, { signal }).then(ok<UserMessageFeed>),
+    getUserMessages: (agent: number | string, signal?: AbortSignal, pending = false): Promise<UserMessageFeed> =>
+      f(`/api/agents/${agent}/user-messages?pending=${pending}&newest=true&limit=100`, { signal }).then(ok<UserMessageFeed>),
 
     recordSuggestionFeedback: (agentId: number, body: SuggestionFeedback, key: string): Promise<{ saved: boolean }> =>
       f(`/api/agents/${agentId}/reply-suggestion/feedback`, keyedJson(body, key)).then(ok<{ saved: boolean }>),
 
     markUserMessagesSeen: (agentId: number, body: MarkUserMessagesSeen, key: string): Promise<UserMessagesSeen> =>
       f(`/api/keyed/v1/agents/${agentId}/user-messages/seen`, keyedJson(body, key)).then(ok<UserMessagesSeen>),
+
+    writePublicationReadState: (agentUuid: string, body: PublicationReadCommand, key: string): Promise<PublicationReadOutcome> =>
+      f(`/api/keyed/v1/agents/${agentUuid}/user-messages/read-state`, keyedJson(body, key)).then(ok<PublicationReadOutcome>),
 
     // meiva:note
     // One submission settles every open question of the agent. A 409 is not an error: the open set
