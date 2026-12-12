@@ -81,17 +81,17 @@ function parseTimeline(value: unknown): TurnPage {
 export function createNodeClient(token: string) {
   const transport = systemHttpTransport();
 
-  async function request(action: "roster" | "timeline" | "inbox", body: unknown, signal?: AbortSignal): Promise<unknown> {
-    const response = await transport.fetch(`/api/node/${action}`, {
-      method: "POST",
+  async function request(path: string, signal?: AbortSignal, body?: unknown): Promise<unknown> {
+    const response = await transport.fetch(`/api/node/${path}`, {
+      method: body === undefined ? "GET" : "POST",
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
       headers: {
         Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
-      body: JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     });
     if (!response.ok) throw new NodeRequestError(response.status);
@@ -99,11 +99,17 @@ export function createNodeClient(token: string) {
   }
 
   return {
-    roster: async (signal: AbortSignal) => parseRoster(await request("roster", {}, signal)),
-    timeline: async (agent: string, after_id: number, signal: AbortSignal) =>
-      parseTimeline(await request("timeline", { agent, after_id }, signal)),
+    roster: async (signal: AbortSignal) => parseRoster(await request("agents", signal)),
+    timeline: async (agent: string, afterId: number, signal: AbortSignal) => {
+      const query = new URLSearchParams({ after_id: String(afterId) });
+      return parseTimeline(await request(`agents/${encodeURIComponent(agent)}/timeline?${query}`, signal));
+    },
     send: async (message: PendingMessage) => {
-      const receipt = await request("inbox", message);
+      const { agent, operation_key, content } = message;
+      const receipt = await request(`agents/${encodeURIComponent(agent)}/inbox`, undefined, {
+        operation_key,
+        content,
+      });
       if (
         !isObject(receipt) ||
         receipt.agent !== message.agent ||
