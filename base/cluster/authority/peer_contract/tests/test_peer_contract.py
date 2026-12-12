@@ -38,6 +38,7 @@ from base.cluster.authority.peer_contract.trust import (
     InvalidSignatureError,
     MembershipConflictError,
     MembershipDocument,
+    MembershipGapError,
     MembershipRevision,
     NodeKey,
     PeerContractError,
@@ -73,13 +74,15 @@ def _membership(
     *,
     cluster: str = CLUSTER,
     version: int = 1,
+    previous: MembershipRevision | None = None,
     revoked: frozenset[str] = frozenset(),
     signer: str = "operator",
     nodes: tuple[NodeKey, ...] | None = None,
 ) -> MembershipDocument:
     if nodes is None:
         nodes = tuple(NodeKey(n, _public(KEYS[n])) for n in ("mini", "air", "mba"))
-    unsigned = MembershipDocument(cluster, version, nodes, revoked, b"\0" * 64)
+    previous_digest = None if previous is None else previous.digest
+    unsigned = MembershipDocument(cluster, version, previous_digest, nodes, revoked, b"")
     return replace(unsigned, signature=KEYS[signer].sign(unsigned.signing_bytes()))
 
 
@@ -200,9 +203,54 @@ def test_chain_for_another_agent_or_with_a_gap_is_rejected() -> None:
 def test_membership_signed_by_a_non_operator_or_rolled_back_is_rejected() -> None:
     with pytest.raises(InvalidSignatureError):
         _ = _verify_membership(_membership(signer="evil"))
-    held = _verify_membership(_membership(version=2)).revision
+    genesis = _trust().revision
+    held = _verify_membership(_membership(version=2, previous=genesis), held=genesis).revision
     with pytest.raises(StaleMembershipError):
         _ = _verify_membership(_membership(version=1), held=held)
+
+
+def test_offline_runner_must_replay_the_intervening_revocation() -> None:
+    original = _verify_membership(_membership())
+    second = _membership(version=2, previous=original.revision, revoked=frozenset({"air"}))
+    revoked = _verify_membership(second, held=original.revision)
+    reused_key = _membership(version=3, previous=revoked.revision)
+    with pytest.raises(MembershipGapError, match="expected membership v2"):
+        _ = _verify_membership(reused_key, held=original.revision)
+    with pytest.raises(RevokedNodeError, match="retired public key"):
+        _ = _verify_membership(reused_key, held=revoked.revision)
+
+    rotated_keys = tuple(
+        NodeKey("air", _public(KEYS["evil"])) if node.node_id == "air" else node
+        for node in second.nodes
+    )
+    rotated = _membership(version=3, previous=revoked.revision, nodes=rotated_keys)
+    restored = _verify_membership(rotated, held=revoked.revision)
+    assert restored.revision.version == 3
+    assert restored.require_active("air") == _public(KEYS["evil"])
+    assert NodeKey("air", _public(KEYS["air"])) in restored.revision.retired_keys
+
+
+def test_membership_bootstrap_requires_the_initial_signed_revision() -> None:
+    genesis = _trust()
+    future = _membership(version=2, previous=genesis.revision)
+    with pytest.raises(MembershipGapError, match="expected membership v1"):
+        _ = _verify_membership(future)
+    with pytest.raises(MembershipConflictError, match="does not extend"):
+        _ = _verify_membership(_membership(previous=genesis.revision))
+
+
+def test_membership_successor_is_bound_to_one_predecessor() -> None:
+    genesis = _trust().revision
+    left = _verify_membership(_membership(version=2, previous=genesis), held=genesis).revision
+    right = _verify_membership(
+        _membership(version=2, previous=genesis, revoked=frozenset({"mba"})), held=genesis
+    ).revision
+    successor = _membership(version=3, previous=left)
+    assert _verify_membership(successor, held=left).revision.version == 3
+    with pytest.raises(MembershipConflictError, match="does not extend"):
+        _ = _verify_membership(successor, held=right)
+    with pytest.raises(InvalidSignatureError):
+        _ = _verify_membership(replace(successor, previous_digest=right.digest), held=right)
 
 
 def test_same_membership_version_requires_the_same_canonical_digest() -> None:
@@ -212,7 +260,9 @@ def test_same_membership_version_requires_the_same_canonical_digest() -> None:
     assert _verify_membership(reordered, held=held).revision == held
     with pytest.raises(MembershipConflictError):
         _ = _verify_membership(_membership(revoked=frozenset({"air"})), held=held)
-    newer = _verify_membership(_membership(version=2, revoked=frozenset({"air"})), held=held)
+    newer = _verify_membership(
+        _membership(version=2, previous=held, revoked=frozenset({"air"})), held=held
+    )
     assert newer.revision.version == 2
     assert newer.revision.digest != held.digest
     with pytest.raises(RevokedNodeError):
@@ -239,26 +289,39 @@ def test_a_public_key_cannot_authenticate_two_nodes(revoke_original: bool) -> No
 def test_retired_key_cannot_reenroll_after_its_record_leaves_the_roster(node_id: str) -> None:
     original = _verify_membership(_membership())
     revoked = _verify_membership(
-        _membership(version=2, revoked=frozenset({"air"})), held=original.revision
+        _membership(version=2, previous=original.revision, revoked=frozenset({"air"})),
+        held=original.revision,
     )
     remaining = tuple(node for node in original.revision.keys if node.node_id != "air")
-    pruned = _verify_membership(_membership(version=3, nodes=remaining), held=revoked.revision)
+    pruned = _verify_membership(
+        _membership(version=3, previous=revoked.revision, nodes=remaining), held=revoked.revision
+    )
     retired = NodeKey("air", _public(KEYS["air"]))
     assert pruned.revision.retired_keys == frozenset({retired})
 
-    attempted = _membership(version=4, nodes=(*remaining, NodeKey(node_id, retired.public_key)))
+    attempted = _membership(
+        version=4,
+        previous=pruned.revision,
+        nodes=(*remaining, NodeKey(node_id, retired.public_key)),
+    )
     with pytest.raises(RevokedNodeError, match="retired public key"):
         _ = _verify_membership(attempted, held=pruned.revision)
     if node_id != retired.node_id:
         with pytest.raises(PeerContractError, match="changes the node id"):
             _ = _verify_membership(
-                _membership(version=4, nodes=attempted.nodes, revoked=frozenset({node_id})),
+                _membership(
+                    version=4,
+                    previous=pruned.revision,
+                    nodes=attempted.nodes,
+                    revoked=frozenset({node_id}),
+                ),
                 held=pruned.revision,
             )
 
     replacement = NodeKey(node_id, _public(KEYS["evil"]))
     reenrolled = _verify_membership(
-        _membership(version=4, nodes=(*remaining, replacement)), held=pruned.revision
+        _membership(version=4, previous=pruned.revision, nodes=(*remaining, replacement)),
+        held=pruned.revision,
     )
     historical = _link(index=0, owner="air", kind=LinkKind.BIRTH, previous=None, signer="air")
     assert (
@@ -282,7 +345,7 @@ def test_reassignment_cannot_skip_the_key_retirement_boundary() -> None:
         replace(node, node_id="air-alias") if node.node_id == "air" else node for node in held.keys
     )
     with pytest.raises(RevokedNodeError, match="retired public key"):
-        _ = _verify_membership(_membership(version=2, nodes=renamed), held=held)
+        _ = _verify_membership(_membership(version=2, previous=held, nodes=renamed), held=held)
 
 
 def test_revoked_or_unknown_head_owner_cannot_be_first_accepted() -> None:
@@ -298,8 +361,10 @@ def test_revoked_signature_is_grandfathered_only_in_the_durable_prefix() -> None
     handoff = _handoff(origin, "air")
     onward = _handoff(handoff, "mba")
     chain = (origin, handoff, onward)
+    held_membership = _trust().revision
     revoked = _verify_membership(
-        _membership(version=2, revoked=frozenset({"mini"})), held=_trust().revision
+        _membership(version=2, previous=held_membership, revoked=frozenset({"mini"})),
+        held=held_membership,
     )
     with pytest.raises(RevokedNodeError):
         _ = verify_placement_chain(revoked, held=_verified(origin), chain=chain)
@@ -581,7 +646,8 @@ def test_origin_uses_its_signed_generation_and_current_membership() -> None:
     current = _peer(_request(generation=1))
     assert authorize_agent_origin(trust, current, local_node="mini", held=held).peer is current
     newer = _verify_membership(
-        _membership(version=2, revoked=frozenset({"mba"})), held=trust.revision
+        _membership(version=2, previous=trust.revision, revoked=frozenset({"mba"})),
+        held=trust.revision,
     )
     with pytest.raises(StaleMembershipError):
         _ = authorize_agent_origin(newer, current, local_node="mini", held=held)

@@ -17,6 +17,7 @@ __all__ = [
     "InvalidSignatureError",
     "MembershipConflictError",
     "MembershipDocument",
+    "MembershipGapError",
     "MembershipRevision",
     "NodeKey",
     "PeerContractError",
@@ -36,6 +37,7 @@ __all__ = [
 OPERATOR: Final = "operator"
 _VERIFIED: Final = object()
 _MEMBERSHIP_DOMAIN: Final = "meiva.membership.v1"
+_INITIAL_MEMBERSHIP_VERSION: Final = 1
 _REQUEST_DOMAIN: Final = "meiva.peer-request.v1"
 _ED25519_KEY_BYTES: Final = 32
 _NODE_ID: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
@@ -62,6 +64,9 @@ class StaleMembershipError(PeerContractError): ...
 
 
 class MembershipConflictError(PeerContractError): ...
+
+
+class MembershipGapError(PeerContractError): ...
 
 
 def canonical_json(document: dict[str, object]) -> bytes:
@@ -97,6 +102,7 @@ class NodeKey:
 class MembershipDocument:
     cluster_id: str
     version: int
+    previous_digest: str | None
     nodes: tuple[NodeKey, ...]
     revoked: frozenset[str]
     signature: bytes
@@ -107,6 +113,7 @@ class MembershipDocument:
                 "domain": _MEMBERSHIP_DOMAIN,
                 "cluster": self.cluster_id,
                 "version": self.version,
+                "previous": self.previous_digest,
                 "nodes": sorted([n.node_id, n.public_key.hex()] for n in self.nodes),
                 "revoked": sorted(self.revoked),
             }
@@ -161,13 +168,12 @@ def verify_membership(
 ) -> ClusterTrust:
     if document.cluster_id != cluster_id or (held is not None and held.cluster_id != cluster_id):
         raise WrongClusterError("membership belongs to another cluster")
-    if type(document.version) is not int or document.version < 0:
-        raise PeerContractError("membership version must be a nonnegative integer")
+    if type(document.version) is not int or document.version < _INITIAL_MEMBERSHIP_VERSION:
+        raise PeerContractError("membership version must be a positive integer")
     signed = document.signing_bytes()
     check_signature(verify, operator_key, signed, document.signature)
     digest = body_digest(signed)
-    if held is not None:
-        _check_revision(held, document.version, digest)
+    _check_revision(held, document, digest)
     retired_keys = _retired_member_keys(document, held)
     return ClusterTrust(
         revision=MembershipRevision(
@@ -184,11 +190,26 @@ def verify_membership(
     )
 
 
-def _check_revision(held: MembershipRevision, version: int, digest: str) -> None:
-    if version < held.version:
-        raise StaleMembershipError(f"membership v{version} is older than held v{held.version}")
-    if version == held.version and digest != held.digest:
-        raise MembershipConflictError(f"membership v{version} differs from the held document")
+def _check_revision(
+    held: MembershipRevision | None, document: MembershipDocument, digest: str
+) -> None:
+    version = document.version
+    if held is not None:
+        if version < held.version:
+            raise StaleMembershipError(f"membership v{version} is older than held v{held.version}")
+        if version == held.version:
+            if digest != held.digest:
+                raise MembershipConflictError(
+                    f"membership v{version} differs from the held document"
+                )
+            return
+
+    expected_version = _INITIAL_MEMBERSHIP_VERSION if held is None else held.version + 1
+    if version != expected_version:
+        raise MembershipGapError(f"expected membership v{expected_version}, got v{version}")
+    expected_parent = None if held is None else held.digest
+    if document.previous_digest != expected_parent:
+        raise MembershipConflictError(f"membership v{version} does not extend the held history")
 
 
 def _retired_member_keys(
