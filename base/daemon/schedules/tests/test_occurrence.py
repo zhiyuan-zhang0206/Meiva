@@ -15,31 +15,37 @@ from base.daemon.schedules.occurrence import (
     OccurrenceStorePort,
     OccurrenceTransition,
     ScheduleCustodyPort,
+    TransitionRejectionReason,
     TransitionStoreResult,
     apply_occurrence_transition,
     canonical_nominal_fire_at,
     evaluate_claim,
+    evaluate_transition,
     mark_completed,
     mark_execution_unknown,
 )
 
 
+class _MutableCustody:
+    def __init__(self, gate: CustodyGate) -> None:
+        self.gate = gate
+
+    def read_custody(self, schedule_id: str) -> CustodyGate:
+        return self.gate
+
+
 class _InMemoryOccurrenceStore:
-    def __init__(self) -> None:
+    def __init__(self, custody: ScheduleCustodyPort) -> None:
+        self._custody = custody
         self._records: dict[tuple[str, str], OccurrenceRecord] = {}
 
     def read_occurrence(self, key: OccurrenceKey) -> OccurrenceRecord | None:
         return self._records.get(key.as_tuple())
 
-    def claim_occurrence(
-        self,
-        key: OccurrenceKey,
-        *,
-        custody_port: ScheduleCustodyPort,
-    ) -> ClaimStoreResult:
+    def claim_occurrence(self, key: OccurrenceKey) -> ClaimStoreResult:
         slot = key.as_tuple()
         existing = self._records.get(slot)
-        live_custody = custody_port.read_custody(key.schedule_id)
+        live_custody = self._custody.read_custody(key.schedule_id)
         decision = evaluate_claim(key, existing, live_custody)
         if not decision.admitted or decision.next_record is None:
             return ClaimStoreResult(decision=decision, record=existing, inserted=False)
@@ -50,31 +56,19 @@ class _InMemoryOccurrenceStore:
         self,
         key: OccurrenceKey,
         transition: OccurrenceTransition,
-        *,
-        owner_generation: int,
     ) -> TransitionStoreResult:
         slot = key.as_tuple()
         current = self._records.get(slot)
         if current is None:
             raise ValueError("cannot transition missing occurrence")
-        if (
-            current.owner_generation != owner_generation
-            or current.state is OccurrenceState.COMPLETED
-        ):
-            return TransitionStoreResult(record=current, transitioned=False)
-        next_record = apply_occurrence_transition(current, transition)
-        if next_record == current:
-            return TransitionStoreResult(record=current, transitioned=False)
-        self._records[slot] = next_record
-        return TransitionStoreResult(record=next_record, transitioned=True)
-
-
-class _MutableCustody:
-    def __init__(self, gate: CustodyGate) -> None:
-        self.gate = gate
-
-    def read_custody(self, schedule_id: str) -> CustodyGate:
-        return self.gate
+        live_custody = self._custody.read_custody(key.schedule_id)
+        decision = evaluate_transition(current, transition, live_custody)
+        if not decision.admitted or decision.next_record is None:
+            return TransitionStoreResult(decision=decision, record=current, transitioned=False)
+        self._records[slot] = decision.next_record
+        return TransitionStoreResult(
+            decision=decision, record=decision.next_record, transitioned=True
+        )
 
 
 def test_canonical_key_normalizes_timezones_to_same_utc_identity() -> None:
@@ -211,77 +205,97 @@ def test_completed_occurrence_is_always_terminal() -> None:
         _ = apply_occurrence_transition(completed, OccurrenceTransition.MARK_COMPLETED)
 
 
-def test_atomic_claim_rereads_custody_so_same_generation_freeze_is_rejected() -> None:
-    store: OccurrenceStorePort = _InMemoryOccurrenceStore()
+def test_atomic_claim_rereads_bound_custody_so_same_generation_freeze_is_rejected() -> None:
     custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=7))
+    store: OccurrenceStorePort = _InMemoryOccurrenceStore(custody)
     key = OccurrenceKey("sched-race", datetime(2026, 12, 12, 2, 0, tzinfo=UTC))
 
     preflight = evaluate_claim(key, store.read_occurrence(key), custody.read_custody("sched-race"))
     assert preflight.admitted is True
 
     custody.gate = CustodyGate(is_owner=True, frozen=True, owner_generation=7)
-    res = store.claim_occurrence(key, custody_port=custody)
+    res = store.claim_occurrence(key)
     assert res.inserted is False
-    assert res.decision.admitted is False
     assert res.decision.reason is ClaimRejectionReason.FROZEN
     assert res.record is None
     assert store.read_occurrence(key) is None
 
 
-def test_consumer_ports_prevent_duplicate_and_unknown_reexecution() -> None:
-    store: OccurrenceStorePort = _InMemoryOccurrenceStore()
+def test_transition_rejects_after_freeze_and_handoff_to_next_generation() -> None:
     custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=7))
+    store: OccurrenceStorePort = _InMemoryOccurrenceStore(custody)
+    key = OccurrenceKey("sched-handoff", datetime(2026, 12, 12, 3, 0, tzinfo=UTC))
+
+    claimed = store.claim_occurrence(key)
+    assert claimed.inserted is True
+
+    custody.gate = CustodyGate(is_owner=True, frozen=True, owner_generation=7)
+    frozen_trans = store.transition_occurrence(key, OccurrenceTransition.MARK_COMPLETED)
+    assert frozen_trans.transitioned is False
+    assert frozen_trans.decision.reason is TransitionRejectionReason.FROZEN
+    assert store.read_occurrence(key) == claimed.record
+
+    custody.gate = CustodyGate(is_owner=False, frozen=False, owner_generation=8)
+    lost_owner_trans = store.transition_occurrence(key, OccurrenceTransition.MARK_COMPLETED)
+    assert lost_owner_trans.transitioned is False
+    assert lost_owner_trans.decision.reason is TransitionRejectionReason.NOT_OWNER
+    assert store.read_occurrence(key) == claimed.record
+
+    custody.gate = CustodyGate(is_owner=True, frozen=False, owner_generation=8)
+    stale_gen_trans = store.transition_occurrence(key, OccurrenceTransition.MARK_COMPLETED)
+    assert stale_gen_trans.transitioned is False
+    assert stale_gen_trans.decision.reason is TransitionRejectionReason.GENERATION_MISMATCH
+    assert store.read_occurrence(key) == claimed.record
+
+
+def test_consumer_ports_prevent_duplicate_and_unknown_reexecution() -> None:
+    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=7))
+    store: OccurrenceStorePort = _InMemoryOccurrenceStore(custody)
 
     k_utc = OccurrenceKey("sched-42", datetime(2026, 12, 12, 0, 0, tzinfo=UTC))
     k_sh = OccurrenceKey("sched-42", datetime(2026, 12, 12, 8, 0, tzinfo=ZoneInfo("Asia/Shanghai")))
 
-    claim_res = store.claim_occurrence(k_utc, custody_port=custody)
+    claim_res = store.claim_occurrence(k_utc)
     assert claim_res.inserted is True
     assert claim_res.record == OccurrenceRecord(
         key=k_utc, state=OccurrenceState.CLAIMED, owner_generation=7
     )
 
-    replay_claim = store.claim_occurrence(k_sh, custody_port=custody)
+    replay_claim = store.claim_occurrence(k_sh)
     assert replay_claim.inserted is False
     assert replay_claim.decision.reason is ClaimRejectionReason.ALREADY_CLAIMED
     assert replay_claim.record == claim_res.record
 
-    unknown_res = store.transition_occurrence(
-        k_utc, OccurrenceTransition.MARK_EXECUTION_UNKNOWN, owner_generation=7
-    )
+    unknown_res = store.transition_occurrence(k_utc, OccurrenceTransition.MARK_EXECUTION_UNKNOWN)
     assert unknown_res.transitioned is True
     assert unknown_res.record.state is OccurrenceState.EXECUTION_UNKNOWN
 
-    retry = store.claim_occurrence(k_utc, custody_port=custody)
+    retry = store.claim_occurrence(k_utc)
     assert retry.inserted is False
     assert retry.decision.reason is ClaimRejectionReason.EXECUTION_UNKNOWN
 
 
 def test_consumer_ports_prevent_completed_regression_and_stale_replay() -> None:
-    store: OccurrenceStorePort = _InMemoryOccurrenceStore()
     custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=7))
+    store: OccurrenceStorePort = _InMemoryOccurrenceStore(custody)
     key = OccurrenceKey("sched-43", datetime(2026, 12, 12, 0, 0, tzinfo=UTC))
 
-    _ = store.claim_occurrence(key, custody_port=custody)
-    unknown_res = store.transition_occurrence(
-        key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN, owner_generation=7
-    )
+    _ = store.claim_occurrence(key)
+    unknown_res = store.transition_occurrence(key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN)
     idempotent_unknown = store.transition_occurrence(
-        key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN, owner_generation=7
+        key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN
     )
-    assert idempotent_unknown == TransitionStoreResult(
-        record=unknown_res.record, transitioned=False
-    )
+    assert idempotent_unknown.transitioned is False
+    assert idempotent_unknown.decision.reason is TransitionRejectionReason.ALREADY_IN_TARGET_STATE
+    assert idempotent_unknown.record == unknown_res.record
 
-    settled_res = store.transition_occurrence(
-        key, OccurrenceTransition.MARK_COMPLETED, owner_generation=7
-    )
+    settled_res = store.transition_occurrence(key, OccurrenceTransition.MARK_COMPLETED)
     assert settled_res.transitioned is True
     assert settled_res.record.state is OccurrenceState.COMPLETED
 
     blocked_regression = store.transition_occurrence(
-        key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN, owner_generation=7
+        key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN
     )
-    assert blocked_regression == TransitionStoreResult(
-        record=settled_res.record, transitioned=False
-    )
+    assert blocked_regression.transitioned is False
+    assert blocked_regression.decision.reason is TransitionRejectionReason.ALREADY_COMPLETED
+    assert blocked_regression.record == settled_res.record

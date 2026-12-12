@@ -16,10 +16,13 @@ __all__ = [
     "OccurrenceStorePort",
     "OccurrenceTransition",
     "ScheduleCustodyPort",
+    "TransitionDecision",
+    "TransitionRejectionReason",
     "TransitionStoreResult",
     "apply_occurrence_transition",
     "canonical_nominal_fire_at",
     "evaluate_claim",
+    "evaluate_transition",
     "mark_completed",
     "mark_execution_unknown",
 ]
@@ -42,6 +45,14 @@ class ClaimRejectionReason(StrEnum):
     ALREADY_CLAIMED = "already_claimed"
     EXECUTION_UNKNOWN = "execution_unknown"
     ALREADY_COMPLETED = "already_completed"
+
+
+class TransitionRejectionReason(StrEnum):
+    NOT_OWNER = "not_owner"
+    FROZEN = "frozen"
+    GENERATION_MISMATCH = "generation_mismatch"
+    ALREADY_COMPLETED = "already_completed"
+    ALREADY_IN_TARGET_STATE = "already_in_target_state"
 
 
 def canonical_nominal_fire_at(nominal_fire_at: datetime) -> datetime:
@@ -118,6 +129,13 @@ class ClaimDecision:
 
 
 @dataclass(frozen=True)
+class TransitionDecision:
+    admitted: bool
+    reason: TransitionRejectionReason | None
+    next_record: OccurrenceRecord | None
+
+
+@dataclass(frozen=True)
 class ClaimStoreResult:
     decision: ClaimDecision
     record: OccurrenceRecord | None
@@ -126,12 +144,17 @@ class ClaimStoreResult:
 
 @dataclass(frozen=True)
 class TransitionStoreResult:
+    decision: TransitionDecision
     record: OccurrenceRecord
     transitioned: bool
 
 
 def _rejected(reason: ClaimRejectionReason) -> ClaimDecision:
     return ClaimDecision(admitted=False, reason=reason, next_record=None)
+
+
+def _rejected_transition(reason: TransitionRejectionReason) -> TransitionDecision:
+    return TransitionDecision(admitted=False, reason=reason, next_record=None)
 
 
 def evaluate_claim(
@@ -199,6 +222,25 @@ def apply_occurrence_transition(
     return mark_completed(current)
 
 
+def evaluate_transition(
+    current: OccurrenceRecord,
+    transition: OccurrenceTransition,
+    custody: CustodyGate,
+) -> TransitionDecision:
+    if not custody.is_owner:
+        return _rejected_transition(TransitionRejectionReason.NOT_OWNER)
+    if custody.frozen:
+        return _rejected_transition(TransitionRejectionReason.FROZEN)
+    if custody.owner_generation != current.owner_generation:
+        return _rejected_transition(TransitionRejectionReason.GENERATION_MISMATCH)
+    if current.state is OccurrenceState.COMPLETED:
+        return _rejected_transition(TransitionRejectionReason.ALREADY_COMPLETED)
+    next_record = apply_occurrence_transition(current, transition)
+    if next_record == current:
+        return _rejected_transition(TransitionRejectionReason.ALREADY_IN_TARGET_STATE)
+    return TransitionDecision(admitted=True, reason=None, next_record=next_record)
+
+
 class ScheduleCustodyPort(Protocol):
     def read_custody(self, schedule_id: str) -> CustodyGate: ...
 
@@ -206,17 +248,10 @@ class ScheduleCustodyPort(Protocol):
 class OccurrenceStorePort(Protocol):
     def read_occurrence(self, key: OccurrenceKey) -> OccurrenceRecord | None: ...
 
-    def claim_occurrence(
-        self,
-        key: OccurrenceKey,
-        *,
-        custody_port: ScheduleCustodyPort,
-    ) -> ClaimStoreResult: ...
+    def claim_occurrence(self, key: OccurrenceKey) -> ClaimStoreResult: ...
 
     def transition_occurrence(
         self,
         key: OccurrenceKey,
         transition: OccurrenceTransition,
-        *,
-        owner_generation: int,
     ) -> TransitionStoreResult: ...
