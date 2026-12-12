@@ -20,6 +20,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     read_publications,
 )
 from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+from base.host.boundary.untyped import object_of
 
 pytestmark = pytest.mark.skipif(
     sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
@@ -220,9 +221,8 @@ def test_invalid_append_leaves_no_row(conn: sqlite3.Connection) -> None:
 
 
 def _sequence(conn: sqlite3.Connection) -> object:
-    return conn.execute(
-        "SELECT seq FROM sqlite_sequence WHERE name = 'agent_publications'"
-    ).fetchone()
+    cursor = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'agent_publications'")
+    return object_of(cursor.fetchone)
 
 
 def test_captured_conflict_in_a_committed_transaction_moves_nothing(tmp_path: Path) -> None:
