@@ -5,9 +5,10 @@ exports = ["daemon.py", "declarative.py", "engine.py", "manager.py", "revisions.
 "engine.py" = []
 "declarative.py" = ["run_custody.py"]
 "manager.py" = ["declarative.py", "revisions.py", "run_custody.py"]
+"gated_launch.py" = ["run_custody.py"]
 "revisions.py" = []
 "runner.py" = ["engine.py", "run_custody.py"]
-"tests" = ["declarative.py", "engine.py", "manager.py", "occurrence_consumer.py", "revisions.py", "run_custody.py", "runner.py"]
+"tests" = ["declarative.py", "engine.py", "gated_launch.py", "manager.py", "occurrence_consumer.py", "revisions.py", "run_custody.py", "runner.py"]
 
 [external]
 "engine.py" = "runs schedule scripts (the one materialized from the database under $MEIVA_HOME/schedules, and the built-in templates in schedules/); run content, not a dependency"
