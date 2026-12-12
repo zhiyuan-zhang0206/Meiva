@@ -88,3 +88,37 @@ wrappers' `effective_candidates` to leaf routes and reads methods from
 `original_route`. Inspecting only the wrapper can omit routes from the contract
 inventory; this describes the integrated route representation, not a promise
 about every future framework version.
+
+## Owner-local Node gateway
+
+The Node gateway serves one running owner-local agent host over loopback HTTP.
+Its roster contains locally owned UUIDv7 agents. The gateway passes message
+admission and conversation reads to that host and opens no PostgreSQL pool,
+Redis client, or agent SQLite connection.
+
+Start the Node gateway with separate mode-0600 bearer files for the gateway
+and the agent host. Paths are absolute or relative to the explicit Node home.
+
+```bash
+.venv/bin/python -m gateway.http.node --home /absolute/node-home \
+  --owner-url http://127.0.0.1:18081 --port 18080 \
+  --token-file gateway-token --owner-token-file owner-token
+```
+
+The default listener is loopback. Serve the frontend's `/node` page and its
+`/api/node/` requests on the same origin, forwarding the latter to this listener.
+A non-loopback listener requires both `--tls-cert-file` and `--tls-key-file`.
+Use the gateway credential in the browser and reserve the owner credential
+for the gateway-to-host hop.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/node/agents` | List this host's local agent UUIDs, harnesses, and owner generations. |
+| `GET /api/node/agents/{agent}/timeline` | Read input, status, and available provider reply evidence in inbox order. Supply `after_id` and `limit` to continue at `next_after_id`. |
+| `POST /api/node/agents/{agent}/inbox` | Submit `operation_key` and `content`. Reuse the same operation key and content to retrieve the receipt without adding another inbox row. |
+
+Each route requires `Authorization: Bearer <gateway-token>`. The gateway
+returns 503 when the local host is unavailable. The owner remains responsible
+for persistent deduplication, resume, provider evidence, and the publication
+projection. The existing `python -m gateway` entry continues to serve the
+legacy API.
