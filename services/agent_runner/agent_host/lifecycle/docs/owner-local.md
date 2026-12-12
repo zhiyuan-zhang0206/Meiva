@@ -112,3 +112,7 @@ against committed membership and placement.
 The loopback owner inbox attributes its authenticated operator to the stable
 `operator:{cluster}` principal. This preserves the inbox operation key and its
 receipt when a retry reaches another node serving the same cluster operator.
+
+An initial provider session in configuration cannot authorize resume. An
+activation request with an unverified initial session stays outside the active
+roster. Restarts consume completed sessions from the owner turn journal.
