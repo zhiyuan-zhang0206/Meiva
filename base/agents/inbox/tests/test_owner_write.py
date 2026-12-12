@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 
 import pytest
 
@@ -22,6 +23,7 @@ from base.agents.inbox.owner_write import (
     verify_write_connection,
 )
 from base.agents.inbox.tests.fake_owner_writer import FakeOwnerInboxWriter, RecordingWake
+from base.agents.incarnation.identity import InvalidAgentIdentityError
 
 AGENT = "01939f3e-7c1a-7d4b-8a52-3f1c9e0b6a11"
 
@@ -41,6 +43,11 @@ def _request(
         kind="chat",
         content=content,
     )
+
+
+def test_inbound_request_requires_uuidv7() -> None:
+    with pytest.raises(InvalidAgentIdentityError, match="UUIDv7"):
+        _ = replace(_request(), agent=uuid.UUID("01939f3e-7c1a-4d4b-8a52-3f1c9e0b6a11"))
 
 
 def test_retry_replays_the_original_receipt_without_a_second_row() -> None:

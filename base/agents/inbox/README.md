@@ -69,8 +69,7 @@ receipt visible in one local transaction, wakes the scheduler, then answers with
   raises `AgentFrozenError` and neither inserts nor replays. An unauthorized principal raises
   `PrincipalNotAuthorizedError`. A real new owner is `ACTIVE` at a higher generation and holds the
   receipts that moved with the snapshot.
-- **Agent identity**: a plain `uuid.UUID`. The UUIDv7 definition and validation belong to workstream A;
-  this module declares no identity type of its own.
+- **Agent identity**: an RFC 9562 UUIDv7 validated by the incarnation identity contract.
 - **Generation**: `routed_generation` is only the caller's claimed route. A claim above the verified
   placement generation raises `UnprovenFutureRouteError` (reject and re-route, never stop execution).
   A claim below it raises `StaleOwnerRouteError` for a new operation. The one exception is a replay:

@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, Protocol
 
+from base.agents.incarnation.identity import parse_agent_uuid
+
 __all__ = [
     "MIN_SQLITE_VERSION",
     "AgentFrozenError",
@@ -80,6 +82,7 @@ class InboundRequest:
     payload_json: str | None = None
 
     def __post_init__(self) -> None:
+        _ = parse_agent_uuid(self.agent)
         if self.routed_generation < 0:
             raise ValueError("owner generation must not be negative")
         _ = _token("inbound kind", self.kind)
