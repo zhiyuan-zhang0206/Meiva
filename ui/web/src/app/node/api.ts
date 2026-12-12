@@ -1,5 +1,5 @@
 import { newOperationKey } from "@/lib/transport/operation-key";
-import { systemHttpTransport } from "@/lib/transport/system-transport";
+import type { HttpTransport } from "@/lib/transport/transport";
 
 export interface NodeAgent {
   readonly agent: string;
@@ -78,9 +78,7 @@ function parseTimeline(value: unknown): TurnPage {
   return { entries: value.entries, next_after_id: value.next_after_id };
 }
 
-export function createNodeClient(token: string) {
-  const transport = systemHttpTransport();
-
+export function createNodeClient(token: string, transport: Pick<HttpTransport, "fetch">) {
   async function request(path: string, signal?: AbortSignal, body?: unknown): Promise<unknown> {
     const response = await transport.fetch(`/api/node/${path}`, {
       method: body === undefined ? "GET" : "POST",
@@ -114,7 +112,10 @@ export function createNodeClient(token: string) {
         !isObject(receipt) ||
         receipt.agent !== message.agent ||
         receipt.operation_key !== message.operation_key ||
-        typeof receipt.inbox_id !== "number"
+        typeof receipt.inbox_id !== "number" ||
+        !Number.isSafeInteger(receipt.inbox_id) ||
+        receipt.inbox_id <= 0 ||
+        typeof receipt.inserted !== "boolean"
       ) {
         throw new Error("Invalid node delivery receipt");
       }

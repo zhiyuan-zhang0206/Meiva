@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
+import { systemHttpTransport } from "@/lib/transport/system-transport";
 
 import { createNodeClient, NodeRequestError, type NodeClient } from "./api";
 import { NodeConversation } from "./conversation";
@@ -22,7 +23,7 @@ export default function NodePage() {
     event.preventDefault();
     if (!token.trim()) return;
     setSession({
-      client: createNodeClient(token.trim()),
+      client: createNodeClient(token.trim(), systemHttpTransport()),
       queries: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
     });
     setToken("");
