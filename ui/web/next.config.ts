@@ -1,9 +1,8 @@
 import type { NextConfig } from "next";
 import withBundleAnalyzer from "@next/bundle-analyzer";
 
-// No rewrites proxy for /api — the Turbopack dev proxy buffers SSE, so the
-// frontend connects directly to FastAPI. Same-origin reverse proxy in prod
-// also doesn't need it.
+// Legacy API requests connect directly to FastAPI in development because the
+// Turbopack proxy buffers SSE. Node requests use a dedicated HTTP rewrite.
 //
 // allowedDevOrigins: Next.js 16 dev mode only allows localhost / 127.0.0.1
 // by default. A cross-origin dev request (a device on the private network hitting the host,
@@ -35,6 +34,23 @@ const nextConfig: NextConfig = {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean),
+
+  rewrites() {
+    const nodeGateway = process.env.MEIVA_NODE_GATEWAY_URL;
+    if (!nodeGateway) return [];
+    const target = new URL(nodeGateway);
+    if (
+      !["http:", "https:"].includes(target.protocol) ||
+      target.username || target.password || target.pathname !== "/" ||
+      target.search || target.hash
+    ) {
+      throw new Error("MEIVA_NODE_GATEWAY_URL must be an HTTP(S) origin.");
+    }
+    return [{
+      source: "/api/node/:path*",
+      destination: `${target.origin}/api/node/:path*`,
+    }];
+  },
 
   // -- Security response headers --
   headers() {

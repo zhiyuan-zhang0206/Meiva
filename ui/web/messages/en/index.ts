@@ -16,6 +16,7 @@ import inventory from "./operations/inventory.json";
 import login from "./interface/login.json";
 import markers from "./agents/markers.json";
 import nav from "./interface/nav.json";
+import node from "./interface/node.json";
 import questionDetail from "./interface/questionDetail.json";
 import pendingStrip from "./agents/pendingStrip.json";
 import schedules from "./operations/schedules.json";
@@ -40,6 +41,7 @@ const messages = {
   login,
   markers,
   nav,
+  node,
   questionDetail,
   pendingStrip,
   schedules,
