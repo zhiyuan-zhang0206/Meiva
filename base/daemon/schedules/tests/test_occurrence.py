@@ -268,6 +268,7 @@ def test_consumer_ports_prevent_duplicate_and_unknown_reexecution() -> None:
 
     unknown_res = store.transition_occurrence(k_utc, OccurrenceTransition.MARK_EXECUTION_UNKNOWN)
     assert unknown_res.transitioned is True
+    assert unknown_res.record is not None
     assert unknown_res.record.state is OccurrenceState.EXECUTION_UNKNOWN
 
     retry = store.claim_occurrence(k_utc)
@@ -291,6 +292,7 @@ def test_consumer_ports_prevent_completed_regression_and_stale_replay() -> None:
 
     settled_res = store.transition_occurrence(key, OccurrenceTransition.MARK_COMPLETED)
     assert settled_res.transitioned is True
+    assert settled_res.record is not None
     assert settled_res.record.state is OccurrenceState.COMPLETED
 
     blocked_regression = store.transition_occurrence(

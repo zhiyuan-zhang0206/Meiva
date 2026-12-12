@@ -145,7 +145,7 @@ class ClaimStoreResult:
 @dataclass(frozen=True)
 class TransitionStoreResult:
     decision: TransitionDecision
-    record: OccurrenceRecord
+    record: OccurrenceRecord | None
     transitioned: bool
 
 
