@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -128,8 +128,13 @@ class AgentCandidate:
     last_active_at: datetime | None = None
 
     @property
+    def full_uuid(self) -> str:
+        return str(self.agent_uuid)
+
+    @property
     def short_uuid(self) -> str:
-        return str(self.agent_uuid)[:8]
+        raw = str(self.agent_uuid)
+        return f"{raw[:8]}..{raw[-8:]}"
 
 
 @dataclass(frozen=True)
@@ -153,9 +158,10 @@ def _try_parse_uuid_target(target: UUID | str) -> UUID | None:
     if isinstance(target, UUID):
         return parse_agent_uuid(target)
     try:
-        return parse_agent_uuid(target)
-    except InvalidAgentIdentityError:
+        _ = UUID(target.strip())
+    except ValueError:
         return None
+    return parse_agent_uuid(target)
 
 
 def _try_parse_alias_target(target: int | str) -> int | None:
@@ -172,15 +178,16 @@ def _try_parse_alias_target(target: int | str) -> int | None:
 def _resolve_by_alias(
     alias: int,
     directory: Sequence[AgentDirectoryEntry],
+    ambiguous_aliases: Set[int],
 ) -> UUID:
     matches = [entry for entry in directory if entry.identity.display_id == alias]
-    if not matches:
-        raise AgentNotFoundError(f"no agent found for display alias #{alias}")
-    has_collision = any(
+    has_collision = alias in ambiguous_aliases or any(
         entry.identity.alias_status is AliasStatus.AMBIGUOUS_COLLISION for entry in matches
     )
-    if len(matches) > 1 or has_collision:
+    if has_collision or len(matches) > 1:
         raise AmbiguousAliasError(alias, tuple(entry.to_candidate() for entry in matches))
+    if not matches:
+        raise AgentNotFoundError(f"no agent found for display alias #{alias}")
     return matches[0].identity.agent_uuid
 
 
@@ -199,6 +206,8 @@ def _resolve_by_label(
 def resolve_agent_target(
     target: UUID | int | str,
     directory: Sequence[AgentDirectoryEntry],
+    *,
+    ambiguous_aliases: Set[int] = frozenset(),
 ) -> UUID:
     if isinstance(target, bool):
         raise InvalidAgentIdentityError("agent target must not be bool")
@@ -211,7 +220,7 @@ def resolve_agent_target(
     if isinstance(target, (int, str)):
         alias = _try_parse_alias_target(target)
         if alias is not None:
-            return _resolve_by_alias(alias, directory)
+            return _resolve_by_alias(alias, directory, ambiguous_aliases)
     if not isinstance(target, str):
         raise InvalidAgentIdentityError(f"unsupported agent target: {target!r}")
     return _resolve_by_label(target, directory)

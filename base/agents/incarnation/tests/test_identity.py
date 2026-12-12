@@ -98,18 +98,35 @@ def test_resolve_agent_target_routes_uuid_unique_alias_and_unique_label() -> Non
     assert resolve_agent_target("hidden-worker", directory) == u_hidden
 
 
-def test_resolve_agent_target_rejects_colliding_alias_and_returns_candidates_for_duplicate_label() -> (
+def test_durable_ambiguous_alias_remains_rejected_even_when_directory_filters_to_one_active() -> (
     None
 ):
     u1 = build_agent_uuid(timestamp_ms=1_700_000_000_010, random_bytes=_RAND_A)
-    u2 = build_agent_uuid(timestamp_ms=1_700_000_000_020, random_bytes=_RAND_B)
+    filtered_directory = [
+        AgentDirectoryEntry(
+            identity=AgentIdentity(agent_uuid=u1, display_id=500, alias_status=AliasStatus.ACTIVE),
+            label="surviving-worker",
+            machine="macmini",
+        ),
+    ]
+
+    with pytest.raises(AmbiguousAliasError, match="#500") as alias_exc:
+        _ = resolve_agent_target("#500", filtered_directory, ambiguous_aliases=frozenset({500}))
+    assert alias_exc.value.display_id == 500
+    assert [c.agent_uuid for c in alias_exc.value.candidates] == [u1]
+
+    with pytest.raises(AmbiguousAliasError, match="#500"):
+        _ = resolve_agent_target(500, (), ambiguous_aliases=frozenset({500}))
+
+    assert resolve_agent_target(u1, filtered_directory, ambiguous_aliases=frozenset({500})) == u1
+
+
+def test_duplicate_label_candidates_are_distinguishable_within_same_millisecond() -> None:
+    u1 = build_agent_uuid(timestamp_ms=1_700_000_000_000, random_bytes=_RAND_A)
+    u2 = build_agent_uuid(timestamp_ms=1_700_000_000_000, random_bytes=_RAND_B)
     directory = [
         AgentDirectoryEntry(
-            identity=AgentIdentity(
-                agent_uuid=u1,
-                display_id=500,
-                alias_status=AliasStatus.AMBIGUOUS_COLLISION,
-            ),
+            identity=AgentIdentity(agent_uuid=u1, display_id=None),
             label="dup-worker",
             machine="macmini",
         ),
@@ -120,19 +137,32 @@ def test_resolve_agent_target_rejects_colliding_alias_and_returns_candidates_for
         ),
     ]
 
-    with pytest.raises(AmbiguousAliasError, match="#500") as alias_exc:
-        _ = resolve_agent_target("#500", directory)
-    assert alias_exc.value.display_id == 500
-    assert [c.agent_uuid for c in alias_exc.value.candidates] == [u1]
-    assert resolve_agent_target(u1, directory) == u1
-
     with pytest.raises(AmbiguousLabelError, match="matched 2 agents") as label_exc:
         _ = resolve_agent_target("dup-worker", directory)
-    assert [c.agent_uuid for c in label_exc.value.candidates] == [u1, u2]
-    assert isinstance(label_exc.value.candidates[0], AgentCandidate)
-    assert label_exc.value.candidates[0].short_uuid == str(u1)[:8]
+    c1, c2 = label_exc.value.candidates
+    assert isinstance(c1, AgentCandidate)
+    assert c1.full_uuid == str(u1)
+    assert c2.full_uuid == str(u2)
+    assert c1.short_uuid != c2.short_uuid
 
     with pytest.raises(AgentNotFoundError):
         _ = resolve_agent_target("missing-label", directory)
     with pytest.raises(AgentNotFoundError):
         _ = resolve_agent_target(9999, directory)
+
+
+def test_non_v7_uuid_string_does_not_fall_through_to_label_lookup() -> None:
+    non_v7 = uuid4()
+    u_real = build_agent_uuid(timestamp_ms=1_700_000_000_010, random_bytes=_RAND_A)
+    directory = [
+        AgentDirectoryEntry(
+            identity=AgentIdentity(agent_uuid=u_real, display_id=None),
+            label=str(non_v7),
+            machine="macmini",
+        ),
+    ]
+
+    with pytest.raises(InvalidAgentIdentityError, match="UUIDv7"):
+        _ = resolve_agent_target(str(non_v7), directory)
+    with pytest.raises(InvalidAgentIdentityError, match="UUIDv7"):
+        _ = resolve_agent_target(non_v7, directory)
