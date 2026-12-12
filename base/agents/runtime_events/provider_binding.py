@@ -1,24 +1,49 @@
-import os
-import re
 import sqlite3
-from collections.abc import Iterable
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Final, Literal, Protocol, override
+from collections.abc import Iterable, Iterator
+from itertools import zip_longest
+from typing import Final
 from uuid import UUID
 
-from base.agents.history.runtime_locators import RecordBodyBatch, RecordBodyLocator, anchor_digest
-from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
-from base.agents.history.transcript_timeline.record.read import read_sealed_record_bodies
-from base.host.boundary.untyped import object_of, object_sequence
-from base.lm.harness.claude.transcript.output_evidence import LocatorMiss, read_record_span
-from base.lm.harness.session.evidence.record import json_object
-from base.lm.harness.session.transcript.record_file import (
-    RecordFile,
-    RecordReadBudgetError,
-    UnreadRows,
-    extend_jsonl_anchor,
+from base.agents.history.runtime_locators import MAX_BODY_BATCH, RecordBodyBatch, RecordBodyLocator
+from base.agents.runtime_events.provider_binding_evidence import SpanReader as SpanReader
+from base.agents.runtime_events.provider_binding_evidence import (
+    verify_record_binding as verify_record_binding,
 )
+from base.agents.runtime_events.provider_binding_model import (
+    BindingCheck as BindingCheck,
+)
+from base.agents.runtime_events.provider_binding_model import (
+    BindingConflictError as BindingConflictError,
+)
+from base.agents.runtime_events.provider_binding_model import (
+    BindingFailure as BindingFailure,
+)
+from base.agents.runtime_events.provider_binding_model import (
+    RecordBindingPart as RecordBindingPart,
+)
+from base.agents.runtime_events.provider_binding_model import (
+    RecordBindingRange as RecordBindingRange,
+)
+from base.agents.runtime_events.provider_binding_model import (
+    StagedRecordBindingError as StagedRecordBindingError,
+)
+from base.agents.runtime_events.provider_binding_model import (
+    StoredBinding as StoredBinding,
+)
+from base.agents.runtime_events.provider_binding_model import (
+    UnsupportedHarnessError as UnsupportedHarnessError,
+)
+from base.agents.runtime_events.provider_binding_schema import (
+    binding_savepoint,
+    has_binding_table,
+)
+from base.agents.runtime_events.provider_binding_schema import (
+    ensure_binding_schema as ensure_binding_schema,
+)
+from base.agents.runtime_events.provider_binding_staged import (
+    staged_record_binding_batches as staged_record_binding_batches,
+)
+from base.host.boundary.untyped import object_of, object_sequence
 
 _SELECT_HEADER: Final = (
     "SELECT binding_id, agent_id, epoch, harness, session_id, binding_revision, "
@@ -31,179 +56,207 @@ _INSERT_HEADER: Final = (
     "start_anchor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
 )
 _SELECT_IDS: Final = "SELECT binding_id FROM provider_record_bindings ORDER BY binding_id"
+_SELECT_PARTS: Final = (
+    "SELECT part_index, floor, sealed_end, start_anchor, seal_anchor "
+    "FROM provider_record_parts WHERE binding_id = ? ORDER BY part_index"
+)
+_INSERT_PART: Final = (
+    "INSERT INTO provider_record_parts "
+    "(binding_id, part_index, floor, sealed_end, start_anchor, seal_anchor) VALUES (?,?,?,?,?,?)"
+)
 _SELECT_LOCATORS: Final = (
     'SELECT seq, source_key, start, "end", block, anchor FROM provider_record_locators '
-    "WHERE binding_id = ? ORDER BY start, seq"
+    "WHERE binding_id = ?"
 )
 _INSERT_LOCATOR: Final = (
-    'INSERT INTO provider_record_locators (binding_id, seq, source_key, start, "end", block, anchor) '
-    "VALUES (?,?,?,?,?,?,?)"
+    "INSERT INTO provider_record_locators (binding_id, part_index, seq, source_key, start, "
+    '"end", block, anchor) VALUES (?,?,?,?,?,?,?,?)'
 )
-_ANCHOR: Final = re.compile(r"[0-9a-f]{64}")
-_SAVEPOINT: Final = "provider_record_binding"
-_SCHEMA: Final = (
-    """
-CREATE TABLE IF NOT EXISTS provider_record_bindings (
-    binding_id TEXT PRIMARY KEY,
-    agent_id INTEGER NOT NULL,
-    epoch INTEGER NOT NULL,
-    harness TEXT NOT NULL CHECK (harness = 'claude_code'),
-    session_id TEXT NOT NULL,
-    binding_revision INTEGER NOT NULL,
-    placement_revision INTEGER NOT NULL,
-    record_revision TEXT NOT NULL,
-    floor INTEGER NOT NULL,
-    sealed_end INTEGER NOT NULL,
-    seal_anchor TEXT NOT NULL,
-    start_anchor TEXT NOT NULL
-)
-""",
-    """
-CREATE TABLE IF NOT EXISTS provider_record_locators (
-    binding_id TEXT NOT NULL REFERENCES provider_record_bindings (binding_id),
-    seq TEXT NOT NULL,
-    source_key TEXT NOT NULL,
-    start INTEGER NOT NULL,
-    "end" INTEGER NOT NULL,
-    block INTEGER NOT NULL,
-    anchor TEXT NOT NULL,
-    PRIMARY KEY (binding_id, seq),
-    UNIQUE (binding_id, source_key)
-)
-""",
-)
-
-
-class SpanReader(Protocol):
-    def __call__(
-        self,
-        claude_home: Path,
-        workspace: Path,
-        session: str,
-        *,
-        low: int,
-        end: int,
-        max_bytes: int,
-    ) -> bytes | LocatorMiss: ...
-
-
-class UnsupportedHarnessError(ValueError): ...
-
-
-class BindingConflictError(ValueError): ...
-
-
-@dataclass(frozen=True, slots=True)
-class StoredBinding:
-    batch: RecordBodyBatch
-    start_anchor: str
-
-
-@dataclass(frozen=True, slots=True)
-class BindingFailure:
-    reason: Literal[
-        "unreadable",
-        "over_budget",
-        "truncated",
-        "source_changed",
-        "replaced",
-        "wrong_record",
-        "seal_anchor",
-        "boundary",
-        "anchor",
-        "body",
-    ]
-    seq: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class BindingCheck:
-    failures: tuple[BindingFailure, ...]
-
-    @property
-    def ok(self) -> bool:
-        return not self.failures
-
-
-def ensure_binding_schema(conn: sqlite3.Connection) -> None:
-    for statement in _SCHEMA:
-        _ = conn.execute(statement)
 
 
 def import_record_binding(
     conn: sqlite3.Connection, batch: RecordBodyBatch, *, start_anchor: str
 ) -> bool:
     if batch.harness != "claude_code":
-        raise UnsupportedHarnessError(f"No provider binding import exists for {batch.harness}")
-    if _ANCHOR.fullmatch(start_anchor) is None:
-        raise ValueError("start_anchor must be a lowercase sha256 hex digest")
+        raise UnsupportedHarnessError(f"The single-batch Claude import cannot take {batch.harness}")
+    scope = RecordBindingRange.model_validate(
+        batch.model_dump(exclude={"locators"}) | {"start_anchor": start_anchor}
+    )
+    part = RecordBindingPart(
+        floor=batch.floor,
+        sealed_end=batch.sealed_end,
+        start_anchor=start_anchor,
+        seal_anchor=batch.seal_anchor,
+        locators=batch.locators,
+    )
+    return import_record_bindings(conn, scope, (part,))
+
+
+def import_record_bindings(
+    conn: sqlite3.Connection, scope: RecordBindingRange, parts: Iterable[RecordBindingPart]
+) -> bool:
     if not conn.in_transaction:
         raise ValueError("A provider binding import needs the caller's open write transaction")
-    wanted = _canonical(batch, start_anchor)
-    stored = read_record_binding(conn, batch.binding_id)
-    if stored is not None:
-        if stored != wanted:
-            raise BindingConflictError(str(batch.binding_id))
-        return True
-    _ = conn.execute(f"SAVEPOINT {_SAVEPOINT}")
-    try:
-        _insert(conn, wanted)
-        _ = conn.execute(f"RELEASE {_SAVEPOINT}")
-    except BaseException:
-        if conn.in_transaction:
-            try:
-                _ = conn.execute(f"ROLLBACK TO {_SAVEPOINT}")
-                _ = conn.execute(f"RELEASE {_SAVEPOINT}")
-            except sqlite3.Error:
-                conn.close()
-                raise
-        raise
+    scope = RecordBindingRange.model_validate(scope.model_dump())
+    with binding_savepoint(conn):
+        stored = read_record_binding_range(conn, scope.binding_id)
+        wanted = _checked_parts(scope, parts)
+        if stored is not None:
+            if stored != scope or any(
+                saved != incoming
+                for saved, incoming in zip_longest(_read_parts(conn, stored), wanted)
+            ):
+                raise BindingConflictError(str(scope.binding_id))
+            return True
+        _insert_scope(conn, scope)
+        for index, part in enumerate(wanted):
+            _insert_part(conn, str(scope.binding_id), index, part)
     return False
 
 
-def _canonical(batch: RecordBodyBatch, start_anchor: str) -> StoredBinding:
-    rows = tuple(sorted(batch.locators, key=lambda row: (row.start, row.seq)))
-    return StoredBinding(
-        RecordBodyBatch.model_validate(batch.model_copy(update={"locators": rows}).model_dump()),
-        start_anchor,
+def _checked_parts(
+    scope: RecordBindingRange, parts: Iterable[RecordBindingPart]
+) -> Iterator[RecordBindingPart]:
+    end, anchor = scope.floor, scope.start_anchor
+    previous: RecordBindingPart | None = None
+    for input_part in parts:
+        part = RecordBindingPart.model_validate(
+            input_part.model_dump()
+            | {"locators": tuple(sorted(input_part.locators, key=lambda row: (row.start, row.seq)))}
+        )
+        if part.sealed_end > scope.sealed_end:
+            raise BindingConflictError(f"Provider binding {scope.binding_id} part exceeds its seal")
+        if part.floor == end and part.start_anchor == anchor:
+            end, anchor = part.sealed_end, part.seal_anchor
+        elif not _same_sealed_row(previous, part):
+            raise BindingConflictError(f"Provider binding {scope.binding_id} parts must join")
+        yield part
+        previous = part
+    if (end, anchor) != (scope.sealed_end, scope.seal_anchor):
+        raise BindingConflictError(
+            f"Provider binding {scope.binding_id} parts do not reach its seal"
+        )
+
+
+def _same_sealed_row(previous: RecordBindingPart | None, part: RecordBindingPart) -> bool:
+    return (
+        previous is not None
+        and bool(previous.locators and part.locators)
+        and (part.floor, part.sealed_end, part.start_anchor, part.seal_anchor)
+        == (previous.floor, previous.sealed_end, previous.start_anchor, previous.seal_anchor)
+        and all(
+            (row.start, row.end, row.anchor)
+            == (part.floor, part.sealed_end, part.locators[0].anchor)
+            for row in (*previous.locators, *part.locators)
+        )
     )
 
 
-def _insert(conn: sqlite3.Connection, binding: StoredBinding) -> None:
-    batch = binding.batch
-    binding_id = str(batch.binding_id)
+def _insert_scope(conn: sqlite3.Connection, scope: RecordBindingRange) -> None:
     _ = conn.execute(
         _INSERT_HEADER,
         (
-            binding_id,
-            batch.agent_id,
-            batch.epoch,
-            batch.harness,
-            batch.session_id,
-            batch.binding_revision,
-            batch.placement_revision,
-            batch.record_revision,
-            batch.floor,
-            batch.sealed_end,
-            batch.seal_anchor,
-            binding.start_anchor,
+            str(scope.binding_id),
+            scope.agent_id,
+            scope.epoch,
+            scope.harness,
+            scope.session_id,
+            scope.binding_revision,
+            scope.placement_revision,
+            scope.record_revision,
+            scope.floor,
+            scope.sealed_end,
+            scope.seal_anchor,
+            scope.start_anchor,
         ),
+    )
+
+
+def _insert_part(
+    conn: sqlite3.Connection, binding_id: str, index: int, part: RecordBindingPart
+) -> None:
+    _ = conn.execute(
+        _INSERT_PART,
+        (binding_id, index, part.floor, part.sealed_end, part.start_anchor, part.seal_anchor),
     )
     _ = conn.executemany(
         _INSERT_LOCATOR,
-        [
-            (binding_id, row.seq, row.source_key, row.start, row.end, row.block, row.anchor)
-            for row in batch.locators
-        ],
+        (
+            (binding_id, index, row.seq, row.source_key, row.start, row.end, row.block, row.anchor)
+            for row in part.locators
+        ),
     )
 
 
-def read_record_binding(conn: sqlite3.Connection, binding_id: UUID) -> StoredBinding | None:
+def read_record_binding_range(
+    conn: sqlite3.Connection, binding_id: UUID
+) -> RecordBindingRange | None:
     header = object_of(conn.execute(_SELECT_HEADER, (str(binding_id),)).fetchone)
-    if header is None:
+    return None if header is None else _scope(header)
+
+
+def iter_record_binding_batches(
+    conn: sqlite3.Connection, binding_id: UUID
+) -> Iterator[RecordBindingPart]:
+    scope = read_record_binding_range(conn, binding_id)
+    if scope is not None:
+        yield from _read_parts(conn, scope)
+
+
+def _read_parts(conn: sqlite3.Connection, scope: RecordBindingRange) -> Iterator[RecordBindingPart]:
+    if not has_binding_table(conn, "provider_record_parts"):
+        yield RecordBindingPart(
+            floor=scope.floor,
+            sealed_end=scope.sealed_end,
+            start_anchor=scope.start_anchor,
+            seal_anchor=scope.seal_anchor,
+            locators=_part_locators(conn, str(scope.binding_id)),
+        )
+        return
+    yield from _checked_parts(scope, _persisted_parts(conn, str(scope.binding_id)))
+
+
+def _persisted_parts(conn: sqlite3.Connection, binding_id: str) -> Iterator[RecordBindingPart]:
+    parts = conn.execute(_SELECT_PARTS, (binding_id,))
+    expected = 0
+    while (row := object_of(parts.fetchone)) is not None:
+        match row:
+            case (int() as index, int() as floor, int() as end, str() as start, str() as seal):
+                if index != expected:
+                    raise ValueError("Missing provider binding part")
+                yield RecordBindingPart(
+                    floor=floor,
+                    sealed_end=end,
+                    start_anchor=start,
+                    seal_anchor=seal,
+                    locators=_part_locators(conn, binding_id, index),
+                )
+                expected += 1
+            case _:
+                raise ValueError("Malformed provider binding part")
+
+
+def _part_locators(
+    conn: sqlite3.Connection, binding_id: str, index: int | None = None
+) -> tuple[RecordBodyLocator, ...]:
+    if index is None:
+        rows = conn.execute(f"{_SELECT_LOCATORS} ORDER BY start, seq", (binding_id,))
+    else:
+        rows = conn.execute(
+            f"{_SELECT_LOCATORS} AND part_index = ? ORDER BY start, seq", (binding_id, index)
+        )
+    return tuple(_locator(row) for row in object_sequence(rows.fetchmany(MAX_BODY_BATCH + 1)))
+
+
+def read_record_binding(conn: sqlite3.Connection, binding_id: UUID) -> StoredBinding | None:
+    scope = read_record_binding_range(conn, binding_id)
+    if scope is None:
         return None
-    rows = object_sequence(conn.execute(_SELECT_LOCATORS, (str(binding_id),)).fetchall())
-    return _stored(header, rows)
+    parts = _read_parts(conn, scope)
+    first = next(parts, None)
+    if first is None or not first.locators or next(parts, None) is not None:
+        raise ValueError(f"Provider binding {binding_id} requires the batch read interface")
+    return StoredBinding(first.body_batch(scope), first.start_anchor)
 
 
 def list_record_binding_ids(conn: sqlite3.Connection) -> tuple[UUID, ...]:
@@ -219,92 +272,7 @@ def _binding_id(row: object) -> str:
             raise ValueError("Malformed provider binding id row")
 
 
-def verify_record_binding(
-    claude_home: Path,
-    workspace: Path,
-    binding: StoredBinding,
-    *,
-    max_bytes: int,
-    read_span: SpanReader = read_record_span,
-) -> BindingCheck:
-    batch = binding.batch
-    low = max(0, batch.floor - 1)
-    data = read_span(
-        claude_home, workspace, batch.session_id, low=low, end=batch.sealed_end, max_bytes=max_bytes
-    )
-    if isinstance(data, LocatorMiss):
-        return BindingCheck((BindingFailure(data.reason),))
-    if not data.endswith(b"\n") or (batch.floor and data[:1] != b"\n"):
-        return BindingCheck((BindingFailure("boundary"),))
-    failures: list[BindingFailure] = []
-    if extend_jsonl_anchor(binding.start_anchor, data[batch.floor - low :]) != batch.seal_anchor:
-        failures.append(BindingFailure("seal_anchor"))
-    failures.extend(
-        failure
-        for locator in batch.locators
-        if (failure := _locator_failure(data, low, locator)) is not None
-    )
-    if not failures:
-        failures.extend(_body_failures(data, low, binding))
-    return BindingCheck(tuple(failures))
-
-
-class _Snapshot(RecordFile):
-    def __init__(self, data: bytes, low: int) -> None:
-        super().__init__(Path(os.devnull))
-        self._data = data
-        self._low = low
-
-    @override
-    def _sealed_bytes(self, low: int, end: int) -> bytes:
-        return self._read(low, end)
-
-    @override
-    def _read(self, low: int, end: int) -> bytes:
-        return self._data[max(low, self._low) - self._low : max(end, self._low) - self._low]
-
-    @override
-    def watch_signature(self) -> tuple[int, ...] | None:
-        return (self._low, len(self._data))
-
-    @override
-    def size(self) -> int:
-        return self._low + len(self._data)
-
-
-def _body_failures(data: bytes, low: int, binding: StoredBinding) -> tuple[BindingFailure, ...]:
-    batch = binding.batch
-    try:
-        items = read_sealed_record_bodies(
-            _Snapshot(data, low),
-            batch,
-            start_anchor=binding.start_anchor,
-            policy=ReplyPolicy(explicit_visibility=False, delivery_mode="naive"),
-            render_tool=format_tool_use,
-            load_sent=lambda _until, _wanted: {},
-            unread=UnreadRows(),
-        )
-    except RecordReadBudgetError:
-        return (BindingFailure("over_budget"),)
-    return tuple(BindingFailure("body", row.seq) for row in batch.locators if row.seq not in items)
-
-
-def _locator_failure(data: bytes, low: int, locator: RecordBodyLocator) -> BindingFailure | None:
-    start, end = locator.start - low, locator.end - low
-    if start < 0 or end > len(data):
-        return BindingFailure("boundary", locator.seq)
-    if (locator.start > 0 and data[start - 1 : start] != b"\n") or data[end - 1 : end] != b"\n":
-        return BindingFailure("boundary", locator.seq)
-    try:
-        row = json_object(data[start:end])
-    except (ValueError, RecursionError):
-        return BindingFailure("anchor", locator.seq)
-    if anchor_digest(row) != locator.anchor:
-        return BindingFailure("anchor", locator.seq)
-    return None
-
-
-def _stored(header: object, rows: Iterable[object]) -> StoredBinding:
+def _scope(header: object) -> RecordBindingRange:
     match header:
         case (
             str() as binding_id,
@@ -320,7 +288,7 @@ def _stored(header: object, rows: Iterable[object]) -> StoredBinding:
             str() as seal_anchor,
             str() as start_anchor,
         ):
-            batch = RecordBodyBatch.model_validate(
+            return RecordBindingRange.model_validate(
                 {
                     "wire_version": 1,
                     "agent_id": agent_id,
@@ -334,10 +302,9 @@ def _stored(header: object, rows: Iterable[object]) -> StoredBinding:
                     "floor": floor,
                     "sealed_end": sealed_end,
                     "seal_anchor": seal_anchor,
-                    "locators": [_locator(row) for row in rows],
+                    "start_anchor": start_anchor,
                 }
             )
-            return StoredBinding(batch, start_anchor)
         case _:
             raise ValueError("Malformed provider binding row")
 

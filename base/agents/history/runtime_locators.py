@@ -65,7 +65,7 @@ class RecordBodyLocator(BodyIdentity):
         return self
 
 
-class RecordBodyBatch(BaseModel):
+class RecordBodyRange(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     wire_version: RecordBodyWireVersion
@@ -80,16 +80,31 @@ class RecordBodyBatch(BaseModel):
     floor: Position
     sealed_end: Position
     seal_anchor: Digest
+
+    @model_validator(mode="after")
+    def check_extent(self) -> Self:
+        if self.floor > self.sealed_end:
+            raise ValueError("A record floor exceeds its sealed end")
+        return self
+
+
+def validate_record_locators(
+    locators: tuple[RecordBodyLocator, ...], *, floor: int, sealed_end: int
+) -> None:
+    if any(not floor <= row.start < row.end <= sealed_end for row in locators):
+        raise ValueError("A record locator is outside the sealed extent")
+    if len({row.seq for row in locators}) != len(locators) or len(
+        {row.source_key for row in locators}
+    ) != len(locators):
+        raise ValueError("Repeated event identity in body batch")
+
+
+class RecordBodyBatch(RecordBodyRange):
     locators: tuple[RecordBodyLocator, ...] = Field(min_length=1, max_length=MAX_BODY_BATCH)
 
     @model_validator(mode="after")
     def check_scope(self) -> Self:
-        if any(not self.floor <= row.start < row.end <= self.sealed_end for row in self.locators):
-            raise ValueError("A record locator is outside the sealed extent")
-        if len({row.seq for row in self.locators}) != len(self.locators) or len(
-            {row.source_key for row in self.locators}
-        ) != len(self.locators):
-            raise ValueError("Repeated event identity in body batch")
+        validate_record_locators(self.locators, floor=self.floor, sealed_end=self.sealed_end)
         return self
 
 
