@@ -77,7 +77,6 @@ def _harness_configs(
             executable=executable,
             provider_home=_external_data(entry.claude_config_dir or default_provider, home=home),
             model=entry.model,
-            initial_session_id=entry.initial_session_id,
         )
         for entry in config.agents
         if entry.agent in active

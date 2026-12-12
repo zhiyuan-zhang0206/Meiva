@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
@@ -19,6 +20,8 @@ from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWr
 
 from .config import NodeConfig
 
+_log = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True, slots=True)
 class _ConfiguredPlacement:
@@ -26,6 +29,7 @@ class _ConfiguredPlacement:
     chain: Sequence[PlacementLink]
     local: bool
     activate: bool = False
+    initial_session_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +41,13 @@ class ProvisionedNode:
 def provision(writes: OwnerLocalWrites, config: NodeConfig) -> ProvisionedNode:
     documents = tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     placements = [
-        _ConfiguredPlacement(entry.agent, entry.chain(), local=True, activate=entry.activate)
+        _ConfiguredPlacement(
+            entry.agent,
+            entry.chain(),
+            local=True,
+            activate=entry.activate,
+            initial_session_id=entry.initial_session_id,
+        )
         for entry in config.agents
     ]
     placements.extend(
@@ -73,6 +83,11 @@ def _open_local_placement(
             return False
         if current.status is AuthorityStatus.FROZEN and offered == current.placement:
             return False
+    if placement.initial_session_id is not None:
+        _log.error(
+            "Agent %s stays inactive because its initial session is unverified", placement.agent
+        )
+        return False
     if head.generation == 0:
         writes.activate(placement.agent, placement.chain)
         return True
