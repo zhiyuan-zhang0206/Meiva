@@ -1,0 +1,314 @@
+import asyncio
+import json
+import os
+import shlex
+import sys
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
+from functools import partial
+from importlib.resources import files
+from pathlib import Path
+from typing import BinaryIO, TypedDict
+
+import httpx
+from pydantic import TypeAdapter
+
+from base.cluster.authority.peer_contract.tests.signing import (
+    AGENT,
+    CLUSTER,
+    KEYS,
+    public_key,
+    signed_membership,
+    signed_origin,
+    verify_document,
+)
+
+_AGENT_ROUTE = f"/api/node/agents/{AGENT}"
+
+_OWNER_TOKEN = "owner-fixture-token-owner-fixture-token"  # noqa: S105
+_GATEWAY_TOKEN = "gateway-fixture-token-gateway-fixture-token"  # noqa: S105
+_RECEIPT = TypeAdapter(dict[str, object])
+
+
+class _Result(TypedDict):
+    session_id: str
+    provider_turn_id: str
+
+
+class _Entry(TypedDict):
+    inbox_id: int
+    input: str
+    status: str
+    result: _Result | None
+    reply: str | None
+
+
+class _Page(TypedDict):
+    entries: list[_Entry]
+    next_after_id: int | None
+
+
+_PAGE = TypeAdapter(_Page)
+
+
+def _claude_executable(home: Path) -> Path:
+    fixture = home / "claude_fixture.py"
+    source = files("services.agent_runner.agent_host.invocation.provider.tests").joinpath(
+        "owner_claude_cli.py"
+    )
+    _ = fixture.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    executable = home / "claude"
+    _ = executable.write_text(
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(fixture))} "$@"\n',
+        encoding="utf-8",
+    )
+    executable.chmod(0o700)
+    return executable
+
+
+def _configure(home: Path, port: int) -> Path:
+    workspace = home / "workspace"
+    provider_home = home / "claude-config"
+    for directory in (workspace, provider_home):
+        directory.mkdir()
+    for name, token in (("owner-token", _OWNER_TOKEN), ("gateway-token", _GATEWAY_TOKEN)):
+        file = home / name
+        _ = file.write_text(token, encoding="ascii")
+        file.chmod(0o600)
+    membership = signed_membership()
+    placement = signed_origin()
+    config = home / "owner.json"
+    _ = config.write_text(
+        json.dumps(
+            {
+                "node": "mini",
+                "cluster": CLUSTER,
+                "operator_key": public_key(KEYS["operator"]).hex(),
+                "genesis_digest": verify_document(membership).revision.digest,
+                "membership": [
+                    {
+                        "payload": membership.signing_bytes().decode(),
+                        "signature": membership.signature.hex(),
+                    }
+                ],
+                "agents": [
+                    {
+                        "agent": str(AGENT),
+                        "placement": [
+                            {
+                                "payload": placement.signing_bytes().decode(),
+                                "signature": placement.signature.hex(),
+                            }
+                        ],
+                        "workspace": str(workspace),
+                        "activate": True,
+                    }
+                ],
+                "claude": str(_claude_executable(home)),
+                "claude_config_dir": str(provider_home),
+                "local_token_file": str(home / "owner-token"),
+                "port": port,
+                "poll_s": 0.05,
+                "turn_timeout_s": 10.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return config
+
+
+async def _start_gateway(
+    home: Path, port: int, owner_port: int, env: dict[str, str], log: BinaryIO
+) -> asyncio.subprocess.Process:
+    return await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "gateway.http.node",
+        "--home",
+        str(home),
+        "--port",
+        str(port),
+        "--owner-url",
+        f"http://127.0.0.1:{owner_port}",
+        "--owner-token-file",
+        "owner-token",
+        "--token-file",
+        "gateway-token",
+        env=env,
+        stdout=log,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+
+
+async def _start_owner(
+    home: Path, config: Path, env: dict[str, str], log: BinaryIO
+) -> asyncio.subprocess.Process:
+    return await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "services.agent_runner.agent_host.invocation.owner_runtime",
+        "--home",
+        str(home),
+        "--config",
+        str(config),
+        env=env,
+        stdout=log,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+
+
+@asynccontextmanager
+async def _serve(
+    home: Path,
+    log_name: str,
+    start: Callable[[dict[str, str], BinaryIO], Awaitable[asyncio.subprocess.Process]],
+) -> AsyncGenerator[asyncio.subprocess.Process]:
+    env = {
+        "HOME": str(home),
+        "PATH": os.defpath,
+        "MEIVA_HOME": str(home),
+        "MEIVA_DB_URL": "postgresql://unused@127.0.0.1:1/unused",
+        "MEIVA_REDIS_URL": "redis://127.0.0.1:1/0",
+        "MEIVA_GATEWAY_URL": "http://127.0.0.1:1",
+    }
+    log_path = home / log_name
+    with log_path.open("ab") as log:
+        process = await start(env, log)
+        try:
+            yield process
+        except BaseException as exc:
+            exc.add_note(log_path.read_text(encoding="utf-8", errors="replace")[-8000:])
+            raise
+        finally:
+            if process.returncode is None:
+                with suppress(ProcessLookupError):
+                    process.terminate()
+                try:
+                    _ = await asyncio.wait_for(process.wait(), 10)
+                except TimeoutError:
+                    process.kill()
+                    _ = await process.wait()
+
+
+async def _get_when(
+    client: httpx.AsyncClient, path: str, ready: Callable[[httpx.Response], bool]
+) -> httpx.Response:
+    async with asyncio.timeout(15):
+        while True:
+            with suppress(httpx.ConnectError):
+                response = await client.get(path)
+                if ready(response):
+                    return response
+            await asyncio.sleep(0.05)
+
+
+async def _submit(client: httpx.AsyncClient, key: str, content: str) -> dict[str, object]:
+    reply = await client.post(
+        f"{_AGENT_ROUTE}/inbox", json={"operation_key": key, "content": content}
+    )
+    assert reply.status_code == 200, reply.text
+    return _RECEIPT.validate_json(reply.content)
+
+
+async def _completed(client: httpx.AsyncClient, inbox_id: object, expected_reply: str) -> _Entry:
+    def ready(response: httpx.Response) -> bool:
+        assert response.status_code == 200, response.text
+        page = _PAGE.validate_json(response.content)
+        return any(
+            entry["inbox_id"] == inbox_id and entry["status"] not in {"received", "running"}
+            for entry in page["entries"]
+        )
+
+    response = await _get_when(client, f"{_AGENT_ROUTE}/timeline", ready)
+    page = _PAGE.validate_json(response.content)
+    entry = next(entry for entry in page["entries"] if entry["inbox_id"] == inbox_id)
+    assert entry["status"] == "completed", entry
+    assert entry["reply"] == expected_reply
+    return entry
+
+
+async def _replay_and_continue(
+    web: httpx.AsyncClient, first: dict[str, object], first_turn: _Entry
+) -> _Entry:
+    assert await _submit(web, "first-local", "first message") == {
+        **first,
+        "inserted": False,
+    }
+    assert await _completed(web, first["inbox_id"], "reply 1: first message") == first_turn
+    second = await _submit(web, "second-local", "continued message")
+    assert second["inserted"] is True
+    second_turn = await _completed(web, second["inbox_id"], "reply 2: continued message")
+    assert second_turn["input"] == "continued message"
+    assert await _submit(web, "second-local", "continued message") == {
+        **second,
+        "inserted": False,
+    }
+    changed = await web.post(
+        f"{_AGENT_ROUTE}/inbox",
+        json={"operation_key": "second-local", "content": "different"},
+    )
+    assert changed.status_code == 409
+    page = await web.get(f"{_AGENT_ROUTE}/timeline", params={"limit": 1})
+    assert _PAGE.validate_json(page.content) == {
+        "entries": [first_turn],
+        "next_after_id": first_turn["inbox_id"],
+    }
+    tail = await web.get(
+        f"{_AGENT_ROUTE}/timeline", params={"limit": 1, "after_id": first_turn["inbox_id"]}
+    )
+    assert _PAGE.validate_json(tail.content) == {
+        "entries": [second_turn],
+        "next_after_id": None,
+    }
+    return second_turn
+
+
+async def test_node_gateway_cold_boot_resume_and_replay(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = _configure(home, owner_port)
+    owner = partial(_start_owner, home, config)
+    async with (
+        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            trust_env=False,
+            timeout=10,
+        ) as web,
+    ):
+        roster_path = "/api/node/agents"
+        _ = await _get_when(web, roster_path, lambda response: response.status_code == 503)
+        denied = await web.get(roster_path, headers={"Authorization": f"Bearer {_OWNER_TOKEN}"})
+        assert denied.status_code == 401
+
+        async with _serve(home, "owner.log", owner) as first_owner:
+            roster = await _get_when(web, roster_path, lambda response: response.status_code == 200)
+            assert _RECEIPT.validate_json(roster.content) == {
+                "agents": [
+                    {"agent": str(AGENT), "generation": 0, "harness": "claude_code", "node": "mini"}
+                ]
+            }
+            first = await _submit(web, "first-local", "first message")
+            assert first["inserted"] is True
+            first_turn = await _completed(web, first["inbox_id"], "reply 1: first message")
+            assert first_turn["input"] == "first message"
+            first_owner.kill()
+            assert await first_owner.wait() != 0
+
+        unavailable = await web.get(roster_path)
+        assert unavailable.status_code == 503
+        async with _serve(home, "owner.log", owner):
+            _ = await _get_when(web, roster_path, lambda response: response.status_code == 200)
+            second_turn = await _replay_and_continue(web, first, first_turn)
+
+    first_result, second_result = first_turn["result"], second_turn["result"]
+    assert first_result is not None and second_result is not None
+    session = first_result["session_id"]
+    assert session == second_result["session_id"]
+    assert first_result["provider_turn_id"] != second_result["provider_turn_id"]
+    launches = (home / "claude-config" / "launches").read_text(encoding="utf-8").splitlines()
+    assert [line.split()[:2] for line in launches] == [["new", session], ["resume", session]]
+    assert (home / "state" / "agents" / str(AGENT) / "agent.db").is_file()
