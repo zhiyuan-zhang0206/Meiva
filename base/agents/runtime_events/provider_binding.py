@@ -1,15 +1,24 @@
+import os
+import re
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, Protocol, override
 from uuid import UUID
 
 from base.agents.history.runtime_locators import RecordBodyBatch, RecordBodyLocator, anchor_digest
+from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
+from base.agents.history.transcript_timeline.record.read import read_sealed_record_bodies
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.claude.transcript.output_evidence import LocatorMiss, read_record_span
 from base.lm.harness.session.evidence.record import json_object
-from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
+from base.lm.harness.session.transcript.record_file import (
+    RecordFile,
+    RecordReadBudgetError,
+    UnreadRows,
+    extend_jsonl_anchor,
+)
 
 _SELECT_HEADER: Final = (
     "SELECT binding_id, agent_id, epoch, harness, session_id, binding_revision, "
@@ -29,6 +38,8 @@ _INSERT_LOCATOR: Final = (
     'INSERT INTO provider_record_locators (binding_id, seq, source_key, start, "end", block, anchor) '
     "VALUES (?,?,?,?,?,?,?)"
 )
+_ANCHOR: Final = re.compile(r"[0-9a-f]{64}")
+_SAVEPOINT: Final = "provider_record_binding"
 _SCHEMA: Final = (
     """
 CREATE TABLE IF NOT EXISTS provider_record_bindings (
@@ -62,6 +73,19 @@ CREATE TABLE IF NOT EXISTS provider_record_locators (
 )
 
 
+class SpanReader(Protocol):
+    def __call__(
+        self,
+        claude_home: Path,
+        workspace: Path,
+        session: str,
+        *,
+        low: int,
+        end: int,
+        max_bytes: int,
+    ) -> bytes | LocatorMiss: ...
+
+
 class UnsupportedHarnessError(ValueError): ...
 
 
@@ -86,6 +110,7 @@ class BindingFailure:
         "seal_anchor",
         "boundary",
         "anchor",
+        "body",
     ]
     seq: str | None = None
 
@@ -109,14 +134,42 @@ def import_record_binding(
 ) -> bool:
     if batch.harness != "claude_code":
         raise UnsupportedHarnessError(f"No provider binding import exists for {batch.harness}")
-    if len(start_anchor) != 64 or start_anchor != start_anchor.lower():
+    if _ANCHOR.fullmatch(start_anchor) is None:
         raise ValueError("start_anchor must be a lowercase sha256 hex digest")
-    wanted = StoredBinding(RecordBodyBatch.model_validate(batch.model_dump()), start_anchor)
+    if not conn.in_transaction:
+        raise ValueError("A provider binding import needs the caller's open write transaction")
+    wanted = _canonical(batch, start_anchor)
     stored = read_record_binding(conn, batch.binding_id)
     if stored is not None:
         if stored != wanted:
             raise BindingConflictError(str(batch.binding_id))
         return True
+    _ = conn.execute(f"SAVEPOINT {_SAVEPOINT}")
+    try:
+        _insert(conn, wanted)
+        _ = conn.execute(f"RELEASE {_SAVEPOINT}")
+    except BaseException:
+        if conn.in_transaction:
+            try:
+                _ = conn.execute(f"ROLLBACK TO {_SAVEPOINT}")
+                _ = conn.execute(f"RELEASE {_SAVEPOINT}")
+            except sqlite3.Error:
+                conn.close()
+                raise
+        raise
+    return False
+
+
+def _canonical(batch: RecordBodyBatch, start_anchor: str) -> StoredBinding:
+    rows = tuple(sorted(batch.locators, key=lambda row: (row.start, row.seq)))
+    return StoredBinding(
+        RecordBodyBatch.model_validate(batch.model_copy(update={"locators": rows}).model_dump()),
+        start_anchor,
+    )
+
+
+def _insert(conn: sqlite3.Connection, binding: StoredBinding) -> None:
+    batch = binding.batch
     binding_id = str(batch.binding_id)
     _ = conn.execute(
         _INSERT_HEADER,
@@ -132,7 +185,7 @@ def import_record_binding(
             batch.floor,
             batch.sealed_end,
             batch.seal_anchor,
-            start_anchor,
+            binding.start_anchor,
         ),
     )
     _ = conn.executemany(
@@ -142,7 +195,6 @@ def import_record_binding(
             for row in batch.locators
         ],
     )
-    return False
 
 
 def read_record_binding(conn: sqlite3.Connection, binding_id: UUID) -> StoredBinding | None:
@@ -154,11 +206,16 @@ def read_record_binding(conn: sqlite3.Connection, binding_id: UUID) -> StoredBin
 
 
 def verify_record_binding(
-    claude_home: Path, workspace: Path, binding: StoredBinding, *, max_bytes: int
+    claude_home: Path,
+    workspace: Path,
+    binding: StoredBinding,
+    *,
+    max_bytes: int,
+    read_span: SpanReader = read_record_span,
 ) -> BindingCheck:
     batch = binding.batch
     low = max(0, batch.floor - 1)
-    data = read_record_span(
+    data = read_span(
         claude_home, workspace, batch.session_id, low=low, end=batch.sealed_end, max_bytes=max_bytes
     )
     if isinstance(data, LocatorMiss):
@@ -173,7 +230,49 @@ def verify_record_binding(
         for locator in batch.locators
         if (failure := _locator_failure(data, low, locator)) is not None
     )
+    if not failures:
+        failures.extend(_body_failures(data, low, binding))
     return BindingCheck(tuple(failures))
+
+
+class _Snapshot(RecordFile):
+    def __init__(self, data: bytes, low: int) -> None:
+        super().__init__(Path(os.devnull))
+        self._data = data
+        self._low = low
+
+    @override
+    def _sealed_bytes(self, low: int, end: int) -> bytes:
+        return self._read(low, end)
+
+    @override
+    def _read(self, low: int, end: int) -> bytes:
+        return self._data[max(low, self._low) - self._low : max(end, self._low) - self._low]
+
+    @override
+    def watch_signature(self) -> tuple[int, ...] | None:
+        return (self._low, len(self._data))
+
+    @override
+    def size(self) -> int:
+        return self._low + len(self._data)
+
+
+def _body_failures(data: bytes, low: int, binding: StoredBinding) -> tuple[BindingFailure, ...]:
+    batch = binding.batch
+    try:
+        items = read_sealed_record_bodies(
+            _Snapshot(data, low),
+            batch,
+            start_anchor=binding.start_anchor,
+            policy=ReplyPolicy(explicit_visibility=False, delivery_mode="naive"),
+            render_tool=format_tool_use,
+            load_sent=lambda _until, _wanted: {},
+            unread=UnreadRows(),
+        )
+    except RecordReadBudgetError:
+        return (BindingFailure("over_budget"),)
+    return tuple(BindingFailure("body", row.seq) for row in batch.locators if row.seq not in items)
 
 
 def _locator_failure(data: bytes, low: int, locator: RecordBodyLocator) -> BindingFailure | None:
