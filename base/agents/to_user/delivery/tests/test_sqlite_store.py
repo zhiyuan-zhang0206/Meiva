@@ -1,0 +1,97 @@
+import sqlite3
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from base.agents.to_user.delivery.sqlite_store import (
+    PublicationKeyConflictError,
+    PublicationRef,
+    ReferenceMode,
+    append_publication_reference,
+    ensure_publication_schema,
+    latest_publication_id,
+    read_publication_refs,
+)
+from base.db.sqlite.write import MIN_SQLITE_VERSION, write_transaction
+
+pytestmark = pytest.mark.skipif(
+    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
+)
+
+NOW = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+REF_A = b"a" * 32
+REF_B = b"b" * 32
+
+
+@pytest.fixture
+def conn(tmp_path: Path) -> Iterator[sqlite3.Connection]:
+    with write_transaction(tmp_path / "agent.db", darwin=False, timeout_s=1) as connection:
+        ensure_publication_schema(connection)
+        yield connection
+
+
+def _append(conn: sqlite3.Connection, key: str, ref: bytes, mode: str = "naive") -> PublicationRef:
+    return append_publication_reference(
+        conn, key, ref, mode=cast("ReferenceMode", mode), created_at=NOW
+    )
+
+
+def test_empty_log_has_latest_zero(conn: sqlite3.Connection) -> None:
+    assert latest_publication_id(conn) == 0
+
+
+def test_ids_are_monotone_and_latest_is_max(conn: sqlite3.Connection) -> None:
+    first = _append(conn, "turn-1", REF_A)
+    second = _append(conn, "turn-2", REF_B, "prefix")
+    assert (first.id, second.id) == (1, 2)
+    assert latest_publication_id(conn) == 2
+    assert [p.id for p in read_publication_refs(conn, after_id=1, limit=10)] == [2]
+
+
+def test_replay_returns_same_publication_without_new_id(conn: sqlite3.Connection) -> None:
+    first = _append(conn, "turn-1", REF_A)
+    again = _append(conn, "turn-1", REF_A)
+    assert (again.id, again.replayed, first.replayed) == (first.id, True, False)
+    assert latest_publication_id(conn) == first.id
+
+
+@pytest.mark.parametrize(("ref", "mode"), [(REF_B, "naive"), (REF_A, "prefix")])
+def test_same_key_with_different_reference_conflicts(
+    conn: sqlite3.Connection, ref: bytes, mode: str
+) -> None:
+    first = _append(conn, "turn-1", REF_A)
+    with pytest.raises(PublicationKeyConflictError) as raised:
+        _append(conn, "turn-1", ref, mode)
+    assert raised.value.publication_id == first.id
+    assert latest_publication_id(conn) == first.id
+
+
+@pytest.mark.parametrize(
+    ("key", "ref", "mode"),
+    [("", REF_A, "naive"), ("k", b"short", "naive"), ("k", REF_A, "sdk")],
+)
+def test_non_canonical_reference_is_rejected(
+    conn: sqlite3.Connection, key: str, ref: bytes, mode: str
+) -> None:
+    with pytest.raises(ValueError, match="canonical"):
+        _append(conn, key, ref, mode)
+    assert latest_publication_id(conn) == 0
+
+
+def test_rollback_leaves_no_id_gap_or_row(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        ensure_publication_schema(conn)
+        _append(conn, "turn-1", REF_A)
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        write_transaction(database, darwin=False, timeout_s=1) as conn,
+    ):
+        _append(conn, "turn-2", REF_B)
+        raise RuntimeError("boom")
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        assert latest_publication_id(conn) == 1
+        assert _append(conn, "turn-2", REF_B).id == 2
