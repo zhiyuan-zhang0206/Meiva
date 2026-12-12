@@ -46,6 +46,14 @@ class LaunchAdmission:
     reason: TransitionRejectionReason | None
     lease: LaunchLease | None
 
+    def __post_init__(self) -> None:
+        if self.admitted and self.lease is None:
+            raise ValueError("admitted launch must carry a non-None LaunchLease")
+        if not self.admitted and self.lease is not None:
+            raise ValueError("rejected launch must not carry a LaunchLease")
+        if not self.admitted and self.reason is None:
+            raise ValueError("rejected launch must specify a rejection reason")
+
 
 class LaunchAdmissionPort(Protocol):
     def acquire_launch(
@@ -82,7 +90,7 @@ def _run_launcher_and_settle(
     key: OccurrenceKey,
     claim_res: ClaimStoreResult,
     launcher: Callable[[OccurrenceKey], bool],
-    lease: LaunchLease | None,
+    lease: LaunchLease,
 ) -> OccurrenceDispatchResult:
     launcher_completed: bool | None = None
     caught_error: Exception | None = None
@@ -91,8 +99,7 @@ def _run_launcher_and_settle(
     except Exception as exc:
         caught_error = exc
     finally:
-        if lease is not None:
-            lease.release()
+        lease.release()
 
     if caught_error is not None or launcher_completed is None:
         trans_res = store.transition_occurrence(key, OccurrenceTransition.MARK_EXECUTION_UNKNOWN)
@@ -154,7 +161,7 @@ def admit_and_run_occurrence(
     key: OccurrenceKey,
     launcher: Callable[[OccurrenceKey], bool],
     *,
-    launch_admission: LaunchAdmissionPort | None = None,
+    launch_admission: LaunchAdmissionPort,
 ) -> OccurrenceDispatchResult:
     claim_res = store.claim_occurrence(key)
     if not claim_res.inserted or claim_res.record is None:
@@ -173,29 +180,26 @@ def admit_and_run_occurrence(
             transition=None,
         )
 
-    lease: LaunchLease | None = None
-    if launch_admission is not None:
-        claimed_gen = claim_res.record.owner_generation
-        admission = launch_admission.acquire_launch(key, claimed_gen)
-        if not admission.admitted:
-            _log.warning(
-                "occurrence %s@%s aborted after claim before launch: reason=%s",
-                key.schedule_id,
-                key.nominal_fire_at_iso,
-                admission.reason,
-            )
-            return OccurrenceDispatchResult(
-                launched=False,
-                launcher_completed=None,
-                settled=False,
-                outcome=OccurrenceLaunchOutcome.ABORTED_BEFORE_LAUNCH,
-                claim=claim_res,
-                transition=None,
-                pre_launch_rejection=admission.reason,
-            )
-        lease = admission.lease
+    claimed_gen = claim_res.record.owner_generation
+    admission = launch_admission.acquire_launch(key, claimed_gen)
+    if not admission.admitted or admission.lease is None:
+        _log.warning(
+            "occurrence %s@%s aborted after claim before launch: reason=%s",
+            key.schedule_id,
+            key.nominal_fire_at_iso,
+            admission.reason,
+        )
+        return OccurrenceDispatchResult(
+            launched=False,
+            launcher_completed=None,
+            settled=False,
+            outcome=OccurrenceLaunchOutcome.ABORTED_BEFORE_LAUNCH,
+            claim=claim_res,
+            transition=None,
+            pre_launch_rejection=admission.reason,
+        )
 
-    return _run_launcher_and_settle(store, key, claim_res, launcher, lease)
+    return _run_launcher_and_settle(store, key, claim_res, launcher, admission.lease)
 
 
 def settle_occurrence(

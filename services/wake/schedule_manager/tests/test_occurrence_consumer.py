@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import inspect
 import threading
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from base.daemon.schedules.occurrence import (
     ClaimRejectionReason,
@@ -265,3 +268,21 @@ def test_launch_wins_gate_drain_waits_and_post_launch_rejection_is_not_completed
     assert store.read_occurrence(key) == OccurrenceRecord(
         key=key, state=OccurrenceState.CLAIMED, owner_generation=7
     )
+
+
+def test_launch_admission_is_required_and_must_carry_lease_when_admitted() -> None:
+    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=1))
+    store = _InMemoryOccurrenceStore(custody)
+    key = OccurrenceKey("sched-req", datetime(2026, 12, 12, 7, 0, tzinfo=UTC))
+
+    def _noop(_k: OccurrenceKey) -> bool:
+        return True
+
+    with pytest.raises(TypeError, match="launch_admission"):
+        _ = inspect.signature(admit_and_run_occurrence).bind(store, key, _noop)
+
+    with pytest.raises(ValueError, match="non-None LaunchLease"):
+        _ = LaunchAdmission(admitted=True, reason=None, lease=None)
+
+    with pytest.raises(ValueError, match="rejection reason"):
+        _ = LaunchAdmission(admitted=False, reason=None, lease=None)
