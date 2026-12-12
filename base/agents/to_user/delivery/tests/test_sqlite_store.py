@@ -7,6 +7,8 @@ from typing import cast
 import pytest
 
 from base.agents.to_user.delivery.sqlite_store import (
+    MAX_PUBLICATION_ID,
+    PublicationIdExhaustedError,
     PublicationKeyConflictError,
     PublicationMode,
     StoredPublication,
@@ -248,3 +250,15 @@ def test_a_conflicting_batch_leaves_no_half_batch(conn: sqlite3.Connection) -> N
     assert _sequence(conn) == (5,)
     done = import_publications(conn, [_legacy(5, "k", "a"), _legacy(6, "new", "b")])
     assert [p.replayed for p in done] == [True, False]
+
+
+def test_the_postgres_maximum_id_imports_and_only_later_appends_report_exhaustion(
+    conn: sqlite3.Connection,
+) -> None:
+    imported = import_publications(conn, [_legacy(MAX_PUBLICATION_ID, "last", "a")])
+    assert imported[0].id == MAX_PUBLICATION_ID
+    assert latest_publication_id(conn) == MAX_PUBLICATION_ID
+    assert import_publications(conn, [_legacy(MAX_PUBLICATION_ID, "last", "a")])[0].replayed
+    with pytest.raises(PublicationIdExhaustedError):
+        _ = _append(conn, "next", REF_A)
+    assert [p.id for p in read_publications(conn, limit=10)] == [MAX_PUBLICATION_ID]

@@ -12,7 +12,7 @@ from base.host.boundary.untyped import object_of, object_sequence
 
 PublicationMode = Literal["naive", "prefix", "sdk"]
 _KEY_BYTES: Final = 32
-_MAX_ID: Final = 2**63 - 1
+MAX_PUBLICATION_ID: Final = 2**63 - 1
 _INSERT: Final = (
     "INSERT INTO agent_publications "
     "(id, source_key, runtime_source_key, mode, content, suggestions, created_at) "
@@ -47,6 +47,9 @@ class PublicationKeyConflictError(ValueError):
     def __init__(self, publication_id: int) -> None:
         self.publication_id = publication_id
         super().__init__("This publication key already identifies a different publication")
+
+
+class PublicationIdExhaustedError(RuntimeError): ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,8 +117,8 @@ def import_publications(
     batch = list(rows)
     for row in batch:
         _validate(row)
-        if not 0 < row.id < _MAX_ID:
-            raise ValueError("An imported publication needs a legacy id the ledger can extend")
+        if not 0 < row.id <= MAX_PUBLICATION_ID:
+            raise ValueError("An imported publication needs a legacy id in 1..2**63-1")
     plan = _plan(conn, batch)
     for row, inserted in zip(batch, plan, strict=True):
         if inserted:
@@ -188,6 +191,10 @@ def _append(conn: sqlite3.Connection, wanted: StoredPublication) -> StoredPublic
     _validate(wanted)
     stored = _fetch(conn, "WHERE source_key = ?", wanted.source_key)
     if stored is None:
+        if latest_publication_id(conn) >= MAX_PUBLICATION_ID:
+            raise PublicationIdExhaustedError(
+                "No publication id is left after the imported maximum"
+            )
         _ = conn.execute(_INSERT_AUTO, _values(wanted))
         stored = _fetch(conn, "WHERE source_key = ?", wanted.source_key)
         if stored is None:
