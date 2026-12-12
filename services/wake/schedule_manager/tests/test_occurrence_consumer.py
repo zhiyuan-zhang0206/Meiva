@@ -176,3 +176,63 @@ def test_handoff_during_launch_rejects_old_owner_settlement() -> None:
     assert store.read_occurrence(key) == OccurrenceRecord(
         key=key, state=OccurrenceState.CLAIMED, owner_generation=7
     )
+
+
+def test_freeze_after_claim_before_launch_aborts_without_invoking_launcher() -> None:
+    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=5))
+    key = OccurrenceKey("sched-prelaunch-freeze", datetime(2026, 12, 12, 5, 0, tzinfo=UTC))
+    launches = 0
+
+    class _FreezeAfterClaimStore(_InMemoryOccurrenceStore):
+        def claim_occurrence(self, key: OccurrenceKey) -> ClaimStoreResult:
+            res = super().claim_occurrence(key)
+            custody.gate = CustodyGate(is_owner=True, frozen=True, owner_generation=5)
+            return res
+
+    raced_store = _FreezeAfterClaimStore(custody)
+
+    def _launch(_k: OccurrenceKey) -> bool:
+        nonlocal launches
+        launches += 1
+        return True
+
+    res = admit_and_run_occurrence(raced_store, key, _launch, pre_launch_custody=custody)
+    assert res.launched is False
+    assert res.outcome is OccurrenceLaunchOutcome.ABORTED_BEFORE_LAUNCH
+    assert res.pre_launch_rejection is TransitionRejectionReason.FROZEN
+    assert res.claim.inserted is True
+    assert res.transition is None
+    assert launches == 0
+    assert raced_store.read_occurrence(key) == OccurrenceRecord(
+        key=key, state=OccurrenceState.CLAIMED, owner_generation=5
+    )
+
+
+def test_handoff_after_claim_before_launch_aborts_without_invoking_launcher() -> None:
+    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=5))
+    key = OccurrenceKey("sched-prelaunch-handoff", datetime(2026, 12, 12, 6, 0, tzinfo=UTC))
+    launches = 0
+
+    class _HandoffAfterClaimStore(_InMemoryOccurrenceStore):
+        def claim_occurrence(self, key: OccurrenceKey) -> ClaimStoreResult:
+            res = super().claim_occurrence(key)
+            custody.gate = CustodyGate(is_owner=False, frozen=False, owner_generation=6)
+            return res
+
+    raced_store = _HandoffAfterClaimStore(custody)
+
+    def _launch(_k: OccurrenceKey) -> bool:
+        nonlocal launches
+        launches += 1
+        return True
+
+    res = admit_and_run_occurrence(raced_store, key, _launch, pre_launch_custody=custody)
+    assert res.launched is False
+    assert res.outcome is OccurrenceLaunchOutcome.ABORTED_BEFORE_LAUNCH
+    assert res.pre_launch_rejection is TransitionRejectionReason.NOT_OWNER
+    assert res.claim.inserted is True
+    assert res.transition is None
+    assert launches == 0
+    assert raced_store.read_occurrence(key) == OccurrenceRecord(
+        key=key, state=OccurrenceState.CLAIMED, owner_generation=5
+    )
