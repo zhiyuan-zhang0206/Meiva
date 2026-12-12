@@ -174,7 +174,11 @@ trusted boundary using its committed state.
 
 `AgentAuthorityStore.read_placement_evidence(connection)` returns the
 authority state and original signed placement chain through the same SQLite
-transaction. It checks the chain's scope, generations, digests and final
-owner against the committed prefix. The daemon reads membership and this
-evidence under its shared node gate when building a route snapshot. Routing
-uses the verified placement head and current active membership.
+transaction. It checks the chain's scope, generations, payload digests and
+final owner against the committed prefix. Each link also has a digest of its
+canonical payload and original signature. The store commits this digest when
+accepting the link in the same transaction as the authority update and checks
+it when reading the evidence. This preserves the accepted historical proof
+after signer revocation. The daemon reads membership and this evidence under
+its shared node gate when building a route snapshot. Routing uses the
+verified placement head and current active membership.

@@ -6,10 +6,12 @@ from pathlib import Path
 
 import pytest
 
+from base.cluster.authority.peer_contract.placement import verify_placement_chain
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
+    EMPTY,
     KEYS,
     cluster_trust,
     signed_handoff,
@@ -21,6 +23,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.cluster.authority.peer_contract.trust import (
     InvalidSignatureError,
     PeerContractError,
+    RevokedNodeError,
     authenticate_peer,
     body_digest,
 )
@@ -128,7 +131,7 @@ def test_version_kind_and_signature_bounds_are_decoded_at_the_boundary() -> None
 @pytest.mark.skipif(
     sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
 )
-@pytest.mark.parametrize("damage", ["payload", "owner", "head"])
+@pytest.mark.parametrize("damage", ["payload", "signature", "owner", "head"])
 def test_committed_placement_evidence_is_consistent_with_the_bound_store(
     tmp_path: Path, damage: str
 ) -> None:
@@ -148,11 +151,16 @@ def test_committed_placement_evidence_is_consistent_with_the_bound_store(
         assert state.placement.owner_node == "air" and state.placement.generation == 1
         assert state.placement.digests == (first.digest(), handoff.digest())
         assert chain == (first, handoff)
+        assert verify_placement_chain(trust, held=EMPTY, chain=chain) == state.placement
         if damage == "payload":
             different = signed_handoff(first, "mba")
             _ = conn.execute(
                 "UPDATE placement_link SET payload = ?, signature = ? WHERE generation = 1",
                 (different.signing_bytes(), different.signature),
+            )
+        elif damage == "signature":
+            _ = conn.execute(
+                "UPDATE placement_link SET signature = ? WHERE generation = 0", (b"\0" * 64,)
             )
         elif damage == "owner":
             _ = conn.execute("UPDATE placement_link SET owner_node = 'mba' WHERE generation = 1")
@@ -163,3 +171,29 @@ def test_committed_placement_evidence_is_consistent_with_the_bound_store(
         pytest.raises(PeerContractError, match=r"committed|accepted placement head"),
     ):
         _ = store.read_placement_evidence(conn)
+
+
+@pytest.mark.skipif(
+    sqlite3.sqlite_version_info < MIN_SQLITE_VERSION, reason="requires the platform SQLite writer"
+)
+def test_accepted_placement_evidence_survives_signer_revocation(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    store = AgentAuthorityStore(CLUSTER, AGENT, "mini")
+    trust = cluster_trust()
+    first = signed_origin()
+    handoff = signed_handoff(first, "air")
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        store.create_schema(conn)
+        store.activate(conn, trust=trust, chain=(first,))
+        store.observe(conn, trust=trust, chain=(first, handoff))
+
+    revoked = verify_document(
+        signed_membership(version=2, previous=trust.revision, revoked=frozenset({"mini"})),
+        held=trust.revision,
+    )
+    with write_transaction(database, darwin=False, timeout_s=0) as conn:
+        state, chain = store.read_placement_evidence(conn)
+        assert chain == (first, handoff)
+        assert verify_placement_chain(revoked, held=state.placement, chain=chain) == state.placement
+        with pytest.raises(RevokedNodeError):
+            _ = verify_placement_chain(revoked, held=EMPTY, chain=chain)
