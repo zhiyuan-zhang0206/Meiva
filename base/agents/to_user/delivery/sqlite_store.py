@@ -111,12 +111,13 @@ def append_publication_content(
     )
 
 
+# meiva:link base/agents/to_user/delivery/README.md
 def import_publications(
     conn: sqlite3.Connection, rows: Iterable[StoredPublication]
 ) -> list[StoredPublication]:
     batch = list(rows)
     for row in batch:
-        _validate(row)
+        validate_publication(row)
         if not 0 < row.id <= MAX_PUBLICATION_ID:
             raise ValueError("An imported publication needs a legacy id in 1..2**63-1")
     plan = _plan(conn, batch)
@@ -159,14 +160,32 @@ def _unreplayed(row: StoredPublication) -> StoredPublication:
     return replace(row, replayed=False)
 
 
-def _validate(row: StoredPublication) -> None:
-    if not row.source_key or row.created_at.tzinfo is None:
-        raise ValueError("A publication needs a business key and an aware timestamp")
+def validate_publication(row: StoredPublication) -> None:
+    _validate_identity(row)
     message = PublishMessage(content=row.content, suggestions=list(row.suggestions))
     if row.mode not in ("naive", "prefix", "sdk") or message.content != row.content:
         raise ValueError("Malformed publication")
-    if row.runtime_source_key is not None and (
-        len(row.runtime_source_key) != _KEY_BYTES or row.content is not None or row.mode == "sdk"
+    if row.runtime_source_key is not None:
+        _validate_reference(row)
+
+
+def _validate_identity(row: StoredPublication) -> None:
+    if not isinstance(row.source_key, str) or not row.source_key:
+        raise ValueError("A publication needs a business key")
+    if row.created_at.utcoffset() is None:
+        raise ValueError("A publication needs a timestamp with a valid UTC offset")
+    if not isinstance(row.id, int) or isinstance(row.id, bool):
+        raise TypeError("A publication id must be an integer")
+    if row.content is not None and not isinstance(row.content, str):
+        raise TypeError("Publication content must be text")
+
+
+def _validate_reference(row: StoredPublication) -> None:
+    if (
+        type(row.runtime_source_key) is not bytes
+        or len(row.runtime_source_key) != _KEY_BYTES
+        or row.content is not None
+        or row.mode == "sdk"
     ):
         raise ValueError("Expected a canonical automatic reply reference")
 
@@ -188,7 +207,7 @@ def _fetch(conn: sqlite3.Connection, where: str, key: object) -> StoredPublicati
 
 
 def _append(conn: sqlite3.Connection, wanted: StoredPublication) -> StoredPublication:
-    _validate(wanted)
+    validate_publication(wanted)
     stored = _fetch(conn, "WHERE source_key = ?", wanted.source_key)
     if stored is None:
         if latest_publication_id(conn) >= MAX_PUBLICATION_ID:

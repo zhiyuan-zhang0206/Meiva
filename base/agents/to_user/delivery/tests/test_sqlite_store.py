@@ -1,6 +1,6 @@
 import sqlite3
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import cast
 
@@ -262,3 +262,28 @@ def test_the_postgres_maximum_id_imports_and_only_later_appends_report_exhaustio
     with pytest.raises(PublicationIdExhaustedError):
         _ = _append(conn, "next", REF_A)
     assert [p.id for p in read_publications(conn, limit=10)] == [MAX_PUBLICATION_ID]
+
+
+def test_runtime_types_are_strict_and_a_captured_rejection_changes_nothing(
+    conn: sqlite3.Connection,
+) -> None:
+    _ = import_publications(conn, [_legacy(3, "ok", "a")])
+    text_ref = cast("bytes", "r" * 32)
+    offsetless = datetime(2026, 12, 12, tzinfo=_NoOffset())
+    for bad in (
+        StoredPublication(4, "s", "naive", NOW, runtime_source_key=text_ref),
+        StoredPublication(4, "t", "sdk", offsetless, content="x"),
+    ):
+        with pytest.raises(ValueError):
+            _ = import_publications(conn, [bad])
+    assert _sequence(conn) == (3,)
+    assert [p.id for p in read_publications(conn, limit=10)] == [3]
+    assert _append(conn, "fresh", REF_B).id == 4
+
+
+class _NoOffset(tzinfo):
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return None
