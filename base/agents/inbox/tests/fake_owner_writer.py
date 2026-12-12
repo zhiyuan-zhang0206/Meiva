@@ -8,12 +8,11 @@ from base.agents.inbox.owner_write import (
     DeliveryResult,
     InboundRequest,
     Insert,
-    OperationKey,
-    OriginPrincipal,
     OwnerFacts,
-    PlacementStatus,
     decide_inbound,
+    require_inbound_authority,
 )
+from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 __all__ = ["FakeOwnerInboxWriter", "RecordingWake"]
 
@@ -22,7 +21,7 @@ __all__ = ["FakeOwnerInboxWriter", "RecordingWake"]
 class FakeOwnerInboxWriter:
     agent: uuid.UUID = field(default_factory=lambda: uuid.UUID(int=0))
     generation: int = 0
-    status: PlacementStatus = PlacementStatus.ACTIVE
+    status: AuthorityStatus = AuthorityStatus.ACTIVE
     authorized: bool = True
     log: list[str] = field(default_factory=list)
     receipts: dict[tuple[str, str], DeliveryReceipt] = field(default_factory=dict)
@@ -31,7 +30,8 @@ class FakeOwnerInboxWriter:
     def accept(self, request: InboundRequest) -> DeliveryResult:
         slot = (request.principal.value, request.operation_key.value)
         facts = OwnerFacts(self.agent, self.generation, self.status, self.authorized)
-        decision = decide_inbound(self.receipts.get(slot), request, facts=facts)
+        generation = require_inbound_authority(request, facts=facts)
+        decision = decide_inbound(self.receipts.get(slot), request, owner_generation=generation)
         if not isinstance(decision, Insert):
             self.log.append("replay")
             return DeliveryResult(decision.receipt, inserted=False)
@@ -47,11 +47,6 @@ class FakeOwnerInboxWriter:
         self.receipts[slot] = receipt
         self.log.append("commit")
         return DeliveryResult(receipt, inserted=True)
-
-    def lookup(
-        self, principal: OriginPrincipal, operation_key: OperationKey
-    ) -> DeliveryReceipt | None:
-        return self.receipts.get((principal.value, operation_key.value))
 
 
 @dataclass(slots=True)
