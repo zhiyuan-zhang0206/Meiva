@@ -99,9 +99,11 @@ single-round process:
 ### 5. Interactive CLI quota probes (`claude`, `antigravity`)
 
 The collector starts the installed, unmodified `claude` or `agy` executable in a PTY
-with a private temporary working directory. The account is selected by the CLI's
-existing login. The collector passes only the terminal and basic process environment,
-and submits the built-in `/usage` command after the input shows that exact command.
+with a private temporary working directory. Claude's collector receives the same
+`CLAUDE_CODE_OAUTH_TOKEN` setup-token setting as the Claude Code harness from
+the unit's normal configuration boot. Claude uses its stored login when that
+boot supplies no setup token. Antigravity uses its own stored login. The probe submits
+`/usage` after the input shows that exact command.
 Cleanup signals the CLI's process group and waits within the post-SIGKILL deadline
 for the leader and any surviving members to exit, including reparented children.
 A per-user file lock keeps two collectors for the same CLI from overlapping on one
