@@ -167,17 +167,23 @@ def _store_rows(
     stored = (
         object_sequence(
             conn.execute(
-                "SELECT * FROM native_checkpoints WHERE thread_id = ?", (thread_id,)
+                "SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
+                "FROM native_checkpoints WHERE thread_id = ?",
+                (thread_id,),
             ).fetchall()
         ),
         object_sequence(
             conn.execute(
-                "SELECT * FROM native_checkpoint_blobs WHERE thread_id = ?", (thread_id,)
+                "SELECT thread_id, checkpoint_ns, channel, version, type, blob "
+                "FROM native_checkpoint_blobs WHERE thread_id = ?",
+                (thread_id,),
             ).fetchall()
         ),
         object_sequence(
             conn.execute(
-                "SELECT * FROM native_checkpoint_writes WHERE thread_id = ?", (thread_id,)
+                "SELECT thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob "
+                "FROM native_checkpoint_writes WHERE thread_id = ?",
+                (thread_id,),
             ).fetchall()
         ),
     )
@@ -195,13 +201,19 @@ def _store_rows(
         return
 
     _ = conn.executemany(
-        "INSERT INTO native_checkpoints VALUES (?, ?, ?, ?, ?, ?, ?)", checkpoints.values()
+        "INSERT INTO native_checkpoints (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        checkpoints.values(),
     )
     _ = conn.executemany(
-        "INSERT INTO native_checkpoint_blobs VALUES (?, ?, ?, ?, ?, ?)", blobs.values()
+        "INSERT INTO native_checkpoint_blobs (thread_id, checkpoint_ns, channel, version, type, blob) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        blobs.values(),
     )
     _ = conn.executemany(
-        "INSERT INTO native_checkpoint_writes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", writes.values()
+        "INSERT INTO native_checkpoint_writes (thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        writes.values(),
     )
 
 
@@ -233,13 +245,15 @@ class _SQLiteCheckpointReader(BasePostgresSaver):
             raise TypeError("invalid native checkpoint key")
         if checkpoint_id is None:
             cursor = self._conn.execute(
-                "SELECT * FROM native_checkpoints WHERE thread_id = ? AND checkpoint_ns = ? "
+                "SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
+                "FROM native_checkpoints WHERE thread_id = ? AND checkpoint_ns = ? "
                 "ORDER BY checkpoint_id DESC LIMIT 1",
                 (thread_id, namespace),
             )
         else:
             cursor = self._conn.execute(
-                "SELECT * FROM native_checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?",
+                "SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
+                "FROM native_checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?",
                 (thread_id, namespace, checkpoint_id),
             )
         raw = object_of(cursor.fetchone)

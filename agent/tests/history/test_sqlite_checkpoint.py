@@ -287,7 +287,9 @@ def test_import_visits_each_checkpoint_once_on_chain_and_fork(tmp_path: Path) ->
         lookups = [
             sql
             for sql in statements
-            if sql.startswith("SELECT * FROM native_checkpoints") and "AND checkpoint_id =" in sql
+            if sql.startswith("SELECT thread_id, checkpoint_ns, checkpoint_id, ")
+            and " FROM native_checkpoints WHERE " in sql
+            and "AND checkpoint_id =" in sql
         ]
         assert len(lookups) == len(rows)
         for checkpoint_id in ("16", "31", "99"):
