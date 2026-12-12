@@ -138,7 +138,8 @@ class AgentAuthorityStore:
         with atomic_authority_write(connection):
             for link in chain[len(current.placement.digests) :]:
                 _ = connection.execute(
-                    "INSERT INTO placement_link VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO placement_link (generation, digest, owner_node, payload, signature) "
+                    "VALUES (?, ?, ?, ?, ?)",
                     (
                         link.generation,
                         link.digest(),

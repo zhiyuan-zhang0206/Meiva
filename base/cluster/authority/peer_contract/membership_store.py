@@ -90,7 +90,8 @@ class MembershipLog:
             return
         with atomic_authority_write(connection):
             _ = connection.execute(
-                "INSERT INTO membership_log VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO membership_log (cluster_id, version, digest, payload, signature) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (
                     self.cluster_id,
                     revision.version,
@@ -100,7 +101,7 @@ class MembershipLog:
                 ),
             )
             _ = connection.execute(
-                "INSERT INTO membership_head VALUES (?, ?, ?) "
+                "INSERT INTO membership_head (cluster_id, version, digest) VALUES (?, ?, ?) "
                 "ON CONFLICT(cluster_id) DO UPDATE SET version = excluded.version, digest = excluded.digest",
                 (self.cluster_id, revision.version, revision.digest),
             )

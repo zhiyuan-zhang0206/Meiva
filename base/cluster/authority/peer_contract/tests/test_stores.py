@@ -250,7 +250,8 @@ def test_consumer_uses_committed_membership_and_the_route_bound_body(tmp_path: P
                 current, signed, local_node="mini", action=action, body=request_body, held=held
             )
             _ = conn.execute(
-                "INSERT INTO received VALUES (?, ?)", (proof.principal, proof.peer.body)
+                "INSERT INTO received (principal, body) VALUES (?, ?)",
+                (proof.principal, proof.peer.body),
             )
 
     with pytest.raises(InvalidSignatureError):
