@@ -1,8 +1,9 @@
 import sqlite3
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import cast
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -287,3 +288,25 @@ class _NoOffset(tzinfo):
 
     def dst(self, dt: datetime | None) -> timedelta | None:
         return None
+
+
+def test_equal_wall_clock_in_a_repeated_dst_hour_is_two_instants(conn: sqlite3.Connection) -> None:
+    zone = ZoneInfo("America/New_York")
+    first = datetime(2026, 11, 1, 1, 30, tzinfo=zone, fold=0)
+    second = datetime(2026, 11, 1, 1, 30, tzinfo=zone, fold=1)
+    one = StoredPublication(1, "k", "sdk", first, content="a")
+    two = StoredPublication(1, "k", "sdk", second, content="a")
+    assert import_publications(conn, [one])[0].created_at == first.astimezone(UTC)
+    with pytest.raises(PublicationKeyConflictError):
+        _ = import_publications(conn, [two])
+    assert import_publications(conn, [one])[0].replayed
+
+
+def test_unrepresentable_timestamp_rejects_the_whole_batch(conn: sqlite3.Connection) -> None:
+    extreme = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=5)))
+    with pytest.raises(ValueError, match="UTC"):
+        _ = import_publications(
+            conn, [_legacy(1, "a", "x"), StoredPublication(2, "b", "sdk", extreme, content="x")]
+        )
+    assert read_publications(conn, limit=10) == []
+    assert _append(conn, "fresh", REF_B).id == 1

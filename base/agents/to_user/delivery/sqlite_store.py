@@ -115,9 +115,8 @@ def append_publication_content(
 def import_publications(
     conn: sqlite3.Connection, rows: Iterable[StoredPublication]
 ) -> list[StoredPublication]:
-    batch = list(rows)
+    batch = [normalized_publication(row) for row in rows]
     for row in batch:
-        validate_publication(row)
         if not 0 < row.id <= MAX_PUBLICATION_ID:
             raise ValueError("An imported publication needs a legacy id in 1..2**63-1")
     plan = _plan(conn, batch)
@@ -161,12 +160,21 @@ def _unreplayed(row: StoredPublication) -> StoredPublication:
 
 
 def validate_publication(row: StoredPublication) -> None:
+    _ = normalized_publication(row)
+
+
+def normalized_publication(row: StoredPublication) -> StoredPublication:
     _validate_identity(row)
+    try:
+        canonical = replace(row, created_at=row.created_at.astimezone(UTC))
+    except OverflowError as error:
+        raise ValueError("A publication timestamp has no UTC representation") from error
     message = PublishMessage(content=row.content, suggestions=list(row.suggestions))
     if row.mode not in ("naive", "prefix", "sdk") or message.content != row.content:
         raise ValueError("Malformed publication")
     if row.runtime_source_key is not None:
         _validate_reference(row)
+    return canonical
 
 
 def _validate_identity(row: StoredPublication) -> None:
@@ -197,7 +205,7 @@ def _values(row: StoredPublication) -> tuple[object, ...]:
         row.mode,
         row.content,
         json.dumps(row.suggestions),
-        row.created_at.astimezone(UTC).isoformat(),
+        row.created_at.isoformat(),
     )
 
 
@@ -207,7 +215,7 @@ def _fetch(conn: sqlite3.Connection, where: str, key: object) -> StoredPublicati
 
 
 def _append(conn: sqlite3.Connection, wanted: StoredPublication) -> StoredPublication:
-    validate_publication(wanted)
+    wanted = normalized_publication(wanted)
     stored = _fetch(conn, "WHERE source_key = ?", wanted.source_key)
     if stored is None:
         if latest_publication_id(conn) >= MAX_PUBLICATION_ID:
