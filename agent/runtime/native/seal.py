@@ -47,7 +47,7 @@ class NativeCheckpointWrites:
             if (
                 channel == NATIVE_CHECKPOINT_CHANNEL
                 and value is not None
-                and _needs_settlement(CheckpointSeal.model_validate(value))
+                and native_checkpoint_needs_settlement(CheckpointSeal.model_validate(value))
             ):
                 self.by_parent.setdefault(parent, []).append(
                     FinalWrites(writes, task_id, task_path)
@@ -72,7 +72,14 @@ class _NativeMetadata(CheckpointMetadata):
     native_checkpoint: dict[str, object]
 
 
-def _needs_settlement(seal: CheckpointSeal) -> bool:
+def native_checkpoint_metadata(
+    metadata: CheckpointMetadata, evidence: dict[str, object]
+) -> CheckpointMetadata:
+    sealed: _NativeMetadata = {**metadata, "native_checkpoint": evidence}
+    return sealed
+
+
+def native_checkpoint_needs_settlement(seal: CheckpointSeal) -> bool:
     return (
         seal.final
         or bool(seal.stop_receipts)
@@ -116,11 +123,12 @@ async def save_with_native_seal(
     if target["checkpoint_ns"] != "":
         raise ValueError("Native checkpoint seals require the root namespace")
     evidence = seal.model_dump(mode="json")
-    settles = _needs_settlement(seal)
+    settles = native_checkpoint_needs_settlement(seal)
     if settles and await _seal_already_committed(conn, target, evidence):
         return {"configurable": target}
-    sealed_metadata: _NativeMetadata = {**metadata, "native_checkpoint": evidence}
-    saved = await saver.aput(config, checkpoint, sealed_metadata, new_versions)
+    saved = await saver.aput(
+        config, checkpoint, native_checkpoint_metadata(metadata, evidence), new_versions
+    )
     if not settles:
         return saved
     staged = final_checkpoint_writes(config)

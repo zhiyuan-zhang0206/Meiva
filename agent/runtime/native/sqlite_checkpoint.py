@@ -11,14 +11,17 @@ from typing import Annotated, NamedTuple
 from langchain_core.runnables import RunnableConfig
 from langgraph.channels.binop import _get_overwrite
 from langgraph.checkpoint.base import (
+    WRITES_IDX_MAP,
+    ChannelVersions,
     Checkpoint,
     CheckpointMetadata,
     CheckpointTuple,
     DeltaChannelHistory,
+    get_serializable_checkpoint_metadata,
     writes_sort_key,
 )
 from langgraph.checkpoint.postgres.base import BasePostgresSaver
-from langgraph.checkpoint.serde.types import TASKS
+from langgraph.checkpoint.serde.types import TASKS, _DeltaSnapshot
 from pydantic import JsonValue, TypeAdapter, ValidatorFunctionWrapHandler, WrapValidator
 
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
@@ -49,6 +52,15 @@ _SCHEMA = (
         PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
     ) STRICT, WITHOUT ROWID""",
 )
+_WRITE_STATEMENT = """INSERT INTO native_checkpoint_writes
+    (thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT """
+_INSERT_WRITES = _WRITE_STATEMENT + "DO NOTHING"
+_UPSERT_WRITES = (
+    _WRITE_STATEMENT
+    + "DO UPDATE SET channel = excluded.channel, type = excluded.type, blob = excluded.blob"
+)
+
 _JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
 _SELECTED_BLOB = TypeAdapter(tuple[str, str, str | None, bytes | None])
 _SELECTED_WRITE = TypeAdapter(tuple[str, str, str | None, bytes, str, int])
@@ -224,7 +236,43 @@ def _config(thread_id: str, checkpoint_ns: str, checkpoint_id: str | None) -> Ru
     return {"configurable": scope}
 
 
-class _SQLiteCheckpointReader(BasePostgresSaver):
+def checkpoint_coordinates(config: RunnableConfig) -> tuple[str, str, str | None]:
+    scope = object_mapping(config.get("configurable", {}))
+    thread_id = scope.get("thread_id")
+    namespace = scope.get("checkpoint_ns", "")
+    checkpoint_id = scope.get("checkpoint_id")
+    if (
+        not isinstance(thread_id, str)
+        or not thread_id
+        or not isinstance(namespace, str)
+        or (checkpoint_id is not None and (not isinstance(checkpoint_id, str) or not checkpoint_id))
+    ):
+        raise TypeError("invalid native checkpoint key")
+    return thread_id, namespace, checkpoint_id
+
+
+def _split_checkpoint_values(
+    checkpoint: Checkpoint,
+) -> tuple[dict[str, object], dict[str, object]]:
+    inline: dict[str, object] = {}
+    external: dict[str, object] = {}
+    for channel, value in object_mapping(checkpoint["channel_values"]).items():
+        if isinstance(value, _DeltaSnapshot):
+            inline[channel] = True
+        elif value is None or isinstance(value, str | int | float | bool):
+            inline[channel] = value
+            continue
+        external[channel] = value
+    return inline, external
+
+
+def ensure_native_checkpoint_schema(conn: Connection) -> None:
+    _require_transaction(conn)
+    for statement in _SCHEMA:
+        _ = conn.execute(statement)
+
+
+class SQLiteCheckpointStore(BasePostgresSaver):
     def __init__(self, conn: Connection, serde: CheckpointSerializer | None) -> None:
         super().__init__(
             serde=serde
@@ -233,16 +281,7 @@ class _SQLiteCheckpointReader(BasePostgresSaver):
         self._conn = conn
 
     def get_tuple(self, config: RunnableConfig) -> CheckpointTuple | None:
-        scope = object_mapping(config.get("configurable", {}))
-        thread_id = scope["thread_id"]
-        namespace = scope.get("checkpoint_ns", "")
-        checkpoint_id = scope.get("checkpoint_id")
-        if (
-            not isinstance(thread_id, str)
-            or not isinstance(namespace, str)
-            or (checkpoint_id is not None and not isinstance(checkpoint_id, str))
-        ):
-            raise TypeError("invalid native checkpoint key")
+        thread_id, namespace, checkpoint_id = checkpoint_coordinates(config)
         if checkpoint_id is None:
             cursor = self._conn.execute(
                 "SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
@@ -268,6 +307,114 @@ class _SQLiteCheckpointReader(BasePostgresSaver):
             raise InvalidNativeCheckpointError(
                 "checkpoints", _checkpoint_key(row), str(exc)
             ) from exc
+
+    def write_checkpoint(
+        self,
+        config: RunnableConfig,
+        checkpoint: Checkpoint,
+        metadata: CheckpointMetadata,
+        new_versions: ChannelVersions,
+    ) -> tuple[RunnableConfig, bool]:
+        _require_transaction(self._conn)
+        thread, namespace, parent = checkpoint_coordinates(config)
+        checkpoint_id = checkpoint["id"]
+        key = (thread, namespace, checkpoint_id)
+        if not checkpoint_id or (parent is not None and parent >= checkpoint_id):
+            raise InvalidNativeCheckpointError("checkpoints", key, f"invalid parent {parent!r}")
+        if parent is not None:
+            self._require_checkpoint((thread, namespace, parent))
+        inline, external = _split_checkpoint_values(checkpoint)
+        versions = {
+            channel: version
+            for channel, version in new_versions.items()
+            if channel in external or channel not in inline
+        }
+        for blob in self._dump_blobs(thread, namespace, external, versions):
+            self._put_blob(CheckpointBlobRow(*blob))
+        row = CheckpointRow(
+            thread,
+            namespace,
+            checkpoint_id,
+            parent,
+            None,
+            json.dumps({**checkpoint, "channel_values": inline}, sort_keys=True, allow_nan=False),
+            json.dumps(
+                get_serializable_checkpoint_metadata(config, metadata),
+                sort_keys=True,
+                allow_nan=False,
+            ),
+        )
+        inserted = self._conn.execute(
+            """INSERT INTO native_checkpoints
+               (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata)
+               VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+            row,
+        )
+        if not inserted.rowcount:
+            saved = object_of(
+                self._conn.execute(
+                    """SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata
+                       FROM native_checkpoints
+                       WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?""",
+                    key,
+                ).fetchone
+            )
+            if saved != row:
+                raise InvalidNativeCheckpointError("checkpoints", key, "conflicting online replay")
+        return _config(*key), not bool(inserted.rowcount)
+
+    def _put_blob(self, row: CheckpointBlobRow) -> None:
+        inserted = self._conn.execute(
+            """INSERT INTO native_checkpoint_blobs
+               (thread_id, checkpoint_ns, channel, version, type, blob)
+               VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+            row,
+        )
+        if not inserted.rowcount:
+            key = _blob_key(row)
+            saved = object_of(
+                self._conn.execute(
+                    """SELECT type, blob FROM native_checkpoint_blobs
+                       WHERE thread_id = ? AND checkpoint_ns = ? AND channel = ? AND version = ?""",
+                    key,
+                ).fetchone
+            )
+            if saved != (row.type, row.blob):
+                raise InvalidNativeCheckpointError(
+                    "checkpoint_blobs", key, "conflicting channel version"
+                )
+
+    def _require_checkpoint(self, key: tuple[str, str, str]) -> None:
+        present = object_of(
+            self._conn.execute(
+                """SELECT 1 FROM native_checkpoints
+                   WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?""",
+                key,
+            ).fetchone
+        )
+        if present is None:
+            raise InvalidNativeCheckpointError("checkpoints", key, "missing checkpoint")
+
+    def put_writes(
+        self,
+        config: RunnableConfig,
+        writes: Sequence[tuple[str, object]],
+        task_id: str,
+        task_path: str = "",
+    ) -> None:
+        _require_transaction(self._conn)
+        thread, namespace, checkpoint_id = checkpoint_coordinates(config)
+        if checkpoint_id is None:
+            raise InvalidNativeCheckpointError(
+                "checkpoint_writes", (thread, namespace, task_id), "missing checkpoint ID"
+            )
+        self._require_checkpoint((thread, namespace, checkpoint_id))
+        _ = self._conn.executemany(
+            _UPSERT_WRITES
+            if all(channel in WRITES_IDX_MAP for channel, _ in writes)
+            else _INSERT_WRITES,
+            self._dump_writes(thread, namespace, checkpoint_id, task_id, task_path, writes),
+        )
 
     def _decode_checkpoint(self, row: CheckpointRow) -> CheckpointTuple:
         key = _checkpoint_key(row)
@@ -380,12 +527,12 @@ def read_native_checkpoint(
     serde: CheckpointSerializer | None = None,
 ) -> CheckpointTuple | None:
     _require_transaction(conn)
-    reader = _SQLiteCheckpointReader(conn, serde)
+    reader = SQLiteCheckpointStore(conn, serde)
     return _read_checkpoint(reader, _config(thread_id, checkpoint_ns, checkpoint_id))
 
 
 def _read_checkpoint(
-    reader: _SQLiteCheckpointReader, config: RunnableConfig
+    reader: SQLiteCheckpointStore, config: RunnableConfig
 ) -> CheckpointTuple | None:
     result = reader.get_tuple(config)
     if result is not None:
@@ -450,7 +597,7 @@ def _is_overwrite(value: object) -> bool:
 
 
 # meiva:link docs/history/2026-12-13/native-sqlite-checkpoint-import.md
-def _verify_checkpoints(reader: _SQLiteCheckpointReader, rows: Sequence[CheckpointRow]) -> None:
+def _verify_checkpoints(reader: SQLiteCheckpointStore, rows: Sequence[CheckpointRow]) -> None:
     children = Counter(
         (row.checkpoint_ns, row.parent_checkpoint_id)
         for row in rows
@@ -490,10 +637,9 @@ def import_native_checkpoints(
     _check_parent_edges(by_checkpoint, by_write)
     _ = conn.execute("SAVEPOINT native_checkpoint_import")
     try:
-        for statement in _SCHEMA:
-            _ = conn.execute(statement)
+        ensure_native_checkpoint_schema(conn)
         _store_rows(conn, thread_id, by_checkpoint, by_blob, by_write)
-        _verify_checkpoints(_SQLiteCheckpointReader(conn, serde), checkpoints)
+        _verify_checkpoints(SQLiteCheckpointStore(conn, serde), checkpoints)
         _ = conn.execute("RELEASE native_checkpoint_import")
     except BaseException:
         try:
