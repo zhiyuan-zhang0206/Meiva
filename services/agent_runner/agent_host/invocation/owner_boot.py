@@ -19,9 +19,9 @@ class OwnerLocalBoot:
     bind_routes: Callable[[OwnerLocalWrites], Mapping[tuple[str, str], RouteHandler]]
     admit_attention: Callable[[OriginPrincipal, UUID], bool] | None = None
 
-    def mount(
+    def open_writer(
         self, instance: HeldInstanceLock, *, local_node: str, darwin: bool
-    ) -> dict[tuple[str, str], RouteHandler]:
+    ) -> OwnerLocalWrites:
         state = instance.claim_owner_home() / "state"
         agents = state / "agents"
         node_database = state / "node.db"
@@ -37,9 +37,14 @@ class OwnerLocalBoot:
             timeout_s=self.timeout_s,
             commit_gate=Lock(),
         )
-        writes = OwnerLocalWrites(
+        return OwnerLocalWrites(
             node, self.admit_inbound, self.waker, admit_attention=self.admit_attention
         )
+
+    def mount(
+        self, instance: HeldInstanceLock, *, local_node: str, darwin: bool
+    ) -> dict[tuple[str, str], RouteHandler]:
+        writes = self.open_writer(instance, local_node=local_node, darwin=darwin)
         routes = dict(self.bind_routes(writes))
         if any(not path.startswith("/owner-local/") for _, path in routes):
             raise ValueError("owner-local routes must use the /owner-local/ namespace")
