@@ -10,7 +10,7 @@
 import { isImeComposition } from "@/lib/input/enter-to-send";
 
 import * as Popover from "@radix-ui/react-popover";
-import { CloudOff, Eye, EyeOff, GitFork, Pencil, RotateCw, Shrink } from "lucide-react";
+import { Eye, EyeOff, GitFork, Pencil, RotateCw, Shrink } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 
@@ -146,11 +146,11 @@ export function AgentRow({
   const offline = agent.liveness_state === "offline";
   const working = isAgentRunning(agent);
   // meiva:note
-  // Unified sidebar pending state: either a pending question or unread delivery
-  // lights the inset orange bar while keeping title styling.
+  // Runner reachability takes precedence over attention on the existing bar.
+  // Attention keeps its own read and question state while the runner is offline.
   // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
   const attention = useAgentAttention(agent);
-  const replyLabel = attention === null ? null : t(ATTENTION_LABEL[attention]);
+  const barLabel = offline ? t("statusOffline") : attention === null ? null : t(ATTENTION_LABEL[attention]);
 
   // #ID and label coexist, complementing each other: `#180 · screen-permission` or `#180` (when there's no label)
   const displayLabel = label ? `#${agent.agent_id} · ${label}` : `#${agent.agent_id}`;
@@ -228,7 +228,6 @@ export function AgentRow({
               )}
             >
               {!visible && <EyeOff role="img" aria-label={t("hidden")} className="size-3 shrink-0 opacity-60" />}
-              {offline && <CloudOff role="img" aria-label={t("statusOffline")} className="size-3 shrink-0 text-destructive" />}
               {agent.availability?.reason.startsWith("launch_") && (
                 <span className="shrink-0 rounded bg-destructive/15 px-1 text-[9px] text-destructive"
                   title={t("launchFailed")}>
@@ -304,13 +303,16 @@ export function AgentRow({
                 </div>
               </>
             )}
-            {!editing && replyLabel ? (
+            {!editing && barLabel ? (
               <span
                 role="img"
-                aria-label={replyLabel}
-                title={replyLabel}
+                aria-label={barLabel}
+                title={barLabel}
                 data-testid="attention-bar"
-                className="pointer-events-none absolute right-[10px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full bg-meiva-sunset-orange"
+                className={cn(
+                  "pointer-events-none absolute right-[10px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full",
+                  offline ? "bg-destructive" : "bg-meiva-sunset-orange",
+                )}
               />
             ) : null}
           </div>

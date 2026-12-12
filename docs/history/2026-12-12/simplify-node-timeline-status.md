@@ -17,3 +17,7 @@ bodies use a short inline placeholder, with runner reachability conveyed
 by the sidebar.
 
 [Initial presentation decision](node-timeline-status.md)
+
+Update: User review moved the remaining execution label out of the header and
+changed offline presentation to use the attention bar. See [sidebar offline
+presentation](sidebar-offline-presentation.md).

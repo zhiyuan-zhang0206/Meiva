@@ -75,12 +75,5 @@
     "read_failed": "Read failed",
     "record_pending": "Record pending",
     "unknown": "Reason unknown"
-  },
-  "execution": {
-    "running": "Running",
-    "idle": "Idle",
-    "last_running": "Last seen running",
-    "last_idle": "Last seen idle",
-    "unknown": "Status unknown"
   }
 }

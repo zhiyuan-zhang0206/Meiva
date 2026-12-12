@@ -433,7 +433,54 @@ describe("AgentRow attention indicator", () => {
     expect(title.classList.contains("font-medium")).toBe(false);
   });
 
-  it("has no third state: an agent with no question and no unread delivery shows nothing", () => {
+  it.each([true, false])("gives an offline runner the same bar and restores attention (unread=%s)", (unread) => {
+    const agent = ag(1, { has_unread_user_messages: unread });
+    const row = (liveness_state: AgentRowType["liveness_state"]) => (
+      <AgentRow {...baseProps} agent={{ ...agent, liveness_state }} depth={0} ancestorsIsLast={[]} />
+    );
+    const { rerender } = render(row("online"));
+    const slotClass = (element: HTMLElement) =>
+      [...element.classList].filter((name) => !name.startsWith("bg-"));
+    const barBefore = screen.queryByTestId("attention-bar");
+    const positionBefore = barBefore ? slotClass(barBefore) : null;
+
+    rerender(row("offline"));
+    const errorBar = screen.getByTestId("attention-bar");
+    expect(screen.getAllByRole("img")).toEqual([errorBar]);
+    expect(errorBar.getAttribute("aria-label")).toBe("Offline — machine unreachable");
+    expect(errorBar).toHaveProperty("title", "Offline — machine unreachable");
+    expect(errorBar.className).toContain("bg-destructive");
+    expect(errorBar.className).toContain("right-[10px]");
+    expect(errorBar.className).not.toContain("bg-meiva-sunset-orange");
+    if (positionBefore) expect(slotClass(errorBar)).toEqual(positionBefore);
+
+    rerender(row("online"));
+    if (unread) {
+      const unreadBar = screen.getByRole("img", { name: "Unread update from the agent" });
+      expect(slotClass(unreadBar)).toEqual(positionBefore);
+      expect(unreadBar.className).toContain("bg-meiva-sunset-orange");
+    } else {
+      expect(screen.queryByTestId("attention-bar")).toBeNull();
+    }
+  });
+
+  it("keeps the offline bar when an update becomes read and uses the new unread value after recovery", () => {
+    const row = (liveness_state: AgentRowType["liveness_state"], has_unread_user_messages: boolean) => (
+      <AgentRow {...baseProps} agent={ag(1, { liveness_state, has_unread_user_messages })} depth={0} ancestorsIsLast={[]} />
+    );
+    const { rerender } = render(row("offline", true));
+    const marker = screen.getByRole("img", { name: "Offline — machine unreachable" }).className;
+
+    act(() => useStore.setState({ readingAgentId: 1 }));
+    rerender(row("offline", false));
+    expect(screen.getByRole("img", { name: "Offline — machine unreachable" }).className).toBe(marker);
+
+    act(() => useStore.setState({ readingAgentId: null }));
+    rerender(row("online", false));
+    expect(screen.queryByTestId("attention-bar")).toBeNull();
+  });
+
+  it("shows no bar when the runner is online and the agent has no question or unread delivery", () => {
     const { container } = show({});
     expect(container.querySelectorAll('[role="img"]')).toHaveLength(0);
     expect(screen.queryByTestId("attention-bar")).toBeNull();
