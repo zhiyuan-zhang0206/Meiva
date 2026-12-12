@@ -1,0 +1,4 @@
+exports = []
+
+[uses]
+"tests" = ["write.py"]

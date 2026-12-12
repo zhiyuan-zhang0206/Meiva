@@ -6,15 +6,13 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final, Protocol
+from typing import Protocol
 
 from base.agents.incarnation.identity import parse_agent_uuid
 
 __all__ = [
-    "MIN_SQLITE_VERSION",
     "AgentFrozenError",
     "DeliveryReceipt",
     "DeliveryResult",
@@ -31,14 +29,10 @@ __all__ = [
     "PrincipalNotAuthorizedError",
     "Replay",
     "StaleOwnerRouteError",
-    "WriteConnectionRejectedError",
     "WrongTargetError",
     "accept_and_wake",
     "decide_inbound",
     "request_digest",
-    "required_pragmas",
-    "verify_sqlite_version",
-    "verify_write_connection",
 ]
 
 _MAX_TOKEN = 256
@@ -213,37 +207,3 @@ def accept_and_wake(
     result = writer.accept(request)
     waker.wake(request.agent)
     return result
-
-
-MIN_SQLITE_VERSION: Final = (3, 51, 3)
-
-_WAL: Final = "wal"
-_SYNCHRONOUS_FULL: Final = 2
-
-
-class WriteConnectionRejectedError(RuntimeError): ...
-
-
-def verify_sqlite_version(linked: tuple[int, int, int]) -> None:
-    if linked < MIN_SQLITE_VERSION:
-        floor = ".".join(map(str, MIN_SQLITE_VERSION))
-        actual = ".".join(map(str, linked))
-        raise WriteConnectionRejectedError(f"linked SQLite {actual} is older than {floor}")
-
-
-def required_pragmas(*, darwin: bool) -> Mapping[str, str | int]:
-    required: dict[str, str | int] = {"journal_mode": _WAL, "synchronous": _SYNCHRONOUS_FULL}
-    if darwin:
-        required["fullfsync"] = 1
-        required["checkpoint_fullfsync"] = 1
-    return required
-
-
-def verify_write_connection(readback: Mapping[str, str | int], *, darwin: bool) -> None:
-    mismatches = [
-        f"{name}={readback.get(name)!r} (need {want!r})"
-        for name, want in required_pragmas(darwin=darwin).items()
-        if str(readback.get(name)).lower() != str(want).lower()
-    ]
-    if mismatches:
-        raise WriteConnectionRejectedError("write connection rejected: " + ", ".join(mismatches))
