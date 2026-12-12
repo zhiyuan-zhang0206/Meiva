@@ -2,12 +2,14 @@ exports = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", 
 
 [uses]
 "authority.py" = ["placement.py", "trust.py"]
+"ed25519.py" = ["trust.py"]
 "placement.py" = ["trust.py"]
-"membership_store.py" = ["ed25519.py", "sqlite_write.py", "trust.py"]
-"placement_store.py" = ["authority.py", "placement.py", "sqlite_write.py", "trust.py"]
+"membership_store.py" = ["ed25519.py", "sqlite_write.py", "trust.py", "wire.py"]
+"placement_store.py" = ["authority.py", "placement.py", "sqlite_write.py", "trust.py", "wire.py"]
 "sqlite_write.py" = ["trust.py"]
-"tests" = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", "placement_store.py", "trust.py", "user_origin.py"]
+"tests" = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", "placement_store.py", "trust.py", "user_origin.py", "wire.py"]
 "user_origin.py" = ["trust.py"]
+"wire.py" = ["placement.py", "trust.py", "user_origin.py"]
 
 [purity]
 "__init__.py" = "strict"
@@ -15,3 +17,4 @@ exports = ["authority.py", "ed25519.py", "membership_store.py", "placement.py", 
 "placement.py" = "strict"
 "trust.py" = "strict"
 "user_origin.py" = "strict"
+"wire.py" = "strict"

@@ -162,3 +162,19 @@ revision. The verification uses the receiving node's committed membership
 under the node commit gate. A different revision requires the ingress to
 sign again. HTTP and B schedule/install entry points compose this contract
 with the existing write factory.
+
+## Reading evidence and decoding peer payloads
+
+`wire.py` decodes existing canonical signing bytes and the separate Ed25519
+signature into typed membership, placement and request records. It checks
+field types, signed integer ranges, the message domain and exact canonical
+bytes. The decoder accepts no trust root and grants no permission. Each
+consumer still applies the membership, placement or request verifier at the
+trusted boundary using its committed state.
+
+`AgentAuthorityStore.read_placement_evidence(connection)` returns the
+authority state and original signed placement chain through the same SQLite
+transaction. It checks the chain's scope, generations, digests and final
+owner against the committed prefix. The daemon reads membership and this
+evidence under its shared node gate when building a route snapshot. Routing
+uses the verified placement head and current active membership.
