@@ -1,2 +1,4 @@
 [uses]
-"test_peer_contract.py" = []
+"signing.py" = []
+"test_peer_contract.py" = ["signing.py"]
+"test_stores.py" = ["signing.py"]

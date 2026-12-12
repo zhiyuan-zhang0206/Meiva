@@ -1,4 +1,4 @@
-exports = []
+exports = ["write.py"]
 
 [uses]
 "tests" = ["write.py"]
