@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { AuthGuard } from "@/components/auth/auth-guard";
 import { Providers } from "@/components/shell/providers";
@@ -11,12 +11,17 @@ import { browser } from "@/lib/browser/system-browser";
 import { useNavigation } from "@/lib/browser/navigation/navigation-provider";
 import { SystemNavigationProvider } from "@/lib/browser/navigation/system-navigation";
 import { SYSTEM_THEME } from "@/lib/layout/system-theme";
+import { adaptFrozenTimelinePage } from "@/lib/timeline/frozen-chat";
+import { createFrozenChatApi } from "@/lib/transport/frozen-chat/api";
+import { notifySessionInvalid } from "@/lib/transport/sse-lifecycle";
+import { systemHttpTransport } from "@/lib/transport/system-transport";
 
 import { SettingsModalHost } from "./control/settings-modal";
 
 interface AppShellProps {
   readonly children: ReactNode;
   readonly nonce?: string;
+  readonly frozenChat?: boolean;
 }
 
 export function AppShell(props: AppShellProps) {
@@ -27,8 +32,11 @@ export function AppShell(props: AppShellProps) {
   );
 }
 
-function SelectedShell({ children, nonce }: AppShellProps) {
+function SelectedShell({ children, nonce, frozenChat = false }: AppShellProps) {
   const navigation = useNavigation();
+  const [archive] = useState(() => frozenChat
+    ? createFrozenChatApi(systemHttpTransport(), adaptFrozenTimelinePage, notifySessionInvalid)
+    : undefined);
   if (navigation.pathname() === "/node") {
     return (
       <SYSTEM_THEME.Provider nonce={nonce}>
@@ -42,7 +50,7 @@ function SelectedShell({ children, nonce }: AppShellProps) {
     );
   }
   return (
-    <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation}>
+    <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation} client={archive} frozenChat={frozenChat}>
       <VisualViewportHeightSync />
       <AuthGuard>
         {children}

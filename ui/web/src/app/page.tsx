@@ -11,6 +11,7 @@ import { Composer } from "@/components/conversation/composer";
 import { UploadButton } from "@/components/conversation/upload-button";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { FocusReporter } from "@/lib/focus/focus-reporter";
+import { useFrozenChat } from "@/lib/transport/transport-context";
 import { AgentEventStreamProvider } from "@/lib/transport/useEventStream";
 import { TimelineView } from "@/components/timeline";
 import { useAgent, useAgents } from "@/lib/agents/use-agents";
@@ -46,6 +47,7 @@ export default function HomePage() {
 }
 
 export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
+  const frozenChat = useFrozenChat();
   const selectedId = useStore((state) => state.activeId);
   const pool = useRuntimeTimelinePool();
   const agentId = useConversationAgent(selectedId, pool);
@@ -54,7 +56,7 @@ export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
   return (
     <AgentEventStreamProvider timeline visible pinnedAgentId={pinnedHiddenId} presentedAgentId={agentId}>
       <ViewportAnomalyDiagnostic />
-      <FocusReporter presentedAgentId={agentId} />
+      {!frozenChat && <FocusReporter presentedAgentId={agentId} />}
       <PresentedAgentContext value={agentId}>
         <HomePageWiring
           bfcacheId={bfcacheId}
@@ -78,6 +80,7 @@ function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
   agent: AgentRow | undefined;
   switchingConversation: boolean;
 }) {
+  const frozenChat = useFrozenChat();
   const showToast = useStore((state) => state.showToast);
   const focusComposer = useStore((state) => state.focusComposer);
   const composerFocusToken = useStore((state) => state.composerFocusToken);
@@ -100,7 +103,7 @@ function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
     roster: agents.agents,
     requireLiveSse: true,
   });
-  useTokenUsage(agentId, showError);
+  useTokenUsage(frozenChat ? null : agentId, showError);
   const store = useMemo(
     () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen }),
     [focusComposer, composerFocusToken, setMobileSidebarOpen],

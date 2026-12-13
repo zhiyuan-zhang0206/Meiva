@@ -30,6 +30,7 @@ import { useCoarsePointer } from "@/lib/input/use-coarse-pointer";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
 import { ATTENTION_LABEL_KEY } from "@/lib/agents/agent-attention";
 import { useAgentAttention } from "@/lib/agents/use-agent-attention";
+import { useFrozenChat } from "@/lib/transport/transport-context";
 
 export const AGENT_HOVER_OPEN_DELAY_MS = 400;
 export const AGENT_HOVER_WARMUP_MS = 300;
@@ -223,6 +224,7 @@ export function AgentHoverCard({
   const attention = useAgentAttention(agent);
   const offline = agent.liveness_state === "offline";
   const launchFailed = agent.availability?.reason.startsWith("launch_") === true;
+  const frozenChat = useFrozenChat();
   const activeTime = formatRelativeTime(agent.last_active_at, now);
   const spawnedTime = formatRelativeTime(agent.spawned_at, now);
   const spawnerAgentId = parseSpawnerAgentId(agent.spawner);
@@ -256,18 +258,20 @@ export function AgentHoverCard({
 
         <div className="mt-1.5 space-y-1 text-[11px]">
           <p className={cn("items-center gap-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
-            <span className="text-popover-foreground">
-              {offline ? t("statusOffline") : t(STATUS_LABEL_KEY[agent.status])}
-            </span>
-            <span aria-hidden>·</span>
+            {!frozenChat && <>
+              <span className="text-popover-foreground">
+                {offline ? t("statusOffline") : t(STATUS_LABEL_KEY[agent.status])}
+              </span>
+              <span aria-hidden>·</span>
+            </>}
             <span>{harnessLabel(agent.harness)}</span>
             <span aria-hidden>·</span>
             <span className="truncate font-mono">{agent.machine}</span>
           </p>
 
-          <p className="tabular-nums text-muted-foreground">
+          {!frozenChat && <p className="tabular-nums text-muted-foreground">
             {t("hoverActive", { time: activeTime })} · {t("hoverCreated", { time: spawnedTime })}
-          </p>
+          </p>}
 
           {agent.llm_model != null ? (
             <p className={cn("items-center gap-1.5 text-[10.5px] text-muted-foreground", FLEX)} data-testid="agent-hover-model">

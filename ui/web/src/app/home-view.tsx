@@ -46,7 +46,7 @@ import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
-import { useApi, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
+import { useApi, useFrozenChat, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
 
 // meiva:note
 // The home route splits in two: `page.tsx` is the composition root that reads every hook and
@@ -366,6 +366,7 @@ function HomeContent({
 }: HomeContentProps) {
   const browser = useBrowser();
   const client = useApi();
+  const frozenChat = useFrozenChat();
   const wallNow = useWallNow();
   const diagnostics = useStreamHub().transport.diagnostics;
   const t = useTranslations("common");
@@ -426,7 +427,7 @@ function HomeContent({
     isFetching,
     retryTimeline,
   } = timeline;
-  const { messages: pendingMessages, refreshAfterSend } = usePendingMessages(activeId, showError);
+  const { messages: pendingMessages, refreshAfterSend } = usePendingMessages(frozenChat ? null : activeId, showError);
   const visiblePendingMessages = useMemo(
     () => withoutTimelineDuplicates(pendingMessages, items),
     [pendingMessages, items],
@@ -505,9 +506,10 @@ function HomeContent({
     : "\u2026";
   const timelineWorking = turnActive && activeAgentRunning;
   const composerMode: "disabled" | "idle" | "busy" =
-    activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
-  const publications = useUserMessages(activeId, publicationTarget);
-  const questions = useQuestions(activeId);
+    frozenChat || activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
+  const readablePublicationTarget = frozenChat ? null : publicationTarget;
+  const publications = useUserMessages(activeId, readablePublicationTarget);
+  const questions = useQuestions(frozenChat ? null : activeId);
   const pendingQuestions = questions.awaiting;
   const mobileAttention = useMobileAttention(breakpoint.isNarrow);
   const displayedItems = useMemo(() => withUserMessages(items, publications.data?.items ?? []), [items, publications.data]);
@@ -549,7 +551,7 @@ function HomeContent({
   const openedQuiet = opened.agentId === activeId && opened.quiet;
   const seenReveal = useSeenPosition({
     agentId: activeId,
-    publicationTarget,
+    publicationTarget: readablePublicationTarget,
     feed: {
       seenId: publications.data?.seen_id,
       messages: publications.data?.items ?? NO_PUBLICATIONS,
@@ -691,7 +693,7 @@ function HomeContent({
                 </p>
               )}
               <div className="relative">
-                {activeId !== null && <PendingQuestions key={activeId} agentId={activeId} questions={pendingQuestions} failed={questions.error} maxWidthCss={composerMaxWidth} />}
+                {!frozenChat && activeId !== null && <PendingQuestions key={activeId} agentId={activeId} questions={pendingQuestions} failed={questions.error} maxWidthCss={composerMaxWidth} />}
                 <Composer
                   diagnostics={diagnostics}
                   quoteSelection={quoteSelection}
@@ -711,7 +713,7 @@ function HomeContent({
                   suggestionOfferId={replySuggestion?.offer_id}
                 >
                   <UploadButton
-                    agentId={activeId}
+                    agentId={frozenChat ? null : activeId}
                     onUpload={uploadHandler}
                     uploading={false}
                     progress={0}

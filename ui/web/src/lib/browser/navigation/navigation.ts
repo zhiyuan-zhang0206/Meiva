@@ -20,3 +20,10 @@ export interface AppNavigation {
   push(href: Route): void;
   replace(href: Route): void;
 }
+
+export function readConversationAlias(search: string): string | null {
+  const values = new URLSearchParams(search).getAll("agent_id");
+  const value = values.at(0);
+  return values.length === 1 && value !== undefined && /^[1-9][0-9]*$/.test(value) &&
+    Number.isSafeInteger(Number(value)) ? value : null;
+}

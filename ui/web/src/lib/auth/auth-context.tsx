@@ -18,7 +18,7 @@ import {
 
 import { useBrowser } from "../browser/browser-provider";
 import { ApiError } from "../transport/api";
-import { useApi } from "../transport/transport-context";
+import { useApi, useFrozenChat } from "../transport/transport-context";
 import {
   notifySessionInvalid,
   setSessionInvalidHandler,
@@ -44,15 +44,19 @@ interface AuthState {
 
 const AuthContext = createContext<AuthState | null>(null);
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+export function AuthProvider({ children, onSessionEnd }: { children: ReactNode; onSessionEnd?: () => void }) {
   const client = useApi();
+  const frozenChat = useFrozenChat();
   const browser = useBrowser();
   const [status, setStatus] = useState<AuthStatus>("loading");
 
   useEffect(() => {
-    setSessionInvalidHandler(() => setStatus("unauthenticated"));
+    setSessionInvalidHandler(() => {
+      onSessionEnd?.();
+      setStatus("unauthenticated");
+    });
     return () => setSessionInvalidHandler(null);
-  }, []);
+  }, [onSessionEnd]);
 
   // Check auth on mount. A one-time login link is redeemed first; the session
   // check then decides, so a ticket the gateway refuses (or a cookie that does
@@ -65,7 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // browser port, so this provider never reads `window`.
     const location = browser.navigation.location();
     const redeemed =
-      location?.hash.includes("ticket=")
+      !frozenChat && location?.hash.includes("ticket=")
         ? import("./login-ticket").then((m) =>
             m.redeemTicketFromLocation({
               location,
@@ -84,7 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [client, browser]);
+  }, [client, browser, frozenChat]);
 
   const login = useCallback(
     async (username: string, password: string): Promise<LoginResult> => {
@@ -116,9 +120,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await client.logout();
     } finally {
+      onSessionEnd?.();
       setStatus("unauthenticated");
     }
-  }, [client]);
+  }, [client, onSessionEnd]);
 
   return (
     <AuthContext.Provider value={{ status, login, logout }}>

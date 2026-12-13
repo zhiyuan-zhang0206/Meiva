@@ -27,6 +27,14 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 /control#skills               Installed skills read-only table: name/layer origin (core=repo|plugin|machine=user|untracked)/enabled/local drift (GET /api/skills, single-machine gateway local read)
 ```
 
+A Node installation can serve the original Chat homepage with `MEIVA_NODE_CHAT=1`
+and the same-origin `MEIVA_NODE_GATEWAY_URL` rewrite. The existing sign-in form
+accepts the local Node access token in the password field. The username can
+remain blank. The token stays in memory.
+The existing sidebar and timeline use the operator-signed conversations and
+retain the original `/?agent_id=` links. The composer keeps its disabled state
+for archived conversations. `/node` remains available as a separate console.
+
 ## Core principles
 
 - **SSE first**: timeline/token fold events locally; agent and page events trigger Query repair with no polling. Snapshot-only surfaces poll only while visible/enabled and share a page-level cadence where they have multiple consumers.
