@@ -342,3 +342,21 @@ provider refusal, permission denial or limit settles the input and exposes
 its `provider_status` while preserving the resume identity. An unproved
 result stays pending reconciliation. Detached background work is outside the
 foreground receipt.
+
+An old Agent with a usable native session and gaps in its historical bindings
+can use a separate forward resume proof. The offline operator fences the old
+writer, reconciles outstanding operations and signs the frozen source, original
+placement, registry generation and provider EOF. The evidence records the
+historical prefix as archived and unproved. Stage it with the Agent database in
+the frozen conversion scope. The node requires `forward_resume_registry` to
+name the private directory containing the frozen original registry copy.
+
+Startup verifies the operator signature, committed placement and staging scope,
+original registry identity and generation, workspace, and native record prefix.
+The first startup matches the whole frozen record and the applicable Antigravity
+companion files. A conflicting historical selection, missing opt-in or evidence
+mismatch keeps the Agent outside the active roster. The first new turn opens the
+reviewed session. Subsequent starts validate the frozen prefix and the completed
+local turn on that same session. New receipt and timeline ownership begins with
+the forward cut. Any older inputs and effects still requiring adjudication must
+be resolved before an operator signs the boundary.

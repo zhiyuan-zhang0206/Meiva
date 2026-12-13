@@ -1,6 +1,7 @@
 from itertools import chain
 from pathlib import Path
 from sqlite3 import Connection
+from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.agents.runtime_events.owner_resume import read_provider_resume
@@ -32,6 +33,8 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
 )
 
 from .config import AgentConfig, NodeConfig, require_external_directory
+from .forward_resume import verify_forward_resume
+from .forward_resume_proof import ForwardResumeProof, read_forward_resume
 
 
 class ResumeEvidenceError(ValueError): ...
@@ -46,6 +49,11 @@ def verify_initial_session(
 ) -> str | None:
     try:
         previous = _previous_session(connection) if connection is not None else None
+        forward = read_forward_resume(connection) if connection is not None else None
+        if forward is not None or entry.forward_resume_registry is not None:
+            if connection is None or forward is None:
+                raise ResumeEvidenceError("forward resume requires a staged signed frozen boundary")
+            return _forward_session(connection, forward, previous, entry, config, home=home)
         if previous is not None:
             _match_hint(entry, previous.session_id)
             _verify_completed(previous, entry, config, home=home)
@@ -57,8 +65,33 @@ def verify_initial_session(
             _match_hint(entry, None)
             return None
         return _verify_imported(connection, selected, entry, config, home=home)
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (OSError, RuntimeError, SQLiteError, ValueError) as exc:
         raise ResumeEvidenceError(str(exc)) from exc
+
+
+def _forward_session(
+    connection: Connection,
+    signed: tuple[ForwardResumeProof, bytes],
+    previous: OwnerTurnResult | None,
+    entry: AgentConfig,
+    config: NodeConfig,
+    *,
+    home: Path,
+) -> str | None:
+    if read_provider_resume(connection, agent=entry.agent) is not None:
+        raise ResumeEvidenceError("forward resume conflicts with a historical resume binding")
+    session = verify_forward_resume(
+        connection, signed, entry, config, home=home, previously_completed=previous is not None
+    )
+    _match_hint(entry, session)
+    if previous is None:
+        return session
+    if previous.session_id != session:
+        raise ResumeEvidenceError(
+            "completed turn has a different session from the forward boundary"
+        )
+    _verify_completed(previous, entry, config, home=home)
+    return None
 
 
 def _match_hint(entry: AgentConfig, session: str | None) -> None:

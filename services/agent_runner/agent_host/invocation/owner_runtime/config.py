@@ -56,6 +56,7 @@ class AgentConfig(RouteConfig):
     claude_config_dir: Path | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
     initial_session_id: str | None = None
+    forward_resume_registry: Path | None = None
     migration_receipt_sha256: HexKey | None = None
     migration_references_sha256: HexKey | None = None
     enable_schedules: bool = False
