@@ -6,9 +6,11 @@ from pathlib import Path
 from uuid import UUID
 
 from base.agents.incarnation.owner_sdk import SpawnAgent
+from base.agents.to_user.owner_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount
 from base.cluster.authority.peer_contract.trust import PeerContractError
+from base.paths import workspaces_path
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
 )
@@ -94,6 +96,36 @@ def _claude_observer(
         home, config.node, home.stat().st_uid, config.subscription_balances, clock
     )
     return partial(balances.observe_claude, account)
+
+
+def linked_file_policy(
+    config: NodeConfig, home: Path, user_home: Path, config_file: Path, *, darwin: bool
+) -> LinkedFilePolicy:
+    protected = [
+        home / "run",
+        home / "state",
+        config_file,
+        config.local_token_file,
+        config.claude_config_dir,
+        config.codex_home,
+        config.antigravity_home,
+    ]
+    if config.peer is not None:
+        protected.append(config.peer.node_key_file)
+    if schedules := config.machine_schedules:
+        protected.extend((schedules.node_key_file, *schedules.secret_env_files.values()))
+    for entry in config.agents:
+        protected.extend((entry.provider_home, entry.claude_config_dir))
+        if entry.native is not None:
+            protected.append(entry.native.key_file)
+    births = config.birth_scopes()
+    protected.extend(scope.profile.provider_home for scope in births)
+    return LinkedFilePolicy(
+        user_home,
+        tuple(path.resolve() for path in protected if path is not None),
+        darwin,
+        (workspaces_path(home), *(scope.profile.workspace_root for scope in births)),
+    )
 
 
 def validate_birth_workspace(

@@ -799,3 +799,23 @@ releasing that writer in the same transaction. The interruption describes the
 Owner-side execution and preserves the provider record and original inbox
 receipt. The next input uses the usual previous completed session and inbox
 cursor. Reusing the original operation key still returns its original receipt.
+
+### Files linked in a Chat reply
+
+A Chat file request carries the current Agent generation, the original Markdown
+link destination, and its reply item ID. The existing operator relay requires
+both timeline and workspace file permissions. The Owner checks either a
+visible imported assistant row or a committed live publication and its public
+body. The selected reply must contain a Markdown link to the normalized
+target. Each download window rechecks the same source and target.
+
+The current Owner resolves relative names against its configured Agent
+working directory and a leading tilde against its service account home. A
+line fragment changes the frontend selection only. Local file URIs and
+absolute paths use the same checks. The resulting path must identify a
+regular single-link file, with no traversed symlink other than normalizing
+the known macOS temporary-path aliases. Protected system locations, Owner
+configuration and state, provider credential roots, and other Agent
+workspaces are outside the linked-file read. The ordinary workspace tree
+retains its existing scope. The same Owner handles every read, including
+requests that enter through a different cluster Gateway.

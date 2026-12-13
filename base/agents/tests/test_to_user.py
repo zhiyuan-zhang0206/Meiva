@@ -1,6 +1,8 @@
 import hashlib
 import os
 from pathlib import Path
+from urllib.parse import quote
+from uuid import UUID
 
 import pytest
 
@@ -16,6 +18,14 @@ from base.agents.to_user import (
     to_user_limits,
 )
 from base.agents.to_user.document import read_workspace_document
+from base.agents.to_user.models import WorkspaceFileResponse
+from base.agents.to_user.owner_links import LinkedFilePolicy, verify_link_target
+from base.agents.to_user.owner_workspace import (
+    OwnerWorkspaceRead,
+    WorkspaceFileChangedError,
+    WorkspaceFileChunk,
+    read_owner_linked_file,
+)
 from base.agents.to_user.resources import resource_path
 from base.config import settings
 
@@ -272,3 +282,129 @@ def test_fixed_workspace_documents_refuse_unsafe_sources(tmp_path: Path, materia
         _ = document.write_text("Too much input")
     with pytest.raises((OSError, ValueError)):
         _ = read_workspace_document(workspace, "ongoing", max_bytes=10)
+
+
+_AGENT = UUID("0190a000-0000-7000-8000-000000000001")
+
+
+def _linked_policy(home: Path) -> LinkedFilePolicy:
+    return LinkedFilePolicy(home, (home / "authority",), False, (home / "workspaces",))
+
+
+def _linked_request(href: str) -> OwnerWorkspaceRead:
+    return OwnerWorkspaceRead(agent=_AGENT, mode="content", path=href, source_item_id="source")
+
+
+def test_owner_file_link_visits_an_external_development_worktree(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    workspace = home / "workspace"
+    workspace.mkdir()
+    target = home / ".codex" / "worktrees" / "a project" / "repo" / "docs" / "\u6d4b\u8bd5 notes.md"
+    target.parent.mkdir(parents=True)
+    text = "Only the published document."
+    _ = target.write_text(text)
+    relative = "~/" + target.relative_to(home).as_posix()
+    href = "file://localhost" + quote(str(target)) + "#L2-L4"
+    markdown = f"[notes]: {href}\n\nSee [notes]."
+    selected = verify_link_target(
+        _linked_policy(home), workspace, relative, markdown, legacy_alias=None
+    )
+    assert selected == target
+    result = read_owner_linked_file(workspace, home, selected, _linked_request(href), alias=None)
+    assert isinstance(result, WorkspaceFileResponse) and result.content == text
+    assert result.root.kind == "home" and result.root.path == str(home)
+
+
+def test_owner_file_link_normalizes_agent_cwd_and_platform_paths(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    workspace = home / "workspace"
+    policy = _linked_policy(home)
+    assert (
+        verify_link_target(
+            policy, workspace, "../report.md#L3", "[report](<../report.md#L3>)", legacy_alias=None
+        )
+        == home / "report.md"
+    )
+    assert (
+        policy.target(workspace, "/previous/.meiva/workspaces/42/notes.md", legacy_alias=42)
+        == workspace / "notes.md"
+    )
+    mac = LinkedFilePolicy(home, (), True, ())
+    temporary_report = str(Path("/") / "tmp" / "report.md")
+    assert mac.target(workspace, temporary_report, legacy_alias=None).parts[-3:] == (
+        "private",
+        "tmp",
+        "report.md",
+    )
+    assert mac.target(workspace, "file:///Volumes/Shared/report.md", legacy_alias=None).parts[
+        -3:
+    ] == ("Volumes", "Shared", "report.md")
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "file://remote/Users/person/report.md",
+        "/etc/hosts",
+        "/dev/urandom",
+        "~/Library/Keychains/login.keychain-db",
+        "~/.ssh/id_ed25519",
+        "~/authority/public-name.md",
+        "other.pem",
+        "/previous/.meiva/workspaces/43/notes.md",
+        "/previous/.meiva/workspaces/42/../notes.md",
+        "~/workspaces/43/notes.md",
+    ],
+)
+def test_owner_file_link_rejects_protected_or_foreign_paths(tmp_path: Path, href: str) -> None:
+    home = tmp_path.resolve()
+    with pytest.raises(ValueError):
+        _ = verify_link_target(
+            _linked_policy(home), home / "workspace", href, f"[ready]({href})", legacy_alias=42
+        )
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "[different](other.md)",
+        "`[hidden](report.md)`",
+        "```text\n[hidden](report.md)\n```",
+        '<a href="report.md">HTML only</a>',
+    ],
+)
+def test_owner_file_link_requires_a_rendered_markdown_link(tmp_path: Path, markdown: str) -> None:
+    home = tmp_path.resolve()
+    with pytest.raises(ValueError, match="does not publish"):
+        _ = verify_link_target(
+            _linked_policy(home), home / "workspace", "report.md", markdown, legacy_alias=None
+        )
+
+
+def test_owner_linked_file_rechecks_the_exact_regular_file(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    workspace = home / "workspace"
+    workspace.mkdir()
+    target = home / "published.txt"
+    _ = target.write_bytes(b"first")
+    request = _linked_request(str(target)).model_copy(update={"mode": "raw"})
+    chunk = read_owner_linked_file(workspace, home, target, request, alias=None)
+    assert isinstance(chunk, WorkspaceFileChunk) and chunk.content_base64 == "Zmlyc3Q="
+    replaced = home / "replacement.txt"
+    _ = replaced.write_bytes(b"second")
+    _ = replaced.replace(target)
+    with pytest.raises(WorkspaceFileChangedError):
+        _ = read_owner_linked_file(
+            workspace,
+            home,
+            target,
+            request.model_copy(update={"version": chunk.version}),
+            alias=None,
+        )
+    alias = home / "alias.txt"
+    alias.symlink_to(target)
+    with pytest.raises(OSError):
+        _ = read_owner_linked_file(workspace, home, alias, request, alias=None)
+    os.link(target, alias.with_suffix(".hardlink"))
+    with pytest.raises(ValueError, match="single-link"):
+        _ = read_owner_linked_file(workspace, home, target, request, alias=None)

@@ -226,11 +226,10 @@ class OperatorAttempt:
 def permits_operator_payload(
     grant: OperatorPeerGrant, action: OperatorAction, values: dict[str, JsonValue]
 ) -> bool:
-    return (
-        action not in {"send", "attachment"}
-        or values.get("quote") is None
-        or "timeline" in grant.actions
+    needs_timeline = (action in {"send", "attachment"} and values.get("quote") is not None) or (
+        action == "workspace_files" and values.get("source_item_id") is not None
     )
+    return not needs_timeline or "timeline" in grant.actions
 
 
 def operator_attempt(
@@ -245,7 +244,7 @@ def operator_attempt(
 ) -> OperatorAttempt:
     require_operator_scope(grant, target, action)
     if action != "capabilities" and not permits_operator_payload(grant, action, values):
-        raise PeerContractError("A quote requires the operator timeline scope")
+        raise PeerContractError("This operator request requires the timeline scope")
     call = OperatorCall(
         action=action,
         membership_version=trust.revision.version,
@@ -283,7 +282,7 @@ def accept_operator_call(
     if call.action != "capabilities" and not permits_operator_payload(
         grant, call.action, call.values
     ):
-        raise PeerContractError("A quote requires the operator timeline scope")
+        raise PeerContractError("This operator request requires the timeline scope")
     if (
         packet.placement
         or (peer.node_id, peer.audience_node, peer.agent, peer.generation)

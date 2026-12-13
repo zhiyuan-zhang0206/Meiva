@@ -51,6 +51,16 @@ class _RawHtmlReferences(HTMLParser):
                 return
 
 
+def markdown_links(content: str) -> Generator[str]:
+    parser = DocumentMarkdown("commonmark", {"html": True}).enable("table").use(footnote_plugin)
+    pending = list(parser.parse(content))
+    while pending:
+        token = pending.pop()
+        pending.extend(token.children or [])
+        if token.type == "link_open" and isinstance(href := token.attrGet("href"), str):
+            yield href
+
+
 def referenced_files(document: Path, content: str, *, limits: ToUserLimits) -> dict[str, Path]:
 
     parser = DocumentMarkdown("commonmark", {"html": True}).enable("table").use(footnote_plugin)

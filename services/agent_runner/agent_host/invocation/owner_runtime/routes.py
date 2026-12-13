@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
@@ -30,6 +30,7 @@ from base.agents.incarnation.prior_messages import (
     read_prior_chat_page,
 )
 from base.agents.messages.quote import owner_chat_payload, owner_chat_quote
+from base.agents.to_user.owner_links import LinkedFilePolicy
 from base.agents.upload_delivery.owner_attachments import (
     AttachmentConflictError,
     inbound_attachments,
@@ -153,6 +154,7 @@ class LocalRoutes:
     lookup_number: Callable[[int], UUID | None] | None = None
     watch: LiveChatWatch | None = None
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
+    linked_files: LinkedFilePolicy | None = None
     questions: OwnerQuestions | None = None
 
     def build(
@@ -253,6 +255,12 @@ class LocalRoutes:
                 alias=None if alias is None else str(alias),
             )
 
+    def _linked_policy(self, workspace: Path | None) -> LinkedFilePolicy | None:
+        if self.linked_files is None or workspace is None:
+            return None
+        roots = (path for path in self.workspaces.values() if path != workspace)
+        return replace(self.linked_files, protected=(*self.linked_files.protected, *roots))
+
     async def apply_operator(
         self,
         action: OperatorAction,
@@ -278,13 +286,18 @@ class LocalRoutes:
                 return await self._apply_questions(action, agent, generation, raw, authorize)
             if action in ("workspace_document", "workspace_files", "attachment"):
                 _ = self.require_agent(agent)
+                workspace = self.workspaces.get(agent)
+                alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
                 files = OperatorFiles(
                     self.writes,
                     self.local_principal,
                     agent,
                     generation,
-                    self.workspaces.get(agent),
+                    workspace,
                     authorize,
+                    self._linked_policy(workspace),
+                    self.turns.read_reply,
+                    alias,
                 )
                 return await files.respond(action, raw)
             if action == "send":

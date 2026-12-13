@@ -185,6 +185,27 @@ def read_latest_prior_reply(conn: Connection, agent: UUID, generation: int) -> s
     return _verified_messages(rows, first_position=rows[0][0])[0]["content"]
 
 
+def read_prior_chat_reply(
+    conn: Connection, agent: UUID, generation: int, message_id: str
+) -> str | None:
+    if not _has_prior_table(conn):
+        return None
+    row = object_of(
+        conn.execute(
+            "SELECT content, created_at "
+            + _SCOPE
+            + " AND id=? AND role='assistant' AND length(CAST(content AS BLOB)) BETWEEN 1 AND ?",
+            (str(agent), generation, message_id, _MAX_BYTES),
+        ).fetchone
+    )
+    match row:
+        case (str() as content, str() as created_at):
+            _ = _read_timestamp(created_at)
+            return content
+        case _:
+            return None
+
+
 def read_prior_chat_role(
     conn: Connection, agent: UUID, generation: int, message_id: str
 ) -> Literal["user", "assistant"] | None:

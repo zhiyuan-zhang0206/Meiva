@@ -17,6 +17,7 @@ from base.agents.inbox.owner_write import (
     OriginPrincipal,
     machine_schedule_principal,
 )
+from base.agents.to_user.owner_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 from base.clock import Clock
@@ -108,6 +109,7 @@ class OwnerProcess:
     native: Mapping[UUID, _NativeTurnGraph]
     read_nonce: Callable[[], str] | None = None
     managed_claude_credentials: bool = False
+    linked_files: LinkedFilePolicy | None = None
 
 
 def _owner_turns(
@@ -446,6 +448,7 @@ async def _run_live_services(
             lookup_number=None if birth_service is None else birth_service.lookup,
             watch=watch,
             workspaces={entry.agent: entry.workspace for entry in config.agents},
+            linked_files=process.linked_files,
             questions=OwnerQuestions(writes, process.clock.now),
         )
         operator_relay = _operator_relay(process, writes, provisioned.trust, peer, local_routes)

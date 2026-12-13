@@ -51,6 +51,7 @@ class OwnerWorkspaceRead(BaseModel):
     path: Annotated[str, Field(max_length=2048)] = ""
     offset: Annotated[int, Field(ge=0, le=_FILE_LIMIT)] = 0
     version: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
+    source_item_id: Annotated[str, Field(min_length=1, max_length=200)] | None = None
 
 
 class WorkspaceFileChunk(BaseModel):
@@ -173,6 +174,8 @@ def _chunk(
 def read_owner_workspace(
     workspace: Path, request: OwnerWorkspaceRead
 ) -> WorkspaceDirListing | WorkspaceFileResponse | WorkspaceFileChunk:
+    if request.source_item_id is not None:
+        raise ValueError("A linked file requires its verified message")
     supplied = request.path
     if supplied.startswith("/"):
         supplied = Path(supplied).relative_to(workspace).as_posix()
@@ -194,6 +197,35 @@ def read_owner_workspace(
             truncated=len(entries) > _ENTRY_LIMIT,
         )
 
+    return _read_file(workspace, parts, relative, root, request)
+
+
+def read_owner_linked_file(
+    workspace: Path,
+    user_home: Path,
+    target: Path,
+    request: OwnerWorkspaceRead,
+    *,
+    alias: int | None,
+) -> WorkspaceFileResponse | WorkspaceFileChunk:
+    if request.source_item_id is None or request.mode == "list":
+        raise ValueError("A linked file does not grant directory access")
+    if target.is_relative_to(workspace):
+        root = FileRoot(kind="workspace", path=str(workspace), agent_id=alias)
+    elif target.is_relative_to(user_home):
+        root = FileRoot(kind="home", path=str(user_home), agent_id=None)
+    else:
+        root = FileRoot(kind="machine", path=target.anchor, agent_id=None)
+    return _read_file(Path(target.anchor), target.parts[1:], str(target), root, request)
+
+
+def _read_file(
+    workspace: Path,
+    parts: tuple[str, ...],
+    shown_path: str,
+    root: FileRoot,
+    request: OwnerWorkspaceRead,
+) -> WorkspaceFileResponse | WorkspaceFileChunk:
     with _open_file(workspace, parts) as (directory, handle, name, info):
         version = _version(info)
         if request.mode == "raw":
@@ -203,7 +235,7 @@ def read_owner_workspace(
         content = _text(handle, info.st_size)
         _assert_unchanged(directory, name, version)
         return WorkspaceFileResponse(
-            path=relative,
+            path=shown_path,
             root=root,
             name=name,
             extension=Path(name).suffix.lower(),

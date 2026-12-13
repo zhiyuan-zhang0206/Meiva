@@ -28,6 +28,7 @@ from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ..provider.owner_turn import OWNER_HARNESS_ENV_KEYS
 from .config import NodeConfig, read_config, read_local_token, require_directory
 from .process import OwnerProcess, digest_local_token, serve_owner
+from .provider_settings import linked_file_policy
 from .schedules import ScheduleLaunch
 
 _LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
@@ -251,6 +252,9 @@ def main() -> None:
             native,
             lambda: secrets.token_hex(32),
             managed_claude_credentials=managed,
+            linked_files=linked_file_policy(
+                config, home, user_home.resolve(), args.config, darwin=sys.platform == "darwin"
+            ),
         )
         asyncio.run(_run(instance, process))
     finally:
