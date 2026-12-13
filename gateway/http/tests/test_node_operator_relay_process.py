@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import cast
 
 import httpx
+import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -25,6 +26,7 @@ from gateway.http.tests.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
     get_when,
+    operator_key,
     serve_fixture,
     start_gateway,
     start_owner,
@@ -33,7 +35,7 @@ from gateway.http.tests.node_fixture import (
 _AGENT_ROUTE = f"/api/node/agents/{AGENT}"
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
-_LOST_KEY = "operator-relay-lost-ack"
+_LOST_KEY = operator_key("operator-relay-lost-ack")
 _LIVE_AGENTS = "/api/node/chat/live/agents"
 _LIVE_TARGET = _AGENT_ROUTE
 
@@ -91,7 +93,7 @@ def _configs(
 
 async def _send(client: httpx.AsyncClient, key: str, content: str) -> httpx.Response:
     return await client.post(
-        f"{_AGENT_ROUTE}/inbox", json={"operation_key": key, "content": content}
+        f"{_AGENT_ROUTE}/inbox", json={"operation_key": operator_key(key), "content": content}
     )
 
 
@@ -232,14 +234,16 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
     assert _VALUES.validate_json(cancelled.content)["cancel_requested"] is True
 
 
-def _assert_live(response: httpx.Response, *, submit: bool, stop: bool) -> None:
+def _assert_live(
+    response: httpx.Response, *, submit: bool, stop: bool, alias: str | None = "42"
+) -> None:
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     assert _VALUES.validate_json(response.content) == {
         "agents": [
             {
                 "agent": str(AGENT),
-                "alias": "42",
+                "alias": alias,
                 "generation": 0,
                 "harness": "claude_code",
                 "node": "mini",
@@ -343,12 +347,15 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
                 assert count == 2
 
 
+@pytest.mark.parametrize("legacy_aliases", [False, True], ids=["signed-birth", "original-alias"])
 async def test_operator_live_agents_requires_a_local_grant_and_reports_each_action(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int], legacy_aliases: bool
 ) -> None:
     home = tmp_path.resolve()
     operator_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, operator_port, legacy_aliases=True)
+    config = configure_node(
+        home, operator_port, legacy_aliases=legacy_aliases, birth=not legacy_aliases
+    )
     candidate = _VALUES.validate_json(config.read_bytes())
     candidate["operator_peer_grants"] = [_operator_grant("mini", ["timeline", "send"])]
     _ = config.write_text(json.dumps(candidate))
@@ -367,10 +374,14 @@ async def test_operator_live_agents_requires_a_local_grant_and_reports_each_acti
             await get_when(client, _LIVE_AGENTS, lambda response: response.status_code == 200),
             submit=True,
             stop=False,
+            alias="42" if legacy_aliases else None,
         )
+        assert (await client.get("/api/node/chat/agents")).status_code == 404
+        if not legacy_aliases:
+            assert (await client.get("/api/node/agents/aliases/42")).status_code == 404
         assert (await client.get(f"{_LIVE_TARGET}/timeline?generation=1")).status_code == 409
         assert (
-            await _scoped_send(client, "stale-scope", "must be refused", generation=1)
+            await _scoped_send(client, operator_key("stale-scope"), "must be refused", generation=1)
         ).status_code == 409
         rejected = await _scoped_send(client, "before-admission", "")
         assert rejected.status_code == 422

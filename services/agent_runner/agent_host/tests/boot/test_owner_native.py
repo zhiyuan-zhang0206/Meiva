@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from hashlib import blake2s
 from pathlib import Path
 from threading import Lock
 from typing import cast
@@ -240,7 +241,7 @@ async def test_native_checkpoint_and_owner_timeline_settle_together(
         AGENT,
         0,
         OriginPrincipal(f"operator:{CLUSTER}"),
-        OperationKey("chat-key"),
+        OperationKey("node-send-v2:b608549f-33eb-4328-a8de-504d4498fe71"),
         "chat",
         "native chat",
     )
@@ -278,7 +279,11 @@ async def test_native_checkpoint_and_owner_timeline_settle_together(
     assert await reopened.run_next(AGENT) is None
     await _assert_published(reopened, settled)
 
-    followup = replace(request, operation_key=OperationKey("chat-key-2"), content="second chat")
+    followup = replace(
+        request,
+        operation_key=OperationKey("node-send-v2:92a0a926-d188-4d2e-a856-c7d492265e2b"),
+        content="second chat",
+    )
     accepted = reopened.writes.accept(followup).receipt
     continued = await reopened.run_next(AGENT)
     assert continued is not None and continued.inbox_id == accepted.inbox_id
@@ -302,8 +307,14 @@ async def _watch_model(ctx: MeivaContext, model: Awaitable[None], *, inbox_id: i
 
 
 def _submit_chat(host: OwnerLocalWrites, key: str) -> int:
+    identifier = UUID(bytes=blake2s(key.encode(), digest_size=16).digest(), version=4)
     request = InboundRequest(
-        AGENT, 0, OriginPrincipal(f"operator:{CLUSTER}"), OperationKey(key), "chat", "native chat"
+        AGENT,
+        0,
+        OriginPrincipal(f"operator:{CLUSTER}"),
+        OperationKey(f"node-send-v2:{identifier}"),
+        "chat",
+        "native chat",
     )
     return host.accept(request).receipt.inbox_id
 

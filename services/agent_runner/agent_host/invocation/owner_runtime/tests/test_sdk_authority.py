@@ -74,7 +74,7 @@ def _owner(home: Path) -> OwnerLocalWrites:
             AGENT,
             0,
             OriginPrincipal("operator:fixture"),
-            OperationKey("request"),
+            OperationKey("node-send-v2:65ef71b0-7228-41d7-a217-03231bdb2f94"),
             "chat",
             "request",
         )

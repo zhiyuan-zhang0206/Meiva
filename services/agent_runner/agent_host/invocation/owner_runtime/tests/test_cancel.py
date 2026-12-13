@@ -1,5 +1,6 @@
 from asyncio import CancelledError, Event, create_task
 from datetime import UTC, datetime
+from hashlib import blake2s
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -56,9 +57,15 @@ def _owner(directory: Path) -> OwnerLocalWrites:
 
 
 def _submit(writes: OwnerLocalWrites, content: str) -> int:
+    key = UUID(bytes=blake2s(content.encode(), digest_size=16).digest(), version=4)
     return writes.accept(
         InboundRequest(
-            AGENT, 0, OriginPrincipal("operator:fixture"), OperationKey(content), "chat", content
+            AGENT,
+            0,
+            OriginPrincipal("operator:fixture"),
+            OperationKey(f"node-send-v2:{key}"),
+            "chat",
+            content,
         )
     ).receipt.inbox_id
 

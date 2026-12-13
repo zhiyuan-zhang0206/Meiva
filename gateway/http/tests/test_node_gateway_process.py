@@ -12,10 +12,17 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
+from base.agents.inbox.owner_write import (
+    InboundRequest,
+    OperationKey,
+    OriginPrincipal,
+    inbox_operation_id,
+    request_digest,
+)
 from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
-from base.api_contracts.idempotency import chat_message_key, scoped_chat_message_key
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
+    CLUSTER,
     KEYS,
     OTHER_AGENT,
 )
@@ -29,8 +36,12 @@ from gateway.http.tests.node_fixture import (
     start_gateway,
     start_owner,
 )
+from gateway.http.tests.node_fixture import (
+    operator_key as _node_key,
+)
 
 _AGENT_ROUTE = f"/api/node/agents/{AGENT}"
+
 
 _RECEIPT = TypeAdapter(dict[str, object])
 
@@ -66,35 +77,25 @@ class _BeforePage(TypedDict):
 _BEFORE_PAGE = TypeAdapter(_BeforePage)
 
 
-def _seed_migrated_retry_history(database: Path, retained_key: str) -> None:
+def _seed_existing_operator_receipt(home: Path) -> None:
+    principal = OriginPrincipal(f"operator:{CLUSTER}")
+    key = OperationKey("existing-node-key")
+    request = InboundRequest(AGENT, 0, principal, key, "chat", "already committed")
+    operation = inbox_operation_id(AGENT, principal, key)
+    database = home / "state" / "agents" / str(AGENT) / "agent.db"
     with write_transaction(database, timeout_s=2, darwin=False) as conn:
-        _ = conn.execute("CREATE TABLE legacy_offline_scope (scope TEXT PRIMARY KEY) STRICT")
-        _ = conn.execute("INSERT INTO legacy_offline_scope (scope) VALUES (?)", ("a" * 64,))
-        _ = conn.execute("""
-            CREATE TABLE legacy_offline_facts (
-                source_table TEXT NOT NULL, source_key TEXT NOT NULL,
-                source_sha256 TEXT NOT NULL, disposition TEXT NOT NULL, source_json TEXT,
-                PRIMARY KEY (source_table, source_key)
-            ) STRICT, WITHOUT ROWID
-        """)
-        _ = conn.executemany(
-            "INSERT INTO legacy_offline_facts "
-            "(source_table, source_key, source_sha256, disposition, source_json) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (
-                ("agents", "[42]", "b" * 64, "imported:identity", '{"id":42}'),
-                (
-                    "inbound_messages",
-                    "[249]",
-                    "c" * 64,
-                    "blocked:inbound_claim_outcome_unknown",
-                    json.dumps({"client_message_id": retained_key, "status": "claimed"}),
-                ),
-            ),
+        _ = conn.execute(
+            "INSERT INTO owner_inbox (id, inbox_operation_id, principal, kind, content) "
+            "VALUES (1, ?, ?, 'chat', ?)",
+            (operation, principal.value, request.content),
+        )
+        _ = conn.execute(
+            "INSERT INTO owner_inbox_receipts VALUES (?, ?, 0, ?, 1, ?)",
+            (principal.value, key.value, request_digest(request), operation),
         )
 
 
-async def test_node_migrated_operator_retries_cannot_create_new_work(
+async def test_node_operator_keyspace_preserves_receipts_and_refuses_old_keys(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
@@ -122,13 +123,12 @@ async def test_node_migrated_operator_retries_cannot_create_new_work(
         roster_path = "/api/node/agents"
         async with serve_fixture(home, "owner.log", owner):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
-            prior = await _submit(web, "existing-node-key", "already committed")
-            _ = await _completed(web, prior["inbox_id"], "reply 1: already committed")
+        _seed_existing_operator_receipt(home)
+        async with serve_fixture(home, "owner.log", owner):
+            _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
+            _ = await _completed(web, 1, "reply 1: already committed")
 
         old = "node-send-v1:8daba1af-3fef-4418-886a-cb3f3331c105"
-        stored = chat_message_key(scoped_chat_message_key("user", 42, old))
-        database = home / "state" / "agents" / str(AGENT) / "agent.db"
-        _seed_migrated_retry_history(database, stored)
         async with serve_fixture(home, "owner.log", owner):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             for key in ("opaque-old-retry", old):
@@ -140,10 +140,13 @@ async def test_node_migrated_operator_retries_cannot_create_new_work(
                     "error": "legacy operator operation is fenced for reconciliation",
                     "code": "legacy_operation_fenced",
                 }
-            assert await _submit(web, "existing-node-key", "already committed") == {
-                **prior,
-                "inserted": False,
-            }
+            replay = await web.post(
+                f"{_AGENT_ROUTE}/inbox",
+                json={"operation_key": "existing-node-key", "content": "already committed"},
+            )
+            assert replay.status_code == 200
+            assert _RECEIPT.validate_json(replay.content)["inserted"] is False
+            assert _RECEIPT.validate_json(replay.content)["inbox_id"] == 1
             operation = ("send", str(AGENT), "a distinct new operation", "--source", "user")
             code, output, error = await _operator_cli(home, *operation, "--client-message-id", old)
             assert (code, output) == (1, "")
@@ -152,7 +155,7 @@ async def test_node_migrated_operator_retries_cannot_create_new_work(
             assert code == 0, error
             accepted = _RECEIPT.validate_json(output)
             new_key = str(accepted["operation_key"])
-            assert new_key.startswith("node-send-v1:") and error.endswith(f"{new_key}\n")
+            assert new_key.startswith("node-send-v2:") and error.endswith(f"{new_key}\n")
             assert accepted["inserted"] is True
             _ = await _completed(web, accepted["inbox_id"], "reply 2: a distinct new operation")
             code, output, error = await _operator_cli(
@@ -167,7 +170,7 @@ async def test_node_migrated_operator_retries_cannot_create_new_work(
 
 async def _submit(client: httpx.AsyncClient, key: str, content: str) -> dict[str, object]:
     reply = await client.post(
-        f"{_AGENT_ROUTE}/inbox", json={"operation_key": key, "content": content}
+        f"{_AGENT_ROUTE}/inbox", json={"operation_key": _node_key(key), "content": content}
     )
     assert reply.status_code == 200, reply.text
     return _RECEIPT.validate_json(reply.content)
@@ -208,7 +211,7 @@ async def _replay_and_continue(
     }
     changed = await web.post(
         f"{_AGENT_ROUTE}/inbox",
-        json={"operation_key": "second-local", "content": "different"},
+        json={"operation_key": _node_key("second-local"), "content": "different"},
     )
     assert changed.status_code == 409
     page = await web.get(f"{_AGENT_ROUTE}/timeline", params={"limit": 1})
@@ -324,7 +327,14 @@ async def _operator_cli(home: Path, *args: str) -> tuple[int, str, str]:
 
 async def _operator_send(home: Path, agent: str, content: str) -> tuple[int, str, str]:
     return await _operator_cli(
-        home, "send", agent, content, "--source", "user", "--client-message-id", "cli-operation"
+        home,
+        "send",
+        agent,
+        content,
+        "--source",
+        "user",
+        "--client-message-id",
+        _node_key("cli-operation"),
     )
 
 

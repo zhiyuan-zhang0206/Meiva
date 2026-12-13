@@ -6,7 +6,7 @@ import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
-from hashlib import sha256
+from hashlib import blake2s, sha256
 from importlib.resources import files
 from pathlib import Path
 from typing import BinaryIO
@@ -22,6 +22,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     import_publications,
     latest_publication_id,
 )
+from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.cluster.authority.peer_contract.legacy_aliases import legacy_alias_payload
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
@@ -43,6 +44,11 @@ OWNER_TOKEN = "owner-fixture-token-owner-fixture-token"  # noqa: S105
 GATEWAY_TOKEN = "gateway-fixture-token-gateway-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
 _ALIAS_CUT = "1" * 64
+
+
+def operator_key(label: str) -> str:
+    identifier = UUID(bytes=blake2s(label.encode(), digest_size=16).digest(), version=4)
+    return f"{NODE_SEND_OPERATION_PREFIX}{identifier}"
 
 
 def _claude_executable(home: Path) -> Path:
@@ -70,6 +76,7 @@ def configure_node(
     blocked_history_alias: int = 28,
     sdk_peer_port: int | None = None,
     legacy_aliases: bool = False,
+    birth: bool = False,
 ) -> Path:
     workspace = home / "workspace"
     provider_home = home / "claude-config"
@@ -80,7 +87,11 @@ def configure_node(
         _ = file.write_text(token, encoding="ascii")
         file.chmod(0o600)
     membership = signed_membership()
-    placement = signed_origin()
+    placement = (
+        signed_link(index=0, owner="mini", kind=LinkKind.BIRTH, previous=None, signer="mini")
+        if birth
+        else signed_origin()
+    )
     config = home / "owner.json"
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
     if legacy_aliases:
