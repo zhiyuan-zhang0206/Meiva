@@ -52,13 +52,7 @@ from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .cluster_read import ClusterReadPeer, LocalClusterProjection, cluster_read_peer
-from .config import (
-    AgentConfig,
-    ManagedBirthFacts,
-    NodeConfig,
-    PeerConfig,
-    read_node_key,
-)
+from .config import AgentConfig, ManagedBirthFacts, NodeConfig, PeerConfig
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .peer.cluster_read import CLUSTER_READ_PEER_PATH, MAX_CLUSTER_READ_REQUEST_BYTES
 from .peer.endpoint import peer_endpoint, resolve_peer_endpoint
@@ -255,6 +249,7 @@ async def serve_owner(
             writes,
             home,
             grants=grants,
+            owner_uid=process.euid,
             wake_outbox=outbox.wake,
             cluster_read=cluster_read,
             nonce=process.read_nonce,
@@ -697,13 +692,16 @@ async def _start_peer(
     home: Path,
     *,
     grants: Mapping[str, MachineScheduleGrant],
+    owner_uid: int,
     wake_outbox: Callable[[UUID], None],
     cluster_read: LocalClusterProjection | None = None,
     nonce: Callable[[], str] | None = None,
 ) -> _PeerWorker | None:
     if peer is None:
         return None
-    signer = Ed25519PrivateKey.from_private_bytes(read_node_key(peer.node_key_file, home=home))
+    signer = Ed25519PrivateKey.from_private_bytes(
+        peer.read_enrolled_key(home=home, owner_uid=owner_uid)
+    )
     if signer.public_key().public_bytes_raw() != trust.require_active(writes.node.local_node):
         raise ValueError("node private key does not match the node's enrolled public key")
     endpoints = {node: peer_endpoint(url, peer) for node, url in peer.endpoints.items()}

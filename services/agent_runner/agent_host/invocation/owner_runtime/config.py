@@ -290,8 +290,14 @@ class PeerConfig(StrictJSON):
     host: str = "127.0.0.1"
     port: Port
     node_key_file: Path
+    node_key_home: Path | None = None
     endpoints: dict[str, str]
     protected_peer_network: IPv4Network | IPv6Network | None = None
+
+    def read_enrolled_key(self, *, home: Path, owner_uid: int) -> bytes:
+        return read_node_key(
+            self.node_key_file, home=home, key_home=self.node_key_home, owner_uid=owner_uid
+        )
 
     def admits_plaintext(self, address: IPv4Address | IPv6Address) -> bool:
         network = self.protected_peer_network
@@ -497,11 +503,41 @@ def read_local_token(path: Path, *, home: Path) -> str:
     return token
 
 
-def read_node_key(path: Path, *, home: Path) -> bytes:
-    key = _read_private_file(path, home=home).decode("ascii").strip()
+def read_node_key(
+    path: Path,
+    *,
+    home: Path,
+    key_home: Path | None = None,
+    owner_uid: int | None = None,
+) -> bytes:
+    if key_home is None:
+        raw = _read_private_file(path, home=home)
+    else:
+        raw = _read_enrolled_node_key(path, home=home, key_home=key_home, owner_uid=owner_uid)
+    key = raw.decode("ascii").strip()
     if re.fullmatch(r"[0-9a-f]{64}", key) is None:
         raise ValueError("node key file must contain 32 bytes as lowercase hexadecimal")
     return bytes.fromhex(key)
+
+
+def _read_enrolled_node_key(
+    path: Path, *, home: Path, key_home: Path, owner_uid: int | None
+) -> bytes:
+    directory = require_directory(key_home)
+    info = directory.stat()
+    if (
+        owner_uid is None
+        or directory != key_home
+        or directory.is_relative_to(home)
+        or home.is_relative_to(directory)
+        or info.st_uid != owner_uid
+        or stat.S_IMODE(info.st_mode) != 0o700
+        or path != directory / "node-key.hex"
+    ):
+        raise ValueError("enrolled node key requires a separate private custody directory")
+    return _read_private_file(
+        path, home=directory, max_bytes=65, owner_uid=owner_uid, exact_mode=0o600
+    )
 
 
 def read_schedule_secret_env(path: Path, *, home: Path, owner_uid: int) -> dict[str, str]:
@@ -554,7 +590,12 @@ def _file_in_home(path: Path, home: Path) -> Path:
 
 
 def _read_private_file(
-    path: Path, *, home: Path, max_bytes: int = 1024, owner_uid: int | None = None
+    path: Path,
+    *,
+    home: Path,
+    max_bytes: int = 1024,
+    owner_uid: int | None = None,
+    exact_mode: int | None = None,
 ) -> bytes:
     source = _file_in_home(path, home)
     fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -562,6 +603,8 @@ def _read_private_file(
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
             raise ValueError(f"credential file must be private to its owner: {path}")
+        if exact_mode is not None and stat.S_IMODE(info.st_mode) != exact_mode:
+            raise ValueError(f"credential file must have its configured private mode: {path}")
         if owner_uid is not None and info.st_uid != owner_uid:
             raise ValueError(f"credential file must belong to the node process user: {path}")
         data = handle.read(max_bytes + 1)

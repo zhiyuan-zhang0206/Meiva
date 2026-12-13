@@ -555,6 +555,14 @@ hex and is owner-only inside the node home. Its public key must match the signed
 membership. Each `endpoints` key is a node ID, and its value is that node's
 peer listener base HTTP(S) URL.
 
+To reuse an existing enrollment after moving the node state, set
+`peer.node_key_home` to its existing absolute, canonical custody directory.
+The custody directory is separate from the node home, belongs to the daemon
+user, and has mode `0700`. Set `peer.node_key_file` to that directory's
+`node-key.hex` regular, nonsymlinked file with mode `0600`. The daemon checks
+the file owner and validates its public key against the current enrolled node
+before starting its peer listener.
+
 For direct peer HTTP, set `protected_peer_network` to the protected segment's
 CIDR and set `host` to this node's specific address on that segment. DNS
 endpoints resolve at send time. The sender connects to an approved address

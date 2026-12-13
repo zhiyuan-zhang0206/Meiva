@@ -426,8 +426,10 @@ async def _await_marker(work: Path, marker: str) -> None:
     pytest.fail(f"schedule child did not write {marker}")
 
 
+@pytest.mark.parametrize("retained_enrollment", [False, True])
 async def test_schedule_sdk_uses_complete_signed_cluster_or_refuses(
     unused_tcp_port_factory: Callable[[], int],
+    retained_enrollment: bool,
 ) -> None:
     with TemporaryDirectory(prefix="mh-csdk.", dir="/tmp") as directory:
         root = Path(directory).resolve()
@@ -436,6 +438,16 @@ async def test_schedule_sdk_uses_complete_signed_cluster_or_refuses(
         }
         one, one_config = _configure(root, "mini", ports)
         two, two_config = _configure(root, "air", ports)
+        if retained_enrollment:
+            custody = root / "air-enrollment"
+            custody.mkdir(mode=0o700)
+            key = custody / "node-key.hex"
+            (two / "node-key").rename(key)
+            profile = NodeConfig.model_validate_json(two_config.read_bytes())
+            assert profile.peer is not None
+            profile.peer.node_key_home = custody
+            profile.peer.node_key_file = key
+            _ = two_config.write_text(profile.model_dump_json())
         work = root / "mini-workspace" / str(_CALLER)
         async with (
             _owner(two, two_config, ports["air"][1]) as remote,
