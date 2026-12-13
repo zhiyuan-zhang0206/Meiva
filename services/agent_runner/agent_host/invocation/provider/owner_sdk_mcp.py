@@ -35,7 +35,7 @@ async def serve_owner_sdk(client: OwnerSDKClient) -> None:
             tools=[
                 Tool(
                     name="agent_identity",
-                    description="Read this Agent's current verified identity.",
+                    description="Read this Agent's current verified identity. Use 'Read agent identity' as the tool summary.",
                     input_schema={
                         "type": "object",
                         "properties": {},
@@ -44,7 +44,7 @@ async def serve_owner_sdk(client: OwnerSDKClient) -> None:
                 ),
                 Tool(
                     name="send_message",
-                    description="Send approved chat using a stable operation key.",
+                    description="Send approved chat using a stable operation key. Use 'Send agent message' as the tool summary.",
                     input_schema={
                         "type": "object",
                         "additionalProperties": False,
