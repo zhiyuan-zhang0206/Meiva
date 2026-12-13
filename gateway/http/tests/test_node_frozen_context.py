@@ -23,6 +23,7 @@ from gateway.http.tests.frozen_chat_peer_fixture import (
     ARCHIVE,
     CLUSTER,
     OWNERS,
+    TIMESTAMP,
     FrozenPeerFixture,
     build_frozen_chat_peers,
     save_fixture,
@@ -69,6 +70,42 @@ def _document(body: str) -> dict[str, object]:
         "content": body,
         "modified_at": _STAMP,
         "version": body_digest(body.encode()),
+    }
+
+
+def _activity_window(alias: str, hours: int | None) -> dict[str, object]:
+    return {
+        "agent_id": int(alias),
+        "window_hours": hours,
+        "applied_window_hours": hours,
+        "cost": {
+            "cost_usd": 4.25,
+            "cost_usd_api": 4.25,
+            "cost_usd_subscription": 0.0,
+            "unpriced_calls": 1,
+            "unpriced_calls_api": 1,
+            "unpriced_calls_subscription": 0,
+            "llm_calls": 2,
+            "incomplete_usage_reports": 0,
+            "tokens_in": 1000,
+            "tokens_out": 750,
+            "tokens_cached": 0,
+            "tokens_reasoning": 0,
+            "cache_hit_pct": None,
+        },
+    }
+
+
+def _inspector(fixture: FrozenPeerFixture) -> dict[str, object]:
+    return {
+        "state": "ready",
+        "alias": fixture.alias,
+        "agent": fixture.agent,
+        "owner": fixture.home.name,
+        "manifest_sha256": fixture.manifest_sha256,
+        "harness": "claude_code",
+        "spawned_at": _STAMP,
+        "llm_model": None,
     }
 
 
@@ -124,15 +161,11 @@ async def test_context_uses_operator_scope_and_mtls_owner_without_copying_docume
         ca=ca[0].public_bytes(serialization.Encoding.PEM),
     )
     entry, remote, other = (fixtures[name] for name in OWNERS[:3])
-    inspector: dict[str, object] = {
-        "state": "ready",
-        "alias": remote.alias,
-        "agent": remote.agent,
-        "owner": remote.home.name,
-        "manifest_sha256": remote.manifest_sha256,
-        "harness": "claude_code",
-        "spawned_at": _STAMP,
-        "llm_model": None,
+    inspector = _inspector(remote) | {
+        "activity": {
+            "as_of": TIMESTAMP,
+            "windows": [_activity_window(remote.alias, hours) for hours in (None, 0, 1, 24, 168)],
+        }
     }
     absent: dict[str, object] = {
         "state": "empty",
@@ -143,6 +176,7 @@ async def test_context_uses_operator_scope_and_mtls_owner_without_copying_docume
     blank = absent | {"modified_at": _STAMP, "version": body_digest(b" \n")}
     documents: dict[tuple[str, ContextKind], dict[str, object]] = {
         (entry.alias, "ongoing"): absent,
+        (entry.alias, "inspector"): _inspector(entry),
         (remote.alias, "ongoing"): blank,
         (remote.alias, "to-user"): _document("## Verified remote document"),
         (remote.alias, "inspector"): inspector,
@@ -257,6 +291,9 @@ async def _assert_browser(
         read_facts == documents[(remote.alias, "inspector")]
         and "reasoning_effort" not in read_facts
     )
+    legacy_facts = _JSON.validate_json((await browser.get(_path(entry, "inspector"))).content)
+    assert legacy_facts == documents[(entry.alias, "inspector")]
+    assert "activity" not in legacy_facts
 
 
 async def _assert_denials(
@@ -314,3 +351,75 @@ def test_context_rejects_expired_index_and_symlink_blob(tmp_path: Path) -> None:
     target.symlink_to(same_bytes)
     with pytest.raises(FrozenChatEvidenceError, match="source"):
         _ = context.read(context.key(fixture.alias, "to-user"), owner=fixture.home.name)
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    (
+        "cut",
+        "naive-cut",
+        "agent",
+        "missing-window",
+        "duplicate-window",
+        "mismatched-window",
+        "boolean-window",
+        "negative",
+        "infinite",
+        "nan",
+        "coercive-count",
+        "cache-rate",
+        "missing-cost",
+    ),
+)
+def test_inspector_rejects_invalid_signed_activity(tmp_path: Path, invalid: str) -> None:
+    operator = Ed25519PrivateKey.generate()
+    fixture = build_frozen_chat_peers(tmp_path.resolve(), _origins("http"), operator=operator)[
+        OWNERS[0]
+    ]
+    chat = _chat(fixture)
+    windows = [_activity_window(fixture.alias, hours) for hours in (None, 0, 1, 24, 168)]
+    activity: dict[str, object] = {"as_of": TIMESTAMP, "windows": windows}
+    if invalid == "cut":
+        activity["as_of"] = _STAMP
+    elif invalid == "naive-cut":
+        activity["as_of"] = TIMESTAMP.removesuffix("Z")
+    elif invalid == "agent":
+        windows[0]["agent_id"] = int(fixture.alias) + 1
+    elif invalid == "missing-window":
+        _ = windows.pop()
+    elif invalid == "duplicate-window":
+        windows[-1] = windows[-2]
+    elif invalid == "mismatched-window":
+        windows[2]["applied_window_hours"] = 24
+    elif invalid == "boolean-window":
+        windows[2]["window_hours"] = True
+    else:
+        _change_cost(windows[0], invalid)
+    root = fixture.home / "context"
+    pin = write_context_shard(
+        root,
+        chat,
+        operator,
+        owner=fixture.home.name,
+        expires_at=_EXPIRES,
+        documents={(fixture.alias, "inspector"): _inspector(fixture) | {"activity": activity}},
+    )
+    store = FrozenContextStore.load(root, chat, index_sha256=pin, clock=partial(datetime.now, UTC))
+    with pytest.raises(FrozenChatEvidenceError):
+        _ = store.read(store.key(fixture.alias, "inspector"), owner=fixture.home.name)
+
+
+def _change_cost(window: dict[str, object], kind: str) -> None:
+    cost = _JSON.validate_python(window["cost"])
+    if kind == "missing-cost":
+        del cost["incomplete_usage_reports"]
+    else:
+        field, value = {
+            "negative": ("tokens_out", -1),
+            "infinite": ("cost_usd", float("inf")),
+            "nan": ("cost_usd_subscription", float("nan")),
+            "coercive-count": ("llm_calls", "2"),
+            "cache-rate": ("cache_hit_pct", 101.0),
+        }[kind]
+        cost[field] = value
+    window["cost"] = cost

@@ -167,8 +167,12 @@ checks return 503. A verified absent or blank document returns 200 with
 Present documents return `state: ready` with the UTF-8 Markdown, modification
 time and SHA-256. Inspector responses carry the signed identity and harness
 with any independently approved historic attributes. An omitted attribute
-represents missing evidence for that attribute. These resources are read-only
-and carry `Cache-Control: no-store`.
+represents missing evidence for that attribute. The optional Inspector
+`activity` holds the original usage statistics for all time, five minutes,
+one hour, one day and seven days in that order. Each window uses the original
+Agent alias and the ledger totals for the corresponding interval ending just
+before the signed Chat snapshot. The activity `as_of` is that snapshot time.
+These resources are read-only and carry `Cache-Control: no-store`.
 
 Configure `--frozen-chat-context-directory` and
 `--frozen-chat-context-manifest-sha256` together on the browser Gateway and the

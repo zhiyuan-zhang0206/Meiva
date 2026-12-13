@@ -17,6 +17,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PositiveInt,
     TypeAdapter,
     model_validator,
 )
@@ -29,6 +30,7 @@ from gateway.http.frozen_chat import (
     FrozenChatStore,
     read_frozen_chat_child,
 )
+from gateway.schemas.stats import AgentCost, StatsWindowHours
 
 MAX_CONTEXT_BLOB_BYTES: Final = 2 << 20
 _MAX_DOCUMENT_BYTES: Final = 256 << 10
@@ -91,6 +93,49 @@ class _Document(_Wire):
         return self
 
 
+_FROZEN_ACTIVITY_WINDOWS = (
+    None,
+    StatsWindowHours.M5,
+    StatsWindowHours.H1,
+    StatsWindowHours.H24,
+    StatsWindowHours.D7,
+)
+
+
+class _ActivityCost(AgentCost):
+    model_config = ConfigDict(
+        frozen=True, strict=True, extra="forbid", hide_input_in_errors=True, allow_inf_nan=False
+    )
+
+    @model_validator(mode="after")
+    def require_all_ledger_fields(self) -> Self:
+        if "incomplete_usage_reports" not in self.model_fields_set:
+            raise ValueError("Frozen Activity requires the original incomplete usage count")
+        return self
+
+
+class _ActivityWindow(_Wire):
+    agent_id: PositiveInt
+    window_hours: int | None
+    applied_window_hours: int | None
+    cost: _ActivityCost
+
+
+class _Activity(_Wire):
+    as_of: AwareDatetime
+    windows: tuple[_ActivityWindow, ...]
+
+    @model_validator(mode="after")
+    def require_all_windows(self) -> Self:
+        if (
+            tuple(window.window_hours for window in self.windows) != _FROZEN_ACTIVITY_WINDOWS
+            or tuple(window.applied_window_hours for window in self.windows)
+            != _FROZEN_ACTIVITY_WINDOWS
+        ):
+            raise ValueError("Frozen Activity requires the five approved windows in order")
+        return self
+
+
 class _Inspector(_Wire):
     state: Literal["ready"]
     alias: ContextAlias
@@ -103,6 +148,7 @@ class _Inspector(_Wire):
     spawned_at: AwareDatetime | None = None
     llm_model: str | None = None
     reasoning_effort: str | None = None
+    activity: _Activity | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +280,13 @@ class FrozenContextStore:
             and facts.original_machine != agent.original_machine
         ):
             raise FrozenChatEvidenceError("Frozen Chat Inspector facts differ from its roster")
+        if facts.activity is not None and (
+            facts.activity.as_of != self.chat.manifest.snapshot_at
+            or any(window.agent_id != int(key.alias) for window in facts.activity.windows)
+        ):
+            raise FrozenChatEvidenceError(
+                "Frozen Chat Activity differs from the approved Agent or cut"
+            )
         return facts
 
 

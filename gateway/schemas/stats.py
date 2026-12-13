@@ -1,9 +1,7 @@
-"""The stats window vocabulary shared by the dashboard, inspector, and fleet
-reads: the whitelisted `?hours=` values and their resolution to a duration.
-"""
-
 from datetime import timedelta
 from enum import IntEnum
+
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
 
 
 # meiva:note
@@ -25,3 +23,36 @@ class StatsWindowHours(IntEnum):
 def window_delta(hours: StatsWindowHours) -> timedelta:
     """Resolve the `?hours=` wire value to its actual aggregation duration."""
     return timedelta(minutes=5) if hours == StatsWindowHours.M5 else timedelta(hours=int(hours))
+
+
+class AgentCost(BaseModel):
+    """Usage-time price and reported tokens for one agent over the requested window."""
+
+    model_config = ConfigDict(frozen=True)
+
+    cost_usd: float = Field(ge=0)
+    cost_usd_api: float = Field(
+        ge=0, description="API calls valued at their usage-time USD list prices."
+    )
+    cost_usd_subscription: float = Field(
+        ge=0,
+        description=(
+            "List value the calls a subscription covered would have cost; not money owed."
+        ),
+    )
+    unpriced_calls: NonNegativeInt
+    unpriced_calls_api: NonNegativeInt = Field(
+        description="Metered calls with no usage-time price snapshot; they contribute 0."
+    )
+    unpriced_calls_subscription: NonNegativeInt = Field(
+        description=(
+            "Subscription-covered calls with no usage-time price snapshot; they contribute 0."
+        ),
+    )
+    llm_calls: NonNegativeInt
+    incomplete_usage_reports: NonNegativeInt = 0
+    tokens_in: NonNegativeInt
+    tokens_out: NonNegativeInt
+    tokens_cached: NonNegativeInt
+    tokens_reasoning: NonNegativeInt
+    cache_hit_pct: float | None = Field(ge=0, le=100)

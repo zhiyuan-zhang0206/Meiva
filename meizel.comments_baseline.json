@@ -2116,7 +2116,7 @@
   "gateway/inspect/_metrics.py": 2,
   "gateway/inspect/neighbors.py": 12,
   "gateway/inspect/router.py": 13,
-  "gateway/inspect/schemas.py": 13,
+  "gateway/inspect/schemas.py": 12,
   "gateway/inspect/tests/rows.py": 2,
   "gateway/inspect/tests/test_liveness_contract.py": 4,
   "gateway/lgtm/backend_failure.py": 2,

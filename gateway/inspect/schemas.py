@@ -14,40 +14,7 @@ from base.agents.observation.evidence import AgentObservation
 from base.agents.observation.roster import MeivaWorker
 from base.api_contracts.agent_contract import Harness, LivenessState
 from gateway.schemas.placement import PlacementStatus
-from gateway.schemas.stats import StatsWindowHours
-
-
-class AgentCost(BaseModel):
-    """Usage-time price and reported tokens for one agent over the requested window."""
-
-    model_config = ConfigDict(frozen=True)
-
-    cost_usd: float = Field(ge=0)
-    cost_usd_api: float = Field(
-        ge=0, description="API calls valued at their usage-time USD list prices."
-    )
-    cost_usd_subscription: float = Field(
-        ge=0,
-        description=(
-            "List value the calls a subscription covered would have cost; not money owed."
-        ),
-    )
-    unpriced_calls: NonNegativeInt
-    unpriced_calls_api: NonNegativeInt = Field(
-        description="Metered calls with no usage-time price snapshot; they contribute 0."
-    )
-    unpriced_calls_subscription: NonNegativeInt = Field(
-        description=(
-            "Subscription-covered calls with no usage-time price snapshot; they contribute 0."
-        ),
-    )
-    llm_calls: NonNegativeInt
-    incomplete_usage_reports: NonNegativeInt = 0
-    tokens_in: NonNegativeInt
-    tokens_out: NonNegativeInt
-    tokens_cached: NonNegativeInt
-    tokens_reasoning: NonNegativeInt
-    cache_hit_pct: float | None = Field(ge=0, le=100)
+from gateway.schemas.stats import AgentCost, StatsWindowHours
 
 
 class InspectorScheduleInfo(BaseModel):
