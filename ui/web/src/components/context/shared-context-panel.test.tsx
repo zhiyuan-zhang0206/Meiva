@@ -479,7 +479,8 @@ it("switches the archived panel from Ongoing to an authorized Inspector and back
     expect(screen.queryByText("Liveness")).toBeNull();
 
     fireEvent.click(open);
-    expect(screen.getByRole("tab", { name: "Ongoing", selected: true })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^Ongoing\b/, selected: true })).toBeTruthy();
+    expect(await screen.findByText("Ongoing fixture")).toBeTruthy();
     expect(fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
     expect(fetch.mock.calls.filter(([path]) => path.includes("/context/inspector?")).map(([path]) => path))
       .toEqual([`/api/node/chat/agents/405/context/inspector?manifest_sha256=${pin}`]);
