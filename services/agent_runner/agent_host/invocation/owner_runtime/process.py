@@ -35,7 +35,10 @@ from services.agent_runner.agent_host.invocation.external.owner_agy_background i
 )
 from services.agent_runner.agent_host.invocation.external.owner_harness import OwnerHarnessAdapter
 from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
-from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_local import (
+    OwnerLocalWrites,
+    machine_schedule_principal,
+)
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
@@ -54,7 +57,6 @@ from .config import (
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .provision import ProvisionedNode, provision
 from .routes import LocalRoutes
-from .schedule_wakes import machine_schedule_principal
 from .schedules import ScheduleLaunch, start_schedule_tasks
 
 _log = logging.getLogger(__name__)
@@ -198,9 +200,9 @@ async def serve_owner(
     async with AsyncExitStack() as serving:
         peer = await _start_peer(serving, config.peer, provisioned.trust, writes, home)
         delivery = None if peer is None else peer.delivery
-        harness, agy_background = await _start_harness(
-            serving, process, writes, delivery, home, harness_configs, aliases=provisioned.aliases
-        )
+        sdk = await _start_sdk(serving, process, writes, delivery, home, provisioned.aliases)
+        harness, agy_background = _harness_runner(process, writes, harness_configs, sdk)
+        _ = await serving.enter_async_context(harness.resident_scope())
         turns, provider_roster = _owner_turns(
             writes, process, home, harness_configs, active, harness
         )
@@ -239,6 +241,7 @@ async def serve_owner(
                 {agent: harness.workspace for agent, harness in harness_configs.items()},
                 stop,
                 delivery=delivery,
+                sdk=sdk,
             )
             for agent in active:
                 _ = tasks.create_task(
@@ -258,30 +261,30 @@ async def serve_owner(
                 signal.set()
 
 
-async def _start_harness(
+async def _start_sdk(
     serving: AsyncExitStack,
     process: OwnerProcess,
     writes: OwnerLocalWrites,
     delivery: AgentMessageDelivery | None,
     home: Path,
-    configs: Mapping[UUID, OwnerHarnessConfig],
-    *,
     aliases: LegacyAgentAliases | None,
-) -> tuple[OwnerHarnessAdapter, OwnerAgyBackground]:
-    sdk = None
-    if process.config.enable_sdk:
-        authority = OwnerSDKServer(
-            owner_sdk_socket_path(home, serving),
-            process.schedules.interpreter,
-            process.pid,
-            writes,
-            delivery,
-            aliases,
-        )
-        sdk = await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
-    harness, background = _harness_runner(process, writes, configs, sdk)
-    _ = await serving.enter_async_context(harness.resident_scope())
-    return harness, background
+) -> OwnerSDKServer | None:
+    targets = process.config.approved_schedule_targets()
+    if not (process.config.enable_sdk or targets):
+        return None
+    if targets and (
+        aliases is None or any(aliases.by_alias.get(item.alias) != item.agent for item in targets)
+    ):
+        raise ValueError("schedule message target differs from the verified legacy alias")
+    authority = OwnerSDKServer(
+        owner_sdk_socket_path(home, serving),
+        process.schedules.interpreter,
+        process.pid,
+        writes,
+        delivery,
+        aliases,
+    )
+    return await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
 
 
 def _harness_runner(
@@ -304,7 +307,7 @@ def _harness_runner(
         timeout_seconds=process.config.turn_timeout_s,
         clock=process.clock,
         background=background,
-        register_tools=None if sdk is None else sdk.tools,
+        register_tools=sdk.tools if sdk is not None and process.config.enable_sdk else None,
     ), background
 
 

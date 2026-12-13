@@ -6,7 +6,6 @@ from base.agents.inbox.owner_write import (
     InboundRequest,
     NotCurrentOwnerError,
     OperationKey,
-    OriginPrincipal,
     PrincipalNotAuthorizedError,
     StaleOwnerRouteError,
     UnprovenFutureRouteError,
@@ -15,7 +14,10 @@ from base.cluster.authority.peer_contract.trust import body_digest, canonical_js
 from base.daemon.schedules.occurrence import OccurrenceKey
 from base.daemon.schedules.owner_definition import ScheduleWake
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
-from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_local import (
+    OwnerLocalWrites,
+    machine_schedule_principal,
+)
 from services.wake.schedule_manager.owner_local import OwnerScheduleConfigurationError
 
 _REFUSED = (
@@ -26,10 +28,6 @@ _REFUSED = (
     UnprovenFutureRouteError,
     ValueError,
 )
-
-
-def machine_schedule_principal(node: str) -> OriginPrincipal:
-    return OriginPrincipal(f"machine-schedule:{node}")
 
 
 def _operation_key(scope: str, occurrence: OccurrenceKey) -> OperationKey:

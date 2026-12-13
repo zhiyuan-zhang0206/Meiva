@@ -3,17 +3,18 @@ from __future__ import annotations
 import os
 import re
 import stat
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from pathlib import Path
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
 from base.cluster.authority.peer_contract.wire import decode_placement_link
 
@@ -43,6 +44,26 @@ class SignedDocument(StrictJSON):
 class LegacyAliasConfig(StrictJSON):
     source_sha256: HexKey
     document: SignedDocument
+
+
+class ScheduleMessageTarget(StrictJSON):
+    alias: LegacyAgentAlias
+    agent: UUID7
+
+
+type ScheduleMessageTargets = dict[
+    ScheduleID, Annotated[list[ScheduleMessageTarget], Field(min_length=1)]
+]
+
+
+def _validate_schedule_targets(
+    targets: ScheduleMessageTargets, approved: Mapping[str, str]
+) -> None:
+    if not targets.keys() <= approved.keys():
+        raise ValueError("schedule message targets require an approved script")
+    for entries in targets.values():
+        if len({entry.alias for entry in entries}) != len(entries):
+            raise ValueError("schedule message targets repeat an Agent alias")
 
 
 class RouteConfig(StrictJSON):
@@ -76,9 +97,11 @@ class AgentConfig(RouteConfig):
     migration_references_sha256: HexKey | None = None
     enable_schedules: bool = False
     schedule_script_digests: dict[ScheduleID, HexKey] = Field(default_factory=dict)
+    schedule_message_targets: ScheduleMessageTargets = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_provider_home(self) -> Self:
+        _validate_schedule_targets(self.schedule_message_targets, self.schedule_script_digests)
         if self.claude_config_dir is not None and (
             self.harness is not Harness.CLAUDE_CODE or self.provider_home is not None
         ):
@@ -99,6 +122,7 @@ class AgentConfig(RouteConfig):
                 or self.migration_receipt_sha256 is not None
                 or self.enable_schedules
                 or self.schedule_script_digests
+                or self.schedule_message_targets
             ):
                 raise ValueError(
                     "Native prefix profile supports a local birth without imported state or schedules"
@@ -140,11 +164,13 @@ class MachineSchedulesConfig(StrictJSON):
     node_key_file: Path
     script_digests: Annotated[dict[ScheduleID, HexKey], Field(min_length=1)]
     secret_env_files: dict[ScheduleID, Path] = Field(default_factory=dict)
+    schedule_message_targets: ScheduleMessageTargets = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def validate_secret_scope(self) -> Self:
+    def validate_schedule_scope(self) -> Self:
         if not self.secret_env_files.keys() <= self.script_digests.keys():
             raise ValueError("secret files require an approved machine schedule")
+        _validate_schedule_targets(self.schedule_message_targets, self.script_digests)
         return self
 
 
@@ -171,8 +197,25 @@ class NodeConfig(StrictJSON):
     poll_s: PositiveSeconds = 1.0
     turn_timeout_s: PositiveSeconds = 300.0
 
+    def approved_schedule_targets(self) -> tuple[ScheduleMessageTarget, ...]:
+        bindings = [entry.schedule_message_targets for entry in self.agents]
+        if self.machine_schedules is not None:
+            bindings.append(self.machine_schedules.schedule_message_targets)
+        return tuple(
+            target
+            for by_schedule in bindings
+            for targets in by_schedule.values()
+            for target in targets
+        )
+
     @model_validator(mode="after")
     def validate_roster(self) -> Self:
+        targets = self.approved_schedule_targets()
+        if targets and self.legacy_aliases is None:
+            raise ValueError("schedule message targets require verified legacy aliases")
+        local = {entry.agent for entry in self.agents}
+        if any(target.agent not in local for target in targets):
+            raise ValueError("schedule message targets require a configured local Agent")
         ids = [parse_agent_uuid(entry.agent) for entry in (*self.agents, *self.routes)]
         if len(set(ids)) != len(ids):
             raise ValueError("agent IDs in agents and routes must be unique")

@@ -1,13 +1,16 @@
 import asyncio
 import os
 import stat
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, Generator, Iterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
+from itertools import count
 from pathlib import Path
 from sqlite3 import Connection, Error
 from tempfile import TemporaryDirectory
+from threading import Lock
+from uuid import UUID
 
 import psutil
 
@@ -23,9 +26,15 @@ from base.agents.incarnation.owner_sdk import (
     CallerIdentity,
     IdentifyCaller,
     OwnerSDKRefusal,
+    OwnerSDKResult,
+    ReservedScheduleCall,
+    ReserveScheduleCall,
     SendAccepted,
+    SendFromSchedule,
 )
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
+from base.daemon.schedules.occurrence import OccurrenceKey
 from base.host.boundary.untyped import object_of
 from base.native_process.ownership import OwnedProcess
 from base.native_process.root_control.client import RootClientError, UnixPeerSocket, peer_pid
@@ -59,6 +68,20 @@ class _Launch:
             raise _UnverifiedCallerError("Provider turn has a stop request")
 
 
+@dataclass(frozen=True, slots=True)
+class ScheduleProcess:
+    process: OwnedProcess
+    owner: UUID | str
+    slot: OccurrenceKey
+    generation: int
+    targets: Mapping[int, UUID]
+    ordinals: Iterator[int] = field(default_factory=lambda: count(1))
+    calls: dict[tuple[int, str, int | float, int], tuple[UUID, str | None]] = field(
+        default_factory=dict
+    )
+    lock: Lock = field(default_factory=Lock)
+
+
 class OwnerSDKServer:
     def __init__(
         self,
@@ -75,7 +98,7 @@ class OwnerSDKServer:
         self._writes = writes
         self._delivery = delivery
         self._aliases = aliases
-        self._launched: dict[int, _Launch] = {}
+        self._launched: dict[int, _Launch | ScheduleProcess] = {}
 
     def tools(self, turn: OwnerTurnInput, config: OwnerHarnessConfig) -> OwnerToolLaunch:
         return OwnerToolLaunch(
@@ -86,22 +109,42 @@ class OwnerSDKServer:
     def _register(
         self, turn: OwnerTurnInput, workspace: Path, cli_pid: int | None
     ) -> Generator[None]:
-        if cli_pid is None or cli_pid in self._launched:
-            raise _UnverifiedCallerError("Provider did not expose a distinct local process")
-        process = psutil.Process(cli_pid)
-        provider = OwnedProcess.capture(process)
+        provider = self._child_identity(cli_pid)
+        self._launched[provider.pid] = _Launch(provider, turn, workspace)
+        try:
+            yield
+        finally:
+            del self._launched[provider.pid]
+
+    def _child_identity(self, pid: int | None) -> OwnedProcess:
+        if pid is None or pid in self._launched:
+            raise _UnverifiedCallerError("SDK caller has no distinct local process")
+        process = psutil.Process(pid)
+        owned = OwnedProcess.capture(process)
         if not any(
             parent.pid == self._owner.pid and self._owner.birth_matches(parent)
             for parent in process.parents()
         ):
-            raise _UnverifiedCallerError("Provider process is outside this owner")
-        self._launched[cli_pid] = _Launch(provider, turn, workspace)
+            raise _UnverifiedCallerError("SDK process is outside this owner")
+        return owned
+
+    @contextmanager
+    def schedule(
+        self,
+        owner: UUID | str,
+        slot: OccurrenceKey,
+        generation: int,
+        pid: int,
+        targets: Mapping[int, UUID],
+    ) -> Generator[None]:
+        process = self._child_identity(pid)
+        self._launched[pid] = ScheduleProcess(process, owner, slot, generation, targets)
         try:
             yield
         finally:
-            del self._launched[cli_pid]
+            del self._launched[pid]
 
-    def _authenticate(self, peer: OwnedProcess) -> _Launch:
+    def _authenticate(self, peer: OwnedProcess) -> _Launch | ScheduleProcess:
         process = psutil.Process(peer.pid)
         if not peer.birth_matches(process):
             raise _UnverifiedCallerError("Peer identity changed during the request")
@@ -109,12 +152,20 @@ class OwnerSDKServer:
             launch = self._launched.get(candidate.pid)
             if launch is not None and launch.process.birth_matches(candidate):
                 return launch
-        raise _UnverifiedCallerError("Peer has no live provider registration")
+        raise _UnverifiedCallerError("Peer has no live SDK registration")
 
     def _dispatch(
-        self, launch: _Launch, line: bytes
-    ) -> CallerIdentity | SendAccepted | OwnerSDKRefusal:
+        self, launch: _Launch | ScheduleProcess, peer: OwnedProcess, line: bytes
+    ) -> OwnerSDKResult | OwnerSDKRefusal:
         request = OWNER_SDK_REQUEST.validate_json(line)
+        if isinstance(launch, ScheduleProcess):
+            if isinstance(request, ReserveScheduleCall):
+                return self._reserve_schedule(launch, peer, request.target)
+            if isinstance(request, SendFromSchedule):
+                return self._send_schedule(launch, peer, request)
+            return OwnerSDKRefusal(reason="unauthorized")
+        if isinstance(request, (ReserveScheduleCall, SendFromSchedule)):
+            return OwnerSDKRefusal(reason="unauthorized")
         agent = launch.turn.inbound.receipt.agent
         if isinstance(request, IdentifyCaller):
             self._require_active(launch)
@@ -138,6 +189,65 @@ class OwnerSDKServer:
         )
         return SendAccepted()
 
+    def _schedule_target(self, launch: ScheduleProcess, alias: int) -> UUID | None:
+        if self._launched.get(launch.process.pid) is not launch:
+            return None
+        target = launch.targets.get(alias)
+        aliases = self._aliases
+        if aliases is None or aliases.by_alias.get(alias) != target:
+            return None
+        return target
+
+    def _reserve_schedule(
+        self, launch: ScheduleProcess, peer: OwnedProcess, alias: int
+    ) -> ReservedScheduleCall | OwnerSDKRefusal:
+        target = self._schedule_target(launch, alias)
+        if target is None:
+            return OwnerSDKRefusal(reason="unauthorized")
+        with launch.lock:
+            ordinal = next(launch.ordinals)
+            launch.calls[(*peer.birth_key(), ordinal)] = (target, None)
+        return ReservedScheduleCall(ordinal=ordinal)
+
+    def _send_schedule(
+        self, launch: ScheduleProcess, peer: OwnedProcess, request: SendFromSchedule
+    ) -> SendAccepted | OwnerSDKRefusal:
+        target = self._schedule_target(launch, request.target)
+        if target is None:
+            return OwnerSDKRefusal(reason="unauthorized")
+        birth = peer.birth_key()
+        call = (*birth, request.ordinal)
+        content_digest = body_digest(request.content.encode())
+        with launch.lock:
+            reserved = launch.calls.get(call)
+            if reserved is None:
+                return OwnerSDKRefusal(reason="unauthorized")
+            if reserved[0] != target or reserved[1] not in {None, content_digest}:
+                raise OperationKeyConflictError("schedule call ordinal identifies another effect")
+            launch.calls[call] = (target, content_digest)
+        key_digest = body_digest(
+            canonical_json(
+                {
+                    "domain": "meiva.schedule-sdk-send.v1",
+                    "owner": str(launch.owner),
+                    "slot": launch.slot.as_tuple(),
+                    "generation": launch.generation,
+                    "peer": peer.pid,
+                    "peer_birth": f"{birth[1]}:{birth[2]}",
+                    "ordinal": request.ordinal,
+                }
+            )
+        )
+        _ = self._writes.accept_local_schedule_message(
+            launch.owner,
+            launch.slot,
+            launch.generation,
+            target,
+            OperationKey(f"schedule-sdk:{key_digest}"),
+            request.content,
+        )
+        return SendAccepted()
+
     def _require_active(self, launch: _Launch) -> None:
         agent = launch.turn.inbound.receipt.agent
         with self._writes.local_turn_transaction(agent, write=False) as (conn, state):
@@ -157,7 +267,7 @@ class OwnerSDKServer:
 
     async def _reply(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> CallerIdentity | SendAccepted | OwnerSDKRefusal:
+    ) -> OwnerSDKResult | OwnerSDKRefusal:
         try:
             transport = object_of(writer.get_extra_info, "socket")
             if not isinstance(transport, UnixPeerSocket):
@@ -166,7 +276,7 @@ class OwnerSDKServer:
             line = await asyncio.wait_for(reader.readline(), timeout=_REQUEST_TIMEOUT)
             if not line.endswith(b"\n") or len(line) > OWNER_SDK_FRAME_LIMIT:
                 return OwnerSDKRefusal(reason="invalid_request")
-            return self._dispatch(self._authenticate(peer), line)
+            return await asyncio.to_thread(self._dispatch, self._authenticate(peer), peer, line)
         except (psutil.Error, RootClientError, _UnverifiedCallerError):
             return OwnerSDKRefusal(reason="unauthorized")
         except OperationKeyConflictError:

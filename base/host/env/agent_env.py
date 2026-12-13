@@ -97,6 +97,7 @@ def temp_dir_of(environ: Mapping[str, str]) -> Path:
 
 
 OWNER_SDK_SOCKET_ENV = "MEIVA_OWNER_SDK_SOCKET"
+OWNER_SCHEDULE_SDK_SOCKET_ENV = "MEIVA_OWNER_SCHEDULE_SDK_SOCKET"
 
 
 _SESSION_DELIVERY_KEYS = frozenset(

@@ -17,11 +17,16 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.agents.inbox.sqlite_store import read_inbound_facts
+from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
+from base.cluster.authority.peer_contract.legacy_aliases import legacy_alias_payload
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
+from base.cluster.authority.peer_contract.placement import OPERATOR, LinkKind
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
     KEYS,
+    OTHER_AGENT,
+    signed_link,
     signed_membership,
     signed_origin,
     verify_document,
@@ -42,6 +47,13 @@ from base.daemon.schedules.sqlite_store import (
 )
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
+from services.agent_runner.agent_host.invocation.owner_runtime.config import (
+    AgentConfig,
+    LegacyAliasConfig,
+    NodeConfig,
+    ScheduleMessageTarget,
+    SignedDocument,
+)
 
 _OWNER = "mini"
 _DUE_SLOT = datetime(2026, 1, 1, tzinfo=UTC)
@@ -435,3 +447,126 @@ def test_machine_round_injects_only_approved_private_secret_file(tmp_path: Path)
                 assert (work / sid).exists() is False
                 assert read_occurrence(conn, OccurrenceKey(sid, slot)) is None
         assert "synthetic-only" not in (home / "runtime.log").read_text()
+
+
+def _sdk_script(content: str, *, retry_barrier: Path | None = None) -> str:
+    send = f"import meiva\nalias = 41\nif alias == 41:\n    meiva.agents.send_message(alias, {content!r})\n"
+    if retry_barrier is None:
+        return send
+    return send + (
+        "try:\n    meiva.agents.send_message(42, 'unapproved fixture')\n"
+        "except RuntimeError:\n    pass\nelse:\n    raise AssertionError('unapproved alias was accepted')\n"
+        "import json, os, socket\nfrom pathlib import Path\nfrom time import sleep\n"
+        "from base.agents.incarnation.owner_sdk import OwnerSDKClient\n"
+        "endpoint = os.environ['MEIVA_OWNER_SCHEDULE_SDK_SOCKET']\n"
+        f"barrier = Path({str(retry_barrier)!r})\n"
+        "barrier.with_suffix('.socket').write_text(endpoint)\n"
+        "sdk = OwnerSDKClient(Path(endpoint))\nordinal = sdk.reserve_schedule_call(41)\n"
+        "request = {'action': 'schedule_send', 'target': 41, 'ordinal': ordinal, 'content': 'lost reply fixture'}\n"
+        "with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:\n"
+        "    client.connect(endpoint)\n    client.sendall(json.dumps(request).encode() + b'\\n')\n"
+        "    while not barrier.exists():\n        sleep(.02)\n"
+        "sdk.send_from_schedule(41, 'lost reply fixture', ordinal=ordinal)\n"
+        "try:\n    sdk.send_from_schedule(41, 'changed fixture', ordinal=ordinal)\n"
+        "except RuntimeError:\n    pass\nelse:\n    raise AssertionError('changed retry was accepted')\n"
+    )
+
+
+def _configure_schedule_sdk(home: Path, definition: OwnerScheduleDefinition) -> Path:
+    _configure_wake_target(home)
+    path = home / "node.json"
+    config = NodeConfig.model_validate_json(path.read_bytes())
+    target = ScheduleMessageTarget(alias=41, agent=AGENT)
+    assert config.machine_schedules is not None
+    config.machine_schedules.schedule_message_targets = {"14": [target]}
+    cut = "a" * 64
+    payload = legacy_alias_payload(CLUSTER, cut, [(41, AGENT), (42, OTHER_AGENT)])
+    config.legacy_aliases = LegacyAliasConfig(
+        source_sha256=cut,
+        document=SignedDocument(
+            payload=payload.decode(), signature=KEYS["operator"].sign(payload).hex()
+        ),
+    )
+    source_workspace = home / "source-workspace"
+    source_workspace.mkdir()
+    source_link = signed_link(
+        index=0,
+        owner=_OWNER,
+        kind=LinkKind.ORIGIN,
+        previous=None,
+        signer=OPERATOR,
+        agent=OTHER_AGENT,
+    )
+    config.agents.append(
+        AgentConfig(
+            agent=OTHER_AGENT,
+            activate=True,
+            workspace=source_workspace,
+            placement=[
+                SignedDocument(
+                    payload=source_link.signing_bytes().decode(),
+                    signature=source_link.signature.hex(),
+                )
+            ],
+            enable_schedules=True,
+            schedule_script_digests={"15": definition.script_digest},
+            schedule_message_targets={"15": [target]},
+        )
+    )
+    _ = path.write_bytes(config.model_dump_json().encode())
+    source = home / "state" / "agents" / str(OTHER_AGENT)
+    source.mkdir(parents=True)
+    db = source / "agent.db"
+    with write_transaction(db, darwin=False, timeout_s=2) as conn:
+        install_owner_schedule_schema(conn)
+        import_owner_schedule(conn, definition)
+    return db
+
+
+def test_raw_sdk_round_uses_registered_machine_and_agent_without_gateway(tmp_path: Path) -> None:
+    home, work = tmp_path / "home", tmp_path / "original-schedules"
+    retry = tmp_path / "allow-retry"
+    machine = _definition(work, 14, _DUE_SLOT, "at").model_copy(
+        update={"script": _sdk_script("machine fixture", retry_barrier=retry)}
+    )
+    agent = _definition(work, 15, _DUE_SLOT, "at").model_copy(
+        update={"script": _sdk_script("agent fixture")}
+    )
+    port = _create_node(home, work, (machine,), ())
+    source = _configure_schedule_sdk(home, agent)
+    target = home / "state" / "agents" / str(AGENT) / "agent.db"
+    node_db = home / "state" / "node.db"
+    with _start(home) as process:
+        _ready(port, process, home)
+        for _ in range(160):
+            with read_transaction(target, timeout_s=2) as conn:
+                if any(
+                    fact.content == "lost reply fixture"
+                    for fact in read_inbound_facts(conn, AGENT, after_id=0, limit=8)
+                ):
+                    break
+            sleep(0.05)
+        else:
+            raise AssertionError("the intentionally unacknowledged call did not commit")
+        outsider = OwnerSDKClient(Path(retry.with_suffix(".socket").read_text()))
+        with pytest.raises(OwnerSDKError, match="unauthorized"):
+            outsider.send_from_schedule(41, "unregistered caller", ordinal=90)
+        retry.touch()
+        for _ in range(180):
+            if _check_slots(node_db, (OccurrenceKey("14", _DUE_SLOT),), completed=True) and (
+                _check_slots(source, (OccurrenceKey("15", _DUE_SLOT),), completed=True)
+            ):
+                break
+            sleep(0.06)
+        else:
+            raise AssertionError((home / "runtime.log").read_text())
+        with read_transaction(target, timeout_s=2) as conn:
+            observed = read_inbound_facts(conn, AGENT, after_id=0, limit=8)
+        assert len(observed) == 3
+        assert {(fact.receipt.principal.value, fact.content) for fact in observed} == {
+            (f"machine-schedule:{_OWNER}", "machine fixture"),
+            (f"machine-schedule:{_OWNER}", "lost reply fixture"),
+            (f"agent:{OTHER_AGENT}", "agent fixture"),
+        }
+        with read_transaction(source, timeout_s=2) as conn:
+            assert not read_inbound_facts(conn, OTHER_AGENT, after_id=0, limit=8)

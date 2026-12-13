@@ -1,8 +1,8 @@
 import asyncio
 import logging
 from collections.abc import Callable, Mapping
-from contextlib import suppress
-from dataclasses import dataclass
+from contextlib import AbstractContextManager, nullcontext, suppress
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
@@ -10,6 +10,8 @@ from uuid import UUID
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
+from base.daemon.schedules.occurrence import OccurrenceKey
+from base.host.env.agent_env import OWNER_SCHEDULE_SDK_SOCKET_ENV
 from base.native_process.process_control import ProcessControl
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
@@ -21,11 +23,13 @@ from services.wake.schedule_manager.owner_local import (
 from .config import (
     MachineSchedulesConfig,
     NodeConfig,
+    ScheduleMessageTargets,
     read_node_key,
     read_schedule_secret_env,
     require_external_directory,
 )
 from .machine_schedules import MachineScheduleHost
+from .owner_sdk import OwnerSDKServer
 from .schedule_wakes import ScheduleWakeDelivery
 
 _log = logging.getLogger(__name__)
@@ -50,15 +54,21 @@ def start_schedule_tasks(
     stop: asyncio.Event,
     *,
     delivery: AgentMessageDelivery | None,
+    sdk: OwnerSDKServer | None,
 ) -> None:
     wake_delivery = ScheduleWakeDelivery(writes, delivery)
+    environment = dict(launch.environment)
+    environment[OWNER_SCHEDULE_SDK_SOCKET_ENV] = "" if sdk is None else str(sdk.path)
+    launch = replace(launch, environment=environment)
     enabled = {
         entry.agent: entry.schedule_script_digests
         for entry in config.agents
         if entry.enable_schedules and entry.agent in workspaces
     }
     if config.machine_schedules is not None:
-        machine, workspace = _machine_runner(wake_delivery, config.machine_schedules, launch, now)
+        machine, workspace = _machine_runner(
+            wake_delivery, config.machine_schedules, launch, now, sdk=sdk
+        )
         _ = tasks.create_task(_run_schedules(machine, config.node, workspace, stop, config.poll_s))
     if not enabled:
         return
@@ -74,6 +84,9 @@ def start_schedule_tasks(
         now=now,
         permit_script=permit,
         send_wake=wake_delivery.agent,
+        register_script=_schedule_registration(
+            sdk, {entry.agent: entry.schedule_message_targets for entry in config.agents}
+        ),
     )
     for agent in enabled:
         _ = tasks.create_task(_run_schedules(runner, agent, workspaces[agent], stop, config.poll_s))
@@ -84,6 +97,8 @@ def _machine_runner(
     config: MachineSchedulesConfig,
     launch: ScheduleLaunch,
     now: Callable[[], datetime],
+    *,
+    sdk: OwnerSDKServer | None,
 ) -> tuple[OwnerScheduleRunner[str], Path]:
     host = MachineScheduleHost(wake_delivery.writes.node)
     key = Ed25519PrivateKey.from_private_bytes(
@@ -117,7 +132,27 @@ def _machine_runner(
         permit_script=permit,
         send_wake=wake_delivery.machine,
         resolve_secrets=resolve,
+        register_script=_schedule_registration(
+            sdk, {wake_delivery.writes.node.local_node: config.schedule_message_targets}
+        ),
     ), workspace
+
+
+def _schedule_registration[Owner: UUID | str](
+    sdk: OwnerSDKServer | None,
+    approved: Mapping[Owner, ScheduleMessageTargets],
+) -> Callable[[Owner, OccurrenceKey, int, int], AbstractContextManager[None]]:
+    def register(
+        owner: Owner, slot: OccurrenceKey, generation: int, pid: int
+    ) -> AbstractContextManager[None]:
+        entries = approved[owner].get(slot.schedule_id)
+        if entries is None or sdk is None:
+            return nullcontext()
+        return sdk.schedule(
+            owner, slot, generation, pid, {entry.alias: entry.agent for entry in entries}
+        )
+
+    return register
 
 
 async def _run_schedules[Owner: UUID | str](

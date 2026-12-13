@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -68,6 +68,9 @@ class OwnerScheduleRunner[Owner: UUID | str]:
     process_control: ProcessControl
     permit_script: Callable[[Owner, int, str], bool]
     send_wake: Callable[[Owner, OccurrenceKey, ScheduleWake], bool] | None = None
+    register_script: (
+        Callable[[Owner, OccurrenceKey, int, int], AbstractContextManager[None]] | None
+    ) = None
     resolve_secrets: Callable[[Owner, int, tuple[str, ...]], Mapping[str, str]] | None = None
     _gate: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
     _active: set[Owner] = field(default_factory=set, init=False, repr=False, compare=False)
@@ -147,16 +150,24 @@ class OwnerScheduleRunner[Owner: UUID | str]:
             )
         request = self._request(owner, workspace, definition, key, now, generation=generation)
 
-        def materialize(handle: GatedChildHandle) -> None:
-            write_text_atomic(handle.work_dir / "run.py", definition.script, sync_file=True)
+        with ExitStack() as lifetime:
 
-        dispatched = dispatch_gated_occurrence(
-            self.host,
-            request,
-            process_control=self.process_control,
-            wait_timeout_s=float(definition.timeout_seconds),
-            before_gate_release=materialize,
-        )
+            def materialize(handle: GatedChildHandle) -> None:
+                write_text_atomic(handle.work_dir / "run.py", definition.script, sync_file=True)
+                if self.register_script is not None:
+                    lifetime.enter_context(
+                        self.register_script(
+                            owner, key, handle.claim_record.owner_generation, handle.child.pid
+                        )
+                    )
+
+            dispatched = dispatch_gated_occurrence(
+                self.host,
+                request,
+                process_control=self.process_control,
+                wait_timeout_s=float(definition.timeout_seconds),
+                before_gate_release=materialize,
+            )
         _ = self._admit_or_advance(owner, definition, key, self.now())
         return dispatched
 

@@ -257,8 +257,12 @@ def send_message(
     A Node turn uses a UUID or a verified legacy Agent number and an operation
     key retained across retries.
     The message is accepted by the owner's durable outbox before returning.
+    A registered Node schedule uses an approved legacy Agent number and returns
+    after its local inbox commits the message.
     """
     content = coerce_str(content, "content", allow_types=(list,))
+    if attachment_transport.send_schedule_message(agent_id, content, operation_key=operation_key):
+        return
     owner = attachment_transport.node_owner_client()
     if owner is not None:
         if operation_key is None:

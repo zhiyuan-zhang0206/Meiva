@@ -14,6 +14,9 @@ OWNER_SDK_FRAME_LIMIT = 64 * 1024
 class OwnerSDKError(RuntimeError): ...
 
 
+class _OwnerSDKTransportError(OwnerSDKError): ...
+
+
 class _Wire(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
@@ -29,6 +32,21 @@ class SendToAgent(_Wire):
     content: str
 
 
+type ScheduleCallOrdinal = Annotated[int, Field(gt=0, le=2**63 - 1)]
+
+
+class ReserveScheduleCall(_Wire):
+    action: Literal["schedule_reserve"] = "schedule_reserve"
+    target: LegacyAgentAlias
+
+
+class SendFromSchedule(_Wire):
+    action: Literal["schedule_send"] = "schedule_send"
+    target: LegacyAgentAlias
+    ordinal: ScheduleCallOrdinal
+    content: str
+
+
 class CallerIdentity(_Wire):
     result: Literal["identity"] = "identity"
     agent: UUID7
@@ -40,6 +58,11 @@ class SendAccepted(_Wire):
     result: Literal["accepted"] = "accepted"
 
 
+class ReservedScheduleCall(_Wire):
+    result: Literal["schedule_reserved"] = "schedule_reserved"
+    ordinal: ScheduleCallOrdinal
+
+
 class OwnerSDKRefusal(_Wire):
     result: Literal["refused"] = "refused"
     reason: Literal[
@@ -47,11 +70,14 @@ class OwnerSDKRefusal(_Wire):
     ]
 
 
-OWNER_SDK_REQUEST: TypeAdapter[IdentifyCaller | SendToAgent] = TypeAdapter(
-    Annotated[IdentifyCaller | SendToAgent, Field(discriminator="action")]
+type OwnerSDKRequest = IdentifyCaller | SendToAgent | ReserveScheduleCall | SendFromSchedule
+type OwnerSDKResult = CallerIdentity | SendAccepted | ReservedScheduleCall
+
+OWNER_SDK_REQUEST: TypeAdapter[OwnerSDKRequest] = TypeAdapter(
+    Annotated[OwnerSDKRequest, Field(discriminator="action")]
 )
-OWNER_SDK_RESPONSE: TypeAdapter[CallerIdentity | SendAccepted | OwnerSDKRefusal] = TypeAdapter(
-    Annotated[CallerIdentity | SendAccepted | OwnerSDKRefusal, Field(discriminator="result")]
+OWNER_SDK_RESPONSE: TypeAdapter[OwnerSDKResult | OwnerSDKRefusal] = TypeAdapter(
+    Annotated[OwnerSDKResult | OwnerSDKRefusal, Field(discriminator="result")]
 )
 
 
@@ -72,7 +98,28 @@ class OwnerSDKClient:
         if not isinstance(reply, SendAccepted):
             raise OwnerSDKError("Node owner SDK returned another response")
 
-    def _request(self, request: IdentifyCaller | SendToAgent) -> CallerIdentity | SendAccepted:
+    def reserve_schedule_call(self, target: int) -> int:
+        reply = self._schedule_request(ReserveScheduleCall(target=target))
+        if not isinstance(reply, ReservedScheduleCall):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return reply.ordinal
+
+    def send_from_schedule(self, target: int, content: str, *, ordinal: int | None = None) -> None:
+        if ordinal is None:
+            ordinal = self.reserve_schedule_call(target)
+        reply = self._schedule_request(
+            SendFromSchedule(target=target, content=content, ordinal=ordinal)
+        )
+        if not isinstance(reply, SendAccepted):
+            raise OwnerSDKError("Node owner SDK returned another response")
+
+    def _schedule_request(self, request: ReserveScheduleCall | SendFromSchedule) -> OwnerSDKResult:
+        try:
+            return self._request(request)
+        except _OwnerSDKTransportError:
+            return self._request(request)
+
+    def _request(self, request: OwnerSDKRequest) -> OwnerSDKResult:
         raw = request.model_dump_json().encode() + b"\n"
         if len(raw) > OWNER_SDK_FRAME_LIMIT:
             raise OwnerSDKError("Node owner SDK request is too large")
@@ -84,9 +131,9 @@ class OwnerSDKClient:
                 with channel.makefile("rb") as response:
                     line = response.readline(OWNER_SDK_FRAME_LIMIT + 1)
         except OSError as exc:
-            raise OwnerSDKError("Node owner SDK is unavailable") from exc
+            raise _OwnerSDKTransportError("Node owner SDK is unavailable") from exc
         if len(line) > OWNER_SDK_FRAME_LIMIT or not line.endswith(b"\n"):
-            raise OwnerSDKError("Node owner SDK response is incomplete")
+            raise _OwnerSDKTransportError("Node owner SDK response is incomplete")
         try:
             reply = OWNER_SDK_RESPONSE.validate_json(line)
         except ValidationError as exc:

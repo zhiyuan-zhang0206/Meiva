@@ -12,7 +12,7 @@ exports = ["__main__.py", "birth.py", "config.py", "forward_resume_proof.py"]
 "history.py" = ["config.py", "history_references.py"]
 "history_references.py" = ["config.py"]
 "routes.py" = ["config.py", "history.py"]
-"schedules.py" = ["config.py", "machine_schedules.py", "schedule_wakes.py"]
+"schedules.py" = ["config.py", "machine_schedules.py", "owner_sdk.py", "schedule_wakes.py"]
 "tests" = ["__init__.py", "__main__.py", "birth.py", "config.py", "forward_resume_proof.py", "owner_sdk.py", "provision.py"]
 
 [purity]

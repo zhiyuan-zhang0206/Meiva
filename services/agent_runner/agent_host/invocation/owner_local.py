@@ -15,6 +15,7 @@ from base.agents.inbox.owner_write import (
     InboundRequest,
     Insert,
     NotCurrentOwnerError,
+    OperationKey,
     OriginPrincipal,
     OwnerFacts,
     OwnerWake,
@@ -90,6 +91,7 @@ from base.daemon.schedules.occurrence import (
     TransitionStoreResult,
 )
 from base.daemon.schedules.sqlite_store import (
+    MachineScheduleScope,
     claim_occurrence,
     install_occurrence_schema,
     read_occurrence,
@@ -110,6 +112,10 @@ from .owner_outbox import (
     record_attempt,
     settle_attempt,
 )
+
+
+def machine_schedule_principal(node: str) -> OriginPrincipal:
+    return OriginPrincipal(f"machine-schedule:{node}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -461,6 +467,53 @@ class OwnerLocalWrites:
             result = self._accept(conn, request, target=request.agent)
         self.waker.wake(request.agent)
         return result
+
+    def accept_local_schedule_message(
+        self,
+        owner: UUID | str,
+        slot: OccurrenceKey,
+        generation: int,
+        target: UUID,
+        key: OperationKey,
+        content: str,
+    ) -> DeliveryResult:
+        with self.node.commit_gate:
+            trust = self._read_trust()
+            principal = self._require_schedule_sender(owner, slot, generation, trust)
+            database = self._agent_database(target)
+            if not database.is_file():
+                raise NotCurrentOwnerError("approved schedule target has no local Agent database")
+            with self._transaction(database) as conn:
+                state = self._authority(target).read(conn)
+                self._require_local_head(state)
+                request = InboundRequest(
+                    target, state.placement.generation, principal, key, "chat", content
+                )
+                result = self._accept(conn, request, target=target)
+        self.waker.wake(target)
+        return result
+
+    def _require_schedule_sender(
+        self, owner: UUID | str, slot: OccurrenceKey, generation: int, trust: ClusterTrust
+    ) -> OriginPrincipal:
+        node = self.node
+        database = self._agent_database(owner) if isinstance(owner, UUID) else node.node_database
+        with read_transaction(database, timeout_s=node.timeout_s) as conn:
+            if isinstance(owner, UUID):
+                state = self._authority(owner).read(conn)
+                self._require_local_head(state)
+                if not state.writable or state.placement.generation != generation:
+                    raise NotCurrentOwnerError("schedule caller has lost local Agent authority")
+                principal = OriginPrincipal(f"agent:{owner}")
+            else:
+                if owner != node.local_node or generation != 0:
+                    raise NotCurrentOwnerError("schedule caller is outside its original machine")
+                MachineScheduleScope(trust.cluster_id, owner).require(conn)
+                principal = machine_schedule_principal(owner)
+            claim = read_occurrence(conn, slot)
+            if claim != OccurrenceRecord(slot, OccurrenceState.CLAIMED, generation):
+                raise NotCurrentOwnerError("schedule caller no longer has its claimed slot")
+        return principal
 
     @contextmanager
     def local_turn_transaction(

@@ -367,6 +367,21 @@ string keys must exactly match the names requested by the stored definition.
 The node injects the values only into that schedule's subprocess. Reserved
 `MEIVA_*` and interpreter environment variables are refused.
 
+Approved Python schedules that call `meiva.agents.send_message` may retain
+their original Python control flow. `schedule_message_targets` maps an approved
+schedule ID to exact `alias` and `agent` pairs. Add it under the local Agent
+profile or `machine_schedules`. The node verifies these pairs against the
+operator-signed legacy alias document and requires the target on this node.
+
+The same owner SDK Unix socket authenticates the runner's registered native
+process and its descendants. The child receives the socket address. Its live
+schedule claim, current source authority, and matching target are checked
+before the inbox commit. Each call uses a key derived from the occurrence
+and the caller's native birth and ordinal, so retrying a call after a lost
+response reuses the committed inbox receipt. Machine rounds use the original
+node's schedule principal. Other owner SDK operations use their own caller
+authorization.
+
 An imported external session starts from a provider binding selected in the
 Agent's own SQLite database during offline conversion. The host verifies the
 committed Agent placement and the selected record's sealed bytes at the
