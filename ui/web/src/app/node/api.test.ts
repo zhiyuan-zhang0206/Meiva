@@ -87,7 +87,10 @@ describe("Node gateway wire contract", () => {
     await expect(client.history(agent.agent, publication_id, signal)).resolves.toEqual(page);
     expect(requests[1]).toMatchObject({
       path: `/api/node/agents/${agent.agent}/history?after_id=9007199254740993`,
-      init: { method: "GET", headers: { Authorization: authorization }, cache: "no-store", signal },
+      init: {
+        method: "GET", headers: { Authorization: authorization }, cache: "no-store",
+        credentials: "same-origin", mode: "same-origin", redirect: "error", signal,
+      },
     });
   });
 
@@ -121,6 +124,9 @@ describe("Node gateway wire contract", () => {
       [path, "POST", body],
       [path, "POST", body],
     ]);
+    for (const { init } of requests) {
+      expect(init).toMatchObject({ credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" });
+    }
   });
 
   it("retries the same operation after a failed request and accepts the replay receipt", async () => {
@@ -138,6 +144,7 @@ describe("Node gateway wire contract", () => {
         method: "POST",
         body: JSON.stringify({ operation_key: message.operation_key, content: message.content }),
         headers: { Authorization: authorization, "Content-Type": "application/json" },
+        credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store",
       },
     };
     expect(requests).toMatchObject([expected, expected]);

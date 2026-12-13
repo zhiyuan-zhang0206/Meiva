@@ -140,7 +140,8 @@ export function createNodeClient(token: string, transport: Pick<HttpTransport, "
     const response = await transport.fetch(`/api/node/${path}`, {
       method: body === undefined ? "GET" : "POST",
       cache: "no-store",
-      credentials: "omit",
+      credentials: "same-origin",
+      mode: "same-origin",
       redirect: "error",
       headers: {
         Authorization: `Bearer ${token}`,
