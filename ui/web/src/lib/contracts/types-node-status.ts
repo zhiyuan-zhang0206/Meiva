@@ -3,7 +3,7 @@ import type { components } from "./types-generated";
 type Stats = components["schemas"]["StatsDashboard"];
 
 export type NodeObservationState = "responding" | "unavailable" | "unverified";
-export type NodeServiceKind = "entry_gateway" | "archive_owner_peer" | "local_agent_owner";
+export type NodeServiceKind = "entry_gateway" | "archive_owner_peer" | "local_agent_owner" | "agent_owner_peer";
 
 export interface NodeStatusObservation {
   readonly node: string;
@@ -19,7 +19,7 @@ export interface NodeStatusObservation {
 }
 
 export interface NodeSystemStatus {
-  readonly scope: "frozen_chat_nodes";
+  readonly scope: "frozen_chat_nodes" | "live_node_owners";
   readonly observed_at: string;
   readonly nodes: readonly NodeStatusObservation[];
   readonly full_cluster_status: "unavailable";

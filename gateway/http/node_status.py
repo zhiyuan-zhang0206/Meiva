@@ -1,0 +1,81 @@
+# meiva:link gateway/docs/entry-points.md
+
+from collections.abc import Awaitable, Callable
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import AwareDatetime, BaseModel
+
+from base.api_contracts.status import LiveOwnerStatus
+
+type ReadState = Literal["responding", "degraded", "unavailable", "unverified"]
+type ServiceName = Literal["entry_gateway", "local_agent_owner", "agent_owner_peer"]
+
+_NO_CACHE = {"Cache-Control": "no-store"}
+
+
+class _Service(BaseModel):
+    service: ServiceName
+    state: ReadState
+    observed_at: AwareDatetime | None
+
+
+class _Node(BaseModel):
+    node: str
+    state: ReadState
+    observed_at: AwareDatetime | None
+    services: tuple[_Service, ...]
+    agent_count: None = None
+    up_since_at: None = None
+
+
+class NodeStatusSnapshot(BaseModel):
+    scope: Literal["live_node_owners"] = "live_node_owners"
+    observed_at: AwareDatetime
+    nodes: tuple[_Node, ...]
+    full_cluster_status: Literal["unavailable"] = "unavailable"
+
+
+def live_node_status_router(
+    authenticate: Callable[..., None],
+    call_owner: Callable[[str, dict[str, object]], Awaitable[Response]],
+) -> APIRouter:
+    router = APIRouter(prefix="/api/node/status", dependencies=[Depends(authenticate)])
+
+    @router.get("/live")
+    async def status(request: Request) -> Response:
+        if request.query_params:
+            raise HTTPException(400, "Live Node Status takes no parameters", headers=_NO_CACHE)
+        reply = await call_owner("status", {})
+        if reply.status_code != 200:
+            raise HTTPException(503, "Local agent owner is unavailable", headers=_NO_CACHE)
+        try:
+            result = _live_snapshot(LiveOwnerStatus.model_validate_json(bytes(reply.body)))
+        except ValueError:
+            raise HTTPException(
+                503, "Local agent owner status is unavailable", headers=_NO_CACHE
+            ) from None
+        return Response(result.model_dump_json(), media_type="application/json", headers=_NO_CACHE)
+
+    return router
+
+
+def _live_snapshot(owner: LiveOwnerStatus) -> NodeStatusSnapshot:
+    seen = owner.observed_at
+    local = _Node(
+        node=owner.node,
+        state="responding",
+        observed_at=seen,
+        services=(
+            _Service(service="entry_gateway", state="responding", observed_at=seen),
+            _Service(service="local_agent_owner", state="responding", observed_at=seen),
+        ),
+    )
+    peers: list[_Node] = []
+    for peer in owner.peers:
+        seen_at = None if peer.state == "unverified" else seen
+        observed = _Service(service="agent_owner_peer", state=peer.state, observed_at=seen_at)
+        peers.append(
+            _Node(node=peer.node, state=peer.state, observed_at=seen_at, services=(observed,))
+        )
+    return NodeStatusSnapshot(scope="live_node_owners", observed_at=seen, nodes=(local, *peers))

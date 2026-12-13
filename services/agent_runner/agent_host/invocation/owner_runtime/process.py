@@ -1,9 +1,9 @@
 import asyncio
-import errno
 import logging
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -23,7 +23,7 @@ from base.clock import Clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.trust import ClusterTrust, body_digest
-from base.daemon.health import RouteHandler, start_health_server, stop_health_server
+from base.daemon.health import start_health_server, stop_health_server
 from base.daemon.schedules.occurrence import OccurrenceKey
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
@@ -34,8 +34,8 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
     MAX_AGENT_MESSAGE_PACKET_BYTES,
     AgentMessagePeerExchange,
     agent_message_peer_route,
+    unconfigured_exchange,
 )
-from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from services.agent_runner.agent_host.invocation.external.owner_agy_background import (
     OwnerAgyBackground,
 )
@@ -56,6 +56,7 @@ from .config import AgentConfig, ManagedBirthFacts, NodeConfig, PeerConfig
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .peer.cluster_read import CLUSTER_READ_PEER_PATH, MAX_CLUSTER_READ_REQUEST_BYTES
 from .peer.endpoint import peer_endpoint, resolve_peer_endpoint
+from .peer.listener import PeerRoute, serve_peer_listener
 from .peer.live_chat import LiveChatWatch
 from .peer.machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
 from .peer.machine_peer_wire import (
@@ -66,6 +67,13 @@ from .peer.machine_peer_wire import (
 )
 from .peer.operator_relay import OperatorRelay, load_operator_grants
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
+from .peer.owner_status import (
+    OWNER_STATUS_PACKET_LIMIT,
+    OWNER_STATUS_PATH,
+    OWNER_STATUS_PEER_PATH,
+    LiveOwnerStatusPeer,
+    LocalOwnerStatus,
+)
 from .peer.queue_workers import QueueWake, monitor_residents, run_inbox, run_outbox, sweep_queues
 from .provider_settings import harness_config
 from .provision import ProvisionedNode, ensure_placement_directory, provision
@@ -253,6 +261,7 @@ async def serve_owner(
             wake_outbox=outbox.wake,
             cluster_read=cluster_read,
             nonce=process.read_nonce,
+            clock=process.clock.now,
         )
         delivery = (
             peer.delivery
@@ -318,7 +327,7 @@ class _BirthWorkers:
             run_inbox(self.turns, self.harness, agent, self.inbox.register(agent), self.stop)
         )
         if self.delivery is not None:
-            exchange = _no_peer if self.peer is None else self.peer.exchange
+            exchange = unconfigured_exchange if self.peer is None else self.peer.exchange
             _ = self.tasks.create_task(
                 run_outbox(
                     self.delivery,
@@ -435,13 +444,22 @@ async def _run_live_services(
             watch=watch,
         )
         operator_relay = _operator_relay(process, writes, provisioned.trust, peer, local_routes)
+        live_status = LocalOwnerStatus(
+            config.node,
+            writes.read_membership_snapshot,
+            process.clock.now,
+            None if peer is None else peer.status,
+        )
         server = await start_health_server(
             "agent_host",
             config.port,
             home=home,
             image=process.image,
             auth_digests=frozenset({process.local_token_digest}),
-            extra_routes=_local_operator_routes(local_routes, delivery, operator_relay),
+            extra_routes={
+                **_local_operator_routes(local_routes, delivery, operator_relay),
+                ("POST", OWNER_STATUS_PATH): live_status.read,
+            },
         )
         _ = listeners.push_async_callback(stop_health_server, server)
         _log.info("Owner-local agent host ready on 127.0.0.1:%s", config.port)
@@ -682,6 +700,7 @@ class _PeerWorker:
     sign: Callable[[bytes], bytes]
     machine: MachineSchedulePeer | None
     cluster_read: ClusterReadPeer | None = None
+    status: LiveOwnerStatusPeer | None = None
 
 
 async def _start_peer(
@@ -696,6 +715,7 @@ async def _start_peer(
     wake_outbox: Callable[[UUID], None],
     cluster_read: LocalClusterProjection | None = None,
     nonce: Callable[[], str] | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> _PeerWorker | None:
     if peer is None:
         return None
@@ -718,7 +738,18 @@ async def _start_peer(
     reads = None
     if cluster_read is not None and nonce is not None:
         reads = cluster_read_peer(cluster_read, exchange, signer.sign, nonce)
-    return _PeerWorker(delivery, exchange, peer, signer.sign, machine, reads)
+    status = None
+    if nonce is not None and clock is not None:
+        status = LiveOwnerStatusPeer(
+            writes.node.local_node,
+            frozenset(endpoints),
+            writes.read_membership_snapshot,
+            exchange,
+            signer.sign,
+            nonce,
+            clock,
+        )
+    return _PeerWorker(delivery, exchange, peer, signer.sign, machine, reads, status)
 
 
 async def _serve_peer_listener(
@@ -730,53 +761,26 @@ async def _serve_peer_listener(
     poll_s: float,
     operator: OperatorRelay | None,
 ) -> None:
-    peer_route = ("POST", AGENT_MESSAGE_PEER_PATH)
     handler = agent_message_peer_route(
         peer.delivery,
         additional_receiver=None if peer.machine is None else peer.machine.receive,
         additional_actions=frozenset({MACHINE_SUBMIT, MACHINE_LOOKUP}),
     )
-    routes: dict[tuple[str, str], RouteHandler] = {peer_route: handler}
-    limits: dict[tuple[str, str], int] = {peer_route: MAX_AGENT_MESSAGE_PACKET_BYTES}
-    if peer.cluster_read is not None:
-        read_route = ("POST", CLUSTER_READ_PEER_PATH)
-        routes[read_route] = peer.cluster_read.route
-        limits[read_route] = MAX_CLUSTER_READ_REQUEST_BYTES
-    if operator is not None:
-        operator_route = ("POST", OPERATOR_PEER_PATH)
-        routes[operator_route] = operator.receive
-        limits[operator_route] = MAX_OPERATOR_REQUEST
-    waiting_for_interface = False
-    while not stop.is_set():
-        try:
-            server = await start_health_server(
-                "owner_peer",
-                peer.config.port,
-                home=home,
-                image=image,
-                host=peer.config.host,
-                extra_routes=routes,
-                body_limits=limits,
-            )
-        except OSError as exc:
-            # meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
-            if exc.errno not in {None, errno.EADDRNOTAVAIL}:
-                raise
-            if not waiting_for_interface:
-                _log.warning("Peer listener is waiting for its configured interface")
-                waiting_for_interface = True
-            with suppress(TimeoutError):
-                _ = await asyncio.wait_for(stop.wait(), timeout=poll_s)
-        else:
-            try:
-                _ = await stop.wait()
-            finally:
-                await stop_health_server(server)
-            return
-
-
-async def _no_peer(_packet: AgentMessagePacket) -> AgentMessagePacket:
-    raise ConnectionError("No peer connection is configured")
+    routes = (
+        PeerRoute(AGENT_MESSAGE_PEER_PATH, handler, MAX_AGENT_MESSAGE_PACKET_BYTES),
+        None
+        if peer.cluster_read is None
+        else PeerRoute(
+            CLUSTER_READ_PEER_PATH, peer.cluster_read.route, MAX_CLUSTER_READ_REQUEST_BYTES
+        ),
+        None
+        if operator is None
+        else PeerRoute(OPERATOR_PEER_PATH, operator.receive, MAX_OPERATOR_REQUEST),
+        None
+        if peer.status is None
+        else PeerRoute(OWNER_STATUS_PEER_PATH, peer.status.receive, OWNER_STATUS_PACKET_LIMIT),
+    )
+    await serve_peer_listener(peer.config, home, image, stop, routes, poll_s=poll_s)
 
 
 async def _reconcile_machine_sends(

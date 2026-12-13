@@ -13,13 +13,13 @@ const roster = {
   snapshot_at: "2026-12-13T08:00:00.000Z",
 };
 
-function setup(respond: HttpTransport["fetch"]) {
+function setup(respond: HttpTransport["fetch"], archiveEnabled = true) {
   const fetch = vi.fn(respond);
   const openUpload = vi.fn<HttpTransport["openUpload"]>();
   const transport: HttpTransport = { fetch, openUpload, now: () => 0, keys: { randomUUID: () => "fixture", getRandomValues: (data) => data } };
   const adapt = vi.fn((_page: FrozenChatTimelinePage, _options: FrozenChatTimelineOptions): never => { throw new Error("adapter reached"); });
   const expire = vi.fn();
-  return { api: createFrozenChatApi(transport, adapt, expire), fetch, adapt, expire, openUpload };
+  return { api: createFrozenChatApi(transport, adapt, expire, archiveEnabled), fetch, adapt, expire, openUpload };
 }
 
 function item(id: string) {
@@ -161,7 +161,7 @@ describe("original Chat's Node API adapter", () => {
 
 describe("Node Status adapter", () => {
   const pin = "a".repeat(64);
-  const observation = { scope: "frozen_chat_nodes", full_cluster_status: "unavailable", observed_at: roster.snapshot_at,
+  const observation = { scope: "live_node_owners", full_cluster_status: "unavailable", observed_at: roster.snapshot_at,
     nodes: [{ node: "node-a", state: "responding", observed_at: roster.snapshot_at, agent_count: null, up_since_at: null,
       services: [{ service: "entry_gateway", state: "responding", observed_at: roster.snapshot_at }] }] };
   const usage = { scope: "frozen_usage", manifest_sha256: "b".repeat(64), as_of: roster.snapshot_at,
@@ -182,7 +182,7 @@ describe("Node Status adapter", () => {
     await expect(api.getSystemStatus()).rejects.toMatchObject({ status: 405 });
     await expect(api.getStatsDashboard(0)).rejects.toMatchObject({ status: 405 });
     expect(fetch.mock.calls.slice(1).map(([url, init]) => [url, new Headers(init.headers).get("Authorization")])).toEqual([
-      [`/api/node/status?manifest_sha256=${pin}`, "Bearer fixture"],
+      ["/api/node/status/live", "Bearer fixture"],
       ["/api/node/status/usage?hours=0", "Bearer fixture"],
     ]);
   });
@@ -195,6 +195,21 @@ describe("Node Status adapter", () => {
     await api.login("operator", "fixture");
     await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 502 });
     await expect(api.nodeStatus.usage(24)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("reads live owner status with no frozen roster or manifest", async () => {
+    const live = { ...observation, scope: "live_node_owners",
+      nodes: [...observation.nodes, { node: "node-b", state: "unavailable",
+        observed_at: roster.snapshot_at, agent_count: null, up_since_at: null,
+        services: [{ service: "agent_owner_peer", state: "unavailable", observed_at: roster.snapshot_at }] }] };
+    const { api, fetch } = setup((path) => Promise.resolve(Response.json(
+      path === "/api/node/chat/live/agents" ? { agents: [] } : live,
+    )), false);
+    await api.login("operator", "fixture");
+    await expect(api.nodeStatus.read()).resolves.toEqual(live);
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+      "/api/node/chat/live/agents", "/api/node/status/live",
+    ]);
   });
 
   it("invalidates the browser session on an expired operator bearer", async () => {

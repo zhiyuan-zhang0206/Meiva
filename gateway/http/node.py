@@ -24,6 +24,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.host.net.auth import bearer_header, verify_bearer_digest
 from gateway.http.live_chat import stream_live_chat
 from gateway.http.live_labels import LiveChatLabels
+from gateway.http.node_status import live_node_status_router
 
 
 class InboxSubmission(BaseModel):
@@ -228,6 +229,7 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(_agent_routes(authenticate, call_owner))
+    app.include_router(live_node_status_router(authenticate, call_owner))
 
     @app.get("/api/node/chat/live/agents", dependencies=[Depends(authenticate)])
     async def operator_live_agents() -> Response:

@@ -10,6 +10,7 @@
     "nodeEntryGateway": "Entry gateway",
     "nodeArchivePeer": "Archive peer",
     "nodeAgentOwner": "Agent owner",
+    "nodeAgentOwnerPeer": "Agent owner peer",
     "identityMismatch": "identity mismatch",
     "statusUnknown": "status unknown",
     "paused": "paused",

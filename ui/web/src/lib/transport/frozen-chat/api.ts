@@ -211,10 +211,7 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
     nodeStatus: {
       async read(signal) {
         const current = authorized();
-        const pin = current.roster?.manifest_sha256;
-        if (pin === undefined) throw missingAction();
-        const query = new URLSearchParams({ manifest_sha256: pin });
-        return readNodeStatus(await fetchStatus(`${STATUS}?${query}`, current, signal));
+        return readNodeStatus(await fetchStatus(`${STATUS}/live`, current, signal));
       },
       async usage(hours, signal) {
         const current = authorized();

@@ -218,6 +218,7 @@ const NODE_SERVICE_LABELS = {
   entry_gateway: "nodeEntryGateway",
   archive_owner_peer: "nodeArchivePeer",
   local_agent_owner: "nodeAgentOwner",
+  agent_owner_peer: "nodeAgentOwnerPeer",
 } as const;
 
 function NodeStatusText({ observation }: { observation: NodeStatusObservation }) {

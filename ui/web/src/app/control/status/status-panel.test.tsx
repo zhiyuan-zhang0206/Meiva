@@ -233,7 +233,7 @@ describe("StatusPanel Node observations", () => {
   it("keeps the Machines table and reports only measured services", async () => {
     const observed = "2026-12-13T10:41:56Z";
     const status: NodeSystemStatus = {
-      scope: "frozen_chat_nodes",
+      scope: "live_node_owners",
       observed_at: observed,
       full_cluster_status: "unavailable",
       nodes: [
@@ -246,7 +246,7 @@ describe("StatusPanel Node observations", () => {
         },
         {
           node: "peer", state: "unavailable", observed_at: observed, agent_count: null, up_since_at: null,
-          services: [{ service: "archive_owner_peer", state: "unavailable", observed_at: observed }],
+          services: [{ service: "agent_owner_peer", state: "unavailable", observed_at: observed }],
         },
       ],
     };
@@ -260,7 +260,7 @@ describe("StatusPanel Node observations", () => {
     const card = await screen.findByTestId("status-machines-card");
     expect(within(card).getByText("Entry gateway · responding")).toBeTruthy();
     expect(within(card).getByText("Agent owner · degraded")).toBeTruthy();
-    expect(within(card).getByText("Archive peer · probe unavailable")).toBeTruthy();
+    expect(within(card).getByText("Agent owner peer · probe unavailable")).toBeTruthy();
     expect(within(card).getAllByText("—")).toHaveLength(4);
     expect(screen.getByText(/Full cluster health, agent counts, and uptime are unavailable/)).toBeTruthy();
     expect(screen.queryByTestId("status-all-healthy")).toBeNull();

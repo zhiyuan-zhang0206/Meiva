@@ -10,11 +10,13 @@ ServiceItem, ...) stay in `gateway.cluster.schemas`.
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
+    model_validator,
 )
 
 from base.host.resource.reading import ResourceSample
@@ -151,3 +153,28 @@ class MachineStatus(BaseModel):
     # a series: the history lives in Prometheus (issue #46) and this is the degraded answer for a
     # deployment without the LGTM backend. None when psutil could not read the machine.
     resource: ResourceSample | None = None
+
+
+type LiveOwnerState = Literal["responding", "unavailable", "unverified"]
+
+
+class LiveOwnerPeerObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    node: str
+    state: LiveOwnerState
+
+
+class LiveOwnerStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    node: str
+    observed_at: AwareDatetime
+    peers: tuple[LiveOwnerPeerObservation, ...]
+
+    @model_validator(mode="after")
+    def validate_nodes(self) -> Self:
+        names = {peer.node for peer in self.peers}
+        if not self.node or self.node in names or "" in names or len(names) != len(self.peers):
+            raise ValueError("Owner status requires unique enrolled Nodes")
+        return self

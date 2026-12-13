@@ -81,6 +81,15 @@ entry's unresolved string, so `/api/health` still reports the exact `$MEIVA_HOME
 `probe_unit_home` compares against; owners that take a filesystem path resolve it
 themselves.
 
+## Live Owner status
+
+The standalone Node gateway answers operator-authenticated
+`GET /api/node/status/live` from its loopback Owner. The Owner reports its own
+reachability and checks enrolled peers through the existing signed Owner peer
+channel, without reading agent state. An unconfigured peer is unverified, and
+a failed or invalid reply is unavailable. This resource reports Owner
+reachability; unrelated machine-service uptime is unavailable.
+
 ## Owner-local Node gateway
 
 The Node gateway serves one running owner-local agent host over loopback HTTP.
@@ -116,7 +125,7 @@ for persistent deduplication, resume, provider evidence, and the publication
 projection. The existing `python -m gateway` entry continues to serve the
 legacy API.
 
-### Live controls on a signed numeric Chat
+### Live Chat roster metadata
 
 The existing Node bearer authenticates `GET /api/node/chat/live/agents`.
 An entry requires a signed operator grant and an active current Owner
@@ -124,8 +133,6 @@ transaction. The Owner sends its verified legacy alias, canonical UUID, Node
 and generation, as well as its specific submit and stop capabilities. An
 unavailable or unconfigured Owner contributes no writable entry.
 
-The original Chat joins the signed archived alias and UUID to that live entry.
-The archived timeline and context retain their original signed snapshot pin.
 For current Agent metadata, set `--live-chat-labels-file` under the Gateway
 home. The optional, owner-owned mode-0600 JSON file has an `agents` list.
 Each row has the Agent UUID in `agent`, the approved decimal string in `alias`,
@@ -142,6 +149,5 @@ All live roster, send, read and stop operations require their existing grants.
 Live actions use the ordinary `/api/node/agents/{uuid}` routes with the expected
 current generation query on timeline, inbox and cancel. The Owner uses its ordinary
 transaction, current signed placement, and operator grant on each action. The
-descending live timeline carries its own `before_id` cursor. The archived
-manifest is not a live authorization source, and the live router has no
-fallback to the general local inbox when a grant is missing.
+descending live timeline carries its own `before_id` cursor. A missing grant
+prevents access to the conversation through this router.

@@ -540,7 +540,7 @@ class OwnerLocalWrites:
     ) -> Generator[tuple[Connection, AuthorityState]]:
         database = self._agent_database(agent)
         with self.node.commit_gate:
-            trust = self._snapshot_trust()
+            trust = self.read_membership_snapshot()
             if not database.is_file():
                 raise NotCurrentOwnerError(f"no committed local placement for agent {agent}")
             transaction = (
@@ -561,7 +561,7 @@ class OwnerLocalWrites:
     ) -> Generator[tuple[Connection, Path, tuple[PlacementLink, ...]]]:
         database = self._agent_database(agent)
         with self.node.commit_gate:
-            _ = self._snapshot_trust()
+            _ = self.read_membership_snapshot()
             if not database.is_file():
                 raise NotCurrentOwnerError(f"no committed placement for agent {agent}")
             with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
@@ -726,7 +726,7 @@ class OwnerLocalWrites:
         with self._transaction(self.node.node_database) as conn:
             return self._committed_trust(conn)
 
-    def _snapshot_trust(self) -> ClusterTrust:
+    def read_membership_snapshot(self) -> ClusterTrust:
         with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
             return self._committed_trust(conn)
 

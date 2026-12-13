@@ -87,6 +87,10 @@ def _decode(raw: bytes) -> AgentMessagePacket:
         raise PeerContractError("invalid agent message peer packet") from exc
 
 
+async def unconfigured_exchange(_packet: AgentMessagePacket) -> AgentMessagePacket:
+    raise ConnectionError("No peer connection is configured")
+
+
 @dataclass(frozen=True, slots=True)
 class AgentMessagePeerExchange:
     client: httpx.AsyncClient
