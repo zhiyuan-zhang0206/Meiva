@@ -45,3 +45,9 @@ Confirmed V2 rows carry the stable message or inbound identity and block index
 when the source provides them. A saved quote without a sequence matches this
 identity across loaded and older pages. New quotes identify the event by its
 source key and sequence.
+The frozen Chat adapter feeds the same timeline store and view. It opens the
+latest signed page in descending order, translates the signed older cursor to
+`before_seq`, and presents each page in signed ascending order. Frozen pages
+carry no active turn and do not calibrate the live server clock. A missing body
+uses the existing unavailable-content presentation. An unavailable attachment
+stays attached to its original message as an availability notice.

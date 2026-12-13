@@ -502,6 +502,10 @@ export const ItemView = memo(function ItemView({
   item: BackendTimelineItem;
   streaming: boolean;
 }) {
+  const t = useTranslations("timeline");
+  const unavailableAttachment = item.frozenChat?.attachmentUnavailable
+    ? <p className="text-xs text-muted-foreground">{t("frozenAttachmentUnavailable")}</p>
+    : null;
   // Display what the reveal has uncovered, not what has arrived: the store keeps
   // every received byte, this hook paces what the reader sees (see
   // reveal/controller.ts) and throttles React commits to the markdown / Prism parse
@@ -538,6 +542,7 @@ export const ItemView = memo(function ItemView({
             imagesFirst={inboundKind(item.source) === "human"}
             markdown
           />
+          {unavailableAttachment}
         </TimelineItemImageBatch>
       );
     }
@@ -580,6 +585,7 @@ export const ItemView = memo(function ItemView({
         <TimelineItemImageBatch>
           <div ref={bodyRef}>
             <ChatMarkdown content={markdownPayload} />
+            {unavailableAttachment}
           </div>
         </TimelineItemImageBatch>
       );

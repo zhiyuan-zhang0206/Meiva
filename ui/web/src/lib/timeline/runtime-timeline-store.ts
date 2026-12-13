@@ -446,6 +446,7 @@ export class RuntimeTimelineStore {
       source_message_id: event.source_identity?.message_id,
       source_inbound_id: event.source_identity?.inbound_id,
       source_block_idx: event.source_identity?.block_idx,
+      ...(event.frozenChat === undefined ? {} : { frozenChat: event.frozenChat }),
     };
     if (kind === "turn_opened" || kind === "turn_ended") {
       return {
@@ -570,7 +571,10 @@ export class RuntimeTimelineStore {
     return {
       item_id: event.source_key, source: null, inbound_id: null, created_at: null,
       started_at: event.started_at ?? null, ended_at: event.ended_at ?? null,
-      kind: "system_marker", show_timestamp: false, payload: unavailableText(event.body_state), runtimeSeq: event.seq, reading_locator: locator,
+      kind: "system_marker", show_timestamp: false,
+      payload: event.frozenChat === undefined ? unavailableText(event.body_state) : "status:Content is unavailable in this archive.",
+      runtimeSeq: event.seq, reading_locator: locator,
+      ...(event.frozenChat === undefined ? {} : { frozenChat: event.frozenChat }),
     };
   }
 

@@ -3,9 +3,12 @@
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/timeline-view.md
 
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { useEffect, useSyncExternalStore } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fakeBrowser } from "@/lib/browser/testing";
+import { adaptFrozenTimelinePage, type FrozenChatTimelinePage } from "@/lib/timeline/frozen-chat";
+import { RuntimeTimelinePool } from "@/lib/timeline/runtime-timeline-pool";
 import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, historyWheel, makeItem, pullOlderAtTop, render, settingsState, timelineLayout } from "./view/timeline-test-mock";
 
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
@@ -284,4 +287,73 @@ describe("the gap above the composer rule", () => {
     expect(log.className).toContain("space-y-3");
     expect(log.lastElementChild?.getAttribute("data-virtual-group")).toBeNull();
   });
+});
+
+const agent = 42;
+const at = "2026-12-13T07:55:00.000Z";
+const options = { agentId: agent, snapshotAt: "2026-12-13T08:25:14.000Z" } as const;
+const reply = (id: string, content: string | null) => ({
+  id, legacy_id: id, kind: "reply" as const, created_at: at, content,
+  reply_unavailable: content === null, attachment_unavailable: false, seen: true,
+});
+const input = (id: string, content: string, attachment = false) => ({
+  id, legacy_id: id, kind: "input" as const, created_at: at, content,
+  reply_unavailable: false, attachment_unavailable: attachment, seen: null,
+});
+const newest: FrozenChatTimelinePage = {
+  entries: [reply("6", "Latest confirmed reply"), input("5", "Newest original question"), reply("4", null)],
+  next_after_id: "4",
+};
+const older: FrozenChatTimelinePage = {
+  entries: [reply("3", "Earlier confirmed reply"), input("2", "Earlier original question", true), input("1", "First question")],
+  next_after_id: null,
+};
+
+function FrozenView({ pool }: { pool: RuntimeTimelinePool }) {
+  const view = useSyncExternalStore(
+    (listener) => pool.subscribeView(agent, listener), () => pool.getView(agent),
+  );
+  useEffect(() => pool.select(agent), [pool]);
+  return <TimelineView items={view.items} threadKey="synthetic-frozen-agent"
+    loading={!view.ready} hasMoreOlder={view.hasMoreOlder} loadingOlder={view.loadingOlder}
+    onLoadOlder={() => pool.loadOlder(agent)} turnActive={view.working}
+  />;
+}
+
+it("renders signed frozen pages in the original TimelineView and scrolls back to the latest reply", async () => {
+  const layout = timelineLayout({ rowHeight: 550 });
+  const calls: string[] = [];
+  const pool = new RuntimeTimelinePool({
+    getRuntimeTimeline: (_agent, selector) => {
+      if (selector === undefined || !("before_seq" in selector)) {
+        calls.push("newest");
+        return Promise.resolve(adaptFrozenTimelinePage(newest, { ...options, direction: "tail" }));
+      }
+      calls.push(selector.before_seq);
+      return Promise.resolve(adaptFrozenTimelinePage(older, { ...options, direction: "older", headSeq: "6" }));
+    },
+  }, Date.now);
+  try {
+    render(<FrozenView pool={pool} />);
+    await screen.findByText("Latest confirmed reply");
+    expect(calls).toEqual(["newest"]);
+    expect(pool.getView(agent).items.map(({ runtimeSeq }) => runtimeSeq)).toEqual(["4", "5", "6"]);
+    expect(layout.top()).toBe(layout.naturalEnd());
+
+    layout.scrollTo(0);
+    pullOlderAtTop(layout.viewport());
+    await waitFor(() => expect(calls).toEqual(["newest", "4"]));
+    await screen.findByText("Earlier original question");
+    expect(pool.getView(agent).items.map(({ runtimeSeq }) => runtimeSeq)).toEqual(["1", "2", "3", "4", "5", "6"]);
+    expect(screen.getByText("Attachment unavailable in this archive.")).toBeTruthy();
+    expect(document.querySelector("img")).toBeNull();
+    expect(pool.getView(agent).items[3]?.payload).toBe("status:Content is unavailable in this archive.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Scroll down" }));
+    layout.finishSmooth();
+    expect(layout.top()).toBe(layout.naturalEnd());
+    expect(screen.queryByTestId("scroll-to-bottom")).toBeNull();
+  } finally {
+    pool.dispose();
+  }
 });

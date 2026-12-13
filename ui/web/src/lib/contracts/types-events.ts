@@ -3,6 +3,13 @@ import type { components } from "./types-generated";
 
 type Schemas = components["schemas"];
 
+interface FrozenChatEvidence {
+  readonly legacyId: string;
+  readonly createdAt: string;
+  readonly seen: boolean | null;
+  readonly attachmentUnavailable: boolean;
+}
+
 export interface BackendTimelineItem {
   readonly item_id: string;
   readonly payload: string;
@@ -45,6 +52,7 @@ export interface BackendTimelineItem {
   readonly explicitVisibility?: boolean;
   readonly deliveryMode?: UserMessage["mode"];
   readonly userDelivery?: UserMessage;
+  readonly frozenChat?: FrozenChatEvidence;
 }
 
 export type ConnectionEvent =
@@ -209,7 +217,10 @@ export interface NotificationEvent extends BaseEvent {
   readonly importance: string;
 }
 
-export type RuntimeTimelinePage = Schemas["TimelinePage"];
+export type RuntimeTimelinePage = Omit<Schemas["TimelinePage"], "items"> & {
+  items: (Schemas["RuntimeEventV2"] & { readonly frozenChat?: FrozenChatEvidence })[];
+  readonly frozenChat?: true;
+};
 
 export interface TimelineHeadEvent extends BaseEvent {
   readonly role: "timeline_head";
