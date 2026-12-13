@@ -40,7 +40,11 @@ timelines work without an archive.
 The title and sidebar show current labels and approved parent links when
 configured. The title bar opens Shared context. Its own controls switch
 between Shared context, Ongoing, and Inspector even with an empty conversation.
-Inspector shows current configuration and machine information and reports when
+The two document tabs read `to_user.md` and `ongoing.md` from the active,
+authorized Owner for the selected Agent. The visible document refreshes when
+the panel or tab opens, when the window regains focus, and when live Chat
+reports changes. A short refresh interval while the document is visible also
+picks up edits made outside a Chat turn. Inspector shows current configuration and machine information and reports when
 activity data is unavailable.
 
 ## Core principles

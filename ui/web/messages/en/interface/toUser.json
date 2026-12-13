@@ -13,7 +13,6 @@
   "frozenContextChanged": "Chat history changed. Reload to read the document.",
   "loading": "Loading…",
   "empty": "No content",
-  "documentNotLoaded": "Document not loaded",
   "questionsUnavailable": "Questions unavailable.",
   "expandQuestion": "Expand question",
   "collapseQuestion": "Collapse question",

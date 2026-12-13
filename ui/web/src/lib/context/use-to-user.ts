@@ -3,7 +3,10 @@
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
+import type { AgentUuid, LiveWorkspaceDocumentKind } from "../contracts/types";
+import { ApiError } from "../transport/api";
+import type { LiveContinuationView } from "../transport/transport-context";
 import { useApi, useFrozenChat } from "../transport/transport-context";
 
 export function useToUser(agentId: number | null, files: string[] = []) {
@@ -32,5 +35,25 @@ export function useOngoing(agentId: number) {
     retry: false,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
+  });
+}
+
+
+export function liveWorkspaceQueryKey(agent: AgentUuid | undefined, node: string | undefined, generation: number | undefined) {
+  return ["live-chat", "workspace-document", agent, node, generation] as const;
+}
+
+export function useLiveWorkspaceDocument(conversation: Pick<LiveContinuationView, "agent" | "generation" | "readDocument">, node: string, kind: LiveWorkspaceDocumentKind, shown: boolean) {
+  const read = conversation.readDocument;
+  return useQuery({
+    queryKey: [...liveWorkspaceQueryKey(conversation.agent, node, conversation.generation), kind],
+    queryFn: shown ? ({ signal }) => read(kind, signal) : skipToken,
+    gcTime: 0,
+    retry: false,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    // Edits made in the workspace can occur without a Chat event. Sample only the open document.
+    refetchInterval: ({ state }) => shown &&
+      !(state.error instanceof ApiError && !state.error.retryable) ? 5_000 : false,
   });
 }

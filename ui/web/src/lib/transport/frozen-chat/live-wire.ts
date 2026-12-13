@@ -1,4 +1,4 @@
-import { isAgentUuid, type LiveConversationLink } from "@/lib/contracts/types";
+import { isAgentUuid, type LiveConversationLink, type LiveWorkspaceDocument } from "@/lib/contracts/types";
 
 import { frozenId } from "./wire";
 
@@ -32,6 +32,17 @@ interface LiveTimelinePage {
 
 export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function readLiveWorkspaceDocument(value: unknown): LiveWorkspaceDocument {
+  if (record(value)) {
+    if (value.content === null && value.modified_at === null) return { content: null, modified_at: null };
+    if (typeof value.content === "string" && typeof value.modified_at === "string" &&
+        /(?:Z|\+00:00)$/.test(value.modified_at) && Number.isFinite(Date.parse(value.modified_at))) {
+      return { content: value.content, modified_at: value.modified_at };
+    }
+  }
+  throw new Error("Invalid live workspace document.");
 }
 
 function integer(value: unknown, minimum: number): value is number {

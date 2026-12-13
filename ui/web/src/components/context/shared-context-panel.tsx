@@ -10,15 +10,16 @@ import { attachNativeTitlebar } from "@/components/app/bridge";
 import { CurrentInspector, InspectorPanel } from "@/components/inspector/inspector-panel";
 import { FileTree } from "./file-tree";
 import { ContextTab, ContextTabs, PanelBar, PanelBarChrome } from "./panel-bar";
-import { PathBar } from "./path-bar";
-import { ToUserDocumentView, UnreadSharedDocument } from "./to-user-document";
+import { FixedDocumentPath, PathBar } from "./path-bar";
+import { ToUserDocumentView } from "./to-user-document";
 import { WorkspaceFileView } from "./workspace-file-view";
 import { isOngoingTab, machineOf, useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import { useOngoing, type useToUser } from "@/lib/context/use-to-user";
+import { useLiveWorkspaceDocument, useOngoing, type useToUser } from "@/lib/context/use-to-user";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import type { LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
-import { useFrozenChat } from "@/lib/transport/transport-context";
+import { ApiError } from "@/lib/transport/api";
+import { useFrozenChat, type LiveContinuationView } from "@/lib/transport/transport-context";
 
 // meiva:note
 // The right panel is a file viewer (user rulings 2026-11-20 / 2026-11-21): one bar of tabs and
@@ -107,8 +108,9 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
 }
 
 
-export function CurrentSharedContextPanel({ metadata, mobile, onClose, onOpenSidebar, ongoing, inspecting, onDocument, onInspect }: {
+export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, ongoing, inspecting, onDocument, onInspect }: {
   metadata: LiveInspectorMetadata;
+  conversation: Pick<LiveContinuationView, "agent" | "generation" | "readDocument">;
   mobile: boolean;
   onClose: () => void;
   onOpenSidebar?: () => void;
@@ -118,7 +120,12 @@ export function CurrentSharedContextPanel({ metadata, mobile, onClose, onOpenSid
   onInspect: () => void;
 }) {
   const t = useTranslations("toUser");
-  const maximized = useWorkspaceFileStore((state) => state.maximized);
+  const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
+  const kind = ongoing ? "ongoing" : "to-user";
+  const docQuery = useLiveWorkspaceDocument(conversation, metadata.node, kind, !inspecting);
+  const failure = docQuery.error;
+  const rejected = failure instanceof ApiError && !failure.retryable;
+  const document = docQuery.isFetchedAfterMount && !rejected ? docQuery.data : undefined;
   return (
     <ContextFrame mobile={mobile} onClose={onClose} inspecting={inspecting} onInspect={onInspect}>
       <PanelBarChrome
@@ -136,7 +143,19 @@ export function CurrentSharedContextPanel({ metadata, mobile, onClose, onOpenSid
           </ContextTabs>
         )}
       />
-      {inspecting ? <CurrentInspector metadata={metadata} /> : <UnreadSharedDocument ongoing={ongoing} />}
+      {inspecting ? <CurrentInspector metadata={metadata} /> : (
+        <>
+          {maximized ? null : <FixedDocumentPath ongoing={ongoing} documentModifiedAt={document?.modified_at} />}
+          <ToUserDocumentView
+            key={`${conversation.agent}:${conversation.generation}:${kind}`}
+            agentId={null}
+            ongoing={ongoing}
+            document={document}
+            failure={failure}
+            pending={docQuery.isFetching}
+          />
+        </>
+      )}
     </ContextFrame>
   );
 }

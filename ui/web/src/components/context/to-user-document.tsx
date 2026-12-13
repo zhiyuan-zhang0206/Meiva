@@ -10,7 +10,7 @@ import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ZoomableImage } from "@/components/content/zoomable-image";
-import type { OngoingDocument, ToUserDocument } from "@/lib/contracts/types";
+import type { LiveWorkspaceDocument, OngoingDocument, ToUserDocument } from "@/lib/contracts/types";
 import { fileQuery } from "@/lib/context/reference-url";
 import { cn } from "@/lib/format/utils";
 import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
@@ -20,7 +20,7 @@ import { useFrozenChat } from "@/lib/transport/transport-context";
 
 type RefusalText = "unavailable" | "tooLarge" | "missing" | "unreadable" | "frozenContextUnavailable" | "frozenContextChanged";
 
-function frozenDocumentLink(href: string): string {
+function fixedDocumentLink(href: string): string {
   return /^(https?:|mailto:|#)/i.test(href) ? href : "about:blank";
 }
 
@@ -52,8 +52,8 @@ function refusalOf(error: unknown, frozenChat: boolean): { text: RefusalText; ra
 // browser history entry and the document itself is the one place Home leads to.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
 export function ToUserDocumentView({ agentId, document, failure, pending, bodyHidden = false, onViewportMount, ongoing = false }: {
-  agentId: number;
-  document: OngoingDocument | ToUserDocument | undefined;
+  agentId: number | null;
+  document: OngoingDocument | ToUserDocument | LiveWorkspaceDocument | undefined;
   ongoing?: boolean;
   failure: unknown;
   pending: boolean;
@@ -61,7 +61,8 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
   onViewportMount?: (viewport: HTMLDivElement) => () => void;
 }) {
   const t = useTranslations("toUser");
-  const frozenChat = useFrozenChat();
+  const frozenChat = useFrozenChat() && agentId !== null;
+  const fixedDocument = frozenChat || agentId === null;
   const viewportRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -71,7 +72,7 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
   const current = refusal?.text === "frozenContextChanged" ? undefined : document;
   const loading = pending || (frozenChat && ongoing && current === undefined && refusal === null);
   const content = current?.content;
-  const resources = new Map(Object.entries(!frozenChat && document && "resources" in document ? document.resources ?? {} : {}).map(([href, resource]) => {
+  const resources = new Map(Object.entries(!fixedDocument && document && "resources" in document ? document.resources ?? {} : {}).map(([href, resource]) => {
     const version = resource.version ? `&v=${resource.version}` : "";
     const fragment = href.includes("#") ? href.slice(href.indexOf("#")) : "";
     return [href, { ...resource, url: `${API_BASE}/api/agents/${agentId}/to-user/resource?${fileQuery([resource.file])}${version}${fragment}` }];
@@ -97,7 +98,7 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
               </DocumentEmpty>
             ) : (
               <div data-testid="document-content" className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
-                <ChatMarkdown content={content} resolveUrl={frozenChat ? frozenDocumentLink : ongoing ? undefined : (href) => {
+                <ChatMarkdown content={content} resolveUrl={fixedDocument ? fixedDocumentLink : ongoing ? undefined : (href) => {
                   const resource = resources.get(href);
                   return resource?.url ?? (/^(https?:|mailto:|#)/i.test(href) ? href : "about:blank");
                 }} components={{
@@ -106,15 +107,15 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
                     code: ({ children, className }) => <code className={className}>{children}</code>,
                   } : {}),
                   img: ({ src, alt }) => {
-                    if (frozenChat) return alt ? <span>{alt}</span> : null;
+                    if (fixedDocument) return alt ? <span>{alt}</span> : null;
                     return typeof src === "string" ? <ZoomableImage src={src} alt={alt ?? ""} /> : null;
                   },
                   a: ({ href, children }) => {
-                    if (frozenChat && (!href || href === "about:blank")) return <span>{children}</span>;
+                    if (fixedDocument && (!href || href === "about:blank")) return <span>{children}</span>;
                     const resource = href ? byUrl.get(href) : undefined;
                     const external = !href?.startsWith("#");
                     return <a href={href} target={external ? "_blank" : undefined} rel={external ? "noopener noreferrer" : undefined} onClick={(event) => {
-                      if (frozenChat || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                      if (fixedDocument || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
                       if (href) {
                         const fragment = href.includes("#") ? href.slice(href.indexOf("#")) : "";
                         const targetPath = resource ? `${resource.file}${fragment}` : href;
@@ -146,16 +147,5 @@ function DocumentEmpty({ children }: { children: React.ReactNode }) {
     <div className={cn("items-center justify-center px-8 py-20 text-center text-[13px] text-muted-foreground", FLEX, FLEX_1)}>
       {children}
     </div>
-  );
-}
-
-export function UnreadSharedDocument({ ongoing }: { ongoing: boolean }) {
-  const t = useTranslations("toUser");
-  return (
-    <section className={cn(FLEX, MIN_H_0, FLEX_COL, FLEX_1)} aria-label={t(ongoing ? "ongoing" : "sharedContext")}>
-      <ScrollArea data-testid="shared-document" className={cn(MIN_H_0, FLEX_1)}>
-        <DocumentEmpty>{t("documentNotLoaded")}</DocumentEmpty>
-      </ScrollArea>
-    </section>
   );
 }

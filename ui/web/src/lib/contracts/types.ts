@@ -372,4 +372,4 @@ export type ClusterPluginSaved = Schemas["ClusterPluginSaved"];
 
 export { type Quote, isQuote, quoteRequest } from "./types-quote";
 
-export { isAgentUuid, legacyConversationId, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveConversationLink, type LiveInspectorMetadata } from "./chat-address";
+export { isAgentUuid, legacyConversationId, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveConversationLink, type LiveInspectorMetadata, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";

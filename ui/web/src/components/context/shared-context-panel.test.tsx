@@ -2,16 +2,16 @@ import { nodeBrowserOrigin, nodeSessionFetch } from "@/lib/transport/frozen-chat
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, type RenderOptions, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
-import type { ReactElement, ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { USER_SETTING_DEFAULTS } from "@/lib/contracts/types";
-import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
+import { ApiProvider, WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
 import { createFrozenChatApi } from "@/lib/transport/frozen-chat/api";
 import type { HttpTransport } from "@/lib/transport/transport";
 import { ApiError } from "@/lib/transport/api";
-import type { useToUser } from "@/lib/context/use-to-user";
+import { liveWorkspaceQueryKey, type useToUser } from "@/lib/context/use-to-user";
 
 notifyManager.setScheduler((cb) => {
   cb();
@@ -21,7 +21,7 @@ notifyManager.setScheduler((cb) => {
 // The panel renders the real InspectorPanel directly. A test that cares whether Inspector mode
 // is mounted reads `shared-inspector`, the panel's own wrapper, so nothing replaces the
 // inspector module.
-import { SharedContextPanel } from "./shared-context-panel";
+import { CurrentSharedContextPanel, SharedContextPanel } from "./shared-context-panel";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 
 import { resetTransport, transport } from "@/test-support/fake-api";
@@ -143,6 +143,52 @@ it.each([false, true])("shows Ongoing as a fixed tab and refreshes the Markdown 
 
   fireEvent.click(screen.getByRole("tab", { name: "Shared context" }));
   expect(screen.getByText("No content")).toBeTruthy();
+});
+
+it.each([false, true])("renders current workspace documents and separates absence from refusal (mobile=%s)", async (mobile) => {
+  const agent = "0190a000-0000-7000-8000-000000000001";
+  const generation = 3;
+  const node = "mini";
+  const readDocument = vi.fn<LiveContinuationView["readDocument"]>((kind) => Promise.resolve(
+    kind === "to-user"
+      ? { content: "# Current work\n[Private](/private/notes.md)", modified_at: "2026-12-13T08:00:00Z" }
+      : { content: null, modified_at: null },
+  ));
+  function CurrentPanel() {
+    const [ongoing, setOngoing] = useState(false);
+    return (
+      <CurrentSharedContextPanel
+        metadata={{ node, harness: "codex" }}
+        conversation={{ agent, generation, readDocument }}
+        mobile={mobile}
+        onClose={vi.fn()}
+        ongoing={ongoing}
+        inspecting={false}
+        onDocument={setOngoing}
+        onInspect={vi.fn()}
+      />
+    );
+  }
+  renderPanel(<ApiProvider api={transport} frozenChat><CurrentPanel /></ApiProvider>);
+  expect(await screen.findByRole("heading", { name: "Current work" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Private" })).toBeNull();
+  expect(screen.getByTestId("path-bar").textContent).toContain("to_user.md");
+  expect(readDocument).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("tab", { name: "Ongoing" }));
+  expect(await screen.findByText("No ongoing items")).toBeTruthy();
+  expect(screen.getByTestId("path-bar").textContent).toContain("ongoing.md");
+  expect(readDocument.mock.calls.at(-1)?.[0]).toBe("ongoing");
+  readDocument.mockRejectedValueOnce(new ApiError(403, "Denied"));
+  await act(() => qc.invalidateQueries({ queryKey: liveWorkspaceQueryKey(agent, node, generation) }));
+  expect(await screen.findByTestId("document-failure")).toBeTruthy();
+  expect(screen.queryByText("No ongoing items")).toBeNull();
+
+  readDocument.mockResolvedValueOnce({ content: "## New work", modified_at: "2026-12-13T09:00:00Z" });
+  await act(() => qc.invalidateQueries({ queryKey: liveWorkspaceQueryKey(agent, node, generation) }));
+  expect(await screen.findByRole("heading", { name: "New work" })).toBeTruthy();
+  expect(transport.getWorkspaceFile).not.toHaveBeenCalled();
+  expect(transport.getToUser).not.toHaveBeenCalled();
+  expect(transport.getOngoing).not.toHaveBeenCalled();
 });
 
 it.each([false, true])("reads the frozen Ongoing document without general workspace access (mobile=%s)", async (mobile) => {

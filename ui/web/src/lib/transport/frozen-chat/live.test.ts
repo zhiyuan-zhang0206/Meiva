@@ -110,6 +110,30 @@ describe("live Chat transport", () => {
     ]);
   });
 
+  it("reads only the two fixed documents through the current generation and discards old placement replies", async () => {
+    let row = live;
+    let finishRead: ((response: Response) => void) | undefined;
+    const { client, fetch } = await connected((path) => {
+      if (path === rosterPath) return Promise.resolve(Response.json({ agents: [row] }));
+      if (path.endsWith("/to-user?generation=3")) {
+        return new Promise<Response>((resolve) => { finishRead = resolve; });
+      }
+      return Promise.resolve(Response.json({ content: null, modified_at: null }));
+    });
+    const [first] = await client.roster(signalled);
+    expect(await client.workspaceDocument(first, "ongoing", signalled)).toEqual({ content: null, modified_at: null });
+    const oldRead = client.workspaceDocument(first, "to-user", signalled);
+    row = { ...live, generation: 4, node: "node-new" };
+    await client.roster(signalled);
+    finishRead?.(Response.json({ content: "previous owner", modified_at: "2026-09-15T00:00:00Z" }));
+    await expect(oldRead).rejects.toMatchObject({ status: 409 });
+    await expect(client.workspaceDocument(first, "ongoing", signalled)).rejects.toMatchObject({ status: 409 });
+    expect(fetch.mock.calls.map(([path]) => path).filter((path) => path.includes("/workspace/"))).toEqual([
+      `/api/node/agents/${live.agent}/workspace/ongoing?generation=3`,
+      `/api/node/agents/${live.agent}/workspace/to-user?generation=3`,
+    ]);
+  });
+
   it("blocks stale placement and prior login after new grant snapshots", async () => {
     let active = live;
     const { api, client, fetch } = await connected(() => Promise.resolve(Response.json({ agents: [active] })));

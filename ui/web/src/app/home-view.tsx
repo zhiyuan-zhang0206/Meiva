@@ -314,6 +314,7 @@ export function HomePageView(props: HomePageProps) {
     <ErrorBoundary diagnostics={diagnostics} resetKey={current.agent}>
       <CurrentSharedContextPanel
         metadata={currentMetadata}
+        conversation={current}
         mobile={!isLarge}
         onClose={dismissContext}
         onOpenSidebar={maximizeContext && sidebar.collapsed ? () => sidebar.setCollapsed(false) : undefined}

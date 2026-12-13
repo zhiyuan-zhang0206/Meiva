@@ -9,6 +9,13 @@ export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly ancestors?: readonly { readonly alias: string; readonly label?: string }[];
 }
 
+export type LiveWorkspaceDocumentKind = "to-user" | "ongoing";
+
+export interface LiveWorkspaceDocument {
+  readonly content: string | null;
+  readonly modified_at: string | null;
+}
+
 export interface LiveInspectorMetadata {
   readonly node: string;
   readonly harness: string;

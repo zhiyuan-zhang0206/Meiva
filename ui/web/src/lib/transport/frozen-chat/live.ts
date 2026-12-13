@@ -1,4 +1,4 @@
-import type { AgentUuid, FrozenChatRoster } from "@/lib/contracts/types";
+import type { AgentUuid, FrozenChatRoster, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../gateway/plans";
 import type { LiveChatFrame } from "./live-stream";
@@ -7,6 +7,7 @@ import {
   readLiveCancellation,
   readLiveRoster,
   readLiveTimeline,
+  readLiveWorkspaceDocument,
   type LiveChatAgent,
   type LiveTurn,
 } from "./live-wire";
@@ -50,6 +51,13 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     return current;
   }
 
+  function requireScope(session: LiveSession, row: LiveChatAgent) {
+    const current = session.liveAgents.get(row.agent);
+    if (authorize() !== session || !current || !sameGrant(current, row)) {
+      throw new ApiError(409, "The live Chat scope changed.");
+    }
+  }
+
   return {
     async roster(signal: AbortSignal) {
       const session = authorize();
@@ -87,19 +95,21 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       }
       return page;
     },
+    async workspaceDocument(row: LiveChatAgent, kind: LiveWorkspaceDocumentKind, signal: AbortSignal) {
+      const session = authorize();
+      requireScope(session, row);
+      const query = new URLSearchParams({ generation: String(row.generation) });
+      const payload = await request(resource(row, `workspace/${kind}`, query), signal);
+      requireScope(session, row);
+      return readLiveWorkspaceDocument(payload);
+    },
     async watch(row: LiveChatAgent, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) {
       const session = authorize();
-      function requireCurrent() {
-        const current = session.liveAgents.get(row.agent);
-        if (authorize() !== session || !current || !sameGrant(current, row)) {
-          throw new ApiError(409, "The live Chat scope changed.");
-        }
-      }
-      requireCurrent();
+      requireScope(session, row);
       const url = resource(row, "stream", new URLSearchParams({ generation: String(row.generation) }));
       await stream(url, signal, (frame) => {
         if (signal.aborted) return;
-        requireCurrent();
+        requireScope(session, row);
         emit(frame);
       });
     },

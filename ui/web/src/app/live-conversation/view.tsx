@@ -4,6 +4,7 @@ import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-q
 import { useTranslations } from "next-intl";
 import { useCallback, useMemo, useState } from "react";
 
+import { liveWorkspaceQueryKey } from "@/lib/context/use-to-user";
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
@@ -43,7 +44,12 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     getNextPageParam: (page) => page.next_before_id,
     retry: false,
   });
-  const refresh = useCallback(() => queryClient.invalidateQueries({ queryKey: key }), [queryClient, key]);
+  const refresh = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: key }),
+      queryClient.invalidateQueries({ queryKey: liveWorkspaceQueryKey(agent, node, generation) }),
+    ]);
+  }, [queryClient, key, agent, node, generation]);
   const drafts = useLiveStream(row, client, refresh);
   const stop = useMutation({
     mutationFn: ({ grant, turn }: { grant: LiveChatAgent; turn: LiveTurn }) => client.stop(grant, turn),

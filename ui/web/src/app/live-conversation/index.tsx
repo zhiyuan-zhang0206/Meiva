@@ -35,6 +35,7 @@ export function LiveChat({ children, client, getJournal }: {
         ...continuation, address: selected, agent: continuing.agent, generation: continuing.generation,
         label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
         inspector: continuing,
+        readDocument: (kind, signal) => client.workspaceDocument(continuing, kind, signal),
       },
     }}>
       {children}

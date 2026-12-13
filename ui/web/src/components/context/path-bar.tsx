@@ -134,7 +134,7 @@ export function PathBar({ readOnly, ...props }: PathBarProps) {
   return readOnly ? <FixedDocumentPath {...props} /> : <WorkspacePathBar {...props} />;
 }
 
-function FixedDocumentPath({ documentModifiedAt, ongoing }: PathBarProps) {
+export function FixedDocumentPath({ documentModifiedAt, ongoing }: Pick<PathBarProps, "documentModifiedAt" | "ongoing">) {
   const t = useTranslations("toUser");
   const now = useWallDate();
   return (
