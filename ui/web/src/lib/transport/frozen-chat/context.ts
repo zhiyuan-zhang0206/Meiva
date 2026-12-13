@@ -9,6 +9,10 @@ export function frozenContextUnavailable(status = 503, retryable = false) {
   });
 }
 
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function optionalText(value: unknown): value is string | null | undefined {
   return value === undefined || value === null || typeof value === "string";
 }
@@ -21,10 +25,8 @@ function optionalInstant(value: unknown): value is string | null | undefined {
 export function readFrozenInspector(
   value: unknown, expected: FrozenChatAgent, manifest: string,
 ): FrozenInspectorFacts {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw frozenContextUnavailable(502);
-  }
-  const row = value as Record<string, unknown>;
+  if (!record(value)) throw frozenContextUnavailable(502);
+  const row = value;
   const { spawned_at, llm_model, reasoning_effort } = row;
   if (row.state !== "ready" || row.agent !== expected.agent || row.alias !== expected.alias ||
       row.owner !== expected.owner || row.harness !== expected.harness || row.manifest_sha256 !== manifest ||
