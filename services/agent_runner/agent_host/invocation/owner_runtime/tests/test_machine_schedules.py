@@ -39,6 +39,7 @@ from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
 
 _OWNER = "mini"
+_DUE_SLOT = datetime(2026, 1, 1, tzinfo=UTC)
 _SCOPE = MachineScheduleScope(CLUSTER, _OWNER)
 _ENTRY = "services.agent_runner.agent_host.invocation.owner_runtime"
 _WORKTREE = Path(__file__).resolve().parents[7]
@@ -214,7 +215,7 @@ def test_original_machine_cold_boot_preserves_due_slots_without_agent_identity(
     tmp_path: Path,
 ) -> None:
     home, work = tmp_path / "home", tmp_path / "original-schedules"
-    slot = datetime.now(UTC) - timedelta(minutes=3)
+    slot = _DUE_SLOT
     triggers: tuple[Literal["at", "cron", "every"], ...] = ("at", "cron", "every", "at", "at")
     definitions = tuple(
         _definition(work, schedule_id, slot, trigger)
@@ -256,7 +257,7 @@ def test_machine_schedule_boot_refuses_other_owner_or_key(
     tmp_path: Path, scope: MachineScheduleScope, key_node: str, reason: str
 ) -> None:
     home, work = tmp_path / "home", tmp_path / "original-schedules"
-    item = _definition(work, 1, datetime.now(UTC) - timedelta(minutes=3), "at")
+    item = _definition(work, 1, _DUE_SLOT, "at")
     _ = _create_node(home, work, (item,), (), scope=scope, key_node=key_node)
     with _start(home) as process:
         assert process.wait(timeout=8) != 0
@@ -266,7 +267,7 @@ def test_machine_schedule_boot_refuses_other_owner_or_key(
 
 def test_machine_schedule_adopts_genuine_completion_after_owner_exit(tmp_path: Path) -> None:
     home, workspace = tmp_path / "home", tmp_path / "original-schedules"
-    slot = datetime.now(UTC) - timedelta(minutes=3)
+    slot = _DUE_SLOT
     key = OccurrenceKey("8", slot)
     item = _definition(workspace, 8, slot, "every")
     marker, release, effects = tmp_path / "started", tmp_path / "release", tmp_path / "effects"
@@ -309,7 +310,7 @@ def test_machine_schedule_adopts_genuine_completion_after_owner_exit(tmp_path: P
 
 def test_supervised_machine_failure_advances_recurrence(tmp_path: Path) -> None:
     home, work = tmp_path / "home", tmp_path / "original-schedules"
-    slot = datetime.now(UTC) - timedelta(minutes=3)
+    slot = _DUE_SLOT
     base = _definition(work, 9, slot, "every")
     failed = base.model_copy(update={"script": base.script + "raise RuntimeError('fixture')\n"})
     port = _create_node(home, work, (failed,), ())
