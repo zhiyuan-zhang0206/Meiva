@@ -25,6 +25,7 @@ import type {
   ReplySuggestionResponse,
 } from "../../contracts/types";
 import type { RuntimeTimelinePage } from "../../contracts/types";
+import type { FrozenUsageDashboard, NodeSystemStatus } from "../../contracts/types";
 import { isAgentStatus, projectAgentStatus } from "../../contracts/types";
 import { agentShellPath, backgroundTaskPath, commandsPath, inspectStatisticsPath, listAgentsPath } from "./routes/agent-routes";
 import { createControlApi } from "./api-control";
@@ -54,6 +55,10 @@ export interface FrozenInspectorReader {
 
 export type Api = ReturnType<typeof createApi> & {
   readonly frozenInspector?: FrozenInspectorReader;
+  readonly nodeStatus?: {
+    read(signal?: AbortSignal): Promise<NodeSystemStatus>;
+    usage(hours: FrozenUsageDashboard["window_hours"], signal?: AbortSignal): Promise<FrozenUsageDashboard>;
+  };
 };
 
 // meiva:note

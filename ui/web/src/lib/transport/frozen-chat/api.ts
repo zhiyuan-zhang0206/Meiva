@@ -6,12 +6,14 @@ import { frozenAgentRow, frozenId, readFrozenRoster, readFrozenTimeline } from "
 import { createHttp } from "../gateway/http";
 import { frozenContextUnavailable, readFrozenContext, readFrozenInspector, type FrozenContextKind } from "./context";
 import { ApiError } from "../gateway/plans";
+import { readFrozenUsage, readNodeStatus } from "./status";
 
 type RuntimeTimelineSelector = Parameters<Api["getRuntimeTimeline"]>[1];
 
 export type FrozenChatTimelineAdapter = (page: FrozenChatTimelinePage, options: FrozenChatTimelineOptions) => RuntimeTimelinePage;
 
 const CHAT = "/api/node/chat/agents";
+const STATUS = "/api/node/status";
 export const FROZEN_CHAT_CHANGED_MESSAGE = "Frozen Chat changed. Reload the Chat history.";
 
 interface FrozenSession {
@@ -53,7 +55,7 @@ function timelineRequest(selector?: RuntimeTimelineSelector) {
   return { direction: "tail" as const, cursor: "0" };
 }
 
-export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatTimelineAdapter, sessionInvalid: () => void): Api & { readonly frozenInspector: FrozenInspectorReader } {
+export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatTimelineAdapter, sessionInvalid: () => void): Api & { readonly frozenInspector: FrozenInspectorReader; readonly nodeStatus: NonNullable<Api["nodeStatus"]> } {
   let session: FrozenSession | null = null;
   let sessionRevision = 0;
   const closedApi = createApi(createHttp({
@@ -122,6 +124,18 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
     return decode(payload, agent, pin, current.roster.snapshot_at);
   }
 
+  async function fetchStatus(path: string, current: FrozenSession, signal?: AbortSignal) {
+    const payload = await readSigned(transport, path, current.bearer, signal).catch((error: unknown) => {
+      if (session === current && error instanceof ApiError && error.status === 401) {
+        session = null;
+        sessionInvalid();
+      }
+      throw error;
+    });
+    if (session !== current || signal?.aborted) throw new DOMException("Status request expired", "AbortError");
+    return payload;
+  }
+
   async function fetchAround(
     agentId: number, cursor: string, head: string, signal?: AbortSignal,
   ): Promise<FrozenChatTimelinePage> {
@@ -141,6 +155,20 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
 
   return {
     ...closedApi,
+    nodeStatus: {
+      async read(signal) {
+        const current = authorized();
+        const pin = current.roster.manifest_sha256;
+        if (pin === undefined) throw missingAction();
+        const query = new URLSearchParams({ manifest_sha256: pin });
+        return readNodeStatus(await fetchStatus(`${STATUS}?${query}`, current, signal));
+      },
+      async usage(hours, signal) {
+        const current = authorized();
+        const query = new URLSearchParams({ hours: String(hours) });
+        return readFrozenUsage(await fetchStatus(`${STATUS}/usage?${query}`, current, signal), hours);
+      },
+    },
     frozenInspector: {
       identity: (agentId) => findSignedAgent(session, agentId),
       manifestSha256: () => session?.roster.manifest_sha256,

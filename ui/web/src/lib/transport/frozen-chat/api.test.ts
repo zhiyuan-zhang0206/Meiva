@@ -157,3 +157,52 @@ describe("original Chat's Node API adapter", () => {
     expect(() => api.getAgentRoster()).toThrow("Sign in");
   });
 });
+
+
+describe("Node Status adapter", () => {
+  const pin = "a".repeat(64);
+  const observation = { scope: "frozen_chat_nodes", full_cluster_status: "unavailable", observed_at: roster.snapshot_at,
+    nodes: [{ node: "node-a", state: "responding", observed_at: roster.snapshot_at, agent_count: null, up_since_at: null,
+      services: [{ service: "entry_gateway", state: "responding", observed_at: roster.snapshot_at }] }] };
+  const usage = { scope: "frozen_usage", manifest_sha256: "b".repeat(64), as_of: roster.snapshot_at,
+    window_hours: 0, applied_window_hours: 1 / 12,
+    tokens: { input: 1900, output: 120, cache_read: 4, cache_hit_pct: null },
+    cost_usd: 0, subscription_cost_usd: 0.2, usage_unpriced_calls: 1, usage_incomplete_reports: 0,
+    openai_cost_usd: null, anthropic_cost_usd: null, google_cost_usd: null, plugin_stats: null, attention: null };
+
+  it("uses the two explicit authenticated Node paths and leaves legacy methods closed", async () => {
+    const { api, fetch } = setup((path) => Promise.resolve(Response.json(
+      path.endsWith("agents") ? { ...roster, manifest_sha256: pin }
+        : path.includes("/usage?") ? usage : observation,
+    )));
+    await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 401 });
+    await api.login("operator", "fixture");
+    await expect(api.nodeStatus.read()).resolves.toEqual(observation);
+    await expect(api.nodeStatus.usage(0)).resolves.toEqual(usage);
+    await expect(api.getSystemStatus()).rejects.toMatchObject({ status: 405 });
+    await expect(api.getStatsDashboard(0)).rejects.toMatchObject({ status: 405 });
+    expect(fetch.mock.calls.slice(1).map(([url, init]) => [url, new Headers(init.headers).get("Authorization")])).toEqual([
+      [`/api/node/status?manifest_sha256=${pin}`, "Bearer fixture"],
+      ["/api/node/status/usage?hours=0", "Bearer fixture"],
+    ]);
+  });
+
+  it("refuses unsupported observations and a usage response for a different window", async () => {
+    const { api } = setup((path) => Promise.resolve(Response.json(
+      path.endsWith("agents") ? { ...roster, manifest_sha256: pin }
+        : path.includes("/usage?") ? usage : { ...observation, nodes: [...observation.nodes, ...observation.nodes] },
+    )));
+    await api.login("operator", "fixture");
+    await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 502 });
+    await expect(api.nodeStatus.usage(24)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("invalidates the browser session on an expired operator bearer", async () => {
+    const { api, expire } = setup((path) => Promise.resolve(path.endsWith("agents")
+      ? Response.json({ ...roster, manifest_sha256: pin }) : new Response(null, { status: 401 })));
+    await api.login("operator", "fixture");
+    await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 401 });
+    expect(expire).toHaveBeenCalledOnce();
+    await expect(api.checkAuth()).resolves.toEqual({ authenticated: false });
+  });
+});
