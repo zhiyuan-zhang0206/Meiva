@@ -93,35 +93,42 @@ class AgentMessagePeerExchange:
     resolve_endpoint: Callable[[httpx.URL], Awaitable[httpx.URL]] | None = None
 
     async def __call__(self, packet: AgentMessagePacket) -> AgentMessagePacket:
+        raw = await self.post_peer(
+            packet.envelope.audience_node,
+            AGENT_MESSAGE_PEER_PATH,
+            _encode(packet),
+            limit=MAX_AGENT_MESSAGE_PACKET_BYTES,
+        )
+        return _decode(raw)
+
+    async def post_peer(self, node: str, path: str, payload: bytes, *, limit: int) -> bytes:
         try:
-            endpoint = self.endpoint_for(packet.envelope.audience_node)
+            endpoint = self.endpoint_for(node)
         except KeyError as exc:
-            raise ConnectionError("agent message target has no configured peer endpoint") from exc
+            raise ConnectionError("target has no configured peer endpoint") from exc
         if endpoint.scheme not in {"http", "https"} or not endpoint.host or endpoint.userinfo:
-            raise PeerContractError("invalid agent message peer endpoint")
+            raise PeerContractError("invalid peer endpoint")
         if self.resolve_endpoint is not None:
             endpoint = await self.resolve_endpoint(endpoint)
-        url = endpoint.copy_with(path=AGENT_MESSAGE_PEER_PATH, query=None, fragment=None)
+        url = endpoint.copy_with(path=path, query=None, fragment=None)
         raw = bytearray()
         try:
             async with self.client.stream(
                 "POST",
                 url,
-                content=_encode(packet),
+                content=payload,
                 headers={"Content-Type": _JSON, "Accept-Encoding": "identity"},
                 follow_redirects=False,
             ) as response:
                 if response.status_code != 200:
-                    raise ConnectionError(
-                        "agent message peer refused or could not commit the request"
-                    )
+                    raise ConnectionError("peer refused or could not satisfy the request")
                 async for part in response.aiter_raw(chunk_size=65536):
-                    if len(raw) + len(part) > MAX_AGENT_MESSAGE_PACKET_BYTES:
-                        raise PeerContractError("agent message peer reply exceeds the limit")
+                    if len(raw) + len(part) > limit:
+                        raise PeerContractError("peer reply exceeds the limit")
                     raw.extend(part)
         except httpx.RequestError as exc:
-            raise ConnectionError("agent message peer exchange failed") from exc
-        return _decode(bytes(raw))
+            raise ConnectionError("peer exchange failed") from exc
+        return bytes(raw)
 
 
 def agent_message_peer_route(

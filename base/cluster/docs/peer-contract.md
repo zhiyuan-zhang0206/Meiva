@@ -89,6 +89,38 @@ and body into that same operation and supplies current persisted state. Python
 data types help trusted code keep these roles distinct. UUIDv7 validation belongs to
 the agent identity boundary in `base/agents/incarnation/identity.py`.
 
+## Complete cluster metadata reads
+
+The owner peer listener serves `POST /owner-local/cluster-read` on the
+configured private peer network. Requests sign the cluster, exact membership
+version and digest, sender and recipient nodes, query, and a fresh nonce. Each
+reply signs the complete page and binds the original request digest. The
+recipient authenticates a permitted, active member before reading its local
+projection. Send this traffic only over the private peer transport. The
+packet signature authenticates its sender and contents.
+
+A page has one explicit machine scope and the represented Agent scopes. Each
+Agent scope carries its placement chain and generation. Verify the chain
+against the committed prefix, when present, and reject earlier generations.
+Rows must match an advertised scope and public identifier. Public projections
+use an allowlist of fields. Schedule program text and environment bindings
+remain in the owner database. A paused machine can present its persisted
+read-only scope through its enrolled peer.
+
+The requesting owner gathers every active signed node twice under a single
+membership revision. Both observations must have matching scopes, rows,
+placement chains and source revisions. Before publication an authoritative
+coverage check verifies the result against the full signed Agent roster and
+known placements. A duplicate identity, unavailable peer, missing scope, or
+changed observation makes the full query unavailable.
+
+The requesting node records accepted membership and per-scope revision
+floors in its node database. Revisions cannot decrease within one placement
+generation, and equal revisions require identical projection content. A
+verified newer generation can carry a new owner's revision history.
+Publication waits for the floor transaction to commit. Keep the node
+database through process restarts to retain the accepted floors.
+
 ## SQLite store interfaces
 
 The node database's `MembershipLog` pins the operator key and the canonical

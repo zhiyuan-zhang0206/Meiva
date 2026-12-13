@@ -57,14 +57,14 @@ from .config import (
     require_executable,
     require_external_directory,
 )
-from .machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
-from .machine_peer_wire import (
+from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
+from .peer.machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
+from .peer.machine_peer_wire import (
     MACHINE_LOOKUP,
     MACHINE_SUBMIT,
     MachineScheduleGrant,
     verify_machine_schedule_grant,
 )
-from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .provision import ProvisionedNode, provision
 from .routes import LocalRoutes
 from .schedules import ScheduleLaunch, start_schedule_tasks

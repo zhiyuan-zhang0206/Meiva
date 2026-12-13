@@ -36,8 +36,8 @@ from services.agent_runner.agent_host.invocation.agent_message_wire import (
 )
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 
-from ..machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
-from ..machine_peer_wire import (
+from ..peer.machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
+from ..peer.machine_peer_wire import (
     MACHINE_ACK,
     MACHINE_LOOKUP,
     MACHINE_SUBMIT,

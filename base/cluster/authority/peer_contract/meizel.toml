@@ -1,7 +1,8 @@
-exports = ["authority.py", "ed25519.py", "legacy_aliases.py", "membership_store.py", "placement.py", "placement_store.py", "publication_feed.py", "publication_read_ack.py", "tests", "trust.py", "user_origin.py", "wire.py"]
+exports = ["authority.py", "cluster_read.py", "ed25519.py", "legacy_aliases.py", "membership_store.py", "placement.py", "placement_store.py", "publication_feed.py", "publication_read_ack.py", "tests", "trust.py", "user_origin.py", "wire.py"]
 
 [uses]
 "authority.py" = ["placement.py", "trust.py"]
+"cluster_read.py" = ["placement.py", "trust.py", "wire.py"]
 "ed25519.py" = ["trust.py"]
 "legacy_aliases.py" = ["trust.py"]
 "placement.py" = ["trust.py"]
@@ -17,6 +18,7 @@ exports = ["authority.py", "ed25519.py", "legacy_aliases.py", "membership_store.
 [purity]
 "__init__.py" = "strict"
 "authority.py" = "strict"
+"cluster_read.py" = "strict"
 "legacy_aliases.py" = "strict"
 "placement.py" = "strict"
 "publication_feed.py" = "strict"

@@ -28,9 +28,9 @@ from .config import (
     read_schedule_secret_env,
     require_external_directory,
 )
-from .machine_peer import MachineSchedulePeer
 from .machine_schedules import MachineScheduleHost
 from .owner_sdk import OwnerSDKServer
+from .peer.machine_peer import MachineSchedulePeer
 from .schedule_wakes import ScheduleWakeDelivery
 
 _log = logging.getLogger(__name__)
