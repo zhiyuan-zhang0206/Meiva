@@ -257,6 +257,27 @@ def _assert_inline_image(prompt: str, images: tuple[object, ...]) -> None:
         raise ValueError("Inline PNG and workspace PNG must match")
 
 
+def _emit_rate_limits(prompt: str, session: str) -> None:
+    if prompt != "fixture quotas":
+        return
+    for session_id, limit, utilization in [
+        ("different-session", "weekly", 1),
+        (session, "seven_day", 0.25),
+    ]:
+        _emit(
+            {
+                "type": "rate_limit_event",
+                "uuid": "fixture-" + limit,
+                "session_id": session_id,
+                "rate_limit_info": {
+                    "status": "allowed",
+                    "rateLimitType": limit,
+                    "utilization": utilization,
+                },
+            }
+        )
+
+
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     parent, count = _previous_turns(record)
     content = inbound["message"]
@@ -291,6 +312,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
     if prompt in {"fixture ask user", "fixture stream reply"}:
         answer = _fixture_response(prompt, record, session, key)
+    _emit_rate_limits(prompt, session)
     if prompt == "check provider environment":
         answer = _environment_reply()
     message = {

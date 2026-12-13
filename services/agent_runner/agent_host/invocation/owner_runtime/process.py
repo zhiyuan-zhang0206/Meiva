@@ -232,6 +232,7 @@ async def serve_owner(
         home,
         process.environ,
         provisioned.local_agents,
+        clock=process.clock.now,
         managed_claude_credentials=process.managed_claude_credentials,
     )
     async with AsyncExitStack() as serving:
@@ -352,6 +353,7 @@ class _BirthWorkers:
             self.home,
             entry,
             self.process.environ,
+            clock=self.process.clock.now,
             managed_claude_credentials=self.process.managed_claude_credentials,
         )
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)

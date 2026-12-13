@@ -18,15 +18,29 @@ from base.api_contracts.status import (
     SubscriptionProvider,
     SubscriptionWindow,
 )
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.private_storage import write_private_bytes
 from meiva_builtins.plugins.meiva_usage.parsers import parse_codex_subscription_windows
 from meiva_builtins.plugins.meiva_usage.probes import antigravity, claude, default_codex_rpc_runner
-from meiva_builtins.plugins.meiva_usage.types import RateWindow, UsageProbeError, WindowPair
+from meiva_builtins.plugins.meiva_usage.types import (
+    RateWindow,
+    UsageProbeError,
+    WindowPair,
+    parse_timestamp_opt,
+)
 
 _MAX_CAPTURE = 262_144
 _CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f]")
+_AGY_GROUPS: Mapping[str, Literal["gemini", "claude_gpt"]] = {
+    "gemini models": "gemini",
+    "claude and gpt models": "claude_gpt",
+}
+_AGY_WINDOWS: Mapping[str, tuple[Literal["session", "weekly"], int]] = {
+    "5h": ("session", 300),
+    "weekly": ("weekly", 10080),
+}
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 class _Arguments(argparse.Namespace):
@@ -38,6 +52,7 @@ class _Arguments(argparse.Namespace):
     managed_codex_home: Path | None
     managed_codex_executable: Path | None
     valid_minutes: int
+    antigravity_json: bool
 
 
 def _window(
@@ -71,14 +86,84 @@ def _codex_windows(result: Mapping[str, object]) -> tuple[SubscriptionWindow, ..
     return (*first, *second)
 
 
+def _antigravity_groups(payload: object) -> list[object]:
+    if not is_object_dict(payload) or payload.get("status") != "SUCCESS":
+        raise UsageProbeError("Antigravity quota read did not succeed")
+    turns = payload.get("num_turns", 0)
+    command = payload.get("command")
+    if type(turns) is not int or turns != 0 or not is_object_dict(command):
+        raise UsageProbeError("Antigravity result is not a quota-only response")
+    data = command.get("data")
+    if command.get("name") != "usage" or not is_object_dict(data):
+        raise UsageProbeError("Antigravity result is missing its usage data")
+    groups = data.get("groups")
+    if not is_object_list(groups):
+        raise UsageProbeError("Antigravity result is missing quota groups")
+    return groups
+
+
+def _antigravity_window(
+    bucket: object, group: Literal["gemini", "claude_gpt"], observed_at: datetime
+) -> SubscriptionWindow | None:
+    if not is_object_dict(bucket) or bucket.get("disabled") is True:
+        return None
+    window = bucket.get("window")
+    fraction = bucket.get("remaining_fraction")
+    if (
+        not isinstance(window, str)
+        or window not in _AGY_WINDOWS
+        or isinstance(fraction, bool)
+        or not isinstance(fraction, (int, float))
+        or not 0 <= fraction <= 1
+    ):
+        return None
+    reset = parse_timestamp_opt(bucket.get("reset_time"))
+    if reset == _EPOCH:
+        reset = None
+    if reset is not None and reset <= observed_at:
+        return None
+    name, minutes = _AGY_WINDOWS[window]
+    return SubscriptionWindow(
+        group=group,
+        name=name,
+        remaining_percent=fraction * 100,
+        duration_minutes=minutes,
+        resets_at=reset,
+    )
+
+
+def _antigravity_windows(capture: str, observed_at: datetime) -> tuple[SubscriptionWindow, ...]:
+    windows: list[SubscriptionWindow] = []
+    for group in _antigravity_groups(object_of(json.loads, capture)):
+        if not is_object_dict(group):
+            continue
+        name, buckets = group.get("name"), group.get("buckets")
+        if not isinstance(name, str) or not is_object_list(buckets):
+            continue
+        slot = _AGY_GROUPS.get(name.strip().lower())
+        if slot is not None:
+            windows.extend(
+                window
+                for bucket in buckets
+                if (window := _antigravity_window(bucket, slot, observed_at)) is not None
+            )
+    return tuple(windows)
+
+
 def build_snapshot(
     account: SubscriptionAccount,
     node: str,
     capture: str,
     observed_at: datetime,
     valid_for: timedelta,
+    *,
+    antigravity_json: bool = False,
 ) -> SubscriptionBalance:
-    if account.provider == "codex":
+    if antigravity_json:
+        if account.provider != "antigravity":
+            raise ValueError("The Antigravity JSON format requires an Antigravity account")
+        windows = _antigravity_windows(capture, observed_at)
+    elif account.provider == "codex":
         result = object_of(json.loads, capture)
         if not is_object_dict(result):
             raise UsageProbeError("Codex quota read returned an invalid result")
@@ -128,6 +213,7 @@ def main() -> int:
     _ = parser.add_argument("--managed-codex-home", type=Path)
     _ = parser.add_argument("--managed-codex-executable", type=Path)
     _ = parser.add_argument("--valid-minutes", type=int, default=30)
+    _ = parser.add_argument("--antigravity-json", action="store_true")
     args = parser.parse_args(namespace=_Arguments())
     try:
         account = SubscriptionAccount(account=args.account, provider=args.provider)
@@ -156,6 +242,7 @@ def _run(
             args.managed_codex_home is None
             or args.managed_codex_executable is None
             or args.observed_at is not None
+            or args.antigravity_json
         ):
             raise ValueError("Managed Codex collection requires its exact home and executable")
         _collect_codex(
@@ -178,6 +265,7 @@ def _run(
         read_capture(_MAX_CAPTURE + 1),
         args.observed_at,
         args.valid_minutes,
+        antigravity_json=args.antigravity_json,
     )
 
 
@@ -221,11 +309,15 @@ def publish_snapshot(
     capture: bytes,
     observed_at: datetime,
     valid_minutes: int,
+    *,
+    antigravity_json: bool = False,
 ) -> None:
     valid_for = _validate_destination(home, valid_minutes)
     if len(capture) > _MAX_CAPTURE:
         raise ValueError("Subscription capture is too large")
-    result = build_snapshot(account, node, capture.decode(), observed_at, valid_for)
+    result = build_snapshot(
+        account, node, capture.decode(), observed_at, valid_for, antigravity_json=antigravity_json
+    )
     _write_snapshot(home, result)
 
 

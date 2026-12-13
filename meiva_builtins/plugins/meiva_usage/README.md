@@ -148,13 +148,38 @@ cadence.
 ```
 
 Codex supplies the JSON result of `account/rateLimits/read`. Claude Code and
-Antigravity supply the rendered text of the official `/usage` panel, as seen
-after terminal escape sequences have been applied. The publisher accepts only
-those source shapes and stores the numeric windows in the Owner's private
+Antigravity can supply the rendered text of the official `/usage` panel, as
+seen after terminal escape sequences have been applied. For the official
+`agy usage --json` output from Antigravity CLI v1.5.22 or later, add
+`--antigravity-json`. The original subscription profile must already be
+authorized for that local invocation. The JSON importer accepts the two
+subscription groups with percentages and known windows. Disabled windows and
+counts stay unavailable. It ignores provider identities, display text, and
+other response data. The publisher stores the numeric windows in the Owner's private
 `subscription-balances` directory. Use the existing, locally authorized
 collection path for each provider. Opening Balances only reads these receipts.
 It does not launch CLI processes, initiate login, or refresh provider
 credentials. An unconfigured source or missing receipt stays unavailable.
+
+An Owner using managed Claude subscription credentials can name one local active
+Claude Code Agent as the source for a configured Claude balance:
+
+```json
+{
+  "claude_balance_source": {
+    "account": "subscription-b",
+    "agent": "019b0f47-8303-7643-b4ec-a802df9f0edc"
+  }
+}
+```
+
+Use the Agent already authorized to use that exact subscription. The Owner
+records the five-hour and all-model weekly windows delivered with numeric
+utilization by the official SDK during ordinary turns on that Agent. Model-specific
+limits and paid overage are outside the balance. A merged receipt keeps the older
+window's observation time and expires within 30 minutes. An SDK event is needed
+before the first value appears. This source does not schedule a probe or change
+the Claude Code statusline.
 
 For a Codex account already bound to an approved, file-backed local CLI
 profile, the managed job can collect without an intermediate capture file.

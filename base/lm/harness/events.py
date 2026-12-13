@@ -106,6 +106,7 @@ class RateLimitObserved:
     resets_at: int | None
     rate_limit_type: str | None
     turn_id: str | None = None
+    session_id: str | None = None
 
 
 # meiva:note

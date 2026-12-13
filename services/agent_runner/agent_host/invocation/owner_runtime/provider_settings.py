@@ -1,15 +1,21 @@
 import stat
-from collections.abc import Mapping, Set
+from collections.abc import Callable, Mapping, Set
+from datetime import datetime
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
 from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.status import SubscriptionAccount
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
 )
-from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
+from services.agent_runner.agent_host.invocation.provider.owner_turn import (
+    ClaudeRateLimitObserver,
+    OwnerHarnessConfig,
+)
 
 from .config import (
     AgentConfig,
@@ -18,6 +24,7 @@ from .config import (
     require_executable,
     require_external_directory,
 )
+from .peer.subscription_balances import LocalSubscriptionBalances
 
 
 def harness_config(
@@ -26,6 +33,7 @@ def harness_config(
     entry: AgentConfig,
     environ: Mapping[str, str],
     *,
+    clock: Callable[[], datetime],
     managed_claude_credentials: bool = False,
 ) -> OwnerHarnessConfig:
     executable, provider_home = config.provider_for(entry)
@@ -46,6 +54,9 @@ def harness_config(
             name: PinnedWorkspaceRead(read.path, bytes.fromhex(read.sha256))
             for name, read in entry.antigravity_workspace_reads.items()
         },
+        observe_claude_rate_limit=_claude_observer(config, home, entry, clock)
+        if managed_claude_credentials
+        else None,
     )
 
 
@@ -55,6 +66,7 @@ def harness_configs_for(
     environ: Mapping[str, str],
     local: Set[UUID],
     *,
+    clock: Callable[[], datetime],
     managed_claude_credentials: bool,
 ) -> dict[UUID, OwnerHarnessConfig]:
     return {
@@ -63,11 +75,25 @@ def harness_configs_for(
             home,
             entry,
             environ,
+            clock=clock,
             managed_claude_credentials=managed_claude_credentials,
         )
         for entry in config.agents
         if entry.agent in local and entry.native is None
     }
+
+
+def _claude_observer(
+    config: NodeConfig, home: Path, entry: AgentConfig, clock: Callable[[], datetime]
+) -> ClaudeRateLimitObserver | None:
+    source = config.claude_balance_source
+    if source is None or source.agent != entry.agent or entry.harness is not Harness.CLAUDE_CODE:
+        return None
+    account = SubscriptionAccount(provider="claude", account=source.account)
+    balances = LocalSubscriptionBalances(
+        home, config.node, home.stat().st_uid, config.subscription_balances, clock
+    )
+    return partial(balances.observe_claude, account)
 
 
 def validate_birth_workspace(

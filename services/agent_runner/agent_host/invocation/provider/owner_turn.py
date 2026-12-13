@@ -19,6 +19,7 @@ from base.lm.harness import (
     HarnessInput,
     InputInContext,
     ProviderRecordProjection,
+    RateLimitObserved,
     SessionFailed,
     SessionStarted,
     TurnCompleted,
@@ -78,6 +79,7 @@ OWNER_HARNESS_ENV_KEYS = NETWORK_PROXY_KEYS | frozenset(
 type _Session = ClaudeSession | CodexSession | AgySession
 
 type OwnerHarnessStatus = Literal["completed", "not_submitted", "unknown"]
+type ClaudeRateLimitObserver = Callable[[RateLimitObserved], Awaitable[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +114,7 @@ class OwnerHarnessConfig:
     antigravity_workspace_reads: Mapping[str, PinnedWorkspaceRead] = field(
         default_factory=dict[str, PinnedWorkspaceRead]
     )
+    observe_claude_rate_limit: ClaudeRateLimitObserver | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.harness, Harness) or self.harness is Harness.MEIVA:
@@ -120,6 +123,10 @@ class OwnerHarnessConfig:
             raise ValueError("Workspace MCP reads require Antigravity")
         if self.codex_workspace_tools and self.harness is not Harness.CODEX:
             raise ValueError("Managed Codex workspace tools require Codex")
+        if self.observe_claude_rate_limit is not None and (
+            self.harness is not Harness.CLAUDE_CODE or not self.managed_claude_credentials
+        ):
+            raise ValueError("Claude rate limit observation requires a managed subscription")
         for path in (self.workspace, self.executable, self.provider_home):
             if not path.is_absolute():
                 raise ValueError("Owner harness paths must be absolute")
@@ -158,11 +165,18 @@ class _Observed:
         expected_session: str,
         *,
         events: AsyncIterator[BridgeEvent] | None = None,
+        observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
     ) -> TurnCompleted:
         async for event in session.events() if events is None else events:
             if isinstance(event, TurnCompleted) and event.turn_id == self.turn_id:
                 return self._verify_completion(event, expected_session)
             self._observe(event, key, expected_session, session.config.cwd)
+            if (
+                observe_claude_rate_limit is not None
+                and isinstance(event, RateLimitObserved)
+                and event.session_id == expected_session
+            ):
+                await observe_claude_rate_limit(event)
             origin = self.draft_origin
             if self.drafts is not None and origin is not None:
                 self.drafts.observe(event, origin[0], admitted=self.draft_input == origin)
@@ -594,6 +608,7 @@ async def _run_claude(
         expected,
         tools=config.tools,
         drafts=drafts,
+        observe_claude_rate_limit=config.observe_claude_rate_limit,
     )
     return replace(outcome, record_floor=floor)
 
@@ -638,6 +653,7 @@ async def _run_session(
     codex_home: Path | None = None,
     tools: OwnerToolLaunch | None = None,
     drafts: ProviderReplyDrafts | None = None,
+    observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
 ) -> OwnerHarnessOutcome:
     observed = _Observed(drafts=drafts)
     submitted = False
@@ -662,7 +678,9 @@ async def _run_session(
                 await session.deliver_with_opening((input,), prepare=prepare)
             else:
                 await session.deliver((prepare(input),))
-            terminal = await observed.wait(session, input.key, expected)
+            terminal = await observed.wait(
+                session, input.key, expected, observe_claude_rate_limit=observe_claude_rate_limit
+            )
         outcome = _outcome(terminal, expected, observed, agy=isinstance(session, AgySession))
     except asyncio.CancelledError:
         if submitted:

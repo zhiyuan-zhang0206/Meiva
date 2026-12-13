@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -53,6 +54,70 @@ def test_publisher_writes_only_numeric_codex_quota(tmp_path: Path) -> None:
     with pytest.raises(UsageProbeError):
         publish_snapshot(home, account, "mini", b"{}", _NOW, 30)
     assert receipt.read_bytes() == raw
+
+
+def test_antigravity_json_uses_only_subscription_windows(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    account = SubscriptionAccount(account="example", provider="antigravity")
+    payload = {
+        "status": "SUCCESS",
+        "num_turns": 0,
+        "response": "discarded display output",
+        "command": {
+            "name": "usage",
+            "data": {
+                "account": "discarded provider identity",
+                "groups": [
+                    {
+                        "name": "Gemini Models",
+                        "buckets": [
+                            {
+                                "window": "weekly",
+                                "remaining_fraction": 0,
+                                "reset_time": "2026-12-06T08:00:00Z",
+                            },
+                            {"window": "5h", "remaining_fraction": 0.99, "disabled": True},
+                        ],
+                    },
+                    {
+                        "name": "Claude and GPT models",
+                        "buckets": [
+                            {"window": "weekly", "remaining_amount": 50},
+                            {
+                                "window": "5h",
+                                "remaining_fraction": 0.75,
+                                "reset_time": "1970-01-01T00:00:00Z",
+                            },
+                        ],
+                    },
+                    {
+                        "name": "Metered credit",
+                        "buckets": [{"window": "weekly", "remaining_fraction": 1}],
+                    },
+                ],
+            },
+        },
+    }
+    publish_snapshot(
+        home, account, "mini", json.dumps(payload).encode(), _NOW, 20, antigravity_json=True
+    )
+    path = home / "subscription-balances" / "antigravity-example.json"
+    raw = path.read_bytes()
+    assert b"discarded" not in raw
+    result = SubscriptionBalance.model_validate_json(raw)
+    assert [(item.group, item.name, item.remaining_percent) for item in result.windows] == [
+        ("gemini", "weekly", 0),
+        ("claude_gpt", "session", 75),
+    ]
+    assert result.windows[0].resets_at == datetime(2026, 12, 6, 8, tzinfo=UTC)
+    assert result.windows[1].resets_at is None
+
+    payload["num_turns"] = 1
+    with pytest.raises(UsageProbeError, match="quota-only"):
+        publish_snapshot(
+            home, account, "mini", json.dumps(payload).encode(), _NOW, 20, antigravity_json=True
+        )
+    assert path.read_bytes() == raw
 
 
 def test_managed_codex_refresh_uses_only_the_bound_app_server(tmp_path: Path) -> None:

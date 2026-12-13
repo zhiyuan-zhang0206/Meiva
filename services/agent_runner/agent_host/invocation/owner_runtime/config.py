@@ -24,7 +24,7 @@ from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.incarnation.owner_sdk import WorkspaceReadName
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.api_contracts.status import SubscriptionAccount
+from base.api_contracts.status import SubscriptionAccount, SubscriptionAccountID
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
@@ -438,6 +438,11 @@ class ClusterReadConfig(StrictJSON):
     agent_readers: dict[UUID, DirectoryReaders] = Field(default_factory=dict)
 
 
+class ClaudeBalanceSource(StrictJSON):
+    account: SubscriptionAccountID
+    agent: UUID
+
+
 class NodeConfig(StrictJSON):
     node: str
     cluster: str
@@ -464,6 +469,7 @@ class NodeConfig(StrictJSON):
     legacy_aliases: LegacyAliasConfig | None = None
     cluster_read: ClusterReadConfig | None = None
     subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
+    claude_balance_source: ClaudeBalanceSource | None = None
     enable_sdk: bool = False
     poll_s: PositiveSeconds = 1.0
 
@@ -505,6 +511,7 @@ class NodeConfig(StrictJSON):
             self.subscription_balances
         ):
             raise ValueError("Subscription balance accounts must be unique")
+        self._validate_claude_balance_source()
         for agent in self.agents:
             if agent.activate and agent.native is None:
                 _ = self.provider_for(agent)
@@ -513,6 +520,20 @@ class NodeConfig(StrictJSON):
         if not self.enable_sdk and any(agent.codex_workspace_tools for agent in self.agents):
             raise ValueError("Managed Codex workspace tools require the owner SDK")
         return self
+
+    def _validate_claude_balance_source(self) -> None:
+        source = self.claude_balance_source
+        if source is None:
+            return
+        if SubscriptionAccount(provider="claude", account=source.account) not in (
+            self.subscription_balances
+        ):
+            raise ValueError("The Claude balance source requires a configured subscription account")
+        if not any(
+            entry.agent == source.agent and entry.activate and entry.harness is Harness.CLAUDE_CODE
+            for entry in self.agents
+        ):
+            raise ValueError("The Claude balance source requires an active local Claude Code Agent")
 
     def _validate_peer(self) -> None:
         if self.peer is not None and self.peer.port == self.port:

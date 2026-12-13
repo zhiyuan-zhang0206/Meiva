@@ -148,6 +148,23 @@ def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -
             _ = AgentConfig.model_validate({**codex, **changes})
 
 
+def test_claude_balance_source_requires_the_configured_local_agent(tmp_path: Path) -> None:
+    request, agent = _fixture(tmp_path)
+    node = read_config(request.config, home=request.home)
+    config = {
+        **node.model_dump(mode="python"),
+        "subscription_balances": ({"provider": "claude", "account": "fixture"},),
+        "claude_balance_source": {"agent": agent.agent, "account": "fixture"},
+    }
+    assert NodeConfig.model_validate(config).claude_balance_source is not None
+    with pytest.raises(ValueError, match="active local Claude Code Agent"):
+        _ = NodeConfig.model_validate(
+            {**config, "claude_balance_source": {"agent": _BIRTH_AGENT, "account": "fixture"}}
+        )
+    with pytest.raises(ValueError, match="configured subscription account"):
+        _ = NodeConfig.model_validate({**config, "subscription_balances": ()})
+
+
 @pytest.mark.parametrize(
     ("provider_mode", "overlap", "failure"),
     [

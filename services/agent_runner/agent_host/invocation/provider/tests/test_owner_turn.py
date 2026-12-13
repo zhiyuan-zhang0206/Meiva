@@ -11,6 +11,7 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.lm.harness import RateLimitObserved
 from base.lm.harness.claude.transcript.output_evidence import (
     ClaudeRecordFloor,
     capture_claude_record_floor,
@@ -60,6 +61,20 @@ async def _run(
 
 def _launches(config: OwnerHarnessConfig) -> list[str]:
     return (config.provider_home / "launches").read_text(encoding="utf-8").splitlines()
+
+
+async def test_owner_observes_only_the_opened_claude_session(config: OwnerHarnessConfig) -> None:
+    observed: list[RateLimitObserved] = []
+
+    async def collect(signal: RateLimitObserved) -> None:
+        observed.append(signal)
+
+    ready = replace(config, managed_claude_credentials=True, observe_claude_rate_limit=collect)
+    result = await _run(ready, "fixture-key", "fixture quotas")
+    assert result.status == "completed" and result.session_id is not None
+    [event] = observed
+    assert event.session_id == result.session_id
+    assert (event.rate_limit_type, event.utilization) == ("seven_day", 0.25)
 
 
 async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
