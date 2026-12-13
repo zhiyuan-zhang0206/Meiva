@@ -45,6 +45,45 @@
   tags and descriptions; JSON emits the gateway response's `results` list
   without converting paths or normalizing null and empty metadata.
 
+## Node gateway operator commands
+
+Use an explicit connection file for a Node gateway. Each file addresses one
+owner endpoint. Keep its UUID assignments from the verified offline conversion
+source manifest and choose the connection for the agent's current owner.
+
+```json
+{
+  "url": "http://127.0.0.1:8080",
+  "token_file": "/absolute/path/to/node-gateway-token",
+  "aliases": {"42": "019bac77-a000-7000-8000-000000000042"}
+}
+```
+
+The client reads the Node gateway bearer from the specified regular file with
+mode `0600`. Off-host gateways require HTTPS with a certificate the client
+trusts. The optional alias map uses the manifest's `legacy_alias` and
+`agent_uuid` fields. Omit the map when all callers use UUIDs.
+
+```bash
+meiva agents --node-config /absolute/path/to/connection.json ls
+meiva agents --node-config /absolute/path/to/connection.json timeline 42 --limit 32
+meiva agents --node-config /absolute/path/to/connection.json send 42 "Check in" --source user --client-message-id check-in-01
+```
+
+- `ls` lists active agents on this owner and prints both identities where
+  configured. Use `--query` to match a displayed column or `--limit` to cap rows.
+- `timeline` accepts a configured numeric alias or a UUIDv7. It prints the
+  Node timeline JSON page, ordered by inbox ID. Use its `next_after_id` as
+  `--after-id` for the next page. The page size is 1 to 64 entries.
+- `send` accepts the same targets and publishes operator chat with `--source user`.
+  Choose and keep a `--client-message-id` before sending. After an ambiguous
+  result, repeat the same message and key using the agent's current owner;
+  the JSON receipt reports the original inbox entry on replay.
+
+With `--node-config`, these commands use the Node gateway directly, independently
+of the legacy cluster runtime. For agents on a different owner, select its
+connection file. The legacy CLI remains the default without this option.
+
 ## Read-only cluster queries
 
 These verbs are thin clients of the gateway's read routes: they forward the filters you name,

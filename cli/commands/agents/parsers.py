@@ -13,9 +13,44 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
-from base.host.boundary.options import options
+from base.host.boundary.options import options, raw
+
+
+def _integer_or_uuid(value: str) -> int | UUID:
+    try:
+        return int(value)
+    except ValueError:
+        try:
+            agent = UUID(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError("expected an integer agent ID or UUIDv7") from exc
+    if agent.version != 7:
+        raise argparse.ArgumentTypeError("expected an agent UUIDv7")
+    return agent
+
+
+def _h_node(args: argparse.Namespace) -> int:
+    from cli.commands.agents.node_client import run_node_command
+
+    return run_node_command(args)
+
+
+def select_agent_mode(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if raw(args, "cmd") != "agents":
+        return
+    if raw(args, "node_config") is not None:
+        if raw(args, "agents_cmd") not in {"ls", "send", "timeline"}:
+            parser.error("--node-config supports agents ls, send and timeline")
+        args.func = _h_node
+    elif (
+        isinstance(getattr(args, "agent_id", None), UUID)
+        or getattr(args, "after_id", None) is not None
+    ):
+        parser.error("UUID targets and --after-id require --node-config")
 
 
 def _validated_source(value: str) -> str:
@@ -417,11 +452,12 @@ def _id_and_text(value: str) -> tuple[int, str]:
 
 def _add_timeline_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = sub.add_parser("timeline", help="read standing context and recent conversation")
-    parser.add_argument("agent_id", type=int)
+    parser.add_argument("agent_id", type=_integer_or_uuid)
     parser.add_argument(
         "--limit", type=int, default=None, help="recent runtime events, 1..128 (default: 128)"
     )
     parser.add_argument("--before-seq", help="exclusive sequence cursor for older history")
+    parser.add_argument("--after-id", type=int, help="Node mode: exclusive inbox cursor")
     parser.add_argument("--epoch", choices=("previous",), help="read the previous harness epoch")
     parser.set_defaults(func=_h_agents_timeline)
 
@@ -476,7 +512,9 @@ def _add_inbox_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
 
 def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     agents_send_p = sub.add_parser("send", help="deliver a chat message and wake an idle agent")
-    agents_send_p.add_argument("agent_id", type=int, help="target agent id")
+    agents_send_p.add_argument(
+        "agent_id", type=_integer_or_uuid, help="target agent ID or UUID in Node mode"
+    )
     agents_send_p.add_argument("content", help="message text")
     agents_send_p.add_argument(
         "--source",
@@ -587,6 +625,12 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     agents_p = sub.add_parser(
         "agents",
         help="observe + control agents: ls / timeline / send / interrupt / compact / restart / release / hide / unhide / transfer / get / inbox",
+        allow_abbrev=False,
+    )
+    agents_p.add_argument(
+        "--node-config",
+        type=Path,
+        help="explicit Node gateway connection JSON for ls, send and timeline",
     )
     agents_sub = agents_p.add_subparsers(dest="agents_cmd", required=True)
 

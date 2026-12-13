@@ -314,6 +314,99 @@ async def test_node_gateway_cold_boot_resume_and_replay(
     assert (home / "state" / "agents" / str(AGENT) / "agent.db").is_file()
 
 
+async def _operator_cli(home: Path, *args: str) -> tuple[int, str, str]:
+    executable = Path(sys.executable).with_name("meiva")
+    process = await asyncio.create_subprocess_exec(
+        str(executable),
+        "agents",
+        "--node-config",
+        str(home / "operator.json"),
+        *args,
+        env={
+            "HOME": str(home),
+            "PATH": os.defpath,
+            "MEIVA_HOME": str(home / "absent-legacy-home"),
+            "MEIVA_GATEWAY_URL": "http://127.0.0.1:1",
+            "MEIVA_DB_URL": "postgresql://unused@127.0.0.1:1/unused",
+            "MEIVA_REDIS_URL": "redis://127.0.0.1:1/0",
+        },
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await process.communicate()
+    assert not (home / "absent-legacy-home").exists()
+    assert process.returncode is not None
+    return process.returncode, stdout.decode(), stderr.decode()
+
+
+async def _operator_send(home: Path, agent: str, content: str) -> tuple[int, str, str]:
+    return await _operator_cli(
+        home, "send", agent, content, "--source", "user", "--client-message-id", "cli-operation"
+    )
+
+
+async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = _configure(home, owner_port)
+    gateway_url = f"http://127.0.0.1:{gateway_port}"
+    _ = (home / "operator.json").write_text(
+        json.dumps(
+            {
+                "url": gateway_url,
+                "token_file": str(home / "gateway-token"),
+                "aliases": {"42": str(AGENT)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    async with (
+        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        httpx.AsyncClient(
+            base_url=gateway_url,
+            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            trust_env=False,
+        ) as web,
+    ):
+        roster_path = "/api/node/agents"
+        _ = await _get_when(web, roster_path, lambda response: response.status_code == 503)
+        code, out, error = await _operator_cli(home, "ls")
+        assert (code, out, error) == (1, "", "meiva agents: Node gateway returned HTTP 503\n")
+
+        async with _serve(home, "owner.log", partial(_start_owner, home, config)):
+            _ = await _get_when(web, roster_path, lambda response: response.status_code == 200)
+            code, out, error = await _operator_cli(home, "ls", "--query", "42")
+            assert (code, error) == (0, "")
+            assert out.splitlines()[-1] == f"42\t{AGENT}\tmini\tclaude_code\t0"
+
+            code, out, error = await _operator_send(home, "42", "first CLI message")
+            assert (code, error) == (0, "")
+            receipt = _RECEIPT.validate_json(out)
+            assert receipt["inserted"] is True
+
+            code, out, error = await _operator_send(home, str(AGENT), "first CLI message")
+            assert (code, error) == (0, "")
+            assert _RECEIPT.validate_json(out) == {**receipt, "inserted": False}
+
+            code, out, error = await _operator_send(home, "42", "changed")
+            assert (code, out, error) == (1, "", "meiva agents: Node gateway returned HTTP 409\n")
+
+            first = await _completed(web, receipt["inbox_id"], "reply 1: first CLI message")
+            code, out, error = await _operator_cli(home, "timeline", "42", "--limit", "1")
+            assert (code, error) == (0, "")
+            assert _PAGE.validate_json(out) == {"entries": [first], "next_after_id": None}
+            code, out, error = await _operator_cli(
+                home, "timeline", str(AGENT), "--after-id", str(first["inbox_id"])
+            )
+            assert (code, error) == (0, "")
+            assert _PAGE.validate_json(out) == {"entries": [], "next_after_id": None}
+
+    code, out, error = await _operator_cli(home, "ls")
+    assert (code, out, error) == (1, "", "meiva agents: Node gateway is unreachable\n")
+
+
 async def test_node_gateway_works_with_peer_interface_absent(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:

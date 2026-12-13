@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import os
+import re
+import stat
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, TypedDict
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import httpx
+from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from base.host.boundary.options import options
+from base.host.net.auth import bearer_header
+
+_AGENTS = "/api/node/agents"
+
+
+class _Config(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    url: str
+    token_file: Path
+    aliases: dict[str, UUID7] = Field(default_factory=dict)
+
+    def agent(self, supplied: int | UUID) -> UUID:
+        if isinstance(supplied, UUID):
+            return supplied
+        agent = self.aliases.get(str(supplied))
+        if agent is None:
+            raise ValueError(f"agent alias {supplied} is absent from the Node client configuration")
+        return agent
+
+
+class _Agent(TypedDict):
+    agent: str
+    generation: int
+    harness: str
+    node: str
+
+
+class _Roster(TypedDict):
+    agents: list[_Agent]
+
+
+class _Timeline(TypedDict):
+    entries: list[dict[str, object]]
+    next_after_id: int | None
+
+
+class _Receipt(TypedDict):
+    agent: str
+    generation: int
+    operation_key: str
+    digest: str
+    inbox_id: int
+    inbox_operation_id: str
+    inserted: bool
+
+
+_ROSTER = TypeAdapter(_Roster)
+_TIMELINE = TypeAdapter(_Timeline)
+_RECEIPT = TypeAdapter(_Receipt)
+
+
+@dataclass(frozen=True)
+class _Connection:
+    node_config: Path
+    agents_cmd: Literal["ls", "timeline", "send"]
+
+
+@dataclass(frozen=True)
+class _ListOptions:
+    display_to_user: bool | None
+    query: str
+    before_id: int | None
+    limit: int
+
+
+@dataclass(frozen=True)
+class _TimelineOptions:
+    agent_id: int | UUID
+    before_seq: str | None
+    epoch: str | None
+    after_id: int | None
+    limit: int | None
+
+
+@dataclass(frozen=True)
+class _SendOptions:
+    agent_id: int | UUID
+    source: str
+    content: str
+    tail_file: str | None
+    completion: bool
+    client_message_id: str | None
+
+
+def _open_client(config: _Config) -> httpx.Client:
+    url = urlsplit(config.url)
+    if url.scheme not in {"https", "http"} or not url.hostname:
+        raise ValueError("the Node gateway URL must be an HTTPS or loopback HTTP origin")
+    if url.username is not None or url.path not in {"", "/"} or url.query or url.fragment:
+        raise ValueError("the Node gateway URL must be an origin without credentials")
+    if url.port == 0:
+        raise ValueError("the Node gateway port must be positive")
+    if url.scheme == "http":
+        try:
+            loopback = ipaddress.ip_address(url.hostname).is_loopback
+        except ValueError:
+            loopback = False
+        if not loopback:
+            raise ValueError("a non-loopback Node gateway URL requires HTTPS")
+    token = _read_token(config.token_file)
+    return httpx.Client(
+        base_url=url.geturl(),
+        headers=bearer_header(token),
+        timeout=10,
+        trust_env=False,
+        follow_redirects=False,
+    )
+
+
+def _read_token(path: Path) -> str:
+    if not path.is_absolute():
+        raise ValueError("Node gateway token_file must be an absolute path")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, encoding="ascii") as stream:
+        mode = os.fstat(stream.fileno()).st_mode
+        if not stat.S_ISREG(mode) or stat.S_IMODE(mode) != 0o600:
+            raise ValueError("Node gateway token_file must be a regular file with mode 0600")
+        token = stream.read(258).strip()
+        if stream.read(1) or re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token) is None:
+            raise ValueError("Node gateway token_file must contain 32 to 256 URL-safe characters")
+    return token
+
+
+def _list(client: httpx.Client, config: _Config, opts: _ListOptions) -> None:
+    if opts.display_to_user is not None or opts.before_id is not None:
+        raise ValueError("Node agent lists support --query and --limit")
+    if not 1 <= opts.limit <= 200:
+        raise ValueError("Node agent list --limit must be between 1 and 200")
+    response = client.get(_AGENTS).raise_for_status()
+    aliases = {str(agent): alias for alias, agent in config.aliases.items()}
+    print("alias\tuuid\tnode\tharness\tgeneration")
+    roster = _ROSTER.validate_json(response.content, strict=True)
+    rows = [
+        (
+            aliases.get(row["agent"], "-"),
+            row["agent"],
+            row["node"],
+            row["harness"],
+            row["generation"],
+        )
+        for row in roster["agents"]
+    ]
+    query = opts.query.casefold()
+    selected = [row for row in rows if query in "\t".join(map(str, row)).casefold()]
+    for row in selected[: opts.limit]:
+        print(*row, sep="\t")
+
+
+def _timeline(client: httpx.Client, config: _Config, opts: _TimelineOptions) -> None:
+    if opts.before_seq is not None or opts.epoch is not None:
+        raise ValueError("Node timelines page forward with --after-id")
+    params = {"after_id": opts.after_id, "limit": opts.limit}
+    agent = config.agent(opts.agent_id)
+    response = client.get(
+        f"{_AGENTS}/{agent}/timeline",
+        params={key: val for key, val in params.items() if val is not None},
+    ).raise_for_status()
+    page = _TIMELINE.validate_json(response.content, strict=True)
+    print(_TIMELINE.dump_json(page).decode())
+
+
+def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
+    if opts.source != "user" or opts.tail_file is not None or opts.completion:
+        raise ValueError("Node sends support --source user for operator chat")
+    if opts.client_message_id is None:
+        raise ValueError("Node sends require --client-message-id for an exact retry")
+    key = opts.client_message_id
+    agent = config.agent(opts.agent_id)
+    response = client.post(
+        f"{_AGENTS}/{agent}/inbox", json={"operation_key": key, "content": opts.content}
+    ).raise_for_status()
+    receipt = _RECEIPT.validate_json(response.content, strict=True)
+    if receipt["agent"] != str(agent) or receipt["operation_key"] != key:
+        raise ValueError("Node gateway returned a receipt for another operation")
+    print(_RECEIPT.dump_json(receipt).decode())
+
+
+def _load_config(path: Path) -> _Config:
+    config = _Config.model_validate_json(path.read_bytes())
+    if any(not re.fullmatch(r"[1-9][0-9]*", alias) for alias in config.aliases):
+        raise ValueError("Node aliases must be positive decimal legacy IDs")
+    if len(set(config.aliases.values())) != len(config.aliases):
+        raise ValueError("Node aliases must name distinct agent UUIDs")
+    return config
+
+
+def run_node_command(args: argparse.Namespace) -> int:
+    connection = options(args, _Connection)
+    try:
+        config = _load_config(connection.node_config)
+        with _open_client(config) as client:
+            match connection.agents_cmd:
+                case "ls":
+                    _list(client, config, options(args, _ListOptions))
+                case "timeline":
+                    _timeline(client, config, options(args, _TimelineOptions))
+                case "send":
+                    _send(client, config, options(args, _SendOptions))
+    except ValidationError:
+        print(
+            "meiva agents: invalid Node connection configuration or gateway response",
+            file=sys.stderr,
+        )
+        return 1
+    except httpx.HTTPStatusError as exc:
+        print(
+            f"meiva agents: Node gateway returned HTTP {exc.response.status_code}", file=sys.stderr
+        )
+        return 1
+    except httpx.RequestError:
+        print("meiva agents: Node gateway is unreachable", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as exc:
+        print(f"meiva agents: {exc}", file=sys.stderr)
+        return 1
+    return 0

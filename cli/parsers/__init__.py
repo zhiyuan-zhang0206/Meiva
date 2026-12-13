@@ -30,7 +30,7 @@ import argparse
 import subprocess
 from typing import TypeGuard
 
-from cli.commands.agents.parsers import add_agents_parser
+from cli.commands.agents.parsers import add_agents_parser, select_agent_mode
 from cli.commands.extensions.parsers.mcp import add_mcp_parser, add_memory_parser
 from cli.commands.extensions.parsers.packages import add_packages_parser
 from cli.commands.extensions.parsers.plugins import add_plugins_parser, add_skill_parser
@@ -121,7 +121,10 @@ def parse_args(
     # arguments it parsed; nothing here reads `sys.argv`. Help and invalid arguments retain
     # argparse's output and SystemExit codes. Lifecycle handlers keep the supplied child-owner list
     # when the caller later dispatches the returned namespace.
-    return build_parser(retained_children=retained_children).parse_args(argv)
+    parser = build_parser(retained_children=retained_children)
+    args = parser.parse_args(argv)
+    select_agent_mode(parser, args)
+    return args
 
 
 def _is_subparsers_action(
