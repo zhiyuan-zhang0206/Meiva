@@ -115,6 +115,7 @@ class OwnerHarnessConfig:
         default_factory=dict[str, PinnedWorkspaceRead]
     )
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None
+    harness_skip_permissions: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.harness, Harness) or self.harness is Harness.MEIVA:
@@ -261,7 +262,7 @@ def _claude(
         cli_path=resolve_harness_binary(str(config.executable), path_env=environ.get("PATH")),
         cron_timezone=cli_timezone(environ),
         reasoning_effort=config.reasoning_effort,
-        permission_mode="default",
+        permission_mode="bypassPermissions" if config.harness_skip_permissions else "default",
         new_session_id=fresh,
         local_mcp=_claude_questions(config.tools),
         system_prompt_append=REPLY_DRAFT_INSTRUCTION if live_reply else None,

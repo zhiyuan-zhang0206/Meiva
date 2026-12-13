@@ -325,6 +325,8 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     _emit_rate_limits(prompt, session)
     if prompt == "check provider environment":
         answer = _environment_reply()
+    if prompt == "read fixture permission mode":
+        answer = sys.argv[sys.argv.index("--permission-mode") + 1]
     message = {
         "role": "assistant",
         "id": f"msg-{key}",

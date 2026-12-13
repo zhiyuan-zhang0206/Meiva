@@ -160,6 +160,21 @@ async def test_turn_only_passes_configured_authentication_keys(config: OwnerHarn
     )
 
 
+@pytest.mark.parametrize("approved", [False, True], ids=["provider-approval", "node-authorized"])
+async def test_claude_cli_uses_the_owner_permission_mode(
+    config: OwnerHarnessConfig, approved: bool
+) -> None:
+    ready = replace(config, harness_skip_permissions=True) if approved else config
+    result = await _run(ready, "permission-mode", "read fixture permission mode")
+    assert result.status == "completed" and result.session_id is not None
+    evidence = prove_owner_turn(
+        config.provider_home, config.workspace, result.session_id, "permission-mode"
+    )
+    assert read_owner_reply(config.provider_home, config.workspace, evidence) == (
+        "bypassPermissions" if approved else "default"
+    )
+
+
 async def test_resume_verifies_only_new_records_when_history_exceeds_budget(
     config: OwnerHarnessConfig,
 ) -> None:
