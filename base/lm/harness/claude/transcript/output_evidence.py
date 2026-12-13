@@ -28,7 +28,13 @@ from base.lm.harness.session.evidence.record import (
     jsonl_rows,
     read_record,
 )
-from base.lm.harness.session.transcript.entries import Anomaly, AnyEntry, HumanInput, TurnEnd
+from base.lm.harness.session.transcript.entries import (
+    Anomaly,
+    AnyEntry,
+    Compaction,
+    HumanInput,
+    TurnEnd,
+)
 
 # meiva:link base/lm/harness/docs/input-output-evidence.md
 
@@ -158,6 +164,8 @@ class _ParentChain:
     final_message: str | None = None
     output_ref: RowRef | None = None
     seal_ref: RowRef | None = None
+    compacted_messages: frozenset[str] | None = None
+    awaiting_compact_summary: bool = False
 
 
 def _segment(rows: Sequence[RecordRow], anchor: _Input, session: str) -> _Segment | Indeterminate:
@@ -179,6 +187,8 @@ def _segment(rows: Sequence[RecordRow], anchor: _Input, session: str) -> _Segmen
             return Indeterminate("unsealed")
     if chain.seal is None or chain.seal_ref is None:
         return Indeterminate("unsealed")
+    if chain.compacted_messages is not None and chain.output is None:
+        return Indeterminate("ambiguous")
     return _Segment(chain.output, chain.output_ref, chain.seal.key, chain.seal_ref)
 
 
@@ -210,6 +220,14 @@ def _has_late_rows(
         if fields.get("sessionId") != session:
             continue
         uuid, parent = fields.get("uuid"), fields.get("parentUuid")
+        logical_parent = fields.get("logicalParentUuid")
+        if (
+            fields.get("type") == "system"
+            and fields.get("subtype") == "compact_boundary"
+            and isinstance(logical_parent, str)
+            and logical_parent in chain.ancestors
+        ):
+            return True
         message_id = _assistant_message_id(fields)
         if (
             uuid == successor_uuid
@@ -236,12 +254,16 @@ def _observe(
     fields = row.fields
     uuid = fields.get("uuid")
     if not entries and uuid is None:
-        return True
-    if not isinstance(uuid, str) or not _extends_tip(chain, fields, session, uuid):
+        return fields.get("isCompactSummary") is not True
+    if not isinstance(uuid, str) or any(isinstance(entry, Anomaly) for entry in entries):
         return False
-    if any(isinstance(entry, Anomaly) for entry in entries):
+    if not _observe_parent(chain, fields, entries, session, uuid):
         return False
     message_id = _assistant_message_id(fields)
+    if chain.compacted_messages is not None and not _admitted_after_compaction(
+        chain.compacted_messages, fields, entries, message_id
+    ):
+        return False
     if not _observe_block(chain, fields, message_id):
         return False
     chain.tip = uuid
@@ -254,6 +276,78 @@ def _observe(
         chain.output, chain.output_ref = key, _row_ref(row, uuid)
     _observe_end(chain, row, entries, uuid, message_id)
     return True
+
+
+def _observe_parent(
+    chain: _ParentChain,
+    fields: Mapping[str, object],
+    entries: Sequence[AnyEntry],
+    session: str,
+    uuid: str,
+) -> bool:
+    if len(entries) == 1 and isinstance(entries[0], Compaction):
+        return _open_compaction(chain, fields, session, uuid)
+    if not _extends_tip(chain, fields, session, uuid):
+        return False
+    if fields.get("isCompactSummary") is True:
+        if not chain.awaiting_compact_summary or not _compact_summary(fields, entries):
+            return False
+        chain.awaiting_compact_summary = False
+    return not chain.awaiting_compact_summary or (
+        fields.get("type") == "attachment" and not entries
+    )
+
+
+def _open_compaction(
+    chain: _ParentChain, fields: Mapping[str, object], session: str, uuid: str
+) -> bool:
+    metadata = fields.get("compactMetadata")
+    if not (
+        chain.seal is None
+        and not chain.awaiting_compact_summary
+        and _new_main_row(chain, fields, session, uuid)
+        and "parentUuid" in fields
+        and fields["parentUuid"] is None
+        and fields.get("logicalParentUuid") == chain.tip
+        and is_object_dict(metadata)
+        and metadata.get("trigger") == "auto"
+    ):
+        return False
+    chain.compacted_messages = frozenset(chain.blocks)
+    chain.awaiting_compact_summary = True
+    return True
+
+
+def _compact_summary(fields: Mapping[str, object], entries: Sequence[AnyEntry]) -> bool:
+    message = fields.get("message")
+    return (
+        not entries
+        and fields.get("type") == "user"
+        and fields.get("isVisibleInTranscriptOnly") is True
+        and is_object_dict(message)
+        and message.get("role") == "user"
+        and isinstance(content := message.get("content"), str)
+        and bool(content.strip())
+    )
+
+
+def _admitted_after_compaction(
+    compacted_messages: frozenset[str],
+    fields: Mapping[str, object],
+    entries: Sequence[AnyEntry],
+    message_id: str | None,
+) -> bool:
+    if message_id is not None and message_id in compacted_messages:
+        return False
+    if not any(isinstance(entry, TurnEnd) for entry in entries):
+        return True
+    message = fields.get("message")
+    return (
+        is_object_dict(message)
+        and message.get("role") == "assistant"
+        and message.get("stop_reason") == "end_turn"
+        and _closing(fields, entries, message_id) is not None
+    )
 
 
 def _admitted_after_seal(
@@ -300,11 +394,17 @@ def _observe_end(
 def _extends_tip(
     chain: _ParentChain, fields: Mapping[str, object], session: str, uuid: str
 ) -> bool:
+    return _new_main_row(chain, fields, session, uuid) and fields.get("parentUuid") == chain.tip
+
+
+def _new_main_row(
+    chain: _ParentChain, fields: Mapping[str, object], session: str, uuid: str
+) -> bool:
     return (
-        fields.get("sessionId") == session
+        bool(uuid)
+        and fields.get("sessionId") == session
         and fields.get("isSidechain") is False
         and uuid not in chain.ancestors
-        and fields.get("parentUuid") == chain.tip
     )
 
 

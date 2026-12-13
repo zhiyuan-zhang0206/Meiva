@@ -300,3 +300,143 @@ def test_a_continuation_with_a_stop_reason_seals_only_when_it_was_not_aborted(
     )
     output = _read(path, "A").reconciled.output
     assert isinstance(output, Indeterminate) is aborted
+
+
+def _automatic_compaction() -> list[dict[str, object]]:
+    return [
+        _input_row("A", None),
+        _row(
+            "assistant",
+            "before",
+            key_uuid("A"),
+            message={
+                "role": "assistant",
+                "id": "before-compaction",
+                "content": [{"type": "text", "text": "Working on it."}],
+            },
+        ),
+        _row(
+            "system",
+            "boundary",
+            None,
+            subtype="compact_boundary",
+            logicalParentUuid="before",
+            compactMetadata={"trigger": "auto"},
+        ),
+        _row("attachment", "context", "boundary", attachment={"type": "session_context"}),
+        _row(
+            "user",
+            "summary",
+            "context",
+            isCompactSummary=True,
+            isVisibleInTranscriptOnly=True,
+            message={"role": "user", "content": "Summary of earlier context"},
+        ),
+        _row(
+            "assistant",
+            "thinking",
+            "summary",
+            apiBlockIndex=0,
+            message={
+                "role": "assistant",
+                "id": "after-compaction",
+                "stop_reason": "end_turn",
+                "content": [{"type": "thinking", "thinking": ""}],
+            },
+        ),
+        _row(
+            "assistant",
+            "answer",
+            "thinking",
+            apiBlockIndex=1,
+            message={
+                "role": "assistant",
+                "id": "after-compaction",
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "Finished."}],
+            },
+        ),
+    ]
+
+
+def test_automatic_compaction_follows_the_logical_parent_and_the_final_message_blocks(
+    tmp_path: Path,
+) -> None:
+    path = _record_path(tmp_path)
+    _write_dicts(path, [*_automatic_compaction(), _input_row("B", "answer")])
+    record = _read(path, "A")
+    assert isinstance(record.reconciled.output, ConfirmedOutput)
+    assert record.reconciled.output.output_key == "claude:before"
+    assert record.input_row is not None and record.input_row.uuid == key_uuid("A")
+    assert record.output_row is not None and record.output_row.uuid == "before"
+    assert record.seal_row is not None and record.seal_row.uuid == "answer"
+
+
+@pytest.mark.parametrize(
+    ("position", "changed"),
+    [
+        (2, {"logicalParentUuid": key_uuid("A")}),
+        (2, {"logicalParentUuid": "some-other-branch"}),
+        (2, {"parentUuid": "before"}),
+        (2, {"compactMetadata": {"trigger": "manual"}}),
+        (2, {"sessionId": "other-session"}),
+        (2, {"isSidechain": True}),
+        (3, {"sessionId": "other-session"}),
+        (4, {"isCompactSummary": False}),
+        (4, {"isVisibleInTranscriptOnly": False}),
+        (4, {"message": {"role": "user", "content": ""}}),
+        (4, {"parentUuid": "boundary"}),
+        (5, {"apiBlockIndex": 1}),
+        (6, {"isAbortedMidStream": True}),
+    ],
+)
+def test_automatic_compaction_requires_the_exact_main_chain(
+    tmp_path: Path, position: int, changed: dict[str, object]
+) -> None:
+    path = _record_path(tmp_path)
+    rows = _automatic_compaction()
+    rows[position].update(changed)
+    _write_dicts(path, rows)
+    record = _read(path, "A")
+    assert isinstance(record.reconciled.output, Indeterminate)
+    assert record.seal_row is None
+
+
+def test_automatic_compaction_requires_a_summary_before_output(tmp_path: Path) -> None:
+    path = _record_path(tmp_path)
+    rows = _automatic_compaction()
+    _ = rows.pop(4)
+    rows[4]["parentUuid"] = "context"
+    _write_dicts(path, rows)
+    assert isinstance(_read(path, "A").reconciled.output, Indeterminate)
+
+
+def test_a_compaction_summary_outside_its_bridge_does_not_close_the_turn(tmp_path: Path) -> None:
+    path = _record_path(tmp_path)
+    rows = _automatic_compaction()
+    rows.insert(5, dict(rows[4], uuid="second-summary", parentUuid="summary"))
+    rows[6]["parentUuid"] = "second-summary"
+    _write_dicts(path, rows)
+    assert isinstance(_read(path, "A").reconciled.output, Indeterminate)
+
+
+def test_automatic_compaction_requires_a_normal_stop(tmp_path: Path) -> None:
+    path = _record_path(tmp_path)
+    rows = _automatic_compaction()
+    for row in rows[-2:]:
+        message = row["message"]
+        assert isinstance(message, dict)
+        message["stop_reason"] = "max_tokens"
+    _write_dicts(path, rows)
+    record = _read(path, "A")
+    assert isinstance(record.reconciled.output, Indeterminate)
+    assert record.seal_row is None
+
+
+def test_an_automatic_compaction_on_an_old_branch_after_a_successor_is_ambiguous(
+    tmp_path: Path,
+) -> None:
+    path = _record_path(tmp_path)
+    late_boundary = dict(_automatic_compaction()[2], logicalParentUuid="seal")
+    _write_dicts(path, [*_sealed_turn(), _input_row("B", "seal"), late_boundary])
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")

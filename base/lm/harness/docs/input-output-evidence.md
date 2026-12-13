@@ -32,12 +32,17 @@ count. The comparison runs against the existing projection-based scanner in
 - **Claude Code** checks the provider UUID in the session and walks the explicit
   parent links from that input to the terminating assistant message. Every
   row on the chain must extend its current tip, and native block indices for
-  each indexed message must run consecutively from zero. An empty
-  result needs a distinct successor input descending from the final message
-  block. The scan checks later rows for references to the earlier parent chain
-  or message IDs, so interleaved blocks leave the verdict indeterminate. A
-  queued command attachment identifies delivery while leaving the shared turn's
-  output ownership unresolved. Sidechain records are outside the parent chain.
+  each indexed message must run consecutively from zero. An automatic
+  compaction can bridge an open turn when its logical parent is the current
+  tip, its physical parent is null, and the same-session chain carries one
+  transcript-only compact summary before output resumes. A bridged turn needs
+  observed output and a native assistant `end_turn`. An empty result in an
+  uncompacted turn needs a distinct successor input descending from the final
+  message block. The scan checks later rows for references to the earlier
+  parent chain or message IDs, so interleaved blocks leave the verdict
+  indeterminate. A queued command attachment identifies delivery while leaving
+  the shared turn's output ownership unresolved. Sidechain records are outside
+  the parent chain.
 - **Antigravity** reports heuristic input candidates from the transcript. The
   current transport lacks a verifiable chain from the attempt and generation to
   a continuous, uniquely owned planner span and its closed cut. A caller
