@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel
 
-from base.api_contracts.status import LiveOwnerStatus
+from base.api_contracts.status import LiveOwnerStatus, LiveOwnerUsage, OwnerUsageRequest
 
 type ReadState = Literal["responding", "degraded", "unavailable", "unverified"]
 type ServiceName = Literal["entry_gateway", "local_agent_owner", "agent_owner_peer"]
@@ -55,6 +55,28 @@ def live_node_status_router(
             raise HTTPException(
                 503, "Local agent owner status is unavailable", headers=_NO_CACHE
             ) from None
+        return Response(result.model_dump_json(), media_type="application/json", headers=_NO_CACHE)
+
+    @router.get("/usage")
+    async def usage(request: Request) -> Response:
+        pairs = request.query_params.multi_items()
+        if len(pairs) != 1 or pairs[0][0] != "hours":
+            raise HTTPException(400, "An Owner usage window is required", headers=_NO_CACHE)
+        raw = pairs[0][1]
+        if raw not in {"0", "1", "6", "24", "72", "168", "720"}:
+            raise HTTPException(400, "Invalid Owner usage window", headers=_NO_CACHE)
+        query = OwnerUsageRequest.model_validate({"hours": int(raw)})
+        reply = await call_owner("usage", {"hours": query.hours})
+        if reply.status_code != 200:
+            raise HTTPException(503, "Local Owner usage is unavailable", headers=_NO_CACHE)
+        try:
+            result = LiveOwnerUsage.model_validate_json(bytes(reply.body))
+        except ValueError:
+            raise HTTPException(
+                503, "Local Owner usage is unavailable", headers=_NO_CACHE
+            ) from None
+        if result.window_hours != query.hours:
+            raise HTTPException(503, "Local Owner usage window does not match", headers=_NO_CACHE)
         return Response(result.model_dump_json(), media_type="application/json", headers=_NO_CACHE)
 
     return router

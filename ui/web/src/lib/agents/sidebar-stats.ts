@@ -1,7 +1,7 @@
 import { keepPreviousData, type QueryClient, type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 
-import type { FrozenUsageDashboard, StatsDashboard } from "../contracts/types";
+import type { LiveOwnerUsage, StatsDashboard } from "../contracts/types";
 import { useUserSettings } from "../state/use-user-settings";
 import type { Api } from "../transport/api";
 import { useApi, useFrozenChat } from "../transport/transport-context";
@@ -116,19 +116,19 @@ function subscribeStatsPoll(
 }
 
 export function useStatsDashboard(windowHours: StatsWindowHours, open = true): {
-  stats: StatsDashboard | FrozenUsageDashboard | undefined;
+  stats: StatsDashboard | LiveOwnerUsage | undefined;
   error: unknown;
   isFetching: boolean;
-  refetch: UseQueryResult<StatsDashboard | FrozenUsageDashboard>["refetch"];
+  refetch: UseQueryResult<StatsDashboard | LiveOwnerUsage>["refetch"];
 } {
   const client = useApi();
   const frozen = useFrozenChat();
   const queryClient = useQueryClient();
-  const { data, error, isFetching, refetch } = useQuery<StatsDashboard | FrozenUsageDashboard>({
+  const { data, error, isFetching, refetch } = useQuery<StatsDashboard | LiveOwnerUsage>({
     queryKey: frozen ? ["node", "status", "usage", windowHours] : ["stats", "dashboard", windowHours],
     queryFn: ({ signal }) => {
       if (!frozen) return client.getStatsDashboard(windowHours, signal);
-      if (!client.nodeStatus) throw new Error("Archived usage is unavailable.");
+      if (!client.nodeStatus) throw new Error("Current Owner usage is unavailable.");
       return client.nodeStatus.usage(windowHours, signal);
     },
     retry: frozen ? 0 : 1,

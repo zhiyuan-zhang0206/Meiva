@@ -164,11 +164,10 @@ describe("Node Status adapter", () => {
   const observation = { scope: "live_node_owners", full_cluster_status: "unavailable", observed_at: roster.snapshot_at,
     nodes: [{ node: "node-a", state: "responding", observed_at: roster.snapshot_at, agent_count: null, up_since_at: null,
       services: [{ service: "entry_gateway", state: "responding", observed_at: roster.snapshot_at }] }] };
-  const usage = { scope: "frozen_usage", manifest_sha256: "b".repeat(64), as_of: roster.snapshot_at,
-    window_hours: 0, applied_window_hours: 0,
-    tokens: { input: 1900, output: 120, cache_read: 4, cache_hit_pct: null },
-    cost_usd: 0, subscription_cost_usd: 0.2, usage_unpriced_calls: 1, usage_incomplete_reports: 0,
-    openai_cost_usd: null, anthropic_cost_usd: null, google_cost_usd: null, plugin_stats: null, attention: null };
+  const usage = { scope: "live_owner_usage", node: "node-a", as_of: roster.snapshot_at,
+    recording_since: roster.snapshot_at, window_hours: 0,
+    activity: { agents: 2, started: 3, completed: 1, failed: 0, reconciliation_required: 1 },
+    running: 1, tokens: null, cost_usd: null, subscription_cost_usd: null };
 
   it("uses the two explicit authenticated Node paths and leaves legacy methods closed", async () => {
     const { api, fetch } = setup((path) => Promise.resolve(Response.json(

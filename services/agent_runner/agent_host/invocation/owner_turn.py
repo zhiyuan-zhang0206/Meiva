@@ -78,6 +78,9 @@ class OwnerTurnExecutor:
     resolve_reply: Callable[[UUID, OwnerTurnResult], Awaitable[str]] | None = None
     cooperative_cancel: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     on_timeline_head: Callable[[UUID, int], None] | None = field(default=None, kw_only=True)
+    observe_activity: Callable[[UUID, OwnerTurnRecord], None] | None = field(
+        default=None, kw_only=True
+    )
     _executions: dict[UUID, _TurnExecution] = field(
         default_factory=dict[UUID, _TurnExecution], init=False, compare=False
     )
@@ -87,6 +90,7 @@ class OwnerTurnExecutor:
         if claim is None:
             return None
         running, turn_input = claim
+        await self._observe_activity(agent, running)
         self._notify_timeline(agent, running.generation)
         cooperative = self.cooperative_cancel is not None and self.cooperative_cancel(agent)
         async with asyncio.TaskGroup() as tasks:
@@ -103,8 +107,17 @@ class OwnerTurnExecutor:
             finally:
                 del self._executions[agent]
         settled = self._settle(agent, running, terminal)
+        await self._observe_activity(agent, settled)
         self._notify_timeline(agent, running.generation)
         return settled
+
+    @property
+    def running_count(self) -> int:
+        return len(self._executions)
+
+    async def _observe_activity(self, agent: UUID, record: OwnerTurnRecord) -> None:
+        if self.observe_activity is not None:
+            await asyncio.to_thread(self.observe_activity, agent, record)
 
     def _notify_timeline(self, agent: UUID, generation: int) -> None:
         if self.on_timeline_head is not None:
@@ -165,7 +178,7 @@ class OwnerTurnExecutor:
             if current is None or current.status is not OwnerTurnStatus.RUNNING:
                 return None
             _validate_claim(conn, agent, current, current_generation=state.placement.generation)
-            return self._finish(
+            recovered = self._finish(
                 conn,
                 current,
                 replace(
@@ -174,6 +187,9 @@ class OwnerTurnExecutor:
                     failure_reason=OwnerTurnFailure.DAEMON_RESTART,
                 ),
             )
+        if self.observe_activity is not None:
+            self.observe_activity(agent, recovered)
+        return recovered
 
     def is_drained(self, agent: UUID) -> bool:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):

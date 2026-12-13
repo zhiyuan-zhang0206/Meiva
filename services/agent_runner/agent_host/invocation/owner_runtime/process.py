@@ -50,6 +50,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
+from .activity import OWNER_ACTIVITY_PATH, LocalOwnerActivity
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .cluster_read import ClusterReadPeer, LocalClusterProjection, cluster_read_peer
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig, PeerConfig
@@ -77,7 +78,7 @@ from .peer.owner_status import (
 from .peer.queue_workers import QueueWake, monitor_residents, run_inbox, run_outbox, sweep_queues
 from .provider_settings import harness_config
 from .provision import ProvisionedNode, ensure_placement_directory, provision
-from .routes import LocalRoutes, RouteMap
+from .routes import LocalRoutes, local_operator_routes
 from .schedules import ScheduleLaunch, start_schedule_tasks
 
 _log = logging.getLogger(__name__)
@@ -139,6 +140,7 @@ def _owner_turns(
     harness: OwnerHarnessAdapter,
     sdk: OwnerSDKServer | None,
     watch: LiveChatWatch | None,
+    activity: LocalOwnerActivity,
 ) -> tuple[OwnerTurnExecutor, dict[UUID, Harness]]:
     timeout = process.config.turn_timeout_s
     native = {agent: graph for agent, graph in process.native.items() if agent in active}
@@ -192,6 +194,7 @@ def _owner_turns(
         resolve_reply=read_reply,
         cooperative_cancel=native.__contains__,
         on_timeline_head=timeline_changed,
+        observe_activity=activity.record,
     )
     provider_roster = {agent: entry.harness for agent, entry in harness_configs.items()}
     provider_roster.update(dict.fromkeys(native, Harness.MEIVA))
@@ -274,8 +277,12 @@ async def serve_owner(
         harness, agy_background = _harness_runner(process, writes, harness_configs, sdk)
         _ = await serving.enter_async_context(harness.resident_scope())
         watch = _start_live_chat(process, active)
+        activity = LocalOwnerActivity(
+            home / "turn-activity.sqlite3", config.node, process.darwin, process.clock.now
+        )
+        await asyncio.to_thread(activity.initialize)
         turns, provider_roster = _owner_turns(
-            writes, process, home, harness_configs, active, harness, sdk, watch
+            writes, process, home, harness_configs, active, harness, sdk, watch, activity
         )
         for agent in active:
             _ = await asyncio.to_thread(turns.recover, agent)
@@ -300,6 +307,7 @@ async def serve_owner(
             agy_background,
             harness_configs,
             watch,
+            activity,
         )
 
 
@@ -386,6 +394,7 @@ async def _run_live_services(
     agy_background: OwnerAgyBackground,
     harness_configs: Mapping[UUID, OwnerHarnessConfig],
     watch: LiveChatWatch | None,
+    activity: LocalOwnerActivity,
 ) -> None:
     config = process.config
     births = {
@@ -450,6 +459,10 @@ async def _run_live_services(
             process.clock.now,
             None if peer is None else peer.status,
         )
+
+        async def read_usage(raw: bytes) -> tuple[int, bytes, str]:
+            return await activity.read(raw, turns.running_count)
+
         server = await start_health_server(
             "agent_host",
             config.port,
@@ -457,8 +470,9 @@ async def _run_live_services(
             image=process.image,
             auth_digests=frozenset({process.local_token_digest}),
             extra_routes={
-                **_local_operator_routes(local_routes, delivery, operator_relay),
+                **local_operator_routes(local_routes, delivery, operator_relay),
                 ("POST", OWNER_STATUS_PATH): live_status.read,
+                ("POST", OWNER_ACTIVITY_PATH): read_usage,
             },
         )
         _ = listeners.push_async_callback(stop_health_server, server)
@@ -484,20 +498,6 @@ async def _run_live_services(
         await listeners.aclose()
         inbox.stop()
         outbox.stop()
-
-
-def _local_operator_routes(
-    routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: OperatorRelay | None
-) -> RouteMap:
-    if relay is None:
-        return {
-            **routes.build(delivery),
-            ("POST", "/owner-local/operator-scoped"): routes.refuse_scoped_operator,
-        }
-    return {
-        **routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster),
-        ("POST", "/owner-local/operator-scoped"): relay.scoped,
-    }
 
 
 def _local_cluster_projection(

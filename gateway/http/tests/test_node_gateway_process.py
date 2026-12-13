@@ -20,6 +20,7 @@ from base.agents.inbox.owner_write import (
     request_digest,
 )
 from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
+from base.api_contracts.status import LiveOwnerUsage
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
@@ -287,6 +288,37 @@ async def _newest_first(client: httpx.AsyncClient, first: _Entry, second: _Entry
         assert (await client.get(url, params=params)).status_code == 400
 
 
+_USAGE = "/api/node/status/usage?hours=0"
+
+
+async def _observed_usage(web: httpx.AsyncClient, *, completed: int) -> LiveOwnerUsage:
+    def observed(reply: httpx.Response) -> bool:
+        if reply.status_code != 200:
+            return False
+        activity = LiveOwnerUsage.model_validate_json(reply.content).activity
+        return activity is not None and activity.completed == completed
+
+    reply = await get_when(web, _USAGE, observed)
+    assert reply.headers["cache-control"] == "no-store"
+    return LiveOwnerUsage.model_validate_json(reply.content)
+
+
+async def _assert_empty_usage(web: httpx.AsyncClient) -> None:
+    empty = LiveOwnerUsage.model_validate_json((await web.get(_USAGE)).content)
+    assert empty.activity is None and empty.running == 0
+    assert (empty.tokens, empty.cost_usd, empty.subscription_cost_usd) == (None, None, None)
+    assert (await web.get(_USAGE + "&hours=1")).status_code == 400
+    assert (await web.get("/api/node/status/usage?hours=2")).status_code == 400
+    assert (
+        await web.get(_USAGE, headers={"Authorization": f"Bearer {OWNER_TOKEN}"})
+    ).status_code == 401
+
+
+def _assert_usage_after_restart(one: LiveOwnerUsage, two: LiveOwnerUsage) -> None:
+    assert two.activity is not None and two.activity.started == 2 and two.activity.agents == 1
+    assert two.recording_since == one.recording_since
+
+
 async def test_node_gateway_cold_boot_resume_and_replay(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
@@ -315,10 +347,13 @@ async def test_node_gateway_cold_boot_resume_and_replay(
                     {"agent": str(AGENT), "generation": 0, "harness": "claude_code", "node": "mini"}
                 ]
             }
+            await _assert_empty_usage(web)
             first = await _submit(web, "first-local", "first message")
             assert first["inserted"] is True
             first_turn = await _completed(web, first["inbox_id"], "reply 1: first message")
             assert first_turn["input"] == "first message"
+            one = await _observed_usage(web, completed=1)
+            assert one.activity is not None and one.activity.started == 1
             first_owner.kill()
             assert await first_owner.wait() != 0
 
@@ -327,6 +362,8 @@ async def test_node_gateway_cold_boot_resume_and_replay(
         async with serve_fixture(home, "owner.log", owner):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             second_turn = await _replay_and_continue(web, first, first_turn)
+            two = await _observed_usage(web, completed=2)
+            _assert_usage_after_restart(one, two)
 
     first_result, second_result = first_turn["result"], second_turn["result"]
     assert first_result is not None and second_result is not None
@@ -518,6 +555,12 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
                     and any(file.stat().st_size for file in provider.glob("projects/*/*.jsonl"))
                 ),
             )
+            running = LiveOwnerUsage.model_validate_json((await web.get(_USAGE)).content)
+            assert (
+                running.running == 1
+                and running.activity is not None
+                and running.activity.started == 1
+            )
             assert (await web.post(queued_stop, json={"generation": 0})).status_code == 404
             assert (await web.post(stop, json={"generation": 1})).status_code == 409
             unauthorized = await web.post(
@@ -541,6 +584,11 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
                 )
 
             _ = await get_when(web, timeline, settled)
+            await get_when(
+                web,
+                _USAGE,
+                lambda r: r.status_code == 200 and b'"reconciliation_required":1' in r.content,
+            )
 
         async with serve_fixture(home, "owner.log", owner):
             _ = await get_when(web, roster, lambda reply: reply.status_code == 200)

@@ -6,7 +6,7 @@ import { frozenAgentRow, frozenId, readFrozenRoster, readFrozenTimeline } from "
 import { createHttp } from "../gateway/http";
 import { frozenContextUnavailable, readFrozenContext, readFrozenInspector, type FrozenContextKind } from "./context";
 import { ApiError } from "../gateway/plans";
-import { readFrozenUsage, readNodeStatus } from "./status";
+import { readNodeUsage, readNodeStatus } from "./status";
 
 import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, LIVE_ROSTER, type LiveChatClient } from "./live";
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
@@ -216,7 +216,7 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
       async usage(hours, signal) {
         const current = authorized();
         const query = new URLSearchParams({ hours: String(hours) });
-        return readFrozenUsage(await fetchStatus(`${STATUS}/usage?${query}`, current, signal), hours);
+        return readNodeUsage(await fetchStatus(`${STATUS}/usage?${query}`, current, signal), hours);
       },
     },
     frozenInspector: {

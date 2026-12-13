@@ -1,9 +1,5 @@
-import type { components } from "./types-generated";
-
-type Stats = components["schemas"]["StatsDashboard"];
-
 export type NodeObservationState = "responding" | "unavailable" | "unverified";
-export type NodeServiceKind = "entry_gateway" | "archive_owner_peer" | "local_agent_owner" | "agent_owner_peer";
+export type NodeServiceKind = "entry_gateway" | "local_agent_owner" | "agent_owner_peer";
 
 export interface NodeStatusObservation {
   readonly node: string;
@@ -19,21 +15,27 @@ export interface NodeStatusObservation {
 }
 
 export interface NodeSystemStatus {
-  readonly scope: "frozen_chat_nodes" | "live_node_owners";
+  readonly scope: "live_node_owners";
   readonly observed_at: string;
   readonly nodes: readonly NodeStatusObservation[];
   readonly full_cluster_status: "unavailable";
 }
 
-export interface FrozenUsageDashboard extends Pick<Stats, "window_hours" | "tokens" |
-  "cost_usd" | "subscription_cost_usd" | "usage_unpriced_calls" | "usage_incomplete_reports"> {
-  readonly scope: "frozen_usage";
+export interface LiveOwnerUsage {
+  readonly scope: "live_owner_usage";
+  readonly node: string;
   readonly as_of: string;
-  readonly manifest_sha256: string;
-  readonly applied_window_hours: Stats["window_hours"];
-  readonly openai_cost_usd: number | null;
-  readonly anthropic_cost_usd: number | null;
-  readonly google_cost_usd: number | null;
-  readonly plugin_stats: null;
-  readonly attention: null;
+  readonly window_hours: 0 | 1 | 6 | 24 | 72 | 168 | 720;
+  readonly recording_since: string;
+  readonly activity: {
+    readonly agents: number;
+    readonly started: number;
+    readonly completed: number;
+    readonly failed: number;
+    readonly reconciliation_required: number;
+  } | null;
+  readonly running: number;
+  readonly tokens: null;
+  readonly cost_usd: null;
+  readonly subscription_cost_usd: null;
 }

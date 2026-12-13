@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FrozenUsageDashboard, StatsDashboard } from "@/lib/contracts/types";
+import type { LiveOwnerUsage, StatsDashboard } from "@/lib/contracts/types";
 import { transport } from "@/test-support/fake-api";
 import { handlers, makeAgent, resetSidebarTestState, SCENARIO_NOW, state, wrap } from "./sidebar-test-mock";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
@@ -502,18 +502,16 @@ describe("StatusCards window selector", () => {
 });
 
 
-describe("archived Chat Status popover", () => {
-  it("reads the selected archived window via the original control and labels unavailable metrics", async () => {
-    const usage = vi.fn((hours: FrozenUsageDashboard["window_hours"]): Promise<FrozenUsageDashboard> => {
+describe("current Owner Usage popover", () => {
+  it("reads the selected Owner window via the original control and labels unavailable metrics", async () => {
+    const usage = vi.fn((hours: LiveOwnerUsage["window_hours"]): Promise<LiveOwnerUsage> => {
       if ([1, 4].includes(usage.mock.calls.length)) return Promise.reject(new Error("usage snapshot unavailable"));
       return Promise.resolve({
-        scope: "frozen_usage", window_hours: hours, applied_window_hours: hours,
-        manifest_sha256: "b".repeat(64), as_of: "2026-12-13T08:25:14Z",
-        tokens: { input: 1500, output: 200, cache_read: 200, cache_hit_pct: 50 },
-        cost_usd: 0, subscription_cost_usd: hours === 24 ? 4.68 : 2.35,
-        usage_unpriced_calls: 1, usage_incomplete_reports: 0,
-        plugin_stats: null, attention: null,
-        openai_cost_usd: null, anthropic_cost_usd: null, google_cost_usd: null,
+        scope: "live_owner_usage", node: "mini", window_hours: hours,
+        as_of: "2026-12-13T08:25:14Z", recording_since: "2026-12-13T07:10:12Z",
+        activity: { agents: 2, started: 6, completed: hours === 24 ? 4 : 2,
+          failed: 1, reconciliation_required: 1 },
+        running: 1, tokens: null, cost_usd: null, subscription_cost_usd: null,
       });
     });
     state.agents = [makeAgent({ agent_id: 1 })];
@@ -525,13 +523,12 @@ describe("archived Chat Status popover", () => {
     );
     openStatus();
     const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(screen.getByText("Archived usage is unavailable.")).toBeTruthy();
+    expect(screen.getByText("Current Owner usage is unavailable.")).toBeTruthy();
     expect(screen.queryByText("$0.00")).toBeNull();
     fireEvent.click(retry);
-    expect(await screen.findByText(/Usage through/)).toBeTruthy();
-    expect(screen.getByText("$0.00")).toBeTruthy();
-    expect(screen.getByText("$4.68")).toBeTruthy();
-    expect(screen.getByText("Unpriced calls: 1 · Incomplete reports: 0")).toBeTruthy();
+    expect(await screen.findByText(/Observed on mini since/)).toBeTruthy();
+    expect(screen.getByText("Turns completed").closest("div")?.textContent).toBe("Turns completed4");
+    expect(screen.queryByText("$0.00")).toBeNull();
     expect(screen.getByText("OpenAI API").closest("div")?.textContent).toBe("OpenAI API—");
     expect(screen.getByText("Plugin balances and quotas are unavailable.")).toBeTruthy();
     expect(screen.getByText("Attention history is unavailable.")).toBeTruthy();
@@ -540,13 +537,12 @@ describe("archived Chat Status popover", () => {
     expect(select.value).toBe("24");
     expect(Array.from(select.options).map(({ text }) => text)).toEqual(["5m", "1h", "6h", "24h", "3d", "7d", "30d"]);
     fireEvent.change(select, { target: { value: "6" } });
-    expect(await screen.findByText("$2.35")).toBeTruthy();
-    expect(screen.queryByText("$4.68")).toBeNull();
+    await waitFor(() => expect(screen.getByText("Turns completed").closest("div")?.textContent).toBe("Turns completed2"));
     fireEvent.keyDown(select, { key: "Escape" });
     await waitFor(() => expect(screen.queryByText("Usage")).toBeNull());
     openStatus();
-    expect(await screen.findByText("Archived usage is unavailable.")).toBeTruthy();
-    expect(screen.queryByText("$2.35")).toBeNull();
+    expect(await screen.findByText("Current Owner usage is unavailable.")).toBeTruthy();
+    expect(screen.queryByText("Turns completed")).toBeNull();
     expect(usage.mock.calls.map(([hours]) => hours)).toEqual([24, 24, 6, 6]);
     expect(transport.getStatsDashboard).not.toHaveBeenCalled();
     expect(transport.putSetting).not.toHaveBeenCalled();

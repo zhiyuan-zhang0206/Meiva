@@ -31,7 +31,7 @@ import {
   usePluginStatCards,
   type PluginStatCard as PluginStatCardModel,
 } from "@/lib/plugins/plugin-stats";
-import type { FrozenUsageDashboard, StatsDashboard } from "@/lib/contracts/types";
+import type { LiveOwnerUsage, StatsDashboard } from "@/lib/contracts/types";
 import {
   FLEX,
   FLEX_COL,
@@ -58,14 +58,14 @@ export const STATUS_POPOVER_CLASS =
 // selector only governs the time-aggregated grid below.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 export function StatusCards({
-  stats,
+  stats: summary,
   error,
   fetching,
   windowHours,
   onWindowChange,
   onRetry,
 }: {
-  stats: StatsDashboard | FrozenUsageDashboard | undefined;
+  stats: StatsDashboard | LiveOwnerUsage | undefined;
   error: unknown;
   fetching: boolean;
   windowHours: StatsWindowHours;
@@ -76,14 +76,15 @@ export function StatusCards({
   const wallNow = useWallNow();
   const now = useNow(1000, wallNow);
   const frozen = useFrozenChat();
-  const archived = stats && "scope" in stats ? stats : undefined;
+  const liveUsage = summary && "scope" in summary ? summary : undefined;
+  const stats = summary && !("scope" in summary) ? summary : undefined;
   const pluginCards = usePluginStatCards(stats?.plugin_stats ?? undefined, now, !frozen);
-  const errMsg = error ? (frozen ? t("statusArchiveUsageUnavailable") : formatErrMsg(error)) : null;
-  const failedWithoutData = errMsg !== null && stats === undefined;
-  const firstLoad = stats === undefined && error === null && fetching;
+  const errMsg = error ? (frozen ? t("statusLiveUsageUnavailable") : formatErrMsg(error)) : null;
+  const failedWithoutData = errMsg !== null && summary === undefined;
+  const firstLoad = summary === undefined && error === null && fetching;
   const placeholder = failedWithoutData && !frozen ? "!" : "—";
   const win = STATS_WINDOW_LABELS[windowHours];
-  const windowMismatch = stats !== undefined && stats.window_hours !== windowHours;
+  const windowMismatch = summary !== undefined && summary.window_hours !== windowHours;
   const appliedWindowHours =
     !windowMismatch &&
     stats?.applied_window_hours != null &&
@@ -313,17 +314,19 @@ export function StatusCards({
         </div>
         {frozen && (
           <div className="px-3 pb-2 text-muted-foreground">
-            {archived
-              ? <time dateTime={archived.as_of} title={archived.as_of}>
-                {t("statusArchiveAsOf", { time: formatAbsolute(archived.as_of) })}
-              </time>
-              : errMsg}
-            {archived && (archived.usage_unpriced_calls > 0 || archived.usage_incomplete_reports > 0) && (
-              <p className="mt-1">{t("statusArchivePartialUsage", {
-                unpriced: archived.usage_unpriced_calls,
-                incomplete: archived.usage_incomplete_reports,
-              })}</p>
-            )}
+            {liveUsage ? t("statusLiveUsageSource", { node: liveUsage.node, since: formatAbsolute(liveUsage.recording_since) }) : errMsg}
+          </div>
+        )}
+        {liveUsage && !windowMismatch && (
+          <div className="grid grid-cols-2 gap-1 px-3 pb-2.5" data-testid="status-owner-activity">
+            {[
+              { label: t("statusObservedAgents"), value: liveUsage.activity?.agents },
+              { label: t("statusStartedTurns"), value: liveUsage.activity?.started },
+              { label: t("statusCompletedTurns"), value: liveUsage.activity?.completed },
+              { label: t("statusFailedTurns"), value: liveUsage.activity?.failed },
+              { label: t("statusTurnsToReview"), value: liveUsage.activity?.reconciliation_required },
+              { label: t("statusRunningTurns"), value: liveUsage.running },
+            ].map(({ label, value }) => renderUsageCard({ label, value: value?.toLocaleString() ?? "—" }))}
           </div>
         )}
         <div className="grid grid-cols-2 gap-1 px-3 pb-2.5">

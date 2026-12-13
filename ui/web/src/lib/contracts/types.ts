@@ -10,7 +10,7 @@
 
 import type { components } from "./types-generated";
 
-export type { FrozenUsageDashboard, NodeObservationState, NodeServiceKind, NodeStatusObservation, NodeSystemStatus } from "./types-node-status";
+export type { LiveOwnerUsage, NodeObservationState, NodeServiceKind, NodeStatusObservation, NodeSystemStatus } from "./types-node-status";
 
 export {
   type AgentSnapshot,

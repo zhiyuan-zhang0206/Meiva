@@ -90,6 +90,15 @@ channel, without reading agent state. An unconfigured peer is unverified, and
 a failed or invalid reply is unavailable. This resource reports Owner
 reachability; unrelated machine-service uptime is unavailable.
 
+`GET /api/node/status/usage?hours=0|1|6|24|72|168|720` reports observed
+activity on the local Owner. The value `0` selects five minutes. The Owner
+records committed starts and settlements into a single time-indexed SQLite
+projection. The endpoint does not read individual Agent databases. The
+response reports the recording start and open executions from the current
+Owner process. Pending inbox entries are outside this projection. The
+response leaves provider tokens and costs unavailable until independently
+verified settlement receipts are recorded.
+
 ## Owner-local Node gateway
 
 The Node gateway serves one running owner-local agent host over loopback HTTP.

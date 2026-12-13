@@ -178,3 +178,34 @@ class LiveOwnerStatus(BaseModel):
         if not self.node or self.node in names or "" in names or len(names) != len(self.peers):
             raise ValueError("Owner status requires unique enrolled Nodes")
         return self
+
+
+type OwnerUsageWindow = Literal[0, 1, 6, 24, 72, 168, 720]
+
+
+class OwnerUsageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    hours: OwnerUsageWindow
+
+
+class OwnerTurnActivity(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    agents: int
+    started: int
+    completed: int
+    failed: int
+    reconciliation_required: int
+
+
+class LiveOwnerUsage(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    scope: Literal["live_owner_usage"] = "live_owner_usage"
+    node: str
+    as_of: AwareDatetime
+    window_hours: OwnerUsageWindow
+    recording_since: AwareDatetime
+    activity: OwnerTurnActivity | None
+    running: int
+    tokens: None = None
+    cost_usd: None = None
+    subscription_cost_usd: None = None

@@ -1,5 +1,5 @@
 import type {
-  FrozenUsageDashboard, NodeObservationState, NodeStatusObservation, NodeSystemStatus,
+  LiveOwnerUsage, NodeObservationState, NodeStatusObservation, NodeSystemStatus,
 } from "../../contracts/types";
 import { ApiError } from "../gateway/plans";
 
@@ -27,7 +27,7 @@ function state(value: unknown): NodeObservationState {
 function readService(value: unknown): NodeStatusObservation["services"][number] {
   const data = object(value);
   const service = data.service;
-  if (service !== "entry_gateway" && service !== "archive_owner_peer" && service !== "local_agent_owner" && service !== "agent_owner_peer") return invalid();
+  if (service !== "entry_gateway" && service !== "local_agent_owner" && service !== "agent_owner_peer") return invalid();
   return {
     service,
     state: service === "local_agent_owner" && data.state === "degraded" ? "degraded" : state(data.state),
@@ -53,7 +53,7 @@ function readNode(value: unknown): NodeStatusObservation {
 
 export function readNodeStatus(value: unknown): NodeSystemStatus {
   const data = object(value);
-  if ((data.scope !== "frozen_chat_nodes" && data.scope !== "live_node_owners") || data.full_cluster_status !== "unavailable" || !Array.isArray(data.nodes)) {
+  if (data.scope !== "live_node_owners" || data.full_cluster_status !== "unavailable" || !Array.isArray(data.nodes)) {
     return invalid();
   }
   const nodes = data.nodes.map(readNode);
@@ -71,33 +71,21 @@ function count(value: unknown): number {
   return Number.isSafeInteger(number) ? number : invalid();
 }
 
-function nullableNumber(value: unknown): number | null {
-  return value === null ? null : nonnegative(value);
-}
-
-export function readFrozenUsage(value: unknown, hours: FrozenUsageDashboard["window_hours"]): FrozenUsageDashboard {
+export function readNodeUsage(value: unknown, hours: LiveOwnerUsage["window_hours"]): LiveOwnerUsage {
   const data = object(value);
-  if (data.scope !== "frozen_usage" || data.window_hours !== hours || data.applied_window_hours !== hours ||
-      typeof data.manifest_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(data.manifest_sha256) ||
-      data.plugin_stats !== null || data.attention !== null) return invalid();
-  const tokens = object(data.tokens);
-  const hitPct = nullableNumber(tokens.cache_hit_pct);
-  if (hitPct !== null && hitPct > 100) return invalid();
+  if (data.scope !== "live_owner_usage" || data.window_hours !== hours ||
+      typeof data.node !== "string" || data.node.trim() === "" || data.tokens !== null ||
+      data.cost_usd !== null || data.subscription_cost_usd !== null) return invalid();
+  const observed = data.activity === null ? null : object(data.activity);
+  const activity = observed === null ? null : {
+    agents: count(observed.agents), started: count(observed.started), completed: count(observed.completed),
+    failed: count(observed.failed), reconciliation_required: count(observed.reconciliation_required),
+  };
+  const asOf = instant(data.as_of);
+  const since = instant(data.recording_since);
+  if (Date.parse(since) > Date.parse(asOf)) return invalid();
   return {
-    scope: data.scope,
-    as_of: instant(data.as_of),
-    manifest_sha256: data.manifest_sha256,
-    window_hours: hours,
-    applied_window_hours: hours,
-    tokens: { input: count(tokens.input), output: count(tokens.output), cache_read: count(tokens.cache_read), cache_hit_pct: hitPct },
-    cost_usd: nonnegative(data.cost_usd),
-    subscription_cost_usd: nonnegative(data.subscription_cost_usd),
-    usage_unpriced_calls: count(data.usage_unpriced_calls),
-    usage_incomplete_reports: count(data.usage_incomplete_reports),
-    openai_cost_usd: nullableNumber(data.openai_cost_usd),
-    anthropic_cost_usd: nullableNumber(data.anthropic_cost_usd),
-    google_cost_usd: nullableNumber(data.google_cost_usd),
-    plugin_stats: null,
-    attention: null,
+    scope: data.scope, node: data.node, as_of: asOf, window_hours: hours, recording_since: since,
+    activity, running: count(data.running), tokens: null, cost_usd: null, subscription_cost_usd: null,
   };
 }
