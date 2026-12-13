@@ -73,9 +73,16 @@ _RETRYABLE = (
 
 
 @dataclass(frozen=True, slots=True)
+class AgentMessageBatch:
+    attempted: int
+    settled: int
+
+
+@dataclass(frozen=True, slots=True)
 class AgentMessageDelivery:
     writes: OwnerLocalWrites
     sign: Callable[[bytes], bytes]
+    wake_outbox: Callable[[UUID], None] | None = None
 
     def enqueue(
         self,
@@ -100,17 +107,25 @@ class AgentMessageDelivery:
         with self._source_transaction(message.source) as (conn, _, authority):
             if authorize_source is not None:
                 authorize_source(conn, authority.read(conn).placement.generation)
-            return enqueue_message(conn, message)
+            queued = enqueue_message(conn, message)
+        if self.wake_outbox is not None and queued.receipt is None:
+            self.wake_outbox(queued.source)
+        return queued
 
     async def dispatch_pending(
         self, source: UUID, exchange: PeerMessageExchange, *, limit: int = 32
     ) -> int:
+        return (await self.dispatch_batch(source, exchange, limit=limit)).settled
+
+    async def dispatch_batch(
+        self, source: UUID, exchange: PeerMessageExchange, *, limit: int
+    ) -> AgentMessageBatch:
         if type(limit) is not int or not 1 <= limit <= 256:
             raise ValueError("agent message dispatch limit must be between 1 and 256")
         try:
             messages = await asyncio.to_thread(self._pending, parse_agent_uuid(source), limit)
         except (AgentFrozenError, NotCurrentOwnerError):
-            return 0
+            return AgentMessageBatch(0, 0)
         settled = 0
         for message in messages:
             try:
@@ -122,7 +137,7 @@ class AgentMessageDelivery:
                 settled += await asyncio.to_thread(self._apply_reply, message, attempt, reply)
             except _RETRYABLE:
                 continue
-        return settled
+        return AgentMessageBatch(len(messages), settled)
 
     def receive(self, packet: AgentMessagePacket) -> AgentMessagePacket:
         if len(packet.body) > MAX_AGENT_MESSAGE_BODY_BYTES:

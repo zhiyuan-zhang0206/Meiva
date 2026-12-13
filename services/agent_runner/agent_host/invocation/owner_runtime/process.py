@@ -16,8 +16,6 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.agents.inbox.owner_write import (
-    AgentFrozenError,
-    NotCurrentOwnerError,
     OriginPrincipal,
     machine_schedule_principal,
 )
@@ -72,6 +70,7 @@ from .peer.machine_peer_wire import (
 )
 from .peer.operator_relay import OperatorRelay, load_operator_grants
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
+from .peer.queue_workers import QueueWake, monitor_residents, run_inbox, run_outbox, sweep_queues
 from .provision import ProvisionedNode, provision
 from .routes import LocalRoutes, RouteMap
 from .schedules import ScheduleLaunch, start_schedule_tasks
@@ -106,17 +105,6 @@ class OwnerProcess:
     pid: int
     native: Mapping[UUID, _NativeTurnGraph]
     read_nonce: Callable[[], str] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class _WakeAgents:
-    loop: asyncio.AbstractEventLoop
-    pending: Mapping[UUID, asyncio.Event]
-
-    def wake(self, agent: UUID) -> None:
-        signal = self.pending.get(agent)
-        if signal is not None:
-            _ = self.loop.call_soon_threadsafe(signal.set)
 
 
 def _harness_configs(
@@ -195,11 +183,9 @@ async def serve_owner(
     instance: HeldInstanceLock, process: OwnerProcess, stop: asyncio.Event
 ) -> None:
     home, config = instance.home, process.config
-    local_candidates = {agent.agent for agent in config.agents if agent.activate}
     active: set[UUID] = set()
-    wake = _WakeAgents(
-        asyncio.get_running_loop(), {agent: asyncio.Event() for agent in local_candidates}
-    )
+    loop = asyncio.get_running_loop()
+    inbox, outbox = QueueWake(loop), QueueWake(loop)
     operator = OriginPrincipal(f"operator:{config.cluster}")
     known = {OriginPrincipal(f"agent:{entry.agent}") for entry in (*config.agents, *config.routes)}
     known.add(operator)
@@ -214,7 +200,7 @@ async def serve_owner(
         MembershipLog(config.cluster, bytes.fromhex(config.operator_key), config.genesis_digest),
         _SQLITE_TIMEOUT_S,
         admit,
-        wake,
+        inbox,
         lambda _: {},
     )
     writes = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
@@ -236,6 +222,7 @@ async def serve_owner(
             writes,
             home,
             grants=grants,
+            wake_outbox=outbox.wake,
             cluster_read=cluster_read,
             nonce=process.read_nonce,
         )
@@ -274,6 +261,25 @@ async def serve_owner(
         _log.info("Owner-local agent host ready on 127.0.0.1:%s", config.port)
 
         async with asyncio.TaskGroup() as tasks:
+
+            def start_agent(agent: UUID) -> None:
+                _ = tasks.create_task(run_inbox(turns, harness, agent, inbox.register(agent), stop))
+                if peer is not None:
+                    _ = tasks.create_task(
+                        run_outbox(
+                            peer.delivery,
+                            peer.exchange,
+                            agent,
+                            outbox.register(agent),
+                            stop,
+                            poll_s=config.poll_s,
+                        )
+                    )
+
+            for agent in active:
+                start_agent(agent)
+            _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
+            _ = tasks.create_task(monitor_residents(harness, stop, poll_s=config.poll_s))
             start_schedule_tasks(
                 tasks,
                 writes,
@@ -286,17 +292,11 @@ async def serve_owner(
                 sdk=sdk,
                 machine_peer=None if peer is None else peer.machine,
             )
-            for agent in active:
-                _ = tasks.create_task(
-                    _run_inbox(
-                        turns, harness, agent, wake.pending[agent], stop, poll_s=config.poll_s
-                    )
-                )
-            _start_peer_workers(tasks, peer, home, process, active, stop, operator=operator_relay)
+            _start_peer_workers(tasks, peer, home, process, stop, operator=operator_relay)
             _ = await stop.wait()
             await listeners.aclose()
-            for signal in wake.pending.values():
-                signal.set()
+            inbox.stop()
+            outbox.stop()
 
 
 def _local_operator_routes(
@@ -374,7 +374,6 @@ def _start_peer_workers(
     peer: "_PeerWorker | None",
     home: Path,
     process: OwnerProcess,
-    active: set[UUID],
     stop: asyncio.Event,
     *,
     operator: OperatorRelay | None,
@@ -385,8 +384,6 @@ def _start_peer_workers(
     _ = tasks.create_task(
         _serve_peer_listener(peer, home, process.image, stop, poll_s=poll_s, operator=operator)
     )
-    for agent in active:
-        _ = tasks.create_task(_run_outbox(peer, agent, stop, poll_s=poll_s))
     if peer.machine is not None and process.config.machine_schedules is not None:
         _ = tasks.create_task(
             _reconcile_machine_sends(peer.machine, peer.exchange, stop, poll_s=poll_s)
@@ -507,27 +504,6 @@ def _harness_runner(
     ), background
 
 
-async def _run_inbox(
-    turns: OwnerTurnExecutor,
-    harness: OwnerHarnessAdapter,
-    agent: UUID,
-    wake: asyncio.Event,
-    stop: asyncio.Event,
-    *,
-    poll_s: float,
-) -> None:
-    while not stop.is_set():
-        wake.clear()
-        with suppress(AgentFrozenError, NotCurrentOwnerError):
-            await harness.quiesce_frozen(agent)
-            if await turns.run_next(agent) is not None:
-                continue
-        if stop.is_set():
-            return
-        with suppress(TimeoutError):
-            _ = await asyncio.wait_for(wake.wait(), timeout=poll_s)
-
-
 @dataclass(frozen=True, slots=True)
 class _PeerWorker:
     delivery: AgentMessageDelivery
@@ -546,6 +522,7 @@ async def _start_peer(
     home: Path,
     *,
     grants: Mapping[str, MachineScheduleGrant],
+    wake_outbox: Callable[[UUID], None],
     cluster_read: LocalClusterProjection | None = None,
     nonce: Callable[[], str] | None = None,
 ) -> _PeerWorker | None:
@@ -557,7 +534,7 @@ async def _start_peer(
     endpoints = {node: _peer_endpoint(url, peer) for node, url in peer.endpoints.items()}
     for node in endpoints:
         _ = trust.require_active(node)
-    delivery = AgentMessageDelivery(writes, signer.sign)
+    delivery = AgentMessageDelivery(writes, signer.sign, wake_outbox)
     client = await serving.enter_async_context(
         httpx.AsyncClient(timeout=_PEER_TIMEOUT_S, trust_env=False)
     )
@@ -667,15 +644,6 @@ async def _resolve_peer_endpoint(peer: PeerConfig, endpoint: httpx.URL) -> httpx
     raise ConnectionError(
         "Plaintext peer endpoint has no address inside the protected peer network"
     )
-
-
-async def _run_outbox(
-    peer: _PeerWorker, agent: UUID, stop: asyncio.Event, *, poll_s: float
-) -> None:
-    while not stop.is_set():
-        _ = await peer.delivery.dispatch_pending(agent, peer.exchange)
-        with suppress(TimeoutError):
-            _ = await asyncio.wait_for(stop.wait(), timeout=poll_s)
 
 
 async def _reconcile_machine_sends(

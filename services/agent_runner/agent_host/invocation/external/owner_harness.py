@@ -180,6 +180,10 @@ class OwnerHarnessAdapter:
         ):
             await self.retire(agent)
 
+    async def quiesce_frozen_residents(self) -> None:
+        for agent in tuple(self._residents):
+            await self.quiesce_frozen(agent)
+
     async def retire(self, agent: UUID) -> None:
         resident = self._residents.pop(agent, None)
         if self._background is None or resident is None:
