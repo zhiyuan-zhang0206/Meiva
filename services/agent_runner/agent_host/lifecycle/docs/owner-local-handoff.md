@@ -79,6 +79,11 @@ python -m services.agent_runner.agent_host.invocation.handoff \
    routing mechanism. Verify an old-key inbox replay, a new delivery, and the
    schedule claim dispositions. Definitions, cursors and provider bindings
    stored outside the agent database need their own verified migration.
+   The target commits any seeded Agent schedule read scope with the new
+   placement and preserves prior occurrence evidence. Configure the same
+   signed legacy alias on the target for cluster SDK reads. Reconcile an
+   unresolved cursor from the previous generation before exposing that
+   schedule's live status.
 
 The same phases are available through `OwnerHandoff(writes, sign)` for an
 already mounted owner daemon. It uses the existing owner writer's gate. Pass

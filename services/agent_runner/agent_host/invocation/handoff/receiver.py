@@ -12,6 +12,10 @@ from base.cluster.authority.peer_contract.placement import (
 )
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import ClusterTrust
+from base.daemon.schedules.owner_read_store import (
+    ScheduleReadUnavailableError,
+    rebind_schedule_reads,
+)
 from base.db.sqlite.write import backup_to
 from base.host.boundary.untyped import object_of, object_sequence
 
@@ -67,17 +71,27 @@ class HandoffReceiver:
                 state, chain = authority.read_placement_evidence(conn)
                 if not has_offer(conn, offer):
                     raise HandoffError("target has no durable receipt for the handoff offer")
+                already_active = state.writable and state.placement.generation == grant.generation
                 if state.placement.generation == grant.generation:
                     if grant != chain[-1]:
                         raise HandoffError("grant differs from the observed placement")
-                    if state.writable:
-                        return chain
                     accepted = chain
                 else:
                     _require_frozen_cut(state, offer)
                     accepted = (*chain, grant)
-                self._verify_trees(offer, trees)
-                authority.activate(conn, trust=trust, chain=accepted)
+                if not already_active:
+                    self._verify_trees(offer, trees)
+                    authority.activate(conn, trust=trust, chain=accepted)
+                try:
+                    rebind_schedule_reads(
+                        conn,
+                        source=cut.source,
+                        target=cut.target,
+                        generation=cut.generation,
+                        already_active=already_active,
+                    )
+                except ScheduleReadUnavailableError as exc:
+                    raise HandoffError(str(exc)) from exc
             return accepted
 
     def _verify_trees(self, offer: HandoffOffer, trees: HandoffTrees) -> None:

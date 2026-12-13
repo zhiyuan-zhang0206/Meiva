@@ -1,7 +1,8 @@
 import json
+import sqlite3
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from shutil import copyfile, copytree
@@ -38,6 +39,24 @@ from base.daemon.schedules.occurrence import (
     OccurrenceKey,
     OccurrenceTransition,
 )
+from base.daemon.schedules.owner_definition import (
+    OwnerScheduleDefinition,
+    import_owner_schedule,
+    install_owner_schedule_schema,
+)
+from base.daemon.schedules.owner_read import (
+    ScheduleReadSeed,
+    read_local_schedule_rows,
+    seed_owner_schedule_reads,
+)
+from base.daemon.schedules.owner_read_store import (
+    ScheduleError,
+    ScheduleOutcome,
+    ScheduleReadUnavailableError,
+    read_runtime_evidence,
+    read_scope,
+    record_schedule_outcome,
+)
 from base.db.sqlite.write import read_transaction
 from services.agent_runner.agent_host.invocation.handoff import (
     HandoffAck,
@@ -50,6 +69,7 @@ from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNo
 
 _MODULE = "services.agent_runner.agent_host.invocation.handoff"
 _OPERATION = "handoff-001"
+_SCHEDULE = OccurrenceKey("11", datetime(2040, 1, 1, tzinfo=UTC))
 
 
 class _QuietWake:
@@ -225,6 +245,135 @@ def test_offline_handoff_transfers_live_wal_and_recovers_lost_outputs(tmp_path: 
     with pytest.raises(PeerContractError, match="stale placement"):
         source.host().activate(AGENT, (origin,))
     _return_to_source(source, target, trees)
+
+
+@pytest.mark.parametrize("case", ["clear", "unknown", "wrong_scope", "failed_write"])
+def test_handoff_rebinds_schedule_read_coverage(tmp_path: Path, case: str) -> None:
+    trust = verify_document(signed_membership())
+    log = MembershipLog(CLUSTER, trust.operator_key, trust.revision.digest)
+    source = _TestNode(tmp_path.resolve() / "mini", "mini", log)
+    target = _TestNode(tmp_path.resolve() / "air", "air", log)
+    old, new = source.initialize(), target.initialize()
+    old.activate(AGENT, (signed_origin(),))
+    prior = _seed_schedule_for_handoff(old, case)
+    sender, receiver = OwnerHandoff(old, KEYS["mini"].sign), OwnerHandoff(new, KEYS["air"].sign)
+    source_trees, target_trees = _trees(source.home), _trees(target.home)
+    for trees in (source_trees, target_trees):
+        trees.workspace.mkdir()
+        trees.provider.mkdir()
+    sender.freeze(AGENT, _OPERATION, "air")
+    offer, snapshot = sender.export(
+        AGENT, _OPERATION, drained=lambda _agent: True, trees=source_trees
+    )
+    grant = sender.grant(offer, receiver.stage(offer, snapshot, trees=target_trees))
+    with pytest.raises(InvalidSignatureError):
+        _ = receiver.activate(offer, replace(grant, signature=b"\0" * 64), trees=target_trees)
+    assert new.read_route_snapshot(AGENT)[1].generation == 0
+    if case in {"wrong_scope", "failed_write"}:
+        failure = HandoffError if case == "wrong_scope" else sqlite3.IntegrityError
+        with pytest.raises(failure, match=r"scope differs|simulated projection write failure"):
+            _ = receiver.activate(offer, grant, trees=target_trees)
+        assert new.read_route_snapshot(AGENT)[1].generation == 0
+        with read_transaction(target.agent_db, timeout_s=3) as conn:
+            assert read_scope(conn) == prior
+        return
+    chain = receiver.activate(offer, grant, trees=target_trees)
+    assert chain[-1].generation == 1
+    assert receiver.activate(offer, grant, trees=target_trees) == chain
+    with read_transaction(source.agent_db, timeout_s=3) as conn:
+        assert read_scope(conn) == prior
+    with read_transaction(target.agent_db, timeout_s=3) as conn:
+        assert read_scope(conn) == ("air", 7, 1, prior[3] + 1)
+        _assert_current_schedule_read(conn, case)
+
+
+def _seed_schedule_for_handoff(
+    old: OwnerLocalWrites, case: str
+) -> tuple[str, int | None, int, int]:
+    fire = _SCHEDULE.nominal_fire_at
+    with old.schedule_transaction(AGENT, write=True) as (conn, _):
+        install_owner_schedule_schema(conn)
+        import_owner_schedule(
+            conn,
+            OwnerScheduleDefinition(
+                schedule_id=11,
+                trigger_kind="every",
+                script="print('fixture')",
+                timeout_seconds=60,
+                next_launch_at=fire,
+                enabled=True,
+                run_at=None,
+                cron_expr=None,
+                interval_seconds=60,
+                timezone="UTC",
+                secret_env_vars=(),
+            ),
+        )
+        seed_owner_schedule_reads(
+            conn,
+            machine="mba" if case == "wrong_scope" else "mini",
+            owner_agent_id=7,
+            generation=0,
+            rows=(
+                ScheduleReadSeed(
+                    id=11,
+                    name="fixture",
+                    description="reviewed",
+                    enabled=True,
+                    status="error",
+                    last_error=ScheduleError.IMPORTED,
+                    created_at=fire,
+                    updated_at=fire,
+                    created_by_agent_id=7,
+                    next_launch_at=fire,
+                ),
+            ),
+        )
+        if case == "failed_write":
+            _ = conn.execute("""
+                CREATE TRIGGER fail_schedule_rebind BEFORE UPDATE OF machine ON owner_schedule_read_scope
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated projection write failure');
+                END
+            """)
+    if case == "unknown":
+        claim, _ = old.start_occurrence(AGENT, _SCHEDULE, start=lambda _row: None, admitted_at=fire)
+        assert claim.inserted
+        assert old.transition_occurrence(
+            AGENT, _SCHEDULE, OccurrenceTransition.MARK_EXECUTION_UNKNOWN, expected_generation=0
+        ).transitioned
+        with old.schedule_transaction(AGENT, write=True) as (conn, _):
+            record_schedule_outcome(
+                conn, _SCHEDULE, 0, finished_at=fire, outcome=ScheduleOutcome.UNKNOWN
+            )
+    with old.schedule_transaction(AGENT, write=False) as (conn, _):
+        scope = read_scope(conn)
+        assert scope is not None
+        return scope
+
+
+def _assert_current_schedule_read(conn: sqlite3.Connection, case: str) -> None:
+    with pytest.raises(ScheduleReadUnavailableError, match="no current coverage"):
+        _ = read_local_schedule_rows(
+            conn, machine="mini", owner_agent_id=7, generation=0, paused=False
+        )
+    if case == "unknown":
+        old = read_runtime_evidence(conn, _SCHEDULE, 0)
+        assert old is not None and old.outcome is ScheduleOutcome.UNKNOWN
+        assert read_runtime_evidence(conn, _SCHEDULE, 1) is None
+        with pytest.raises(ScheduleReadUnavailableError, match="no current run evidence"):
+            _ = read_local_schedule_rows(
+                conn, machine="air", owner_agent_id=7, generation=1, paused=False
+            )
+        return
+    projected = read_local_schedule_rows(
+        conn, machine="air", owner_agent_id=7, generation=1, paused=False
+    )
+    (row,) = projected.rows
+    assert (row.id, row.owner_agent_id, row.machine, row.description) == (11, 7, "air", "reviewed")
+    assert (
+        row.next_launch_at == _SCHEDULE.nominal_fire_at and row.last_error is ScheduleError.IMPORTED
+    )
 
 
 def _record_schedule_outcomes(

@@ -108,6 +108,37 @@ def read_scope(conn: Connection) -> tuple[str, int | None, int, int] | None:
             raise ScheduleReadUnavailableError("invalid schedule read scope")
 
 
+def rebind_schedule_reads(
+    conn: Connection,
+    *,
+    source: str,
+    target: str,
+    generation: int,
+    already_active: bool,
+) -> None:
+    if not conn.in_transaction:
+        raise ScheduleReadUnavailableError("schedule read handoff requires a write transaction")
+    scope = read_scope(conn)
+    if scope is None:
+        return
+    machine, alias, held_generation, revision = scope
+    if alias is None or alias < 1:
+        raise ScheduleReadUnavailableError("schedule read handoff requires an Agent scope")
+    if already_active and (machine, held_generation) == (target, generation + 1):
+        return
+    if (machine, held_generation) != (source, generation):
+        raise ScheduleReadUnavailableError("schedule read scope differs from the signed transfer")
+    updated = conn.execute(
+        """
+        UPDATE owner_schedule_read_scope SET machine=?,generation=?,revision=revision+1
+        WHERE singleton=1 AND machine=? AND owner_agent_id=? AND generation=? AND revision=?
+        """,
+        (target, generation + 1, source, alias, generation, revision),
+    )
+    if updated.rowcount != 1:
+        raise ScheduleReadUnavailableError("schedule read scope was not rebound")
+
+
 def record_schedule_admission(
     conn: Connection, key: OccurrenceKey, generation: int, *, admitted_at: datetime | None
 ) -> None:
