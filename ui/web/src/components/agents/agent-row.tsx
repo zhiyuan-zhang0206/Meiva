@@ -92,12 +92,7 @@ const BAR_X_BASE = 19;
  *  vertical bar so the lineage column is contiguous from top to bottom.
  *  In dark mode /20 alpha is too faint on the sidebar bg to be visible;
  *  bump to /40 so it stands out from the row. */
-function TreeGuides({
-  depth,
-}: {
-  depth: number;
-  ancestorsIsLast: readonly boolean[];
-}) {
+export function TreeGuides({ depth }: { depth: number }) {
   if (depth === 0) return null;
   const bars: React.ReactNode[] = [];
   for (let d = 0; d < depth; d++) {
@@ -122,7 +117,6 @@ export function AgentRow({
   active,
   pending,
   depth,
-  ancestorsIsLast,
   onSelect,
   onMarkUnread,
   onInspect,
@@ -213,7 +207,7 @@ export function AgentRow({
               contiguous, and the hard reason buttons can't be
               position:relative (positioned elements paint after bars,
               covering them). */}
-          <TreeGuides depth={visibleDepth} ancestorsIsLast={ancestorsIsLast} />
+          <TreeGuides depth={visibleDepth} />
           <div
             className={cn(
               FLEX,

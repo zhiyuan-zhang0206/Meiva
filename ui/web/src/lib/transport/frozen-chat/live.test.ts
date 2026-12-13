@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { HttpTransport } from "../transport";
 import { createFrozenChatApi } from "./api";
-import type { LiveChatAgent, LiveTurn } from "./live-wire";
+import { readLiveRoster, type LiveChatAgent, type LiveTurn } from "./live-wire";
 
 const live: LiveChatAgent = {
   agent: "018f4a49-52fd-7afd-8291-c1e0ec45a121", alias: "42",
@@ -60,6 +60,23 @@ describe("live Chat transport", () => {
       const { client } = await connected(() => Promise.resolve(Response.json({ agents })));
       await expect(client.roster(signalled)).rejects.toThrow();
       expect(() => client.prepareSubmit(live)).toThrow("unavailable");
+    }
+  });
+
+  it("validates current Inspector metadata and visible lineage", () => {
+    const row = {
+      ...live, alias: "405", label: "Studio", parent_alias: "228",
+      ancestors: [{ alias: "228", label: "Parent" }], llm_model: "current-model",
+      reasoning_effort: "high", spawned_at: "2026-09-14T10:12:22Z",
+    };
+    expect(readLiveRoster({ agents: [row] })).toEqual([row]);
+    for (const corrupt of [
+      { ...row, parent_alias: "405" },
+      { ...row, ancestors: [{ alias: "228" }, { alias: "405" }] },
+      { ...row, llm_model: [] },
+      { ...row, spawned_at: "2026-09-14T10:12:22-01:00" },
+    ]) {
+      expect(() => readLiveRoster({ agents: [corrupt] })).toThrow("Invalid live Chat roster");
     }
   });
 

@@ -10,4 +10,4 @@ exports = []
 "use-conversation-agent.test.tsx" = ["use-conversation-agent.ts"]
 
 [roots]
-"layout.tsx" = { kinds = ["environ"], why = "The Next composition root selects the signed Chat data source for an explicitly configured installation." }
+"layout.tsx" = { kinds = ["environ"], why = "The Next composition root selects the live Node Chat data source for an explicitly configured installation." }

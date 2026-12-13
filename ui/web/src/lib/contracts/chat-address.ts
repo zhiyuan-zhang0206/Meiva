@@ -5,6 +5,21 @@ export interface LiveConversationLink {
   readonly agent: AgentUuid;
   readonly alias?: string | null;
   readonly label?: string | null;
+  readonly parent_alias?: string;
+  readonly ancestors?: readonly { readonly alias: string; readonly label?: string }[];
+}
+
+export interface LiveInspectorMetadata {
+  readonly node: string;
+  readonly harness: string;
+  readonly llm_model?: string;
+  readonly reasoning_effort?: string;
+  readonly spawned_at?: string;
+}
+
+export function liveConversationLabel({ agent, alias, label }: LiveConversationLink): string {
+  if (alias == null) return label ?? agent;
+  return label ? `#${alias} · ${label}` : `#${alias}`;
 }
 
 export function liveConversationAddress({ agent, alias }: LiveConversationLink): ConversationAddress {

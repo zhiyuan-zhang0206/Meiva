@@ -90,6 +90,11 @@ function ActivitySection(props: Omit<ComponentProps<typeof Section>, "icon" | "t
   return <Section {...props} icon={<Activity className="size-3" />} title={t("sectionCostActivity")} />;
 }
 
+export function EmptyCostActivitySection() {
+  const t = useTranslations("inspector");
+  return <ActivitySection><p className="text-muted-foreground">{t("noData")}</p></ActivitySection>;
+}
+
 interface LiveCostActivity {
   inspect: AgentInspectStatistics | undefined;
   failed: boolean;

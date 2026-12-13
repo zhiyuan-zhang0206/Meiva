@@ -17,13 +17,12 @@ import { notifySessionInvalid } from "@/lib/transport/sse-lifecycle";
 import { browserSendJournal, systemHttpTransport } from "@/lib/transport/system-transport";
 
 import { SettingsModalHost } from "./control/settings-modal";
-import { ArchivedLiveChat } from "./live-conversation";
+import { LiveChat } from "./live-conversation";
 
 interface AppShellProps {
   readonly children: ReactNode;
   readonly nonce?: string;
   readonly frozenChat?: boolean;
-  readonly archiveEnabled?: boolean;
 }
 
 export function AppShell(props: AppShellProps) {
@@ -34,10 +33,10 @@ export function AppShell(props: AppShellProps) {
   );
 }
 
-function SelectedShell({ children, nonce, frozenChat = false, archiveEnabled = true }: AppShellProps) {
+function SelectedShell({ children, nonce, frozenChat = false }: AppShellProps) {
   const navigation = useNavigation();
-  const [archive] = useState(() => frozenChat
-    ? createFrozenChatApi(systemHttpTransport(), adaptFrozenTimelinePage, notifySessionInvalid, archiveEnabled)
+  const [nodeApi] = useState(() => frozenChat
+    ? createFrozenChatApi(systemHttpTransport(), adaptFrozenTimelinePage, notifySessionInvalid, false)
     : undefined);
   if (navigation.pathname() === "/node") {
     return (
@@ -52,11 +51,11 @@ function SelectedShell({ children, nonce, frozenChat = false, archiveEnabled = t
     );
   }
   return (
-    <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation} client={archive} frozenChat={frozenChat}>
+    <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation} client={nodeApi} frozenChat={frozenChat}>
       <VisualViewportHeightSync />
       <AuthGuard>
-        {archive && navigation.pathname() === "/" ? (
-          <ArchivedLiveChat client={archive.liveChat} getJournal={browserSendJournal}>{children}</ArchivedLiveChat>
+        {nodeApi && navigation.pathname() === "/" ? (
+          <LiveChat client={nodeApi.liveChat} getJournal={browserSendJournal}>{children}</LiveChat>
         ) : children}
         <SettingsModalHost />
       </AuthGuard>

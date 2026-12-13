@@ -302,6 +302,15 @@ export function LivenessSection(props: LiveLiveness | FrozenLiveness) {
   );
 }
 
+export function CurrentLivenessSection({ machine, created }: { machine: string; created?: string }) {
+  const t = useTranslations("inspector");
+  return (
+    <Section icon={<HeartPulse className="size-3" />} title={t("sectionLiveness")}>
+      <LivenessMetrics machine={machine} created={created} status={undefined} unavailable={false} />
+    </Section>
+  );
+}
+
 function LivenessMetrics({ created, machine, status, unavailable }: {
   created: string | null | undefined;
   machine: string | undefined;

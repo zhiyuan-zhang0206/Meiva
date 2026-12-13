@@ -1,13 +1,16 @@
 "use client";
 
+import { ArrowLeft, ScanSearch } from "lucide-react";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef } from "react";
 
+import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
+import { attachNativeTitlebar } from "@/components/app/bridge";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { useAgent } from "@/lib/agents/use-agents";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { AgentInspectStatistics } from "@/lib/contracts/types";
+import type { AgentInspectStatistics, LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { useInspectorHours, useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import {
@@ -15,7 +18,8 @@ import {
   inspectLiveQueryKey,
   inspectWindowedQueryKey,
 } from "@/lib/inspector/inspector-queries";
-import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
+import { HARNESSES } from "@/lib/harness/harness";
+import { BAR_HEIGHT_CLASS, FLEX, FLEX_1, FLEX_COL, ICON_SIZE_CLASS, MIN_H_0 } from "@/lib/layout/layout";
 import { INSPECTOR_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { useStore } from "@/lib/state/store";
 import { useEventStream } from "@/lib/transport/useEventStream";
@@ -23,9 +27,11 @@ import { useEventStream } from "@/lib/transport/useEventStream";
 import {
   ContextSection,
   CostActivitySection,
+  EmptyCostActivitySection,
 } from "./inspector-cost-section";
 import {
   ConfigurationSection,
+  CurrentLivenessSection,
   LivenessSection,
   SchedulesSection,
 } from "./inspector-live-sections";
@@ -227,6 +233,77 @@ function LiveInspectorPanel({ agentId, onWorkerNavigate }: InspectorPanelProps) 
               onRefresh={refreshCostActivity}
             />
           </div>
+        </div>
+      </ScrollArea>
+    </aside>
+  );
+}
+
+export function InspectorToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const t = useTranslations("inspector");
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing) return;
+      const shortcut = event.altKey && event.shiftKey && !event.metaKey && !event.ctrlKey && event.code === "KeyI";
+      if (shortcut || (open && event.key === "Escape")) {
+        event.preventDefault();
+        onToggle();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, onToggle]);
+  return (
+    <SidebarIconButton
+      label={t(open ? "closeInspector" : "openInspector")}
+      aria-pressed={open}
+      aria-keyshortcuts="Alt+Shift+I"
+      onClick={onToggle}
+      testid="inspector-toggle"
+    >
+      <ScanSearch aria-hidden className={ICON_SIZE_CLASS} />
+    </SidebarIconButton>
+  );
+}
+
+export function CurrentInspector({ metadata, mobile, onClose }: {
+  metadata: LiveInspectorMetadata;
+  mobile: boolean;
+  onClose: () => void;
+}) {
+  const t = useTranslations("inspector");
+  const tContext = useTranslations("toUser");
+  const harness = HARNESSES.find((value) => value === metadata.harness);
+  return (
+    <aside
+      aria-label={t("title")}
+      className={cn(
+        "relative w-full bg-background", FLEX, FLEX_COL, MIN_H_0,
+        mobile
+          ? "fixed inset-x-0 top-0 z-50 w-[var(--visual-viewport-width,100%)] h-[var(--visual-viewport-height,100dvh)] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[var(--safe-area-bottom,env(safe-area-inset-bottom,0px))]"
+          : "h-full",
+      )}
+    >
+      <header
+        ref={mobile ? attachNativeTitlebar : undefined}
+        data-window-leading-header={mobile || undefined}
+        className={cn(BAR_HEIGHT_CLASS, "shrink-0 items-center justify-between border-b px-3 text-xs", FLEX)}
+      >
+        {mobile ? (
+          <SidebarIconButton label={tContext("backToMessages")} onClick={onClose} className={cn("items-center gap-2", FLEX)}>
+            <ArrowLeft aria-hidden className={ICON_SIZE_CLASS} />{tContext("backToMessages")}
+          </SidebarIconButton>
+        ) : <span>{t("title")}</span>}
+        <InspectorToggle open onToggle={onClose} />
+      </header>
+      <ScrollArea className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
+        <div className="space-y-3.5 px-4 py-3">
+          <CurrentLivenessSection machine={metadata.node} created={metadata.spawned_at} />
+          <ConfigurationSection harness={harness} inspect={{ config_overlay: {
+            llm_model: metadata.llm_model,
+            ...(metadata.reasoning_effort === undefined ? {} : { reasoning_effort: metadata.reasoning_effort }),
+          } }} />
+          <EmptyCostActivitySection />
         </div>
       </ScrollArea>
     </aside>

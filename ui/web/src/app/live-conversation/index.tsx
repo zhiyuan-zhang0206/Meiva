@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
+import { liveConversationLabel } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { PendingSendIO } from "@/lib/transport/api";
@@ -10,14 +11,14 @@ import { LiveChatViewProvider } from "@/lib/transport/transport-context";
 
 import { useLiveConversation } from "./view";
 
-export function ArchivedLiveChat({ children, client, getJournal }: {
+export function LiveChat({ children, client, getJournal }: {
   readonly children: ReactNode;
   readonly client: LiveChatClient;
   readonly getJournal: () => PendingSendIO | null;
 }) {
   const [journal] = useState(getJournal);
   const roster = useQuery({
-    queryKey: ["signed-alias-live", "roster"],
+    queryKey: ["live-chat", "roster"],
     queryFn: ({ signal }) => client.roster(signal),
     refetchInterval: 5_000,
     retry: false,
@@ -32,7 +33,8 @@ export function ArchivedLiveChat({ children, client, getJournal }: {
       agents, loading: roster.isPending, failed: roster.isError,
       continuation: selected === null || continuing === undefined ? undefined : {
         ...continuation, address: selected, agent: continuing.agent, generation: continuing.generation,
-        label: continuing.alias === null ? continuing.agent : `#${continuing.alias}`,
+        label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
+        inspector: continuing,
       },
     }}>
       {children}

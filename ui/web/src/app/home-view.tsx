@@ -16,6 +16,7 @@ import { PendingQuestions } from "@/components/conversation/pending-questions";
 import { PendingStrip } from "@/components/conversation/pending-strip";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
 import type { SharedContextPanel as ContextPanelComponent } from "@/components/context/shared-context-panel";
+import { CurrentInspector, InspectorToggle } from "@/components/inspector/inspector-panel";
 import { ContextPanelToggle } from "@/components/shell/context-panel-toggle";
 import type { HeaderBar as HeaderBarComponent } from "@/components/shell/header-bar";
 import { HomeLayout } from "@/components/shell/home-layout";
@@ -182,6 +183,10 @@ export function HomePageView(props: HomePageProps) {
   const toUser = useToUser(activeId);
   const setAgentVisibility = useAgentVisibility();
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
+  const [liveInspectorOpen, setLiveInspectorOpen] = useState(false);
+  const current = continuation?.address === selectedAddress ? continuation?.inspector : undefined;
+  const toggleLiveInspector = () => setLiveInspectorOpen((open) => !open);
+  const dismissLiveInspector = () => setLiveInspectorOpen(false);
   const sidebarEntryResetDone = useRef(false);
 
   // meiva:note
@@ -195,7 +200,7 @@ export function HomePageView(props: HomePageProps) {
     if (sidebar.collapsed) sidebar.setCollapsed(false);
   }, [sidebar]);
 
-  const showContext = activeId != null && (isLarge ? contextPanel.open : mobileContextOpen);
+  const showContext = current === undefined && activeId != null && (isLarge ? contextPanel.open : mobileContextOpen);
   const openContext = () => {
     if (isLarge) contextPanel.setOpen(true);
     else setMobileContextOpen(true);
@@ -207,6 +212,7 @@ export function HomePageView(props: HomePageProps) {
   // meiva:note
   // The file viewer fills the page in place of the conversation (desktop only); the sidebar stays.
   const viewerMaximized = useWorkspaceFileStore((s) => s.maximized);
+  const maximizeContext = isLarge && showContext && viewerMaximized;
   const dismissContext = () => {
     const files = useWorkspaceFileStore.getState();
     if (files.activeFile?.agentId === activeId && useStore.getState().activeId === activeId) {
@@ -255,6 +261,7 @@ export function HomePageView(props: HomePageProps) {
         onFork={agents.fork}
         onCompact={agents.compact}
         onOpenInspector={openContext}
+        onOpenLiveInspector={() => setLiveInspectorOpen(true)}
       />
     </ErrorBoundary>
   );
@@ -275,6 +282,7 @@ export function HomePageView(props: HomePageProps) {
         contextAvailable={!isLarge && activeId != null}
         contextPanelOpen={showContext}
         openContextPanel={openContext}
+        liveInspectorToggle={current && (!liveInspectorOpen && <InspectorToggle open={false} onToggle={toggleLiveInspector} />)}
         breakpoint={breakpoint}
         settings={settings}
         store={store}
@@ -292,8 +300,11 @@ export function HomePageView(props: HomePageProps) {
         sidebar={sidebar}
       />
   );
-  const inspectorColumn =
-    showContext ? (
+  const inspectorColumn = current && liveInspectorOpen ? (
+    <ErrorBoundary diagnostics={diagnostics} resetKey={selectedAddress}>
+      <CurrentInspector key={continuation?.agent} metadata={current} mobile={!isLarge} onClose={dismissLiveInspector} />
+    </ErrorBoundary>
+  ) : showContext ? (
       <ErrorBoundary diagnostics={diagnostics} resetKey={activeId}>
         <ContextPanel
           agentId={activeId}
@@ -322,8 +333,8 @@ export function HomePageView(props: HomePageProps) {
             isLarge={isLarge}
             sidebarCollapsed={sidebar.collapsed}
             sidebar={sidebarColumn}
-            main={isLarge && viewerMaximized && inspectorColumn !== null ? inspectorColumn : mainColumn}
-            inspector={isLarge && viewerMaximized && inspectorColumn !== null ? null : inspectorColumn}
+            main={maximizeContext ? inspectorColumn : mainColumn}
+            inspector={maximizeContext ? null : inspectorColumn}
           />
         </div>
       </div>
@@ -342,6 +353,7 @@ interface HomeContentProps {
   contextAvailable: boolean;
   contextPanelOpen: boolean;
   openContextPanel: () => void;
+  liveInspectorToggle?: React.ReactNode;
   breakpoint: BreakpointView;
   settings: SettingsView;
   store: StoreView;
@@ -371,6 +383,7 @@ function HomeContent({
   contextAvailable,
   contextPanelOpen,
   openContextPanel,
+  liveInspectorToggle,
   breakpoint,
   settings,
   store,
@@ -698,12 +711,12 @@ function HomeContent({
             }}
             maxWidthCss={contentColumnMaxWidth}
             pinnedRight={
-              isLarge && activeId != null && !contextPanelOpen ? (
+              isLarge ? liveInspectorToggle ?? (activeId != null && !contextPanelOpen ? (
                 <ContextPanelToggle open={false} onToggle={openContextPanel} />
-              ) : null
+              ) : null) : null
             }
           >
-            {contextAvailable && <ContextPanelToggle open={false} onToggle={openContextPanel} />}
+            {!isLarge && (liveInspectorToggle ?? (contextAvailable && <ContextPanelToggle open={false} onToggle={openContextPanel} />))}
           </HeaderBar>
           <div
             ref={dockSlotRef}

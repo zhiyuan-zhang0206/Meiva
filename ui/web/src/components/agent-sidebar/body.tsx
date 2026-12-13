@@ -9,12 +9,13 @@ import { DirectoryControls } from "./directory";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { buildAgentTree, type AgentNode } from "@/lib/agents/agent-tree";
-import { liveConversationAddress, type AgentRow, type LiveConversationLink } from "@/lib/contracts/types";
+import type { AgentRow } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { useStore } from "@/lib/state/store";
 
+import { LiveAgentTree } from "./live-tree";
 import type { InnerProps } from "./types";
-import { FLEX, FLEX_1, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
+import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 
 export function SidebarBody(props: InnerProps) {
   const t = useTranslations("sidebar");
@@ -73,47 +74,17 @@ export function SidebarBody(props: InnerProps) {
                 {...treeProps}
               />
             ))}
-            {liveAgents.map((agent) => (
-              <LiveSidebarRow
-                key={agent.agent}
-                agent={agent}
-                active={treeProps.activeId === agent.agent || (treeProps.activeId !== null && String(treeProps.activeId) === agent.alias)}
-                onSelect={() => props.onSelectLive?.(liveConversationAddress(agent))}
-              />
-            ))}
+            <LiveAgentTree
+              agents={liveAgents}
+              active={treeProps.activeId}
+              onSelect={(address) => props.onSelectLive?.(address)}
+              onInspect={props.onInspectLive}
+            />
           </ul>
         )}
         {showHidden && !isLoading && <DirectoryControls directory={directory} />}
       </ScrollArea>
     </AgentHoverGroup>
-  );
-}
-
-function LiveSidebarRow({ agent, active, onSelect }: {
-  agent: LiveConversationLink;
-  active: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <li className="agent-row-item group relative">
-      <div
-        className={cn(
-          FLEX,
-          "agent-row-pill w-full items-center pr-3 font-mono text-xs leading-4",
-          active && "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground",
-        )}
-        style={{ paddingLeft: "10px" }}
-      >
-        <button
-          type="button"
-          aria-current={active ? "true" : undefined}
-          onClick={onSelect}
-          className={cn(MIN_W_0, "min-h-5 w-full cursor-default truncate text-left pointer-coarse:min-h-6")}
-        >
-          {agent.label ?? (agent.alias ? `#${agent.alias}` : agent.agent)}
-        </button>
-      </div>
-    </li>
   );
 }
 

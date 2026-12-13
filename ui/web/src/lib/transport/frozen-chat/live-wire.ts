@@ -1,12 +1,9 @@
-import { isAgentUuid, type AgentUuid } from "@/lib/contracts/types";
+import { isAgentUuid, type LiveConversationLink, type LiveInspectorMetadata } from "@/lib/contracts/types";
 
 import { frozenId } from "./wire";
 
-export interface LiveChatAgent {
-  readonly agent: AgentUuid;
+export interface LiveChatAgent extends LiveConversationLink, LiveInspectorMetadata {
   readonly generation: number;
-  readonly harness: string;
-  readonly node: string;
   readonly alias: string | null;
   readonly capabilities: { readonly submit: boolean; readonly stop: boolean };
 }
@@ -43,11 +40,36 @@ function status(value: unknown): value is TurnStatus {
   return STATUS.some((known) => known === value);
 }
 
+function displayText(value: unknown): boolean {
+  return value === undefined ||
+    (typeof value === "string" && value.length <= 256 && value.trim().length > 0);
+}
+
+function lineage(value: Record<string, unknown>): boolean {
+  const parent = value.parent_alias;
+  if (parent !== undefined && (!frozenId(parent) || parent === value.alias)) return false;
+  const ancestors = value.ancestors;
+  if (ancestors === undefined) return true;
+  if (!Array.isArray(ancestors) || ancestors.length === 0 || ancestors.length > 32) return false;
+  const seen = new Set<unknown>([value.alias]);
+  for (const entry of ancestors) {
+    if (!record(entry) || !frozenId(entry.alias) || seen.has(entry.alias) || !displayText(entry.label)) return false;
+    seen.add(entry.alias);
+  }
+  const first: unknown = ancestors[0];
+  return record(first) && first.alias === parent;
+}
+
 function agent(value: unknown): value is LiveChatAgent {
   return record(value) && isAgentUuid(value.agent) && integer(value.generation, 0) &&
     typeof value.node === "string" && value.node.length > 0 &&
     typeof value.harness === "string" && value.harness.length > 0 &&
     (value.alias === null || frozenId(value.alias)) &&
+    (value.label === null || displayText(value.label)) && displayText(value.llm_model) &&
+    displayText(value.reasoning_effort) &&
+    (value.spawned_at === undefined || (typeof value.spawned_at === "string" &&
+      /(?:Z|\+00:00)$/.test(value.spawned_at) && Number.isFinite(Date.parse(value.spawned_at)))) &&
+    lineage(value) &&
     record(value.capabilities) && typeof value.capabilities.submit === "boolean" &&
     typeof value.capabilities.stop === "boolean";
 }

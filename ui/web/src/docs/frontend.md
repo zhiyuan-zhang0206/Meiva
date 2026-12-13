@@ -37,11 +37,11 @@ verified legacy number in `/?agent_id=`. Each live request carries the grant's
 generation and sends through its authorized owner. Empty rosters and empty live
 timelines work without an archive.
 
-Set `MEIVA_NODE_CHAT_HISTORY=0` for a live-only installation. The sign-in and
-Chat pages then skip archive reads entirely. With archive reads enabled, a
-missing archive leaves the live operator login and roster available. Signed
-archived conversations keep their original links and reading bookmarks.
-The separate `/node` console remains available.
+The title and sidebar show current labels and approved parent links when
+configured. The Inspector opens from the title bar, the selected Agent's
+sidebar shortcut, or Alt+Shift+I, even with an empty timeline. It shows current
+configuration and machine information, and reports when activity data is
+unavailable.
 
 ## Core principles
 

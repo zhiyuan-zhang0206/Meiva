@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BAR_DIVIDER_CLASS } from "@/lib/layout/layout";
@@ -56,6 +56,42 @@ it("keeps the signed numeric bookmark when selecting a live-only sidebar row", (
   expect(useStore.getState().activeId).toBe(2697);
   expect(liveRow.getAttribute("aria-current")).toBe("true");
   expect(transport.writePublicationReadState).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("groups authorized agents by parent and sorts each branch numerically (mobile=%s)", (mobile) => {
+  const roster = [
+    { agent: "0190a000-0000-7000-8000-000000000001", alias: "405", label: "Studio", parent_alias: "228" },
+    { agent: "0190a000-0000-7000-8000-000000000002", alias: "228", label: "Parent" },
+    { agent: "0190a000-0000-7000-8000-000000000003", alias: "6942", parent_alias: "228" },
+    { agent: "0190a000-0000-7000-8000-000000000004", alias: "2697", parent_alias: "228" },
+    { agent: "0190a000-0000-7000-8000-000000000005", alias: "47", parent_alias: "12", ancestors: [{ alias: "12" }] },
+  ] as const;
+  const inspect = vi.fn();
+  const { container } = wrap(
+    <AgentSidebar {...handlers} agents={[]} liveAgents={roster} onOpenLiveInspector={inspect} />,
+    {},
+    mobile ? { media: NARROW_MEDIA, mobileSidebarOpen: true } : {},
+  );
+  const parent = container.querySelector('li[data-live-agent-alias="228"]');
+  const children = [...(parent?.querySelectorAll("[data-live-agent-alias]") ?? [])];
+  expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["6942", "2697", "405"]);
+  expect(screen.getByRole("button", { name: "#405 · Studio" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "#12" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Collapse #228 · Parent" }));
+  expect(screen.queryByRole("button", { name: "#405 · Studio" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Expand #228 · Parent" }));
+  fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
+  const results = within(screen.getByRole("dialog", { name: "Search agents" }));
+  expect(results.getAllByRole("button").map((button) => button.textContent))
+    .toEqual(["#6942", "#2697", "#405 · Studio", "#228 · Parent", "#47"]);
+  fireEvent.change(results.getByRole("searchbox"), { target: { value: "Studio" } });
+  expect(results.queryByRole("button", { name: "#6942" })).toBeNull();
+  expect(results.getByRole("button", { name: "#405 · Studio" })).toBeTruthy();
+  fireEvent.click(screen.getByTestId("search-overlay-backdrop"));
+  fireEvent.click(screen.getByRole("button", { name: "Open inspector for #405 · Studio" }));
+  expect(inspect).toHaveBeenCalledTimes(1);
+  expect(useStore.getState().activeId).toBe(405);
+  expect(transport.listAgents).not.toHaveBeenCalled();
 });
 
 describe("DesktopSidebar collapse/expand", () => {

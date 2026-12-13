@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { AgentUuid, BackendTimelineItem, ConversationAddress, LiveConversationLink } from "../contracts/types";
+import type { AgentUuid, BackendTimelineItem, ConversationAddress, LiveConversationLink, LiveInspectorMetadata } from "../contracts/types";
 
 import type { Api } from "./gateway/api-factory";
 import type { StreamHub } from "./stream/stream-hub";
@@ -61,6 +61,7 @@ export interface LiveContinuationView {
   readonly agent: AgentUuid;
   readonly generation: number;
   readonly label: string;
+  readonly inspector?: LiveInspectorMetadata;
   readonly available: boolean;
   readonly loading: boolean;
   readonly items: readonly BackendTimelineItem[];

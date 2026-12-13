@@ -5,10 +5,11 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { liveConversationAddress, type AgentRow, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
+import { liveConversationAddress, liveConversationLabel, type AgentRow, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
+import { compareLiveAliases } from "./live-tree";
 import { DirectoryControls, useSidebarDirectory } from "./directory";
 
 const SEARCH_DELAY_MS = 200;
@@ -42,7 +43,7 @@ export function SearchOverlay({
     const timer = setTimeout(() => setSettledQuery(query), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [open, query]);
-  const searching = open && query !== "" && query === settledQuery;
+  const searching = liveAgents === undefined && open && query !== "" && query === settledQuery;
   const directory = useSidebarDirectory(searching, { query: settledQuery });
 
   // Esc closes the overlay.
@@ -61,10 +62,12 @@ export function SearchOverlay({
     ? (searching ? directory.data?.pages.flatMap((page) => page.agents) ?? [] : [])
     : agents.filter((agent) => agent.display_to_user !== false)
       .sort((a, b) => b.agent_id - a.agent_id);
+  const term = query.toLowerCase();
   const liveResults = (liveAgents ?? []).filter((agent) =>
-    agent.agent.includes(query.toLowerCase()) || agent.alias?.includes(query) === true || agent.label?.toLowerCase().includes(query.toLowerCase())
-  );
-  const reportNoMatch = results.length === 0 && liveResults.length === 0 && (!query || (searching && directory.isSuccess));
+    agent.agent.includes(term) || liveConversationLabel(agent).toLowerCase().includes(term)
+  ).sort(compareLiveAliases);
+  const reportNoMatch = results.length === 0 && liveResults.length === 0 &&
+    (!query || liveAgents !== undefined || (searching && directory.isSuccess));
 
   return (
     <div className="fixed inset-x-0 top-0 z-50 h-[var(--visual-viewport-height,100dvh)] w-[var(--visual-viewport-width,100%)] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
@@ -75,7 +78,7 @@ export function SearchOverlay({
         onClick={onClose}
         aria-hidden="true"
       />
-      <div className={cn("relative mx-auto mt-[min(12vh,calc(var(--visual-viewport-height,100dvh)*0.08))] w-[min(30rem,calc(var(--visual-viewport-width,100vw)-2rem))] rounded-lg border border-border bg-background shadow-2xl", OVERFLOW_HIDDEN)}>
+      <div role="dialog" aria-label={t("searchAgents")} className={cn("relative mx-auto mt-[min(12vh,calc(var(--visual-viewport-height,100dvh)*0.08))] w-[min(30rem,calc(var(--visual-viewport-width,100vw)-2rem))] rounded-lg border border-border bg-background shadow-2xl", OVERFLOW_HIDDEN)}>
         <div className={cn("items-center gap-2 border-b border-border px-3", FLEX)}>
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
@@ -145,7 +148,7 @@ export function SearchOverlay({
                   }}
                   className={cn("w-full items-center gap-2 px-3 py-2 text-left font-mono text-xs text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground", FLEX)}
                 >
-                  <span className="truncate">{agent.label ?? (agent.alias ? `#${agent.alias}` : agent.agent)}</span>
+                  <span className="truncate">{liveConversationLabel(agent)}</span>
                 </button>
               </li>
             ))}
