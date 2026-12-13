@@ -115,6 +115,40 @@ def test_codex_reply_proof_pins_native_input_turn_and_prefix(tmp_path: Path) -> 
         _ = read_codex_owner_reply(home, accepted)
 
 
+@pytest.mark.parametrize("invalid", [None, "role", "provenance", "turn"])
+def test_codex_linux_resume_proves_only_exact_skills_context(
+    tmp_path: Path, invalid: str | None
+) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    initial = json.dumps(_messages()[0]) + "\n"
+    _ = path.write_text(initial, encoding="utf-8")
+    floor = capture_codex_record_floor(home, _SESSION)
+    start, _, *response = _messages()[1:]
+    context = _row(
+        "response_item",
+        type="message",
+        role="user" if invalid == "role" else "developer",
+        content=[],
+        internal_chat_message_metadata_passthrough={
+            "turn_id": str(UUID(int=3)) if invalid == "turn" else _TURN,
+            "content_item_kinds": ["host_skills.instructions"],
+            "content_item_metadata": [
+                {"provenance": {"type": "user" if invalid == "provenance" else "skills"}}
+            ],
+        },
+    )
+    appended = "".join(json.dumps(row) + "\n" for row in (start, context, *response))
+    _ = path.write_text(initial + appended, encoding="utf-8")
+    if invalid is not None:
+        with pytest.raises(CodexOwnerRecordError, match="submitted input"):
+            _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY, floor=floor)
+    else:
+        accepted = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY, floor=floor)
+        assert read_codex_owner_reply(home, accepted) == "answer"
+
+
 def test_codex_long_archive_reads_new_span_and_legacy_reference(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
