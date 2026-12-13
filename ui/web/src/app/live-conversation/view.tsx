@@ -95,7 +95,11 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const canSend = available && row?.capabilities.submit === true && journal !== null &&
     sendIssue !== "sendJournalUnavailable";
   const latest = entries.at(-1);
-  const status = active ?? (latest?.status === "completed" ? undefined : latest);
+  const terminal = active === null ? latest : undefined;
+  const turnIssue = terminal?.status === "failed" ? "status.failed" :
+    terminal?.status === "reconciliation_required" ?
+      (terminal.cancel_requested ? "stopNeedsReview" : "status.reconciliation_required") : null;
+  const stopUnconfirmed = target?.isError === true && !requested;
 
   async function submit(content: string, files: string[], _composerKey: string, quote?: unknown) {
     if (!row || !canSend || files.length !== 0 || quote !== undefined) return false;
@@ -153,12 +157,11 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
       <>
         {timeline.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("timelineUnavailable")}</p>}
         {prior.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("earlierTimelineUnavailable")}</p>}
-        {(status !== undefined || latest?.reply_unavailable === true || sendIssue != null || target?.isError === true) && (
+        {(turnIssue !== null || latest?.reply_unavailable === true || sendIssue != null || stopUnconfirmed) && (
           <div className="px-4 py-1 text-sm text-muted-foreground">
-            {status && <p role="status">{t(status.status === "reconciliation_required" && requested ? "stopNeedsReview" :
-              requested ? "stopRequested" : `status.${status.status}`)}</p>}
+            {turnIssue && <p role="alert">{t(turnIssue)}</p>}
             {latest?.reply_unavailable && <p>{unavailable}</p>}
-            {target?.isError && !requested && <p role="alert">{t("stopUnconfirmed")}</p>}
+            {stopUnconfirmed && <p role="alert">{t("stopUnconfirmed")}</p>}
             {sendIssue && <p role="alert">{t(sendIssue)}</p>}
           </div>
         )}

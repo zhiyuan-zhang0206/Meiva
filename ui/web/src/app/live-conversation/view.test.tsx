@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, it } from "vitest";
 
 import { createLiveChatClient, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
@@ -28,22 +28,25 @@ const initial: LiveTurn = {
 };
 
 function ConversationStatus({ client }: { client: LiveChatClient }) {
-  const turn = useLiveConversation(agent, client, null);
+  const turn = useLiveConversation(agent, client, { storage: window.sessionStorage, subtle: crypto.subtle });
   return (
     <>
       {turn.items.map(({ item_id, payload }) => <div key={item_id} data-testid="conversation-item">{payload}</div>)}
-      {turn.status}
-      <button type="button" disabled={!turn.canStop}>Stop test turn</button>
+      <div data-testid="turn-notice">{turn.status}</div>
+      <button type="button" disabled={!turn.canStop} onClick={turn.stop}>Stop test turn</button>
+      <button type="button" disabled={!turn.canSend}>Send test message</button>
       {turn.hasMoreOlder && <button type="button" onClick={() => turn.loadOlder(true)}>Load earlier test messages</button>}
     </>
   );
 }
 
-function renderTurn(entry: LiveTurn) {
+function renderTurn(entry: LiveTurn, cancel?: () => Promise<unknown>) {
   const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
   const client = createLiveChatClient(
     () => scope,
-    () => Promise.resolve({ entries: [entry], next_before_id: null }),
+    (path) => path.includes("/cancel?") && cancel
+      ? cancel()
+      : Promise.resolve({ entries: [entry], next_before_id: null }),
     (_path, signal) => new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
@@ -54,18 +57,58 @@ function renderTurn(entry: LiveTurn) {
 it("shows the answer without a separate success status", async () => {
   renderTurn(initial);
   expect(await screen.findByText("The complete answer")).toBeTruthy();
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
 });
 
 it.each([
-  ["received", "Received"],
-  ["running", "Running"],
+  ["received", false, false],
+  ["running", false, true],
+  ["running", true, false],
+] as const)("keeps the composer clear for a %s turn with cancel requested %s", async (status, cancel_requested, canStop) => {
+  renderTurn({ ...initial, status, cancel_requested, reply: null });
+  await screen.findByText(initial.input);
+  expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
+  expect(screen.getByRole("button", { name: "Stop test turn" }).hasAttribute("disabled")).toBe(!canStop);
+  expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(false);
+});
+
+it.each([
   ["failed", "Failed"],
   ["reconciliation_required", "Needs reconciliation"],
-] as const)("shows a %s turn and preserves its stop availability", async (status, notice) => {
+] as const)("reports an exceptional %s turn", async (status, notice) => {
   renderTurn({ ...initial, status, reply: null });
-  expect((await screen.findByRole("status")).textContent).toBe(notice);
-  expect(screen.getByRole("button", { name: "Stop test turn" }).hasAttribute("disabled")).toBe(status !== "running");
+  expect((await screen.findByRole("alert")).textContent).toBe(notice);
+});
+
+it("reports when stopping leaves a turn to review", async () => {
+  renderTurn({ ...initial, status: "reconciliation_required", cancel_requested: true, reply: null });
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "The stop was requested. This turn may have produced effects and needs reconciliation.",
+  );
+});
+
+it("submits a stop once and keeps the composer clear after confirmation", async () => {
+  let stops = 0;
+  const { queryClient } = renderTurn({ ...initial, status: "running", reply: null }, () => {
+    stops += 1;
+    return Promise.resolve({ ...initial, agent: agent.agent, status: "running", cancel_requested: true });
+  });
+  await screen.findByText(initial.input);
+  const stop = screen.getByRole("button", { name: "Stop test turn" });
+  fireEvent.click(stop);
+  await waitFor(() => expect(stops).toBe(1));
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  expect(stop.hasAttribute("disabled")).toBe(true);
+  expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
+});
+
+it("reports an unconfirmed stop and keeps retry available", async () => {
+  renderTurn({ ...initial, status: "running", reply: null }, () => Promise.reject(new Error("cancel failed")));
+  await screen.findByText(initial.input);
+  const stop = screen.getByRole("button", { name: "Stop test turn" });
+  fireEvent.click(stop);
+  expect((await screen.findByRole("alert")).textContent).toBe("The stop request could not be confirmed. You can retry it.");
+  expect(stop.hasAttribute("disabled")).toBe(false);
 });
 
 it("keeps the unavailable-reply notice after the turn completes", async () => {
