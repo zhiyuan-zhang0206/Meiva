@@ -191,12 +191,12 @@ export function HomePageView(props: HomePageProps) {
     (storedChoice?.state === "found" ? storedChoice.value : "");
   const currentOngoing = currentChoice.startsWith("ongoing");
   const currentInspecting = currentChoice.endsWith(":inspector");
-  const setCurrentChoice = (ongoing: boolean, inspecting: boolean) => {
+  const setCurrentChoice = useCallback((ongoing: boolean, inspecting: boolean) => {
     if (!choiceKey) return;
     const choice = `${ongoing ? "ongoing" : "context"}${inspecting ? ":inspector" : ""}`;
     session.write(choiceKey, choice);
     setCurrentChoices((previous) => ({ ...previous, [choiceKey]: choice }));
-  };
+  }, [choiceKey, session]);
   const sidebarEntryResetDone = useRef(false);
 
   // meiva:note
@@ -217,12 +217,18 @@ export function HomePageView(props: HomePageProps) {
     else setMobileContextOpen(true);
   }, [isLarge, contextPanel]);
   const workspaceFile = current?.workspaceFile;
-  const inspecting = currentInspecting && workspaceFile === undefined;
-  const lastWorkspaceFile = useRef<typeof workspaceFile>(undefined);
+  const openedWorkspaceFiles = useRef(new WeakSet<NonNullable<typeof workspaceFile>>());
   useEffect(() => {
-    if (workspaceFile !== undefined && workspaceFile !== lastWorkspaceFile.current) openContext();
-    lastWorkspaceFile.current = workspaceFile;
-  }, [workspaceFile, openContext]);
+    if (workspaceFile === undefined || openedWorkspaceFiles.current.has(workspaceFile)) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      openedWorkspaceFiles.current.add(workspaceFile);
+      if (currentInspecting) setCurrentChoice(currentOngoing, false);
+      openContext();
+    });
+    return () => { active = false; };
+  }, [workspaceFile, currentInspecting, currentOngoing, openContext, setCurrentChoice]);
   useWorkspaceFileHistory(activeId, (agentId) => {
     openContext();
     inspector.setOpen(false, agentId);
@@ -327,12 +333,9 @@ export function HomePageView(props: HomePageProps) {
         onClose={dismissContext}
         onOpenSidebar={maximizeContext && sidebar.collapsed ? () => sidebar.setCollapsed(false) : undefined}
         ongoing={currentOngoing}
-        inspecting={inspecting}
+        inspecting={currentInspecting}
         onDocument={(ongoing) => setCurrentChoice(ongoing, false)}
-        onInspect={() => {
-          current.openWorkspaceFile?.(undefined);
-          setCurrentChoice(currentOngoing, !inspecting);
-        }}
+        onInspect={() => setCurrentChoice(currentOngoing, !currentInspecting)}
       />
     </ErrorBoundary>
   ) : showContext && activeId !== null ? (

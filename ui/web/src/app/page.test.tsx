@@ -7,7 +7,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen } from "@testing-library/react";
 import {  } from "@/test-support/render";
-import { WallClockProvider } from "@/lib/transport/transport-context";
+import { useState } from "react";
+import { WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { LAYOUT_INVARIANTS, LAYOUT_VIEWPORT_TIERS } from "@/lib/layout/layout";
@@ -17,6 +18,49 @@ import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePage
 
 afterEach(cleanupHomePageTest);
 beforeEach(resetHomePageTestState);
+
+it("opens a reply file from Inspector and remembers it when toggling Inspector", async () => {
+  const agent = "018f4a49-52fd-7afd-8291-c1e0ec45a121";
+  const openWorkspaceFile = vi.fn();
+  const continuation: LiveContinuationView = {
+    agent, address: agent, generation: 3, label: "Fixture",
+    inspector: { node: "fixture-node", harness: "claude_code" },
+    workspace: {
+      list: vi.fn(), file: vi.fn(),
+      content: () => Promise.resolve({
+        root: { kind: "machine", path: "/", agent_id: null },
+        path: "/tmp/report.md", name: "report.md", extension: ".md", content: "# Open report",
+        size: 13, binary: false, modified_at: "2026-12-13T00:00:00Z",
+      }),
+    },
+    openWorkspaceFile,
+    readDocument: () => Promise.resolve({ content: null, modified_at: null }),
+    available: true, loading: false, items: [], status: null, active: false, canSend: false, canStop: false,
+    hasMoreOlder: false, loadingOlder: false, readerLoadingOlder: false, loadOlder: vi.fn(),
+    submit: () => Promise.resolve(false), stop: vi.fn(),
+  };
+  function Fixture() {
+    const [workspaceFile, select] = useState<LiveContinuationView["workspaceFile"]>();
+    return (
+      <>
+        <button type="button" onClick={() => select({ path: "file:///tmp/report.md", sourceItemId: "fixture-reply" })}>Select reply file</button>
+        <HomePageView {...homePageProps()} contextPanel={{ open: true, setOpen: vi.fn() }}
+          selectedAddress={agent} continuation={{ ...continuation, workspaceFile }} />
+      </>
+    );
+  }
+  wrap(<Fixture />);
+  fireEvent.click(screen.getByRole("button", { name: "Open inspector" }));
+  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Select reply file" }));
+  expect(await screen.findByRole("heading", { name: "Open report" })).toBeTruthy();
+  expect(screen.queryByTestId("shared-inspector")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open inspector" }));
+  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close inspector" }));
+  expect(await screen.findByRole("heading", { name: "Open report" })).toBeTruthy();
+  expect(openWorkspaceFile).not.toHaveBeenCalled();
+});
 
 describe("HomePage reply suggestion", () => {
   const agentSpoke = [
