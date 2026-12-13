@@ -226,6 +226,15 @@ def _environment_reply() -> str:
     )
 
 
+def _reply_with_file_link(prompt: str) -> str | None:
+    request = prompt.rsplit("\n\n", 1)[-1]
+    if request not in {"publish a file link", "keep a file link private"}:
+        return None
+    marker = "MEIVA_DISPLAY_TO_USER" if request == "publish a file link" else "MEIVA_HIDE_FROM_USER"
+    report = Path.cwd().parent / "artifacts" / "live report.md"
+    return f"{marker}\n[Live report]({report.as_uri()}#heading)"
+
+
 def _input_blocks(content: object) -> tuple[str, tuple[object, ...]]:
     if isinstance(content, str):
         return content, ()
@@ -308,6 +317,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
             "render private fixture": "MEIVA_HIDE_FROM_USER\nprivate fixture reply",
             "render unmarked fixture": "unmarked fixture reply",
         }.get(prompt.rsplit("\n\n", 1)[-1], answer)
+    answer = _reply_with_file_link(prompt) or answer
     if prompt.startswith("sdk send to "):
         answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
     if prompt in {"fixture ask user", "fixture stream reply"}:

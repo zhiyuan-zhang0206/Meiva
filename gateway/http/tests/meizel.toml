@@ -9,3 +9,4 @@
 "test_node_chat_questions_quote_process.py" = ["node_fixture.py", "node_operator_fixture.py", "test_node_operator_relay_process.py"]
 
 "test_node_file_transfer.py" = ["node_fixture.py", "node_operator_fixture.py", "test_node_operator_relay_process.py"]
+"test_node_message_files_process.py" = ["node_fixture.py", "node_operator_fixture.py", "test_node_operator_relay_process.py"]

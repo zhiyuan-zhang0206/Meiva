@@ -208,6 +208,24 @@ non-regular or multiply linked files are refused. An absent file produces null
 content and modification time. An empty file has empty content and its UTC
 modification time. Reads do not open linked resources or persist output.
 
+### Files linked from Chat
+
+`GET /api/node/agents/{uuid}/files/{content|raw}` can include `source_item_id`
+and the link's original Markdown destination in `path`. The current Owner
+checks that the file was linked from a published assistant message in that
+Agent's conversation at the requested placement generation. This includes
+imported assistant messages. The enrolled ingress and current Owner must both
+have signed `timeline` and `workspace_files` permissions for that placement.
+The ingress uses its existing relay to the Agent's current Owner. That Owner
+resolves the file on its own machine. A link cannot select a different Agent
+or machine, and the Owner does not relay the file read to another host.
+The source does not grant directory listing. Each `raw` page repeats the same
+source and path with the returned version and offset.
+
+During a rolling upgrade, update the Owners on both sides of each relay first,
+then the Node gateways, then the Chat frontend. Requests without a source
+retain the existing workspace-only behavior and relay payload.
+
 ### Chat visibility and unread state
 
 `POST /api/node/agents/{uuid}/view?generation=<generation>` sends a Chat view

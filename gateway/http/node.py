@@ -217,12 +217,21 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
         path: Annotated[str, Query(max_length=2048)] = "",
         offset: Annotated[int, Query(ge=0, le=50 << 20)] = 0,
         version: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
+        source_item_id: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     ) -> Response:
+        if mode == "list" and source_item_id is not None:
+            raise HTTPException(400, "Message file links do not grant directory listing")
         return await invoke(
             "workspace_files",
             agent,
             generation,
-            {"mode": mode, "path": path, "offset": offset, "version": version},
+            {
+                "mode": mode,
+                "path": path,
+                "offset": offset,
+                "version": version,
+                **({"source_item_id": source_item_id} if source_item_id is not None else {}),
+            },
         )
 
     @router.post("/{agent}/attachments/{attachment}/parts")
