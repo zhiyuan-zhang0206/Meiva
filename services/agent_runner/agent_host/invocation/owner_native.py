@@ -4,7 +4,9 @@ import asyncio
 from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from sqlite3 import Connection
+from typing import Literal, Self
 from uuid import UUID
 
 from langchain_core.messages import BaseMessage
@@ -17,10 +19,11 @@ from agent.runtime.native.sqlite_checkpoint import (
     read_native_checkpoint,
 )
 from agent.runtime.native.sqlite_saver import SQLiteCheckpointAccess, SQLiteNativeSaver
+from agent.runtime.native_contract import NativeStopAuthority
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.history.delta_read_compat import as_messages
 from base.agents.history.timeline import build_timeline_items
-from base.agents.inbox.owner_write import NotCurrentOwnerError
+from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -32,8 +35,13 @@ from base.native_process.runtime_incarnation import (
     RowDisposition,
     RowVerdict,
     RuntimeIncarnation,
+    StopReceipt,
+    StopRequest,
 )
+from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S
+from base.native_process.turn_identity import NativeTurn
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_native_stop import NativeStopJournal
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnExecutor,
     require_running_claim,
@@ -41,6 +49,7 @@ from services.agent_runner.agent_host.invocation.owner_turn import (
 from services.agent_runner.agent_host.invocation.owner_turn_store import has_turn_schema, read_turn
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
+    OwnerTurnRecord,
     OwnerTurnResult,
     OwnerTurnStatus,
 )
@@ -62,6 +71,28 @@ class OwnerNativeTurn:
     turn: int
     serde: CheckpointSerializer | None = None
     _claimed: bool = field(default=False, init=False)
+    _opened: bool = field(default=False, init=False)
+
+    @classmethod
+    def admit(
+        cls,
+        executor: OwnerTurnExecutor,
+        request: OwnerTurnInput,
+        *,
+        incarnation: RuntimeIncarnation,
+        serde: CheckpointSerializer | None = None,
+    ) -> Self:
+        # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
+        attempt = ClaimAttempt(row_id=request.inbound.receipt.inbox_id, claimed_at=executor.now())
+        binding = cls(executor, request, incarnation, attempt, turn=1, serde=serde)
+        with executor.writes.local_turn_transaction(binding._agent, write=True) as (conn, state):
+            if state.placement.generation != request.generation:
+                raise NotCurrentOwnerError("Native admission belongs to a superseded generation")
+            if not state.writable:
+                raise AgentFrozenError("Native admission is frozen for transfer")
+            _ = require_running_claim(conn, request)
+            binding._journal.admit(conn)
+        return binding
 
     def __post_init__(self) -> None:
         receipt = self.request.inbound.receipt
@@ -70,12 +101,22 @@ class OwnerNativeTurn:
             lease is None
             or lease.harness != "meiva"
             or lease.machine != self.executor.writes.node.local_node
+            or self.incarnation.agent_id < 1
+            or not all((lease.id.int, self.incarnation.generation.int, self.incarnation.owner.int))
             or self.attempt.row_id != receipt.inbox_id
             or self.turn < 1
+            or self.attempt.claimed_at.utcoffset() is None
         ):
             raise ValueError("Native checkpoint binding requires the original owner admission")
         if self.request.inbound.kind != "chat" or self.request.inbound.payload_json is not None:
             raise ValueError("Native owner checkpoint binding supports text chat")
+        previous = self.request.previous
+        if (
+            previous is not None
+            and previous.harness == "meiva"
+            and previous.session_id != self._thread
+        ):
+            raise ValueError("Native owner admission differs from the previous checkpoint thread")
 
     @property
     def _agent(self) -> UUID:
@@ -84,6 +125,10 @@ class OwnerNativeTurn:
     @property
     def _thread(self) -> str:
         return str(self.incarnation.agent_id)
+
+    @property
+    def _journal(self) -> NativeStopJournal:
+        return NativeStopJournal(self.incarnation, self.attempt, self.turn)
 
     def open_saver(self) -> SQLiteNativeSaver:
         with self._transaction(write=True) as conn:
@@ -132,7 +177,90 @@ class OwnerNativeTurn:
         )
 
     def _require_claim(self, conn: Connection) -> None:
+        self._journal.require(conn)
         _ = require_running_claim(conn, self.request)
+
+    def stop_authority(self) -> NativeStopAuthority:
+        return NativeStopAuthority(self._open_turn, self._claim_stall, self._seal_unwound)
+
+    async def _open_turn(self, turn: int) -> NativeTurn:
+        lease = self.incarnation.write_lease
+        if lease is None or self._opened or turn != self.turn:
+            raise ValueError("Native stop authority requires its original turn")
+        self._opened = True
+        await asyncio.to_thread(self._verify_running)
+        return NativeTurn(
+            self.incarnation.agent_id,
+            lease.id,
+            turn,
+            self._poll_stop,
+            started_at=self.attempt.claimed_at,
+            generation=self.incarnation.generation,
+        )
+
+    def _verify_running(self) -> None:
+        with self._read() as conn:
+            self._require_claim(conn)
+
+    async def _poll_stop(self, kind: Literal["restart"] | None) -> StopRequest | None:
+        return await asyncio.to_thread(self._poll_interrupt) if kind is None else None
+
+    def _recorded_turn(self, conn: Connection) -> OwnerTurnRecord:
+        self._journal.require(conn)
+        record = read_turn(conn, self.attempt.row_id)
+        if (
+            record is None
+            or record.generation != self.request.generation
+            or not record.matches(self.request.inbound.receipt)
+        ):
+            raise NotCurrentOwnerError("Native stop does not match the original owner claim")
+        return record
+
+    def _poll_interrupt(self) -> StopRequest | None:
+        with self._read() as conn:
+            record = self._recorded_turn(conn)
+            if record.status is not OwnerTurnStatus.RUNNING or not record.cancel_requested:
+                return None
+            saved = self._journal.read(conn, "interrupt")
+            if saved is not None:
+                return saved
+        with self._write() as conn:
+            record = self._recorded_turn(conn)
+            if record.status is not OwnerTurnStatus.RUNNING or not record.cancel_requested:
+                return None
+            return self._claim_interrupt(conn)
+
+    def _claim_interrupt(self, conn: Connection) -> StopRequest:
+        deadline = self.executor.now() + timedelta(seconds=CANCEL_UNWIND_TIMEOUT_S)
+        return self._journal.claim(conn, "interrupt", deadline=deadline)
+
+    async def _claim_stall(self, turn: int, timeout: float) -> StopRequest:
+        return await asyncio.to_thread(self._stall, turn, timeout)
+
+    def _stall(self, turn: int, timeout: float) -> StopRequest:
+        if turn != self.turn or timeout <= 0:
+            raise ValueError("Native stall must target the original turn with a positive timeout")
+        with self._write() as conn:
+            record = self._recorded_turn(conn)
+            deadline = self.executor.now() + timedelta(seconds=timeout)
+            request = self._journal.claim(conn, "stall", deadline=deadline)
+            if record.status is not OwnerTurnStatus.RUNNING:
+                self._journal.record(
+                    conn, StopReceipt(request=request, state="target_gone"), checkpoint_id=None
+                )
+            return request
+
+    async def _seal_unwound(self, receipt: StopReceipt, first: StopRequest | None) -> None:
+        await asyncio.to_thread(self._record_unwound, receipt, first)
+
+    def _record_unwound(self, receipt: StopReceipt, first: StopRequest | None) -> None:
+        with self._write() as conn:
+            record = self._recorded_turn(conn)
+            if record.status is not OwnerTurnStatus.RUNNING:
+                return
+            self._journal.record(conn, receipt, checkpoint_id=None)
+            if first is not None and self._journal.outcome(conn, first) != "stopped":
+                raise ValueError("Native unwind lacks evidence for its first stop")
 
     def _read(self) -> AbstractContextManager[Connection]:
         return self._transaction(write=False)
@@ -153,15 +281,14 @@ class OwnerNativeTurn:
             lease is None
             or (seal.agent_id, seal.lease_id, seal.turn)
             != (self.incarnation.agent_id, lease.id, self.turn)
-            or not seal.final
-            or seal.first_stop is not None
-            or seal.stop_receipts
             or seal.verdicts
             != (RowVerdict(attempt=self.attempt, disposition=RowDisposition.CONSUME),)
         ):
-            raise ValueError(
-                "Native completion requires the original consumed chat and no stop verdict"
-            )
+            raise ValueError("Native settlement requires the original consumed chat")
+        record = self._recorded_turn(conn)
+        self._record_checkpoint_stops(conn, checkpoint_id, seal, record)
+        if not seal.final:
+            return
         checkpoint = read_native_checkpoint(
             conn, thread_id=self._thread, checkpoint_id=checkpoint_id, serde=self.serde
         )
@@ -177,6 +304,26 @@ class OwnerNativeTurn:
             reply_ref=ref if reply else None,
         )
         self.executor.commit_native_checkpoint(conn, self.request, result)
+
+    def _record_checkpoint_stops(
+        self, conn: Connection, checkpoint_id: str, seal: CheckpointSeal, record: OwnerTurnRecord
+    ) -> None:
+        stopped = tuple(
+            receipt.request for receipt in seal.stop_receipts if receipt.state == "stopped"
+        )
+        if (not stopped and seal.first_stop is not None) or (
+            stopped and seal.first_stop not in stopped
+        ):
+            raise ValueError("Native checkpoint lacks evidence for its first stop")
+        for receipt in seal.stop_receipts:
+            if receipt.request.kind == "interrupt" and not record.cancel_requested:
+                raise ValueError("Native interrupt has no matching owner cancel request")
+            self._journal.record(conn, receipt, checkpoint_id=checkpoint_id)
+        if seal.final and record.cancel_requested:
+            request = self._claim_interrupt(conn)
+            if self._journal.outcome(conn, request) is None:
+                receipt = StopReceipt(request=request, state="target_gone")
+                self._journal.record(conn, receipt, checkpoint_id=checkpoint_id)
 
 
 def read_native_owner_reply(

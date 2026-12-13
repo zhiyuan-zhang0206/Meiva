@@ -52,11 +52,13 @@ class _TurnExecution:
     inbox_id: int
     generation: int
     task: asyncio.Task[OwnerTurnRecord]
+    cooperative_cancel: bool
     cancelling: bool = False
 
     def signal_cancel(self, record: OwnerTurnRecord) -> None:
         if (
-            not self.cancelling
+            not self.cooperative_cancel
+            and not self.cancelling
             and record.status is OwnerTurnStatus.RUNNING
             and (record.inbox_id, record.generation) == (self.inbox_id, self.generation)
         ):
@@ -69,16 +71,20 @@ class OwnerTurnExecutor:
     execute: Callable[[OwnerTurnInput], Awaitable[OwnerTurnResult]]
     now: Callable[[], datetime]
     resolve_reply: Callable[[UUID, OwnerTurnResult], Awaitable[str]] | None = None
-    _executions: dict[UUID, _TurnExecution] = field(default_factory=dict, init=False, compare=False)
+    cooperative_cancel: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
+    _executions: dict[UUID, _TurnExecution] = field(
+        default_factory=dict[UUID, _TurnExecution], init=False, compare=False
+    )
 
     async def run_next(self, agent: UUID) -> OwnerTurnRecord | None:
         claim = self._claim_next(agent)
         if claim is None:
             return None
         running, turn_input = claim
+        cooperative = self.cooperative_cancel is not None and self.cooperative_cancel(agent)
         async with asyncio.TaskGroup() as tasks:
             child = tasks.create_task(self._execute_claim(running, turn_input))
-            execution = _TurnExecution(running.inbox_id, running.generation, child)
+            execution = _TurnExecution(running.inbox_id, running.generation, child, cooperative)
             self._executions[agent] = execution
             try:
                 terminal = await child
