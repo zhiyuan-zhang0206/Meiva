@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 import errno
 import logging
@@ -11,7 +9,7 @@ from functools import partial
 from hashlib import sha256
 from ipaddress import ip_address
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Protocol
 from uuid import UUID
 
 import httpx
@@ -59,12 +57,21 @@ from .routes import LocalRoutes
 from .schedule_wakes import machine_schedule_principal
 from .schedules import ScheduleLaunch, start_schedule_tasks
 
-if TYPE_CHECKING:
-    from .native import NativeGraph
-
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
 _PEER_TIMEOUT_S = 5.0
+
+
+class _NativeTurnGraph(Protocol):
+    async def execute(
+        self,
+        executor: OwnerTurnExecutor,
+        request: OwnerTurnInput,
+        *,
+        home: Path,
+        clock: Clock,
+        timeout_s: float,
+    ) -> OwnerTurnResult: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +85,7 @@ class OwnerProcess:
     schedules: ScheduleLaunch
     euid: int
     pid: int
-    native: Mapping[UUID, NativeGraph]
+    native: Mapping[UUID, _NativeTurnGraph]
 
 
 @dataclass(frozen=True, slots=True)

@@ -64,7 +64,6 @@ def main() -> None:
             key: value for key, value in environment.items() if key in _LOCAL_ENV
         }
         schedule_environment.update(HOME=str(home), MEIVA_HOME=str(home))
-        # Import the graph and providers only for a configured active Native agent.
         native = {}
         if any(entry.activate and entry.native is not None for entry in config.agents):
             from .native import native_graphs
