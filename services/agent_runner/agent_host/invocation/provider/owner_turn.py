@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, ExitStack
@@ -377,7 +376,6 @@ class OwnerAgyResident:
         self,
         input: HarnessInput,
         *,
-        timeout_seconds: float,
         tools: OwnerToolLaunch | None = None,
         drafts: ProviderReplyDrafts | None = None,
     ) -> OwnerHarnessOutcome:
@@ -394,34 +392,33 @@ class OwnerAgyResident:
             return entry
 
         try:
-            async with asyncio.timeout(timeout_seconds):
-                if self._task is None:
-                    self._task = self._tasks.create_task(self._serve())
-                _ = await self._ready.wait()
-                if self._identity is None or self._task.done():
-                    return OwnerHarnessOutcome(
-                        "not_submitted", self._resume, "Antigravity process unavailable"
-                    )
-                if self._isolation_unconfirmed():
-                    return OwnerHarnessOutcome(
-                        "unknown",
-                        self._identity,
-                        "Antigravity writer isolation requires reconciliation",
-                    )
-                if self._wanted is not None:
-                    return OwnerHarnessOutcome(
-                        "unknown", self._identity, "Antigravity already has a foreground input"
-                    )
-                events = asyncio.Queue[BridgeEvent]()
-                self._wanted = events
-                with registrations:
-                    await self._session.deliver_with_opening((input,), prepare=prepare)
-                    terminal = await observed.wait(
-                        self._session, input.key, self._identity, events=_queued_events(events)
-                    )
-                outcome = _outcome(terminal, self._identity, observed, agy=True)
-                confirmed = outcome.status == "completed"
-                return outcome
+            if self._task is None:
+                self._task = self._tasks.create_task(self._serve())
+            _ = await self._ready.wait()
+            if self._identity is None or self._task.done():
+                return OwnerHarnessOutcome(
+                    "not_submitted", self._resume, "Antigravity process unavailable"
+                )
+            if self._isolation_unconfirmed():
+                return OwnerHarnessOutcome(
+                    "unknown",
+                    self._identity,
+                    "Antigravity writer isolation requires reconciliation",
+                )
+            if self._wanted is not None:
+                return OwnerHarnessOutcome(
+                    "unknown", self._identity, "Antigravity already has a foreground input"
+                )
+            events = asyncio.Queue[BridgeEvent]()
+            self._wanted = events
+            with registrations:
+                await self._session.deliver_with_opening((input,), prepare=prepare)
+                terminal = await observed.wait(
+                    self._session, input.key, self._identity, events=_queued_events(events)
+                )
+            outcome = _outcome(terminal, self._identity, observed, agy=True)
+            confirmed = outcome.status == "completed"
+            return outcome
         except asyncio.CancelledError:
             if submitted:
                 await _interrupt(self._session, observed.turn_id)
@@ -481,30 +478,22 @@ async def run_owner_turn(
     input: HarnessInput,
     *,
     resume: str | None,
-    timeout_seconds: float,
     clock: SessionClock,
     draft: VisibleDraft | None = None,
 ) -> OwnerHarnessOutcome:
-    if (
-        isinstance(timeout_seconds, bool)
-        or not math.isfinite(timeout_seconds)
-        or timeout_seconds <= 0
-    ):
-        raise ValueError("Owner harness timeout must be finite and positive")
     _validate_directories(config)
     if resume is not None:
         _ = _require_session_id(resume)
     drafts = None if draft is None else ProviderReplyDrafts(config.harness, draft)
     match config.harness:
         case Harness.CLAUDE_CODE:
-            return await _run_claude(config, input, resume, timeout_seconds, clock, drafts=drafts)
+            return await _run_claude(config, input, resume, clock, drafts=drafts)
         case Harness.CODEX:
             return await _run_session(
                 _codex(config, clock, live_reply=draft is not None),
                 input,
                 resume,
                 resume,
-                timeout_seconds,
                 codex_home=config.provider_home if resume is not None else None,
                 tools=config.tools,
                 drafts=drafts,
@@ -515,7 +504,6 @@ async def run_owner_turn(
                 input,
                 resume,
                 resume,
-                timeout_seconds,
                 tools=config.tools,
                 drafts=drafts,
             )
@@ -534,7 +522,6 @@ async def _run_claude(
     config: OwnerHarnessConfig,
     input: HarnessInput,
     resume: str | None,
-    timeout_seconds: float,
     clock: SessionClock,
     *,
     drafts: ProviderReplyDrafts | None,
@@ -561,7 +548,6 @@ async def _run_claude(
         input,
         resume,
         expected,
-        timeout_seconds,
         tools=config.tools,
         drafts=drafts,
     )
@@ -604,7 +590,6 @@ async def _run_session(
     input: HarnessInput,
     resume: str | None,
     expected: str | None,
-    timeout_seconds: float,
     *,
     codex_home: Path | None = None,
     tools: OwnerToolLaunch | None = None,
@@ -624,18 +609,17 @@ async def _run_session(
         return entry
 
     try:
-        async with asyncio.timeout(timeout_seconds):
-            await session.start(resume=resume)
-            expected = _opened_identity(session, expected)
-            if codex_home is not None:
-                codex_floor = await _capture_opened_codex(session, codex_home, expected)
-            with registrations:
-                if isinstance(session, AgySession):
-                    await session.deliver_with_opening((input,), prepare=prepare)
-                else:
-                    await session.deliver((prepare(input),))
-                terminal = await observed.wait(session, input.key, expected)
-            outcome = _outcome(terminal, expected, observed, agy=isinstance(session, AgySession))
+        await session.start(resume=resume)
+        expected = _opened_identity(session, expected)
+        if codex_home is not None:
+            codex_floor = await _capture_opened_codex(session, codex_home, expected)
+        with registrations:
+            if isinstance(session, AgySession):
+                await session.deliver_with_opening((input,), prepare=prepare)
+            else:
+                await session.deliver((prepare(input),))
+            terminal = await observed.wait(session, input.key, expected)
+        outcome = _outcome(terminal, expected, observed, agy=isinstance(session, AgySession))
     except asyncio.CancelledError:
         if submitted:
             await _interrupt(session, observed.turn_id)

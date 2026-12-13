@@ -522,6 +522,57 @@ async def test_node_gateway_works_with_peer_interface_absent(
     ).read_text(encoding="utf-8")
 
 
+async def test_owner_shutdown_drains_active_turn_without_picking_up_queued_input(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, owner_port)
+    provider = home / "claude-config"
+    async with (
+        serve_fixture(home, "owner.log", partial(start_owner, home, config)) as owner,
+        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            trust_env=False,
+            timeout=10,
+        ) as web,
+    ):
+        roster = "/api/node/agents"
+        _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
+        first = await _submit(web, "drain-active", "fixture stream reply")
+        queued = await _submit(web, "drain-queued", "queued during active turn")
+        _ = await get_when(
+            web,
+            f"{_AGENT_ROUTE}/timeline",
+            lambda reply: (
+                reply.status_code == 200
+                and any(file.stat().st_size for file in provider.glob("projects/*/*.jsonl"))
+            ),
+        )
+        page = _PAGE.validate_json((await web.get(f"{_AGENT_ROUTE}/timeline")).content)
+        assert [(row["inbox_id"], row["status"]) for row in page["entries"]] == [
+            (first["inbox_id"], "running"),
+            (queued["inbox_id"], "received"),
+        ]
+        (project,) = (provider / "projects").iterdir()
+        owner.terminate()
+        _ = await get_when(web, roster, lambda reply: reply.status_code == 503)
+        assert owner.returncode is None
+        (project / "release-stream-fixture").touch()
+        assert await asyncio.wait_for(owner.wait(), timeout=10) == 0
+
+    database = home / "state" / "agents" / str(AGENT) / "agent.db"
+    with read_transaction(database, timeout_s=2) as conn:
+        states = conn.execute("SELECT inbox_id, status FROM owner_turns ORDER BY inbox_id")
+        assert states.fetchall() == [(first["inbox_id"], "completed")]
+        assert conn.execute(
+            "SELECT COUNT(*) FROM owner_inbox WHERE id = ?", (queued["inbox_id"],)
+        ).fetchone() == (1,)
+    assert len((provider / "launches").read_text(encoding="utf-8").splitlines()) == 1
+
+
 async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:

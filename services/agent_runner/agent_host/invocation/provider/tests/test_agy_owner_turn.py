@@ -45,7 +45,7 @@ async def _run(
     config: OwnerHarnessConfig, key: str, text: str, resume: str | None = None
 ) -> AgyOwnerRecord:
     result = await run_owner_turn(
-        config, HarnessInput.of(key, text), resume=resume, timeout_seconds=8, clock=system_clock()
+        config, HarnessInput.of(key, text), resume=resume, clock=system_clock()
     )
     assert result.status == "completed" and result.session_id, result
     assert result.agy_projection and result.agy_stop_reason, result
@@ -93,7 +93,6 @@ async def test_antigravity_owner_requires_current_projection_and_seals_multi_ste
         config,
         HarnessInput.of("input-one", "fixture text"),
         resume=None,
-        timeout_seconds=8,
         clock=system_clock(),
     )
     witness = result.agy_projection
@@ -189,9 +188,8 @@ async def test_resident_retirement_requires_terminal_foreground_evidence(
             _fixture_config(root, root), None, system_clock(), publish, tasks
         )
         try:
-            result = await resident.turn(
-                HarnessInput.of("input-one", "fixture text"), timeout_seconds=8
-            )
+            async with asyncio.timeout(8):
+                result = await resident.turn(HarnessInput.of("input-one", "fixture text"))
             assert result.status == status
         finally:
             assert await resident.close() == (retirement_confirmed, 0)

@@ -38,7 +38,7 @@ from base.native_process.runtime_incarnation import (
     RuntimeIncarnation,
     RuntimeWriteLease,
 )
-from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S
+from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S, INTERRUPT_POLL_S
 from base.native_process.turn_identity import HostedServiceResources
 from base.packages.composer_commands import CommandCatalog
 from base.packages.plugin_providers import build_model_catalog
@@ -126,7 +126,6 @@ class NativeGraph:
         *,
         home: Path,
         clock: Clock,
-        timeout_s: float,
         sdk: OwnerSDKServer | None = None,
     ) -> OwnerTurnResult:
         agent = request.inbound.receipt.agent
@@ -189,7 +188,11 @@ class NativeGraph:
         session = TurnCheckpoints(saver, graph, hooks).session(
             self.thread_id,
             ctx,
-            StallTiming(min(timeout_s, 1.0), timeout_s, CANCEL_UNWIND_TIMEOUT_S),
+            StallTiming(
+                scan_interval_s=INTERRUPT_POLL_S,
+                no_progress_timeout_s=None,
+                unwind_timeout_s=CANCEL_UNWIND_TIMEOUT_S,
+            ),
             stops=binding.stop_authority(),
         )
         try:

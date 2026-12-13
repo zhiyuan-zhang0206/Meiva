@@ -45,6 +45,12 @@ Its bytes remain in that record. Later appends preserve earlier references.
 A transferred copy verifies under the new canonical workspace when that copy
 preserves the sealed bytes and is staged at the provider's project path.
 
+The Owner waits for a provider terminal event without a wall-clock limit on
+the foreground turn. Provider request and interrupt timeouts still bound
+individual protocol operations. Provider disconnects and results that cannot
+be linked to the original input still require reconciliation when the input
+may have been submitted.
+
 ## Live Chat
 
 A signed operator timeline grant also admits a watch of the same Agent and

@@ -136,7 +136,6 @@ def configure_node(
                 "local_token_file": str(home / "owner-token"),
                 "port": port,
                 "poll_s": 0.05,
-                "turn_timeout_s": 10.0,
             }
         ),
         encoding="utf-8",

@@ -66,14 +66,12 @@ class OwnerHarnessAdapter:
         self,
         configs: Mapping[UUID, OwnerHarnessConfig],
         *,
-        timeout_seconds: float,
         clock: SessionClock,
         register_tools: Callable[[OwnerTurnInput, OwnerHarnessConfig], OwnerToolLaunch]
         | None = None,
         background: OwnerAgyBackground | None = None,
     ) -> None:
         self._configs = dict(configs)
-        self._timeout_seconds = timeout_seconds
         self._clock = clock
         self._register_tools = register_tools
         self._background = background
@@ -144,7 +142,6 @@ class OwnerHarnessAdapter:
             config,
             input,
             resume=resume,
-            timeout_seconds=self._timeout_seconds,
             clock=self._clock,
             draft=draft,
         )
@@ -183,9 +180,7 @@ class OwnerHarnessAdapter:
             background.writable, agent, request.generation, resident.writer
         ):
             raise OwnerTurnNotSubmittedError("Agent cannot submit to the resident provider")
-        result = await resident.process.turn(
-            input, timeout_seconds=self._timeout_seconds, tools=config.tools, drafts=drafts
-        )
+        result = await resident.process.turn(input, tools=config.tools, drafts=drafts)
         if result.status == "not_submitted":
             await self.retire(agent)
         return result

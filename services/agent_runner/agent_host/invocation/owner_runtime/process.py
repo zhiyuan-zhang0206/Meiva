@@ -94,7 +94,6 @@ class _NativeTurnGraph(Protocol):
         *,
         home: Path,
         clock: Clock,
-        timeout_s: float,
         sdk: OwnerSDKServer | None,
     ) -> OwnerTurnResult: ...
 
@@ -142,7 +141,6 @@ def _owner_turns(
     watch: LiveChatWatch | None,
     activity: LocalOwnerActivity,
 ) -> tuple[OwnerTurnExecutor, dict[UUID, Harness]]:
-    timeout = process.config.turn_timeout_s
     native = {agent: graph for agent, graph in process.native.items() if agent in active}
     if active != harness_configs.keys() | native.keys():
         raise RuntimeError("An active agent is missing its configured runtime")
@@ -170,7 +168,6 @@ def _owner_turns(
             request,
             home=home,
             clock=process.clock,
-            timeout_s=timeout,
             sdk=sdk if process.config.enable_sdk else None,
         )
 
@@ -685,7 +682,6 @@ def _harness_runner(
     )
     return OwnerHarnessAdapter(
         configs,
-        timeout_seconds=process.config.turn_timeout_s,
         clock=process.clock,
         background=background,
         register_tools=sdk.tools if sdk is not None and process.config.enable_sdk else None,

@@ -49,14 +49,11 @@ async def _run(
     key: str,
     content: str,
     resume: str | None = None,
-    *,
-    timeout_seconds: float = 10,
 ) -> OwnerHarnessOutcome:
     return await run_owner_turn(
         cfg,
         HarnessInput.of(key, content),
         resume=resume,
-        timeout_seconds=timeout_seconds,
         clock=system_clock(),
     )
 
@@ -95,15 +92,12 @@ async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
         _ = read_owner_reply(config.provider_home, config.workspace, one)
 
 
-@pytest.mark.parametrize("prompt", ["disconnect", "wait"])
-async def test_uncertain_turn_is_not_launched_again(
-    config: OwnerHarnessConfig, prompt: str
-) -> None:
-    result = await _run(config, "possibly-sent", prompt, timeout_seconds=1.5)
+async def test_uncertain_turn_is_not_launched_again(config: OwnerHarnessConfig) -> None:
+    result = await _run(config, "possibly-sent", "disconnect")
     assert result.status == "unknown", result
     attempts = _launches(config)
     assert len(attempts) == 1
-    assert await _run(config, "possibly-sent", prompt) == OwnerHarnessOutcome(
+    assert await _run(config, "possibly-sent", "disconnect") == OwnerHarnessOutcome(
         "unknown", result.session_id, "fresh session already has a record"
     )
     assert _launches(config) == attempts

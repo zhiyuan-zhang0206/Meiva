@@ -75,9 +75,22 @@ Claude and Codex legacy record checks use the claimed input keys preserved in
 the frozen migration archive. The owner verifies the original fact digests and
 uses the same provider wire IDs as the legacy transcript reader. These archived
 facts supply historical attribution and do not enter the live inbox.
-`turn_timeout_s` defaults to 300 seconds and `poll_s` to one second. A terminal
-interrupt stops new admission and lets current work settle. A forced stop may
-leave a turn in reconciliation after restart.
+`poll_s` defaults to one second. An admitted Claude Code, Codex, Antigravity,
+or Native turn has no Owner wall-clock deadline. Owner Native also leaves
+turn-level no-progress cancellation disabled so a quiet model or tool step
+can settle through its own protocol. Individual RPC, model, tool, interrupt,
+and process-cleanup safeguards still apply.
+
+Remove `turn_timeout_s` from any custom `node.json` before staging this
+release. The strict configuration rejects the retired key. Regenerate the
+managed configuration digest from the staged file when the deployment pins
+it. A configuration that omitted the key requires no edit.
+
+A lifecycle signal closes the incoming listeners and lets already claimed
+turns settle. Work queued before shutdown waits for another Owner start. Use
+Chat Stop while the Owner is serving to request cancellation of a specific
+claim. A forced process stop can leave an admitted turn in reconciliation
+after restart.
 
 ### Per-Agent runtime policy
 
