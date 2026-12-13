@@ -81,6 +81,36 @@ entry's unresolved string, so `/api/health` still reports the exact `$MEIVA_HOME
 `probe_unit_home` compares against; owners that take a filesystem path resolve it
 themselves.
 
+## Frozen Chat
+
+The standalone `gateway.http.node` entry can serve a frozen Chat roster and
+publication history from a separate operator-approved bundle. To opt in, supply
+`--frozen-chat-directory`, `--frozen-chat-operator-key`, `--frozen-chat-cluster`,
+`--frozen-chat-archive-sha256`, and `--frozen-chat-manifest-sha256`. The last
+option pins the reviewed canonical payload bytes. The directory and its Agent subdirectories
+use mode `0700`. Evidence files are owner-owned regular files with mode `0600`
+and a single hard link.
+
+`manifest.json` holds `payload` and `signature`. The payload uses the peer
+contract's canonical JSON serialization and has domain
+`meiva.frozen-chat-read-model.v1`. It pins the cluster, archive SHA-256,
+snapshot time, approved display rows and every page's exact byte digest and
+entry count. The signature is the Ed25519 signature over those payload bytes.
+Pages are named `<agent-uuid>/page-00000.json` in consecutive order as declared
+by the manifest. Each page carries domain `meiva.frozen-chat-page.v1`, the
+archive SHA-256, the Agent UUID, and at most 128 entries and 8 MiB.
+
+`GET /api/node/chat/agents` returns the approved historical display rows and
+snapshot time. `GET /api/node/chat/agents/{alias}/timeline` verifies a page before
+returning it with `Cache-Control: no-store`. Its optional decimal `after_id`
+cursor uses the frozen display sequence. The default `order=asc` starts at the
+oldest page. Use `order=desc` with `after_id=0` for the newest page, then follow
+the returned cursor in the same order to read older pages. Each entry keeps its original decimal
+identifier separately. Missing content and attachments carry explicit markers,
+and publications retain their original seen status. Both routes use the Node
+Gateway bearer check. The bundle grants read access to those two routes without
+affecting the live Owner roster, placements, inbox, SDK or schedules.
+
 Parent node: [Gateway](gateway.md).
 
 The route-contract test recursively follows the current FastAPI include
