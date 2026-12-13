@@ -265,9 +265,7 @@ async def _run_session(
             await session.start(resume=resume)
             expected = _opened_identity(session, expected)
             if codex_home is not None:
-                codex_floor = await asyncio.to_thread(
-                    capture_codex_record_floor, codex_home, expected
-                )
+                codex_floor = await _capture_opened_codex(session, codex_home, expected)
             submitted = True
             await session.deliver((input,))
             terminal = await observed.wait(session, input.key, expected)
@@ -293,6 +291,14 @@ async def _run_session(
     if submitted and session.close_isolated is not True:
         return OwnerHarnessOutcome("unknown", expected, "provider process isolation unconfirmed")
     return replace(outcome, codex_floor=codex_floor)
+
+
+async def _capture_opened_codex(session: _Session, home: Path, expected: str) -> CodexRecordFloor:
+    if not isinstance(session, CodexSession) or session.opened_rollout_path is None:
+        raise CodexOwnerRecordError("Codex app-server did not identify the opened rollout")
+    return await asyncio.to_thread(
+        capture_codex_record_floor, home, expected, opened_rollout_path=session.opened_rollout_path
+    )
 
 
 def _opened_identity(session: _Session, expected: str | None) -> str:

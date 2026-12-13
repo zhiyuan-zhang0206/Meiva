@@ -157,6 +157,7 @@ class OpenedThread:
     session_id: str
     model: str | None
     cwd: str
+    rollout_path: str | None = None
 
     @classmethod
     def of(
@@ -167,4 +168,5 @@ class OpenedThread:
             session_id=str(thread.get("id") or (resume or "")),
             model=as_text(result.get("model")) or as_text(thread.get("model")) or model,
             cwd=as_text(result.get("cwd")) or as_text(thread.get("cwd")) or cwd,
+            rollout_path=as_text(thread.get("path")),
         )

@@ -15,7 +15,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.codex.transcript.output_evidence import inspect_codex_rows
-from base.lm.harness.codex.transcript.window import compressed_file, session_file
+from base.lm.harness.codex.transcript.window import (
+    compressed_file,
+    session_file,
+    unique_resume_rollout,
+)
 from base.lm.harness.session.evidence.model import (
     ConfirmedOutput,
     Indeterminate,
@@ -110,12 +114,20 @@ def _boundary(stream: BinaryIO, offset: int) -> str:
     return sha256(data).hexdigest()
 
 
-def capture_codex_record_floor(home: Path, session_id: str) -> CodexRecordFloor:
-    path = _plain_rollout(home, session_id)
-    if path is None:
-        raise CodexOwnerRecordError(
-            "Codex app-server did not restore the plain rollout before dispatch"
-        )
+def capture_codex_record_floor(
+    home: Path, session_id: str, *, opened_rollout_path: str | None = None
+) -> CodexRecordFloor:
+    if opened_rollout_path is None:
+        path = _plain_rollout(home, session_id)
+        if path is None:
+            raise CodexOwnerRecordError("Codex app-server did not restore the plain rollout")
+    else:
+        try:
+            path = unique_resume_rollout(home, session_id, allow_compressed=False)
+        except (OSError, ValueError) as error:
+            raise CodexOwnerRecordError("Codex app-server did not open a unique rollout") from error
+        if Path(opened_rollout_path) != path:
+            raise CodexOwnerRecordError("Codex app-server opened a different rollout")
     with _open_record(path) as (stream, info):
         header = _head(stream, session_id)
         return CodexRecordFloor(

@@ -5,10 +5,11 @@ from threading import Lock
 from uuid import UUID
 
 import pytest
+import zstandard
 
 from base.agents.history.runtime_locators import RecordBodyLocator, anchor_digest, source_key
 from base.agents.inbox.owner_write import OperationKey
-from base.agents.runtime_events.owner_resume import record_claude_resume
+from base.agents.runtime_events.owner_resume import record_claude_resume, record_provider_resume
 from base.agents.runtime_events.provider_binding import (
     RecordBindingRange,
     ensure_binding_schema,
@@ -16,6 +17,7 @@ from base.agents.runtime_events.provider_binding import (
     iter_record_binding_batches,
     staged_record_binding_batches,
 )
+from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
@@ -333,3 +335,114 @@ def _claude_reply_row(session: str, row_id: str, text: str) -> dict[str, object]
             "content": [{"type": "text", "text": text}],
         },
     }
+
+
+_CODEX_ID = "a82ea23f-0000-4000-8000-000000000001"
+_CODEX_BINDING = UUID("0198c1a0-0000-7000-8000-000000000002")
+
+
+def _codex_import(
+    tmp_path: Path,
+) -> tuple[BirthRequest, AgentConfig, NodeConfig, OwnerLocalWrites, Path, Path, bytes]:
+    request, entry = _fixture(tmp_path.resolve())
+    config = read_config(request.config, home=request.home)
+    codex = entry.model_copy(update={"harness": Harness.CODEX})
+    provider = request.home / "provider"
+    config = config.model_copy(
+        update={"agents": [codex], "codex": Path("/usr/bin/false"), "codex_home": provider}
+    )
+    writes = _writer(request, config)
+    inactive = codex.model_copy(update={"activate": False})
+    assert not provision(
+        writes, config.model_copy(update={"agents": [inactive]}), home=request.home
+    ).local_agents
+    database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+    rollout = provider / "sessions" / "2026" / "12" / "12" / f"rollout-legacy-{_CODEX_ID}.jsonl"
+    rollout.parent.mkdir(parents=True)
+    record = json.dumps({"type": "session_meta", "payload": {"id": _CODEX_ID}}).encode() + b"\n"
+    _ = rollout.write_bytes(record)
+    start = "00" * 32
+    scope = RecordBindingRange(
+        wire_version=1,
+        agent_id=7,
+        epoch=3,
+        harness="codex",
+        session_id=_CODEX_ID,
+        binding_id=_CODEX_BINDING,
+        binding_revision=1,
+        placement_revision=0,
+        record_revision="codex-legacy",
+        floor=0,
+        sealed_end=len(record),
+        start_anchor=start,
+        seal_anchor=extend_jsonl_anchor(start, record),
+    )
+    with write_transaction(database, darwin=False, timeout_s=2) as conn:
+        ensure_binding_schema(conn)
+        assert not import_record_bindings(
+            conn, scope, staged_record_binding_batches(rollout, scope, ())
+        )
+        with pytest.raises(ValueError, match="another legacy agent or epoch"):
+            record_provider_resume(
+                conn,
+                agent=AGENT,
+                binding_id=_CODEX_BINDING,
+                harness="codex",
+                legacy_agent_id=8,
+                legacy_epoch=3,
+            )
+        with pytest.raises(ValueError, match="another legacy agent or epoch"):
+            record_provider_resume(
+                conn,
+                agent=AGENT,
+                binding_id=_CODEX_BINDING,
+                harness="codex",
+                legacy_agent_id=7,
+                legacy_epoch=2,
+            )
+        for _ in range(2):
+            record_provider_resume(
+                conn,
+                agent=AGENT,
+                binding_id=_CODEX_BINDING,
+                harness="codex",
+                legacy_agent_id=7,
+                legacy_epoch=3,
+            )
+    return request, codex, config, writes, database, rollout, record
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_codex_import_resumes_only_the_selected_complete_rollout(
+    tmp_path: Path, *, packed: bool
+) -> None:
+    request, entry, config, writes, database, rollout, record = _codex_import(tmp_path)
+    if packed:
+        rollout.unlink()
+        rollout = rollout.with_suffix(".jsonl.zst")
+        _ = rollout.write_bytes(zstandard.ZstdCompressor().compress(record))
+    wrong_hint = entry.model_copy(update={"initial_session_id": str(UUID(int=2))})
+    wrong_harness = entry.model_copy(update={"harness": Harness.CLAUDE_CODE})
+    for wrong in (wrong_hint, wrong_harness):
+        rejected = config.model_copy(update={"agents": [wrong]})
+        assert not provision(writes, rejected, home=request.home).local_agents
+    authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
+    with read_transaction(database, timeout_s=2) as conn:
+        assert authority.read(conn).status is AuthorityStatus.RELINQUISHED
+    configured = provision(writes, config, home=request.home)
+    assert configured.local_agents == {AGENT}
+    assert configured.initial_sessions == {AGENT: _CODEX_ID}
+    _ = rollout.write_bytes(
+        zstandard.ZstdCompressor().compress(record + record) if packed else record + record
+    )
+    assert not provision(writes, config, home=request.home).local_agents
+
+
+def test_codex_import_rejects_missing_or_duplicate_rollout(tmp_path: Path) -> None:
+    request, _entry, config, writes, _database, rollout, record = _codex_import(tmp_path)
+    rollout.unlink()
+    assert not provision(writes, config, home=request.home).local_agents
+    _ = rollout.write_bytes(record)
+    other = rollout.with_name(f"rollout-duplicate-{_CODEX_ID}.jsonl")
+    _ = other.write_bytes(record)
+    assert not provision(writes, config, home=request.home).local_agents

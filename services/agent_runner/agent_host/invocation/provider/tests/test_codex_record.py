@@ -153,3 +153,18 @@ def test_codex_long_archive_reads_new_span_and_legacy_reference(tmp_path: Path) 
     path.unlink()
     assert read_codex_owner_reply(home, old) == "answer"
     assert read_codex_owner_reply(home, continued) == "resumed"
+
+
+def test_codex_refuses_the_app_servers_unexpected_resume_path(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    rollout = home / "sessions" / "2026" / "12" / "12" / f"rollout-fixture-{_SESSION}.jsonl"
+    rollout.parent.mkdir(parents=True)
+    _ = rollout.write_text(json.dumps(_messages()[0]) + "\n", encoding="utf-8")
+    with pytest.raises(CodexOwnerRecordError, match="a different rollout"):
+        _ = capture_codex_record_floor(
+            home, _SESSION, opened_rollout_path=str(home / "other.jsonl")
+        )
+    assert (
+        capture_codex_record_floor(home, _SESSION, opened_rollout_path=str(rollout)).offset
+        == rollout.stat().st_size
+    )

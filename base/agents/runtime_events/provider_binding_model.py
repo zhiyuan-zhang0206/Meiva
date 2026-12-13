@@ -64,6 +64,7 @@ class BindingFailure:
         "unreadable",
         "over_budget",
         "truncated",
+        "unsealed_tail",
         "source_changed",
         "replaced",
         "wrong_record",
