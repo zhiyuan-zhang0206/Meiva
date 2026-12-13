@@ -68,6 +68,7 @@ python -m services.agent_runner.agent_host.invocation.handoff \
    `stage offer.json incoming.db --workspace "$TARGET_WORKSPACE" --provider "$TARGET_PROVIDER" > ack.json`.
    This checks the offer and database, flushes the target trees, and commits a
    frozen database and the receipt. The ACK attests that durable stage.
+   A database with an incomplete schedule read seal fails stage and activation.
 4. On the source run `grant offer.json ack.json > grant.json`. The source
    checks the target's signature and commits relinquishment before returning
    the next signed placement. Keep the old database with that committed

@@ -15,6 +15,7 @@ from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.schedules.owner_read_store import (
     ScheduleReadUnavailableError,
     rebind_schedule_reads,
+    require_schedule_read_seal,
 )
 from base.db.sqlite.write import backup_to
 from base.host.boundary.untyped import object_of, object_sequence
@@ -126,6 +127,7 @@ class HandoffReceiver:
                 _require_frozen_cut(state, offer)
                 if verify_placement_chain(trust, held=held, chain=chain) != state.placement:
                     raise HandoffError("snapshot placement does not match its signed evidence")
+                _verify_schedule_read_seal(conn, frozen_offer=offer)
                 intent = require_intent(conn, cut.operation_key)
                 if (intent.generation, intent.target, intent.offer) != (
                     cut.generation,
@@ -166,11 +168,13 @@ def _target_status(
         state = authority.read(conn)
         if ("handoff_received", "table") in tables and has_offer(conn, offer):
             if state.placement.generation > offer.cut.generation:
+                _verify_schedule_read_seal(conn)
                 grant = unsigned_grant(offer.cut)
                 if state.placement.digests[grant.generation] != grant.digest():
                     raise HandoffError("staged handoff was superseded by another placement")
             else:
                 _require_frozen_cut(state, offer)
+                _verify_schedule_read_seal(conn, frozen_offer=offer)
             return _TargetStatus(state=state, received=True)
         if (
             state.status is AuthorityStatus.FROZEN
@@ -188,6 +192,20 @@ def _target_status(
                 if preceding is not None:
                     return _TargetStatus(state=state, returning=preceding)
         raise HandoffError("handoff would overwrite existing local agent state")
+
+
+def _verify_schedule_read_seal(
+    conn: Connection, *, frozen_offer: HandoffOffer | None = None
+) -> None:
+    try:
+        scope = require_schedule_read_seal(conn)
+    except ScheduleReadUnavailableError as exc:
+        raise HandoffError(str(exc)) from exc
+    if frozen_offer is None or scope is None:
+        return
+    cut = frozen_offer.cut
+    if (scope[0], scope[2]) != (cut.source, cut.generation):
+        raise HandoffError("schedule read scope differs from the signed transfer")
 
 
 def _relinquished_cut(

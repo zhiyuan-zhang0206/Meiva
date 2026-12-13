@@ -3,7 +3,7 @@ from datetime import datetime
 from enum import StrEnum
 from sqlite3 import Connection
 
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 
 from .occurrence import OccurrenceKey, canonical_nominal_fire_at
 
@@ -62,12 +62,20 @@ _TABLES = (
     ) STRICT, WITHOUT ROWID
     """,
 )
-_TRACKED = (
-    "owner_schedule_definitions",
-    "schedule_occurrences",
-    "owner_schedule_read_entries",
-    "owner_schedule_read_runtime",
+_READ_ENTRIES = "owner_schedule_read_entries"
+_READ_RUNTIME = "owner_schedule_read_runtime"
+_READ_TABLES = ("owner_schedule_read_scope", _READ_ENTRIES, _READ_RUNTIME)
+_TRACKED = ("owner_schedule_definitions", "schedule_occurrences", _READ_ENTRIES, _READ_RUNTIME)
+_REVISION_TRIGGERS = tuple(
+    (table, event, f"{table}_revision_{event.lower()}")
+    for table in _TRACKED
+    for event in ("INSERT", "UPDATE", "DELETE")
 )
+_SEAL_SCHEMA = {
+    *(("table", table) for table in _READ_TABLES),
+    *(("trigger", name) for _, _, name in _REVISION_TRIGGERS),
+}
+_SEAL_NAMES = frozenset(name for _, name in _SEAL_SCHEMA)
 
 
 def install_read_store(conn: Connection) -> None:
@@ -75,15 +83,14 @@ def install_read_store(conn: Connection) -> None:
         raise ValueError("schedule read store must be initialized in its owner transaction")
     for statement in _TABLES:
         _ = conn.execute(statement)
-    for table in _TRACKED:
-        for event in ("INSERT", "UPDATE", "DELETE"):
-            _ = conn.execute(f"""
-                CREATE TRIGGER IF NOT EXISTS {table}_revision_{event.lower()}
-                AFTER {event} ON {table}
-                BEGIN
-                  UPDATE owner_schedule_read_scope SET revision=revision+1 WHERE singleton=1;
-                END
-            """)  # noqa: S608
+    for table, event, name in _REVISION_TRIGGERS:
+        _ = conn.execute(f"""
+            CREATE TRIGGER IF NOT EXISTS {name}
+            AFTER {event} ON {table}
+            BEGIN
+              UPDATE owner_schedule_read_scope SET revision=revision+1 WHERE singleton=1;
+            END
+        """)  # noqa: S608
 
 
 def read_scope(conn: Connection) -> tuple[str, int | None, int, int] | None:
@@ -108,6 +115,28 @@ def read_scope(conn: Connection) -> tuple[str, int | None, int, int] | None:
             raise ScheduleReadUnavailableError("invalid schedule read scope")
 
 
+def require_schedule_read_seal(
+    conn: Connection,
+) -> tuple[str, int | None, int, int] | None:
+    rows = object_sequence(conn.execute("SELECT type, name FROM sqlite_schema").fetchall())
+    footprint: set[tuple[str, str]] = set()
+    for row in rows:
+        match row:
+            case (str() as kind, str() as name):
+                if name in _SEAL_NAMES:
+                    footprint.add((kind, name))
+            case _:
+                raise ScheduleReadUnavailableError("invalid schedule read schema evidence")
+    if not footprint:
+        return None
+    scope = read_scope(conn) if footprint == _SEAL_SCHEMA else None
+    if scope is None:
+        raise ScheduleReadUnavailableError("schedule read store has incomplete coverage sealing")
+    if scope[1] is None or scope[1] < 1:
+        raise ScheduleReadUnavailableError("schedule read handoff requires an Agent scope")
+    return scope
+
+
 def rebind_schedule_reads(
     conn: Connection,
     *,
@@ -118,12 +147,10 @@ def rebind_schedule_reads(
 ) -> None:
     if not conn.in_transaction:
         raise ScheduleReadUnavailableError("schedule read handoff requires a write transaction")
-    scope = read_scope(conn)
+    scope = require_schedule_read_seal(conn)
     if scope is None:
         return
     machine, alias, held_generation, revision = scope
-    if alias is None or alias < 1:
-        raise ScheduleReadUnavailableError("schedule read handoff requires an Agent scope")
     if already_active and (machine, held_generation) == (target, generation + 1):
         return
     if (machine, held_generation) != (source, generation):

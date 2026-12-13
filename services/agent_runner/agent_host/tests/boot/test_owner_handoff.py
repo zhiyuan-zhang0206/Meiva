@@ -57,7 +57,7 @@ from base.daemon.schedules.owner_read_store import (
     read_scope,
     record_schedule_outcome,
 )
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.write import read_transaction, write_transaction
 from services.agent_runner.agent_host.invocation.handoff import (
     HandoffAck,
     HandoffError,
@@ -266,6 +266,9 @@ def test_handoff_rebinds_schedule_read_coverage(tmp_path: Path, case: str) -> No
         AGENT, _OPERATION, drained=lambda _agent: True, trees=source_trees
     )
     grant = sender.grant(offer, receiver.stage(offer, snapshot, trees=target_trees))
+    if case == "wrong_scope":
+        _break_schedule_read_seal(target.agent_db, "wrong_owner")
+        prior = ("mba", *prior[1:])
     with pytest.raises(InvalidSignatureError):
         _ = receiver.activate(offer, replace(grant, signature=b"\0" * 64), trees=target_trees)
     assert new.read_route_snapshot(AGENT)[1].generation == 0
@@ -285,6 +288,67 @@ def test_handoff_rebinds_schedule_read_coverage(tmp_path: Path, case: str) -> No
     with read_transaction(target.agent_db, timeout_s=3) as conn:
         assert read_scope(conn) == ("air", 7, 1, prior[3] + 1)
         _assert_current_schedule_read(conn, case)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "missing_scope_row",
+        "missing_scope_table",
+        "missing_revision_trigger",
+        "wrong_owner",
+        "after_ack",
+    ],
+)
+def test_handoff_refuses_unsealed_schedule_reads(tmp_path: Path, damage: str) -> None:
+    trust = verify_document(signed_membership())
+    log = MembershipLog(CLUSTER, trust.operator_key, trust.revision.digest)
+    source = _TestNode(tmp_path.resolve() / "mini", "mini", log)
+    target = _TestNode(tmp_path.resolve() / "air", "air", log)
+    old, new = source.initialize(), target.initialize()
+    old.activate(AGENT, (signed_origin(),))
+    _ = _seed_schedule_for_handoff(old, "clear")
+    if damage != "after_ack":
+        _break_schedule_read_seal(source.agent_db, damage)
+    sender, receiver = OwnerHandoff(old, KEYS["mini"].sign), OwnerHandoff(new, KEYS["air"].sign)
+    source_trees, target_trees = _trees(source.home), _trees(target.home)
+    for trees in (source_trees, target_trees):
+        trees.workspace.mkdir()
+        trees.provider.mkdir()
+    sender.freeze(AGENT, _OPERATION, "air")
+    offer, snapshot = sender.export(
+        AGENT, _OPERATION, drained=lambda _agent: True, trees=source_trees
+    )
+    if damage != "after_ack":
+        with pytest.raises(HandoffError, match=r"incomplete coverage sealing|scope differs"):
+            _ = receiver.stage(offer, snapshot, trees=target_trees)
+        assert not target.agent_db.exists()
+        assert old.read_route_snapshot(AGENT)[1].generation == 0
+        return
+    ack = receiver.stage(offer, snapshot, trees=target_trees)
+    _break_schedule_read_seal(target.agent_db, "missing_scope_row")
+    snapshot.unlink()
+    with pytest.raises(HandoffError, match="incomplete coverage sealing"):
+        _ = receiver.stage(offer, snapshot, trees=target_trees)
+    grant = sender.grant(offer, ack)
+    with pytest.raises(HandoffError, match="incomplete coverage sealing"):
+        _ = receiver.activate(offer, grant, trees=target_trees)
+    assert new.read_route_snapshot(AGENT)[1].generation == 0
+    with pytest.raises(NotCurrentOwnerError):
+        _ = _deliver(new, generation=1)
+
+
+def _break_schedule_read_seal(path: Path, damage: str) -> None:
+    with write_transaction(path, darwin=False, timeout_s=3) as conn:
+        if damage == "missing_scope_table":
+            _ = conn.execute("DROP TABLE owner_schedule_read_scope")
+        elif damage == "missing_revision_trigger":
+            _ = conn.execute("DROP TRIGGER owner_schedule_read_entries_revision_update")
+        elif damage == "wrong_owner":
+            _ = conn.execute("UPDATE owner_schedule_read_scope SET machine='mba'")
+        else:
+            _ = conn.execute("DELETE FROM owner_schedule_read_scope")
+        assert conn.execute("SELECT count(*) FROM owner_schedule_read_entries").fetchone() == (1,)
 
 
 def _seed_schedule_for_handoff(
@@ -311,7 +375,7 @@ def _seed_schedule_for_handoff(
         )
         seed_owner_schedule_reads(
             conn,
-            machine="mba" if case == "wrong_scope" else "mini",
+            machine="mini",
             owner_agent_id=7,
             generation=0,
             rows=(
