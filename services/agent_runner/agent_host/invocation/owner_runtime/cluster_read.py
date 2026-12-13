@@ -127,6 +127,10 @@ class LocalClusterProjection:
             generation = state.placement.generation
             if state.placement.owner_node != node.local_node:
                 return None
+            if entry.directory_only != (state.status is AuthorityStatus.DIRECTORY_ONLY):
+                raise ClusterReadError(
+                    "Agent directory custody differs from its committed authority"
+                )
             if state.status is AuthorityStatus.RELINQUISHED and (entry.activate or generation != 0):
                 raise ClusterReadError("Agent has not committed local read authority")
             if query.kind == "agents":
@@ -164,10 +168,15 @@ class LocalClusterProjection:
             machine=self.node.local_node,
             last_active_at=max(last_active, facts.last_active_at),
             display_to_user=facts.display_to_user,
+            original_machine=facts.original_machine if entry.directory_only else None,
         )
         return OwnerReadScope(agent=entry.agent, generation=generation, revision=revision), [
             OwnerReadRow(
-                agent=entry.agent, generation=generation, values=row.model_dump(mode="json")
+                agent=entry.agent,
+                generation=generation,
+                values=row.model_dump(
+                    mode="json", exclude={"original_machine"} if not entry.directory_only else None
+                ),
             )
         ]
 
@@ -187,6 +196,7 @@ class LocalClusterProjection:
             entry.directory_source_sha256,
             alias=alias,
             euid=self.euid,
+            directory_only=entry.directory_only,
         )
 
     def _schedule_scope(
@@ -264,6 +274,8 @@ class LocalClusterProjection:
             facts = AgentDirectoryRow.model_validate_json(canonical_json(dict(row.values)))
             if row.agent is None or self.aliases.by_agent.get(row.agent) != facts.agent_id:
                 raise ClusterReadError("Directory Agent number differs from its signed alias")
+            if facts.original_machine is not None and facts.status != "idling":
+                raise ClusterReadError("Directory-only Agent has a running status")
 
     def _authorize_schedule_rows(self, rows: Sequence[OwnerReadRow]) -> None:
         for row in rows:

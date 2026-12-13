@@ -66,10 +66,16 @@ prefix in force.
 
 The inbox writer reads the committed generation and status inside its write
 transaction. The shared vocabulary is `AuthorityStatus`, with storage values
-`active`, `frozen` and `relinquished`. The database consumer parses the status
+`active`, `frozen`, `relinquished`, and `directory_only`. The database consumer parses the status
 with `AuthorityStatus(raw_status)`, which rejects unknown values. `active`
 permits writes, `frozen` pauses them, and `relinquished` requires a fresh
 activation or routing to the current owner.
+
+`directory_only` is the persisted state of a staged, inactive legacy Agent
+with verified local custody and reviewed directory data. The shared authority
+refuses activation, changes of placement, and ordinary handoff for that state.
+Its signed origin still identifies its custodian. The placement wire has no
+directory-only origin, so a missing origin remains an admission failure.
 
 ## Signed transport and origin admission
 

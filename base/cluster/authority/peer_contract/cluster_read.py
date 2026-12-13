@@ -28,7 +28,16 @@ type Scalar = str | int | bool | None
 type HeldPlacement = Callable[[UUID], PlacementPrefix | None]
 
 _AGENT_FIELDS = frozenset(
-    {"agent_id", "label", "status", "spawner", "machine", "last_active_at", "display_to_user"}
+    {
+        "agent_id",
+        "label",
+        "status",
+        "spawner",
+        "machine",
+        "original_machine",
+        "last_active_at",
+        "display_to_user",
+    }
 )
 _SCHEDULE_FIELDS = frozenset(
     {

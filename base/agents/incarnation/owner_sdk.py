@@ -93,6 +93,7 @@ class AgentDirectoryRow(_Wire):
     machine: str
     last_active_at: AwareDatetime
     display_to_user: bool
+    original_machine: Annotated[str, Field(min_length=1)] | None = None
 
 
 class AgentDirectoryRead(_Wire):

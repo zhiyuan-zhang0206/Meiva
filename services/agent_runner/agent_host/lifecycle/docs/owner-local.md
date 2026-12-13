@@ -296,6 +296,22 @@ the SHA-256 of the canonical JSON object with `agents` and `agents_meta` keys
 and their respective row digests as values. The current owner reads activity
 from the committed turn journal.
 
+Use `directory_only: true` for an approved, already staged legacy directory
+identity. It requires the pinned migration receipt, both frozen directory
+rows, and an already committed, operator-signed local origin in the derived
+Agent database. Provisioning requires the inactive state and rejects live or
+unresolved work. It seals the existing authority as directory-only in the
+same transaction. Later starts can reopen the same evidence for reads.
+Ordinary activation, messages, schedules, history bodies, and handoff are
+unavailable for that authority. Removing the flag from the configuration
+does not restore execution authority.
+
+Peer signatures identify the custodian. The SDK retains the original machine
+name in the existing `AgentRow` for directory-only identities. The current
+placement signature formats have no dedicated read-only origin. A missing
+signed origin remains a coverage failure. Issuing a regular executable
+origin for a previously unassigned archived identity is outside this path.
+
 `meiva.agents.list_agents()` retains the legacy filters and numeric cursor.
 `meiva.schedules.list()` includes paused, completed, cancelled, and disabled
 rows. `meiva.schedules.get(id)` resolves the ID from the same complete view.

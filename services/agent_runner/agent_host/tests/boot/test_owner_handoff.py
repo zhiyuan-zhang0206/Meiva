@@ -18,6 +18,7 @@ from base.agents.runtime_events.owner_provider_writer import (
 )
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
+from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
@@ -125,7 +126,12 @@ class _TestNode:
         return host
 
     def cli(self, *phase: str) -> bytes:
-        result = subprocess.run(  # noqa: S603
+        result = self.invoke(*phase)
+        assert result.returncode == 0, result.stderr.decode()
+        return result.stdout
+
+    def invoke(self, *phase: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(  # noqa: S603
             [
                 sys.executable,
                 "-m",
@@ -148,8 +154,6 @@ class _TestNode:
             check=False,
             timeout=25,
         )
-        assert result.returncode == 0, result.stderr.decode()
-        return result.stdout
 
 
 def _deliver(
@@ -198,6 +202,32 @@ def test_handoff_export_requires_retired_provider_writer(tmp_path: Path) -> None
         release_provider_writer(conn, writer=OTHER_AGENT, generation=state.placement.generation)
     _offer, snapshot = owner.export(AGENT, _OPERATION, drained=lambda _agent: True, trees=trees)
     assert snapshot.is_file()
+
+
+def test_directory_only_agent_rejects_manual_freeze_and_transfer_staging(tmp_path: Path) -> None:
+    trust = verify_document(signed_membership())
+    log = MembershipLog(CLUSTER, trust.operator_key, trust.revision.digest)
+    archive = _TestNode(tmp_path.resolve() / "mini", "mini", log)
+    host = archive.initialize()
+    host.observe(AGENT, (signed_origin(),))
+    authority = AgentAuthorityStore(CLUSTER, AGENT, archive.node)
+    with write_transaction(archive.agent_db, darwin=False, timeout_s=3) as conn:
+        authority.seal_directory_only(conn, trust=trust)
+    result = archive.invoke("freeze", str(AGENT), _OPERATION, "air")
+    assert result.returncode != 0 and b"directory-only Agent cannot transfer" in result.stderr
+
+    remote = _TestNode(tmp_path.resolve() / "air", "air", log)
+    origin = remote.initialize()
+    origin.activate(AGENT, (signed_origin("air"),))
+    source = OwnerHandoff(origin, KEYS[remote.node].sign)
+    trees = _trees(remote.home)
+    trees.workspace.mkdir()
+    trees.provider.mkdir()
+    source.freeze(AGENT, _OPERATION, archive.node)
+    offer, copied = source.export(AGENT, _OPERATION, drained=lambda _: True, trees=trees)
+    target = OwnerHandoff(host, KEYS[archive.node].sign)
+    with pytest.raises(HandoffError, match="cannot replace directory-only Agent state"):
+        _ = target.stage(offer, copied, trees=trees)
 
 
 def test_offline_handoff_transfers_live_wal_and_recovers_lost_outputs(tmp_path: Path) -> None:

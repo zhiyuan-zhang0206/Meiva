@@ -41,6 +41,7 @@ class HandoffSource:
             _ = trust.require_active(target_node)
             with database.write() as conn:
                 state = authority.read(conn)
+                _require_transferable(state)
                 install_journal(conn)
                 intent = read_intent(conn, operation_key)
                 if intent is not None:
@@ -65,8 +66,9 @@ class HandoffSource:
         drained: Callable[[UUID], bool],
         trees: HandoffTrees,
     ) -> tuple[HandoffOffer, Path]:
-        with self.node.locked_agent(agent) as (trust, database, _):
+        with self.node.locked_agent(agent) as (trust, database, authority):
             with database.read() as conn:
+                _require_transferable(authority.read(conn))
                 intent = require_intent(conn, operation_key)
             snapshot = database.outgoing_snapshot(intent.generation)
             if intent.offer is not None:
@@ -93,6 +95,7 @@ class HandoffSource:
         with database.read() as conn:
             intent = require_intent(conn, operation_key)
             state, chain = authority.read_placement_evidence(conn)
+            _require_transferable(state)
             snapshot = database.outgoing_snapshot(intent.generation)
             if intent.offer is not None:
                 verify_offer(trust, intent.offer)
@@ -138,6 +141,7 @@ class HandoffSource:
                 if intent.offer != offer:
                     raise HandoffError("handoff offer differs from the durable source cut")
                 state, chain = authority.read_placement_evidence(conn)
+                _require_transferable(state)
                 unsigned = unsigned_grant(cut)
                 if state.placement.generation > cut.generation:
                     committed = chain[unsigned.generation]
@@ -148,6 +152,11 @@ class HandoffSource:
                 link = replace(unsigned, signature=self.sign(unsigned.signing_bytes()))
                 authority.observe(conn, trust=trust, chain=(*chain, link))
             return link
+
+
+def _require_transferable(state: AuthorityState) -> None:
+    if state.status is AuthorityStatus.DIRECTORY_ONLY:
+        raise HandoffError("directory-only Agent cannot transfer")
 
 
 def _require_fence(state: AuthorityState, source: str, generation: int) -> None:

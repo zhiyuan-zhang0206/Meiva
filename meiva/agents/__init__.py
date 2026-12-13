@@ -92,7 +92,12 @@ def list_agents(
             )
         )
         return AgentDirectoryPage(
-            agents=[row_from_dict(row.model_dump(mode="json")) for row in directory.agents],
+            agents=[
+                row_from_dict(
+                    {**row.model_dump(mode="json"), "machine": row.original_machine or row.machine}
+                )
+                for row in directory.agents
+            ],
             next_cursor=directory.next_cursor,
         )
     page = gateway_client.list_agents(

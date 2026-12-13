@@ -49,6 +49,7 @@ class AuthorityStatus(StrEnum):
     ACTIVE = "active"
     FROZEN = "frozen"
     RELINQUISHED = "relinquished"
+    DIRECTORY_ONLY = "directory_only"
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +86,8 @@ def activate_authority(
     current: AuthorityState,
     chain: Sequence[PlacementLink],
 ) -> AuthorityUpdate | None:
+    if current.status is AuthorityStatus.DIRECTORY_ONLY:
+        raise PeerContractError("directory-only Agent authority cannot activate")
     offered = verify_placement_chain(trust, held=current.placement, chain=chain)
     if offered.owner_node != local_node:
         raise PeerContractError("this node is not the head owner of the placement")
@@ -103,12 +106,16 @@ def observe_supersession(
     trust: ClusterTrust, *, current: AuthorityState, chain: Sequence[PlacementLink]
 ) -> AuthorityUpdate | None:
     offered = verify_placement_chain(trust, held=current.placement, chain=chain)
+    if current.status is AuthorityStatus.DIRECTORY_ONLY and offered != current.placement:
+        raise PeerContractError("directory-only Agent authority cannot change placement")
     if offered.generation > current.placement.generation:
         return AuthorityUpdate(offered, AuthorityStatus.RELINQUISHED)
     return None
 
 
 def freeze_authority(current: AuthorityState) -> AuthorityUpdate | None:
+    if current.status is AuthorityStatus.DIRECTORY_ONLY:
+        raise PeerContractError("directory-only Agent authority cannot transfer")
     if current.status in (None, AuthorityStatus.FROZEN):
         return None
     return AuthorityUpdate(current.placement, AuthorityStatus.FROZEN)
@@ -129,8 +136,16 @@ class AuthorizedOrigin:
 
 
 def authorize_agent_origin(
-    trust: ClusterTrust, peer: AuthenticatedPeer, *, local_node: str, held: PlacementPrefix
+    trust: ClusterTrust,
+    peer: AuthenticatedPeer,
+    *,
+    local_node: str,
+    held: PlacementPrefix | AuthorityState,
 ) -> AuthorizedOrigin:
+    if isinstance(held, AuthorityState):
+        if held.status is AuthorityStatus.DIRECTORY_ONLY:
+            raise PeerContractError("directory-only Agent cannot send")
+        held = held.placement
     if not (peer.cluster_id == held.cluster_id == trust.cluster_id):
         raise WrongClusterError("peer and placement belong to different clusters")
     if peer.membership != trust.revision:

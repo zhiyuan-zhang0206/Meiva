@@ -100,6 +100,7 @@ class DirectoryFacts(StrictJSON):
     spawner: str
     display_to_user: bool
     last_active_at: AwareDatetime
+    original_machine: str | None = None
 
 
 class AgentConfig(RouteConfig):
@@ -121,6 +122,7 @@ class AgentConfig(RouteConfig):
     )
     directory_source_sha256: HexKey | None = None
     directory_facts: DirectoryFacts | None = None
+    directory_only: bool = False
     enable_schedules: bool = False
     schedule_script_digests: dict[ScheduleID, HexKey] = Field(default_factory=dict)
     schedule_message_targets: ScheduleMessageTargets = Field(default_factory=dict)
@@ -145,26 +147,54 @@ class AgentConfig(RouteConfig):
         return self
 
     @model_validator(mode="after")
+    def validate_directory_profile(self) -> Self:
+        if not self.directory_only:
+            return self
+        if self.directory_source_sha256 is None or self.migration_receipt_sha256 is None:
+            raise ValueError("directory-only Agents require pinned frozen metadata and receipt")
+        if any(
+            (
+                self.activate,
+                self.enable_schedules,
+                self.schedule_script_digests,
+                self.schedule_message_targets,
+                self.native,
+                self.initial_session_id,
+                self.forward_resume_registry,
+                self.migration_references_sha256,
+            )
+        ):
+            raise ValueError(
+                "directory-only Agents cannot activate, resume, run schedules, or expose history"
+            )
+        return self
+
+    @model_validator(mode="after")
     def validate_native_profile(self) -> Self:
+        if self.directory_only:
+            return self
         if self.harness is Harness.MEIVA:
-            if self.native is None or self.model is None:
-                raise ValueError("Native requires an explicit prefix profile and model")
-            if (
-                self.provider_home is not None
-                or self.initial_session_id is not None
-                or self.forward_resume_registry is not None
-                or self.enable_schedules
-                or self.schedule_script_digests
-                or self.schedule_message_targets
-            ):
-                raise ValueError("Native prefix profile requires local checkpoint ownership")
-            chain = self.chain()
-            origin = LinkKind.ORIGIN if self.migration_receipt_sha256 else LinkKind.BIRTH
-            if len(chain) != 1 or chain[0].kind is not origin:
-                raise ValueError("Native prefix profile requires its signed birth or pinned import")
+            self._require_native_launch_profile()
         elif self.native is not None:
             raise ValueError("Native launch configuration requires the Meiva harness")
         return self
+
+    def _require_native_launch_profile(self) -> None:
+        if self.native is None or self.model is None:
+            raise ValueError("Native requires an explicit prefix profile and model")
+        if (
+            self.provider_home is not None
+            or self.initial_session_id is not None
+            or self.forward_resume_registry is not None
+            or self.enable_schedules
+            or self.schedule_script_digests
+            or self.schedule_message_targets
+        ):
+            raise ValueError("Native prefix profile requires local checkpoint ownership")
+        chain = self.chain()
+        origin = LinkKind.ORIGIN if self.migration_receipt_sha256 else LinkKind.BIRTH
+        if len(chain) != 1 or chain[0].kind is not origin:
+            raise ValueError("Native prefix profile requires its signed birth or pinned import")
 
 
 class PeerConfig(StrictJSON):
@@ -315,7 +345,7 @@ class NodeConfig(StrictJSON):
         return {
             entry.agent: entry.migration_receipt_sha256
             for entry in self.agents
-            if entry.migration_receipt_sha256 is not None
+            if entry.migration_receipt_sha256 is not None and not entry.directory_only
         }
 
     def history_reference_receipts(self) -> dict[UUID, str]:

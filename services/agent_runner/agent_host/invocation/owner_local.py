@@ -571,7 +571,11 @@ class OwnerLocalWrites:
                 raise NotCurrentOwnerError(f"no committed placement for agent {agent}")
             with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
                 state, chain = self._authority(agent).read_placement_evidence(conn)
-                if not chain or state.placement.owner_node != self.node.local_node:
+                if (
+                    state.status is AuthorityStatus.DIRECTORY_ONLY
+                    or not chain
+                    or state.placement.owner_node != self.node.local_node
+                ):
                     raise NotCurrentOwnerError(f"agent {agent} is owned by another node")
                 yield conn, database.parent, chain
 
@@ -586,7 +590,7 @@ class OwnerLocalWrites:
                 body=body,
             )
             with self._transaction(self._agent_database(peer.agent)) as source:
-                held = self._authority(peer.agent).read(source).placement
+                held = self._authority(peer.agent).read(source)
             origin = authorize_agent_origin(trust, peer, local_node=self.node.local_node, held=held)
             inbound = PeerInbound.model_validate_json(origin.peer.body)
             request = inbound.inbound(OriginPrincipal(origin.principal))
@@ -709,7 +713,7 @@ class OwnerLocalWrites:
 
     def _require_local_head(self, state: AuthorityState) -> None:
         if (
-            state.status is AuthorityStatus.RELINQUISHED
+            state.status not in {AuthorityStatus.ACTIVE, AuthorityStatus.FROZEN}
             or state.placement.owner_node != self.node.local_node
         ):
             raise NotCurrentOwnerError(

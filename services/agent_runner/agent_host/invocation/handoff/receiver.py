@@ -70,6 +70,8 @@ class HandoffReceiver:
             verify_offer(trust, offer)
             with database.write() as conn:
                 state, chain = authority.read_placement_evidence(conn)
+                if state.status is AuthorityStatus.DIRECTORY_ONLY:
+                    raise HandoffError("directory-only Agent cannot activate by handoff")
                 if not has_offer(conn, offer):
                     raise HandoffError("target has no durable receipt for the handoff offer")
                 already_active = state.writable and state.placement.generation == grant.generation
@@ -166,16 +168,10 @@ def _target_status(
         if not tables:
             return _TargetStatus()
         state = authority.read(conn)
+        if state.status is AuthorityStatus.DIRECTORY_ONLY:
+            raise HandoffError("handoff cannot replace directory-only Agent state")
         if ("handoff_received", "table") in tables and has_offer(conn, offer):
-            if state.placement.generation > offer.cut.generation:
-                _verify_schedule_read_seal(conn)
-                grant = unsigned_grant(offer.cut)
-                if state.placement.digests[grant.generation] != grant.digest():
-                    raise HandoffError("staged handoff was superseded by another placement")
-            else:
-                _require_frozen_cut(state, offer)
-                _verify_schedule_read_seal(conn, frozen_offer=offer)
-            return _TargetStatus(state=state, received=True)
+            return _verified_received_target(conn, state, offer)
         if (
             state.status is AuthorityStatus.FROZEN
             and state.placement.owner_node == offer.cut.source
@@ -206,6 +202,20 @@ def _verify_schedule_read_seal(
     cut = frozen_offer.cut
     if (scope[0], scope[2]) != (cut.source, cut.generation):
         raise HandoffError("schedule read scope differs from the signed transfer")
+
+
+def _verified_received_target(
+    conn: Connection, state: AuthorityState, offer: HandoffOffer
+) -> _TargetStatus:
+    if state.placement.generation > offer.cut.generation:
+        _verify_schedule_read_seal(conn)
+        grant = unsigned_grant(offer.cut)
+        if state.placement.digests[grant.generation] != grant.digest():
+            raise HandoffError("staged handoff was superseded by another placement")
+    else:
+        _require_frozen_cut(state, offer)
+        _verify_schedule_read_seal(conn, frozen_offer=offer)
+    return _TargetStatus(state=state, received=True)
 
 
 def _relinquished_cut(

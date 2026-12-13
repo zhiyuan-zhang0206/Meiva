@@ -21,6 +21,20 @@ from .config import DirectoryFacts, HexKey
 from .history_references import HistoryReferences, ReferenceManifest
 
 _MAX_RECEIPT_BYTES = 1024 * 1024
+_DIRECTORY_ONLY_BLOCKERS = frozenset(
+    {
+        "blocked:legacy_harness_unsupported",
+        "blocked:legacy_provider_resume_requires_runtime_binding",
+        "blocked:legacy_runtime_config_requires_owner_consumer",
+        "blocked:legacy_runtime_event_stream_not_installed",
+        "blocked:missing_original_workspace_inventory",
+        "blocked:provider_binding_has_no_verified_copy",
+        "blocked:provider_binding_missing_record_seal",
+        "blocked:provider_binding_missing_session",
+        "blocked:provider_locator_imported_timeline_stream_not_installed",
+        "blocked:publication_reference_timeline_readback_unavailable",
+    }
+)
 
 
 class HistoryEvidenceUnavailableError(RuntimeError): ...
@@ -35,18 +49,28 @@ class _NativeResume(BaseModel):
     absence_keys_sha256: HexKey
 
 
-class _Receipt(BaseModel):
+class _ReceiptScope(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
     version: Literal[1]
     agent_uuid: UUID
     alias: Annotated[int, Field(gt=0)]
     owner: str
-    status: Literal["inactive_reconciled"]
     scope_sha256: HexKey
     origin_sha256: HexKey
+
+
+class _Receipt(_ReceiptScope):
+    status: Literal["inactive_reconciled"]
     source_counts: dict[str, Annotated[int, Field(ge=0)]]
     native_resume: _NativeResume | None = None
+
+
+class _DirectoryReceipt(_ReceiptScope):
+    status: Literal["inactive_blocked", "inactive_reconciled"]
+    read_only_archive: bool
+    blockers: tuple[str, ...]
+    inbox_count: Annotated[int, Field(ge=0)]
 
 
 class _SourcePublication(BaseModel):
@@ -76,6 +100,7 @@ class _SourceAgentMeta(BaseModel):
     spawner: str
     last_active_at: AwareDatetime | None
     spawned_at: AwareDatetime
+    machine: str | None
 
 
 class HistoryEntry(TypedDict):
@@ -96,12 +121,18 @@ def read_verified_directory_facts(
     *,
     alias: int,
     euid: int,
+    directory_only: bool,
 ) -> DirectoryFacts:
-    receipt = _verified_receipt(
-        conn, directory / "migration-receipt.json", agent, chain, digest, euid=euid
+    receipt = _verified_scope(
+        conn,
+        directory / "migration-receipt.json",
+        agent,
+        chain,
+        digest,
+        euid=euid,
+        decode=_DirectoryReceipt,
     )
-    if receipt.alias != alias:
-        raise ValueError("imported directory facts do not match the signed Agent number")
+    _require_directory_mode(receipt, alias, directory_only=directory_only)
     raw, source_hash = _directory_source(conn, alias, "agents")
     metadata, metadata_hash = _directory_source(conn, alias, "agents_meta")
     if (
@@ -113,12 +144,30 @@ def read_verified_directory_facts(
     meta = _SourceAgentMeta.model_validate_json(metadata)
     if original.id != alias or meta.id != alias:
         raise ValueError("directory source contains another Agent number")
+    if directory_only and not meta.machine:
+        raise ValueError("directory-only metadata lacks the original machine")
     return DirectoryFacts(
         label=original.label,
         spawner=meta.spawner,
         display_to_user=meta.display_to_user,
         last_active_at=meta.last_active_at or meta.spawned_at,
+        original_machine=meta.machine if directory_only else None,
     )
+
+
+def _require_directory_mode(
+    receipt: _DirectoryReceipt, alias: int, *, directory_only: bool
+) -> None:
+    if receipt.alias != alias:
+        raise ValueError("imported directory facts do not match the signed Agent number")
+    if not directory_only and (
+        receipt.read_only_archive or receipt.status != "inactive_reconciled"
+    ):
+        raise ValueError("this frozen Agent metadata requires directory-only custody")
+    if directory_only and (
+        receipt.inbox_count or not set(receipt.blockers) <= _DIRECTORY_ONLY_BLOCKERS
+    ):
+        raise ValueError("directory-only migration has unproven or unresolved work")
 
 
 def _directory_source(
@@ -267,19 +316,7 @@ def _verified_receipt(
     *,
     euid: int,
 ) -> _Receipt:
-    raw = _read_receipt(receipt_path, euid=euid)
-    if len(raw) > _MAX_RECEIPT_BYTES or sha256(raw).hexdigest() != digest:
-        raise ValueError("migration receipt does not match the configured digest")
-    receipt = _Receipt.model_validate_json(raw)
-    origin = chain[0]
-    if (
-        receipt.agent_uuid != agent
-        or receipt.owner != origin.owner_node
-        or receipt.origin_sha256 != body_digest(origin.signing_bytes() + origin.signature)
-        or object_of(conn.execute("SELECT scope FROM legacy_offline_scope").fetchall)
-        != [(receipt.scope_sha256,)]
-    ):
-        raise ValueError("migration receipt does not match the committed agent origin and scope")
+    receipt = _verified_scope(conn, receipt_path, agent, chain, digest, euid=euid, decode=_Receipt)
     published = object_of(
         conn.execute("""
         SELECT count(*) FROM legacy_offline_facts AS f
@@ -289,6 +326,34 @@ def _verified_receipt(
     )
     if published != (receipt.source_counts.get("agent_publications", 0),):
         raise ValueError("migration receipt does not match the imported publication count")
+    return receipt
+
+
+def _verified_scope[Receipt: _ReceiptScope](
+    conn: Connection,
+    receipt_path: Path,
+    agent: UUID,
+    chain: Sequence[PlacementLink],
+    digest: str,
+    *,
+    euid: int,
+    decode: type[Receipt],
+) -> Receipt:
+    if not conn.in_transaction or not chain:
+        raise ValueError("migration proof needs a committed Agent snapshot and placement")
+    raw = _read_receipt(receipt_path, euid=euid)
+    if len(raw) > _MAX_RECEIPT_BYTES or sha256(raw).hexdigest() != digest:
+        raise ValueError("migration receipt does not match the configured digest")
+    receipt = decode.model_validate_json(raw)
+    origin = chain[0]
+    if (
+        receipt.agent_uuid != agent
+        or receipt.owner != origin.owner_node
+        or receipt.origin_sha256 != body_digest(origin.signing_bytes() + origin.signature)
+        or object_of(conn.execute("SELECT scope FROM legacy_offline_scope").fetchall)
+        != [(receipt.scope_sha256,)]
+    ):
+        raise ValueError("migration receipt does not match the committed agent origin and scope")
     return receipt
 
 
