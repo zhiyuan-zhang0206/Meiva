@@ -10,6 +10,12 @@ from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
 from base.log import logger
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerProviderStatus,
+    OwnerTurnInput,
+    OwnerTurnNotSubmittedError,
+    OwnerTurnResult,
+)
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
 )
@@ -37,12 +43,6 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
 )
 
 from .owner_agy_background import OwnerAgyBackground
-from .owner_turn_types import (
-    OwnerProviderStatus,
-    OwnerTurnInput,
-    OwnerTurnNotSubmittedError,
-    OwnerTurnResult,
-)
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 

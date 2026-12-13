@@ -29,9 +29,11 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
     AgentMessagePeerExchange,
     agent_message_peer_route,
 )
-from services.agent_runner.agent_host.invocation.owner_agy_background import OwnerAgyBackground
+from services.agent_runner.agent_host.invocation.external.owner_agy_background import (
+    OwnerAgyBackground,
+)
+from services.agent_runner.agent_host.invocation.external.owner_harness import OwnerHarnessAdapter
 from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
-from services.agent_runner.agent_host.invocation.owner_harness import OwnerHarnessAdapter
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig

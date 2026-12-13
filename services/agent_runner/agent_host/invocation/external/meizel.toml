@@ -1,0 +1,7 @@
+exports = ["owner_agy_background.py", "owner_harness.py"]
+
+[uses]
+"owner_harness.py" = ["owner_agy_background.py"]
+
+[purity]
+"__init__.py" = "strict"

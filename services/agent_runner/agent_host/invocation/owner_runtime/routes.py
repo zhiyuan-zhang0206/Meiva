@@ -26,7 +26,9 @@ from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias, LegacyAgentAliases
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
-from services.agent_runner.agent_host.invocation.owner_agy_background import OwnerAgyBackground
+from services.agent_runner.agent_host.invocation.external.owner_agy_background import (
+    OwnerAgyBackground,
+)
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnExecutor,
