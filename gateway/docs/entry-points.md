@@ -115,8 +115,8 @@ and the agent host. Paths are absolute or relative to the explicit Node home.
   --token-file gateway-token --owner-token-file owner-token
 ```
 
-The default listener is loopback. Serve the frontend's `/node` page and its
-`/api/node/` requests on the same origin, forwarding the latter to this listener.
+The default listener is loopback. Serve the frontend's Chat at `/` and
+forward same-origin `/api/node/` requests to this listener.
 A non-loopback listener requires both `--tls-cert-file` and `--tls-key-file`.
 Use the gateway credential in the browser and reserve the owner credential
 for the gateway-to-host hop.

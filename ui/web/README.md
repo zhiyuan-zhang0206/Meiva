@@ -18,17 +18,12 @@ and settings.
   `src/docs/frontend-data-flow/frontend-data-flow.md`; layout and component
   contracts live in `src/docs/frontend-components/frontend-components.md`.
 
-## Owner-local Node console
+## Owner-local Chat
 
-Open `/node` to enter a Node gateway bearer and select an active Agent UUID.
-The page keeps the bearer and any unconfirmed message in memory. Retrying a
-send reuses its original operation key. Conversation input, turn status, and
-verified replies come from that node's owner-local state.
-
-Forward same-origin `/api/node/*` to the Node gateway. For a standalone Next
-preview, set `MEIVA_NODE_GATEWAY_URL` to that gateway's origin at startup or
-build time. The browser sends the public-facing Node gateway bearer. The
-gateway keeps the separate loopback owner token.
+The Chat at `/` uses the Node gateway for owner-local conversations when
+configured for that backend. Forward same-origin `/api/node/*` to the Node
+gateway. For a standalone Next preview, set `MEIVA_NODE_GATEWAY_URL` to the
+preview gateway's origin. The gateway keeps the separate loopback owner token.
 
 ## Development
 
