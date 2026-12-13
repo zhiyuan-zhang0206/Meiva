@@ -29,8 +29,9 @@ export function buildPluginStatCards(
 export function usePluginStatCards(
   values: PluginStat[] | undefined,
   now: Date,
+  enabled = true,
 ): PluginStatCard[] {
-  const { contributions } = useUiContributions();
-  const declarations = contributions?.stats;
+  const { contributions } = useUiContributions(enabled);
+  const declarations = enabled ? contributions?.stats : undefined;
   return buildPluginStatCards(declarations, values, now);
 }

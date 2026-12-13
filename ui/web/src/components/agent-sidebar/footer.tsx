@@ -8,6 +8,7 @@ import {
   Settings,
 } from "lucide-react";
 import * as Popover from "@radix-ui/react-popover";
+import { useState } from "react";
 import { useTranslations } from "next-intl";
 
 import { AlertsBadge } from "@/components/notifications/alerts-badge";
@@ -17,7 +18,7 @@ import { WindowSelect } from "@/components/agents/window-select";
 import { errMsg as formatErrMsg } from "@/lib/contracts/errors";
 import { formatTokensCompact } from "@/lib/format/format-number";
 import { formatDuration } from "@/lib/format/item-summary";
-import { formatResetCountdown } from "@/lib/format/time";
+import { formatAbsolute, formatResetCountdown } from "@/lib/format/time";
 import {
   formatRelativeTime,
   STATS_WINDOW_LABELS,
@@ -30,7 +31,7 @@ import {
   usePluginStatCards,
   type PluginStatCard as PluginStatCardModel,
 } from "@/lib/plugins/plugin-stats";
-import type { StatsDashboard } from "@/lib/contracts/types";
+import type { FrozenUsageDashboard, StatsDashboard } from "@/lib/contracts/types";
 import {
   FLEX,
   FLEX_COL,
@@ -41,7 +42,7 @@ import { cn } from "@/lib/format/utils";
 
 import { useNow } from "@/lib/format/now/use-now";
 import { useStore } from "@/lib/state/store";
-import { useWallNow } from "@/lib/transport/transport-context";
+import { useFrozenChat, useWallNow } from "@/lib/transport/transport-context";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 
 import { SidebarIconButton } from "./icon-button";
@@ -64,7 +65,7 @@ export function StatusCards({
   onWindowChange,
   onRetry,
 }: {
-  stats: StatsDashboard | undefined;
+  stats: StatsDashboard | FrozenUsageDashboard | undefined;
   error: unknown;
   fetching: boolean;
   windowHours: StatsWindowHours;
@@ -74,11 +75,13 @@ export function StatusCards({
   const t = useTranslations("sidebar");
   const wallNow = useWallNow();
   const now = useNow(1000, wallNow);
-  const pluginCards = usePluginStatCards(stats?.plugin_stats, now);
-  const errMsg = error ? formatErrMsg(error) : null;
+  const frozen = useFrozenChat();
+  const archived = stats && "scope" in stats ? stats : undefined;
+  const pluginCards = usePluginStatCards(stats?.plugin_stats ?? undefined, now, !frozen);
+  const errMsg = error ? (frozen ? t("statusArchiveUsageUnavailable") : formatErrMsg(error)) : null;
   const failedWithoutData = errMsg !== null && stats === undefined;
   const firstLoad = stats === undefined && error === null && fetching;
-  const placeholder = failedWithoutData ? "!" : "—";
+  const placeholder = failedWithoutData && !frozen ? "!" : "—";
   const win = STATS_WINDOW_LABELS[windowHours];
   const windowMismatch = stats !== undefined && stats.window_hours !== windowHours;
   const appliedWindowHours =
@@ -183,7 +186,7 @@ export function StatusCards({
       : cost != null
         ? `$${cost.toFixed(2)}`
         : placeholder,
-    title: windowedTitle ?? errMsg ?? detail ?? title,
+    title: windowedTitle ?? errMsg ?? detail ?? (frozen && cost == null ? t("statusMetricUnavailable") : title),
   }));
   // meiva:link base/agents/inbox/attention/README.md
   const attention = stats?.attention;
@@ -271,6 +274,9 @@ export function StatusCards({
           ) : null}
         </div>
       </div>
+      {frozen && (
+        <p className="px-3 py-2 text-muted-foreground">{t("statusQuotasUnavailable")}</p>
+      )}
       {pluginCards.length > 0 && (
           <div className="divide-y divide-border/60 px-3 py-2">
             {pluginCards.map((card) => (
@@ -305,6 +311,21 @@ export function StatusCards({
             className="bg-transparent text-[10px] text-muted-foreground hover:text-foreground rounded px-1 py-0.5 cursor-pointer focus:outline-none"
           />
         </div>
+        {frozen && (
+          <div className="px-3 pb-2 text-muted-foreground">
+            {archived
+              ? <time dateTime={archived.as_of} title={archived.as_of}>
+                {t("statusArchiveAsOf", { time: formatAbsolute(archived.as_of) })}
+              </time>
+              : errMsg}
+            {archived && (archived.usage_unpriced_calls > 0 || archived.usage_incomplete_reports > 0) && (
+              <p className="mt-1">{t("statusArchivePartialUsage", {
+                unpriced: archived.usage_unpriced_calls,
+                incomplete: archived.usage_incomplete_reports,
+              })}</p>
+            )}
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-1 px-3 pb-2.5">
           {coreCards.map(renderUsageCard)}
           {providerCards.map(renderUsageCard)}
@@ -313,7 +334,9 @@ export function StatusCards({
           <div className="pb-1 text-[10px] tracking-wide text-muted-foreground">
             {t("attentionSection")}
           </div>
-          <div className="grid grid-cols-2 gap-1">{attentionCards.map(renderUsageCard)}</div>
+          {frozen
+            ? <p className="text-muted-foreground">{t("statusAttentionUnavailable")}</p>
+            : <div className="grid grid-cols-2 gap-1">{attentionCards.map(renderUsageCard)}</div>}
         </div>
       </div>
     </div>
@@ -393,7 +416,8 @@ export function SidebarFooter() {
   const navT = useTranslations("nav");
   const openSettingsModal = useStore((s) => s.openSettingsModal);
   const { windowHours, setWindowHours } = useStatsWindow();
-  const { stats, error: statsError, isFetching, refetch } = useStatsDashboard(windowHours);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const { stats, error: statsError, isFetching, refetch } = useStatsDashboard(windowHours, statusOpen);
 
   return (
     // meiva:note
@@ -409,7 +433,7 @@ export function SidebarFooter() {
       className="border-t border-border px-2 py-1"
     >
       <div className={cn("items-center justify-between", FLEX)}>
-        <Popover.Root>
+        <Popover.Root onOpenChange={setStatusOpen}>
           <Popover.Trigger asChild>
             <button
               type="button"

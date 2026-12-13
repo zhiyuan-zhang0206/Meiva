@@ -165,7 +165,7 @@ describe("Node Status adapter", () => {
     nodes: [{ node: "node-a", state: "responding", observed_at: roster.snapshot_at, agent_count: null, up_since_at: null,
       services: [{ service: "entry_gateway", state: "responding", observed_at: roster.snapshot_at }] }] };
   const usage = { scope: "frozen_usage", manifest_sha256: "b".repeat(64), as_of: roster.snapshot_at,
-    window_hours: 0, applied_window_hours: 1 / 12,
+    window_hours: 0, applied_window_hours: 0,
     tokens: { input: 1900, output: 120, cache_read: 4, cache_hit_pct: null },
     cost_usd: 0, subscription_cost_usd: 0.2, usage_unpriced_calls: 1, usage_incomplete_reports: 0,
     openai_cost_usd: null, anthropic_cost_usd: null, google_cost_usd: null, plugin_stats: null, attention: null };

@@ -60,6 +60,12 @@ below:
   These are facts beside the usage numbers, not a quota meter and not a reminder;
   the hourly report carries the same numbers to the agents subscribed to it.
 
+In archived Chat, the same popover reads the authenticated signed usage snapshot from
+`/api/node/status/usage`. Its seven windows end at the displayed snapshot time, and
+changing the window applies only to the open application. The cards distinguish an
+observed zero from a missing metric; plugin balances, quota and attention remain
+unavailable in this view. Retry is available when the usage snapshot cannot be read.
+
 The popover clips (`overflow-hidden`) and its content sits in a `ScrollArea` whose
 viewport is capped at the popover's available height, so a short panel hugs its
 content and a tall one scrolls with the shared overlay scrollbar.

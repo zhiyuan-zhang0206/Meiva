@@ -30,7 +30,7 @@ export interface FrozenUsageDashboard extends Pick<Stats, "window_hours" | "toke
   readonly scope: "frozen_usage";
   readonly as_of: string;
   readonly manifest_sha256: string;
-  readonly applied_window_hours: number | null;
+  readonly applied_window_hours: Stats["window_hours"];
   readonly openai_cost_usd: number | null;
   readonly anthropic_cost_usd: number | null;
   readonly google_cost_usd: number | null;

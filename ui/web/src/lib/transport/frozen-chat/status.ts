@@ -77,7 +77,7 @@ function nullableNumber(value: unknown): number | null {
 
 export function readFrozenUsage(value: unknown, hours: FrozenUsageDashboard["window_hours"]): FrozenUsageDashboard {
   const data = object(value);
-  if (data.scope !== "frozen_usage" || data.window_hours !== hours ||
+  if (data.scope !== "frozen_usage" || data.window_hours !== hours || data.applied_window_hours !== hours ||
       typeof data.manifest_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(data.manifest_sha256) ||
       data.plugin_stats !== null || data.attention !== null) return invalid();
   const tokens = object(data.tokens);
@@ -88,7 +88,7 @@ export function readFrozenUsage(value: unknown, hours: FrozenUsageDashboard["win
     as_of: instant(data.as_of),
     manifest_sha256: data.manifest_sha256,
     window_hours: hours,
-    applied_window_hours: nullableNumber(data.applied_window_hours),
+    applied_window_hours: hours,
     tokens: { input: count(tokens.input), output: count(tokens.output), cache_read: count(tokens.cache_read), cache_hit_pct: hitPct },
     cost_usd: nonnegative(data.cost_usd),
     subscription_cost_usd: nonnegative(data.subscription_cost_usd),

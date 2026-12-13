@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StatsDashboard } from "@/lib/contracts/types";
+import type { FrozenUsageDashboard, StatsDashboard } from "@/lib/contracts/types";
 import { transport } from "@/test-support/fake-api";
 import { handlers, makeAgent, resetSidebarTestState, SCENARIO_NOW, state, wrap } from "./sidebar-test-mock";
-import { WallClockProvider } from "@/lib/transport/transport-context";
+import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { AgentSidebar } from "./index";
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 beforeEach(resetSidebarTestState);
@@ -498,5 +498,57 @@ describe("StatusCards window selector", () => {
     expect(screen.queryByText("Alerts")).toBeNull();
     expect(screen.queryByText("Diagnostics")).toBeNull();
     expect(screen.queryByText("Warnings / errors")).toBeNull();
+  });
+});
+
+
+describe("archived Chat Status popover", () => {
+  it("reads the selected archived window via the original control and labels unavailable metrics", async () => {
+    const usage = vi.fn((hours: FrozenUsageDashboard["window_hours"]): Promise<FrozenUsageDashboard> => {
+      if ([1, 4].includes(usage.mock.calls.length)) return Promise.reject(new Error("usage snapshot unavailable"));
+      return Promise.resolve({
+        scope: "frozen_usage", window_hours: hours, applied_window_hours: hours,
+        manifest_sha256: "b".repeat(64), as_of: "2026-12-13T08:25:14Z",
+        tokens: { input: 1500, output: 200, cache_read: 200, cache_hit_pct: 50 },
+        cost_usd: 0, subscription_cost_usd: hours === 24 ? 4.68 : 2.35,
+        usage_unpriced_calls: 1, usage_incomplete_reports: 0,
+        plugin_stats: null, attention: null,
+        openai_cost_usd: null, anthropic_cost_usd: null, google_cost_usd: null,
+      });
+    });
+    state.agents = [makeAgent({ agent_id: 1 })];
+    state.statsWindowHours = 1;
+    wrap(
+      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
+        <AgentSidebar {...handlers} />
+      </ApiProvider>,
+    );
+    openStatus();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByText("Archived usage is unavailable.")).toBeTruthy();
+    expect(screen.queryByText("$0.00")).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByText(/Usage through/)).toBeTruthy();
+    expect(screen.getByText("$0.00")).toBeTruthy();
+    expect(screen.getByText("$4.68")).toBeTruthy();
+    expect(screen.getByText("Unpriced calls: 1 · Incomplete reports: 0")).toBeTruthy();
+    expect(screen.getByText("OpenAI API").closest("div")?.textContent).toBe("OpenAI API—");
+    expect(screen.getByText("Plugin balances and quotas are unavailable.")).toBeTruthy();
+    expect(screen.getByText("Attention history is unavailable.")).toBeTruthy();
+    expect(screen.queryByText("Switches")).toBeNull();
+    const select = screen.getByLabelText<HTMLSelectElement>("Status time window");
+    expect(select.value).toBe("24");
+    expect(Array.from(select.options).map(({ text }) => text)).toEqual(["5m", "1h", "6h", "24h", "3d", "7d", "30d"]);
+    fireEvent.change(select, { target: { value: "6" } });
+    expect(await screen.findByText("$2.35")).toBeTruthy();
+    expect(screen.queryByText("$4.68")).toBeNull();
+    fireEvent.keyDown(select, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText("Usage")).toBeNull());
+    openStatus();
+    expect(await screen.findByText("Archived usage is unavailable.")).toBeTruthy();
+    expect(screen.queryByText("$2.35")).toBeNull();
+    expect(usage.mock.calls.map(([hours]) => hours)).toEqual([24, 24, 6, 6]);
+    expect(transport.getStatsDashboard).not.toHaveBeenCalled();
+    expect(transport.putSetting).not.toHaveBeenCalled();
   });
 });
