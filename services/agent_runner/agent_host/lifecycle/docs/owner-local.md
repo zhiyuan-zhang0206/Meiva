@@ -266,9 +266,9 @@ occurrence, and a completed occurrence advances its own cursor. For a live
 round, a matching outcome and supervised exit also settle a known failure
 and advance recurrence. A failed result alone cannot settle after a crash.
 
-A migrated generated wake may carry a typed \`wake\` with a UUIDv7 target and
+A migrated generated wake may carry a typed `wake` with a UUIDv7 target and
 the reviewed message text. The stored script remains its source evidence.
-Approve that definition's \`approval_digest\`, which binds both the evidence
+Approve that definition's `approval_digest`, which binds both the evidence
 and the delivered target and text. The runner records the occurrence and
 wake intent in one transaction, then sends using its stable nominal-slot key.
 A committed target inbox receipt allows settlement. Restart can resume this
