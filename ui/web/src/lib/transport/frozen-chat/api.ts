@@ -38,7 +38,10 @@ function timelineRequest(selector?: RuntimeTimelineSelector) {
   if (selector && "before_seq" in selector) {
     return { direction: "older" as const, cursor: selector.before_seq };
   }
-  if (selector && ("around_seq" in selector || "fence_after_seq" in selector)) throw missingAction();
+  if (selector && "around_seq" in selector) {
+    return { direction: "around" as const, cursor: selector.around_seq };
+  }
+  if (selector && "fence_after_seq" in selector) throw missingAction();
   return { direction: "tail" as const, cursor: "0" };
 }
 
@@ -78,6 +81,23 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
     return readFrozenTimeline(payload);
   }
 
+  async function fetchAround(
+    agentId: number, cursor: string, head: string, signal?: AbortSignal,
+  ): Promise<FrozenChatTimelinePage> {
+    const anchor = BigInt(cursor);
+    const empty = { entries: [], next_after_id: null };
+    if (anchor > BigInt(head)) return empty;
+    const before = anchor - BigInt(1);
+    const [older, atOrAfter] = await Promise.all([
+      before > BigInt(0) ? fetchTimeline(agentId, "desc", cursor, signal) : Promise.resolve(empty),
+      fetchTimeline(agentId, "asc", before.toString(), signal),
+    ]);
+    if (atOrAfter.entries[0]?.id !== cursor || older.entries.some(({ id }) => BigInt(id) >= anchor)) {
+      throw new ApiError(502, "The archived reading position could not be verified.");
+    }
+    return { entries: [...older.entries, ...atOrAfter.entries], next_after_id: null };
+  }
+
   return {
     ...closedApi,
     async login(_username, password) {
@@ -109,16 +129,22 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
     },
     async getRuntimeTimeline(agentId, selector, signal) {
       const current = authorized();
-      const { direction, cursor, throughSeq } = timelineRequest(selector);
-      if (!(cursor === "0" || frozenId(cursor))) throw new ApiError(422, "Invalid conversation cursor.");
+      const request = timelineRequest(selector);
+      const { direction, cursor } = request;
+      if (!(frozenId(cursor) || (cursor === "0" && direction !== "around"))) {
+        throw new ApiError(422, "Invalid conversation cursor.");
+      }
       if (direction !== "tail" && !current.heads.has(agentId)) {
         const tail = await fetchTimeline(agentId, "desc", "0", signal);
         current.heads.set(agentId, tail.entries[0]?.id ?? "0");
       }
-      const page = await fetchTimeline(agentId, direction === "forward" ? "asc" : "desc", cursor, signal);
+      const page = direction === "around"
+        ? await fetchAround(agentId, cursor, current.heads.get(agentId) ?? "0", signal)
+        : await fetchTimeline(agentId, direction === "forward" ? "asc" : "desc", cursor, signal);
       if (direction === "tail") current.heads.set(agentId, page.entries[0]?.id ?? "0");
       return adapt(page, { agentId, snapshotAt: current.roster.snapshot_at, direction,
-        headSeq: current.heads.get(agentId), afterSeq: direction === "forward" ? cursor : undefined, throughSeq });
+        headSeq: current.heads.get(agentId), afterSeq: direction === "forward" ? cursor : undefined,
+        throughSeq: request.direction === "forward" ? request.throughSeq : undefined });
     },
   };
 }

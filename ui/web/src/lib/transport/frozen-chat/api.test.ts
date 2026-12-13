@@ -69,6 +69,51 @@ describe("original Chat's Node API adapter", () => {
     expect(adapt).toHaveBeenLastCalledWith({ entries: [item(older)], next_after_id: null }, expect.objectContaining({ headSeq: first, direction: "older" }));
   });
 
+  it("reads both sides of an exact older bookmark without changing the newest cursor", async () => {
+    const anchor = "9007199254740994";
+    const preceding = "9007199254740993";
+    const following = "9007199254740995";
+    const head = "9007199254741002";
+    const { api, adapt, fetch } = setup((path) => {
+      if (path.endsWith("agents")) return Promise.resolve(Response.json(roster));
+      if (path.endsWith("order=desc&after_id=0")) {
+        return Promise.resolve(Response.json({ entries: [item(head)], next_after_id: head }));
+      }
+      const entries = path.endsWith(`order=desc&after_id=${anchor}`)
+        ? [item(preceding)] : [item(anchor), item(following)];
+      return Promise.resolve(Response.json({ entries, next_after_id: null }));
+    });
+    await api.login("operator", "fixture");
+    await expect(api.getRuntimeTimeline(42, { around_seq: anchor })).rejects.toThrow("adapter reached");
+    expect(fetch.mock.calls.slice(1).map(([url]) => url)).toEqual([
+      "/api/node/chat/agents/42/timeline?order=desc&after_id=0",
+      `/api/node/chat/agents/42/timeline?order=desc&after_id=${anchor}`,
+      `/api/node/chat/agents/42/timeline?order=asc&after_id=${preceding}`,
+    ]);
+    expect(adapt).toHaveBeenLastCalledWith({ entries: [item(preceding), item(anchor), item(following)], next_after_id: null },
+      expect.objectContaining({ headSeq: head, direction: "around" }));
+  });
+
+  it("does not fetch windows for a stale bookmark past the verified tail", async () => {
+    const { api, adapt, fetch } = setup((path) => Promise.resolve(Response.json(path.endsWith("agents")
+      ? roster : { entries: [item("3")], next_after_id: null })));
+    await api.login("operator", "fixture");
+    await expect(api.getRuntimeTimeline(42, { around_seq: "0" })).rejects.toMatchObject({ status: 422 });
+    await expect(api.getRuntimeTimeline(42, { around_seq: "5" })).rejects.toThrow("adapter reached");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(adapt).toHaveBeenLastCalledWith({ entries: [], next_after_id: null }, expect.objectContaining({ headSeq: "3" }));
+  });
+
+  it("refuses an around response that does not include the requested bookmark", async () => {
+    const { api, adapt } = setup((path) => {
+      if (path.endsWith("agents")) return Promise.resolve(Response.json(roster));
+      return Promise.resolve(Response.json({ entries: [item("3")], next_after_id: null }));
+    });
+    await api.login("operator", "fixture");
+    await expect(api.getRuntimeTimeline(42, { around_seq: "1" })).rejects.toMatchObject({ status: 502 });
+    expect(adapt).not.toHaveBeenCalled();
+  });
+
   it("reports denial as a session end and refuses to provide the signed roster afterward", async () => {
     const { api, expire } = setup((path) => Promise.resolve(path.endsWith("agents") ? Response.json(roster) : new Response(null, { status: 401 })));
     await api.login("operator", "fixture");

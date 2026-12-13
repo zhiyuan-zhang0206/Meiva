@@ -32,7 +32,7 @@ export interface FrozenChatTimelinePage {
 export interface FrozenChatTimelineOptions {
   readonly agentId: number;
   readonly snapshotAt: string;
-  readonly direction: "tail" | "older" | "forward";
+  readonly direction: "tail" | "older" | "forward" | "around";
   readonly headSeq?: string;
   readonly afterSeq?: string;
   readonly throughSeq?: string;

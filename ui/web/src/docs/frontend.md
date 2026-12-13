@@ -32,8 +32,9 @@ and the same-origin `MEIVA_NODE_GATEWAY_URL` rewrite. The existing sign-in form
 accepts the local Node access token in the password field. The username can
 remain blank. The token stays in memory.
 The existing sidebar and timeline use the operator-signed conversations and
-retain the original `/?agent_id=` links. The composer keeps its disabled state
-for archived conversations. `/node` remains available as a separate console.
+retain the original `/?agent_id=` links. Reloading and signing back in restores an
+older reading bookmark through the two signed page directions. The composer keeps
+its disabled state for archived conversations. `/node` remains available as a separate console.
 
 ## Core principles
 
