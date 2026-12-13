@@ -143,7 +143,7 @@ Hosted Native stop fencing, polling and terminal stop settlement use the
 operations pool through `hosted_native_stops`. The Hosted turn driver also
 uses PostgreSQL for abort settlement and timeline boundaries. The standalone
 owner selects the Native graph for a configured and admitted
-[fresh Native prefix profile](../../agent_runner/agent_host/lifecycle/docs/owner-local.md).
+[Native prefix profile](../../agent_runner/agent_host/lifecycle/docs/owner-local.md).
 
 LangGraph can submit the root START pending writes before its asynchronous
 input checkpoint writer reaches SQLite, including during synchronous graph
@@ -174,3 +174,18 @@ The read path can be used to compare a historical checkpoint to its
 PostgreSQL source. A missing parent, unrecognized codec, malformed stored
 blob or unproven missing version still fails. Live admission requires its
 own authority and pending-work reconciliation.
+
+For live continuation, retain the raw frozen checkpoint tables and their
+proof. The offline conversion can materialize each verified absent key as
+the existing typed `empty` value in a separate writable copy. Verify the
+strict reader's resulting checkpoint tuple against the original PostgreSQL
+reader before publishing the derived data. Pin the source table inventory,
+absence-key digest, and exact idle checkpoint ID and head digest in the
+reviewed migration receipt. The head digest covers all decoded checkpoint
+state, metadata and ancestry coordinates, including reconstructed messages.
+
+Choose the actual quiesced source head. A newer row, missing ancestry, an
+active turn, pending writes, or an executable graph frontier prevents the
+first online turn. Settle uncertain effects at source before marking a cut
+runnable. A historical checkpoint that reads successfully is insufficient
+evidence of a safe live continuation.

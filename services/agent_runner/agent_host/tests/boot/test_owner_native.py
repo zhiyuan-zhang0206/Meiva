@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
@@ -21,7 +22,11 @@ from agent.graph.claim.node import claim_node
 from agent.nodes import BEFORE_TURN, CLAIM
 from agent.runtime.control import ModelInterruptedError, interruptible_model, subscribe_interrupt
 from agent.runtime.native.session import TurnCheckpoints
-from agent.runtime.native.sqlite_checkpoint import read_native_checkpoint
+from agent.runtime.native.sqlite_checkpoint import (
+    SQLiteCheckpointStore,
+    ensure_native_checkpoint_schema,
+    read_native_checkpoint,
+)
 from agent.runtime.native.sqlite_saver import SQLiteNativeSaver
 from agent.runtime.native_contract import StallTiming
 from agent.state import AgentState
@@ -57,6 +62,7 @@ from base.packages.plugin_providers import build_model_catalog
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_native import (
     OwnerNativeTurn,
+    native_import_head_digest,
     read_native_owner_reply,
 )
 from services.agent_runner.agent_host.invocation.owner_turn import (
@@ -468,3 +474,36 @@ async def test_native_process_restart_keeps_unproved_work_fenced(tmp_path: Path)
     assert await reopened.run_next(AGENT) is None
     assert reopened.read(AGENT, later) is None
     assert (tmp_path / "synthetic-effect").read_text(encoding="utf-8") == "one invocation\n"
+
+
+@pytest.mark.parametrize("state", ["idle", "active", "pending", "wrong_head"])
+def test_import_resume_requires_matching_idle_head(tmp_path: Path, state: str) -> None:
+    host = _host(tmp_path)
+    host.activate(AGENT, (signed_origin(),))
+    checkpoint = empty_checkpoint()
+    checkpoint["v"] = 3
+    checkpoint["channel_values"] = {"halted": True, "turn_active": state == "active"}
+    point = checkpoint["id"]
+    with host.local_turn_transaction(AGENT, write=True) as (conn, _):
+        ensure_native_checkpoint_schema(conn)
+        store = SQLiteCheckpointStore(conn, None)
+        saved, _ = store.write_checkpoint(
+            {"configurable": {"thread_id": "7", "checkpoint_ns": ""}},
+            checkpoint,
+            {"source": "loop", "step": 1},
+            {},
+        )
+        if state == "pending":
+            store.put_writes(saved, [("turn_active", True)], "legacy-task")
+
+    with host.local_turn_transaction(AGENT, write=False) as (conn, _):
+        if state == "idle":
+            digest = native_import_head_digest(conn, 7, point)
+            assert len(digest) == 64
+            assert native_import_head_digest(conn, 7, point) == digest
+        elif state == "wrong_head":
+            with pytest.raises(ValueError, match="verified cut"):
+                _ = native_import_head_digest(conn, 7, "different")
+        else:
+            with pytest.raises(ValueError, match="settled idle checkpoint"):
+                _ = native_import_head_digest(conn, 7, point)

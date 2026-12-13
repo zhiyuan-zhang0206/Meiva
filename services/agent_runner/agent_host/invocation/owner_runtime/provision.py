@@ -48,7 +48,9 @@ class ProvisionedNode:
     aliases: LegacyAgentAliases | None = None
 
 
-def provision(writes: OwnerLocalWrites, config: NodeConfig, *, home: Path) -> ProvisionedNode:
+def provision(
+    writes: OwnerLocalWrites, config: NodeConfig, *, home: Path, euid: int | None = None
+) -> ProvisionedNode:
     documents = tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     placements = [
         _ConfiguredPlacement(entry.agent, entry.chain(), local=True, activate=entry.activate)
@@ -76,7 +78,7 @@ def provision(writes: OwnerLocalWrites, config: NodeConfig, *, home: Path) -> Pr
             writes.observe(placement.agent, placement.chain)
             continue
         admitted, initial_session = _open_local_placement(
-            writes, trust, placement, entries[placement.agent], config, home=home
+            writes, trust, placement, entries[placement.agent], config, home=home, euid=euid
         )
         if admitted:
             active.add(placement.agent)
@@ -133,21 +135,32 @@ def _open_local_placement(
     config: NodeConfig,
     *,
     home: Path,
+    euid: int | None,
 ) -> tuple[bool, str | None]:
     with _agent_snapshot(writes, placement.agent) as conn:
         current = _stored_authority(writes, placement.agent, conn)
         if not _allows_start(trust, placement, current):
             return False, None
         try:
-            session = verify_initial_session(conn, entry, config, home=home)
+            session = verify_initial_session(
+                conn,
+                entry,
+                config,
+                home=home,
+                agent_directory=writes.node.agent_state_dir / str(placement.agent),
+                euid=euid,
+            )
         except ResumeEvidenceError as exc:
             _log.error(
-                "Agent %s stays inactive because its provider resume was refused: %s",
+                "Agent %s stays inactive because its runtime resume was refused: %s",
                 entry.agent,
                 exc,
             )
             return False, None
-        if session is not None and (current is None or current.placement.generation < 0):
+        native_import = entry.native is not None and entry.migration_receipt_sha256 is not None
+        if (native_import or session is not None) and (
+            current is None or current.placement.generation < 0
+        ):
             _log.error("Agent %s cannot resume an import without committed placement", entry.agent)
             return False, None
     if placement.chain[-1].generation == 0:

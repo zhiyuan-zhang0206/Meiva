@@ -119,17 +119,15 @@ class AgentConfig(RouteConfig):
                 self.provider_home is not None
                 or self.initial_session_id is not None
                 or self.forward_resume_registry is not None
-                or self.migration_receipt_sha256 is not None
                 or self.enable_schedules
                 or self.schedule_script_digests
                 or self.schedule_message_targets
             ):
-                raise ValueError(
-                    "Native prefix profile supports a local birth without imported state or schedules"
-                )
+                raise ValueError("Native prefix profile requires local checkpoint ownership")
             chain = self.chain()
-            if len(chain) != 1 or chain[0].kind is not LinkKind.BIRTH:
-                raise ValueError("Native prefix profile requires a signed local birth")
+            origin = LinkKind.ORIGIN if self.migration_receipt_sha256 else LinkKind.BIRTH
+            if len(chain) != 1 or chain[0].kind is not origin:
+                raise ValueError("Native prefix profile requires its signed birth or pinned import")
         elif self.native is not None:
             raise ValueError("Native launch configuration requires the Meiva harness")
         return self

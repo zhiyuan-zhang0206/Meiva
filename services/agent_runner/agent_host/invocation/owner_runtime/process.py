@@ -194,7 +194,7 @@ async def serve_owner(
         lambda _: {},
     )
     writes = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
-    provisioned = await asyncio.to_thread(provision, writes, config, home=home)
+    provisioned = await asyncio.to_thread(provision, writes, config, home=home, euid=process.euid)
     active.update(provisioned.local_agents)
     harness_configs = _harness_configs(process, home, provisioned)
     async with AsyncExitStack() as serving:

@@ -74,7 +74,7 @@ active roster until the session is verified against the Agent's own binding.
 interrupt stops new admission and lets current work settle. A forced stop may
 leave a turn in reconciliation after restart.
 
-### Fresh Native prefix profile
+### Native prefix profile
 
 For a new Agent with a signed local `BIRTH` and an existing workspace, select
 `harness: "meiva"`, a registered chat model in `model`, and this additional entry.
@@ -95,11 +95,22 @@ Agent workspace under the Node account.
 
 This profile accepts text chat, runs `execute_code` in a local subprocess, and
 commits prefix replies and cancellation evidence through SQLite. Node gateway
-reads expose committed replies. The profile requires a fresh local birth.
-Imported checkpoints, plugin state, live SSE, SDK-side delivery, open questions,
-Agent schedules, heartbeat, and central usage accounting require separate
-owner-local implementations. The profile disables SDK modules that depend on
-cluster or legacy workspace authority.
+reads expose committed replies. Plugin state, live SSE, SDK-side delivery,
+open questions, Agent schedules, heartbeat, and central usage accounting
+require separate owner-local implementations. The profile disables SDK
+modules that depend on cluster or legacy workspace authority.
+
+For an imported Agent, configure its signed local `ORIGIN`, the original
+numeric thread, and `migration_receipt_sha256`. The pinned migration receipt
+must include `native_resume.checkpoint_id`, `native_resume.head_sha256`,
+`native_resume.source_inventory_sha256`, and
+`native_resume.absence_keys_sha256`. Prepare these from the frozen import
+and its reviewed [checkpoint evidence](../../../../docs/agent_runner_side/checkpoint-writes.md).
+The Node checks the receipt against its committed placement, scope and
+original alias. The first turn requires the exact latest strict checkpoint,
+an idle graph with no pending writes, and an empty executable frontier.
+After the first local turn, cold startup also checks its committed Native
+checkpoint evidence.
 
 Start from the selected checkout and pass the node home explicitly.
 

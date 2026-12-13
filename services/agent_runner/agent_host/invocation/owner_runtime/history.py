@@ -26,6 +26,15 @@ _MAX_RECEIPT_BYTES = 1024 * 1024
 class HistoryEvidenceUnavailableError(RuntimeError): ...
 
 
+class _NativeResume(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    checkpoint_id: Annotated[str, Field(min_length=1, max_length=256, pattern=r"^\S+$")]
+    head_sha256: HexKey
+    source_inventory_sha256: HexKey
+    absence_keys_sha256: HexKey
+
+
 class _Receipt(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
@@ -37,6 +46,7 @@ class _Receipt(BaseModel):
     scope_sha256: HexKey
     origin_sha256: HexKey
     source_counts: dict[str, Annotated[int, Field(ge=0)]]
+    native_resume: _NativeResume | None = None
 
 
 class _SourcePublication(BaseModel):
@@ -116,6 +126,24 @@ def read_verified_import(
         raise HistoryEvidenceUnavailableError(
             "imported publication history proof is unavailable"
         ) from exc
+
+
+def verified_native_import_checkpoint(
+    conn: Connection,
+    directory: Path,
+    agent: UUID,
+    chain: Sequence[PlacementLink],
+    digest: str,
+    *,
+    thread_id: int,
+    euid: int,
+) -> tuple[str, str]:
+    receipt = _verified_receipt(
+        conn, directory / "migration-receipt.json", agent, chain, digest, euid=euid
+    )
+    if receipt.alias != thread_id or receipt.native_resume is None:
+        raise ValueError("Migration receipt has no verified Native checkpoint for this thread")
+    return receipt.native_resume.checkpoint_id, receipt.native_resume.head_sha256
 
 
 def _read_receipt(path: Path, *, euid: int) -> bytes:

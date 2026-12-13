@@ -102,6 +102,7 @@ class NativeGraph:
     catalog: ModelCatalog
     llm: BaseChatModel
     rng: random.Random
+    imported: bool = False
 
     async def execute(
         self,
@@ -151,13 +152,18 @@ class NativeGraph:
             event_publisher=events,
         )
         graph = build_graph(saver, EMPTY, parent=self.parent, rng=self.rng)
-        session = TurnCheckpoints(saver, graph, _GraphHooks()).session(
+        hooks = _GraphHooks()
+        session = TurnCheckpoints(saver, graph, hooks).session(
             self.thread_id,
             ctx,
             StallTiming(min(timeout_s, 1.0), timeout_s, CANCEL_UNWIND_TIMEOUT_S),
             stops=binding.stop_authority(),
         )
         try:
+            if self.imported and request.previous is None:
+                boundary = await graph.aget_state(hooks.configure(self.thread_id, ctx))
+                if boundary.next:
+                    raise ValueError("Native import still has executable tasks at its head")
             await session.start()
             async with aclosing(session.updates()) as updates:
                 _ = await session.submit(binding.turn)
@@ -238,5 +244,6 @@ def native_graphs(
             catalog,
             llm,
             rng,
+            imported=entry.migration_receipt_sha256 is not None,
         )
     return graphs
