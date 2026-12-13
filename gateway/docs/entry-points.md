@@ -92,7 +92,7 @@ about every future framework version.
 ## Owner-local Node gateway
 
 The Node gateway serves one running owner-local agent host over loopback HTTP.
-Its roster contains locally owned UUIDv7 agents. The gateway passes message
+Its roster contains locally owned UUIDv7 agents and also lists configured local read-only imports when present. The gateway passes message
 admission and conversation reads to that host and opens no PostgreSQL pool,
 Redis client, or agent SQLite connection.
 

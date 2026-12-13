@@ -13,6 +13,7 @@ import { systemHttpTransport } from "@/lib/transport/system-transport";
 
 import { createNodeClient, NodeRequestError, type NodeClient } from "./api";
 import { NodeConversation } from "./conversation";
+import { NodeHistory } from "./history";
 
 export default function NodePage() {
   const t = useTranslations("node");
@@ -84,21 +85,30 @@ function NodeRoster({ client }: { readonly client: NodeClient }) {
   }
 
   const agents = roster.data.agents;
-  const agent = agents.find((entry) => entry.agent === selected) ?? agents.at(0);
-  if (!agent) return <p role="status">{t("emptyRoster")}</p>;
+  const archived = roster.data.archived_agents;
+  const archive = archived.find((agent) => agent === selected);
+  const agent = archive === undefined ? agents.find((entry) => entry.agent === selected) ?? agents.at(0) : undefined;
+  const selectedAgent = agent?.agent ?? archive ?? archived.at(0);
+  if (!selectedAgent) return <p role="status">{t("emptyRoster")}</p>;
 
   return (
     <>
       <div className={cn("gap-2", FLEX, FLEX_COL, MIN_W_0)}>
         <label htmlFor="node-agent" className="text-sm font-medium">{t("agent")}</label>
-        <NativeSelect id="node-agent" value={agent.agent} onChange={(event) => setSelected(event.currentTarget.value)}>
+        <NativeSelect id="node-agent" value={selectedAgent} onChange={(event) => setSelected(event.currentTarget.value)}>
           {agents.map((entry) => (
             <option key={entry.agent} value={entry.agent}>{entry.agent}</option>
           ))}
+          {archived.map((id) => (
+            <option key={id} value={id}>{t("archivedAgent", { id })}</option>
+          ))}
         </NativeSelect>
-        <p className="text-sm text-muted-foreground">{t("owner", { node: agent.node, generation: agent.generation })}</p>
+        {agent && (
+          <p className="text-sm text-muted-foreground">{t("owner", { node: agent.node, generation: agent.generation })}</p>
+        )}
       </div>
-      <NodeConversation agent={agent.agent} client={client} />
+      {agent && <NodeConversation agent={agent.agent} client={client} />}
+      <NodeHistory key={selectedAgent} agent={selectedAgent} client={client} archive={agent === undefined} />
     </>
   );
 }

@@ -114,6 +114,19 @@ def create_app(owner_url: str, *, gateway_token: str, owner_token: str) -> FastA
             payload["limit"] = limit
         return await call_owner("timeline", payload)
 
+    @router.get("/{agent}/history")
+    async def history(
+        agent: UUID7,
+        after_id: str | None = None,
+        limit: int | None = None,
+    ) -> Response:
+        payload: dict[str, object] = {"agent": str(agent)}
+        if after_id is not None:
+            payload["after_id"] = after_id
+        if limit is not None:
+            payload["limit"] = limit
+        return await call_owner("history", payload)
+
     @router.post("/{agent}/inbox")
     async def inbox(agent: UUID7, submission: InboxSubmission) -> Response:
         return await call_owner(

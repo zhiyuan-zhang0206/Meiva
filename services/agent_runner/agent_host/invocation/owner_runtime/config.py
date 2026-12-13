@@ -54,6 +54,7 @@ class AgentConfig(RouteConfig):
     claude_config_dir: Path | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
     initial_session_id: str | None = None
+    migration_receipt_sha256: HexKey | None = None
     enable_schedules: bool = False
     schedule_script_digests: dict[ScheduleID, HexKey] = Field(default_factory=dict)
 
@@ -121,6 +122,13 @@ class NodeConfig(StrictJSON):
             if agent.activate:
                 _ = self.provider_for(agent)
         return self
+
+    def history_receipts(self) -> dict[UUID, str]:
+        return {
+            entry.agent: entry.migration_receipt_sha256
+            for entry in self.agents
+            if entry.migration_receipt_sha256 is not None
+        }
 
     def provider_for(self, agent: AgentConfig) -> tuple[Path, Path]:
         if agent.harness is Harness.CODEX:

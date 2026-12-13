@@ -59,6 +59,7 @@ class OwnerProcess:
     darwin: bool
     clock: Clock
     schedules: ScheduleLaunch
+    euid: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,7 +133,9 @@ async def serve_owner(
         peer = await _start_peer(serving, config.peer, provisioned.trust, writes, home)
         delivery = None if peer is None else peer.delivery
         provider_roster = {agent: entry.harness for agent, entry in harness_configs.items()}
-        local_routes = LocalRoutes(writes, turns, provider_roster, operator)
+        local_routes = LocalRoutes(
+            writes, turns, provider_roster, operator, config.history_receipts(), process.euid
+        )
         server = await start_health_server(
             "agent_host",
             config.port,

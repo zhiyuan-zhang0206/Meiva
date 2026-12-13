@@ -121,10 +121,26 @@ The Node gateway uses this token on its internal requests.
 
 | Route | Fields | Committed result |
 | --- | --- | --- |
-| `/owner-local/roster` | Empty object | Active Agent UUIDs, owning node and placement generation |
+| `/owner-local/roster` | Empty object | Active Agent UUIDs, owning node and placement generation, plus any configured local archive UUIDs |
 | `/owner-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/owner-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
 | `/owner-local/timeline` | `agent`, optional `after_id` and `limit` | Received input, status and verified reply, with a next cursor |
+
+For an offline import, place its reviewed reconciled receipt at
+\`state/agents/<agent>/migration-receipt.json\` within the Node home. Use a private
+regular file owned by the service account and pin its SHA-256 as
+\`migration_receipt_sha256\` in the local Agent configuration. The history reader
+checks the receipt against the Agent's committed import and signed placement.
+Keep the receipt and pin with the Agent when provisioning the next owner.
+
+The local \`/owner-local/history\` POST accepts \`agent\`, an optional decimal
+string \`after_id\` and an optional integer \`limit\`. It returns the imported
+publication IDs, timestamps, available inline text and seen flags, with
+\`next_after_id\` when another page exists. It reads the reconciled publication
+ledger and its import audit in a read-only snapshot. Publications whose provider
+body is unavailable retain their IDs. Opening history leaves the seen cursor
+and inbox untouched. A locally owned Agent configured with \`activate: false\`
+can serve history with its receipt and cannot accept new operator messages.
 
 Re-submit the same operation key and content after a lost response to obtain
 the original receipt. Reusing the key for different content returns HTTP 409.

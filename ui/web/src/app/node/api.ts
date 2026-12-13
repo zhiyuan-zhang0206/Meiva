@@ -25,6 +25,20 @@ interface TurnPage {
 
 interface Roster {
   readonly agents: NodeAgent[];
+  readonly archived_agents: string[];
+}
+
+export interface NodeHistoryEntry {
+  readonly publication_id: string;
+  readonly created_at: string;
+  readonly content: string | null;
+  readonly reply_unavailable: boolean;
+  readonly seen: boolean;
+}
+
+interface HistoryPage {
+  readonly entries: NodeHistoryEntry[];
+  readonly next_after_id: string | null;
 }
 
 export interface PendingMessage {
@@ -63,7 +77,11 @@ function parseRoster(value: unknown): Roster {
   if (!isObject(value) || !Array.isArray(value.agents) || !value.agents.every(isNodeAgent)) {
     throw new Error("Invalid node agent roster");
   }
-  return { agents: value.agents };
+  const archived: unknown = value.archived_agents ?? [];
+  if (!Array.isArray(archived) || !archived.every((agent: unknown) => typeof agent === "string")) {
+    throw new Error("Invalid node archive roster");
+  }
+  return { agents: value.agents, archived_agents: archived };
 }
 
 function parseTimeline(value: unknown): TurnPage {
@@ -74,6 +92,28 @@ function parseTimeline(value: unknown): TurnPage {
     (value.next_after_id !== null && typeof value.next_after_id !== "number")
   ) {
     throw new Error("Invalid node timeline page");
+  }
+  return { entries: value.entries, next_after_id: value.next_after_id };
+}
+
+function isPublicationId(value: unknown): value is string {
+  return typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value) &&
+    (value.length < 19 || value <= "9223372036854775807");
+}
+
+function isHistoryEntry(value: unknown): value is NodeHistoryEntry {
+  return isObject(value) && isPublicationId(value.publication_id) &&
+    typeof value.created_at === "string" && Number.isFinite(Date.parse(value.created_at)) &&
+    (typeof value.content === "string" || value.content === null) &&
+    typeof value.reply_unavailable === "boolean" && typeof value.seen === "boolean";
+}
+
+function parseHistory(value: unknown): HistoryPage {
+  if (
+    !isObject(value) || !Array.isArray(value.entries) || !value.entries.every(isHistoryEntry) ||
+    (value.next_after_id !== null && !isPublicationId(value.next_after_id))
+  ) {
+    throw new Error("Invalid node history page");
   }
   return { entries: value.entries, next_after_id: value.next_after_id };
 }
@@ -101,6 +141,10 @@ export function createNodeClient(token: string, transport: Pick<HttpTransport, "
     timeline: async (agent: string, afterId: number, signal: AbortSignal) => {
       const query = new URLSearchParams({ after_id: String(afterId) });
       return parseTimeline(await request(`agents/${encodeURIComponent(agent)}/timeline?${query}`, signal));
+    },
+    history: async (agent: string, afterId: string, signal: AbortSignal) => {
+      const query = new URLSearchParams({ after_id: afterId });
+      return parseHistory(await request(`agents/${encodeURIComponent(agent)}/history?${query}`, signal));
     },
     send: async (message: PendingMessage) => {
       const { agent, operation_key, content } = message;

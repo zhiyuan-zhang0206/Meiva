@@ -35,7 +35,7 @@ describe("Node gateway wire contract", () => {
     const { client, requests } = wire(Response.json(roster), Response.json(page));
     const signal = new AbortController().signal;
 
-    await expect(client.roster(signal)).resolves.toEqual(roster);
+    await expect(client.roster(signal)).resolves.toEqual({ ...roster, archived_agents: [] });
     await expect(client.timeline(agent.agent, 13, signal)).resolves.toEqual(page);
 
     expect(requests.map(({ path, init }) => [path, init.method, init.body, init.headers])).toEqual([
@@ -43,6 +43,27 @@ describe("Node gateway wire contract", () => {
       [`/api/node/agents/${agent.agent}/timeline?after_id=13`, "GET", undefined, { Authorization: authorization }],
     ]);
     expect(requests.map(({ init }) => init.signal)).toEqual([signal, signal]);
+  });
+
+  it("reads archived UUIDs and preserves publication cursors above the JavaScript integer range", async () => {
+    const publication_id = "9007199254740993";
+    const roster = { agents: [], archived_agents: [agent.agent] };
+    const page = {
+      entries: [{
+        publication_id, created_at: "2026-09-01T00:00:00Z", content: null,
+        reply_unavailable: true, seen: false,
+      }],
+      next_after_id: publication_id,
+    };
+    const { client, requests } = wire(Response.json(roster), Response.json(page));
+    const signal = new AbortController().signal;
+
+    await expect(client.roster(signal)).resolves.toEqual(roster);
+    await expect(client.history(agent.agent, publication_id, signal)).resolves.toEqual(page);
+    expect(requests[1]).toMatchObject({
+      path: `/api/node/agents/${agent.agent}/history?after_id=9007199254740993`,
+      init: { method: "GET", headers: { Authorization: authorization }, cache: "no-store", signal },
+    });
   });
 
   it("rejects malformed directory and timeline responses", async () => {

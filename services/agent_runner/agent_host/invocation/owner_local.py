@@ -486,6 +486,24 @@ class OwnerLocalWrites:
                 self._require_local_head(state)
                 yield conn, state
 
+    @contextmanager
+    def local_history_snapshot(
+        self, agent: UUID
+    ) -> Generator[tuple[Connection, Path, tuple[PlacementLink, ...]]]:
+        database = self._agent_database(agent)
+        with self.node.commit_gate:
+            with read_transaction(
+                self.node.node_database, timeout_s=self.node.timeout_s
+            ) as node_db:
+                _ = self._committed_trust(node_db)
+            if not database.is_file():
+                raise NotCurrentOwnerError(f"no committed placement for agent {agent}")
+            with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
+                state, chain = self._authority(agent).read_placement_evidence(conn)
+                if not chain or state.placement.owner_node != self.node.local_node:
+                    raise NotCurrentOwnerError(f"agent {agent} is owned by another node")
+                yield conn, database.parent, chain
+
     def accept_peer(self, target: UUID, envelope: PeerRequest, body: bytes) -> DeliveryResult:
         with self.node.commit_gate:
             trust = self._read_trust()
