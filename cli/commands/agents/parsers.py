@@ -152,6 +152,7 @@ class _SendOptions:
     tail_file: str | None
     completion: bool
     client_message_id: str | None
+    new_operation: bool
 
 
 @dataclass(frozen=True)
@@ -274,6 +275,9 @@ def h_agents_send(args: argparse.Namespace) -> int:
     from cli.database.runtime import runtime_of
 
     opts = options(args, _SendOptions)
+    if opts.new_operation:
+        print("meiva: --new-operation requires --node-config", file=sys.stderr)
+        return 2
     runtime = runtime_of(args)
     try:
         return cmd_agents_send(
@@ -537,13 +541,19 @@ def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         action="store_true",
         help="mark this shell/watcher send as a platform completion (the agent's notice policy applies)",
     )
-    agents_send_p.add_argument(
+    operation = agents_send_p.add_mutually_exclusive_group()
+    _ = operation.add_argument(
         "--client-message-id",
         default=None,
         type=_validated_operation_key,
         help="caller-owned key naming one message: repeating it with the same --source, "
         "target and text reports the original delivery instead of sending twice "
         "(another sender reusing it is another message)",
+    )
+    _ = operation.add_argument(
+        "--new-operation",
+        action="store_true",
+        help="create a new Node message operation and print its retry key before submission",
     )
     agents_send_p.set_defaults(func=h_agents_send)
 

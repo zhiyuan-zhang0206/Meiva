@@ -341,7 +341,11 @@ def _node_command_args(
     argv: list[str], retained_children: list[subprocess.Popen[bytes]] | None
 ) -> argparse.Namespace | None:
     if len(argv) >= 2 and argv[0] == "agents" and argv[1].partition("=")[0] == "--node-config":
-        return parse_command_args(argv, retained_children=retained_children)
+        from uuid import uuid4
+
+        args = parse_command_args(argv, retained_children=retained_children)
+        args.node_operation_id = uuid4() if getattr(args, "new_operation", False) else None
+        return args
     return None
 
 

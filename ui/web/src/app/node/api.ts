@@ -149,7 +149,10 @@ export function createNodeClient(token: string, transport: Pick<HttpTransport, "
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     });
-    if (!response.ok) throw new NodeRequestError(response.status);
+    if (!response.ok) {
+      const error: unknown = response.status === 409 ? await response.json().catch(() => null) : null;
+      throw new NodeRequestError(response.status, isObject(error) && error.code === "legacy_operation_fenced");
+    }
     return response.json();
   }
 
@@ -200,11 +203,11 @@ export function createNodeClient(token: string, transport: Pick<HttpTransport, "
 export type NodeClient = ReturnType<typeof createNodeClient>;
 
 export function prepareMessage(agent: string, content: string): PendingMessage {
-  return { agent, content, operation_key: newOperationKey() };
+  return { agent, content, operation_key: `node-send-v1:${newOperationKey()}` };
 }
 
 export class NodeRequestError extends Error {
-  constructor(readonly status: number) {
+  constructor(readonly status: number, readonly legacyOperationFenced = false) {
     super(`Node request failed (${status})`);
   }
 }

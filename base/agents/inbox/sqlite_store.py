@@ -7,10 +7,16 @@ from uuid import UUID
 from base.agents.inbox.owner_write import (
     DeliveryReceipt,
     InboundRequest,
+    LegacyOperatorRetryError,
     OperationKey,
     OriginPrincipal,
     inbox_operation_id,
     request_digest,
+)
+from base.api_contracts.idempotency import (
+    NODE_SEND_OPERATION_PREFIX,
+    chat_message_key,
+    scoped_chat_message_key,
 )
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
@@ -79,6 +85,7 @@ def read_receipt(
 def insert_inbound(
     conn: Connection, request: InboundRequest, *, generation: int, digest: str
 ) -> DeliveryReceipt:
+    _require_new_migrated_operator_chat(conn, request)
     operation_id = inbox_operation_id(request.agent, request.principal, request.operation_key)
     query = conn.execute(
         """
@@ -118,6 +125,55 @@ def insert_inbound(
         ),
     )
     return receipt
+
+
+def _require_new_migrated_operator_chat(conn: Connection, request: InboundRequest) -> None:
+    if request.kind != "chat" or not request.principal.value.startswith("operator:"):
+        return
+    if (
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'legacy_offline_scope'"
+        ).fetchone()
+        is None
+    ):
+        return
+    key = request.operation_key.value
+    _require_node_send_key(key)
+    alias_rows = conn.execute(
+        "SELECT json_extract(source_json, '$.id') FROM legacy_offline_facts "
+        "WHERE source_table = 'agents' LIMIT 2"
+    ).fetchall()
+    match object_of(lambda: alias_rows):
+        case [(int() as alias,)] if alias > 0:
+            pass
+        case _:
+            raise LegacyOperatorRetryError("migrated operator chat lacks a frozen source identity")
+    stored = (
+        key,
+        chat_message_key(key),
+        chat_message_key(scoped_chat_message_key("user", alias, key)),
+    )
+    if (
+        conn.execute(
+            "SELECT 1 FROM legacy_offline_facts WHERE source_table = 'inbound_messages' "
+            "AND json_extract(source_json, '$.client_message_id') IN (?, ?, ?) LIMIT 1",
+            stored,
+        ).fetchone()
+        is not None
+    ):
+        raise LegacyOperatorRetryError("operation key is already retained in legacy history")
+
+
+def _require_node_send_key(key: str) -> None:
+    candidate = key.removeprefix(NODE_SEND_OPERATION_PREFIX)
+    try:
+        identifier = UUID(candidate)
+    except ValueError as exc:
+        raise LegacyOperatorRetryError(
+            "migrated operator chat requires a new Node operation key"
+        ) from exc
+    if identifier.version != 4 or key != f"{NODE_SEND_OPERATION_PREFIX}{identifier}":
+        raise LegacyOperatorRetryError("migrated operator chat requires a new Node operation key")
 
 
 @dataclass(frozen=True, slots=True)

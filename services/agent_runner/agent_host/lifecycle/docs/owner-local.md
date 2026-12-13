@@ -211,6 +211,18 @@ The loopback owner inbox attributes its authenticated operator to the stable
 `operator:{cluster}` principal. This preserves the inbox operation key and its
 receipt when a retry reaches another node serving the same cluster operator.
 
+The offline converter's `legacy_offline_scope` identifies a migrated inbox.
+An operator creating a new chat there must supply a fresh
+`node-send-v1:<uuid4>` operation key. The Node page creates this key only for a
+new message. It retains the key and a digest in the current tab until the owner
+confirms delivery. Re-enter the original text after reloading this tab. The
+page does not store the bearer or message text. The Node CLI accepts
+`--new-operation` for a new message and prints its key before submitting. Retry
+with `--client-message-id` and the same text. Existing Node receipts remain
+readable under their original keys. An unversioned key without a Node receipt
+or an exact hit in the frozen legacy key archive returns HTTP 409 before
+admission. Preserve original legacy operation identities for reconciliation.
+
 
 ### Verified imported provider replies
 

@@ -15,11 +15,13 @@ from uuid import UUID
 import httpx
 from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.host.boundary.options import options
 from base.host.net.auth import bearer_header
 
 _AGENTS = "/api/node/agents"
+_NODE_ERROR = TypeAdapter(dict[str, object])
 
 
 class _Config(BaseModel):
@@ -112,6 +114,7 @@ class _SendOptions:
     tail_file: str | None
     completion: bool
     client_message_id: str | None
+    node_operation_id: UUID | None
 
 
 def _open_client(config: _Config) -> httpx.Client:
@@ -193,13 +196,23 @@ def _timeline(client: httpx.Client, config: _Config, opts: _TimelineOptions) -> 
 def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
     if opts.source != "user" or opts.tail_file is not None or opts.completion:
         raise ValueError("Node sends support --source user for operator chat")
-    if opts.client_message_id is None:
-        raise ValueError("Node sends require --client-message-id for an exact retry")
     key = opts.client_message_id
+    if opts.node_operation_id is not None:
+        key = f"{NODE_SEND_OPERATION_PREFIX}{opts.node_operation_id}"
+        print(f"meiva agents: retry with --client-message-id {key}", file=sys.stderr, flush=True)
+    if key is None:
+        raise ValueError(
+            "supply --new-operation for a new Node chat or --client-message-id to retry"
+        )
     agent = config.agent(client, opts.agent_id)
     response = client.post(
         f"{_AGENTS}/{agent}/inbox", json={"operation_key": key, "content": opts.content}
-    ).raise_for_status()
+    )
+    if response.status_code == 409:
+        error = _NODE_ERROR.validate_json(response.content)
+        if error.get("code") == "legacy_operation_fenced":
+            raise ValueError("legacy operation requires reconciliation; keep its original key")
+    _ = response.raise_for_status()
     receipt = _RECEIPT.validate_json(response.content, strict=True)
     if receipt["agent"] != str(agent) or receipt["operation_key"] != key:
         raise ValueError("Node gateway returned a receipt for another operation")

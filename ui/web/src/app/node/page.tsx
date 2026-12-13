@@ -14,11 +14,16 @@ import { systemHttpTransport } from "@/lib/transport/system-transport";
 import { createNodeClient, NodeRequestError, type NodeClient } from "./api";
 import { NodeConversation } from "./conversation";
 import { NodeHistory } from "./history";
+import type { PendingSendIO } from "./pending-send";
+
+function browserSendJournal(): PendingSendIO | null {
+  try { return { storage: window.sessionStorage, subtle: crypto.subtle }; } catch { return null; }
+}
 
 export default function NodePage() {
   const t = useTranslations("node");
   const [token, setToken] = useState("");
-  const [session, setSession] = useState<{ client: NodeClient; queries: QueryClient }>();
+  const [session, setSession] = useState<{ client: NodeClient; queries: QueryClient; journalIO: PendingSendIO | null }>();
 
   function connect(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -26,6 +31,7 @@ export default function NodePage() {
     setSession({
       client: createNodeClient(token.trim(), systemHttpTransport()),
       queries: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+      journalIO: browserSendJournal(),
     });
     setToken("");
   }
@@ -45,7 +51,7 @@ export default function NodePage() {
       </header>
       {session ? (
         <QueryClientProvider client={session.queries}>
-          <NodeRoster client={session.client} />
+          <NodeRoster client={session.client} journalIO={session.journalIO} />
         </QueryClientProvider>
       ) : (
         <form className={cn("max-w-sm items-start gap-3", FLEX, FLEX_COL)} autoComplete="off" onSubmit={connect}>
@@ -65,7 +71,7 @@ export default function NodePage() {
   );
 }
 
-function NodeRoster({ client }: { readonly client: NodeClient }) {
+function NodeRoster({ client, journalIO }: { readonly client: NodeClient; readonly journalIO: PendingSendIO | null }) {
   const t = useTranslations("node");
   const [selected, setSelected] = useState("");
   const roster = useQuery({
@@ -107,7 +113,7 @@ function NodeRoster({ client }: { readonly client: NodeClient }) {
           <p className="text-sm text-muted-foreground">{t("owner", { node: agent.node, generation: agent.generation })}</p>
         )}
       </div>
-      {agent && <NodeConversation agent={agent.agent} client={client} />}
+      {agent && <NodeConversation agent={agent.agent} client={client} journalIO={journalIO} />}
       <NodeHistory key={selectedAgent} agent={selectedAgent} client={client} archive={agent === undefined} />
     </>
   );

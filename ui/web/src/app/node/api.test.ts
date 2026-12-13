@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { createNodeClient } from "./api";
+import { createNodeClient, prepareMessage } from "./api";
+import { hashPendingContent, loadPendingSends, storePendingSends } from "./pending-send";
 
 const agent = {
   agent: "0190a000-0000-7000-8000-000000000001",
@@ -10,6 +11,30 @@ const agent = {
 };
 const message = { agent: agent.agent, operation_key: "once", content: "Keep this message" };
 const authorization = "Bearer browser-test-token";
+
+it("creates a distinct Node operation identity for each new message", () => {
+  const first = prepareMessage(agent.agent, message.content);
+  const second = prepareMessage(agent.agent, message.content);
+  expect(first).toMatchObject({ agent: agent.agent, content: message.content });
+  expect(first.operation_key).toMatch(
+    /^node-send-v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+  expect(second.operation_key).not.toBe(first.operation_key);
+});
+
+it("restores the exact retry identity after a reload using only its key and digest", async () => {
+  const original = prepareMessage(agent.agent, message.content);
+  let stored = "";
+  const digest = await hashPendingContent(crypto.subtle, original.operation_key, original.content);
+  storePendingSends({ setItem: (_key, value) => { stored = value; } }, new Map([
+    [original.agent, { key: original.operation_key, digest }],
+  ]));
+  expect(stored).not.toContain(original.content);
+  expect(stored).not.toContain(authorization);
+  const journal = loadPendingSends({ getItem: () => stored });
+  expect(journal.get(original.agent)).toEqual({ key: original.operation_key, digest });
+  expect(await hashPendingContent(crypto.subtle, original.operation_key, "changed text")).not.toBe(digest);
+});
 
 function wire(...answers: Response[]) {
   const requests: { path: string; init: RequestInit }[] = [];

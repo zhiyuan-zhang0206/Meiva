@@ -12,6 +12,7 @@ from base.agents.inbox.owner_write import (
     AgentFrozenError,
     DeliveryReceipt,
     InboundRequest,
+    LegacyOperatorRetryError,
     NotCurrentOwnerError,
     OperationKey,
     OperationKeyConflictError,
@@ -118,6 +119,14 @@ def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
             return _json(404, {"error": "turn has not been claimed"})
         except OwnerTurnGenerationMismatchError:
             return _json(409, {"error": "turn placement generation has changed"})
+        except LegacyOperatorRetryError:
+            return _json(
+                409,
+                {
+                    "error": "legacy operator operation is fenced for reconciliation",
+                    "code": "legacy_operation_fenced",
+                },
+            )
         except OperationKeyConflictError:
             return _json(409, {"error": "operation key identifies another message"})
         except ValueError:

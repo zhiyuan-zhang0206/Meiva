@@ -18,6 +18,7 @@ __all__ = [
     "DeliveryResult",
     "InboundRequest",
     "Insert",
+    "LegacyOperatorRetryError",
     "NotCurrentOwnerError",
     "OperationKey",
     "OperationKeyConflictError",
@@ -125,6 +126,9 @@ class DeliveryResult:
 
 
 class OperationKeyConflictError(ValueError): ...
+
+
+class LegacyOperatorRetryError(OperationKeyConflictError): ...
 
 
 class StaleOwnerRouteError(RuntimeError):

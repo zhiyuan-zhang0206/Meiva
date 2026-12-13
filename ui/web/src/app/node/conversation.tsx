@@ -2,27 +2,33 @@
 
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useState, type SubmitEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
 
-import { prepareMessage, type CancelTurn, type NodeClient, type NodeTurn, type PendingMessage } from "./api";
+import { NodeRequestError, prepareMessage, type CancelTurn, type NodeClient, type NodeTurn } from "./api";
+import { hashPendingContent, loadPendingSends, storePendingSends, type PendingSend, type PendingSendIO } from "./pending-send";
 
 interface ConversationProps {
   readonly agent: string;
   readonly client: NodeClient;
+  readonly journalIO: PendingSendIO | null;
 }
 
-export function NodeConversation({ agent, client }: ConversationProps) {
+export function NodeConversation({ agent, client, journalIO }: ConversationProps) {
   const t = useTranslations("node");
   const queryClient = useQueryClient();
   const [drafts, setDrafts] = useState(() => new Map<string, string>());
-  const [pending, setPending] = useState(() => new Map<string, PendingMessage>());
+  const [pending, setPending] = useState<Map<string, PendingSend> | null>(() => {
+    try { return journalIO ? loadPendingSends(journalIO.storage) : null; } catch { return null; }
+  });
+  const preparing = useRef(false);
+  const [issue, setIssue] = useState<"sendJournalUnavailable" | "retryTextMismatch" | null>(null);
   const draft = drafts.get(agent) ?? "";
-  const attempt = pending.get(agent);
+  const attempt = pending?.get(agent);
   const timeline = useInfiniteQuery({
     queryKey: ["node", "timeline", agent],
     queryFn: ({ pageParam, signal }) => client.timeline(agent, pageParam, signal),
@@ -33,24 +39,52 @@ export function NodeConversation({ agent, client }: ConversationProps) {
   const send = useMutation({
     mutationFn: client.send,
     onSuccess: (_, message) => {
-      setPending((previous) => {
-        const remaining = new Map(previous);
-        remaining.delete(message.agent);
-        return remaining;
-      });
-      setDrafts((previous) => new Map(previous).set(message.agent, ""));
+      if (!journalIO) return;
+      try {
+        const remaining = loadPendingSends(journalIO.storage);
+        if (remaining.get(message.agent)?.key === message.operation_key) {
+          remaining.delete(message.agent);
+          storePendingSends(journalIO.storage, remaining);
+        }
+        setPending(remaining);
+        setDrafts((previous) => new Map(previous).set(message.agent, ""));
+      } catch {
+        setIssue("sendJournalUnavailable");
+      }
       return queryClient.invalidateQueries({ queryKey: ["node", "timeline", message.agent] });
     },
   });
   const failure = send.isError && send.variables.agent === agent;
+  const fenced = send.error instanceof NodeRequestError && send.error.legacyOperationFenced;
   const entries = timeline.data?.pages.flatMap((page) => page.entries) ?? [];
+
+  async function sendWithJournal() {
+    if (!journalIO || preparing.current || send.isPending || pending === null || !draft.trim()) return;
+    preparing.current = true;
+    setIssue(null);
+    try {
+      const message = attempt ? { agent, content: draft, operation_key: attempt.key } : prepareMessage(agent, draft);
+      const digest = await hashPendingContent(journalIO.subtle, message.operation_key, draft);
+      if (attempt && digest !== attempt.digest) {
+        setIssue("retryTextMismatch");
+        return;
+      }
+      if (!attempt) {
+        const journal = new Map(pending).set(agent, { key: message.operation_key, digest });
+        storePendingSends(journalIO.storage, journal);
+        setPending(journal);
+      }
+      await send.mutateAsync(message).catch(() => undefined);
+    } catch {
+      setIssue("sendJournalUnavailable");
+    } finally {
+      preparing.current = false;
+    }
+  }
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (send.isPending || !draft.trim()) return;
-    const message = attempt ?? prepareMessage(agent, draft);
-    setPending((previous) => new Map(previous).set(agent, message));
-    send.mutate(message);
+    void sendWithJournal();
   }
 
   return (
@@ -81,14 +115,16 @@ export function NodeConversation({ agent, client }: ConversationProps) {
           className="min-h-20"
           maxLength={8_000}
           value={draft}
-          readOnly={Boolean(attempt)}
+          readOnly={send.isPending}
           onChange={(event) => {
             const content = event.currentTarget.value;
             setDrafts((previous) => new Map(previous).set(agent, content));
           }}
         />
-        {failure && <p role="alert" className="text-sm text-destructive">{t("sendUnconfirmed")}</p>}
-        <Button type="submit" disabled={send.isPending || !draft.trim()}>
+        {attempt && !draft && <p role="status">{t("reenterRetryText")}</p>}
+        {(pending === null || issue) && <p role="alert" className="text-sm text-destructive">{t(issue ?? "sendJournalUnavailable")}</p>}
+        {failure && <p role="alert" className="text-sm text-destructive">{t(fenced ? "legacyRetryFenced" : "sendUnconfirmed")}</p>}
+        <Button type="submit" disabled={pending === null || send.isPending || !draft.trim()}>
           {t(attempt ? "retryMessage" : "sendMessage")}
         </Button>
       </form>
