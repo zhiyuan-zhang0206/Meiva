@@ -126,6 +126,7 @@ def _harness_configs(
             model=entry.model,
             reasoning_effort=entry.reasoning_effort,
             initial_session_id=provisioned.initial_sessions.get(entry.agent),
+            codex_workspace_tools=entry.codex_workspace_tools,
             antigravity_workspace_reads={
                 name: PinnedWorkspaceRead(read.path, bytes.fromhex(read.sha256))
                 for name, read in entry.antigravity_workspace_reads.items()

@@ -323,15 +323,18 @@ The socket is private local IPC under the service account. Use OS account
 isolation when that account's workspace processes must be prevented from
 accessing files independently of the SDK.
 
-The managed workspace option uses a Codex named permission profile for ordinary
-starts and cold resumes. The official command tools can modify one admitted
-workspace, while the profile denies command networking and extra write roots.
+Set `codex_workspace_tools: true` in an approved active local Codex Agent entry
+and enable `enable_sdk` on the Node to use the managed workspace profile. This
+opt-in applies to the Agent's normal starts and cold resumes. Explicit session
+imports and forward-resume entries cannot select it. The official command tools
+can modify one admitted workspace. The profile denies command networking and
+extra write roots.
 The Owner checks the app-server's effective configuration and chosen thread
 before submitting input. It keeps the existing Codex configuration and login
 storage. Existing launch paths continue to use their established settings.
 
-If Node SDK attachment is enabled, the managed profile uses a single local
-stdio MCP server for the existing turn-scoped SDK operations. Its absolute
+The managed profile uses a single local stdio MCP server for the existing
+turn-scoped SDK operations. Its absolute
 interpreter, module, socket and tool names are part of the checked settings.
 The Owner SDK still checks the kernel caller, running claim and placement for
 each invocation. Codex approval is limited to the enumerated SDK tools on this

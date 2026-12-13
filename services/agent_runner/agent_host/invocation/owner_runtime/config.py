@@ -121,6 +121,7 @@ class AgentConfig(RouteConfig):
     migration_receipt_sha256: HexKey | None = None
     migration_references_sha256: HexKey | None = None
     blocked_history_receipt_sha256: HexKey | None = None
+    codex_workspace_tools: bool = False
     antigravity_workspace_reads: dict[WorkspaceReadName, WorkspaceReadConfig] = Field(
         default_factory=dict, max_length=16
     )
@@ -149,14 +150,26 @@ class AgentConfig(RouteConfig):
             raise ValueError("migration references require a pinned migration receipt")
         if self.harness is not Harness.CODEX and self.reasoning_effort == "ultra":
             raise ValueError("ultra reasoning effort requires Codex")
-        if self.antigravity_workspace_reads and (
-            not self.activate or self.harness is not Harness.ANTIGRAVITY
-        ):
-            raise ValueError("Workspace MCP reads require an active Antigravity agent")
         if self.directory_source_sha256 is not None and (
             self.migration_receipt_sha256 is None or self.directory_facts is not None
         ):
             raise ValueError("imported directory facts require a pinned migration receipt")
+        return self
+
+    @model_validator(mode="after")
+    def validate_managed_tools(self) -> Self:
+        if self.antigravity_workspace_reads and (
+            not self.activate or self.harness is not Harness.ANTIGRAVITY
+        ):
+            raise ValueError("Workspace MCP reads require an active Antigravity agent")
+        if self.codex_workspace_tools and (
+            not self.activate
+            or self.harness is not Harness.CODEX
+            or self.initial_session_id is not None
+            or self.forward_resume_registry is not None
+            or self.migration_receipt_sha256 is not None
+        ):
+            raise ValueError("Managed workspace tools require an active non-imported Codex agent")
         return self
 
     @model_validator(mode="after")
@@ -332,11 +345,17 @@ class NodeConfig(StrictJSON):
         if len(set(native_threads)) != len(native_threads):
             raise ValueError("Native thread IDs on this node must be unique")
         self._validate_peer()
+        return self
+
+    @model_validator(mode="after")
+    def validate_provider_roster(self) -> Self:
         for agent in self.agents:
             if agent.activate and agent.native is None:
                 _ = self.provider_for(agent)
         if not self.enable_sdk and any(agent.antigravity_workspace_reads for agent in self.agents):
             raise ValueError("Antigravity workspace MCP reads require the owner SDK")
+        if not self.enable_sdk and any(agent.codex_workspace_tools for agent in self.agents):
+            raise ValueError("Managed Codex workspace tools require the owner SDK")
         return self
 
     def _validate_peer(self) -> None:

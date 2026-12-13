@@ -111,6 +111,36 @@ def _commit(path: Path, body: str) -> None:
     write_text_atomic(path, body, encoding="utf-8", mode=0o600, sync_parent=True)
 
 
+def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -> None:
+    request, agent = _fixture(tmp_path)
+    node = read_config(request.config, home=request.home)
+    assert agent.codex_workspace_tools is False
+    codex = {
+        **agent.model_dump(mode="python"),
+        "harness": Harness.CODEX,
+        "provider_home": node.claude_config_dir,
+        "codex_workspace_tools": True,
+    }
+    node_fields = {
+        **node.model_dump(mode="python"),
+        "codex": Path("/usr/bin/false"),
+        "agents": [codex],
+    }
+    with pytest.raises(ValueError, match="require the owner SDK"):
+        _ = NodeConfig.model_validate(node_fields)
+    managed = NodeConfig.model_validate({**node_fields, "enable_sdk": True})
+    assert managed.agents[0].codex_workspace_tools is True
+    for changes in (
+        {"activate": False},
+        {"harness": Harness.CLAUDE_CODE},
+        {"initial_session_id": "archived-thread"},
+        {"forward_resume_registry": tmp_path},
+        {"migration_receipt_sha256": "a" * 64},
+    ):
+        with pytest.raises(ValueError, match="active non-imported Codex"):
+            _ = AgentConfig.model_validate({**codex, **changes})
+
+
 def test_birth_reuses_reserved_identity_and_workspace_after_failed_config_write(
     tmp_path: Path,
 ) -> None:
