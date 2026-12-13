@@ -133,6 +133,18 @@ describe("live Chat transport", () => {
     }
   });
 
+  it("accepts 4096 prior messages with two MiB of text without advancing the live cursor", () => {
+    const prior_messages = Array.from({ length: 4096 }, (_, index) => ({
+      id: index.toString(16).padStart(64, "0"),
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: "a".repeat(512),
+      created_at: "2026-01-15T08:00:00Z",
+    }));
+    const result = readLiveTimeline({ entries: [], next_before_id: null, prior_messages }, null);
+    expect(result.prior_messages).toHaveLength(4096);
+    expect(result.next_before_id).toBeNull();
+  });
+
   it("reads only the two fixed documents through the current generation and discards old placement replies", async () => {
     let row = live;
     let finishRead: ((response: Response) => void) | undefined;
