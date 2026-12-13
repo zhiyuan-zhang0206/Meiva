@@ -1,0 +1,39 @@
+export interface FrozenChatAgent {
+  readonly agent: string;
+  readonly alias: string;
+  readonly label: string | null;
+  readonly parent_alias: string | null;
+  readonly owner: string;
+  readonly original_machine: string | null;
+  readonly harness: "meiva" | "claude_code" | "codex" | "antigravity";
+}
+
+export interface FrozenChatRoster {
+  readonly agents: readonly FrozenChatAgent[];
+  readonly snapshot_at: string;
+}
+
+export interface FrozenChatTimelineEntry {
+  readonly id: string;
+  readonly legacy_id: string;
+  readonly kind: "input" | "reply";
+  readonly created_at: string;
+  readonly content: string | null;
+  readonly reply_unavailable: boolean;
+  readonly attachment_unavailable: boolean;
+  readonly seen: boolean | null;
+}
+
+export interface FrozenChatTimelinePage {
+  readonly entries: readonly FrozenChatTimelineEntry[];
+  readonly next_after_id: string | null;
+}
+
+export interface FrozenChatTimelineOptions {
+  readonly agentId: number;
+  readonly snapshotAt: string;
+  readonly direction: "tail" | "older" | "forward";
+  readonly headSeq?: string;
+  readonly afterSeq?: string;
+  readonly throughSeq?: string;
+}

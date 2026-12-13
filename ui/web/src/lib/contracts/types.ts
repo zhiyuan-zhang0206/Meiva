@@ -48,6 +48,14 @@ export {
   type TokenUsageEvent,
 } from "./types-events";
 
+export type {
+  FrozenChatAgent,
+  FrozenChatRoster,
+  FrozenChatTimelineEntry,
+  FrozenChatTimelineOptions,
+  FrozenChatTimelinePage,
+} from "./types-frozen-chat";
+
 export {
   DEFAULT_DATE_FORMAT,
   USER_SETTING_DEFAULTS,
