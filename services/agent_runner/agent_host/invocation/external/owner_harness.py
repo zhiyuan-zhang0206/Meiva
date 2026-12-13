@@ -41,6 +41,10 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerToolLaunch,
     run_owner_turn,
 )
+from services.agent_runner.agent_host.invocation.provider.reply_stream import (
+    VisibleDraft,
+    unmark_claude_reply,
+)
 
 from .owner_agy_background import OwnerAgyBackground
 
@@ -90,7 +94,9 @@ class OwnerHarnessAdapter:
         if config.harness is Harness.ANTIGRAVITY and self._background is not None:
             self._background.homes[agent] = config.provider_home
 
-    async def run_turn(self, request: OwnerTurnInput) -> OwnerTurnResult:
+    async def run_turn(
+        self, request: OwnerTurnInput, *, draft: VisibleDraft | None = None
+    ) -> OwnerTurnResult:
         inbound = request.inbound
         config = self._configs[inbound.receipt.agent]
         if inbound.kind != "chat" or not inbound.content.strip():
@@ -109,7 +115,7 @@ class OwnerHarnessAdapter:
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
         result = await self._invoke(
-            request, config, HarnessInput.of(input_key, inbound.content), resume
+            request, config, HarnessInput.of(input_key, inbound.content), resume, draft=draft
         )
         if result.status == "not_submitted":
             raise OwnerTurnNotSubmittedError(result.detail or "Provider startup failed")
@@ -123,11 +129,18 @@ class OwnerHarnessAdapter:
         config: OwnerHarnessConfig,
         input: HarnessInput,
         resume: str | None,
+        *,
+        draft: VisibleDraft | None,
     ) -> OwnerHarnessOutcome:
         if config.harness is Harness.ANTIGRAVITY and self._background is not None:
             return await self._run_resident(request, config, input, resume, self._background)
         return await run_owner_turn(
-            config, input, resume=resume, timeout_seconds=self._timeout_seconds, clock=self._clock
+            config,
+            input,
+            resume=resume,
+            timeout_seconds=self._timeout_seconds,
+            clock=self._clock,
+            draft=draft,
         )
 
     async def _run_resident(
@@ -218,7 +231,8 @@ class OwnerHarnessAdapter:
         config = self._configs[agent]
         if result.harness != config.harness.value or result.reply_ref != result.evidence_ref:
             raise RuntimeError("The provider reply reference is inconsistent with the turn")
-        return await asyncio.to_thread(_read_reply, config, result)
+        body = await asyncio.to_thread(_read_reply, config, result)
+        return unmark_claude_reply(body) if config.harness is Harness.CLAUDE_CODE else body
 
 
 def _verified_result(

@@ -90,8 +90,11 @@ def option_values(
         env.update(
             telemetry_env(config.otlp_endpoint, config.agent_id, trace_enabled=config.trace_enabled)
         )
+    system_prompt = {"type": "preset", "preset": "claude_code"}
+    if config.system_prompt_append is not None:
+        system_prompt["append"] = config.system_prompt_append
     values.update(
-        system_prompt={"type": "preset", "preset": "claude_code"},
+        system_prompt=system_prompt,
         model=config.model,
         cwd=str(config.cwd),
         tools=None if config.tools is None else list(config.tools),

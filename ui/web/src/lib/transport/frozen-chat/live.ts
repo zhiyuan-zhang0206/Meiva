@@ -1,6 +1,7 @@
 import type { AgentUuid, FrozenChatRoster } from "@/lib/contracts/types";
 
 import { ApiError } from "../gateway/plans";
+import type { LiveChatFrame } from "./live-stream";
 import {
   checkLiveSubmission,
   readLiveCancellation,
@@ -9,6 +10,8 @@ import {
   type LiveChatAgent,
   type LiveTurn,
 } from "./live-wire";
+
+export type { LiveChatFrame } from "./live-stream";
 
 export const LIVE_ROSTER = "/api/node/chat/live/agents";
 
@@ -36,7 +39,9 @@ function resource(row: LiveChatAgent, path: string, query = new URLSearchParams(
   return `/api/node/agents/${row.agent}/${path}${parameters}`;
 }
 
-export function createLiveChatClient(authorize: () => LiveSession, request: Request) {
+type Stream = (path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) => Promise<void>;
+
+export function createLiveChatClient(authorize: () => LiveSession, request: Request, stream: Stream) {
   function requireGrant(row: LiveChatAgent, action: keyof LiveChatAgent["capabilities"]) {
     const current = authorize().liveAgents.get(row.agent);
     if (!current || !sameGrant(current, row) || !current.capabilities[action]) {
@@ -81,6 +86,22 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         throw new ApiError(409, "The live Chat scope changed.");
       }
       return page;
+    },
+    async watch(row: LiveChatAgent, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) {
+      const session = authorize();
+      function requireCurrent() {
+        const current = session.liveAgents.get(row.agent);
+        if (authorize() !== session || !current || !sameGrant(current, row)) {
+          throw new ApiError(409, "The live Chat scope changed.");
+        }
+      }
+      requireCurrent();
+      const url = resource(row, "stream", new URLSearchParams({ generation: String(row.generation) }));
+      await stream(url, signal, (frame) => {
+        if (signal.aborted) return;
+        requireCurrent();
+        emit(frame);
+      });
     },
     prepareSubmit(row: LiveChatAgent) {
       const session = authorize();

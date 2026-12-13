@@ -9,6 +9,7 @@ import { ApiError } from "../gateway/plans";
 import { readFrozenUsage, readNodeStatus } from "./status";
 
 import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, LIVE_ROSTER, type LiveChatClient } from "./live";
+import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
 import { readLiveRoster, type LiveChatAgent } from "./live-wire";
 
 type RuntimeTimelineSelector = Parameters<Api["getRuntimeTimeline"]>[1];
@@ -104,7 +105,20 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
     return payload;
   }
 
-  const liveChat = createLiveChatClient(authorized, requestLive);
+  async function watchLive(path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) {
+    const current = authorized();
+    const response = await transport.fetch(path, {
+      method: "GET", signal, headers: { Authorization: `Bearer ${current.bearer}` },
+      cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
+    });
+    if (response.status === 401 && session === current) {
+      session = null;
+      sessionInvalid();
+    }
+    await readLiveChatStream(response, emit);
+  }
+
+  const liveChat = createLiveChatClient(authorized, requestLive, watchLive);
 
   function findSignedAgent(current: FrozenSession | null, id: number) {
     if (!Number.isSafeInteger(id) || id <= 0) return undefined;

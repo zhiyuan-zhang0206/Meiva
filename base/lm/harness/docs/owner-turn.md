@@ -45,6 +45,24 @@ Its bytes remain in that record. Later appends preserve earlier references.
 A transferred copy verifies under the new canonical workspace when that copy
 preserves the sealed bytes and is staged at the provider's project path.
 
+## Live Chat
+
+A signed operator timeline grant also admits a watch of the same Agent and
+placement generation. The gateway uses the existing signed Node exchange with
+the active owner and serves one authenticated SSE connection per selected
+conversation. The owner waits for events in a bounded in-memory queue. No
+history import or event broker is needed. A reconnect or expired cursor starts
+with a reset, and the browser reloads the committed timeline. Drafts use
+separate block and fragment indexes and are never used as durable replies.
+
+Claude receives a request to mark the first line of final user-facing text
+with `MEIVA_DISPLAY_TO_USER`. After the session confirms the matching input,
+the owner streams only parent text blocks whose first line explicitly marks
+them as visible, stripping the marker. It never streams reasoning, tool
+content, child output, or unmarked commentary. The final reply still requires
+the sealed provider record. Codex, Antigravity and Native currently emit
+timeline updates on commit and do not emit draft text.
+
 ## Codex
 
 The owner sets `CODEX_HOME` to the configured provider home and opens the real

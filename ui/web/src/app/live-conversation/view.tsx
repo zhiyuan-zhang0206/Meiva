@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
@@ -11,6 +11,7 @@ import { useApi } from "@/lib/transport/transport-context";
 
 import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
 import { currentLiveTurn, liveTimelineItems } from "./timeline";
+import { draftTimelineItems, useLiveStream } from "./use-live-stream";
 
 function savedSend(journal: PendingSendIO | null, agent: string) {
   try { return journal ? (loadPendingSends(journal.storage).has(agent) ? "reenterRetryText" : null) : "sendJournalUnavailable"; }
@@ -28,7 +29,9 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const agent = row?.agent;
   const pendingSend = useMemo(() => agent === undefined ? null : savedSend(journal, agent), [agent, journal]);
   const sendIssue = agent === undefined ? null : sendIssues.has(agent) ? sendIssues.get(agent) : pendingSend;
-  const key = ["original-chat", "live-timeline", row?.agent, row?.node, row?.generation, row?.alias] as const;
+  const { node, generation, alias } = row ?? {};
+  const key = useMemo(() => ["original-chat", "live-timeline", agent, node, generation, alias] as const,
+    [agent, node, generation, alias]);
   const timeline = useInfiniteQuery({
     queryKey: key,
     enabled: row !== undefined,
@@ -38,10 +41,10 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     },
     initialPageParam: 0,
     getNextPageParam: (page) => page.next_before_id,
-    refetchInterval: 2_000,
     retry: false,
   });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: key });
+  const refresh = useCallback(() => queryClient.invalidateQueries({ queryKey: key }), [queryClient, key]);
+  const drafts = useLiveStream(row, client, refresh);
   const stop = useMutation({
     mutationFn: ({ grant, turn }: { grant: LiveChatAgent; turn: LiveTurn }) => client.stop(grant, turn),
     onSettled: refresh,
@@ -103,7 +106,7 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   }
 
   return {
-    items, active: active !== null, canSend, canStop,
+    items: [...items, ...draftTimelineItems(drafts, active?.inbox_id_decimal)], active: active !== null, canSend, canStop,
     available,
     loading: timeline.isPending,
     hasMoreOlder: timeline.hasNextPage,

@@ -38,6 +38,7 @@ class BridgeConfig:
     trace_enabled: bool = False
     oom_score_adj: int | None = None
     new_session_id: str | None = None
+    system_prompt_append: str | None = None
 
     def __post_init__(self) -> None:
         if self.oom_score_adj is not None and (

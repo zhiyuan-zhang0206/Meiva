@@ -7,6 +7,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic, sleep
 from typing import TypeGuard, cast
 
 
@@ -104,6 +105,54 @@ print(meiva.self.AGENT_UUID)
     return (result.stdout if result.returncode == 0 else result.stderr).strip()
 
 
+def _stream_fixture(record: Path, session: str, key: str) -> str:
+    def stream(event: dict[str, object], *, child: bool = False) -> None:
+        _emit(
+            {
+                "type": "stream_event",
+                "session_id": session,
+                "uuid": key,
+                "parent_tool_use_id": "fixture-child" if child else None,
+                "event": event,
+            }
+        )
+
+    def start(index: int, *, child: bool = False) -> None:
+        stream(
+            {"type": "content_block_start", "index": index, "content_block": {"type": "text"}},
+            child=child,
+        )
+
+    def text(index: int, chunk: str, *, child: bool = False) -> None:
+        stream(
+            {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "text_delta", "text": chunk},
+            },
+            child=child,
+        )
+
+    stream({"type": "message_start", "message": {"id": f"msg-{key}"}})
+    start(0, child=True)
+    text(0, "MEIVA_DISPLAY_TO_USER\nprivate child", child=True)
+    start(1)
+    text(1, "MEIVA_HIDE_FROM_USER\nprivate plan")
+    stream({"type": "content_block_stop", "index": 1})
+    start(2)
+    text(2, "MEIVA_DIS")
+    text(2, "PLAY_TO_USER\nfirst ")
+    text(2, "second")
+    release = record.parent / "release-stream-fixture"
+    end = monotonic() + 20
+    while not release.is_file():
+        if monotonic() >= end:
+            raise TimeoutError("live Chat test did not release the provider")
+        sleep(0.01)
+    stream({"type": "content_block_stop", "index": 2})
+    return "MEIVA_DISPLAY_TO_USER\nfirst second"
+
+
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     parent, count = _previous_turns(record)
     content = inbound["message"]
@@ -128,6 +177,8 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     answer = f"reply {count + 1}: {prompt}"
     if prompt.startswith("sdk send to "):
         answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
+    if prompt == "fixture stream reply":
+        answer = _stream_fixture(record, session, key)
     if prompt == "check provider environment":
         credential_keys = (
             "ANTHROPIC_API_KEY",

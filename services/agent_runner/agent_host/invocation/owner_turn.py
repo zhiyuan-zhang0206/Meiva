@@ -77,6 +77,7 @@ class OwnerTurnExecutor:
     now: Callable[[], datetime]
     resolve_reply: Callable[[UUID, OwnerTurnResult], Awaitable[str]] | None = None
     cooperative_cancel: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
+    on_timeline_head: Callable[[UUID, int], None] | None = field(default=None, kw_only=True)
     _executions: dict[UUID, _TurnExecution] = field(
         default_factory=dict[UUID, _TurnExecution], init=False, compare=False
     )
@@ -86,6 +87,7 @@ class OwnerTurnExecutor:
         if claim is None:
             return None
         running, turn_input = claim
+        self._notify_timeline(agent, running.generation)
         cooperative = self.cooperative_cancel is not None and self.cooperative_cancel(agent)
         async with asyncio.TaskGroup() as tasks:
             child = tasks.create_task(self._execute_claim(running, turn_input))
@@ -100,7 +102,13 @@ class OwnerTurnExecutor:
                 terminal = _uncertain(running)
             finally:
                 del self._executions[agent]
-        return self._settle(agent, running, terminal)
+        settled = self._settle(agent, running, terminal)
+        self._notify_timeline(agent, running.generation)
+        return settled
+
+    def _notify_timeline(self, agent: UUID, generation: int) -> None:
+        if self.on_timeline_head is not None:
+            self.on_timeline_head(agent, generation)
 
     async def _execute_claim(
         self, running: OwnerTurnRecord, turn_input: OwnerTurnInput

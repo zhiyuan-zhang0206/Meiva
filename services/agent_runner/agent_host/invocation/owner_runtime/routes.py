@@ -23,6 +23,7 @@ from base.agents.inbox.owner_write import (
 )
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import LiveWatch
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias, LegacyAgentAliases
 from base.daemon.health import RouteHandler
@@ -45,6 +46,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 
 from .config import InboxID, ManagedBirthFacts, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history
+from .peer.live_chat import LiveChatWatch
 from .peer.operator_wire import LiveOperations, LiveOperatorAgent, OperatorAction
 
 _log = logging.getLogger(__name__)
@@ -84,6 +86,11 @@ class _Timeline(_AfterTimeline):
     before_id: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None = None
     order: Literal["asc", "desc"] = "asc"
     scope_generation: Annotated[int, Field(ge=0, le=MAX_SEQ)] | None = None
+
+
+class _ScopedWatch(StrictJSON):
+    agent: UUID
+    watch: LiveWatch
 
 
 class _History(StrictJSON):
@@ -164,6 +171,7 @@ class LocalRoutes:
         default_factory=dict[UUID, ManagedBirthFacts]
     )
     lookup_number: Callable[[int], UUID | None] | None = None
+    watch: LiveChatWatch | None = None
 
     def build(
         self,
@@ -270,6 +278,11 @@ class LocalRoutes:
                 if query.agent != agent or query.generation != generation:
                     raise OwnerTurnGenerationMismatchError("operator cancellation scope changed")
                 return self._commit_cancel(query, authorize=authorize)
+            if "watch" in json.loads(raw):
+                request = _ScopedWatch.model_validate_json(raw)
+                if request.agent != agent:
+                    raise ValueError("operator watch targets a different Agent")
+                return await self._watch_timeline(request, generation, authorize)
             timeline = _Timeline.model_validate_json(raw)
             if timeline.agent != agent:
                 raise ValueError("operator timeline targets a different Agent")
@@ -278,6 +291,26 @@ class LocalRoutes:
             return await self._query_timeline(timeline, authorize=authorize)
 
         return await _errors(call)(body)
+
+    async def _watch_timeline(
+        self, request: _ScopedWatch, generation: int, authorize: OwnerScopeCheck
+    ) -> JSONAnswer:
+        agent = self.require_agent(request.agent)
+        if self.watch is None:
+            return _json(404, {"error": "live Chat watch is unavailable"})
+
+        def check_authority() -> None:
+            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize):
+                pass
+
+        await asyncio.to_thread(check_authority)
+        try:
+            page = await self.watch.wait(agent, generation, request.watch.cursor)
+        except ConnectionError:
+            return _json(503, {"error": "live Chat watch is unavailable"})
+        if page.events:
+            await asyncio.to_thread(check_authority)
+        return 200, page.model_dump_json().encode(), "application/json"
 
     def require_agent(self, raw: UUID) -> UUID:
         agent = parse_agent_uuid(raw)

@@ -1,13 +1,11 @@
 import asyncio
 import errno
 import logging
-import socket
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from hashlib import sha256
-from ipaddress import ip_address
 from pathlib import Path
 from typing import Protocol
 from uuid import UUID
@@ -20,6 +18,7 @@ from base.agents.inbox.owner_write import (
     machine_schedule_principal,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 from base.clock import Clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
@@ -62,6 +61,8 @@ from .config import (
 )
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .peer.cluster_read import CLUSTER_READ_PEER_PATH, MAX_CLUSTER_READ_REQUEST_BYTES
+from .peer.endpoint import peer_endpoint, resolve_peer_endpoint
+from .peer.live_chat import LiveChatWatch
 from .peer.machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
 from .peer.machine_peer_wire import (
     MACHINE_LOOKUP,
@@ -128,6 +129,7 @@ def _owner_turns(
     active: set[UUID],
     harness: OwnerHarnessAdapter,
     sdk: OwnerSDKServer | None,
+    watch: LiveChatWatch | None,
 ) -> tuple[OwnerTurnExecutor, dict[UUID, Harness]]:
     timeout = process.config.turn_timeout_s
     native = {agent: graph for agent, graph in process.native.items() if agent in active}
@@ -137,7 +139,21 @@ def _owner_turns(
     async def execute(request: OwnerTurnInput) -> OwnerTurnResult:
         graph = native.get(request.inbound.receipt.agent)
         if graph is None:
-            return await harness.run_turn(request)
+            if watch is None:
+                return await harness.run_turn(request)
+            receipt = request.inbound.receipt
+            publish = watch.publish
+
+            def draft(block: int, index: int, text: str) -> None:
+                publish(
+                    receipt.agent,
+                    request.generation,
+                    RuntimeDraft(
+                        inbox_id=str(receipt.inbox_id), block=block, index=index, text=text
+                    ),
+                )
+
+            return await harness.run_turn(request, draft=draft)
         return await graph.execute(
             turns,
             request,
@@ -156,16 +172,27 @@ def _owner_turns(
             return await asyncio.to_thread(read_native_owner_reply, writes, agent, result)
         return await harness.read_reply(agent, result)
 
+    def timeline_changed(agent: UUID, generation: int) -> None:
+        if watch is not None:
+            watch.publish(agent, generation, TimelineHead())
+
     turns = OwnerTurnExecutor(
         writes,
         execute,
         process.clock.now,
         resolve_reply=read_reply,
         cooperative_cancel=native.__contains__,
+        on_timeline_head=timeline_changed,
     )
     provider_roster = {agent: entry.harness for agent, entry in harness_configs.items()}
     provider_roster.update(dict.fromkeys(native, Harness.MEIVA))
     return turns, provider_roster
+
+
+def _start_live_chat(process: OwnerProcess, active: set[UUID]) -> LiveChatWatch | None:
+    if process.read_nonce is None or not process.config.operator_peer_grants:
+        return None
+    return LiveChatWatch(active, process.read_nonce()[:32])
 
 
 async def serve_owner(
@@ -235,8 +262,9 @@ async def serve_owner(
         sdk = await _start_sdk(serving, process, writes, peer, home, provisioned.aliases, delivery)
         harness, agy_background = _harness_runner(process, writes, harness_configs, sdk)
         _ = await serving.enter_async_context(harness.resident_scope())
+        watch = _start_live_chat(process, active)
         turns, provider_roster = _owner_turns(
-            writes, process, home, harness_configs, active, harness, sdk
+            writes, process, home, harness_configs, active, harness, sdk, watch
         )
         for agent in active:
             _ = await asyncio.to_thread(turns.recover, agent)
@@ -260,6 +288,7 @@ async def serve_owner(
             provider_roster,
             agy_background,
             harness_configs,
+            watch,
         )
 
 
@@ -339,6 +368,7 @@ async def _run_live_services(
     provider_roster: dict[UUID, Harness],
     agy_background: OwnerAgyBackground,
     harness_configs: Mapping[UUID, OwnerHarnessConfig],
+    watch: LiveChatWatch | None,
 ) -> None:
     config = process.config
     births = {
@@ -394,6 +424,7 @@ async def _run_live_services(
             aliases=provisioned.aliases,
             managed_births=births,
             lookup_number=None if birth_service is None else birth_service.lookup,
+            watch=watch,
         )
         operator_relay = _operator_relay(process, writes, provisioned.trust, peer, local_routes)
         server = await start_health_server(
@@ -662,7 +693,7 @@ async def _start_peer(
     signer = Ed25519PrivateKey.from_private_bytes(read_node_key(peer.node_key_file, home=home))
     if signer.public_key().public_bytes_raw() != trust.require_active(writes.node.local_node):
         raise ValueError("node private key does not match the node's enrolled public key")
-    endpoints = {node: _peer_endpoint(url, peer) for node, url in peer.endpoints.items()}
+    endpoints = {node: peer_endpoint(url, peer) for node, url in peer.endpoints.items()}
     for node in endpoints:
         _ = trust.require_active(node)
     delivery = AgentMessageDelivery(writes, signer.sign, wake_outbox)
@@ -670,7 +701,7 @@ async def _start_peer(
         httpx.AsyncClient(timeout=_PEER_TIMEOUT_S, trust_env=False)
     )
     exchange = AgentMessagePeerExchange(
-        client, endpoints.__getitem__, partial(_resolve_peer_endpoint, peer)
+        client, endpoints.__getitem__, partial(resolve_peer_endpoint, peer)
     )
     machine = None if not grants else MachineSchedulePeer(writes, signer.sign, grants)
     reads = None
@@ -731,50 +762,6 @@ async def _serve_peer_listener(
             finally:
                 await stop_health_server(server)
             return
-
-
-def _peer_endpoint(raw: str, peer: PeerConfig) -> httpx.URL:
-    endpoint = httpx.URL(raw)
-    if (
-        endpoint.scheme not in {"http", "https"}
-        or not endpoint.host
-        or endpoint.path != "/"
-        or endpoint.userinfo
-        or endpoint.query
-        or endpoint.fragment
-    ):
-        raise ValueError("peer endpoint must be an absolute base HTTP(S) URL")
-    if endpoint.scheme == "http":
-        try:
-            address = ip_address(endpoint.host)
-        except ValueError:
-            if endpoint.host != "localhost" and peer.protected_peer_network is None:
-                raise ValueError("Plaintext peer DNS requires a protected peer network") from None
-        else:
-            if not peer.admits_plaintext(address):
-                raise ValueError("Plaintext peer endpoint is outside the protected peer network")
-    return endpoint
-
-
-async def _resolve_peer_endpoint(peer: PeerConfig, endpoint: httpx.URL) -> httpx.URL:
-    if endpoint.scheme == "https":
-        return endpoint
-    if endpoint.host == "localhost":
-        return endpoint.copy_with(host="127.0.0.1")
-    loop = asyncio.get_running_loop()
-    try:
-        results = await loop.getaddrinfo(
-            endpoint.host, endpoint.port or 80, type=socket.SOCK_STREAM
-        )
-    except socket.gaierror as exc:
-        raise ConnectionError("Plaintext peer endpoint cannot be resolved") from exc
-    for _, _, _, _, address_info in results:
-        address = ip_address(address_info[0])
-        if peer.admits_plaintext(address):
-            return endpoint.copy_with(host=str(address))
-    raise ConnectionError(
-        "Plaintext peer endpoint has no address inside the protected peer network"
-    )
 
 
 async def _no_peer(_packet: AgentMessagePacket) -> AgentMessagePacket:

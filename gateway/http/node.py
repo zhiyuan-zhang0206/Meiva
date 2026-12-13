@@ -41,6 +41,7 @@ from gateway.http.frozen_context import (
     frozen_context_router,
     load_frozen_context,
 )
+from gateway.http.live_chat import stream_live_chat
 from gateway.http.node_status import NodeStatusPeer, node_status_router
 from gateway.http.node_usage import (
     FrozenUsageArguments,
@@ -144,6 +145,14 @@ def _agent_routes(authenticate: Callable[..., None], call_owner: CallOwner) -> A
         if generation is not None:
             payload["scope_generation"] = generation
         return await invoke("timeline", agent, generation, payload)
+
+    @router.get("/{agent}/stream")
+    async def live_stream(
+        request: Request,
+        agent: UUID7,
+        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
+    ) -> Response:
+        return await stream_live_chat(request, call_owner, agent, generation)
 
     @router.get("/{agent}/history")
     async def history(

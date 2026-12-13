@@ -1,6 +1,6 @@
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -15,6 +15,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
     KEYS,
+    OTHER_AGENT,
     signed_membership,
     signed_origin,
     verify_document,
@@ -394,3 +395,119 @@ async def test_operator_live_agents_requires_a_local_grant_and_reports_each_acti
         assert (
             await client.post(f"{_AGENT_ROUTE}/turns/1/cancel", json={"generation": 0})
         ).status_code == 404
+
+
+async def _next_event(lines: AsyncIterator[str]) -> tuple[str, dict[str, JsonValue]]:
+    async for line in lines:
+        if line.startswith("event: "):
+            body = await anext(lines)
+            assert body.startswith("data: ")
+            return line.removeprefix("event: "), _VALUES.validate_json(body.removeprefix("data: "))
+    raise AssertionError("Live Chat stream closed before the expected event")
+
+
+async def _assert_visible_provider_chunks(lines: AsyncIterator[str]) -> None:
+    head, _ = await _next_event(lines)
+    assert head == "timeline_head"
+    for index, text in enumerate(("first ", "second")):
+        name, body = await _next_event(lines)
+        assert name == "runtime_draft"
+        assert body == {
+            "kind": "runtime_draft",
+            "inbox_id": "1",
+            "block": 1,
+            "index": index,
+            "text": text,
+        }
+
+
+async def test_live_chat_stream_forwards_only_scoped_provider_drafts(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    source, target = (tmp_path / "source").resolve(), (tmp_path / "target").resolve()
+    source.mkdir()
+    target.mkdir()
+    origin_port, owner_port, origin_peer, owner_peer, source_gateway, target_gateway = (
+        unused_tcp_port_factory() for _ in range(6)
+    )
+    origin, owner = _configs(
+        source, target, origin_port, owner_port, origin_peer, owner_peer, owner_peer
+    )
+    target_config = _VALUES.validate_json(owner.read_bytes())
+    target_config["operator_peer_grants"] = [
+        _operator_grant("air", ["timeline", "send", "cancel"]),
+        _operator_grant("mini", ["timeline", "send", "cancel"]),
+    ]
+    _ = owner.write_text(json.dumps(target_config))
+    async with (
+        serve_fixture(source, "source-runner.log", partial(start_owner, source, origin)),
+        serve_fixture(target, "target-runner.log", partial(start_owner, target, owner)),
+        serve_fixture(
+            source,
+            "source-gateway.log",
+            partial(start_gateway, source, source_gateway, origin_port),
+        ),
+        serve_fixture(
+            target, "target-gateway.log", partial(start_gateway, target, target_gateway, owner_port)
+        ),
+        httpx.AsyncClient(trust_env=False, timeout=10) as client,
+    ):
+        await _exercise_live_chat(client, source_gateway, target_gateway, target)
+
+
+async def _exercise_live_chat(
+    client: httpx.AsyncClient, source_gateway: int, target_gateway: int, target: Path
+) -> None:
+    ingress = f"http://127.0.0.1:{source_gateway}"
+    owner = f"http://127.0.0.1:{target_gateway}"
+    watch = f"{_AGENT_ROUTE}/stream?generation=0"
+    await _authorize_live_chat(client, ingress, watch)
+    async with client.stream("GET", f"{ingress}{watch}") as remote:
+        assert remote.status_code == 200
+        assert remote.headers["cache-control"] == "no-store, no-transform"
+        assert remote.headers["x-accel-buffering"] == "no"
+        remote_lines = remote.aiter_lines()
+        assert (await _next_event(remote_lines))[0] == "reset"
+        async with client.stream("GET", f"{owner}{watch}") as local:
+            local_lines = local.aiter_lines()
+            assert (await _next_event(local_lines))[0] == "reset"
+            reply = await client.post(
+                f"{ingress}{_AGENT_ROUTE}/inbox?generation=0",
+                json={
+                    "operation_key": "node-send-v2:0eecd107-02df-42a4-a65c-77e6ee7f75aa",
+                    "content": "fixture stream reply",
+                },
+            )
+            assert reply.status_code == 200, reply.text
+            await _assert_visible_provider_chunks(local_lines)
+            await _assert_visible_provider_chunks(remote_lines)
+            before = _timeline(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0"))
+            assert before[0]["reply"] is None and before[0]["status"] == "running"
+        async with client.stream("GET", f"{owner}{watch}") as reconnected:
+            local_lines = reconnected.aiter_lines()
+            assert (await _next_event(local_lines))[0] == "reset"
+            (workspace_dir,) = (target / "claude-config" / "projects").iterdir()
+            (workspace_dir / "release-stream-fixture").touch()
+            assert (await _next_event(local_lines))[0] == "timeline_head"
+        assert (await _next_event(remote_lines))[0] == "timeline_head"
+    after = _timeline(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0"))
+    assert len(after) == 1
+    assert after[0]["reply"] == "first second"
+
+
+async def _authorize_live_chat(client: httpx.AsyncClient, ingress: str, watch: str) -> None:
+    roster = f"{ingress}{_LIVE_AGENTS}"
+    _ = await get_when(client, roster, lambda response: response.status_code == 401)
+    assert (await client.get(f"{ingress}{watch}")).status_code == 401
+    client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
+    _ = await get_when(
+        client,
+        roster,
+        lambda response: (
+            response.status_code == 200 and bool(_VALUES.validate_json(response.content)["agents"])
+        ),
+    )
+    assert (await client.get(f"{ingress}{_AGENT_ROUTE}/stream?generation=1")).status_code == 409
+    assert (
+        await client.get(f"{ingress}/api/node/agents/{OTHER_AGENT}/stream?generation=0")
+    ).status_code == 404
