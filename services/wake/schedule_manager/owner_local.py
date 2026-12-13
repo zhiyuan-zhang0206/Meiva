@@ -10,6 +10,7 @@ from threading import Lock
 from typing import Protocol
 from uuid import UUID
 
+from base.daemon.schedules.legacy_wake import generated_wake
 from base.daemon.schedules.occurrence import (
     CustodyGate,
     OccurrenceKey,
@@ -18,10 +19,12 @@ from base.daemon.schedules.occurrence import (
 )
 from base.daemon.schedules.owner_definition import (
     OwnerScheduleDefinition,
+    ScheduleWake,
     advance_owner_schedule,
     read_owner_schedules,
 )
 from base.daemon.schedules.sqlite_store import read_occurrence
+from base.daemon.schedules.sqlite_wake import prepare_wake_intent
 from base.host.atomic_io import write_text_atomic
 from base.native_process.process_control import ProcessControl
 from services.wake.schedule_manager.gated_launch import (
@@ -76,6 +79,7 @@ class OwnerScheduleRunner[Owner: UUID | str]:
     now: Callable[[], datetime]
     process_control: ProcessControl
     permit_script: Callable[[Owner, int, str], bool]
+    send_wake: Callable[[Owner, OccurrenceKey, ScheduleWake], bool] | None = None
     resolve_secrets: Callable[[Owner, tuple[str, ...]], Mapping[str, str]] | None = None
     _gate: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
     _active: set[Owner] = field(default_factory=set, init=False, repr=False, compare=False)
@@ -138,11 +142,18 @@ class OwnerScheduleRunner[Owner: UUID | str]:
         if slot is None:
             return None
         generation, existing = slot
+        if definition.wake is not None:
+            self._deliver_wake(owner, definition, key)
+            return None
         if existing is not None:
             if existing.owner_generation == generation:
                 self._recover(owner, definition, existing)
             return None
-        if not self.permit_script(owner, definition.schedule_id, definition.script_digest):
+        if generated_wake(definition.script) is not None:
+            raise OwnerScheduleConfigurationError(
+                "legacy generated wake needs a verified UUID target"
+            )
+        if not self.permit_script(owner, definition.schedule_id, definition.approval_digest):
             raise OwnerScheduleConfigurationError(
                 f"schedule {definition.schedule_id} lacks approval for its script digest"
             )
@@ -160,6 +171,29 @@ class OwnerScheduleRunner[Owner: UUID | str]:
         )
         _ = self._admit_or_advance(owner, definition, key, self.now())
         return dispatched
+
+    def _deliver_wake(
+        self, owner: Owner, definition: OwnerScheduleDefinition, key: OccurrenceKey
+    ) -> None:
+        wake, send = definition.wake, self.send_wake
+        if wake is None or send is None or definition.secret_env_vars:
+            raise OwnerScheduleConfigurationError("schedule wake delivery is unavailable")
+        approval = definition.approval_digest
+        if not self.permit_script(owner, definition.schedule_id, approval):
+            raise OwnerScheduleConfigurationError(
+                "schedule wake lacks approval for its destination and message"
+            )
+        with self.host.schedule_transaction(owner, write=True) as (conn, custody):
+            generation = prepare_wake_intent(conn, key, custody, approval_digest=approval)
+        if generation is None or not send(owner, key, wake):
+            return
+        _ = settle_occurrence(
+            self.host.occurrence_store(owner, settle_while_frozen=True),
+            key,
+            expected_generation=generation,
+            known_completed=True,
+        )
+        _ = self._admit_or_advance(owner, definition, key, self.now())
 
     def _admit_or_advance(
         self,

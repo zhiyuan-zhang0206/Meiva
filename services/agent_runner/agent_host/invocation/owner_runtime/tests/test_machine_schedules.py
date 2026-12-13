@@ -14,17 +14,22 @@ from typing import Literal
 
 import httpx
 import pytest
+from pydantic import TypeAdapter
 
+from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
+    AGENT,
     CLUSTER,
     KEYS,
     signed_membership,
+    signed_origin,
     verify_document,
 )
 from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
 from base.daemon.schedules.owner_definition import (
     OwnerScheduleDefinition,
+    ScheduleWake,
     import_owner_schedule,
     install_owner_schedule_schema,
     read_owner_schedule,
@@ -123,7 +128,7 @@ def _create_node(
         "machine_schedules": {
             "workspace": str(workspace),
             "node_key_file": str(key),
-            "script_digests": {str(item.schedule_id): item.script_digest for item in definitions},
+            "script_digests": {str(item.schedule_id): item.approval_digest for item in definitions},
         },
     }
     _ = (home / "node.json").write_text(json.dumps(config))
@@ -327,3 +332,63 @@ def test_supervised_machine_failure_advances_recurrence(tmp_path: Path) -> None:
         assert (work / "9" / "effects").read_text() == "once\n"
         (outcome,) = (db.parent / "schedule-runs").glob("*/outcome.json")
         assert json.loads(outcome.read_bytes())["ok"] is False
+
+
+def _configure_wake_target(home: Path) -> None:
+    workspace, provider = home / "target-workspace", home / "provider"
+    workspace.mkdir()
+    provider.mkdir()
+    origin = signed_origin(_OWNER)
+    path = home / "node.json"
+    config = TypeAdapter(dict[str, object]).validate_json(path.read_bytes())
+    config.update(claude="/usr/bin/false", claude_config_dir=str(provider))
+    config["agents"] = [
+        {
+            "agent": str(AGENT),
+            "workspace": str(workspace),
+            "activate": True,
+            "placement": [
+                {"payload": origin.signing_bytes().decode(), "signature": origin.signature.hex()}
+            ],
+        }
+    ]
+    _ = path.write_text(json.dumps(config))
+
+
+def test_machine_wake_delivers_once_and_holds_unproved_legacy_claim(tmp_path: Path) -> None:
+    home, work = tmp_path / "home", tmp_path / "original-schedules"
+    slot = datetime.now(UTC) - timedelta(minutes=3)
+    due, held = OccurrenceKey("11", slot), OccurrenceKey("12", slot)
+    definitions = tuple(
+        _definition(work, sid, slot, "at").model_copy(
+            update={"wake": ScheduleWake(agent=AGENT, content="synthetic wake")}
+        )
+        for sid in (11, 12)
+    )
+    untyped = _definition(work, 13, slot, "at").model_copy(
+        update={
+            "script": "import meiva\n\nmeiva.agents.send_message(1, 'legacy fixture')\n",
+        }
+    )
+    prior = (OccurrenceRecord(held, OccurrenceState.CLAIMED, 0),)
+    port = _create_node(home, work, (*definitions, untyped), prior)
+    _configure_wake_target(home)
+    node_db = home / "state" / "node.db"
+    agent_db = home / "state" / "agents" / str(AGENT) / "agent.db"
+    for _ in range(2):
+        with _start(home) as process:
+            _ready(port, process, home)
+            for _ in range(160):
+                if _check_slots(node_db, (due,), completed=True):
+                    break
+                sleep(0.06)
+            else:
+                raise AssertionError((home / "runtime.log").read_text())
+            assert _check_slots(node_db, (held,), completed=False)
+            with read_transaction(node_db, timeout_s=2) as conn:
+                assert read_occurrence(conn, OccurrenceKey("13", slot)) is None
+            with read_transaction(agent_db, timeout_s=2) as conn:
+                (effect,) = read_inbound_facts(conn, AGENT, after_id=0, limit=5)
+            assert effect.content == "synthetic wake"
+            assert effect.receipt.principal.value == f"machine-schedule:{_OWNER}"
+            assert effect.receipt.inbox_id == 1 and list(work.iterdir()) == []
