@@ -11,6 +11,7 @@ from typing import Any, TypedDict
 from uuid import UUID
 
 import pytest
+from pydantic import TypeAdapter
 
 from base.agents.to_user.delivery.read_state import import_seen_position, read_state
 from base.agents.to_user.delivery.sqlite_store import (
@@ -20,12 +21,14 @@ from base.agents.to_user.delivery.sqlite_store import (
     read_publications,
 )
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
+from base.cluster.authority.peer_contract.legacy_aliases import verify_legacy_aliases
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
     CLUSTER,
     KEYS,
     OTHER_AGENT,
+    cluster_trust,
     public_key,
     signed_link,
     signed_membership,
@@ -276,6 +279,47 @@ def test_bad_inventory_and_duplicate_rows_fail_closed(tmp_path: Path) -> None:
     assert len(rows) == 2
     assert all(row["reason"] == "duplicate_source_key" for row in rows)
     assert rows[0]["sha256"] == rows[1]["sha256"]
+
+
+class _ManifestIdentity(TypedDict):
+    legacy_alias: int
+    agent_uuid: str
+
+
+class _SourceManifest(TypedDict):
+    agents: list[_ManifestIdentity]
+
+
+def test_offline_alias_payload_reuses_the_frozen_agent_identities(tmp_path: Path) -> None:
+    cut = _cut([_agent(9), _agent(1)])
+    content = tmp_path / "source.ndjson"
+    _ = content.write_bytes(cut)
+    digest = sha256(cut).hexdigest()
+    stage = tmp_path / "out"
+    assert (
+        main(
+            [
+                str(content),
+                "--sha256",
+                digest,
+                "--staging-dir",
+                str(stage),
+                "--legacy-alias-cluster",
+                CLUSTER,
+            ]
+        )
+        == 0
+    )
+    payload = (stage / "legacy-agent-aliases.json").read_bytes()
+    signed = verify_legacy_aliases(
+        cluster_trust(), payload, KEYS["operator"].sign(payload), expected_cut=digest
+    )
+    manifest = TypeAdapter(_SourceManifest).validate_json(
+        (stage / "source-manifest.json").read_bytes()
+    )
+    assert signed.by_alias == {
+        agent["legacy_alias"]: UUID(agent["agent_uuid"]) for agent in manifest["agents"]
+    }
 
 
 def _stop_after_manifest(source: Path, digest: str, stage: Path) -> None:

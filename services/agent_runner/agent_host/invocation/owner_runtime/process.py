@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.health import start_health_server, stop_health_server
@@ -132,7 +133,7 @@ async def serve_owner(
         peer = await _start_peer(serving, config.peer, provisioned.trust, writes, home)
         delivery = None if peer is None else peer.delivery
         turns, harness, agy_background = await _start_turns(
-            serving, process, writes, delivery, home, harness_configs
+            serving, process, writes, delivery, home, harness_configs, aliases=provisioned.aliases
         )
         provider_roster = {agent: entry.harness for agent, entry in harness_configs.items()}
         local_routes = LocalRoutes(
@@ -144,6 +145,7 @@ async def serve_owner(
             process.euid,
             config.history_reference_receipts(),
             agy_background,
+            aliases=provisioned.aliases,
         )
         server = await start_health_server(
             "agent_host",
@@ -193,6 +195,8 @@ async def _start_turns(
     delivery: AgentMessageDelivery | None,
     home: Path,
     configs: Mapping[UUID, OwnerHarnessConfig],
+    *,
+    aliases: LegacyAgentAliases | None,
 ) -> tuple[OwnerTurnExecutor, OwnerHarnessAdapter, OwnerAgyBackground]:
     sdk = None
     if process.config.enable_sdk:
@@ -202,6 +206,7 @@ async def _start_turns(
             process.pid,
             writes,
             delivery,
+            aliases,
         )
         sdk = await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
     harness, background = _harness_runner(process, writes, configs, sdk)

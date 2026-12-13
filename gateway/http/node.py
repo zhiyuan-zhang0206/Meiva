@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Response
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.host.net.auth import bearer_header, verify_bearer_digest
 
 
@@ -107,6 +108,10 @@ def create_app(owner_url: str, *, gateway_token: str, owner_token: str) -> FastA
     @router.get("")
     async def roster() -> Response:
         return await call_owner("roster", {})
+
+    @router.get("/aliases/{alias}")
+    async def resolve_alias(alias: LegacyAgentAlias) -> Response:
+        return await call_owner("resolve-alias", {"alias": alias})
 
     @router.get("/{agent}/timeline")
     async def timeline(

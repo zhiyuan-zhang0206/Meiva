@@ -212,9 +212,13 @@ operator bearer, peer key, or Postgres credentials. Invoke the local SDK with
 - `meiva.self.AGENT_UUID` reads the authenticated agent's UUID.
 - `meiva.files.read("relative/path")` resolves relative to the registered
   agent workspace through the existing file SDK.
-- `meiva.agents.send_message(target_uuid, content, operation_key=key)` accepts
-  a message into the signed agent outbox when peer delivery is configured.
-  Reuse the operation key with the same content to retry one send.
+- `meiva.agents.send_message(target, content, operation_key=key)` accepts a UUID
+  or a verified legacy Agent number. Peer delivery is required. The owner
+  resolves a number once and records the UUID in the signed Agent outbox. Reuse
+  the same operation key and content to retry a send, including when switching
+  from a number to its UUID.
+- `meiva.self.AGENT_ID` gives the verified legacy number for an imported Agent.
+  For Agents without an imported number, use `meiva.self.AGENT_UUID`.
 
 The socket derives the peer PID from the kernel. A request must come from the
 live provider process or one of its descendants and match the provider's
@@ -222,12 +226,36 @@ registered native process birth, the exact running inbox claim, and the active
 owner generation. The registration ends with delivery and provider observation
 and is discarded on owner restart. A stop request or transfer revokes authority
 for later requests. A failed Node call reports the refusal without falling
-back to the legacy gateway. Numeric aliases and SDK functions that require a
-legacy runtime context are outside this interface.
+back to the legacy gateway. SDK functions that require a legacy runtime context
+are outside this interface.
 
 The socket is private local IPC under the service account. Use OS account
 isolation when that account's workspace processes must be prevented from
 accessing files independently of the SDK.
+
+## Imported legacy Agent numbers
+
+Run the [offline authority conversion](../../../../../docs/future/runner-local-authority.md)
+preflight with `--legacy-alias-cluster` for the target cluster. A validated cut
+produces the unsigned `legacy-agent-aliases.json` alongside the source manifest.
+It includes each legacy `agents` row, including hidden Agents, without their
+private contents. Compare the entries with the independently reviewed source
+manifest and sign the exact payload bytes offline with the enrolled cluster
+operator's Ed25519 key.
+
+Install the same signed payload on each Node. In `legacy_aliases`, set
+`source_sha256` to the independently approved source cut digest and set
+`document` to the usual signed document envelope with the verbatim JSON text
+in `payload` and the hexadecimal Ed25519 signature in `signature`. A Node
+verifies the operator signature, cluster, source cut and uniqueness in both
+directions before activating configured Agents. The initial payload digest is
+committed in the Node database. Later boots require that exact payload, so
+transfer and cold restarts preserve the mapping.
+
+The operator CLI resolves numbers through the authenticated Node gateway. The
+SDK uses the same mapping after it authenticates the local tool process. These
+lookups cover the frozen import. Assigning numbers to Agents born after cutover
+uses a separate allocation policy.
 
 ## Peer API
 

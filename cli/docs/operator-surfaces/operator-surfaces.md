@@ -48,21 +48,22 @@
 ## Node gateway operator commands
 
 Use an explicit connection file for a Node gateway. Each file addresses one
-owner endpoint. Keep its UUID assignments from the verified offline conversion
-source manifest and choose the connection for the agent's current owner.
+owner endpoint. Choose the connection for the agent's current owner.
 
 ```json
 {
   "url": "http://127.0.0.1:8080",
-  "token_file": "/absolute/path/to/node-gateway-token",
-  "aliases": {"42": "019bac77-a000-7000-8000-000000000042"}
+  "token_file": "/absolute/path/to/node-gateway-token"
 }
 ```
 
 The client reads the Node gateway bearer from the specified regular file with
 mode `0600`. Off-host gateways require HTTPS with a certificate the client
-trusts. The optional alias map uses the manifest's `legacy_alias` and
-`agent_uuid` fields. Omit the map when all callers use UUIDs.
+trusts. The gateway resolves an imported Agent number using the Owner's
+verified conversion manifest. Existing connection files may retain an optional
+`aliases` map as a consistency check. A disagreement with the gateway fails
+before the request reaches the Agent. Use a UUID to address an Agent whose
+number is absent from the verified manifest.
 
 ```bash
 meiva agents --node-config /absolute/path/to/connection.json ls

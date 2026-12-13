@@ -8,13 +8,14 @@ import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.host.boundary.options import options
 from base.host.net.auth import bearer_header
 
@@ -28,12 +29,18 @@ class _Config(BaseModel):
     token_file: Path
     aliases: dict[str, UUID7] = Field(default_factory=dict)
 
-    def agent(self, supplied: int | UUID) -> UUID:
+    def agent(self, client: httpx.Client, supplied: int | UUID) -> UUID:
         if isinstance(supplied, UUID):
             return supplied
-        agent = self.aliases.get(str(supplied))
-        if agent is None:
-            raise ValueError(f"agent alias {supplied} is absent from the Node client configuration")
+        response = client.get(f"{_AGENTS}/aliases/{supplied}")
+        if response.status_code == 404:
+            raise ValueError(f"agent alias {supplied} is absent from the verified Node directory")
+        agent = _RESOLVED_ALIAS.validate_json(response.raise_for_status().content, strict=True)[
+            "agent"
+        ]
+        expected = self.aliases.get(str(supplied))
+        if expected is not None and agent != expected:
+            raise ValueError(f"agent alias {supplied} conflicts with the Node client configuration")
         return agent
 
 
@@ -42,6 +49,11 @@ class _Agent(TypedDict):
     generation: int
     harness: str
     node: str
+    alias: NotRequired[LegacyAgentAlias]
+
+
+class _ResolvedAlias(TypedDict):
+    agent: UUID7
 
 
 class _Roster(TypedDict):
@@ -64,6 +76,7 @@ class _Receipt(TypedDict):
 
 
 _ROSTER = TypeAdapter(_Roster)
+_RESOLVED_ALIAS = TypeAdapter(_ResolvedAlias)
 _TIMELINE = TypeAdapter(_Timeline)
 _RECEIPT = TypeAdapter(_Receipt)
 
@@ -140,18 +153,17 @@ def _read_token(path: Path) -> str:
     return token
 
 
-def _list(client: httpx.Client, config: _Config, opts: _ListOptions) -> None:
+def _list(client: httpx.Client, opts: _ListOptions) -> None:
     if opts.display_to_user is not None or opts.before_id is not None:
         raise ValueError("Node agent lists support --query and --limit")
     if not 1 <= opts.limit <= 200:
         raise ValueError("Node agent list --limit must be between 1 and 200")
     response = client.get(_AGENTS).raise_for_status()
-    aliases = {str(agent): alias for alias, agent in config.aliases.items()}
     print("alias\tuuid\tnode\tharness\tgeneration")
     roster = _ROSTER.validate_json(response.content, strict=True)
     rows = [
         (
-            aliases.get(row["agent"], "-"),
+            str(row["alias"]) if "alias" in row else "-",
             row["agent"],
             row["node"],
             row["harness"],
@@ -169,7 +181,7 @@ def _timeline(client: httpx.Client, config: _Config, opts: _TimelineOptions) -> 
     if opts.before_seq is not None or opts.epoch is not None:
         raise ValueError("Node timelines page forward with --after-id")
     params = {"after_id": opts.after_id, "limit": opts.limit}
-    agent = config.agent(opts.agent_id)
+    agent = config.agent(client, opts.agent_id)
     response = client.get(
         f"{_AGENTS}/{agent}/timeline",
         params={key: val for key, val in params.items() if val is not None},
@@ -184,7 +196,7 @@ def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
     if opts.client_message_id is None:
         raise ValueError("Node sends require --client-message-id for an exact retry")
     key = opts.client_message_id
-    agent = config.agent(opts.agent_id)
+    agent = config.agent(client, opts.agent_id)
     response = client.post(
         f"{_AGENTS}/{agent}/inbox", json={"operation_key": key, "content": opts.content}
     ).raise_for_status()
@@ -210,7 +222,7 @@ def run_node_command(args: argparse.Namespace) -> int:
         with _open_client(config) as client:
             match connection.agents_cmd:
                 case "ls":
-                    _list(client, config, options(args, _ListOptions))
+                    _list(client, options(args, _ListOptions))
                 case "timeline":
                     _timeline(client, config, options(args, _TimelineOptions))
                 case "send":

@@ -62,6 +62,12 @@ MACHINE_SPEC: MachineSpec
 
 def __getattr__(name: str) -> object:
     if name == "AGENT_ID":
+        owner = attachment_transport.node_owner_client()
+        if owner is not None:
+            alias = owner.identity().alias
+            if alias is None:
+                raise ValueError("This Node Agent has no verified legacy number; use AGENT_UUID")
+            return alias
         # Re-export the framework-internal identity as a plain int (the None
         # placeholder before bootstrap). `meiva.help(meiva.self)` still documents
         # the name from the AnnAssign + PEP 224 docstring above — a bare value

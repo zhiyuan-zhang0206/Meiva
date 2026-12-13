@@ -8,6 +8,10 @@ from uuid import UUID
 
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
+from base.cluster.authority.peer_contract.legacy_aliases import (
+    LegacyAgentAliases,
+    verify_legacy_aliases,
+)
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import PlacementLink, verify_placement_chain
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
@@ -22,7 +26,7 @@ from base.cluster.authority.peer_contract.wire import decode_membership_document
 from base.db.sqlite.write import read_transaction, write_transaction
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 
-from .config import AgentConfig, NodeConfig
+from .config import AgentConfig, LegacyAliasConfig, NodeConfig
 from .resume import ResumeEvidenceError, verify_initial_session
 
 _log = logging.getLogger(__name__)
@@ -41,6 +45,7 @@ class ProvisionedNode:
     trust: ClusterTrust
     local_agents: frozenset[UUID]
     initial_sessions: Mapping[UUID, str]
+    aliases: LegacyAgentAliases | None = None
 
 
 def provision(writes: OwnerLocalWrites, config: NodeConfig, *, home: Path) -> ProvisionedNode:
@@ -58,6 +63,7 @@ def provision(writes: OwnerLocalWrites, config: NodeConfig, *, home: Path) -> Pr
             raise PeerContractError("placement head does not match its configured agent and role")
 
     trust = _install_membership(writes, documents)
+    aliases = _install_legacy_aliases(writes, trust, config.legacy_aliases)
     active: set[UUID] = set()
     sessions: dict[UUID, str] = {}
     entries = {entry.agent: entry for entry in config.agents}
@@ -76,7 +82,47 @@ def provision(writes: OwnerLocalWrites, config: NodeConfig, *, home: Path) -> Pr
             active.add(placement.agent)
             if initial_session is not None:
                 sessions[placement.agent] = initial_session
-    return ProvisionedNode(trust, frozenset(active), sessions)
+    return ProvisionedNode(trust, frozenset(active), sessions, aliases)
+
+
+def _install_legacy_aliases(
+    writes: OwnerLocalWrites, trust: ClusterTrust, config: LegacyAliasConfig | None
+) -> LegacyAgentAliases | None:
+    aliases = (
+        None
+        if config is None
+        else verify_legacy_aliases(
+            trust, *config.document.evidence(), expected_cut=config.source_sha256
+        )
+    )
+    node = writes.node
+    with (
+        node.commit_gate,
+        write_transaction(
+            node.node_database, darwin=node.darwin, timeout_s=node.timeout_s
+        ) as connection,
+    ):
+        if aliases is None:
+            table = connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'legacy_agent_alias_head'"
+            )
+            if table.fetchone() is not None:
+                raise PeerContractError("configured legacy Agent alias cut is missing")
+            return None
+        _ = connection.execute(
+            "CREATE TABLE IF NOT EXISTS legacy_agent_alias_head ("
+            "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), digest TEXT NOT NULL) STRICT"
+        )
+        _ = connection.execute(
+            "INSERT INTO legacy_agent_alias_head (singleton, digest) VALUES (1, ?) "
+            "ON CONFLICT (singleton) DO NOTHING",
+            (aliases.digest,),
+        )
+        if connection.execute(
+            "SELECT digest FROM legacy_agent_alias_head WHERE singleton = 1"
+        ).fetchone() != (aliases.digest,):
+            raise PeerContractError("configured legacy Agent aliases differ from the committed cut")
+    return aliases
 
 
 def _open_local_placement(

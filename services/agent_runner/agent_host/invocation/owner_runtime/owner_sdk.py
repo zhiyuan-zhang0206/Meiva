@@ -25,6 +25,7 @@ from base.agents.incarnation.owner_sdk import (
     OwnerSDKRefusal,
     SendAccepted,
 )
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.untyped import object_of
 from base.native_process.ownership import OwnedProcess
 from base.native_process.root_control.client import RootClientError, UnixPeerSocket, peer_pid
@@ -66,12 +67,14 @@ class OwnerSDKServer:
         owner_pid: int,
         writes: OwnerLocalWrites,
         delivery: AgentMessageDelivery | None,
+        aliases: LegacyAgentAliases | None = None,
     ) -> None:
         self.path = path
         self.interpreter = interpreter
         self._owner = OwnedProcess.capture(psutil.Process(owner_pid))
         self._writes = writes
         self._delivery = delivery
+        self._aliases = aliases
         self._launched: dict[int, _Launch] = {}
 
     def tools(self, turn: OwnerTurnInput, config: OwnerHarnessConfig) -> OwnerToolLaunch:
@@ -108,26 +111,39 @@ class OwnerSDKServer:
                 return launch
         raise _UnverifiedCallerError("Peer has no live provider registration")
 
-    def _dispatch(self, launch: _Launch, line: bytes) -> CallerIdentity | SendAccepted:
+    def _dispatch(
+        self, launch: _Launch, line: bytes
+    ) -> CallerIdentity | SendAccepted | OwnerSDKRefusal:
         request = OWNER_SDK_REQUEST.validate_json(line)
         agent = launch.turn.inbound.receipt.agent
         if isinstance(request, IdentifyCaller):
-            with self._writes.local_turn_transaction(agent, write=False) as (conn, state):
-                if not state.writable:
-                    raise NotCurrentOwnerError("Provider tools require the active local owner")
-                launch.require_claim(conn, state.placement.generation)
-            return CallerIdentity(agent=agent, workspace=launch.workspace)
+            self._require_active(launch)
+            alias = None if self._aliases is None else self._aliases.by_agent.get(agent)
+            return CallerIdentity(agent=agent, workspace=launch.workspace, alias=alias)
         if self._delivery is None:
             raise NotCurrentOwnerError("This owner has no agent delivery configured")
+        target = request.target
+        if isinstance(target, int):
+            target = None if self._aliases is None else self._aliases.by_alias.get(target)
+            if target is None:
+                self._require_active(launch)
+                return OwnerSDKRefusal(reason="unknown_alias")
         _ = self._delivery.enqueue(
             agent,
-            request.target,
+            target,
             OperationKey(request.operation_key),
             request.content,
             kind="chat",
             authorize_source=launch.require_claim,
         )
         return SendAccepted()
+
+    def _require_active(self, launch: _Launch) -> None:
+        agent = launch.turn.inbound.receipt.agent
+        with self._writes.local_turn_transaction(agent, write=False) as (conn, state):
+            if not state.writable:
+                raise NotCurrentOwnerError("Provider tools require the active local owner")
+            launch.require_claim(conn, state.placement.generation)
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:

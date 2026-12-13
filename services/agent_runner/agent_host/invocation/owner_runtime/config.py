@@ -40,6 +40,11 @@ class SignedDocument(StrictJSON):
         return self.payload.encode(), bytes.fromhex(self.signature)
 
 
+class LegacyAliasConfig(StrictJSON):
+    source_sha256: HexKey
+    document: SignedDocument
+
+
 class RouteConfig(StrictJSON):
     agent: UUID
     placement: Annotated[list[SignedDocument], Field(min_length=1)]
@@ -128,6 +133,7 @@ class NodeConfig(StrictJSON):
     local_token_file: Path
     peer: PeerConfig | None = None
     machine_schedules: MachineSchedulesConfig | None = None
+    legacy_aliases: LegacyAliasConfig | None = None
     enable_sdk: bool = False
     poll_s: PositiveSeconds = 1.0
     turn_timeout_s: PositiveSeconds = 300.0

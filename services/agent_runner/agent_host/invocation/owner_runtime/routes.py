@@ -23,6 +23,7 @@ from base.agents.inbox.owner_write import (
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias, LegacyAgentAliases
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.owner_agy_background import OwnerAgyBackground
@@ -51,6 +52,10 @@ class _Submit(StrictJSON):
 class _ReadTurn(StrictJSON):
     agent: UUID
     inbox_id: InboxID
+
+
+class _ResolveAlias(StrictJSON):
+    alias: LegacyAgentAlias
 
 
 class _CancelTurn(StrictJSON):
@@ -129,6 +134,7 @@ class LocalRoutes:
     euid: int
     history_reference_receipts: Mapping[UUID, str]
     agy_background: OwnerAgyBackground | None = None
+    aliases: LegacyAgentAliases | None = None
 
     def build(self, delivery: AgentMessageDelivery | None) -> RouteMap:
         routes = {
@@ -139,6 +145,7 @@ class LocalRoutes:
             ("POST", "/owner-local/timeline"): _errors(self.read_timeline),
             ("POST", "/owner-local/history"): _errors(self.read_history),
             ("POST", "/owner-local/background"): _errors(self.read_background),
+            ("POST", "/owner-local/resolve-alias"): _errors(self.resolve_alias),
         }
         if delivery is not None:
 
@@ -214,17 +221,26 @@ class LocalRoutes:
                 if harness is None:
                     archived.append(str(agent))
                 else:
+                    alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
                     agents.append(
                         {
                             "agent": str(agent),
                             "generation": placement.generation,
                             "harness": harness.value,
                             "node": placement.owner_node,
+                            **({"alias": alias} if alias is not None else {}),
                         }
                     )
             return {"agents": agents, **({"archived_agents": archived} if archived else {})}
 
         return _json(200, await asyncio.to_thread(snapshot))
+
+    async def resolve_alias(self, body: bytes) -> JSONAnswer:
+        query = _ResolveAlias.model_validate_json(body)
+        agent = None if self.aliases is None else self.aliases.by_alias.get(query.alias)
+        if agent is None:
+            return _json(404, {"error": "legacy Agent number is unknown"})
+        return _json(200, {"agent": str(agent)})
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
         query = _Timeline.model_validate_json(body)

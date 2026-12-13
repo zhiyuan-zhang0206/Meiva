@@ -12,6 +12,7 @@ from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import BinaryIO, NotRequired, TypedDict
+from uuid import UUID
 
 import httpx
 import pytest
@@ -25,6 +26,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     import_publications,
     latest_publication_id,
 )
+from base.cluster.authority.peer_contract.legacy_aliases import legacy_alias_payload
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -46,6 +48,7 @@ _AGENT_ROUTE = f"/api/node/agents/{AGENT}"
 OWNER_TOKEN = "owner-fixture-token-owner-fixture-token"  # noqa: S105
 GATEWAY_TOKEN = "gateway-fixture-token-gateway-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
+_ALIAS_CUT = "1" * 64
 
 
 class _Result(TypedDict):
@@ -92,6 +95,7 @@ def configure_node(
     history_receipt: str | None = None,
     reference_receipt: str | None = None,
     sdk_peer_port: int | None = None,
+    legacy_aliases: bool = False,
 ) -> Path:
     workspace = home / "workspace"
     provider_home = home / "claude-config"
@@ -105,6 +109,8 @@ def configure_node(
     placement = signed_origin()
     config = home / "owner.json"
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
+    if legacy_aliases:
+        sdk_scope["legacy_aliases"] = _signed_aliases(((42, AGENT), (43, OTHER_AGENT)))
     _ = config.write_text(
         json.dumps(
             {
@@ -146,6 +152,17 @@ def configure_node(
         encoding="utf-8",
     )
     return config
+
+
+def _signed_aliases(entries: tuple[tuple[int, UUID], ...]) -> dict[str, object]:
+    payload = legacy_alias_payload(CLUSTER, _ALIAS_CUT, entries)
+    return {
+        "source_sha256": _ALIAS_CUT,
+        "document": {
+            "payload": payload.decode(),
+            "signature": KEYS["operator"].sign(payload).hex(),
+        },
+    }
 
 
 def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[dict[str, object]]]:
@@ -410,23 +427,32 @@ async def _operator_send(home: Path, agent: str, content: str) -> tuple[int, str
     )
 
 
+async def _assert_untrusted_aliases_refused(path: Path, settings: dict[str, object]) -> None:
+    code, out, error = await _operator_send(path.parent, "999", "unknown alias")
+    assert (code, out) == (1, "")
+    assert "absent from the verified Node directory" in error
+    wrong = {**settings, "aliases": {"42": str(OTHER_AGENT)}}
+    _ = path.write_text(json.dumps(wrong), encoding="utf-8")
+    code, out, error = await _operator_send(path.parent, "42", "untrusted alias mapping")
+    assert (code, out) == (1, "")
+    assert "conflicts with the Node client configuration" in error
+    _ = path.write_text(json.dumps(settings), encoding="utf-8")
+
+
 async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, owner_port)
+    config = configure_node(home, owner_port, legacy_aliases=True)
     gateway_url = f"http://127.0.0.1:{gateway_port}"
-    _ = (home / "operator.json").write_text(
-        json.dumps(
-            {
-                "url": gateway_url,
-                "token_file": str(home / "gateway-token"),
-                "aliases": {"42": str(AGENT)},
-            }
-        ),
-        encoding="utf-8",
-    )
+    operator_file = home / "operator.json"
+    operator = {
+        "url": gateway_url,
+        "token_file": str(home / "gateway-token"),
+        "aliases": {"42": str(AGENT), "999": str(OTHER_AGENT)},
+    }
+    _ = operator_file.write_text(json.dumps(operator), encoding="utf-8")
     async with (
         serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
@@ -445,6 +471,7 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
             code, out, error = await _operator_cli(home, "ls", "--query", "42")
             assert (code, error) == (0, "")
             assert out.splitlines()[-1] == f"42\t{AGENT}\tmini\tclaude_code\t0"
+            await _assert_untrusted_aliases_refused(operator_file, operator)
 
             code, out, error = await _operator_send(home, "42", "first CLI message")
             assert (code, error) == (0, "")
@@ -656,7 +683,7 @@ async def test_harness_tool_sdk_uses_the_local_agent_authority(
 
 async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], int]) -> None:
     owner_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
-    config = configure_node(home, owner_port, sdk_peer_port=peer_port)
+    config = configure_node(home, owner_port, sdk_peer_port=peer_port, legacy_aliases=True)
     async with (
         serve_fixture(home, "owner.log", partial(start_owner, home, config)),
         serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
@@ -672,7 +699,7 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
         with pytest.raises(OwnerSDKError, match="unauthorized"):
             _ = await asyncio.to_thread(unmanaged.identity)
 
-        first = await _submit(web, "call-node-sdk", f"sdk send to {OTHER_AGENT}")
+        first = await _submit(web, "call-node-sdk", f"sdk send to 43:{OTHER_AGENT}")
         _ = await _completed(web, first["inbox_id"], str(AGENT))
         timeline = f"/api/node/agents/{OTHER_AGENT}/timeline"
         _ = await get_when(

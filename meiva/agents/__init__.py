@@ -254,15 +254,17 @@ def send_message(
 ) -> None:
     """Send a message to a peer and wake it if idle.
 
-    A Node turn uses the target UUID and an operation key retained across retries.
+    A Node turn uses a UUID or a verified legacy Agent number and an operation
+    key retained across retries.
     The message is accepted by the owner's durable outbox before returning.
     """
     content = coerce_str(content, "content", allow_types=(list,))
     owner = attachment_transport.node_owner_client()
     if owner is not None:
-        if isinstance(agent_id, int) or operation_key is None:
-            raise ValueError("Node messages require a target UUID and an operation_key")
-        owner.send(parse_agent_uuid(agent_id), content, operation_key=operation_key)
+        if operation_key is None:
+            raise ValueError("Node messages require an operation_key")
+        target = agent_id if isinstance(agent_id, int) else parse_agent_uuid(agent_id)
+        owner.send(target, content, operation_key=operation_key)
         return
     if operation_key is not None:
         raise ValueError("operation_key is supported for Node messages")

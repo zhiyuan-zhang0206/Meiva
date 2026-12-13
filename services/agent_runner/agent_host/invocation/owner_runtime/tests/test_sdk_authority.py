@@ -12,6 +12,7 @@ import pytest
 
 from base.agents.inbox.owner_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
+from base.cluster.authority.peer_contract.legacy_aliases import legacy_alias_payload
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
@@ -24,14 +25,21 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.db.sqlite.write import read_transaction
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_runtime.config import (
+    LegacyAliasConfig,
+    NodeConfig,
+    SignedDocument,
+)
 from services.agent_runner.agent_host.invocation.owner_runtime.owner_sdk import (
     OwnerSDKServer,
     owner_sdk_socket_path,
     serve_owner_sdk,
 )
+from services.agent_runner.agent_host.invocation.owner_runtime.provision import provision
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
@@ -67,6 +75,45 @@ def _owner(home: Path) -> OwnerLocalWrites:
         )
     )
     return writes
+
+
+def test_cold_provision_preserves_committed_legacy_aliases(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    genesis = signed_membership()
+    config = NodeConfig(
+        node="mini",
+        cluster=CLUSTER,
+        operator_key=public_key(KEYS["operator"]).hex(),
+        genesis_digest=verify_document(genesis).revision.digest,
+        membership=[
+            SignedDocument(
+                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
+            )
+        ],
+        agents=[],
+        port=1,
+        local_token_file=home / "not-used",
+    )
+    cut = "a" * 64
+    for agent in (AGENT, OTHER_AGENT):
+        payload = legacy_alias_payload(CLUSTER, cut, [(42, agent)])
+        config.legacy_aliases = LegacyAliasConfig(
+            source_sha256=cut,
+            document=SignedDocument(
+                payload=payload.decode(), signature=KEYS["operator"].sign(payload).hex()
+            ),
+        )
+        if agent == AGENT:
+            for _ in range(2):
+                index = provision(writes, config, home=home).aliases
+                assert index is not None and index.by_alias == {42: AGENT}
+        else:
+            with pytest.raises(PeerContractError, match="differ from the committed cut"):
+                _ = provision(writes, config, home=home)
+    config.legacy_aliases = None
+    with pytest.raises(PeerContractError, match="cut is missing"):
+        _ = provision(writes, config, home=home)
 
 
 @asynccontextmanager

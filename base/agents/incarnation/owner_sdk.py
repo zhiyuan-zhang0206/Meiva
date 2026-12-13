@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
+
 OWNER_SDK_FRAME_LIMIT = 64 * 1024
 
 
@@ -22,7 +24,7 @@ class IdentifyCaller(_Wire):
 
 class SendToAgent(_Wire):
     action: Literal["send"] = "send"
-    target: UUID7
+    target: UUID7 | LegacyAgentAlias
     operation_key: str
     content: str
 
@@ -31,6 +33,7 @@ class CallerIdentity(_Wire):
     result: Literal["identity"] = "identity"
     agent: UUID7
     workspace: Path
+    alias: LegacyAgentAlias | None = None
 
 
 class SendAccepted(_Wire):
@@ -39,7 +42,9 @@ class SendAccepted(_Wire):
 
 class OwnerSDKRefusal(_Wire):
     result: Literal["refused"] = "refused"
-    reason: Literal["unauthorized", "invalid_request", "operation_conflict", "unavailable"]
+    reason: Literal[
+        "unauthorized", "invalid_request", "operation_conflict", "unavailable", "unknown_alias"
+    ]
 
 
 OWNER_SDK_REQUEST: TypeAdapter[IdentifyCaller | SendToAgent] = TypeAdapter(
@@ -60,7 +65,7 @@ class OwnerSDKClient:
             raise OwnerSDKError("Node owner SDK returned another response")
         return reply
 
-    def send(self, target: UUID, content: str, *, operation_key: str) -> None:
+    def send(self, target: UUID | int, content: str, *, operation_key: str) -> None:
         reply = self._request(
             SendToAgent(target=target, operation_key=operation_key, content=content)
         )

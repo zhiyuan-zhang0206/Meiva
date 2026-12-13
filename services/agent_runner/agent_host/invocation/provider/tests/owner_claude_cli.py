@@ -67,9 +67,16 @@ from base.agents.incarnation.owner_sdk import OwnerSDKError
 from base.host.env.boot_policy import PLACEHOLDER_DB_URL
 assert os.environ.get("MEIVA_DB_URL") in (None, PLACEHOLDER_DB_URL)
 assert meiva.files.read("sdk-fixture.txt") == "registered workspace"
-target = sys.argv[1]
-for _ in range(2):
-    meiva.agents.send_message(target, "hello through SDK", operation_key="fixture-sdk-send")
+alias, _, target = sys.argv[1].partition(":")
+assert meiva.self.AGENT_ID == 42
+meiva.agents.send_message(int(alias), "hello through SDK", operation_key="fixture-sdk-send")
+meiva.agents.send_message(target, "hello through SDK", operation_key="fixture-sdk-send")
+try:
+    meiva.agents.send_message(999, "unknown", operation_key="fixture-absent-number")
+except OwnerSDKError as error:
+    assert "unknown_alias" in str(error)
+else:
+    raise AssertionError("unknown number was accepted")
 try:
     meiva.agents.send_message(target, "changed", operation_key="fixture-sdk-send")
 except OwnerSDKError as error:
