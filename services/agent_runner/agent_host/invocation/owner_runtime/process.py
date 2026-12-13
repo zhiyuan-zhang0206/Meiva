@@ -44,6 +44,7 @@ from .config import (
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .provision import ProvisionedNode, provision
 from .routes import LocalRoutes
+from .schedule_wakes import machine_schedule_principal
 from .schedules import ScheduleLaunch, start_schedule_tasks
 
 _log = logging.getLogger(__name__)
@@ -106,10 +107,13 @@ async def serve_owner(
         asyncio.get_running_loop(), {agent: asyncio.Event() for agent in local_candidates}
     )
     operator = OriginPrincipal(f"operator:{config.cluster}")
-    known = frozenset(f"agent:{entry.agent}" for entry in (*config.agents, *config.routes))
+    known = {OriginPrincipal(f"agent:{entry.agent}") for entry in (*config.agents, *config.routes)}
+    known.add(operator)
+    if config.machine_schedules is not None:
+        known.add(machine_schedule_principal(config.node))
 
     def admit(principal: OriginPrincipal, agent: UUID) -> bool:
-        return agent in active and (principal == operator or principal.value in known)
+        return agent in active and principal in known
 
     boot = OwnerLocalBoot(
         MembershipLog(config.cluster, bytes.fromhex(config.operator_key), config.genesis_digest),
@@ -150,6 +154,7 @@ async def serve_owner(
                 process.clock.now,
                 {agent: harness.workspace for agent, harness in harness_configs.items()},
                 stop,
+                delivery=delivery,
             )
             for agent in active:
                 _ = tasks.create_task(

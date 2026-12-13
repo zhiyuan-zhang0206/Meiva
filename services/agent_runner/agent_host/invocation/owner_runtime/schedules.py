@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
 from base.native_process.process_control import ProcessControl
+from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.wake.schedule_manager.owner_local import (
     OwnerScheduleConfigurationError,
@@ -19,6 +20,7 @@ from services.wake.schedule_manager.owner_local import (
 
 from .config import MachineSchedulesConfig, NodeConfig, read_node_key, require_external_directory
 from .machine_schedules import MachineScheduleHost
+from .schedule_wakes import ScheduleWakeDelivery
 
 _log = logging.getLogger(__name__)
 
@@ -39,14 +41,17 @@ def start_schedule_tasks(
     now: Callable[[], datetime],
     workspaces: Mapping[UUID, Path],
     stop: asyncio.Event,
+    *,
+    delivery: AgentMessageDelivery | None,
 ) -> None:
+    wake_delivery = ScheduleWakeDelivery(writes, delivery)
     enabled = {
         entry.agent: entry.schedule_script_digests
         for entry in config.agents
         if entry.enable_schedules and entry.agent in workspaces
     }
     if config.machine_schedules is not None:
-        machine, workspace = _machine_runner(writes, config.machine_schedules, launch, now)
+        machine, workspace = _machine_runner(wake_delivery, config.machine_schedules, launch, now)
         _ = tasks.create_task(_run_schedules(machine, config.node, workspace, stop, config.poll_s))
     if not enabled:
         return
@@ -61,18 +66,19 @@ def start_schedule_tasks(
         process_control=launch.process_control,
         now=now,
         permit_script=permit,
+        send_wake=wake_delivery.agent,
     )
     for agent in enabled:
         _ = tasks.create_task(_run_schedules(runner, agent, workspaces[agent], stop, config.poll_s))
 
 
 def _machine_runner(
-    writes: OwnerLocalWrites,
+    wake_delivery: ScheduleWakeDelivery,
     config: MachineSchedulesConfig,
     launch: ScheduleLaunch,
     now: Callable[[], datetime],
 ) -> tuple[OwnerScheduleRunner[str], Path]:
-    host = MachineScheduleHost(writes.node)
+    host = MachineScheduleHost(wake_delivery.writes.node)
     key = Ed25519PrivateKey.from_private_bytes(
         read_node_key(config.node_key_file, home=launch.node_home)
     )
@@ -89,6 +95,7 @@ def _machine_runner(
         process_control=launch.process_control,
         now=now,
         permit_script=permit,
+        send_wake=wake_delivery.machine,
     ), workspace
 
 

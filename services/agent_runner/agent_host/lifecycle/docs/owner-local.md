@@ -266,6 +266,17 @@ occurrence, and a completed occurrence advances its own cursor. For a live
 round, a matching outcome and supervised exit also settle a known failure
 and advance recurrence. A failed result alone cannot settle after a crash.
 
+A migrated generated wake may carry a typed \`wake\` with a UUIDv7 target and
+the reviewed message text. The stored script remains its source evidence.
+Approve that definition's \`approval_digest\`, which binds both the evidence
+and the delivered target and text. The runner records the occurrence and
+wake intent in one transaction, then sends using its stable nominal-slot key.
+A committed target inbox receipt allows settlement. Restart can resume this
+idempotent send when the recorded intent still matches. An imported legacy
+claim with no wake intent stays held. A machine wake requires a local target
+and uses the node's machine-schedule principal. An Agent wake uses its
+signed Agent message outbox and can wait for a remote committed receipt.
+
 An imported external session starts from a provider binding selected in the
 Agent's own SQLite database during offline conversion. The host verifies the
 committed Agent placement and the selected record's sealed bytes at the
