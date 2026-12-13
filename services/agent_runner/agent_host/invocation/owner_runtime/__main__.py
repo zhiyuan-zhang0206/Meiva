@@ -157,10 +157,7 @@ def _harness_environment(
     environment["HOME"] = str(home)
     if managed_projection is not None:
         _ = environment.pop(OAUTH_TOKEN_ENV, None)
-        if _has_active_claude(config):
-            subscription = managed_projection.get(OAUTH_TOKEN_ENV)
-            if not subscription:
-                raise ValueError("the authorized Claude subscription is not configured")
+        if _has_active_claude(config) and (subscription := managed_projection.get(OAUTH_TOKEN_ENV)):
             environment[OAUTH_TOKEN_ENV] = subscription
     return environment
 
@@ -253,7 +250,7 @@ def main() -> None:
             os.getpid(),
             native,
             lambda: secrets.token_hex(32),
-            managed_claude_credentials=managed and bool(projection.get(OAUTH_TOKEN_ENV)),
+            managed_claude_credentials=managed,
         )
         asyncio.run(_run(instance, process))
     finally:

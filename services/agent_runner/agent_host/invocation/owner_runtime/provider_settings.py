@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from pathlib import Path
 
+from base.api_contracts.agent_contract import Harness
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
 )
@@ -27,7 +28,8 @@ def harness_config(
         model=entry.model,
         reasoning_effort=entry.reasoning_effort,
         codex_workspace_tools=entry.codex_workspace_tools,
-        managed_claude_credentials=managed_claude_credentials,
+        managed_claude_credentials=managed_claude_credentials
+        and entry.harness is Harness.CLAUDE_CODE,
         antigravity_workspace_reads={
             name: PinnedWorkspaceRead(read.path, bytes.fromhex(read.sha256))
             for name, read in entry.antigravity_workspace_reads.items()

@@ -9,6 +9,7 @@ from uuid import UUID, uuid5
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
+from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.log import logger
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerProviderStatus,
@@ -99,6 +100,7 @@ class OwnerHarnessAdapter:
     ) -> OwnerTurnResult:
         inbound = request.inbound
         config = self._configs[inbound.receipt.agent]
+        _require_managed_subscription(config)
         if inbound.kind != "chat" or not inbound.content.strip():
             raise OwnerTurnNotSubmittedError("Owner harness accepts text chat input")
         if config.harness is Harness.MEIVA:
@@ -233,6 +235,11 @@ class OwnerHarnessAdapter:
             raise RuntimeError("The provider reply reference is inconsistent with the turn")
         body = await asyncio.to_thread(_read_reply, config, result)
         return unmark_claude_reply(body) if config.harness is Harness.CLAUDE_CODE else body
+
+
+def _require_managed_subscription(config: OwnerHarnessConfig) -> None:
+    if config.managed_claude_credentials and not config.environ.get(OAUTH_TOKEN_ENV):
+        raise OwnerTurnNotSubmittedError("The authorized Claude subscription is unavailable")
 
 
 def _verified_result(
