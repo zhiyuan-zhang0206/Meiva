@@ -5,8 +5,9 @@ import contextlib
 import json
 import signal
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from io import IOBase
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -31,6 +32,17 @@ MAX_FRAME_BYTES = 256 * 1024 * 1024
 
 CANCEL_POLL_SECONDS = 0.02
 STDERR_TAIL_LINES = 40
+
+
+def _reader_descriptors(io: asyncio.SubprocessTransport) -> Iterator[int]:
+    for fd in (1, 2):
+        transport = io.get_pipe_transport(fd)
+        if (
+            transport is not None
+            and isinstance(pipe := object_of(transport.get_extra_info, "pipe"), IOBase)
+            and not pipe.closed
+        ):
+            yield pipe.fileno()
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,7 +223,11 @@ class AcpTransport:
         probe = PsutilChildProbe()
         _ = apply_process_oom_score_adj(process.pid, self._oom_score_adj, probe=probe)
         self._family = ProcessFamily(
-            process.pid, probe, uid=self._owner_uid, marker=self._process_marker
+            process.pid,
+            probe,
+            uid=self._owner_uid,
+            marker=self._process_marker,
+            pipe_readers=_reader_descriptors(io),
         )
         if process.stdout is None or process.stderr is None:
             raise RuntimeError(f"{self._label} stdio pipes are not available")
@@ -371,6 +387,7 @@ class AcpTransport:
                 self.close_isolated = (
                     True if observed_root and self._returncode is not None else None
                 )
+                family.close()
                 self._family = None
 
     async def _request_exit(self, process: asyncio.subprocess.Process) -> None:

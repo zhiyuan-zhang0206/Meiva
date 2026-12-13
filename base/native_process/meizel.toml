@@ -7,7 +7,7 @@ exports = ["child_env.py", "code_version.py", "evidence.py", "exec_domain.py", "
 "kernel_identity.py" = ["os_platform.py"]
 "loaded_commit.py" = ["untyped.py"]
 "os_platform.py" = ["untyped.py"]
-"ownership.py" = ["kernel_identity.py", "os_platform.py", "pidfd.py"]
+"ownership.py" = ["kernel_identity.py", "os_platform.py", "pidfd.py", "untyped.py"]
 "pidfd.py" = ["os_platform.py", "untyped.py"]
 "process_control.py" = ["os_platform.py", "pidfd.py"]
 "root_control" = ["kernel_identity.py", "os_platform.py", "ownership.py", "untyped.py"]
@@ -15,6 +15,7 @@ exports = ["child_env.py", "code_version.py", "evidence.py", "exec_domain.py", "
 "turn_identity.py" = ["runtime_incarnation.py", "stop_timing.py"]
 
 [roots]
+"ownership.py" = { kinds = ["pid"], why = "the Darwin pipe endpoint probe needs the kernel process ID of the owner retaining the local descriptors" }
 "child_env.py" = { kinds = ["environ"], why = "centralized process-protocol seam: copies the complete live env, consumes one-shot markers, and adopts a child's committed handoff; Settings cannot model dynamic per-process state" }
 "os_platform.py" = { kinds = ["monotonic", "pid"], why = "_monotonic() serves `bounded_file_lock`, which uses the monotonic readings to enforce the lock deadline and expose only a remaining duration to a caller sharing that budget. The kind is the narrow one, so `time.time()` or `datetime.now()` here still fails; the lock call sites keep taking no clock, because a duration compared with a deadline this process chose has no better provider above it; the file is also this process's own identity: `os.getpid()`, the `resource.getrlimit()` limits it inherited and the `sys.executable` it runs on are answers about the process asking, and a caller handing them in would let a component describe another process" }
 

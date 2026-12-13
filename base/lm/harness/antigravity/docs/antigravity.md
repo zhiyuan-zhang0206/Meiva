@@ -83,11 +83,13 @@ process generation. Closing the transport aborts stdin, closes stdout and
 stderr, and joins the reader tasks. The process-tree cleanup checks process
 identity and covers observed descendants and members of the CLI's private
 POSIX session. Broken-generation cleanup also checks same-user processes that
-retain the generation's unique inherited environment marker. This identifies a child that creates its own session and
-outlives the CLI. On Linux and macOS the marker scan uses psutil's process
-environment reader. If a process clears its environment or the platform
-denies access, process-tree and POSIX session observations remain available. A residue fence
-prevents reopening while an observed process still holds the generation.
+retain the generation's unique inherited environment marker. On macOS the
+same check can identify a detached child through an exact kernel pipe pair
+with the retained ACP stdout or stderr reader. This covers system executables
+whose process environment can omit the marker. The observer checks the owning
+user and the process's creation time before signalling. Independent pipes are
+outside this match. A residue fence prevents reopening while an observed
+process still holds the generation.
 Losing the process requires a new ACP handshake and `session/load` before
 another prompt.
 
