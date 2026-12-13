@@ -27,7 +27,11 @@ from base.lm.harness.antigravity.mapping import (
     text_update,
 )
 from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT
-from base.lm.harness.antigravity.transcript.input_store import received_keys
+from base.lm.harness.antigravity.transcript.input_store import (
+    input_row_digest,
+    received_keys,
+    row_input_key,
+)
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, projected_block_key
 from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.base_session import ActiveTurn
@@ -36,6 +40,7 @@ from base.lm.harness.engine import ForegroundStallProof
 from base.lm.harness.events import (
     AssistantText,
     BridgeEvent,
+    ProviderRecordProjection,
     ReasoningDelta,
     ReasoningText,
     TextDelta,
@@ -322,6 +327,8 @@ class PromptTurn:
     interrupted: bool = False
     text: list[str] = field(default_factory=list[str])
     verified_steps: tuple[Usage, ...] | None = None
+    _verified_rows: tuple[PlannerRow, ...] = ()
+    _verified_base: int = 0
     _verified_text: tuple[str, ...] = ()
     _verified_usage_partial: bool = False
     _projection_degraded: bool = False
@@ -329,6 +336,7 @@ class PromptTurn:
     _unseen_unkeyed: list[str] = field(default_factory=list[str])
     _stop_text: _StopText = _StopText()
     requires_output_attribution: bool = True
+    capture_record_projection: bool = False
 
     @property
     def open_for_wait_probe(self) -> bool:
@@ -471,6 +479,8 @@ class PromptTurn:
         scope_size: int,
     ) -> None:
         projection.confirm_span(span, excluded)
+        self._verified_rows = span
+        self._verified_base = projection.offset
         self.verified_steps = tuple(planner_tokens(step.row) for step in span)
         self._verified_text = tuple(text for _, text in _planner_text(span))
         self._verified_usage_partial = len(span) + len(excluded) < scope_size or not all(
@@ -680,7 +690,7 @@ class PromptTurn:
 
     def complete(
         self,
-        rows: list[dict[str, object]],
+        transcript: TranscriptSnapshot,
         reason: str,
         session_id: str | None,
         monotonic_now: float,
@@ -690,7 +700,7 @@ class PromptTurn:
         parts = self._verified_text or ticket.parts
         final = parts[-1] if parts else ""
         bill = bill_prompt(
-            rows[self.transcript_offset :],
+            transcript.rows[self.transcript_offset :],
             self.keys,
             final,
             self.reports,
@@ -718,6 +728,38 @@ class PromptTurn:
             permission_denials=tuple(ticket.denials),
             steps=bill.steps,
             generation=generation,
+            record_projection=self._record_projection(transcript),
+        )
+
+    def _record_projection(self, transcript: TranscriptSnapshot) -> ProviderRecordProjection | None:
+        span = self._verified_rows
+        if (
+            not self.capture_record_projection
+            or self._projection_degraded
+            or not span
+            or len(self.keys) != 1
+            or self.stop_reason == "cancelled"
+            or transcript.file_id is None
+        ):
+            return None
+        key = self.keys[0]
+        origin = span[0].input_index
+        if origin < 0 or any(step.input_key != key or step.input_index != origin for step in span):
+            return None
+        input_index = self._verified_base + origin
+        if (
+            input_index >= len(transcript.rows)
+            or row_input_key(transcript.rows[input_index], self.keys) != key
+        ):
+            return None
+        return ProviderRecordProjection(
+            transcript.file_id,
+            key,
+            (transcript.offsets[input_index], input_row_digest(transcript.rows[input_index])),
+            tuple(
+                (transcript.offsets[self._verified_base + step.index], input_row_digest(step.row))
+                for step in span
+            ),
         )
 
 

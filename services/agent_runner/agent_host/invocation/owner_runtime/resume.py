@@ -94,7 +94,11 @@ def _verify_completed(
         _ = read_owner_reply(provider, workspace, claude)
     elif entry.harness is Harness.ANTIGRAVITY:
         agy = AgyOwnerRecord.model_validate_json(result.evidence_ref)
-        if (agy.session_id, agy.turn_id) != (result.session_id, result.provider_turn_id):
+        if (agy.session_id, agy.turn_id, agy.provider_status) != (
+            result.session_id,
+            result.provider_turn_id,
+            result.provider_status,
+        ):
             raise ResumeEvidenceError(
                 "completed Antigravity turn disagrees with its provider evidence"
             )

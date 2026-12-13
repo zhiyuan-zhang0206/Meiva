@@ -55,6 +55,7 @@ class AntigravityConfig:
     # meiva:note
     # ACP permission requests default to rejection. Opting in delegates approval to agy.
     skip_permissions: bool = False
+    require_output_attribution: bool = False
     extra_args: tuple[str, ...] = ()
     cancel_settle_seconds: float = 5.0
     startup_request_seconds: float = 30.0

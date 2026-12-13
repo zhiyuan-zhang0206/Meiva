@@ -9,6 +9,7 @@ from base.agents.inbox.owner_write import DeliveryReceipt
 from base.agents.inbox.sqlite_store import OwnerInboundFact
 
 _Reference = Annotated[str, Field(min_length=1, max_length=16384, pattern=r"\S")]
+type OwnerProviderStatus = Literal["refused", "permission_denied", "limit_reached"]
 
 
 class OwnerTurnStatus(StrEnum):
@@ -35,6 +36,7 @@ class OwnerTurnResult(BaseModel):
     provider_turn_id: str = Field(min_length=1, max_length=256, pattern=r"\S")
     evidence_ref: _Reference
     reply_ref: _Reference | None = None
+    provider_status: OwnerProviderStatus | None = None
 
 
 @dataclass(frozen=True, slots=True)

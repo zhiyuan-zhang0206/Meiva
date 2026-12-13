@@ -216,7 +216,9 @@ rollout, or a different path keeps the Agent or turn fenced.
 For Antigravity, use the frozen current legacy harness epoch and a complete
 binding for the configured provider home and native conversation UUID. Keep
 its transcript and provider companion state, including the input journal when
-present. The owner's first supported operation is a plain text turn with a
-single attributed native planner reply. A result with tool execution, multiple
-planner steps or other unproved effects stays pending reconciliation. Keep that
-input held until its outcome is established.
+present. A foreground operation can include multiple native planner and tool
+steps when the ACP adapter attributes a unique completed span. A proved
+provider refusal, permission denial or limit settles the input and exposes
+its `provider_status` while preserving the resume identity. An unproved
+result stays pending reconciliation. Detached background work is outside the
+foreground receipt.

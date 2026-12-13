@@ -28,7 +28,12 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     run_owner_turn,
 )
 
-from .owner_turn_types import OwnerTurnInput, OwnerTurnNotSubmittedError, OwnerTurnResult
+from .owner_turn_types import (
+    OwnerProviderStatus,
+    OwnerTurnInput,
+    OwnerTurnNotSubmittedError,
+    OwnerTurnResult,
+)
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -86,6 +91,7 @@ def _verified_result(
 ) -> OwnerTurnResult:
     if outcome.session_id is None:
         raise RuntimeError("Provider outcome has no session identity")
+    provider_status: OwnerProviderStatus | None = None
     if config.harness is Harness.CODEX:
         if outcome.provider_turn_id is None:
             raise RuntimeError("Codex result has no native turn identity")
@@ -99,12 +105,17 @@ def _verified_result(
         body = read_codex_owner_reply(config.provider_home, codex)
         evidence, harness = codex, "codex"
     elif config.harness is Harness.ANTIGRAVITY:
-        if outcome.agy_reply is None:
+        if outcome.agy_projection is None or outcome.agy_stop_reason is None:
             raise RuntimeError("Antigravity result has no native planner evidence")
         agy = prove_agy_owner_turn(
-            config.provider_home, outcome.session_id, input_key, outcome.agy_reply
+            config.provider_home,
+            outcome.session_id,
+            input_key,
+            outcome.agy_projection,
+            outcome.agy_stop_reason,
         )
         body = read_agy_owner_reply(config.provider_home, agy)
+        provider_status = agy.provider_status
         evidence, harness = agy, "antigravity"
     else:
         claude = prove_owner_turn(
@@ -123,6 +134,7 @@ def _verified_result(
         provider_turn_id=evidence.turn_id,
         evidence_ref=ref,
         reply_ref=ref if body.strip() else None,
+        provider_status=provider_status,
     )
 
 
@@ -134,6 +146,8 @@ def _read_reply(config: OwnerHarnessConfig, result: OwnerTurnResult) -> str:
     if result.harness == "antigravity":
         agy = AgyOwnerRecord.model_validate_json(result.evidence_ref)
         _check_identity(result, agy.session_id, agy.turn_id)
+        if agy.provider_status != result.provider_status:
+            raise RuntimeError("Antigravity provider stop disagrees with its native evidence")
         return read_agy_owner_reply(config.provider_home, agy)
     claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
     _check_identity(result, claude.session_id, claude.turn_id)

@@ -275,7 +275,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         ticket = self._active
         if ticket is None:
             ticket = self._start_input_turn(entry, prepare=prepare)
-            await ticket.interrupt_ready.wait()
+            _ = await ticket.interrupt_ready.wait()
             return self._transport if ticket.started_at is not None else None
         turn, transport = self._prompt_turn, self._transport
         if turn is None or transport is None or ticket.interrupt_requested:
@@ -323,18 +323,16 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 transport = await self._open_transport(self._session_id)
             pid = transport.pid
             self._baseline = self._probe.tool_processes(pid) if pid is not None else {}
+            transcript = await asyncio.to_thread(self._transcript)
             turn = PromptTurn(
                 ticket,
-                len(
-                    (
-                        await asyncio.to_thread(self._subagents.read_transcript, self._session_id)
-                    ).rows
-                ),
+                len(transcript.rows),
+                capture_record_projection=self.config.require_output_attribution,
             )
             if self._projection is None:
                 required = self._resume_projection or self._subagents.has_children(self._session_id)
                 self._projection = OutputProjection(turn.transcript_offset, fences_replay=required)
-                turn.requires_output_attribution = required
+                turn.requires_output_attribution = required or turn.capture_record_projection
             elif self._resume_projection:
                 self._projection.fences_replay = True
             self._resume_projection = False
@@ -395,7 +393,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         try:
             transport.cancel()
             async with asyncio.timeout(self.config.cancel_settle_seconds):
-                await turn.finished.wait()
+                _ = await turn.finished.wait()
         except (TimeoutError, OSError, TransportClosedError) as exc:
             self._retire_transport(
                 transport, RuntimeError(f"agy ACP cancel unconfirmed: {exc or type(exc).__name__}")
@@ -553,7 +551,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             for frame in turn.unbound_frames(projection, include_text=True):
                 self._project_update(turn, frame)
         if reason:
-            self._finish_turn(turn, reason, transcript.rows)
+            self._finish_turn(turn, reason, transcript)
 
     def _finish_background_reply(self, reply: NativeReply) -> None:
         begun, text, completed = reply.events(
@@ -618,7 +616,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             return
         projection = self._projection
         if projection is None or not turn.needs_output_proof(projection, reason):
-            self._finish_turn(turn, reason, transcript.rows)
+            self._finish_turn(turn, reason, transcript)
             return
         turn.record_stop(reason, projection)
         turn.stop_deadline = self._monotonic() + self.config.background_reply_seconds
@@ -638,13 +636,13 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             prior_timers=turn.prior_timers.pop(key, frozenset[str]()),
         )
 
-    def _finish_turn(self, turn: PromptTurn, reason: str, rows: list[dict[str, object]]) -> None:
-        ticket = turn.ticket
+    def _finish_turn(self, turn: PromptTurn, reason: str, transcript: TranscriptSnapshot) -> None:
+        ticket, rows = turn.ticket, transcript.rows
         self._flush_text(turn)
         self._observe_parent_activity(turn, rows)
         self._apply(self._ledger.lose_unsettled(ticket.turn_id))
         completion = turn.complete(
-            rows, reason, self._session_id, self._monotonic(), self.generation
+            transcript, reason, self._session_id, self._monotonic(), self.generation
         )
         self._totals = self._totals.with_turn(
             completion.usage, measured=not completion.usage_uncertain
