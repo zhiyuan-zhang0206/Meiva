@@ -128,7 +128,8 @@ is a private local file with the CA for HTTPS peer verification.
 Run a separate `python -m gateway.http.frozen_chat_peer` listener with the same
 Node home, frozen evidence and relay profile options. Supply `--host`,
 `--port`, `--tls-cert-file`, and `--tls-key-file` on the protected network.
-Use literal peer IP origins to enforce source-IP matching at the listener.
+Configure literal peer IP origins. The listener verifies the signed sender
+against the connection source IP.
 An existing secured tunnel can terminate the peer HTTP hop on loopback.
 The dedicated listener serves one signed page request route. Deploy it
 with a network allowlist for the enrolled peer endpoints.

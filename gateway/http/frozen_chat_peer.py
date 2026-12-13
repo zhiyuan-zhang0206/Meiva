@@ -93,25 +93,14 @@ def _origin(value: str) -> httpx.URL:
     url = httpx.URL(value)
     if not url.host or url.userinfo or url.path != "/" or url.query or url.fragment:
         raise ValueError("Frozen Chat peer endpoint must be an origin")
-    if url.scheme == "https":
-        return url
-    if url.scheme != "http" or not _loopback(url.host):
+    address = ip_address(url.host)
+    if url.scheme != "https" and (url.scheme != "http" or not address.is_loopback):
         raise ValueError("Frozen Chat peer transport requires HTTPS or a loopback tunnel")
     return url
 
 
-def _loopback(host: str) -> bool:
-    try:
-        return ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
 def _validate_source(origin: httpx.URL, source: str) -> None:
-    try:
-        expected = ip_address(origin.host)
-    except ValueError:
-        return
+    expected = ip_address(origin.host)
     actual = ip_address(source)
     if (expected.is_loopback and not actual.is_loopback) or (
         not expected.is_loopback and actual != expected
@@ -389,6 +378,7 @@ def main() -> None:
         ssl_keyfile=args.tls_key_file,
         proxy_headers=False,
         server_header=False,
+        access_log=False,
     )
 
 

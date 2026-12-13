@@ -12,7 +12,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.cluster.authority.peer_contract.trust import canonical_json
-from gateway.http.frozen_chat import FrozenChatStore
+from gateway.http.frozen_chat import FrozenChatEvidenceError, FrozenChatStore
 from gateway.http.frozen_chat_peer import FROZEN_CHAT_PEER_PATH, FrozenChatPeer
 from gateway.http.node import create_app
 from gateway.http.tests.frozen_chat_peer_fixture import (
@@ -70,9 +70,7 @@ async def _start(
     )
 
 
-async def _browser(
-    stack: AsyncExitStack, fixture: FrozenPeerFixture, euid: int
-) -> httpx.AsyncClient:
+def _relay(fixture: FrozenPeerFixture, euid: int) -> FrozenChatPeer:
     store = FrozenChatStore.load(
         fixture.shard,
         operator_key=bytes.fromhex(fixture.operator_key),
@@ -81,12 +79,18 @@ async def _browser(
         manifest_sha256=fixture.manifest_sha256,
         euid=euid,
     )
-    relay = FrozenChatPeer.load(store, fixture.home, fixture.profile, nonce=lambda: "b" * 64)
+    return FrozenChatPeer.load(store, fixture.home, fixture.profile, nonce=lambda: "b" * 64)
+
+
+async def _browser(
+    stack: AsyncExitStack, fixture: FrozenPeerFixture, euid: int
+) -> httpx.AsyncClient:
+    relay = _relay(fixture, euid)
     app = create_app(
         "http://127.0.0.1:1",
         gateway_token=_GATEWAY,
         owner_token=_OWNER,
-        frozen_chat=store,
+        frozen_chat=relay.store,
         frozen_chat_relay=relay,
     )
     return await stack.enter_async_context(
@@ -204,3 +208,33 @@ async def test_owner_rejects_bearer_wrong_cut_and_signed_unowned_page(cluster: _
             path, content=_packet(fixtures[sender], own, audience=owner, cut=ARCHIVE)
         )
         assert valid.status_code == 200
+
+
+@pytest.mark.parametrize("endpoint", ("https://peer.example", "http://192.0.2.1"))
+def test_peer_profile_requires_literal_ip_and_remote_tls(tmp_path: Path, endpoint: str) -> None:
+    origins = _origins()
+    origins[OWNERS[0]] = endpoint
+    fixtures = build_frozen_chat_peers(tmp_path.resolve(), origins)
+    with pytest.raises(FrozenChatEvidenceError, match="profile is unavailable"):
+        _relay(fixtures[OWNERS[1]], tmp_path.stat().st_uid)
+
+
+async def test_signed_sender_must_match_the_connection_ip(tmp_path: Path) -> None:
+    origins = _origins()
+    sender, owner = OWNERS[:2]
+    origins[sender] = "https://192.0.2.1"
+    fixtures = build_frozen_chat_peers(tmp_path.resolve(), origins)
+    target = fixtures[owner]
+    origin = origins[owner]
+    async with (
+        serve_fixture(target.home, "peer.log", partial(_start, target, origin)),
+        httpx.AsyncClient(trust_env=False) as probe,
+    ):
+        _ = await get_when(probe, origin, lambda r: r.status_code == 404)
+        result = await probe.post(
+            origin + FROZEN_CHAT_PEER_PATH,
+            content=_packet(fixtures[sender], target, audience=owner, cut=ARCHIVE),
+            headers={"X-Forwarded-For": "192.0.2.1"},
+        )
+        assert result.status_code == 403
+    assert FROZEN_CHAT_PEER_PATH not in (target.home / "peer.log").read_text()
