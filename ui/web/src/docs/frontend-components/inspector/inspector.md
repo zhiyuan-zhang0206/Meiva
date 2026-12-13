@@ -55,4 +55,12 @@ inspect traffic. Closing aborts the in-flight reads.
 its error boundary via `resetKey`, not `key=`), so each switch also restores the
 scroll-to-top reset the former remount gave a new selection.
 
+Frozen Chat uses the same Liveness, Configuration and Activity sections.
+Liveness displays the original creation time and machine when verified.
+Configuration uses the signed harness and archived model settings. Activity
+shows `No data` because the signed context does not contain the cost and usage
+ledger. The archive exposes no live status, time-window picker or refresh
+controls. The surrounding Chat header remains the place that identifies the
+selected Agent.
+
 Parent: [Frontend Components](../frontend-components.md).

@@ -245,54 +245,70 @@ export function ConfigurationSection({ harness, inspect }: {
   );
 }
 
-export function LivenessSection({
-  inspect,
-  pending,
-  errorMessage,
-  fetching,
-  onRetry,
-}: {
+interface LiveLiveness {
   inspect: AgentInspectLive | undefined;
   pending: boolean;
   errorMessage: string;
   fetching: boolean;
   onRetry: () => void;
-}) {
-  const offline = inspect?.liveness_state === "offline";
+}
+
+interface FrozenLiveness {
+  frozen: true;
+  created: string | null | undefined;
+  machine: string | undefined;
+  pending: boolean;
+}
+
+export function LivenessSection(props: LiveLiveness | FrozenLiveness) {
   const t = useTranslations("inspector");
   const tStatus = useTranslations("agentRow");
-  const now = useNow(1_000, useWallNow());
-  const { formatAbsolute } = useTimeFormat();
+  const frozen = "frozen" in props;
+  const inspect = frozen ? undefined : props.inspect;
+  const offline = inspect?.liveness_state === "offline";
+  const status = inspect === undefined ? undefined
+    : tStatus(offline ? "statusOffline" : inspect.status === "running" ? "statusWorking" : "statusIdling");
   return (
     <Section
       icon={<HeartPulse className={cn("size-3", offline && "text-destructive")} />}
       title={t("sectionLiveness")}
-      loading={!inspect && pending}
+      loading={!inspect && props.pending}
     >
-      {!inspect ? (
-        pending ? null : (
-          <InspectReadError
-            message={errorMessage}
-            retryLabel={t("retryInspector")}
-            pending={fetching}
-            onRetry={onRetry}
-          />
-        )
-      ) : (
-        <div className="grid grid-cols-2 gap-1">
-          <Metric
-            className="col-span-2"
-            label={t("metricCreated")}
-            value={`${formatRelative(inspect.spawned_at, now, { capitalize: true })}, ${formatAbsolute(inspect.spawned_at)}`}
-          />
-          <Metric label={t("metricMachine")} value={inspect.machine} />
-          <Metric
-            label={t("metricStatus")}
-            value={tStatus(offline ? "statusOffline" : inspect.status === "running" ? "statusWorking" : "statusIdling")}
-          />
-        </div>
-      )}
+      {frozen || inspect ? (
+        <LivenessMetrics
+          created={frozen ? props.created : inspect?.spawned_at}
+          machine={frozen ? props.machine : inspect?.machine}
+          status={status}
+        />
+      ) : !props.pending ? (
+        <InspectReadError
+          message={props.errorMessage}
+          retryLabel={t("retryInspector")}
+          pending={props.fetching}
+          onRetry={props.onRetry}
+        />
+      ) : null}
     </Section>
+  );
+}
+
+function LivenessMetrics({ created, machine, status }: {
+  created: string | null | undefined;
+  machine: string | undefined;
+  status: string | undefined;
+}) {
+  const t = useTranslations("inspector");
+  const now = useNow(1_000, useWallNow());
+  const { formatAbsolute } = useTimeFormat();
+  const creation = created
+    ? `${formatRelative(created, now, { capitalize: true })}, ${formatAbsolute(created)}`
+    : t("noData");
+  return (
+    <div className="grid grid-cols-2 gap-1">
+      <Metric className="col-span-2" label={t("metricCreated")} value={creation} />
+      <Metric label={t("metricMachine")} value={machine ?? t("noData")} />
+      {status !== undefined && <Metric label={t("metricStatus")} value={status} />}
+    </div>
   );
 }
 

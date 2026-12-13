@@ -476,7 +476,9 @@ it("switches the archived panel from Ongoing to an authorized Inspector and back
     expect(open.getAttribute("aria-pressed")).toBe("true");
     expect(await screen.findByText("Verified Fixture Model")).toBeTruthy();
     expect(screen.getByText("historical-fixture")).toBeTruthy();
-    expect(screen.queryByText("Liveness")).toBeNull();
+    expect(screen.getByText("Liveness")).toBeTruthy();
+    expect(screen.getByText("Activity")).toBeTruthy();
+    expect(screen.queryByText("Status")).toBeNull();
 
     fireEvent.click(open);
     expect(screen.getByRole("tab", { name: /^Ongoing\b/, selected: true })).toBeTruthy();

@@ -14,4 +14,4 @@ exports = ["context-breakdown-body.tsx", "inspector-panel.tsx", "inspector-secti
 "inspector-panel-metrics.test.tsx" = ["inspector-panel.tsx", "inspector-test-mock.tsx"]
 "inspector-panel-state.test.tsx" = ["inspector-panel.tsx", "inspector-test-mock.tsx"]
 "inspector-panel.test.tsx" = ["inspector-panel.tsx", "inspector-test-mock.tsx"]
-"inspector-panel.tsx" = ["background-tasks-section.tsx", "inspector-cost-section.tsx", "inspector-live-sections.tsx", "inspector-section.tsx"]
+"inspector-panel.tsx" = ["background-tasks-section.tsx", "inspector-cost-section.tsx", "inspector-live-sections.tsx"]

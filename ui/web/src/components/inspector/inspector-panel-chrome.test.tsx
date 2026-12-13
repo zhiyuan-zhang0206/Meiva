@@ -1,10 +1,16 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeBrowser } from "@/lib/browser/testing";
+import { useStore } from "@/lib/state/store";
+import { transport } from "@/test-support/fake-api";
+import { ApiProvider } from "@/lib/transport/transport-context";
 
 import type {
   AgentInspectLive,
   AgentInspectStatistics,
+  FrozenChatAgent,
+  FrozenInspectorFacts,
 } from "@/lib/contracts/types";
 import {
   cleanupInspectorTest,
@@ -337,4 +343,75 @@ describe("InspectorPanel agent switch (task #1939)", () => {
     await waitFor(() => expect(getAgentInspectLive).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(getAgentInspectStatistics).toHaveBeenCalledTimes(3));
   });
+});
+
+
+it("keeps the original metric sections and omits identity, status and unsupported Activity controls for signed archives", async () => {
+  const pin = "c".repeat(64);
+  const first: FrozenChatAgent = {
+    agent: "0190a000-0000-7000-8000-000000000001", alias: "1", owner: "fixture-owner",
+    label: "Private label already in the title bar", parent_alias: null,
+    harness: "codex", original_machine: "original fixture machine",
+  };
+  const second: FrozenChatAgent = {
+    ...first, agent: "0190a000-0000-7000-8000-000000000002", alias: "2", original_machine: null,
+  };
+  const read = vi.fn((id: number): Promise<FrozenInspectorFacts> => id === 1
+    ? Promise.resolve({ state: "ready", agent: first.agent, alias: first.alias, owner: first.owner,
+        harness: first.harness, manifest_sha256: pin, spawned_at: "2026-12-13T08:00:00Z",
+        llm_model: "fixture-first-model", reasoning_effort: "high" })
+    : Promise.reject(new Error("Fixture owner unavailable")));
+  const reader = {
+    read,
+    identity: (id: number) => id === 1 ? first : second,
+    manifestSha256: () => pin,
+  };
+  const qc = createInspectorQueryClient();
+  function page(id: number) {
+    return (
+      <QueryClientProvider client={qc}>
+        <ApiProvider api={{ ...transport, frozenInspector: reader }} frozenChat>
+          <InspectorPanel agentId={id} />
+        </ApiProvider>
+      </QueryClientProvider>
+    );
+  }
+  const browser = fakeBrowser();
+  browser.session.write("meiva.frozen-chat.inspector:1", "1");
+  browser.session.write("meiva.frozen-chat.inspector:2", "1");
+  try {
+    act(() => useStore.setState({ activeId: 1 }));
+    const surface = renderWithBrowser(page(1), { browser });
+    expect(await screen.findByText("Fixture First Model")).toBeTruthy();
+    const aside = screen.getByRole("complementary");
+    const headings = Array.from(aside.querySelectorAll("section > div:first-child > span"), (el) => el.textContent);
+    expect(headings).toEqual(["Liveness", "Configuration", "Activity"]);
+    const liveness = screen.getByText("Liveness").closest("section")!;
+    expect(liveness.querySelector(".lucide-heart-pulse")).toBeTruthy();
+    expect(within(liveness).getByText("original fixture machine")).toBeTruthy();
+    expect(within(liveness).getByText("Created").parentElement?.classList).toContain("col-span-2");
+    expect(within(liveness).queryByText("Status")).toBeNull();
+    const activity = screen.getByText("Activity").closest("section")!;
+    expect(activity.querySelector(".lucide-activity")).toBeTruthy();
+    expect(within(activity).getByText("No data")).toBeTruthy();
+    expect(within(activity).queryByText("Tokens")).toBeNull();
+    expect(within(activity).queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/Agent details|Private label already in the title bar/)).toBeNull();
+    const viewport = aside.querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]')!;
+    viewport.scrollTop = 120;
+    act(() => useStore.setState({ activeId: 2 }));
+    surface.rerender(page(2));
+    expect(viewport.scrollTop).toBe(0);
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith(2, expect.any(AbortSignal)));
+    expect(await screen.findByText("fixture-owner")).toBeTruthy();
+    expect(screen.queryByText("Fixture First Model")).toBeNull();
+    expect(screen.queryByRole("button", { name: /retry|refresh/i })).toBeNull();
+    expect(getAgentInspectStatistics).not.toHaveBeenCalled();
+    expect(getAgentInspectLive).not.toHaveBeenCalled();
+    browser.session.remove("meiva.frozen-chat.inspector:2");
+    surface.rerender(page(2));
+    expect(screen.queryByRole("complementary")).toBeNull();
+  } finally {
+    act(() => useStore.setState({ activeId: null }));
+  }
 });

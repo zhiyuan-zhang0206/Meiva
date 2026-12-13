@@ -2,7 +2,7 @@
 
 import { Activity, Gauge, RefreshCw } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 
 import { WindowSelect } from "@/components/agents/window-select";
 import { InlineError } from "@/components/ui/inline-error";
@@ -90,16 +90,12 @@ export function ContextSection({ agentId, hasContextMeter }: { agentId: number; 
   );
 }
 
-export function CostActivitySection({
-  inspect,
-  failed,
-  pending,
-  hideSpinner,
-  hours,
-  onHoursChange,
-  fetching,
-  onRefresh,
-}: {
+function ActivitySection(props: Omit<ComponentProps<typeof Section>, "icon" | "title">) {
+  const t = useTranslations("inspector");
+  return <Section {...props} icon={<Activity className="size-3" />} title={t("sectionCostActivity")} />;
+}
+
+interface LiveCostActivity {
   inspect: AgentInspectStatistics | undefined;
   failed: boolean;
   pending: boolean;
@@ -108,7 +104,26 @@ export function CostActivitySection({
   onHoursChange: (hours: number | null) => void;
   fetching: boolean;
   onRefresh: () => void;
-}) {
+}
+
+export function CostActivitySection(props: LiveCostActivity | { frozen: true }) {
+  const t = useTranslations("inspector");
+  if ("frozen" in props) {
+    return <ActivitySection><p className="text-muted-foreground">{t("noData")}</p></ActivitySection>;
+  }
+  return <LiveCostActivitySection {...props} />;
+}
+
+function LiveCostActivitySection({
+  inspect,
+  failed,
+  pending,
+  hideSpinner,
+  hours,
+  onHoursChange,
+  fetching,
+  onRefresh,
+}: LiveCostActivity) {
   const t = useTranslations("inspector");
   const cost = inspect?.cost;
   // meiva:note
@@ -123,9 +138,7 @@ export function CostActivitySection({
   // ledger keeps every call under the agent.
   // meiva:link ui/web/src/docs/frontend-components/inspector/activity.md
   return (
-    <Section
-      icon={<Activity className="size-3" />}
-      title={t("sectionCostActivity")}
+    <ActivitySection
       loading={!inspect && !failed && pending}
       hideSpinner={hideSpinner}
       action={
@@ -208,7 +221,7 @@ export function CostActivitySection({
           ) : null}
         </div>
       )}
-    </Section>
+    </ActivitySection>
   );
 }
 
