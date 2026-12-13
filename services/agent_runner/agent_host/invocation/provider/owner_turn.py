@@ -38,7 +38,7 @@ from base.lm.harness.claude.transcript.output_evidence import (
     capture_claude_record_floor,
 )
 from base.lm.harness.claude.transcript.window import project_record_path
-from base.lm.harness.codex import CodexConfig, CodexWorkspacePolicy
+from base.lm.harness.codex import CodexConfig, CodexWorkspacePolicy, CodexWorkspaceSDK
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.session.acp.transport import StdioMcpToolScope
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
@@ -48,6 +48,7 @@ from .agy_background_record import AgyBackgroundRecord, prove_agy_background_rep
 from .agy_mcp_workspace import PinnedWorkspaceRead
 from .agy_record import AgyOwnerRecordError, AgyTerminalReason
 from .codex_record import CodexOwnerRecordError, CodexRecordFloor, capture_codex_record_floor
+from .owner_sdk_mcp import OWNER_MCP_MODULE, OWNER_MCP_SERVER_NAME, OWNER_TOOL_SUMMARIES
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -217,10 +218,22 @@ def _codex(config: OwnerHarnessConfig, clock: SessionClock) -> CodexSession:
             workspace_policy=CodexWorkspacePolicy(
                 config.workspace,
                 _codex_mcp_servers(config.provider_home),
-                None if config.tools is None else (config.tools.python, config.tools.socket_path),
+                _codex_sdk_scope(config.tools),
             ),
         )
     return CodexSession(settings, environ=environ, binding=SessionBinding(), clock=clock)
+
+
+def _codex_sdk_scope(tools: OwnerToolLaunch | None) -> CodexWorkspaceSDK | None:
+    if tools is None:
+        return None
+    return CodexWorkspaceSDK(
+        OWNER_MCP_SERVER_NAME,
+        OWNER_MCP_MODULE,
+        tuple(name for name, _ in OWNER_TOOL_SUMMARIES),
+        tools.python,
+        tools.socket_path,
+    )
 
 
 def _codex_mcp_servers(home: Path) -> tuple[str, ...]:

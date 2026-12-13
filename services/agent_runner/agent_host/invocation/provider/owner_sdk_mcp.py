@@ -11,6 +11,17 @@ from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 
+OWNER_MCP_SERVER_NAME = "meiva_owner"
+OWNER_MCP_MODULE = "services.agent_runner.agent_host.invocation.provider.owner_sdk_mcp"
+OWNER_TOOL_SUMMARIES = (
+    ("agent_identity", "Read agent identity"),
+    ("send_message", "Send agent message"),
+)
+
+
+def _description(operation: str, purpose: str) -> str:
+    return f"{purpose} Use {dict(OWNER_TOOL_SUMMARIES)[operation]!r} as the tool summary."
+
 
 def _send(client: OwnerSDKClient, arguments: object) -> str:
     if not is_object_dict(arguments) or set(arguments) != {"target", "content", "operation_key"}:
@@ -35,7 +46,9 @@ async def serve_owner_sdk(client: OwnerSDKClient) -> None:
             tools=[
                 Tool(
                     name="agent_identity",
-                    description="Read this Agent's current verified identity. Use 'Read agent identity' as the tool summary.",
+                    description=_description(
+                        "agent_identity", "Read this Agent's current verified identity."
+                    ),
                     input_schema={
                         "type": "object",
                         "properties": {},
@@ -44,7 +57,9 @@ async def serve_owner_sdk(client: OwnerSDKClient) -> None:
                 ),
                 Tool(
                     name="send_message",
-                    description="Send approved chat using a stable operation key. Use 'Send agent message' as the tool summary.",
+                    description=_description(
+                        "send_message", "Send approved chat using a stable operation key."
+                    ),
                     input_schema={
                         "type": "object",
                         "additionalProperties": False,

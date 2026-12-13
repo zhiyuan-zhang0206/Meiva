@@ -1,4 +1,4 @@
-exports = ["agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "claude_record.py", "codex_record.py", "owner_turn.py"]
+exports = ["agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "claude_record.py", "codex_record.py", "owner_sdk_mcp.py", "owner_turn.py"]
 
 [uses]
 "agy_background_record.py" = ["agy_record.py"]
@@ -7,7 +7,7 @@ exports = ["agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", 
 "claude_record.py" = []
 "codex_record.py" = []
 "owner_sdk_mcp.py" = []
-"owner_turn.py" = ["agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "codex_record.py"]
+"owner_turn.py" = ["agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "codex_record.py", "owner_sdk_mcp.py"]
 "tests" = ["agy_background_record.py", "agy_record.py", "claude_record.py", "codex_record.py", "owner_turn.py"]
 
 [roots]

@@ -8,9 +8,6 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 
 _PROFILE = "meiva-managed-workspace"
-_SDK_NAME = "meiva_owner"
-_SDK_ENTRY = "services.agent_runner.agent_host.invocation.provider.owner_sdk_mcp"
-_SDK_TOOLS = ("agent_identity", "send_message")
 _WORKSPACE = {".": "write", ".git": "read", ".agents": "read", ".codex": "read", ".aws": "read"}
 _FILESYSTEM = {
     ":root": "deny",
@@ -39,10 +36,19 @@ _SANDBOX: dict[str, object] = {
 
 
 @dataclass(frozen=True, slots=True)
+class CodexWorkspaceSDK:
+    name: str
+    module: str
+    tools: tuple[str, ...]
+    python: Path
+    socket: Path
+
+
+@dataclass(frozen=True, slots=True)
 class CodexWorkspacePolicy:
     workspace: Path
     disabled_mcp: tuple[str, ...] = ()
-    sdk: tuple[Path, Path] | None = None
+    sdk: CodexWorkspaceSDK | None = None
 
     @property
     def profile(self) -> str:
@@ -104,16 +110,16 @@ class CodexWorkspacePolicy:
 
     def _mcp_override(self) -> str:
         servers = [f"{json.dumps(name)}={{enabled=false}}" for name in self.disabled_mcp]
-        if self.sdk is not None:
-            python, socket = self.sdk
-            if _SDK_NAME in self.disabled_mcp:
+        sdk = self.sdk
+        if sdk is not None:
+            if sdk.name in self.disabled_mcp:
                 raise ValueError("Original Codex configuration already owns the managed SDK name")
-            args = json.dumps(["-I", "-m", _SDK_ENTRY])
-            environment = f"{{{OWNER_SDK_SOCKET_ENV}={json.dumps(str(socket))}}}"
+            args = json.dumps(["-I", "-m", sdk.module])
+            environment = f"{{{OWNER_SDK_SOCKET_ENV}={json.dumps(str(sdk.socket))}}}"
             servers.append(
-                f"{_SDK_NAME}={{command={json.dumps(str(python))},args={args},"
+                f"{json.dumps(sdk.name)}={{command={json.dumps(str(sdk.python))},args={args},"
                 f'env={environment},environment_id="local",enabled=true,required=true,'
-                f'default_tools_approval_mode="approve",enabled_tools={json.dumps(_SDK_TOOLS)}}}'
+                f'default_tools_approval_mode="approve",enabled_tools={json.dumps(sdk.tools)}}}'
             )
         return f"mcp_servers={{{','.join(servers)}}}"
 
@@ -133,20 +139,20 @@ class CodexWorkspacePolicy:
         self._require_sdk(active)
 
     def _require_sdk(self, active: Mapping[str, object]) -> None:
-        if self.sdk is None:
+        sdk = self.sdk
+        if sdk is None:
             if active:
                 raise ValueError("Codex reported an unexpected active MCP server")
             return
-        python, socket = self.sdk
-        if set(active) != {_SDK_NAME} or _reported_mapping(active[_SDK_NAME]) != {
-            "command": str(python),
-            "args": ["-I", "-m", _SDK_ENTRY],
-            "env": {OWNER_SDK_SOCKET_ENV: str(socket)},
+        if set(active) != {sdk.name} or _reported_mapping(active[sdk.name]) != {
+            "command": str(sdk.python),
+            "args": ["-I", "-m", sdk.module],
+            "env": {OWNER_SDK_SOCKET_ENV: str(sdk.socket)},
             "environment_id": "local",
             "enabled": True,
             "required": True,
             "default_tools_approval_mode": "approve",
-            "enabled_tools": list(_SDK_TOOLS),
+            "enabled_tools": list(sdk.tools),
         }:
             raise ValueError("Codex did not confirm its exact managed SDK server")
 
