@@ -7,7 +7,7 @@ export function frozenId(value: unknown): value is string {
     (value.length < 19 || value <= LAST_SIGNED_ID);
 }
 
-function record(value: unknown): value is Record<string, unknown> {
+export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 

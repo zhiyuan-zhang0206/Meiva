@@ -711,13 +711,14 @@ function HomeContent({
             loading={(isLoading && !resumed?.available) || resumed?.loading === true || ((agentsLoading || liveLoading) && selectedAddress === null)}
             maxWidthCss={contentColumnMaxWidth}
             onOpeningShown={onOpeningShown}
+            onReadingTail={resumed?.onReadingTail}
             reveal={openedQuiet || liveItems?.length ? NO_UNREAD_REVEAL : seenReveal}
             onQuote={resumed ? undefined : acceptQuote}
             bottomOverlayHeight={bottomOverlayHeight}
           />
           <HeaderBar
             label={activeLabel}
-            onUnhide={onUnhide}
+            onUnhide={resumed?.unhide ?? onUnhide}
             onOpenSidebar={() => store.setMobileSidebarOpen(true)}
             sidebarCollapsed={sidebar.collapsed}
             alerts={alerts}

@@ -1,13 +1,14 @@
-import { isAgentUuid, type LiveConversationLink, type LiveWorkspaceDocument } from "@/lib/contracts/types";
+import { isAgentUuid, type LiveChatCapabilities, type LiveConversationLink, type LiveWorkspaceDocument } from "@/lib/contracts/types";
 
-import { frozenId } from "./wire";
+import { isChatView } from "./view-wire";
+import { frozenId, record } from "./wire";
 
 export interface LiveChatAgent extends LiveConversationLink {
   readonly node: string;
   readonly harness: string;
   readonly generation: number;
   readonly alias: string | null;
-  readonly capabilities: { readonly submit: boolean; readonly stop: boolean };
+  readonly capabilities: LiveChatCapabilities & { readonly submit: boolean; readonly stop: boolean };
 }
 
 const STATUS = ["received", "running", "completed", "failed", "reconciliation_required"] as const;
@@ -21,6 +22,7 @@ export interface LiveTurn {
   readonly input: string;
   readonly input_source?: "operator" | "other";
   readonly reply: string | null;
+  readonly publication_id_decimal?: string | null;
   readonly reply_unavailable?: boolean;
   readonly cancel_requested?: boolean;
 }
@@ -37,10 +39,6 @@ export interface LiveTimelinePage {
   readonly next_before_id: number | null;
   readonly prior_messages?: readonly PriorChatMessage[];
   readonly next_before_prior_id?: string | null;
-}
-
-export function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function readLiveWorkspaceDocument(value: unknown): LiveWorkspaceDocument {
@@ -91,9 +89,12 @@ function agent(value: unknown): value is LiveChatAgent {
     displayText(value.reasoning_effort) &&
     (value.spawned_at === undefined || (typeof value.spawned_at === "string" &&
       /(?:Z|\+00:00)$/.test(value.spawned_at) && Number.isFinite(Date.parse(value.spawned_at)))) &&
-    lineage(value) &&
+    lineage(value) && (value.chat_view == null || isChatView(value.chat_view)) &&
     record(value.capabilities) && typeof value.capabilities.submit === "boolean" &&
-    typeof value.capabilities.stop === "boolean";
+    typeof value.capabilities.stop === "boolean" &&
+    [value.capabilities.set_chat_visibility, value.capabilities.advance_chat_seen,
+      value.capabilities.mark_chat_unread, value.capabilities.clear_chat_unread]
+      .every((permission) => permission === undefined || typeof permission === "boolean");
 }
 
 export function readLiveRoster(value: unknown): LiveChatAgent[] {
@@ -112,6 +113,7 @@ function turn(value: unknown): value is LiveTurn {
     integer(value.generation, 0) && status(value.status) && typeof value.input === "string" &&
     (value.input_source === undefined || value.input_source === "operator" || value.input_source === "other") &&
     (value.reply === null || typeof value.reply === "string") &&
+    (value.publication_id_decimal == null || frozenId(value.publication_id_decimal)) &&
     (value.reply_unavailable === undefined || typeof value.reply_unavailable === "boolean") &&
     (value.reply_unavailable !== true || value.reply === null) &&
     (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean");

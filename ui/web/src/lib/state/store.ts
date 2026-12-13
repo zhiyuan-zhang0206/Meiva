@@ -36,6 +36,9 @@ interface UISlice {
   readingAgentId: number | null;
   setReadingAgentId: (id: number | null) => void;
 
+  showHiddenLiveAgents: boolean;
+  setShowHiddenLiveAgents: (show: boolean) => void;
+
   /** Mobile sidebar drawer toggle */
   mobileSidebarOpen: boolean;
   setMobileSidebarOpen: (open: boolean) => void;
@@ -131,6 +134,8 @@ export const useStore = create<Store>()((set) => ({
 
   readingAgentId: null,
   setReadingAgentId: (id) => set({ readingAgentId: id }),
+  showHiddenLiveAgents: false,
+  setShowHiddenLiveAgents: (show) => set({ showHiddenLiveAgents: show }),
 
   mobileSidebarOpen: false,
   setMobileSidebarOpen: (open) => set({ mobileSidebarOpen: open }),

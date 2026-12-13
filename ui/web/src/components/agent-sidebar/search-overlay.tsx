@@ -1,5 +1,6 @@
 "use client";
 
+import { useStore } from "@/lib/state/store";
 import { EyeOff, Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
@@ -36,6 +37,7 @@ export function SearchOverlay({
 }) {
   const t = useTranslations("sidebar");
   const agentText = useTranslations("agentRow");
+  const showHidden = useStore((s) => s.showHiddenLiveAgents);
   const query = searchQuery.trim().slice(0, MAX_QUERY_LENGTH);
   const [settledQuery, setSettledQuery] = useState("");
   useEffect(() => {
@@ -64,7 +66,8 @@ export function SearchOverlay({
       .sort((a, b) => b.agent_id - a.agent_id);
   const term = query.toLowerCase();
   const liveResults = (liveAgents ?? []).filter((agent) =>
-    agent.agent.includes(term) || liveConversationLabel(agent).toLowerCase().includes(term)
+    (showHidden || !agent.chat_view?.hidden) &&
+    (agent.agent.includes(term) || liveConversationLabel(agent).toLowerCase().includes(term))
   ).sort(compareLiveAliases);
   const reportNoMatch = results.length === 0 && liveResults.length === 0 &&
     (!query || liveAgents !== undefined || (searching && directory.isSuccess));

@@ -190,7 +190,7 @@ export function useAgents(showError: (msg: string) => void, liveAgents?: readonl
   useEffect(() => {
     if (roster.isPending || invalidAddress.current || useStore.getState().activeId != null) return;
     const first = agents.find((agent) => agent.display_to_user !== false);
-    const firstLive = liveAgents?.[0];
+    const firstLive = liveAgents?.find((agent) => !agent.chat_view?.hidden);
     const candidate = first?.agent_id ?? (firstLive ? liveConversationAddress(firstLive) : undefined);
     if (candidate !== undefined) setActiveId(candidate);
   }, [agents, roster.isPending, liveAgents, setActiveId]);

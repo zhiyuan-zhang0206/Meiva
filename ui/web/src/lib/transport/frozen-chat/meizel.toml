@@ -6,10 +6,12 @@ exports = ["api.ts", "live.ts", "live-wire.ts", "node-session-test-mock.ts"]
 "context.test.ts" = ["api.ts", "node-session-test-mock.ts"]
 
 "live.test.ts" = ["api.ts", "live-wire.ts", "node-session-test-mock.ts"]
-"live.ts" = ["live-stream.ts", "live-wire.ts"]
+"live.ts" = ["live-stream.ts", "live-wire.ts", "view-wire.ts"]
 "live-stream.test.ts" = ["live-stream.ts"]
-"live-wire.ts" = ["wire.ts"]
+"live-wire.ts" = ["view-wire.ts", "wire.ts"]
+"view-wire.ts" = ["wire.ts"]
 
 [purity]
+"view-wire.ts" = "strict"
 "live-wire.ts" = "strict"
 "wire.ts" = "strict"

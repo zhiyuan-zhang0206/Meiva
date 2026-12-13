@@ -1,11 +1,33 @@
 export type AgentUuid = `${string}-${string}-${string}-${string}-${string}`;
 export type ConversationAddress = number | AgentUuid;
 
+export interface LiveChatViewState {
+  readonly hidden: boolean;
+  readonly unread: boolean;
+  readonly seen_id: string;
+  readonly manual_unread_revision: string | null;
+}
+
+export type LiveChatViewChange =
+  | { readonly action: "set_chat_visibility"; readonly hidden: boolean }
+  | { readonly action: "advance_chat_seen"; readonly up_to_id: string }
+  | { readonly action: "mark_chat_unread" }
+  | { readonly action: "clear_chat_unread"; readonly observed_revision: string };
+
+export interface LiveChatCapabilities {
+  readonly set_chat_visibility?: boolean;
+  readonly advance_chat_seen?: boolean;
+  readonly mark_chat_unread?: boolean;
+  readonly clear_chat_unread?: boolean;
+}
+
 export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly agent: AgentUuid;
   readonly alias?: string | null;
   readonly label?: string | null;
   readonly parent_alias?: string;
+  readonly chat_view?: LiveChatViewState | null;
+  readonly capabilities?: LiveChatCapabilities;
   readonly ancestors?: readonly { readonly alias: string; readonly label?: string }[];
 }
 

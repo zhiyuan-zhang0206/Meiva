@@ -1,15 +1,20 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslations } from "next-intl";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 
-import { liveConversationLabel } from "@/lib/contracts/types";
+import { liveConversationLabel, type AgentUuid, type LiveChatViewChange } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient } from "@/lib/transport/frozen-chat/live";
+import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
 import type { PendingSendIO } from "@/lib/transport/api";
-import { LiveChatViewProvider } from "@/lib/transport/transport-context";
+import { LiveChatViewProvider, useApi } from "@/lib/transport/transport-context";
 
+import { useLiveReadState } from "./read-state";
 import { useLiveConversation } from "./view";
+
+const EMPTY_ROSTER: readonly LiveChatAgent[] = [];
 
 export function LiveChat({ children, client, getJournal }: {
   readonly children: ReactNode;
@@ -17,6 +22,10 @@ export function LiveChat({ children, client, getJournal }: {
   readonly getJournal: () => PendingSendIO | null;
 }) {
   const [journal] = useState(getJournal);
+  const queryClient = useQueryClient();
+  const t = useTranslations("agentRow");
+  const viewAttempts = useRef(new Map<string, { fingerprint: string; key: string }>());
+  const { newOperationKey } = useApi();
   const roster = useQuery({
     queryKey: ["live-chat", "roster"],
     queryFn: ({ signal }) => client.roster(signal),
@@ -24,17 +33,36 @@ export function LiveChat({ children, client, getJournal }: {
     retry: false,
   });
   const selected = useStore((state) => state.activeId);
-  const agents = roster.isSuccess && roster.isFetchedAfterMount ? roster.data : [];
+  const agents = roster.isSuccess && roster.isFetchedAfterMount ? roster.data : EMPTY_ROSTER;
   const continuing = agents.find((row) =>
     typeof selected === "number" ? row.alias === String(selected) : row.agent === selected);
   const continuation = useLiveConversation(continuing, client, journal);
+  const updateView = useCallback(async (agent: AgentUuid, change: LiveChatViewChange) => {
+    const row = agents.find((candidate) => candidate.agent === agent);
+    if (!row) throw new Error("The Chat view is unavailable.");
+    const target = `${agent}:${row.node}:${row.generation}:${change.action}`;
+    const fingerprint = JSON.stringify(change);
+    const pending = viewAttempts.current.get(target);
+    const current = pending?.fingerprint === fingerprint ? pending : { fingerprint, key: newOperationKey() };
+    viewAttempts.current.set(target, current);
+    await client.changeChatView(row, change, current.key);
+    if (viewAttempts.current.get(target) === current) viewAttempts.current.delete(target);
+    await queryClient.invalidateQueries({ queryKey: ["live-chat", "roster"] });
+  }, [agents, client, newOperationKey, queryClient]);
+  const onReadingTail = useLiveReadState(continuing, continuation.observedPublication, updateView);
   return (
     <LiveChatViewProvider value={{
-      agents, loading: roster.isPending, failed: roster.isError,
+      agents, updateView, loading: roster.isPending, failed: roster.isError,
       continuation: selected === null || continuing === undefined ? undefined : {
         ...continuation, address: selected, agent: continuing.agent, generation: continuing.generation,
         label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
         inspector: continuing,
+        onReadingTail,
+        unhide: continuing.chat_view?.hidden && continuing.capabilities.set_chat_visibility
+          ? () => void updateView(continuing.agent, { action: "set_chat_visibility", hidden: false }).catch((error: unknown) => {
+            useStore.getState().showToast(t("visibilityFailed", { error: String(error) }));
+          })
+          : undefined,
         readDocument: (kind, signal) => client.workspaceDocument(continuing, kind, signal),
       },
     }}>

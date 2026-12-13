@@ -28,6 +28,7 @@ export function SidebarBody(props: InnerProps) {
     });
   }, [agents, ancestors, showHidden]);
   const liveAgents = props.liveAgents ?? [];
+  const hasVisibleLiveAgents = liveAgents.some((agent) => showHidden || !agent.chat_view?.hidden);
   const treeProps = pendingSpawnCount > 0 ? { ...props, activeId: null } : props;
 
   return (
@@ -37,7 +38,8 @@ export function SidebarBody(props: InnerProps) {
           <div className={cn("items-center justify-center py-8", FLEX)}>
             <Spinner label={t("loadingAgents")} />
           </div>
-        ) : tree.length === 0 && liveAgents.length === 0 && pendingSpawnCount === 0 && (!showHidden || directory.isSuccess) ? (
+        ) : tree.length === 0 && !hasVisibleLiveAgents && pendingSpawnCount === 0 &&
+          (props.liveAgents !== undefined || !showHidden || directory.isSuccess) ? (
           // meiva:note
           // Zero agents is the one moment the create action needs words: a bare
           // + does not explain itself to someone who has never spawned (the
@@ -76,12 +78,13 @@ export function SidebarBody(props: InnerProps) {
             ))}
             <LiveAgentTree
               agents={liveAgents}
+              showHidden={showHidden}
               active={treeProps.activeId}
               onSelect={(address) => props.onSelectLive?.(address)}
             />
           </ul>
         )}
-        {showHidden && !isLoading && <DirectoryControls directory={directory} />}
+        {props.liveAgents === undefined && showHidden && !isLoading && <DirectoryControls directory={directory} />}
       </ScrollArea>
     </AgentHoverGroup>
   );

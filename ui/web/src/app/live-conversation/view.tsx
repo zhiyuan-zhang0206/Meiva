@@ -63,8 +63,6 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     scopedData?.pages.toReversed().flatMap((page) => page.entries.toReversed()) ?? [],
   [scopedData]);
   const priorStart = scopedData?.pages.at(-1)?.next_before_prior_id;
-  // The cursor binds the prior window. Live SSE may replace the live page without
-  // re-reading historical pages already kept for the same window.
   const prior = useInfiniteQuery({
     queryKey: ["original-chat", "prior-timeline", agent, node, generation, alias, priorStart],
     enabled: false,
@@ -139,6 +137,11 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   return {
     items: [...items, ...draftTimelineItems(drafts, active?.inbox_id_decimal)], active: active !== null, canSend, canStop,
     available,
+    observedPublication: scopedData?.pages[0]?.entries.reduce<string | null>((latest, turn) => {
+      const published = turn.publication_id_decimal;
+      return turn.reply !== null && published && (latest === null || BigInt(published) > BigInt(latest))
+        ? published : latest;
+    }, null) ?? null,
     loading: timeline.isPending,
     hasMoreOlder: timeline.hasNextPage || hasOlderPrior,
     loadingOlder: timeline.hasNextPage ? timeline.isFetching : prior.isFetching,

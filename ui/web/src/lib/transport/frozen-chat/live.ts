@@ -1,4 +1,4 @@
-import type { AgentUuid, FrozenChatRoster, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import type { AgentUuid, FrozenChatRoster, LiveChatViewChange, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../gateway/plans";
 import type { LiveChatFrame } from "./live-stream";
@@ -12,6 +12,8 @@ import {
   type LiveChatAgent,
   type LiveTurn,
 } from "./live-wire";
+
+import { checkChatViewReceipt } from "./view-wire";
 
 export type { LiveChatFrame } from "./live-stream";
 
@@ -136,6 +138,16 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         });
         checkLiveSubmission(receipt, current, operationKey);
       };
+    },
+    async changeChatView(row: LiveChatAgent, change: LiveChatViewChange, key: string) {
+      const session = authorize();
+      const current = requireGrant(row, change.action);
+      const query = new URLSearchParams({ generation: String(current.generation) });
+      const reply = await request(resource(current, "view", query), undefined, {
+        ...change, operation_key: key,
+      });
+      requireScope(session, row);
+      checkChatViewReceipt(reply, row, key);
     },
     async stop(row: LiveChatAgent, turn: LiveTurn) {
       const current = requireGrant(row, "stop");

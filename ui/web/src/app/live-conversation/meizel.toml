@@ -1,7 +1,8 @@
 exports = ["index.tsx"]
 
 [uses]
-"index.tsx" = ["view.tsx"]
+"index.tsx" = ["read-state.ts", "view.tsx"]
+"read-state.test.ts" = ["read-state.ts"]
 "view.test.tsx" = ["view.tsx"]
 "view.tsx" = ["send.ts", "timeline.ts", "use-live-stream.ts"]
 "timeline.test.ts" = ["timeline.ts"]

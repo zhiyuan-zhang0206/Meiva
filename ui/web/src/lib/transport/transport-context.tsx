@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { AgentUuid, BackendTimelineItem, ConversationAddress, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
+import type { AgentUuid, BackendTimelineItem, ConversationAddress, LiveChatViewChange, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
 import type { Api } from "./gateway/api-factory";
 import type { StreamHub } from "./stream/stream-hub";
@@ -76,11 +76,14 @@ export interface LiveContinuationView {
   readonly loadOlder: (reader: boolean) => void;
   readonly submit: (content: string, files: string[], composerKey: string, quote?: unknown) => Promise<boolean>;
   readonly stop: () => void;
+  readonly onReadingTail?: (reading: boolean) => void;
+  readonly unhide?: () => void;
 }
 
 interface LiveChatView {
   readonly agents: readonly LiveConversationLink[];
   readonly continuation?: LiveContinuationView;
+  readonly updateView?: (agent: AgentUuid, change: LiveChatViewChange) => Promise<void>;
   readonly loading: boolean;
   readonly failed: boolean;
 }

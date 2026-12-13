@@ -98,6 +98,7 @@ interface Props {
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
   reveal?: RevealDecision;
   onOpeningShown?: () => void;
+  onReadingTail?: (reading: boolean) => void;
 }
 
 const DEFAULT_RELOAD_RESTORE: ReloadRestoreConfig = { state: "disabled" };
@@ -127,6 +128,7 @@ export const TimelineView = memo(function TimelineView({
   maxWidthCss,
   reveal = DECIDED_NO_REVEAL,
   onOpeningShown,
+  onReadingTail,
   onQuote,
   footer,
   bottomOverlayHeight = 0,
@@ -269,6 +271,10 @@ export const TimelineView = memo(function TimelineView({
   });
   handlers.current = { onChange: placement.onAnchorChange, onUnresolved: placement.onUnresolved, onFree: placement.onFree, onRideEnd: () => undefined };
   const { visible, scopeValue: imageScope } = useTimelineInitialImageGate(threadKey, placement.visible);
+  useEffect(() => {
+    onReadingTail?.(visible && !loading && atEnd);
+    return () => onReadingTail?.(false);
+  }, [atEnd, loading, onReadingTail, visible]);
   // meiva:note
   // The writer applies after placement has seen this commit's rows and before the window measures it.
   useLayoutEffect(() => {

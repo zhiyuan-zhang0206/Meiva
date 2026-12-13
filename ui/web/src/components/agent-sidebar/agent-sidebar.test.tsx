@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BAR_DIVIDER_CLASS } from "@/lib/layout/layout";
+import { LiveChatViewProvider } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
 import { transport } from "@/test-support/fake-api";
 
@@ -89,6 +90,36 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   fireEvent.click(screen.getByRole("button", { name: "#405 · Studio" }));
   expect(useStore.getState().activeId).toBe(405);
   expect(transport.listAgents).not.toHaveBeenCalled();
+});
+
+it("shows live unread state and can unhide a parent without losing its visible child", async () => {
+  const parent = "0190a000-0000-7000-8000-000000000001";
+  const roster = [
+    {
+      agent: parent, alias: "228", capabilities: { set_chat_visibility: true, mark_chat_unread: true },
+      chat_view: { hidden: true, unread: true, seen_id: "0", manual_unread_revision: "1" },
+    },
+    {
+      agent: "0190a000-0000-7000-8000-000000000002", alias: "405", parent_alias: "228",
+    },
+  ] as const;
+  const updateView = vi.fn().mockResolvedValue(undefined);
+  const { container } = wrap(
+    <LiveChatViewProvider value={{ agents: roster, updateView, failed: false, loading: false }}>
+      <AgentSidebar {...handlers} agents={[]} liveAgents={roster} />
+    </LiveChatViewProvider>,
+  );
+
+  expect(screen.queryByRole("button", { name: "#228" })).toBeNull();
+  expect(screen.getByRole("button", { name: "#405" })).toBeTruthy();
+  act(() => useStore.getState().setShowHiddenLiveAgents(true));
+  const parentRow = container.querySelector('li[data-live-agent-alias="228"]');
+  if (!parentRow) throw new Error("Missing hidden conversation row.");
+  expect(within(parentRow as HTMLElement).getByRole("button", { name: "#405" })).toBeTruthy();
+  expect(within(parentRow as HTMLElement).getByRole("img", { name: "Marked as unread" })).toBeTruthy();
+  fireEvent.contextMenu(screen.getByRole("button", { name: "#228" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Unhide" }));
+  expect(updateView).toHaveBeenCalledWith(parent, { action: "set_chat_visibility", hidden: false });
 });
 
 describe("DesktopSidebar collapse/expand", () => {
