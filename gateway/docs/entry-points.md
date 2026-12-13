@@ -218,3 +218,19 @@ and an RFC 3339 UTC `created_at`. Reads require chronological order and unique
 IDs, and are limited to 4,096 rows and 2 MiB of UTF-8 content. An absent table,
 empty selection, or invalid batch leaves the optional field absent. Ordinary
 live timeline reads never install or write this table.
+
+Clients can opt into bounded history pages by sending `before_prior_id=latest`
+on a descending timeline request with the current generation. The oldest
+live page then includes the newest prior messages in chronological order and
+`next_before_prior_id` (null after the oldest prior message). Each prior page
+contains at most 64 messages and 2 MiB of UTF-8 content.
+
+For older prior messages, send the returned cursor as `before_prior_id` with
+`order=desc` and the same generation. Omit live cursors. The response has
+empty live `entries` and a null live cursor. A cursor binds the Agent,
+generation, imported tail, and previous page boundary. A moved tail or
+boundary returns 409 with `prior_cursor_stale`. Fetch the initial page to
+resume after an import changes. Preserve rows and their positions after
+publication, and append new rows in one transaction with continuous positions.
+Clients that omit `before_prior_id` keep the existing timeline and
+single-batch prior message behavior.

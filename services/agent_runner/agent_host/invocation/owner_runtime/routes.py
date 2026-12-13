@@ -24,7 +24,13 @@ from base.agents.inbox.owner_write import (
     UnprovenFutureRouteError,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.agents.incarnation.prior_messages import read_prior_chat
+from base.agents.incarnation.prior_messages import (
+    PriorChatCursorStaleError,
+    PriorChatPage,
+    PriorChatPageUnavailableError,
+    read_prior_chat,
+    read_prior_chat_page,
+)
 from base.agents.to_user.document import read_workspace_document
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
@@ -92,6 +98,7 @@ class _Timeline(_AfterTimeline):
     before_id: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None = None
     order: Literal["asc", "desc"] = "asc"
     scope_generation: Annotated[int, Field(ge=0, le=MAX_SEQ)] | None = None
+    before_prior_id: Annotated[str, Field(max_length=256)] | None = None
 
 
 class _WorkspaceDocument(StrictJSON):
@@ -144,6 +151,12 @@ def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
             UnprovenFutureRouteError,
         ):
             return _json(503, {"error": "local owner is unavailable"})
+        except PriorChatCursorStaleError:
+            return _json(
+                409, {"code": "prior_cursor_stale", "error": "prior message cursor is stale"}
+            )
+        except PriorChatPageUnavailableError:
+            return _json(503, {"error": "prior message page is unavailable"})
         except HistoryEvidenceUnavailableError:
             return _json(503, {"error": "migration history evidence is unavailable"})
         except OwnerTurnNotFoundError:
@@ -468,6 +481,16 @@ class LocalRoutes:
         self, query: _Timeline, *, authorize: OwnerScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
+        if query.before_prior_id is not None:
+            self._verify_prior_request(query, authorize)
+            if query.before_prior_id != "latest":
+                prior = await self._prior_window(agent, query, authorize)
+                return _json(200, {"entries": [], "next_before_id": None, **prior})
+        return await self._live_timeline(agent, query, authorize)
+
+    async def _live_timeline(
+        self, agent: UUID, query: _Timeline, authorize: OwnerScopeCheck | None
+    ) -> JSONAnswer:
         descending = query.order == "desc"
         if (descending and "after_id" in query.model_fields_set) or (
             not descending and query.before_id is not None
@@ -513,10 +536,47 @@ class LocalRoutes:
         earliest = next_id is None if query.order == "desc" else query.after_id == 0
         if not earliest or authorize is None or query.scope_generation is None:
             return {}
+        if query.before_prior_id is not None:
+            return dict(await self._prior_window(agent, query, authorize))
         messages = await asyncio.to_thread(
             self._read_prior, agent, query.scope_generation, authorize
         )
         return {"prior_messages": messages} if messages else {}
+
+    @staticmethod
+    def _verify_prior_request(query: _Timeline, authorize: OwnerScopeCheck | None) -> None:
+        if query.order != "desc" or query.scope_generation is None or authorize is None:
+            raise ValueError("prior message pages require a descending scoped timeline")
+        if query.before_prior_id != "latest" and (
+            query.before_id is not None or "after_id" in query.model_fields_set
+        ):
+            raise ValueError("prior and live cursors must be separate")
+
+    async def _prior_window(
+        self, agent: UUID, query: _Timeline, authorize: OwnerScopeCheck | None
+    ) -> PriorChatPage:
+        generation, cursor = query.scope_generation, query.before_prior_id
+        if generation is None or cursor is None or authorize is None:
+            raise ValueError("prior message page requires an authorized cursor scope")
+        return await asyncio.to_thread(
+            self._read_prior_window, agent, generation, authorize, cursor
+        )
+
+    def _read_prior_window(
+        self, agent: UUID, generation: int, authorize: OwnerScopeCheck, cursor: str
+    ) -> PriorChatPage:
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            conn,
+            state,
+        ):
+            if state.placement.generation != generation:
+                raise OwnerTurnGenerationMismatchError("prior conversation placement changed")
+            try:
+                return read_prior_chat_page(conn, agent, generation, cursor)
+            except SQLiteError as error:
+                raise PriorChatPageUnavailableError(
+                    "Prior message storage is unavailable"
+                ) from error
 
     def _read_prior(
         self, agent: UUID, generation: int, authorize: OwnerScopeCheck

@@ -111,6 +111,7 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
         before_id: int | None = None,
         order: Literal["asc", "desc"] | None = None,
         generation: RequestedGeneration = None,
+        before_prior_id: Annotated[str | None, Query(max_length=256)] = None,
     ) -> Response:
         payload: dict[str, object] = {}
         if after_id is not None:
@@ -121,6 +122,8 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
             payload["order"] = order
         if limit is not None:
             payload["limit"] = limit
+        if before_prior_id is not None:
+            payload["before_prior_id"] = before_prior_id
         if generation is not None:
             payload["scope_generation"] = generation
         return await invoke("timeline", agent, generation, payload)

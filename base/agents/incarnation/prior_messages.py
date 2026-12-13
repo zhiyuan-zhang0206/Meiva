@@ -1,17 +1,24 @@
 # meiva:link gateway/docs/entry-points.md
 
 import re
+from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 from sqlite3 import Connection
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypedDict
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of
 
 _MAX_BYTES = 2 << 20
 _MAX_MESSAGES = 4096
+_PAGE_MESSAGES = 64
+_CURSOR = re.compile(
+    r"([0-9a-f]{64}):([1-9][0-9]{0,18}):([0-9a-f]{64}):([1-9][0-9]{0,18}):([0-9a-f]{64})"
+)
 _UTC_TEXT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)")
 
 _SCHEMA = """
@@ -43,9 +50,7 @@ class _PriorMessage(BaseModel):
     @field_validator("created_at", mode="before")
     @classmethod
     def utc_timestamp(cls, value: object) -> datetime:
-        if not isinstance(value, str) or _UTC_TEXT.fullmatch(value) is None:
-            raise ValueError("Prior messages require an RFC 3339 UTC timestamp")
-        return datetime.fromisoformat(value)
+        return _read_timestamp(value)
 
     def wire(self) -> dict[str, str]:
         return {
@@ -57,6 +62,51 @@ class _PriorMessage(BaseModel):
 
 
 _ROWS = TypeAdapter(list[tuple[int, str, str, str, str]])
+_WINDOW = TypeAdapter(list[tuple[int, int]])
+type _AnchorRow = tuple[int, str, str]
+_ANCHOR: TypeAdapter[_AnchorRow | None] = TypeAdapter(_AnchorRow | None)
+
+
+class PriorChatPage(TypedDict):
+    prior_messages: list[dict[str, str]]
+    next_before_prior_id: str | None
+
+
+class PriorChatCursorStaleError(ValueError):
+    pass
+
+
+class PriorChatPageUnavailableError(ValueError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class _Cursor:
+    scope_sha256: str
+    tail: tuple[int, str]
+    edge: tuple[int, str]
+
+    @classmethod
+    def parse(cls, value: str) -> "_Cursor":
+        match = _CURSOR.fullmatch(value)
+        if match is None:
+            raise ValueError("Invalid prior message cursor")
+        scope, tail_pos, tail_id, edge_pos, edge_id = match.groups()
+        tail, edge = int(tail_pos), int(edge_pos)
+        if not 1 < edge <= tail <= MAX_SEQ:
+            raise ValueError("Invalid prior message cursor positions")
+        return cls(scope, (tail, tail_id), (edge, edge_id))
+
+    def wire(self) -> str:
+        tail_pos, tail_id = self.tail
+        edge_pos, edge_id = self.edge
+        return f"{self.scope_sha256}:{tail_pos}:{tail_id}:{edge_pos}:{edge_id}"
+
+
+def _read_timestamp(value: object) -> datetime:
+    if not isinstance(value, str) or _UTC_TEXT.fullmatch(value) is None:
+        raise ValueError("Prior messages require an RFC 3339 UTC timestamp")
+    return datetime.fromisoformat(value)
 
 
 def install_prior_chat_schema(conn: Connection) -> None:
@@ -66,7 +116,10 @@ def install_prior_chat_schema(conn: Connection) -> None:
 def _verify_bounds(conn: Connection, scope: tuple[str, int]) -> None:
     summary = object_of(
         conn.execute(
-            "SELECT COUNT(*), COALESCE(SUM(length(CAST(content AS BLOB))), 0) " + _SCOPE, scope
+            "SELECT COUNT(*), COALESCE(SUM(content_size), 0) FROM ("
+            "SELECT length(CAST(content AS BLOB)) AS content_size "
+            "FROM owner_prior_chat_messages WHERE agent = ? AND generation = ? LIMIT ?)",
+            (*scope, _MAX_MESSAGES + 1),
         ).fetchone
     )
     match summary:
@@ -76,11 +129,16 @@ def _verify_bounds(conn: Connection, scope: tuple[str, int]) -> None:
             raise ValueError("Prior messages exceed the read limits")
 
 
-def _verified_messages(rows: list[tuple[int, str, str, str, str]]) -> list[dict[str, str]]:
+def _verified_messages(
+    rows: list[tuple[int, str, str, str, str]],
+    *,
+    first_position: int = 1,
+    through: str | None = None,
+) -> list[dict[str, str]]:
     ids: set[str] = set()
     previous: datetime | None = None
     result: list[dict[str, str]] = []
-    for position, row in enumerate(rows, start=1):
+    for position, row in enumerate(rows, start=first_position):
         message = _PriorMessage.model_validate(dict(zip(_PROJECTION, row, strict=True)))
         if (
             message.position != position
@@ -91,16 +149,24 @@ def _verified_messages(rows: list[tuple[int, str, str, str, str]]) -> list[dict[
         ids.add(message.id)
         previous = message.created_at
         result.append(message.wire())
+    if through is not None and previous is not None and previous > _read_timestamp(through):
+        raise ValueError("Prior messages are out of order across pages")
     return result
 
 
-def read_prior_chat(conn: Connection, agent: UUID, generation: int) -> list[dict[str, str]]:
-    exists = object_of(
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_prior_chat_messages'"
-        ).fetchone
+def _has_prior_table(conn: Connection) -> bool:
+    return (
+        object_of(
+            conn.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_prior_chat_messages'"
+            ).fetchone
+        )
+        is not None
     )
-    if exists is None:
+
+
+def read_prior_chat(conn: Connection, agent: UUID, generation: int) -> list[dict[str, str]]:
+    if not _has_prior_table(conn):
         return []
     scope = (str(agent), generation)
     _verify_bounds(conn, scope)
@@ -111,3 +177,89 @@ def read_prior_chat(conn: Connection, agent: UUID, generation: int) -> list[dict
         strict=True,
     )
     return _verified_messages(rows)
+
+
+def _read_tail(conn: Connection, scope: tuple[str, int]) -> _AnchorRow | None:
+    if not _has_prior_table(conn):
+        return None
+    return _ANCHOR.validate_python(
+        conn.execute(
+            "SELECT position, id, created_at " + _SCOPE + " ORDER BY position DESC LIMIT 1", scope
+        ).fetchone(),
+        strict=True,
+    )
+
+
+def _before_edge(
+    conn: Connection, scope: tuple[str, int], scope_sha256: str, tail: _AnchorRow, cursor: _Cursor
+) -> _AnchorRow:
+    if cursor.scope_sha256 != scope_sha256 or cursor.tail != tail[:2]:
+        raise PriorChatCursorStaleError("Prior message cursor no longer matches the import")
+    edge = _ANCHOR.validate_python(
+        conn.execute(
+            "SELECT position, id, created_at " + _SCOPE + " AND position = ?",
+            (*scope, cursor.edge[0]),
+        ).fetchone(),
+        strict=True,
+    )
+    if edge is None or cursor.edge != edge[:2]:
+        raise PriorChatCursorStaleError("Prior message cursor no longer matches the page boundary")
+    return edge
+
+
+def _bounded_floor(conn: Connection, scope: tuple[str, int], ceiling: int) -> int:
+    candidates = _WINDOW.validate_python(
+        conn.execute(
+            "SELECT position, length(CAST(content AS BLOB)) "
+            + _SCOPE
+            + " AND position <= ? ORDER BY position DESC LIMIT ?",
+            (*scope, ceiling, _PAGE_MESSAGES),
+        ).fetchall(),
+        strict=True,
+    )
+    size = 0
+    floor = ceiling + 1
+    for position, length in candidates:
+        if position != floor - 1:
+            raise PriorChatPageUnavailableError("Prior message positions are not contiguous")
+        if size + length > _MAX_BYTES:
+            break
+        size += length
+        floor = position
+    if floor > ceiling:
+        raise PriorChatPageUnavailableError("Prior message is missing or exceeds the page limit")
+    return floor
+
+
+def read_prior_chat_page(
+    conn: Connection, agent: UUID, generation: int, before: str
+) -> PriorChatPage:
+    cursor = None if before == "latest" else _Cursor.parse(before)
+    scope = (str(agent), generation)
+    tail = _read_tail(conn, scope)
+    if tail is None:
+        if cursor is not None:
+            raise PriorChatCursorStaleError("Prior message cursor has no matching import")
+        return PriorChatPage(prior_messages=[], next_before_prior_id=None)
+
+    scope_sha256 = sha256(f"{agent}:{generation}".encode()).hexdigest()
+    edge = None if cursor is None else _before_edge(conn, scope, scope_sha256, tail, cursor)
+    ceiling = tail[0] if edge is None else edge[0] - 1
+    floor = _bounded_floor(conn, scope, ceiling)
+    rows = _ROWS.validate_python(
+        conn.execute(
+            "SELECT position, id, role, content, created_at "
+            + _SCOPE
+            + " AND position BETWEEN ? AND ? ORDER BY position",
+            (*scope, floor, ceiling),
+        ).fetchall(),
+        strict=True,
+    )
+    messages = _verified_messages(
+        rows, first_position=floor, through=None if edge is None else edge[2]
+    )
+    next_cursor = _Cursor(scope_sha256, tail[:2], (floor, messages[0]["id"])) if floor > 1 else None
+    return PriorChatPage(
+        prior_messages=messages,
+        next_before_prior_id=None if next_cursor is None else next_cursor.wire(),
+    )

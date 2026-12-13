@@ -694,6 +694,57 @@ def _seed_prior(database: Path, messages: list[dict[str, str]]) -> None:
         )
 
 
+async def _assert_prior_pagination(client: httpx.AsyncClient, database: Path) -> None:
+    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+        _ = conn.execute("DELETE FROM owner_prior_chat_messages WHERE agent = ?", (str(AGENT),))
+        _ = conn.execute(
+            "INSERT INTO owner_prior_chat_messages "
+            "(agent, generation, position, id, role, content, created_at) "
+            "WITH RECURSIVE rows(position) AS (VALUES (1) UNION ALL "
+            "SELECT position + 1 FROM rows WHERE position < 10050) "
+            "SELECT ?, 0, position, printf('%064x', position), 'user', "
+            "printf('%0512d', position), '2026-12-13T00:00:00Z' FROM rows",
+            (str(AGENT),),
+        )
+    route = f"{_AGENT_ROUTE}/timeline?order=desc&generation=0&limit=1"
+    first = _VALUES.validate_json((await client.get(f"{route}&before_prior_id=latest")).content)
+    assert "prior_messages" not in first and first["next_before_id"] is not None
+    oldest = await client.get(f"{route}&before_id={first['next_before_id']}&before_prior_id=latest")
+    page = _VALUES.validate_json(oldest.content)
+    initial = page["next_before_prior_id"]
+    assert isinstance(initial, str) and page["next_before_id"] is None
+    assert "prior_messages" not in _VALUES.validate_json(
+        (await client.get(f"{route}&before_id={first['next_before_id']}")).content
+    )
+    seen: list[JsonValue] = []
+    while True:
+        rows = _ROWS.validate_python(page["prior_messages"])
+        assert 0 < len(rows) <= 64
+        for row in reversed(rows):
+            seen.append(row["id"])
+        cursor = page["next_before_prior_id"]
+        if cursor is None:
+            break
+        assert isinstance(cursor, str)
+        page = _VALUES.validate_json(
+            (await client.get(f"{route}&before_prior_id={cursor}")).content
+        )
+        assert page["entries"] == [] and page["next_before_id"] is None
+    assert seen == [f"{index:064x}" for index in range(10050, 0, -1)]
+    assert (await client.get(f"{route}&before_id=1&before_prior_id={initial}")).status_code == 400
+    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+        _ = conn.execute(
+            "UPDATE owner_prior_chat_messages SET id = printf('%064x', 10051) "
+            "WHERE agent = ? AND position = 10050",
+            (str(AGENT),),
+        )
+    stale = await client.get(f"{route}&before_prior_id={initial}")
+    assert (
+        stale.status_code == 409
+        and _VALUES.validate_json(stale.content)["code"] == "prior_cursor_stale"
+    )
+
+
 async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
@@ -744,3 +795,4 @@ async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline
             await client.get(newest, headers={"Authorization": "Bearer forbidden"})
         ).status_code == 401
         await _assert_prior_pages(client, database, messages)
+        await _assert_prior_pagination(client, database)
