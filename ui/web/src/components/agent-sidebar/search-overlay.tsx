@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { AgentRow, AgentUuid, LiveConversationLink } from "@/lib/contracts/types";
+import { liveConversationAddress, type AgentRow, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
@@ -31,7 +31,7 @@ export function SearchOverlay({
   agents: AgentRow[];
   onSelect: (agent: AgentRow) => void;
   liveAgents?: readonly LiveConversationLink[];
-  onSelectLive?: (id: AgentUuid) => void;
+  onSelectLive?: (id: ConversationAddress) => void;
 }) {
   const t = useTranslations("sidebar");
   const agentText = useTranslations("agentRow");
@@ -140,7 +140,7 @@ export function SearchOverlay({
                 <button
                   type="button"
                   onClick={() => {
-                    onSelectLive?.(agent.agent);
+                    onSelectLive?.(liveConversationAddress(agent));
                     onClose();
                   }}
                   className={cn("w-full items-center gap-2 px-3 py-2 text-left font-mono text-xs text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground", FLEX)}

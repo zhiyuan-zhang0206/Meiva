@@ -9,7 +9,7 @@ import { DirectoryControls } from "./directory";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { buildAgentTree, type AgentNode } from "@/lib/agents/agent-tree";
-import type { AgentRow, LiveConversationLink } from "@/lib/contracts/types";
+import { liveConversationAddress, type AgentRow, type LiveConversationLink } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { useStore } from "@/lib/state/store";
 
@@ -78,7 +78,7 @@ export function SidebarBody(props: InnerProps) {
                 key={agent.agent}
                 agent={agent}
                 active={treeProps.activeId === agent.agent || (treeProps.activeId !== null && String(treeProps.activeId) === agent.alias)}
-                onSelect={() => props.onSelectLive?.(agent.agent)}
+                onSelect={() => props.onSelectLive?.(liveConversationAddress(agent))}
               />
             ))}
           </ul>

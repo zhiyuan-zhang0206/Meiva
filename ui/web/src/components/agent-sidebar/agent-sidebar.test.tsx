@@ -47,6 +47,17 @@ it("selects an authorized live row by UUID without a legacy row mutation", () =>
   expect(liveRow.hasAttribute("aria-current")).toBe(false);
 });
 
+it("keeps the signed numeric bookmark when selecting a live-only sidebar row", () => {
+  const agent = "0190a000-0000-7000-8000-000000000001";
+  wrap(<AgentSidebar {...handlers} agents={[]} liveAgents={[{ agent, alias: "2697" }]} />);
+
+  const liveRow = screen.getByRole("button", { name: "#2697" });
+  fireEvent.click(liveRow);
+  expect(useStore.getState().activeId).toBe(2697);
+  expect(liveRow.getAttribute("aria-current")).toBe("true");
+  expect(transport.writePublicationReadState).not.toHaveBeenCalled();
+});
+
 describe("DesktopSidebar collapse/expand", () => {
   it("collapsed=true → the sidebar renders nothing at all", () => {
     state.sidebarCollapsed = true;

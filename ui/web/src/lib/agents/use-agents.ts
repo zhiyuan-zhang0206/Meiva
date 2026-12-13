@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef } from "react";
 import type { BrowserStorage } from "../browser/browser";
 import { useBrowser } from "../browser/browser-provider";
 import { parseConversationAddress, readConversationAddress } from "../browser/navigation/navigation";
-import { legacyConversationId, type ConversationAddress, type LiveConversationLink } from "../contracts/types";
+import { legacyConversationId, liveConversationAddress, type ConversationAddress, type LiveConversationLink } from "../contracts/types";
 import { FILE_PARAM, LEGACY_PARAM, VIEW_PARAMS } from "../context/reference-url";
 import { errMsg } from "../contracts/errors";
 import type { AgentRoster, AgentRow } from "../contracts/types";
@@ -190,7 +190,8 @@ export function useAgents(showError: (msg: string) => void, liveAgents?: readonl
   useEffect(() => {
     if (roster.isPending || invalidAddress.current || useStore.getState().activeId != null) return;
     const first = agents.find((agent) => agent.display_to_user !== false);
-    const candidate = first?.agent_id ?? liveAgents?.[0]?.agent;
+    const firstLive = liveAgents?.[0];
+    const candidate = first?.agent_id ?? (firstLive ? liveConversationAddress(firstLive) : undefined);
     if (candidate !== undefined) setActiveId(candidate);
   }, [agents, roster.isPending, liveAgents, setActiveId]);
 

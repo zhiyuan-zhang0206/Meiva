@@ -7,6 +7,11 @@ export interface LiveConversationLink {
   readonly label?: string | null;
 }
 
+export function liveConversationAddress({ agent, alias }: LiveConversationLink): ConversationAddress {
+  const numeric = Number(alias);
+  return Number.isSafeInteger(numeric) && numeric > 0 && String(numeric) === alias ? numeric : agent;
+}
+
 export function legacyConversationId(address: ConversationAddress | null): number | null {
   return typeof address === "number" ? address : null;
 }
