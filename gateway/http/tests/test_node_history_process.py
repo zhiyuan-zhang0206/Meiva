@@ -32,7 +32,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import body_digest
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.write import read_transaction, write_transaction
 from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
 from gateway.http.tests.node_fixture import (
     GATEWAY_TOKEN,
@@ -47,6 +47,7 @@ from gateway.http.tests.node_fixture import (
 
 _AGENT_ROUTE = f"/api/node/agents/{AGENT}"
 _RECEIPT = TypeAdapter(dict[str, object])
+_PUBLICATION_FACTS = TypeAdapter(list[tuple[str, str]])
 _OLD_REPLY = "A verified provider reply"
 _OLD_REPLY_ID = 9_007_199_254_740_993
 _OLD_SESSION = "2a38010f-0000-4000-8000-000000000001"
@@ -334,6 +335,7 @@ async def test_node_import_history_requires_proof_and_local_ownership(
         assert (await web.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
         _ = receipt.write_bytes(proof + b" ")
         assert (await web.get(history)).status_code == 503
+
         _ = receipt.write_bytes(proof)
         assert sha256(database.read_bytes()).digest() == before
         assert not (home / "claude-config" / "launches").exists()
@@ -347,3 +349,120 @@ async def test_node_import_history_requires_proof_and_local_ownership(
                 chain=[origin, signed_handoff(origin, "air")],
             )
         assert (await web.get(history)).status_code == 503
+
+
+def _blocked_proof(database: Path, receipt: Path, *, case: str) -> tuple[str, Path]:
+    original = _RECEIPT.validate_json(receipt.read_bytes())
+    original.update(
+        status="inactive_blocked",
+        read_only_archive=case == "archived_source",
+        blockers=[
+            "blocked:legacy_inbound_retry_keys_need_cutover_fence",
+            "blocked:legacy_agent_not_drained",
+        ],
+    )
+    raw = json.dumps(original).encode()
+    _ = receipt.write_bytes(raw)
+    digest = sha256(raw).hexdigest()
+    with read_transaction(database, timeout_s=3) as conn:
+        facts = _PUBLICATION_FACTS.validate_python(
+            conn.execute("""
+            SELECT CAST(json_extract(source_key, '$[0]') AS TEXT), source_sha256
+            FROM legacy_offline_facts WHERE source_table='agent_publications'
+            """).fetchall()
+        )
+    approval = {
+        key: original[key]
+        for key in ("version", "agent_uuid", "alias", "owner", "scope_sha256", "origin_sha256")
+    }
+    approval["migration_receipt_sha256"] = digest
+    approval["publication_facts"] = dict(facts[1:] if case == "missing_row" else facts)
+    path = receipt.with_name("blocked-history-receipt.json")
+    _ = path.write_text(json.dumps(approval))
+    path.chmod(0o600)
+    return digest, path
+
+
+@pytest.mark.parametrize(
+    "case", ["verified", "wrong_alias", "missing_row", "archived_source", "active_placement"]
+)
+async def test_blocked_import_has_independent_read_only_history(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int], case: str
+) -> None:
+    home = tmp_path.resolve()
+    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    database, receipt = seed_old_publications(home)
+    original_digest, proof = _blocked_proof(database, receipt, case=case)
+    references, record = _seed_reference_manifest(
+        home, database, receipt.read_bytes(), "claude_code"
+    )
+    if case == "active_placement":
+        authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
+        with write_transaction(database, darwin=False, timeout_s=3) as conn:
+            authority.activate(
+                conn, trust=verify_document(signed_membership()), chain=[signed_origin()]
+            )
+    config = configure_node(
+        home,
+        owner_port,
+        history_receipt=original_digest,
+        reference_receipt=sha256(references.read_bytes()).hexdigest(),
+        blocked_history_receipt=sha256(proof.read_bytes()).hexdigest(),
+        blocked_history_alias=42 if case == "wrong_alias" else 28,
+    )
+    before = sha256(database.read_bytes()).digest()
+    async with (
+        serve_fixture(home, "owner.log", partial(start_owner, home, config)),
+        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            trust_env=False,
+        ) as web,
+    ):
+        await _assert_blocked_execution(web)
+        route = f"{_AGENT_ROUTE}/history"
+        response = await web.get(route)
+        if case == "verified":
+            await _assert_blocked_publications(web, response, route, proof, record)
+        else:
+            assert response.status_code == 503
+    assert sha256(database.read_bytes()).digest() == before
+    assert sha256(receipt.read_bytes()).hexdigest() == original_digest
+    assert not (home / "claude-config" / "launches").exists()
+
+
+async def _assert_blocked_execution(web: httpx.AsyncClient) -> None:
+    roster = await get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
+    assert _RECEIPT.validate_json(roster.content) == {
+        "agents": [],
+        "archived_agents": [str(AGENT)],
+    }
+    assert (
+        await web.post(
+            f"{_AGENT_ROUTE}/inbox",
+            json={
+                "operation_key": "blocked-fixture",
+                "content": "Fixture must stay inactive",
+            },
+        )
+    ).status_code == 404
+    assert (await web.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
+    route = f"{_AGENT_ROUTE}/history"
+    assert (
+        await web.get(route, headers={"Authorization": f"Bearer {OWNER_TOKEN}"})
+    ).status_code == 401
+
+
+async def _assert_blocked_publications(
+    web: httpx.AsyncClient, response: httpx.Response, route: str, proof: Path, record: Path
+) -> None:
+    assert response.status_code == 200
+    rows = _IMPORTED_PAGE.validate_json(response.content)["entries"]
+    assert [item["content"] for item in rows] == ["A published answer", _OLD_REPLY]
+    _ = record.write_bytes(b'{"synthetic":"provider file changed"}\n')
+    withheld = _IMPORTED_PAGE.validate_json((await web.get(route)).content)["entries"]
+    assert withheld[0]["content"] == "A published answer"
+    assert withheld[1]["content"] is None and withheld[1]["reply_unavailable"]
+    _ = proof.write_bytes(proof.read_bytes() + b" ")
+    assert (await web.get(route)).status_code == 503

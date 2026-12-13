@@ -66,6 +66,8 @@ def configure_node(
     *,
     history_receipt: str | None = None,
     reference_receipt: str | None = None,
+    blocked_history_receipt: str | None = None,
+    blocked_history_alias: int = 28,
     sdk_peer_port: int | None = None,
     legacy_aliases: bool = False,
 ) -> Path:
@@ -83,6 +85,8 @@ def configure_node(
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
     if legacy_aliases:
         sdk_scope["legacy_aliases"] = _signed_aliases(((42, AGENT), (43, OTHER_AGENT)))
+    if blocked_history_receipt is not None:
+        sdk_scope["legacy_aliases"] = _signed_aliases(((blocked_history_alias, AGENT),))
     _ = config.write_text(
         json.dumps(
             {
@@ -109,6 +113,7 @@ def configure_node(
                         "activate": history_receipt is None,
                         "migration_receipt_sha256": history_receipt,
                         "migration_references_sha256": reference_receipt,
+                        "blocked_history_receipt_sha256": blocked_history_receipt,
                     },
                     *sdk_agents,
                 ],

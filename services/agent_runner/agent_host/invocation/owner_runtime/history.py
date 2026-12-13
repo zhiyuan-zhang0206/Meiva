@@ -11,8 +11,21 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from base.agents.to_user.delivery.read_state import read_state
-from base.cluster.authority.peer_contract.placement import PlacementLink
-from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
+from base.cluster.authority.peer_contract.authority import AuthorityStatus
+from base.cluster.authority.peer_contract.placement import (
+    LinkKind,
+    PlacementLink,
+    PlacementPrefix,
+    verify_placement_chain,
+)
+from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
+from base.cluster.authority.peer_contract.trust import (
+    ClusterTrust,
+    PeerContractError,
+    body_digest,
+    canonical_json,
+)
+from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of, object_sequence
 from base.paths.private_dir import foreign_owned
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
@@ -60,10 +73,25 @@ class _ReceiptScope(BaseModel):
     origin_sha256: HexKey
 
 
-class _Receipt(_ReceiptScope):
-    status: Literal["inactive_reconciled"]
+class _HistorySource(_ReceiptScope):
     source_counts: dict[str, Annotated[int, Field(ge=0)]]
+
+
+class _Receipt(_HistorySource):
+    status: Literal["inactive_reconciled"]
     native_resume: _NativeResume | None = None
+
+
+class _BlockedSource(_HistorySource):
+    status: Literal["inactive_blocked"]
+    read_only_archive: Literal[False]
+
+
+class BlockedHistoryReceipt(_ReceiptScope):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    migration_receipt_sha256: HexKey
+    publication_facts: dict[Annotated[str, Field(pattern=r"^[1-9][0-9]{0,18}$")], HexKey]
 
 
 class _DirectoryReceipt(_ReceiptScope):
@@ -197,6 +225,8 @@ def read_history(
     limit: int,
     euid: int,
     reference_digest: str | None = None,
+    blocked_history_digest: str | None = None,
+    signed_alias: int | None = None,
 ) -> list[HistoryEntry]:
     digest = receipts.get(agent)
     if digest is None:
@@ -212,7 +242,21 @@ def read_history(
             limit=limit,
             euid=euid,
             reference_digest=reference_digest,
+            blocked_history_digest=blocked_history_digest,
+            signed_alias=signed_alias,
+            trust=None if blocked_history_digest is None else _read_history_trust(writes),
         )
+
+
+def _read_history_trust(writes: OwnerLocalWrites) -> ClusterTrust | None:
+    node = writes.node
+    try:
+        with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
+            return node.membership.read(conn)
+    except (OSError, ValueError, Error, PeerContractError) as exc:
+        raise HistoryEvidenceUnavailableError(
+            "blocked publication history trust is unavailable"
+        ) from exc
 
 
 def read_verified_import(
@@ -226,13 +270,30 @@ def read_verified_import(
     limit: int,
     euid: int,
     reference_digest: str | None = None,
+    blocked_history_digest: str | None = None,
+    signed_alias: int | None = None,
+    trust: ClusterTrust | None = None,
 ) -> list[HistoryEntry]:
     if not conn.in_transaction or not chain:
         raise HistoryEvidenceUnavailableError(
             "history needs a committed agent read snapshot and placement"
         )
     try:
-        receipt = _verified_receipt(conn, receipt_path, agent, chain, digest, euid=euid)
+        receipt: _HistorySource
+        if blocked_history_digest is None:
+            receipt = _verified_receipt(conn, receipt_path, agent, chain, digest, euid=euid)
+        else:
+            receipt = _verified_blocked_receipt(
+                conn,
+                receipt_path,
+                agent,
+                chain,
+                digest,
+                blocked_history_digest=blocked_history_digest,
+                alias=signed_alias,
+                trust=trust,
+                euid=euid,
+            )
         references = _references(
             conn, receipt_path, receipt, digest, reference_digest, chain, euid=euid
         )
@@ -241,7 +302,7 @@ def read_verified_import(
             _present_row(conn, row, seen=seen, alias=receipt.alias, references=references)
             for row in _read_rows(conn, after_id=after_id, limit=limit)
         ]
-    except (OSError, ValueError, Error) as exc:
+    except (OSError, ValueError, Error, PeerContractError) as exc:
         raise HistoryEvidenceUnavailableError(
             "imported publication history proof is unavailable"
         ) from exc
@@ -284,7 +345,7 @@ def _read_receipt(path: Path, *, euid: int) -> bytes:
 def _references(
     conn: Connection,
     receipt_path: Path,
-    receipt: _Receipt,
+    receipt: _ReceiptScope,
     digest: str,
     reference_digest: str | None,
     chain: Sequence[PlacementLink],
@@ -327,6 +388,81 @@ def _verified_receipt(
     if published != (receipt.source_counts.get("agent_publications", 0),):
         raise ValueError("migration receipt does not match the imported publication count")
     return receipt
+
+
+def _verified_blocked_receipt(
+    conn: Connection,
+    original: Path,
+    agent: UUID,
+    chain: Sequence[PlacementLink],
+    digest: str,
+    *,
+    blocked_history_digest: str,
+    alias: int | None,
+    trust: ClusterTrust | None,
+    euid: int,
+) -> _BlockedSource:
+    if trust is None or alias is None:
+        raise ValueError("blocked history requires live membership and a signed alias")
+    receipt = _verified_scope(
+        conn, original, agent, chain, digest, euid=euid, decode=_BlockedSource
+    )
+    _require_inactive_origin(conn, agent, chain, receipt.owner, trust)
+    approval = _verified_scope(
+        conn,
+        original.with_name("blocked-history-receipt.json"),
+        agent,
+        chain,
+        blocked_history_digest,
+        euid=euid,
+        decode=BlockedHistoryReceipt,
+    )
+    if (approval.alias, receipt.alias, approval.migration_receipt_sha256) != (alias, alias, digest):
+        raise ValueError("blocked history receipt differs from the signed alias and migration")
+    _verify_publication_inventory(
+        conn, approval, receipt.source_counts.get("agent_publications", 0)
+    )
+    return receipt
+
+
+def _require_inactive_origin(
+    conn: Connection, agent: UUID, chain: Sequence[PlacementLink], owner: str, trust: ClusterTrust
+) -> None:
+    if len(chain) != 1 or chain[0].kind is not LinkKind.ORIGIN:
+        raise ValueError("blocked history requires the original signed Agent placement")
+    _ = trust.require_active(owner)
+    authority = AgentAuthorityStore(trust.cluster_id, agent, owner)
+    state, stored = authority.read_placement_evidence(conn)
+    verified = verify_placement_chain(
+        trust, held=PlacementPrefix(trust.cluster_id, agent), chain=chain
+    )
+    if (
+        stored != tuple(chain)
+        or state.status is not AuthorityStatus.RELINQUISHED
+        or state.placement != verified
+    ):
+        raise ValueError("blocked history requires an inactive original owner database")
+
+
+def _verify_publication_inventory(
+    conn: Connection, approval: BlockedHistoryReceipt, source_count: int
+) -> None:
+    observed: dict[str, str] = {}
+    rows = object_sequence(
+        conn.execute("""
+        SELECT p.id, f.source_sha256 FROM legacy_offline_facts AS f
+        JOIN agent_publications AS p ON f.source_key = json_array(p.id)
+        WHERE f.source_table = 'agent_publications'
+        """).fetchall()
+    )
+    for row in rows:
+        match row:
+            case (int() as publication, str() as digest) if str(publication) not in observed:
+                observed[str(publication)] = digest
+            case _:
+                raise ValueError("blocked history publication inventory is malformed")
+    if observed != approval.publication_facts or len(observed) != source_count:
+        raise ValueError("blocked history inventory differs from the frozen publication set")
 
 
 def _verified_scope[Receipt: _ReceiptScope](

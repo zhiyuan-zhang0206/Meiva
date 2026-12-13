@@ -251,6 +251,24 @@ body unavailable while preserving the publication ID, timestamp and seen flag.
 The existing inline history remains readable. Provider file checks and
 ownership do not require a provider login or a legacy gateway connection.
 
+For an execution-blocked import, keep the original migration receipt and its
+`inactive_blocked` status. Configure `activate: false`, the existing migration
+receipt digest, the signed legacy alias, and a separate
+`blocked_history_receipt_sha256` for the private `blocked-history-receipt.json`
+in that Agent's staged directory. The node serves this profile only from an
+inactive, local generation-zero `ORIGIN`. This follows the same authenticated
+Node history API. The archive appears outside the execution roster.
+
+The separate version-1 receipt contains `agent_uuid`, `alias`, `owner`,
+`scope_sha256`, `origin_sha256`, `migration_receipt_sha256`, and
+`publication_facts`. The latter maps canonical decimal publication IDs to
+the frozen source-row SHA-256. Review the complete map against the frozen
+source, including an explicitly proven empty map. A protected provider
+reference still needs the ordinary pinned `migration-references.json` and
+its original sealed file proof. Missing or changed body evidence preserves
+the publication marker with unavailable content. The blocked migration
+receipt continues to govern execution, retries, schedules and Native resume.
+
 ## External harness SDK
 
 Set `enable_sdk` in Node configuration to grant tools launched by a running

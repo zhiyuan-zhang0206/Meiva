@@ -253,6 +253,7 @@ async def serve_owner(
             config.history_receipts(),
             process.euid,
             config.history_reference_receipts(),
+            config.blocked_history_receipts(),
             agy_background,
             aliases=provisioned.aliases,
         )

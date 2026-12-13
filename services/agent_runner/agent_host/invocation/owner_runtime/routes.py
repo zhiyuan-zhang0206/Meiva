@@ -144,6 +144,7 @@ class LocalRoutes:
     history_receipts: Mapping[UUID, str]
     euid: int
     history_reference_receipts: Mapping[UUID, str]
+    blocked_history_receipts: Mapping[UUID, str]
     agy_background: OwnerAgyBackground | None = None
     aliases: LegacyAgentAliases | None = None
 
@@ -292,6 +293,8 @@ class LocalRoutes:
             limit=query.limit + 1,
             euid=self.euid,
             reference_digest=self.history_reference_receipts.get(agent),
+            blocked_history_digest=self.blocked_history_receipts.get(agent),
+            signed_alias=None if self.aliases is None else self.aliases.by_agent.get(agent),
         )
         entries = rows[: query.limit]
         next_id = entries[-1]["publication_id"] if len(rows) > query.limit else None

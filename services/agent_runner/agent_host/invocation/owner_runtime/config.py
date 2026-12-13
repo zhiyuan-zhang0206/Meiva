@@ -117,6 +117,7 @@ class AgentConfig(RouteConfig):
     forward_resume_registry: Path | None = None
     migration_receipt_sha256: HexKey | None = None
     migration_references_sha256: HexKey | None = None
+    blocked_history_receipt_sha256: HexKey | None = None
     antigravity_workspace_reads: dict[WorkspaceReadName, WorkspaceReadConfig] = Field(
         default_factory=dict, max_length=16
     )
@@ -162,6 +163,7 @@ class AgentConfig(RouteConfig):
                 self.initial_session_id,
                 self.forward_resume_registry,
                 self.migration_references_sha256,
+                self.blocked_history_receipt_sha256,
             )
         ):
             raise ValueError(
@@ -170,8 +172,28 @@ class AgentConfig(RouteConfig):
         return self
 
     @model_validator(mode="after")
+    def validate_blocked_history(self) -> Self:
+        if self.blocked_history_receipt_sha256 is None:
+            return self
+        if (
+            self.migration_receipt_sha256 is None
+            or self.activate
+            or self.enable_schedules
+            or self.schedule_script_digests
+            or self.schedule_message_targets
+            or self.native is not None
+            or self.initial_session_id is not None
+            or self.forward_resume_registry is not None
+        ):
+            raise ValueError("blocked history requires a pinned inactive import")
+        chain = self.chain()
+        if len(chain) != 1 or chain[0].kind is not LinkKind.ORIGIN:
+            raise ValueError("blocked history requires its original signed placement")
+        return self
+
+    @model_validator(mode="after")
     def validate_native_profile(self) -> Self:
-        if self.directory_only:
+        if self.directory_only or self.blocked_history_receipt_sha256 is not None:
             return self
         if self.harness is Harness.MEIVA:
             self._require_native_launch_profile()
@@ -302,6 +324,14 @@ class NodeConfig(StrictJSON):
             raise ValueError("Antigravity workspace MCP reads require the owner SDK")
         return self
 
+    @model_validator(mode="after")
+    def validate_blocked_history_aliases(self) -> Self:
+        if self.legacy_aliases is None and any(
+            agent.blocked_history_receipt_sha256 is not None for agent in self.agents
+        ):
+            raise ValueError("blocked history requires the signed legacy alias inventory")
+        return self
+
     def _validate_cluster_read(self) -> None:
         read = self.cluster_read
         if read is None:
@@ -353,6 +383,13 @@ class NodeConfig(StrictJSON):
             entry.agent: entry.migration_references_sha256
             for entry in self.agents
             if entry.migration_references_sha256 is not None
+        }
+
+    def blocked_history_receipts(self) -> dict[UUID, str]:
+        return {
+            entry.agent: entry.blocked_history_receipt_sha256
+            for entry in self.agents
+            if entry.blocked_history_receipt_sha256 is not None
         }
 
     def provider_for(self, agent: AgentConfig) -> tuple[Path, Path]:
