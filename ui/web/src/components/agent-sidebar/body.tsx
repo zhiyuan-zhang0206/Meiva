@@ -78,7 +78,6 @@ export function SidebarBody(props: InnerProps) {
               agents={liveAgents}
               active={treeProps.activeId}
               onSelect={(address) => props.onSelectLive?.(address)}
-              onInspect={props.onInspectLive}
             />
           </ul>
         )}

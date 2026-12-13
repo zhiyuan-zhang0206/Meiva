@@ -66,9 +66,8 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
     { agent: "0190a000-0000-7000-8000-000000000004", alias: "2697", parent_alias: "228" },
     { agent: "0190a000-0000-7000-8000-000000000005", alias: "47", parent_alias: "12", ancestors: [{ alias: "12" }] },
   ] as const;
-  const inspect = vi.fn();
   const { container } = wrap(
-    <AgentSidebar {...handlers} agents={[]} liveAgents={roster} onOpenLiveInspector={inspect} />,
+    <AgentSidebar {...handlers} agents={[]} liveAgents={roster} />,
     {},
     mobile ? { media: NARROW_MEDIA, mobileSidebarOpen: true } : {},
   );
@@ -77,9 +76,8 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["6942", "2697", "405"]);
   expect(screen.getByRole("button", { name: "#405 · Studio" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "#12" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Collapse #228 · Parent" }));
-  expect(screen.queryByRole("button", { name: "#405 · Studio" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Expand #228 · Parent" }));
+  expect(screen.queryByRole("button", { name: /open inspector for/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /collapse #228/i })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
   const results = within(screen.getByRole("dialog", { name: "Search agents" }));
   expect(results.getAllByRole("button").map((button) => button.textContent))
@@ -88,8 +86,7 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   expect(results.queryByRole("button", { name: "#6942" })).toBeNull();
   expect(results.getByRole("button", { name: "#405 · Studio" })).toBeTruthy();
   fireEvent.click(screen.getByTestId("search-overlay-backdrop"));
-  fireEvent.click(screen.getByRole("button", { name: "Open inspector for #405 · Studio" }));
-  expect(inspect).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "#405 · Studio" }));
   expect(useStore.getState().activeId).toBe(405);
   expect(transport.listAgents).not.toHaveBeenCalled();
 });

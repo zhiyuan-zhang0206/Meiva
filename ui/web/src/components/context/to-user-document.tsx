@@ -88,13 +88,13 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
         {bodyHidden ? null : (
           <>
             {!content ? (
-              <div className={cn("items-center justify-center px-8 py-20 text-center text-[13px] text-muted-foreground", FLEX, FLEX_1)}>
+              <DocumentEmpty>
                 {loading && !current ? <Spinner className="size-4" label={t("loading")} /> : refusal && !current ? (
                   <div data-testid="document-failure" className="space-y-1">
                     <InlineError>{t(refusal.text)}</InlineError>
                   </div>
                 ) : current && "legacy_html" in current && current.legacy_html ? t("legacyHtml") : t(ongoing ? "ongoingEmpty" : "empty")}
-              </div>
+              </DocumentEmpty>
             ) : (
               <div data-testid="document-content" className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
                 <ChatMarkdown content={content} resolveUrl={frozenChat ? frozenDocumentLink : ongoing ? undefined : (href) => {
@@ -135,6 +135,26 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
             )}
           </>
         )}
+      </ScrollArea>
+    </section>
+  );
+}
+
+
+function DocumentEmpty({ children }: { children: React.ReactNode }) {
+  return (
+    <div className={cn("items-center justify-center px-8 py-20 text-center text-[13px] text-muted-foreground", FLEX, FLEX_1)}>
+      {children}
+    </div>
+  );
+}
+
+export function UnreadSharedDocument({ ongoing }: { ongoing: boolean }) {
+  const t = useTranslations("toUser");
+  return (
+    <section className={cn(FLEX, MIN_H_0, FLEX_COL, FLEX_1)} aria-label={t(ongoing ? "ongoing" : "sharedContext")}>
+      <ScrollArea data-testid="shared-document" className={cn(MIN_H_0, FLEX_1)}>
+        <DocumentEmpty>{t("documentNotLoaded")}</DocumentEmpty>
       </ScrollArea>
     </section>
   );

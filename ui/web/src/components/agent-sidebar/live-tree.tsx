@@ -1,10 +1,9 @@
 "use client";
 
-import { ChevronRight, ScanSearch } from "lucide-react";
-import { useTranslations } from "next-intl";
-import { useMemo, useState } from "react";
+import * as Popover from "@radix-ui/react-popover";
+import { useMemo } from "react";
 
-import { TreeGuides } from "@/components/agents/agent-row";
+import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
 import {
   liveConversationAddress,
   liveConversationLabel,
@@ -12,7 +11,7 @@ import {
   type LiveConversationLink,
 } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
-import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
+import { MIN_W_0 } from "@/lib/layout/layout";
 
 interface LiveNode {
   readonly key: string;
@@ -65,91 +64,53 @@ function visibleTree(agents: readonly LiveConversationLink[]): LiveNode[] {
 interface TreeActions {
   active: ConversationAddress | null;
   onSelect: (address: ConversationAddress) => void;
-  onInspect?: (address: ConversationAddress) => void;
 }
 
 export function LiveAgentTree({ agents, ...actions }: TreeActions & { agents: readonly LiveConversationLink[] }) {
   const tree = useMemo(() => visibleTree(agents), [agents]);
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const toggle = (key: string) => setCollapsed((previous) => {
-    const next = new Set(previous);
-    if (!next.delete(key)) next.add(key);
-    return next;
-  });
-
   const render = (node: LiveNode, depth: number) => (
-    <LiveSidebarRow
-      key={node.key}
-      node={node}
-      depth={depth}
-      expanded={!collapsed.has(node.key)}
-      onToggle={() => toggle(node.key)}
-      renderChild={render}
-      {...actions}
-    />
+    <LiveSidebarRow key={node.key} node={node} depth={depth} renderChild={render} {...actions} />
   );
   return tree.map((node) => render(node, 0));
 }
 
-function LiveSidebarRow({ node, depth, expanded, onToggle, renderChild, active, onSelect, onInspect }: TreeActions & {
+function LiveSidebarRow({ node, depth, renderChild, active, onSelect }: TreeActions & {
   node: LiveNode;
   depth: number;
-  expanded: boolean;
-  onToggle: () => void;
   renderChild: (node: LiveNode, depth: number) => React.ReactNode;
 }) {
-  const t = useTranslations("inspector");
-  const sidebar = useTranslations("sidebar");
   const link = node.link;
   const address = link === undefined ? null : liveConversationAddress(link);
   const selected = link !== undefined && (active === address || active === link.agent);
   const label = link ? liveConversationLabel(link) : node.label ? `#${node.alias} · ${node.label}` : `#${node.alias}`;
-  const rowClass = cn(MIN_W_0, FLEX_1, "min-h-5 truncate text-left pointer-coarse:min-h-6");
+  const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(node.key, !link);
   return (
     <li data-live-agent-alias={node.alias ?? undefined}>
-      <div className="agent-row-item group relative">
-        <TreeGuides depth={depth} />
-        <div
-          className={cn(
-            FLEX, "agent-row-pill w-full items-center pr-2 font-mono text-xs leading-4",
-            selected && "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground",
-          )}
-          style={{ paddingLeft: 10 + depth * 12 }}
-        >
-          {node.children.length > 0 ? (
-            <button
-              type="button"
-              aria-label={sidebar(expanded ? "collapseAgentBranch" : "expandAgentBranch", { agent: label })}
-              aria-expanded={expanded}
-              onClick={onToggle}
-              className="mr-1 grid size-5 shrink-0 place-items-center rounded hover:bg-sidebar-accent pointer-coarse:size-6"
-            >
-              <ChevronRight aria-hidden className={cn("size-3", expanded && "rotate-90")} />
-            </button>
-          ) : <span aria-hidden className="mr-1 size-5 shrink-0 pointer-coarse:size-6" />}
-          {address === null ? <span className={rowClass}>{label}</span> : (
-            <button
-              type="button"
-              aria-current={selected ? "true" : undefined}
-              onClick={() => onSelect(address)}
-              className={cn(rowClass, "cursor-default")}
-            >
-              {label}
-            </button>
-          )}
-          {address !== null && onInspect && (
-            <button
-              type="button"
-              aria-label={t("openAgentInspector", { agent: label })}
-              onClick={() => onInspect(address)}
-              className="ml-1 grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground pointer-coarse:size-6"
-            >
-              <ScanSearch aria-hidden className="size-3" />
-            </button>
-          )}
-        </div>
-      </div>
-      {expanded && node.children.length > 0 && <ul>{node.children.map((child) => renderChild(child, depth + 1))}</ul>}
+      <Popover.Root open={hoverOpen}>
+        <Popover.Anchor asChild>
+          <div className="agent-row-item group relative">
+            <AgentRowPill depth={depth} active={selected}>
+              {address === null ? <span className={AGENT_ROW_SELECTION_CLASS}>{label}</span> : (
+                <button
+                  type="button"
+                  aria-current={selected ? "true" : undefined}
+                  onClick={() => {
+                    dismissHover();
+                    onSelect(address);
+                  }}
+                  onMouseEnter={onMouseEnter}
+                  onMouseLeave={onMouseLeave}
+                  className={cn(AGENT_ROW_SELECTION_CLASS, "relative before:absolute before:inset-x-0 before:-inset-y-1")}
+                >
+                  <span className={cn("truncate", MIN_W_0)}>{label}</span>
+                </button>
+              )}
+            </AgentRowPill>
+          </div>
+        </Popover.Anchor>
+        {hoverOpen && link && <CurrentAgentHoverCard agent={link} displayLabel={label} />}
+      </Popover.Root>
+      {node.children.length > 0 && <ul>{node.children.map((child) => renderChild(child, depth + 1))}</ul>}
     </li>
   );
 }

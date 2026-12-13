@@ -3,19 +3,20 @@
 import { ArrowLeft, ScanSearch } from "lucide-react";
 import { FLEX, FLEX_1, FLEX_COL, ICON_SIZE_CLASS, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { useTranslations } from "next-intl";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { attachNativeTitlebar } from "@/components/app/bridge";
-import { InspectorPanel } from "@/components/inspector/inspector-panel";
+import { CurrentInspector, InspectorPanel } from "@/components/inspector/inspector-panel";
 import { FileTree } from "./file-tree";
-import { PanelBar } from "./panel-bar";
+import { ContextTab, ContextTabs, PanelBar, PanelBarChrome } from "./panel-bar";
 import { PathBar } from "./path-bar";
-import { ToUserDocumentView } from "./to-user-document";
+import { ToUserDocumentView, UnreadSharedDocument } from "./to-user-document";
 import { WorkspaceFileView } from "./workspace-file-view";
 import { isOngoingTab, machineOf, useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useOngoing, type useToUser } from "@/lib/context/use-to-user";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
+import type { LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { useFrozenChat } from "@/lib/transport/transport-context";
 
@@ -33,8 +34,6 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
   onCollapse?: () => void;
   onOpenSidebar?: () => void;
 }) {
-  const t = useTranslations("toUser");
-  const tInspector = useTranslations("inspector");
   const frozenChat = useFrozenChat();
   const { open: inspecting, toggle: toggleInspector } = useInspectorOpen();
   const ongoing = useOngoing(agentId);
@@ -56,31 +55,7 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
   const [workspaceChoice, setWorkspaceChoice] = useState<{ conversation: number; workspace: number } | null>(null);
   const workspaceAgentId = workspaceChoice?.conversation === agentId ? workspaceChoice.workspace : agentId;
   return (
-    <aside
-      className={cn(
-        "relative w-full bg-background",
-        FLEX,
-        MIN_H_0,
-        FLEX_COL,
-        mobile
-          ? "fixed inset-x-0 top-0 z-50 w-[var(--visual-viewport-width,100%)] h-[var(--visual-viewport-height,100dvh)] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[var(--safe-area-bottom,env(safe-area-inset-bottom,0px))]"
-          : "h-full",
-      )}
-      aria-label={t("title")}
-    >
-      {mobile && <header ref={attachNativeTitlebar} data-window-leading-header className={cn("h-11 shrink-0 items-center justify-between border-b px-3 text-xs", FLEX)}>
-        <SidebarIconButton label={t("backToMessages")} onClick={onClose} className={cn("items-center gap-2", FLEX)}>
-          <ArrowLeft aria-hidden className={ICON_SIZE_CLASS} />{t("backToMessages")}
-        </SidebarIconButton>
-        <SidebarIconButton
-          label={tInspector(inspecting ? "closeInspector" : "openInspector")}
-          aria-pressed={inspecting}
-          onClick={toggleInspector}
-          className={inspecting ? "bg-foreground/20 text-foreground" : undefined}
-        >
-          <ScanSearch aria-hidden className={ICON_SIZE_CLASS} />
-        </SidebarIconButton>
-      </header>}
+    <ContextFrame mobile={mobile} onClose={onClose} inspecting={inspecting} onInspect={toggleInspector}>
       <PanelBar
         agentId={agentId}
         mobile={mobile}
@@ -127,6 +102,81 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
           )}
         </div>
       </div>
+    </ContextFrame>
+  );
+}
+
+
+export function CurrentSharedContextPanel({ metadata, mobile, onClose, onOpenSidebar, ongoing, inspecting, onDocument, onInspect }: {
+  metadata: LiveInspectorMetadata;
+  mobile: boolean;
+  onClose: () => void;
+  onOpenSidebar?: () => void;
+  ongoing: boolean;
+  inspecting: boolean;
+  onDocument: (ongoing: boolean) => void;
+  onInspect: () => void;
+}) {
+  const t = useTranslations("toUser");
+  const maximized = useWorkspaceFileStore((state) => state.maximized);
+  return (
+    <ContextFrame mobile={mobile} onClose={onClose} inspecting={inspecting} onInspect={onInspect}>
+      <PanelBarChrome
+        mobile={mobile}
+        inspecting={inspecting}
+        onInspect={mobile ? undefined : onInspect}
+        onCollapse={onClose}
+        onOpenSidebar={onOpenSidebar}
+        maximized={maximized}
+        onMaximize={() => useWorkspaceFileStore.getState().setMaximized(!maximized)}
+        tabs={(
+          <ContextTabs>
+            <ContextTab selected={!ongoing} onSelect={() => onDocument(false)}>{t("filesSharedContext")}</ContextTab>
+            <ContextTab selected={ongoing} onSelect={() => onDocument(true)}>{t("ongoing")}</ContextTab>
+          </ContextTabs>
+        )}
+      />
+      {inspecting ? <CurrentInspector metadata={metadata} /> : <UnreadSharedDocument ongoing={ongoing} />}
+    </ContextFrame>
+  );
+}
+
+function ContextFrame({ mobile, inspecting, onClose, onInspect, children }: {
+  mobile: boolean;
+  inspecting: boolean;
+  onClose: () => void;
+  onInspect: () => void;
+  children: ReactNode;
+}) {
+  const t = useTranslations("toUser");
+  const tInspector = useTranslations("inspector");
+  return (
+    <aside
+      className={cn(
+        "relative w-full bg-background",
+        FLEX,
+        MIN_H_0,
+        FLEX_COL,
+        mobile
+          ? "fixed inset-x-0 top-0 z-50 w-[var(--visual-viewport-width,100%)] h-[var(--visual-viewport-height,100dvh)] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[var(--safe-area-bottom,env(safe-area-inset-bottom,0px))]"
+          : "h-full",
+      )}
+      aria-label={t("title")}
+    >
+      {mobile && <header ref={attachNativeTitlebar} data-window-leading-header className={cn("h-11 shrink-0 items-center justify-between border-b px-3 text-xs", FLEX)}>
+        <SidebarIconButton label={t("backToMessages")} onClick={onClose} className={cn("items-center gap-2", FLEX)}>
+          <ArrowLeft aria-hidden className={ICON_SIZE_CLASS} />{t("backToMessages")}
+        </SidebarIconButton>
+        <SidebarIconButton
+          label={tInspector(inspecting ? "closeInspector" : "openInspector")}
+          aria-pressed={inspecting}
+          onClick={onInspect}
+          className={inspecting ? "bg-foreground/20 text-foreground" : undefined}
+        >
+          <ScanSearch aria-hidden className={ICON_SIZE_CLASS} />
+        </SidebarIconButton>
+      </header>}
+      {children}
     </aside>
   );
 }

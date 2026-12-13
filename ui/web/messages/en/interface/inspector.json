@@ -3,7 +3,6 @@
   "toggle": "Inspect",
   "closeInspector": "Close inspector",
   "openInspector": "Open inspector",
-  "openAgentInspector": "Open inspector for {agent}",
   "refreshCostActivity": "Refresh cost and activity",
   "windowAriaLabel": "Cost + activity window",
   "windowAll": "All",

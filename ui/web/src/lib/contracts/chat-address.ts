@@ -1,7 +1,7 @@
 export type AgentUuid = `${string}-${string}-${string}-${string}-${string}`;
 export type ConversationAddress = number | AgentUuid;
 
-export interface LiveConversationLink {
+export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly agent: AgentUuid;
   readonly alias?: string | null;
   readonly label?: string | null;

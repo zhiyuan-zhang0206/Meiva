@@ -65,8 +65,6 @@
   "showSidebar": "Show sidebar",
   "hideSidebar": "Hide sidebar",
   "showContextPanel": "Show shared context",
-  "expandAgentBranch": "Expand {agent}",
-  "collapseAgentBranch": "Collapse {agent}",
   "hideContextPanel": "Hide shared context",
   "emptyAgents": "No agents yet.",
   "directoryRetry": "Retry loading agents",

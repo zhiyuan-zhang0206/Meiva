@@ -38,10 +38,10 @@ generation and sends through its authorized owner. Empty rosters and empty live
 timelines work without an archive.
 
 The title and sidebar show current labels and approved parent links when
-configured. The Inspector opens from the title bar, the selected Agent's
-sidebar shortcut, or Alt+Shift+I, even with an empty timeline. It shows current
-configuration and machine information, and reports when activity data is
-unavailable.
+configured. The title bar opens Shared context. Its own controls switch
+between Shared context, Ongoing, and Inspector even with an empty conversation.
+Inspector shows current configuration and machine information and reports when
+activity data is unavailable.
 
 ## Core principles
 

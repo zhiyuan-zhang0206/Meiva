@@ -15,8 +15,7 @@ import type { Composer as ComposerComponent, StageQueueBatch } from "@/component
 import { PendingQuestions } from "@/components/conversation/pending-questions";
 import { PendingStrip } from "@/components/conversation/pending-strip";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
-import type { SharedContextPanel as ContextPanelComponent } from "@/components/context/shared-context-panel";
-import { CurrentInspector, InspectorToggle } from "@/components/inspector/inspector-panel";
+import { CurrentSharedContextPanel, type SharedContextPanel as ContextPanelComponent } from "@/components/context/shared-context-panel";
 import { ContextPanelToggle } from "@/components/shell/context-panel-toggle";
 import type { HeaderBar as HeaderBarComponent } from "@/components/shell/header-bar";
 import { HomeLayout } from "@/components/shell/home-layout";
@@ -183,10 +182,21 @@ export function HomePageView(props: HomePageProps) {
   const toUser = useToUser(activeId);
   const setAgentVisibility = useAgentVisibility();
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
-  const [liveInspectorOpen, setLiveInspectorOpen] = useState(false);
-  const current = continuation?.address === selectedAddress ? continuation?.inspector : undefined;
-  const toggleLiveInspector = () => setLiveInspectorOpen((open) => !open);
-  const dismissLiveInspector = () => setLiveInspectorOpen(false);
+  const session = useBrowser().session;
+  const [currentChoices, setCurrentChoices] = useState<Record<string, string>>({});
+  const current = continuation?.address === selectedAddress && continuation?.inspector ? continuation : undefined;
+  const choiceKey = current && `meiva.live-chat.context:${current.agent}`;
+  const storedChoice = choiceKey ? session.read(choiceKey) : undefined;
+  const currentChoice = (choiceKey && currentChoices[choiceKey]) ??
+    (storedChoice?.state === "found" ? storedChoice.value : "");
+  const currentOngoing = currentChoice.startsWith("ongoing");
+  const currentInspecting = currentChoice.endsWith(":inspector");
+  const setCurrentChoice = (ongoing: boolean, inspecting: boolean) => {
+    if (!choiceKey) return;
+    const choice = `${ongoing ? "ongoing" : "context"}${inspecting ? ":inspector" : ""}`;
+    session.write(choiceKey, choice);
+    setCurrentChoices((previous) => ({ ...previous, [choiceKey]: choice }));
+  };
   const sidebarEntryResetDone = useRef(false);
 
   // meiva:note
@@ -200,7 +210,8 @@ export function HomePageView(props: HomePageProps) {
     if (sidebar.collapsed) sidebar.setCollapsed(false);
   }, [sidebar]);
 
-  const showContext = current === undefined && activeId != null && (isLarge ? contextPanel.open : mobileContextOpen);
+  const contextAvailable = current !== undefined || activeId != null;
+  const showContext = contextAvailable && (isLarge ? contextPanel.open : mobileContextOpen);
   const openContext = () => {
     if (isLarge) contextPanel.setOpen(true);
     else setMobileContextOpen(true);
@@ -261,7 +272,6 @@ export function HomePageView(props: HomePageProps) {
         onFork={agents.fork}
         onCompact={agents.compact}
         onOpenInspector={openContext}
-        onOpenLiveInspector={() => setLiveInspectorOpen(true)}
       />
     </ErrorBoundary>
   );
@@ -279,10 +289,9 @@ export function HomePageView(props: HomePageProps) {
           : undefined}
         agentsLoading={agentsLoading}
         showError={showError}
-        contextAvailable={!isLarge && activeId != null}
+        contextAvailable={contextAvailable}
         contextPanelOpen={showContext}
         openContextPanel={openContext}
-        liveInspectorToggle={current && (!liveInspectorOpen && <InspectorToggle open={false} onToggle={toggleLiveInspector} />)}
         breakpoint={breakpoint}
         settings={settings}
         store={store}
@@ -300,11 +309,21 @@ export function HomePageView(props: HomePageProps) {
         sidebar={sidebar}
       />
   );
-  const inspectorColumn = current && liveInspectorOpen ? (
-    <ErrorBoundary diagnostics={diagnostics} resetKey={selectedAddress}>
-      <CurrentInspector key={continuation?.agent} metadata={current} mobile={!isLarge} onClose={dismissLiveInspector} />
+  const currentMetadata = current?.inspector;
+  const inspectorColumn = showContext && currentMetadata ? (
+    <ErrorBoundary diagnostics={diagnostics} resetKey={current.agent}>
+      <CurrentSharedContextPanel
+        metadata={currentMetadata}
+        mobile={!isLarge}
+        onClose={dismissContext}
+        onOpenSidebar={maximizeContext && sidebar.collapsed ? () => sidebar.setCollapsed(false) : undefined}
+        ongoing={currentOngoing}
+        inspecting={currentInspecting}
+        onDocument={(ongoing) => setCurrentChoice(ongoing, false)}
+        onInspect={() => setCurrentChoice(currentOngoing, !currentInspecting)}
+      />
     </ErrorBoundary>
-  ) : showContext ? (
+  ) : showContext && activeId !== null ? (
       <ErrorBoundary diagnostics={diagnostics} resetKey={activeId}>
         <ContextPanel
           agentId={activeId}
@@ -353,7 +372,6 @@ interface HomeContentProps {
   contextAvailable: boolean;
   contextPanelOpen: boolean;
   openContextPanel: () => void;
-  liveInspectorToggle?: React.ReactNode;
   breakpoint: BreakpointView;
   settings: SettingsView;
   store: StoreView;
@@ -383,7 +401,6 @@ function HomeContent({
   contextAvailable,
   contextPanelOpen,
   openContextPanel,
-  liveInspectorToggle,
   breakpoint,
   settings,
   store,
@@ -711,12 +728,12 @@ function HomeContent({
             }}
             maxWidthCss={contentColumnMaxWidth}
             pinnedRight={
-              isLarge ? liveInspectorToggle ?? (activeId != null && !contextPanelOpen ? (
+              isLarge && contextAvailable && !contextPanelOpen ? (
                 <ContextPanelToggle open={false} onToggle={openContextPanel} />
-              ) : null) : null
+              ) : null
             }
           >
-            {!isLarge && (liveInspectorToggle ?? (contextAvailable && <ContextPanelToggle open={false} onToggle={openContextPanel} />))}
+            {!isLarge && contextAvailable && <ContextPanelToggle open={false} onToggle={openContextPanel} />}
           </HeaderBar>
           <div
             ref={dockSlotRef}

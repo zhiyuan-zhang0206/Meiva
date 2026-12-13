@@ -1,8 +1,10 @@
-import { isAgentUuid, type LiveConversationLink, type LiveInspectorMetadata } from "@/lib/contracts/types";
+import { isAgentUuid, type LiveConversationLink } from "@/lib/contracts/types";
 
 import { frozenId } from "./wire";
 
-export interface LiveChatAgent extends LiveConversationLink, LiveInspectorMetadata {
+export interface LiveChatAgent extends LiveConversationLink {
+  readonly node: string;
+  readonly harness: string;
   readonly generation: number;
   readonly alias: string | null;
   readonly capabilities: { readonly submit: boolean; readonly stop: boolean };

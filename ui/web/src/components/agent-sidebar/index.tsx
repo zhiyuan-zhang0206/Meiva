@@ -90,12 +90,6 @@ export function AgentSidebar(props: Props) {
     [setActiveId, setMobileSidebarOpen],
   );
 
-  const openLiveInspector = props.onOpenLiveInspector;
-  const inspectLive = openLiveInspector === undefined ? undefined : (address: ConversationAddress) => {
-    selectAgent(address);
-    openLiveInspector();
-  };
-
   const updateManualUnread = useCallback(async (uuid: string, id: number, command: ManualUnreadCommand) => {
     try {
       const outcome = await client.writePublicationReadState(uuid, command, client.newOperationKey());
@@ -147,7 +141,6 @@ export function AgentSidebar(props: Props) {
         agents={sidebarAgents}
         liveAgents={props.liveAgents}
         onSelectLive={selectAgent}
-        onInspectLive={inspectLive}
         ancestors={props.ancestors}
         directory={directory}
         activeId={activeId}
@@ -173,7 +166,6 @@ export function AgentSidebar(props: Props) {
         agents={sidebarAgents}
         liveAgents={props.liveAgents}
         onSelectLive={selectAgent}
-        onInspectLive={inspectLive}
         ancestors={props.ancestors}
         directory={directory}
         activeId={activeId}
