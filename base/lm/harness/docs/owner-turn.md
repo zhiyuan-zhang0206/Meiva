@@ -68,6 +68,30 @@ shared 16 MiB read budget. If the app-server cannot restore a plain rollout
 before dispatch, the owner holds the input for reconciliation without
 submitting it.
 
+## Antigravity
+
+The owner points the normal ACP transport at the explicitly configured
+executable and an isolated provider login home. Antigravity supplies the
+conversation UUID through `session/new` or confirms loading that UUID through
+`session/load`. The owner requires ACP v1 and the transport's configured minimum
+Antigravity version. It uses ordinary permission handling.
+
+The first supported owner proof is one submitted text input followed by one
+plain planner reply. The matched ACP prompt must complete with `end_turn`
+and emit one reply projected onto a native record offset. The owner verifies
+the local input journal, exactly one native user row and its adjacent completed
+planner row, and the text digest from the projected reply. Cold reads check
+the bounded sealed span in the native record. Ambiguous, interrupted or
+unattributed outcomes and turns with additional native rows, including tool
+execution and multi-step replies, require reconciliation. The provider may
+already have acted. The owner holds the original input and does not submit
+it again while its outcome is uncertain.
+
+An imported conversation must have a proven current legacy Agent and epoch
+binding covering the complete native transcript. The migration must settle
+or preserve old pending tasks and copy the provider companion state before
+allowing the new owner to load that conversation.
+
 ## Process verification
 
 `services/agent_runner/agent_host/invocation/provider/tests/test_owner_turn.py` invokes the configured executable as a

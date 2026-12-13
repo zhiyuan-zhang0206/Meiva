@@ -24,8 +24,10 @@ def record_provider_resume(
     stored_harness, legacy_id, epoch = _binding_identity(conn, binding_id)
     if harness != stored_harness:
         raise ValueError("selected resume binding belongs to another harness")
-    if harness == "codex" and (legacy_agent_id, legacy_epoch) != (legacy_id, epoch):
-        raise ValueError("selected Codex resume binding belongs to another legacy agent or epoch")
+    if harness != "claude_code" and (legacy_agent_id, legacy_epoch) != (legacy_id, epoch):
+        raise ValueError(
+            f"selected {harness} resume binding belongs to another legacy agent or epoch"
+        )
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS owner_resume_provider (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -88,7 +90,7 @@ def _binding_identity(conn: Connection, binding_id: UUID) -> tuple[str, int, int
         )
         match object_of(row.fetchone):
             case (str() as harness, int() as legacy_id, int() as epoch):
-                if harness in ("claude_code", "codex"):
+                if harness in ("claude_code", "codex", "antigravity"):
                     return harness, legacy_id, epoch
             case _:
                 pass

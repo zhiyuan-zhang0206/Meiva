@@ -1,7 +1,8 @@
 # Owner-local agent host
 
-The standalone owner-local host runs Claude Code and Codex from explicit node configuration. It
-takes the same per-home `run/agent_host.lock` as the existing agent host. It
+The standalone owner-local host runs Claude Code, Codex and Antigravity from
+explicit node configuration. It takes the same per-home `run/agent_host.lock`
+as the existing agent host. It
 uses the node's signed membership log and each local Agent's SQLite authority.
 It opens its own listeners without starting the legacy gateway, PostgreSQL,
 or Redis. Use Python 3.12 with the [SQLite writer](../../../../../base/db/sqlite/write.py)'s
@@ -60,9 +61,11 @@ reconciliation. Newly accepted inbox items stay visible in the timeline.
 
 An Agent defaults to `harness: "claude_code"` and uses the node's `claude`
 and `claude_config_dir` paths. Set `harness: "codex"` for an Agent that should
-use the node's `codex` and `codex_home` paths. In a mixed node, configure both
-executables. `agents[].provider_home` overrides the selected provider's
-default directory. Existing Claude configuration may use
+use the node's `codex` and `codex_home` paths. Set `harness: "antigravity"`
+to select `antigravity` and `antigravity_home`; that home contains
+`.gemini/antigravity-cli`. In a mixed node, configure the executables it uses.
+`agents[].provider_home` overrides the selected provider's default directory.
+Existing Claude configuration may use
 `agents[].claude_config_dir` for that override. Set `agents[].model` to
 choose the model. Later turns resume from the most recent proved local result.
 An activation request with a configured initial session stays outside the
@@ -173,7 +176,7 @@ only the reviewed script bytes. Schedules use the interpreter that launched
 the owner host and a node-local environment. They run independently of the
 chat inbox and use the Agent's SQLite occurrence journal to settle once.
 
-An imported Claude or Codex session starts from a provider binding selected in the
+An imported external session starts from a provider binding selected in the
 Agent's own SQLite database during offline conversion. The host verifies the
 committed Agent placement and the selected record's sealed bytes at the
 configured workspace and provider home before authorizing launch. A supplied
@@ -193,3 +196,11 @@ location as part of staging and preserve the corresponding provider companion
 state required by the app-server. Before submission the owner verifies the
 rollout path reported by the app-server. A partial binding, a competing
 rollout, or a different path keeps the Agent or turn fenced.
+
+For Antigravity, use the frozen current legacy harness epoch and a complete
+binding for the configured provider home and native conversation UUID. Keep
+its transcript and provider companion state, including the input journal when
+present. The owner's first supported operation is a plain text turn with a
+single attributed native planner reply. A result with tool execution, multiple
+planner steps or other unproved effects stays pending reconciliation. Keep that
+input held until its outcome is established.
