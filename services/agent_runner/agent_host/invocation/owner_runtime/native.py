@@ -210,6 +210,32 @@ async def _no_open_questions() -> Sequence[OpenQuestion]:
     return ()
 
 
+def _model_key_alias(model: str, catalog: ModelCatalog) -> str | None:
+    if model not in catalog.models:
+        return None
+    return next(
+        (
+            binding.key_env
+            for prefix, binding in catalog.bindings.items()
+            if model.startswith(prefix)
+        ),
+        None,
+    )
+
+
+def managed_model_keys(config: NodeConfig, *, home: Path) -> dict[str, str | None]:
+    catalog = build_model_catalog(home=home)
+    models = {
+        entry.model
+        for entry in config.agents
+        if entry.activate
+        and entry.model is not None
+        and entry.native is not None
+        and entry.native.model_credentials_from_runner
+    }
+    return {model: _model_key_alias(model, catalog) for model in sorted(models)}
+
+
 def _bind_native_model(
     model: str,
     slices: AgentSlices,
@@ -218,20 +244,17 @@ def _bind_native_model(
     home: Path,
     runner_provider_environment: Mapping[str, str],
 ) -> BaseChatModel | None:
-    binding = next(
-        (binding for prefix, binding in catalog.bindings.items() if model.startswith(prefix)),
-        None,
-    )
-    if binding is None or model not in catalog.models:
+    alias = _model_key_alias(model, catalog)
+    if alias is None:
         _log.warning("Native model %s is not in the configured catalog", model)
         return None
     try:
         keys = (
-            ProviderKeys.read((binding.key_env,), environ=runner_provider_environment, env_file={})
+            ProviderKeys.read((alias,), environ=runner_provider_environment, env_file={})
             if key_file is None
-            else ProviderKeys({binding.key_env: read_native_model_key(key_file, home=home)})
+            else ProviderKeys({alias: read_native_model_key(key_file, home=home)})
         )
-        if not keys.present(binding.key_env):
+        if not keys.present(alias):
             _log.warning("Native model credential for %s has not been delivered", model)
             return None
         llm, _ = build_chat_model_bound(

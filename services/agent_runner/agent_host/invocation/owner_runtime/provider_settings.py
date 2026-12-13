@@ -10,7 +10,12 @@ from .config import AgentConfig, NodeConfig, require_executable, require_externa
 
 
 def harness_config(
-    config: NodeConfig, home: Path, entry: AgentConfig, environ: Mapping[str, str]
+    config: NodeConfig,
+    home: Path,
+    entry: AgentConfig,
+    environ: Mapping[str, str],
+    *,
+    managed_claude_credentials: bool = False,
 ) -> OwnerHarnessConfig:
     executable, provider_home = config.provider_for(entry)
     return OwnerHarnessConfig(
@@ -22,6 +27,7 @@ def harness_config(
         model=entry.model,
         reasoning_effort=entry.reasoning_effort,
         codex_workspace_tools=entry.codex_workspace_tools,
+        managed_claude_credentials=managed_claude_credentials,
         antigravity_workspace_reads={
             name: PinnedWorkspaceRead(read.path, bytes.fromhex(read.sha256))
             for name, read in entry.antigravity_workspace_reads.items()

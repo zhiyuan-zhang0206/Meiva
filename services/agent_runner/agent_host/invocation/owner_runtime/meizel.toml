@@ -21,6 +21,6 @@ exports = ["__main__.py", "birth.py", "config.py"]
 "__init__.py" = "strict"
 
 [roots]
-"__main__.py" = { kinds = ["argv", "clock", "environ", "pid", "platform", "random"], why = "standalone owner-local host entry captures launch flags, provider environment, interpreter, host clock and runtime randomness" }
+"__main__.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform", "random"], why = "standalone owner-local host entry captures launch flags, provider delivery, installed service home, interpreter, host clock and runtime randomness" }
 "native.py" = { kinds = ["settings"], why = "standalone Native composition builds graph and model configuration from the explicit node home and process settings" }
 "birth.py" = { kinds = ["argv", "clock", "random"], why = "offline Agent birth command reads explicit home and config flags, mints the new UUID with its UTC clock and cryptographic randomness, and allocates a fresh workspace under the configured parent" }

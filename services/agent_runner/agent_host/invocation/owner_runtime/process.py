@@ -109,13 +109,20 @@ class OwnerProcess:
     pid: int
     native: Mapping[UUID, _NativeTurnGraph]
     read_nonce: Callable[[], str] | None = None
+    managed_claude_credentials: bool = False
 
 
 def _harness_configs(
     process: OwnerProcess, home: Path, provisioned: ProvisionedNode
 ) -> dict[UUID, OwnerHarnessConfig]:
     return {
-        entry.agent: harness_config(process.config, home, entry, process.environ)
+        entry.agent: harness_config(
+            process.config,
+            home,
+            entry,
+            process.environ,
+            managed_claude_credentials=process.managed_claude_credentials,
+        )
         for entry in process.config.agents
         if entry.agent in provisioned.local_agents and entry.native is None
     }
@@ -336,7 +343,13 @@ class _BirthWorkers:
         facts = entry.managed_birth
         if facts is None:
             raise ValueError("New Agent has no permitted managed birth")
-        settings = harness_config(self.process.config, self.home, entry, self.process.environ)
+        settings = harness_config(
+            self.process.config,
+            self.home,
+            entry,
+            self.process.environ,
+            managed_claude_credentials=self.process.managed_claude_credentials,
+        )
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
         await asyncio.to_thread(self.writes.activate, entry.agent, entry.chain())
         _ = await asyncio.to_thread(self.turns.recover, entry.agent)

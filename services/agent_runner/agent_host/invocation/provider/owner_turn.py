@@ -99,6 +99,7 @@ class OwnerHarnessConfig:
     reasoning_effort: str | None = None
     tools: OwnerToolLaunch | None = None
     codex_workspace_tools: bool = False
+    managed_claude_credentials: bool = False
     antigravity_workspace_reads: Mapping[str, PinnedWorkspaceRead] = field(
         default_factory=dict[str, PinnedWorkspaceRead]
     )
@@ -200,7 +201,10 @@ def _claude(
     environ = _provider_environment(config)
     settings = BridgeConfig(
         cwd=config.workspace,
-        auth=AuthConfig(config_dir=config.provider_home),
+        auth=AuthConfig(
+            config_dir=config.provider_home,
+            managed_subscription=config.managed_claude_credentials,
+        ),
         cli_path=resolve_harness_binary(str(config.executable), path_env=environ.get("PATH")),
         cron_timezone=cli_timezone(environ),
         reasoning_effort=config.reasoning_effort,

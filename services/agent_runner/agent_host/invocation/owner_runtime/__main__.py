@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import json
 import logging
 import os
 import random
@@ -10,12 +11,18 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.db.sqlite.write import verify_sqlite_version
-from base.host.env.bootstrap import launcher_context
+from base.host.db_authority.unit import UnitCapabilityError, require_unit_capability
+from base.host.env.boot_policy import serve_flag
+from base.host.env.bootstrap import config_source_is_local, launcher_context, read_config_mirror
+from base.host.env.dotenv_boot import load_meiva_env
+from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.log import guard_default_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
+from base.paths.home import home_from_env, is_default_home_of
 
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ..provider.owner_turn import OWNER_HARNESS_ENV_KEYS
@@ -29,6 +36,8 @@ _LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
 class _OwnerArguments(argparse.Namespace):
     home: Path
     config: Path
+    managed_provider_credentials: bool
+    check_managed_provider_credentials: bool
 
 
 async def _run(instance: HeldInstanceLock, process: OwnerProcess) -> None:
@@ -51,9 +60,109 @@ def _runner_provider_environment(
         for entry in config.agents
     ):
         return {}
-    if launcher_context(environ) != "runner":
+    if launcher_context(environ) not in {"agent", "runner"}:
         return {}
     return environ
+
+
+def _remote_provider_values(node: str, host: str, *, home: Path, now: float) -> Mapping[str, str]:
+    try:
+        unit = require_unit_capability(home)
+    except (ValueError, OSError, UnitCapabilityError):
+        raise ValueError("the installed runner configuration authority is unavailable") from None
+    if unit.unit.machine != node:
+        raise ValueError("the installed runner configuration authority belongs to another machine")
+    mirror = read_config_mirror(home=home, bearer=unit.api.token, machine_host=host, now=now)
+    if mirror is None:
+        raise ValueError("no authorized runner configuration mirror is installed")
+    return mirror["values"]
+
+
+def _managed_provider_projection(
+    config: NodeConfig, *, config_home: Path, owner_home: Path, user_home: Path, now: float
+) -> tuple[str, Mapping[str, str]]:
+    if config_home == owner_home or not is_default_home_of(config_home, user_home=user_home):
+        raise ValueError("managed provider credentials require the installed configuration home")
+    local = {"MEIVA_PROCESS_PROFILE": "agent", "MEIVA_CONFIG_FETCH": "skip"}
+    try:
+        _ = load_meiva_env(local, home=config_home)
+    except (ValueError, OSError, UnitCapabilityError):
+        raise ValueError("the installed local configuration is unavailable") from None
+    host = local.get("MEIVA_MACHINE_HOST")
+    if not host or local.get("MEIVA_MACHINE_NAME") != config.node:
+        raise ValueError("the installed configuration does not identify this Owner node")
+    if not serve_flag("MEIVA_MACHINE_SERVE_AGENT_RUNNER", local, {}):
+        raise ValueError("the installed configuration does not authorize an agent runner")
+    if config_source_is_local(local, env_file={}):
+        return "local", local
+    return "authorized_mirror", _remote_provider_values(
+        config.node, host, home=config_home, now=now
+    )
+
+
+def _managed_projection_summary(
+    config: NodeConfig, owner_home: Path, source: str, values: Mapping[str, str]
+) -> tuple[dict[str, object], bool]:
+    models = {
+        model: bool(alias and values.get(alias))
+        for model, alias in _native_model_keys(config, owner_home).items()
+    }
+    claude_ready = bool(values.get(OAUTH_TOKEN_ENV))
+    valid = all(models.values()) and (claude_ready or not _has_active_claude(config))
+    return {
+        "source": source,
+        "native_model_credentials": models,
+        "claude_subscription": claude_ready,
+    }, valid
+
+
+def _has_active_claude(config: NodeConfig) -> bool:
+    birth = config.chat_birth
+    if (
+        birth is not None
+        and config.chat_birth_permit is not None
+        and birth.harness is Harness.CLAUDE_CODE
+    ):
+        return True
+    return any(entry.activate and entry.harness is Harness.CLAUDE_CODE for entry in config.agents)
+
+
+def _native_model_keys(config: NodeConfig, home: Path) -> dict[str, str | None]:
+    if any(
+        entry.activate and entry.native is not None and entry.native.model_credentials_from_runner
+        for entry in config.agents
+    ):
+        from .native import managed_model_keys
+
+        return managed_model_keys(config, home=home)
+    return {}
+
+
+def _selected_provider_credentials(
+    config: NodeConfig, home: Path, values: Mapping[str, str]
+) -> dict[str, str]:
+    aliases = {alias for alias in _native_model_keys(config, home).values() if alias is not None}
+    if _has_active_claude(config):
+        aliases.add(OAUTH_TOKEN_ENV)
+    return {name: values[name] for name in aliases if name in values}
+
+
+def _harness_environment(
+    config: NodeConfig,
+    home: Path,
+    environ: Mapping[str, str],
+    managed_projection: Mapping[str, str] | None,
+) -> dict[str, str]:
+    environment = {key: value for key, value in environ.items() if key in OWNER_HARNESS_ENV_KEYS}
+    environment["HOME"] = str(home)
+    if managed_projection is not None:
+        _ = environment.pop(OAUTH_TOKEN_ENV, None)
+        if _has_active_claude(config):
+            subscription = managed_projection.get(OAUTH_TOKEN_ENV)
+            if not subscription:
+                raise ValueError("the authorized Claude subscription is not configured")
+            environment[OAUTH_TOKEN_ENV] = subscription
+    return environment
 
 
 def main() -> None:
@@ -63,19 +172,48 @@ def main() -> None:
     _ = parser.add_argument(
         "--config", type=Path, required=True, help="Node JSON config in the node home"
     )
+    _ = parser.add_argument(
+        "--managed-provider-credentials",
+        action="store_true",
+        help="Use this installation's local authority or its authorized offline runner mirror",
+    )
+    _ = parser.add_argument(
+        "--check-managed-provider-credentials",
+        action="store_true",
+        help="Report credential availability without starting the Owner or its providers",
+    )
     args = _OwnerArguments()
     _ = parser.parse_args(namespace=args)
     logging.basicConfig(level=logging.INFO)
     home = require_directory(args.home)
+    clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
+    config = read_config(args.config, home=home)
+    managed = args.managed_provider_credentials or args.check_managed_provider_credentials
+    user_home = Path.home()
+    source, projection = (
+        _managed_provider_projection(
+            config,
+            config_home=home_from_env(os.environ, user_home=user_home).resolve(),
+            owner_home=home,
+            user_home=user_home,
+            now=clock.now().timestamp(),
+        )
+        if managed
+        else ("launcher", os.environ)
+    )
+    if args.check_managed_provider_credentials:
+        summary, ready = _managed_projection_summary(config, home, source, projection)
+        _ = sys.stdout.write(json.dumps(summary) + "\n")
+        raise SystemExit(0 if ready else 1)
+    if managed:
+        projection = _selected_provider_credentials(config, home, projection)
     verify_sqlite_version(sqlite3.sqlite_version_info)
     instance = take_instance_lock(home)
     try:
-        config = read_config(args.config, home=home)
         token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
-        environment = {
-            key: value for key, value in os.environ.items() if key in OWNER_HARNESS_ENV_KEYS
-        }
-        environment["HOME"] = str(home)
+        environment = _harness_environment(
+            config, home, os.environ, projection if managed else None
+        )
         schedule_environment = {
             key: value for key, value in environment.items() if key in _LOCAL_ENV
         }
@@ -90,7 +228,9 @@ def main() -> None:
                 executable=sys.executable,
                 environ=schedule_environment,
                 rng=random.SystemRandom(),
-                runner_provider_environment=_runner_provider_environment(config, os.environ),
+                runner_provider_environment=(
+                    projection if managed else _runner_provider_environment(config, os.environ)
+                ),
             )
         # meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
         os.environ.clear()
@@ -101,7 +241,7 @@ def main() -> None:
             token_digest,
             environment,
             sys.platform == "darwin",
-            Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS),
+            clock,
             ScheduleLaunch(
                 Path(sys.executable),
                 schedule_environment,
@@ -113,6 +253,7 @@ def main() -> None:
             os.getpid(),
             native,
             lambda: secrets.token_hex(32),
+            managed_claude_credentials=managed and bool(projection.get(OAUTH_TOKEN_ENV)),
         )
         asyncio.run(_run(instance, process))
     finally:

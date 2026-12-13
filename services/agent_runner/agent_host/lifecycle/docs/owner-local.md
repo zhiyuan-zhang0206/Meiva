@@ -148,6 +148,37 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   --home "$NODE_HOME" --config "$NODE_HOME/node.json"
 ```
 
+### Offline managed provider credentials
+
+Use the same local service account and the existing installed Meiva
+configuration home. Keep the new Owner home separate. Installed gateways read
+their normal local configuration. Pure runners use the existing signed mirror
+for their locally installed unit capability. The existing node name and runner
+role must match the new Owner profile. This choice never contacts the old
+gateway or starts old services.
+
+Before starting the selected candidate, check the configured credentials:
+
+```bash
+MEIVA_HOME="$HOME/.meiva" MEIVA_CONFIG_FETCH=skip "$REPO/.venv/bin/python" \
+  -m services.agent_runner.agent_host.invocation.owner_runtime \
+  --home "$NODE_HOME" --config "$NODE_HOME/node.json" \
+  --check-managed-provider-credentials
+```
+
+This prints the authority source and credential availability by model, then
+exits. It makes no provider request. Run the same command with
+`--managed-provider-credentials` to use that authority at normal Owner startup.
+Native entries opting in set `native.model_credentials_from_runner: true`.
+Active managed Claude entries require the installed subscription setting.
+Claude uses the provider's child-process isolation and requires the provider's
+platform isolation support. The ordinary Owner launch is unchanged.
+
+A pure runner needs its same-machine signed configuration mirror to remain
+current. Use the existing fleet-update mirror staging flow while the authorized
+configuration gateway is available. A missing mirror, expiry, or machine
+mismatch blocks the managed startup.
+
 ## Creating a new local Agent
 
 A signed node configuration may begin with an empty `agents` list. Install
