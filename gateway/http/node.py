@@ -42,6 +42,7 @@ from gateway.http.frozen_context import (
     load_frozen_context,
 )
 from gateway.http.live_chat import stream_live_chat
+from gateway.http.live_labels import LiveChatLabels
 from gateway.http.node_status import NodeStatusPeer, node_status_router
 from gateway.http.node_usage import (
     FrozenUsageArguments,
@@ -217,6 +218,7 @@ def create_app(
     status_peer: NodeStatusPeer | None = None,
     status_owner_home: Path | None = None,
     frozen_usage: FrozenUsageStore | None = None,
+    live_chat_labels: LiveChatLabels | None = None,
 ) -> FastAPI:
     if frozen_context is not None and (
         frozen_context.chat is not frozen_chat or frozen_context_relay is None
@@ -271,7 +273,16 @@ def create_app(
 
     @app.get("/api/node/chat/live/agents", dependencies=[Depends(authenticate)])
     async def operator_live_agents() -> Response:
-        return await call_owner("operator-live-agents", {})
+        response = await call_owner("operator-live-agents", {})
+        if live_chat_labels is None or response.status_code != 200:
+            return response
+        try:
+            labeled = live_chat_labels.apply(bytes(response.body))
+        except ValueError:
+            raise HTTPException(503, "Local agent owner roster is unavailable") from None
+        return Response(
+            labeled, media_type="application/json", headers={"Cache-Control": "no-store"}
+        )
 
     app.add_exception_handler(RequestValidationError, _invalid_request)
 
@@ -306,6 +317,7 @@ class _Arguments(FrozenChatArguments, FrozenContextArguments, FrozenUsageArgumen
     tls_key_file: Path | None
     frozen_chat_relay_profile: Path | None
     status_owner_home: Path | None
+    live_chat_labels_file: Path | None
 
 
 def main() -> None:
@@ -325,6 +337,7 @@ def main() -> None:
     frozen_usage_arguments(parser)
     _ = parser.add_argument("--frozen-chat-relay-profile", type=Path)
     _ = parser.add_argument("--status-owner-home", type=Path)
+    _ = parser.add_argument("--live-chat-labels-file", type=Path)
     args = parser.parse_args(namespace=_Arguments())
 
     try:
@@ -348,6 +361,11 @@ def main() -> None:
                 nonce=lambda: token_hex(32),
                 context=context,
             )
+        labels = (
+            None
+            if args.live_chat_labels_file is None
+            else LiveChatLabels.load(home, args.live_chat_labels_file, euid=os.geteuid())
+        )
         app = create_app(
             args.owner_url,
             gateway_token=_read_token(home, args.token_file),
@@ -359,6 +377,7 @@ def main() -> None:
             status_peer=relay,
             status_owner_home=args.status_owner_home,
             frozen_usage=usage,
+            live_chat_labels=labels,
         )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
