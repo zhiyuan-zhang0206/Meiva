@@ -442,7 +442,7 @@ async def test_schedule_sdk_uses_complete_signed_cluster_or_refuses(
             custody = root / "air-enrollment"
             custody.mkdir(mode=0o700)
             key = custody / "node-key.hex"
-            (two / "node-key").rename(key)
+            _ = (two / "node-key").rename(key)
             profile = NodeConfig.model_validate_json(two_config.read_bytes())
             assert profile.peer is not None
             profile.peer.node_key_home = custody
