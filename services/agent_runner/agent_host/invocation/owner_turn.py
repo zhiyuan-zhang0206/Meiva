@@ -282,25 +282,12 @@ class OwnerTurnExecutor:
                 terminal = _uncertain(running)
             return settle_turn(conn, running, self._publish(conn, terminal))
 
-    def require_running_claim(self, conn: Connection, request: OwnerTurnInput) -> OwnerTurnRecord:
-        receipt = request.inbound.receipt
-        claim = read_turn(conn, receipt.inbox_id)
-        if (
-            claim is None
-            or claim.status is not OwnerTurnStatus.RUNNING
-            or claim.generation != request.generation
-            or not claim.matches(request.inbound.receipt)
-            or read_inbound_fact(conn, receipt.agent, receipt.inbox_id) != request.inbound
-        ):
-            raise NotCurrentOwnerError("Native checkpoint has no matching owner turn claim")
-        return claim
-
     def commit_native_checkpoint(
         self, conn: Connection, request: OwnerTurnInput, result: OwnerTurnResult
     ) -> None:
         if result.harness != "meiva":
             raise ValueError("Native checkpoint requires a Native turn result")
-        claim = self.require_running_claim(conn, request)
+        claim = require_running_claim(conn, request)
         terminal = replace(claim, status=OwnerTurnStatus.COMPLETED, result=result)
         _ = settle_turn(conn, claim, self._publish(conn, terminal))
 
@@ -315,6 +302,20 @@ class OwnerTurnExecutor:
             created_at=self.now(),
         )
         return replace(record, publication_id=publication.id)
+
+
+def require_running_claim(conn: Connection, request: OwnerTurnInput) -> OwnerTurnRecord:
+    receipt = request.inbound.receipt
+    claim = read_turn(conn, receipt.inbox_id)
+    if (
+        claim is None
+        or claim.status is not OwnerTurnStatus.RUNNING
+        or claim.generation != request.generation
+        or not claim.matches(request.inbound.receipt)
+        or read_inbound_fact(conn, receipt.agent, receipt.inbox_id) != request.inbound
+    ):
+        raise NotCurrentOwnerError("No matching owner turn claim")
+    return claim
 
 
 def _uncertain(running: OwnerTurnRecord) -> OwnerTurnRecord:

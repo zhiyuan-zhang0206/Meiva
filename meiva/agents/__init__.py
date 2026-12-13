@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from typing import Literal
+from uuid import UUID
 
 import meiva.sdk_surface.agent_identity
+from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts import agent_contract as _agent_contract
 from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
 
@@ -41,7 +43,7 @@ from meiva.agents.gateway_rows import (
     optional_integer,
     row_from_dict,
 )
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 
 __all_for_meiva__ = [
@@ -247,15 +249,26 @@ def interrupt(agent_id: int, message: str) -> bool:
             raise ValueError(f"Invalid interrupt status: {status!r}")
 
 
-def send_message(agent_id: int, content: str) -> None:
+def send_message(
+    agent_id: int | UUID | str, content: str, *, operation_key: str | None = None
+) -> None:
     """Send a message to a peer and wake it if idle.
 
-    Returns after the message is accepted, without waiting for a reply.
+    A Node turn uses the target UUID and an operation key retained across retries.
+    The message is accepted by the owner's durable outbox before returning.
     """
-    agent_id = coerce_typed(agent_id, "agent_id", int)
     content = coerce_str(content, "content", allow_types=(list,))
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        if isinstance(agent_id, int) or operation_key is None:
+            raise ValueError("Node messages require a target UUID and an operation_key")
+        owner.send(parse_agent_uuid(agent_id), content, operation_key=operation_key)
+        return
+    if operation_key is not None:
+        raise ValueError("operation_key is supported for Node messages")
+    legacy_id = coerce_typed(agent_id, "agent_id", int)
     source = meiva.sdk_surface.agent_identity.require_actor()
-    gateway_client.send_message(agent_id, content=content, source=source)
+    gateway_client.send_message(legacy_id, content=content, source=source)
 
 
 def send_system_note(

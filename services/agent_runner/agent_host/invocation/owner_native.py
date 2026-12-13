@@ -34,7 +34,10 @@ from base.native_process.runtime_incarnation import (
     RuntimeIncarnation,
 )
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
-from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
+from services.agent_runner.agent_host.invocation.owner_turn import (
+    OwnerTurnExecutor,
+    require_running_claim,
+)
 from services.agent_runner.agent_host.invocation.owner_turn_store import has_turn_schema, read_turn
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
@@ -129,7 +132,7 @@ class OwnerNativeTurn:
         )
 
     def _require_claim(self, conn: Connection) -> None:
-        _ = self.executor.require_running_claim(conn, self.request)
+        _ = require_running_claim(conn, self.request)
 
     def _read(self) -> AbstractContextManager[Connection]:
         return self._transaction(write=False)

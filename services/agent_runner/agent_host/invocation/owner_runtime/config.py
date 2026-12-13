@@ -115,6 +115,7 @@ class NodeConfig(StrictJSON):
     local_token_file: Path
     peer: PeerConfig | None = None
     machine_schedules: MachineSchedulesConfig | None = None
+    enable_sdk: bool = False
     poll_s: PositiveSeconds = 1.0
     turn_timeout_s: PositiveSeconds = 300.0
 

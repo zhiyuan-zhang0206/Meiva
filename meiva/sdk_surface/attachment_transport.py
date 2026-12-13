@@ -8,9 +8,12 @@ registering turn (user ruling 2026-08-26). The SDK keeps no buffer of its own.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
+from base.agents.incarnation.owner_sdk import OwnerSDKClient
 from base.host.boundary.json_values import is_object_dict
+from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 from base.lm.catalog import ModelCatalog
 from base.paths.expand import expand_home
 from meiva.sdk_surface import process_context
@@ -98,3 +101,8 @@ def register(path: str | Path, *, label: str | None, base: Path, user_home: Path
         in_turn=True,
     )
     record_media(process_context.get_state_update(), entry)
+
+
+def node_owner_client() -> OwnerSDKClient | None:
+    configured = os.environ.get(OWNER_SDK_SOCKET_ENV)
+    return None if configured is None else OwnerSDKClient(Path(configured))

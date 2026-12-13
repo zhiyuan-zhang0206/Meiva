@@ -173,6 +173,34 @@ The loopback owner inbox attributes its authenticated operator to the stable
 `operator:{cluster}` principal. This preserves the inbox operation key and its
 receipt when a retry reaches another node serving the same cluster operator.
 
+## External harness SDK
+
+Set `enable_sdk` in Node configuration to grant tools launched by a running
+Claude, Codex, or Antigravity turn a local SDK attachment. The provider gets
+the local Unix socket address and Python interpreter path. It gets no Node
+operator bearer, peer key, or Postgres credentials. Invoke the local SDK with
+`MEIVA_PYTHON` as the Python executable.
+
+- `meiva.self.AGENT_UUID` reads the authenticated agent's UUID.
+- `meiva.files.read("relative/path")` resolves relative to the registered
+  agent workspace through the existing file SDK.
+- `meiva.agents.send_message(target_uuid, content, operation_key=key)` accepts
+  a message into the signed agent outbox when peer delivery is configured.
+  Reuse the operation key with the same content to retry one send.
+
+The socket derives the peer PID from the kernel. A request must come from the
+live provider process or one of its descendants and match the provider's
+registered native process birth, the exact running inbox claim, and the active
+owner generation. The registration ends with delivery and provider observation
+and is discarded on owner restart. A stop request or transfer revokes authority
+for later requests. A failed Node call reports the refusal without falling
+back to the legacy gateway. Numeric aliases and SDK functions that require a
+legacy runtime context are outside this interface.
+
+The socket is private local IPC under the service account. Use OS account
+isolation when that account's workspace processes must be prevented from
+accessing files independently of the SDK.
+
 ## Peer API
 
 Add `routes` with `agent` and `placement` for each remote Agent the node needs

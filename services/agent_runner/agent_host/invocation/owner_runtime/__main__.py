@@ -77,6 +77,7 @@ def main() -> None:
                 Path(sys.executable), schedule_environment, SYSTEM_PROCESS_CONTROL, home
             ),
             os.geteuid(),
+            os.getpid(),
         )
         asyncio.run(_run(instance, process))
     finally:

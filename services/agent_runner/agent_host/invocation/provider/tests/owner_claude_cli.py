@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -49,6 +50,53 @@ def _previous_turns(record: Path) -> tuple[str | None, int]:
     return parent, count
 
 
+def _sdk_roundtrip(target: str) -> str:
+    program = """
+import json
+import os
+import socket
+import sys
+
+for key in (
+    "MEIVA_CLUSTER_SECRET", "MEIVA_NODE_GATEWAY_TOKEN", "MEIVA_HARNESS_HANDLE",
+    "MEIVA_DB_URL", "MEIVA_REDIS_URL",
+):
+    assert not os.environ.get(key), key
+import meiva
+from base.agents.incarnation.owner_sdk import OwnerSDKError
+from base.host.env.boot_policy import PLACEHOLDER_DB_URL
+assert os.environ.get("MEIVA_DB_URL") in (None, PLACEHOLDER_DB_URL)
+assert meiva.files.read("sdk-fixture.txt") == "registered workspace"
+target = sys.argv[1]
+for _ in range(2):
+    meiva.agents.send_message(target, "hello through SDK", operation_key="fixture-sdk-send")
+try:
+    meiva.agents.send_message(target, "changed", operation_key="fixture-sdk-send")
+except OwnerSDKError as error:
+    assert "operation_conflict" in str(error)
+else:
+    raise AssertionError("changed operation key was accepted")
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+    client.connect(os.environ["MEIVA_OWNER_SDK_SOCKET"])
+    body = {
+        "action": "send", "source": target, "target": target,
+        "operation_key": "forged-source", "content": "wrong source",
+    }
+    client.sendall(json.dumps(body).encode() + bytes([10]))
+    with client.makefile("rb") as reply:
+        assert json.loads(reply.readline()) == {"result": "refused", "reason": "invalid_request"}
+print(meiva.self.AGENT_UUID)
+"""
+    result = subprocess.run(  # noqa: S603 - trusted fixture interpreter and fixed SDK program
+        [os.environ["MEIVA_PYTHON"], "-I", "-c", program, target],
+        text=True,
+        timeout=15,
+        capture_output=True,
+        check=False,
+    )
+    return (result.stdout if result.returncode == 0 else result.stderr).strip()
+
+
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     parent, count = _previous_turns(record)
     content = inbound["message"]
@@ -71,6 +119,8 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     if prompt == "wait":
         return
     answer = f"reply {count + 1}: {prompt}"
+    if prompt.startswith("sdk send to "):
+        answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
     if prompt == "check provider environment":
         credential_keys = (
             "ANTHROPIC_API_KEY",

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
@@ -25,6 +26,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerHarnessConfig,
     OwnerHarnessOutcome,
+    OwnerToolLaunch,
     run_owner_turn,
 )
 
@@ -45,10 +47,13 @@ class OwnerHarnessAdapter:
         *,
         timeout_seconds: float,
         clock: SessionClock,
+        register_tools: Callable[[OwnerTurnInput, OwnerHarnessConfig], OwnerToolLaunch]
+        | None = None,
     ) -> None:
         self._configs = dict(configs)
         self._timeout_seconds = timeout_seconds
         self._clock = clock
+        self._register_tools = register_tools
 
     async def run_turn(self, request: OwnerTurnInput) -> OwnerTurnResult:
         inbound = request.inbound
@@ -66,6 +71,8 @@ class OwnerHarnessAdapter:
             _ = await asyncio.to_thread(_read_reply, config, previous)
         resume = previous.session_id if previous is not None else config.initial_session_id
         input_key = inbound.receipt.inbox_operation_id
+        if self._register_tools is not None:
+            config = replace(config, tools=self._register_tools(request, config))
         result = await run_owner_turn(
             config,
             HarnessInput.of(input_key, inbound.content),

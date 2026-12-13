@@ -26,7 +26,7 @@ from base.host.atomic_io import write_text_atomic
 from base.log import logger
 from base.paths import workspace_dir
 from base.paths.home import user_home
-from meiva.sdk_surface import agent_identity, process_context
+from meiva.sdk_surface import agent_identity, attachment_transport, process_context
 from meiva.sdk_surface.pure.media.attach.attach_plan import resolve_in
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 
@@ -64,6 +64,9 @@ def agent_workspace(agent_id: int) -> Path:
 # caller that resolves many paths reads the base once and passes it down. The agent id is typed
 # int but is None until a bootstrap establishes it.
 def workspace_base() -> Path:
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        return owner.identity().workspace
     aid = agent_identity.agent_id()
     if aid is None:  # pyright: ignore[reportUnnecessaryComparison]
         return _home()

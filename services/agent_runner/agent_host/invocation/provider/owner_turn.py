@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.host.env.agent_env import NETWORK_PROXY_KEYS
+from base.host.env.agent_env import MEIVA_PYTHON_ENV, NETWORK_PROXY_KEYS, OWNER_SDK_SOCKET_ENV
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness import (
     BridgeEvent,
@@ -63,6 +64,13 @@ type OwnerHarnessStatus = Literal["completed", "not_submitted", "unknown"]
 
 
 @dataclass(frozen=True, slots=True)
+class OwnerToolLaunch:
+    socket_path: Path
+    python: Path
+    register: Callable[[int | None], AbstractContextManager[None]]
+
+
+@dataclass(frozen=True, slots=True)
 class OwnerHarnessConfig:
     harness: Harness
     workspace: Path
@@ -72,6 +80,7 @@ class OwnerHarnessConfig:
     model: str | None = None
     reasoning_effort: str | None = None
     initial_session_id: str | None = None
+    tools: OwnerToolLaunch | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.harness, Harness) or self.harness is Harness.MEIVA:
@@ -142,8 +151,16 @@ def _require_session_id(value: str) -> str:
     return value
 
 
-def _claude(config: OwnerHarnessConfig, clock: SessionClock, *, fresh: str | None) -> ClaudeSession:
+def _provider_environment(config: OwnerHarnessConfig) -> dict[str, str]:
     environ = {key: value for key, value in config.environ.items() if key in OWNER_HARNESS_ENV_KEYS}
+    if config.tools is not None:
+        environ[OWNER_SDK_SOCKET_ENV] = str(config.tools.socket_path)
+        environ[MEIVA_PYTHON_ENV] = str(config.tools.python)
+    return environ
+
+
+def _claude(config: OwnerHarnessConfig, clock: SessionClock, *, fresh: str | None) -> ClaudeSession:
+    environ = _provider_environment(config)
     settings = BridgeConfig(
         cwd=config.workspace,
         auth=AuthConfig(config_dir=config.provider_home),
@@ -160,7 +177,7 @@ def _claude(config: OwnerHarnessConfig, clock: SessionClock, *, fresh: str | Non
 
 
 def _codex(config: OwnerHarnessConfig, clock: SessionClock) -> CodexSession:
-    environ = {key: value for key, value in config.environ.items() if key in OWNER_HARNESS_ENV_KEYS}
+    environ = _provider_environment(config)
     _ = environ.pop(OAUTH_TOKEN_ENV, None)
     environ["CODEX_HOME"] = str(config.provider_home)
     settings = CodexConfig(
@@ -173,7 +190,7 @@ def _codex(config: OwnerHarnessConfig, clock: SessionClock) -> CodexSession:
 
 
 def _agy(config: OwnerHarnessConfig, clock: SessionClock) -> AgySession:
-    environ = {key: value for key, value in config.environ.items() if key in OWNER_HARNESS_ENV_KEYS}
+    environ = _provider_environment(config)
     _ = environ.pop(OAUTH_TOKEN_ENV, None)
     environ["HOME"] = str(config.provider_home)
     settings = AntigravityConfig(
@@ -224,9 +241,12 @@ async def run_owner_turn(
                 resume,
                 timeout_seconds,
                 codex_home=config.provider_home if resume is not None else None,
+                tools=config.tools,
             )
         case Harness.ANTIGRAVITY:
-            return await _run_session(_agy(config, clock), input, resume, resume, timeout_seconds)
+            return await _run_session(
+                _agy(config, clock), input, resume, resume, timeout_seconds, tools=config.tools
+            )
         case _:
             return OwnerHarnessOutcome("not_submitted", resume, "unsupported owner harness")
 
@@ -260,7 +280,9 @@ async def _run_claude(
                 "unknown", expected, f"unproved resume record: {floor.reason}"
             )
     session = _claude(config, clock, fresh=expected if resume is None else None)
-    outcome = await _run_session(session, input, resume, expected, timeout_seconds)
+    outcome = await _run_session(
+        session, input, resume, expected, timeout_seconds, tools=config.tools
+    )
     return replace(outcome, record_floor=floor)
 
 
@@ -303,6 +325,7 @@ async def _run_session(
     timeout_seconds: float,
     *,
     codex_home: Path | None = None,
+    tools: OwnerToolLaunch | None = None,
 ) -> OwnerHarnessOutcome:
     observed = _Observed()
     submitted = False
@@ -314,9 +337,10 @@ async def _run_session(
             expected = _opened_identity(session, expected)
             if codex_home is not None:
                 codex_floor = await _capture_opened_codex(session, codex_home, expected)
-            submitted = True
-            await session.deliver((input,))
-            terminal = await observed.wait(session, input.key, expected)
+            with tools.register(session.cli_pid) if tools is not None else nullcontext():
+                submitted = True
+                await session.deliver((input,))
+                terminal = await observed.wait(session, input.key, expected)
             outcome = _outcome(terminal, expected, observed, agy=isinstance(session, AgySession))
     except asyncio.CancelledError:
         if submitted:

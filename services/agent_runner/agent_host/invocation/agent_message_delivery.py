@@ -86,6 +86,7 @@ class AgentMessageDelivery:
         *,
         kind: str = "message",
         payload_json: str | None = None,
+        authorize_source: Callable[[Connection, int], None] | None = None,
     ) -> QueuedAgentMessage:
         message = AgentMessage(
             parse_agent_uuid(source),
@@ -96,7 +97,9 @@ class AgentMessageDelivery:
             payload_json,
         )
         _ = message.as_peer_inbound(MAX_SEQ).body()
-        with self._source_transaction(message.source) as (conn, _, _):
+        with self._source_transaction(message.source) as (conn, _, authority):
+            if authorize_source is not None:
+                authorize_source(conn, authority.read(conn).placement.generation)
             return enqueue_message(conn, message)
 
     async def dispatch_pending(

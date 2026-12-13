@@ -96,12 +96,16 @@ def temp_dir_of(environ: Mapping[str, str]) -> Path:
     return Path("/tmp")  # noqa: S108
 
 
+OWNER_SDK_SOCKET_ENV = "MEIVA_OWNER_SDK_SOCKET"
+
+
 _SESSION_DELIVERY_KEYS = frozenset(
     {
         "PATH",
         MEIVA_PYTHON_ENV,
         MEIVA_PYTHON_EXECUTABLE_ENV,
         "MEIVA_HARNESS_HANDLE",
+        OWNER_SDK_SOCKET_ENV,
         "CLAUDE_CONFIG_DIR",
     }
 )

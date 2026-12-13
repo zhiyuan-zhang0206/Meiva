@@ -10,11 +10,14 @@ from functools import partial
 from hashlib import sha256
 from importlib.resources import files
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import BinaryIO, NotRequired, TypedDict
 
 import httpx
+import pytest
 from pydantic import TypeAdapter
 
+from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
 from base.agents.to_user.delivery.read_state import import_seen_position
 from base.agents.to_user.delivery.sqlite_store import (
     StoredPublication,
@@ -22,6 +25,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     import_publications,
     latest_publication_id,
 )
+from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
@@ -30,12 +34,13 @@ from base.cluster.authority.peer_contract.tests.signing import (
     OTHER_AGENT,
     public_key,
     signed_handoff,
+    signed_link,
     signed_membership,
     signed_origin,
     verify_document,
 )
-from base.cluster.authority.peer_contract.trust import body_digest
-from base.db.sqlite.write import write_transaction
+from base.cluster.authority.peer_contract.trust import OPERATOR, body_digest
+from base.db.sqlite.write import read_transaction, write_transaction
 
 _AGENT_ROUTE = f"/api/node/agents/{AGENT}"
 
@@ -81,7 +86,9 @@ def _claude_executable(home: Path) -> Path:
     return executable
 
 
-def _configure(home: Path, port: int, *, history_receipt: str | None = None) -> Path:
+def _configure(
+    home: Path, port: int, *, history_receipt: str | None = None, sdk_peer_port: int | None = None
+) -> Path:
     workspace = home / "workspace"
     provider_home = home / "claude-config"
     for directory in (workspace, provider_home):
@@ -93,6 +100,7 @@ def _configure(home: Path, port: int, *, history_receipt: str | None = None) -> 
     membership = signed_membership()
     placement = signed_origin()
     config = home / "owner.json"
+    sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
     _ = config.write_text(
         json.dumps(
             {
@@ -118,8 +126,10 @@ def _configure(home: Path, port: int, *, history_receipt: str | None = None) -> 
                         "workspace": str(workspace),
                         "activate": history_receipt is None,
                         "migration_receipt_sha256": history_receipt,
-                    }
+                    },
+                    *sdk_agents,
                 ],
+                **sdk_scope,
                 "claude": str(_claude_executable(home)),
                 "claude_config_dir": str(provider_home),
                 "local_token_file": str(home / "owner-token"),
@@ -131,6 +141,40 @@ def _configure(home: Path, port: int, *, history_receipt: str | None = None) -> 
         encoding="utf-8",
     )
     return config
+
+
+def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[dict[str, object]]]:
+    if port is None:
+        return {}, []
+    workspace = home / "sdk-target"
+    workspace.mkdir()
+    _ = (home / "workspace" / "sdk-fixture.txt").write_text("registered workspace")
+    key = home / "sdk-node-key"
+    _ = key.write_text(KEYS["mini"].private_bytes_raw().hex())
+    key.chmod(0o600)
+    proof = signed_link(
+        index=0,
+        owner="mini",
+        kind=LinkKind.ORIGIN,
+        previous=None,
+        signer=OPERATOR,
+        agent=OTHER_AGENT,
+    )
+    peer: dict[str, object] = {
+        "host": "127.0.0.1",
+        "port": port,
+        "node_key_file": str(key),
+        "endpoints": {},
+    }
+    target: dict[str, object] = {
+        "agent": str(OTHER_AGENT),
+        "placement": [
+            {"payload": proof.signing_bytes().decode(), "signature": proof.signature.hex()}
+        ],
+        "workspace": str(workspace),
+        "activate": True,
+    }
+    return {"enable_sdk": True, "peer": peer}, [target]
 
 
 async def _start_gateway(
@@ -670,3 +714,54 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
             ]
 
     assert len((provider / "launches").read_text(encoding="utf-8").splitlines()) == 1
+
+
+async def test_harness_tool_sdk_uses_the_local_agent_authority(
+    unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    with TemporaryDirectory(prefix="mh-sdk.", dir="/tmp") as directory:
+        await _probe_harness_sdk(Path(directory).resolve(), unused_tcp_port_factory)
+
+
+async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], int]) -> None:
+    owner_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
+    config = _configure(home, owner_port, sdk_peer_port=peer_port)
+    async with (
+        _serve(home, "owner.log", partial(_start_owner, home, config)),
+        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            trust_env=False,
+            timeout=10,
+        ) as web,
+    ):
+        _ = await _get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
+        unmanaged = OwnerSDKClient(home / "run" / "owner-sdk.sock")
+        with pytest.raises(OwnerSDKError, match="unauthorized"):
+            _ = await asyncio.to_thread(unmanaged.identity)
+
+        first = await _submit(web, "call-node-sdk", f"sdk send to {OTHER_AGENT}")
+        _ = await _completed(web, first["inbox_id"], str(AGENT))
+        timeline = f"/api/node/agents/{OTHER_AGENT}/timeline"
+        _ = await _get_when(
+            web,
+            timeline,
+            lambda reply: (
+                reply.status_code == 200
+                and any(
+                    item["status"] == "completed"
+                    for item in _PAGE.validate_json(reply.content)["entries"]
+                )
+            ),
+        )
+        database = home / "state" / "agents" / str(OTHER_AGENT) / "agent.db"
+        with read_transaction(database, timeout_s=3) as conn:
+            assert conn.execute(
+                "SELECT principal, operation_key FROM owner_inbox_receipts"
+            ).fetchall() == [
+                (f"agent:{AGENT}", "fixture-sdk-send"),
+            ]
+            assert conn.execute("SELECT content FROM owner_inbox").fetchall() == [
+                ("hello through SDK",)
+            ]

@@ -41,6 +41,7 @@ from .config import (
     require_executable,
     require_external_directory,
 )
+from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .provision import ProvisionedNode, provision
 from .routes import LocalRoutes
 from .schedules import ScheduleLaunch, start_schedule_tasks
@@ -60,6 +61,7 @@ class OwnerProcess:
     clock: Clock
     schedules: ScheduleLaunch
     euid: int
+    pid: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,18 +122,10 @@ async def serve_owner(
     provisioned = await asyncio.to_thread(provision, writes, config, home=home)
     active.update(provisioned.local_agents)
     harness_configs = _harness_configs(process, home, provisioned)
-    harness = OwnerHarnessAdapter(
-        harness_configs, timeout_seconds=config.turn_timeout_s, clock=process.clock
-    )
-    turns = OwnerTurnExecutor(
-        writes, harness.run_turn, process.clock.now, resolve_reply=harness.read_reply
-    )
-    for agent in active:
-        _ = await asyncio.to_thread(turns.recover, agent)
-
     async with AsyncExitStack() as serving:
         peer = await _start_peer(serving, config.peer, provisioned.trust, writes, home)
         delivery = None if peer is None else peer.delivery
+        turns = await _start_turns(serving, process, writes, delivery, home, harness_configs)
         provider_roster = {agent: entry.harness for agent, entry in harness_configs.items()}
         local_routes = LocalRoutes(
             writes, turns, provider_roster, operator, config.history_receipts(), process.euid
@@ -171,6 +165,38 @@ async def serve_owner(
             await stop_health_server(server)
             for signal in wake.pending.values():
                 signal.set()
+
+
+async def _start_turns(
+    serving: AsyncExitStack,
+    process: OwnerProcess,
+    writes: OwnerLocalWrites,
+    delivery: AgentMessageDelivery | None,
+    home: Path,
+    configs: Mapping[UUID, OwnerHarnessConfig],
+) -> OwnerTurnExecutor:
+    sdk = None
+    if process.config.enable_sdk:
+        authority = OwnerSDKServer(
+            owner_sdk_socket_path(home, serving),
+            process.schedules.interpreter,
+            process.pid,
+            writes,
+            delivery,
+        )
+        sdk = await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
+    harness = OwnerHarnessAdapter(
+        configs,
+        timeout_seconds=process.config.turn_timeout_s,
+        clock=process.clock,
+        register_tools=None if sdk is None else sdk.tools,
+    )
+    turns = OwnerTurnExecutor(
+        writes, harness.run_turn, process.clock.now, resolve_reply=harness.read_reply
+    )
+    for agent in configs:
+        _ = await asyncio.to_thread(turns.recover, agent)
+    return turns
 
 
 async def _run_inbox(
