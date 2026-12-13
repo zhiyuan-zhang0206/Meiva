@@ -208,12 +208,7 @@ class NodeConfig(StrictJSON):
 
     @model_validator(mode="after")
     def validate_roster(self) -> Self:
-        targets = self.approved_schedule_targets()
-        if targets and self.legacy_aliases is None:
-            raise ValueError("schedule message targets require verified legacy aliases")
-        local = {entry.agent for entry in self.agents}
-        if any(target.agent not in local for target in targets):
-            raise ValueError("schedule message targets require a configured local Agent")
+        self._validate_schedule_roster()
         ids = [parse_agent_uuid(entry.agent) for entry in (*self.agents, *self.routes)]
         if len(set(ids)) != len(ids):
             raise ValueError("agent IDs in agents and routes must be unique")
@@ -226,6 +221,14 @@ class NodeConfig(StrictJSON):
             if agent.activate and agent.native is None:
                 _ = self.provider_for(agent)
         return self
+
+    def _validate_schedule_roster(self) -> None:
+        targets = self.approved_schedule_targets()
+        if targets and self.legacy_aliases is None:
+            raise ValueError("schedule message targets require verified legacy aliases")
+        local = {entry.agent for entry in self.agents}
+        if any(target.agent not in local for target in targets):
+            raise ValueError("schedule message targets require a configured local Agent")
 
     def history_receipts(self) -> dict[UUID, str]:
         return {
