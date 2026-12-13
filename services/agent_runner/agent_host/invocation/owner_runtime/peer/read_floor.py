@@ -13,6 +13,7 @@ from base.cluster.authority.peer_contract.cluster_read import (
     VerifiedOwnerReadPage,
     public_row_id,
 )
+from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
     MembershipRevision,
     body_digest,
@@ -39,6 +40,17 @@ CREATE TABLE IF NOT EXISTS cluster_read_membership (
     cluster TEXT PRIMARY KEY,
     version INTEGER NOT NULL,
     digest TEXT NOT NULL
+) STRICT, WITHOUT ROWID
+"""
+
+
+_PLACEMENT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS cluster_read_placement (
+    cluster TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    digest TEXT NOT NULL,
+    PRIMARY KEY (cluster, agent)
 ) STRICT, WITHOUT ROWID
 """
 
@@ -102,6 +114,31 @@ def _record_membership(conn: sqlite3.Connection, membership: MembershipRevision)
     )
 
 
+def _record_placement(conn: sqlite3.Connection, placement: PlacementPrefix) -> None:
+    key = (placement.cluster_id, str(placement.agent))
+    cursor = conn.execute(
+        "SELECT generation, digest FROM cluster_read_placement WHERE cluster = ? AND agent = ?", key
+    )
+    match object_of(cursor.fetchone):
+        case None:
+            pass
+        case (int() as generation, str() as digest) if generation >= 0:
+            if generation > placement.generation or placement.digests[generation] != digest:
+                raise ClusterReadError(
+                    "cluster read placement precedes or conflicts with its floor"
+                )
+        case _:
+            raise ClusterReadError("cluster read placement floor is malformed")
+    _ = conn.execute(
+        """
+        INSERT INTO cluster_read_placement (cluster, agent, generation, digest) VALUES (?, ?, ?, ?)
+        ON CONFLICT (cluster, agent) DO UPDATE SET generation = excluded.generation,
+          digest = excluded.digest
+        """,
+        (*key, placement.generation, placement.digests[-1]),
+    )
+
+
 def _record_scope(
     conn: sqlite3.Connection,
     membership: MembershipRevision,
@@ -159,6 +196,7 @@ class SQLiteReadFloor:
         pages: tuple[VerifiedOwnerReadPage, ...],
     ) -> None:
         witnesses = tuple((page.node, _scope_witnesses(query, page)) for page in pages)
+        placements = tuple(prefix for page in pages for prefix in page.placements)
         try:
             with (
                 self.gate,
@@ -168,7 +206,10 @@ class SQLiteReadFloor:
             ):
                 _ = conn.execute(_MEMBERSHIP_SCHEMA)
                 _ = conn.execute(_SCOPE_SCHEMA)
+                _ = conn.execute(_PLACEMENT_SCHEMA)
                 _record_membership(conn, membership)
+                for placement in placements:
+                    _record_placement(conn, placement)
                 for node, scopes in witnesses:
                     for scope in scopes:
                         _record_scope(conn, membership, query, node, scope)

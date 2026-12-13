@@ -116,8 +116,9 @@ coverage check verifies the result against the full signed Agent roster and
 known placements. A duplicate identity, unavailable peer, missing scope, or
 changed observation makes the full query unavailable.
 
-The requesting node records accepted membership and per-scope revision
-floors in its node database. Revisions cannot decrease within one placement
+The requesting node records accepted membership, Agent placement heads, and
+per-scope revision floors in its node database. A later proof must extend the
+accepted placement across all query kinds. Revisions cannot decrease within one placement
 generation, and equal revisions require identical projection content. A
 verified newer generation can carry a new owner's revision history.
 Publication waits for the floor transaction to commit. Keep the node

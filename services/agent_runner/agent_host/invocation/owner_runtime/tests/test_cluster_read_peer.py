@@ -296,6 +296,29 @@ async def test_scope_revision_can_restart_on_signed_handoff_but_old_owner_cannot
             _ = await cold.collect(_QUERY)
 
 
+async def test_cold_floor_rejects_authentic_placement_fork_with_identical_rows(
+    tmp_path: Path,
+) -> None:
+    original = _air_page()
+    state = {"mini": _mini_page(), "air": original}
+    async with _two_peers(tmp_path, state) as (mini, _, _):
+        _ = await mini.collect(_QUERY)
+        fork = signed_link(
+            index=0,
+            owner="air",
+            kind=LinkKind.BIRTH,
+            previous=None,
+            signer="air",
+            agent=OTHER_AGENT,
+        )
+        state["air"] = original.model_copy(update={"placements": (_proof(fork),)})
+        offered = verify_owner_read_page(_trust(), "air", _QUERY, state["air"])
+        assert offered.page.rows == original.rows
+        cold = replace(mini, floor=_floor(tmp_path / "mini.db"))
+        with pytest.raises(ClusterReadError, match="placement precedes or conflicts"):
+            _ = await cold.collect(_QUERY)
+
+
 async def test_http_rejects_request_forgery_and_replayed_valid_reply(tmp_path: Path) -> None:
     state = {"mini": _mini_page(), "air": _air_page()}
     trust = _trust()
