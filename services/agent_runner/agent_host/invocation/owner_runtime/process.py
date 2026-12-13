@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import errno
 import logging
@@ -9,6 +11,7 @@ from functools import partial
 from hashlib import sha256
 from ipaddress import ip_address
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import httpx
@@ -35,7 +38,6 @@ from services.agent_runner.agent_host.invocation.external.owner_agy_background i
 from services.agent_runner.agent_host.invocation.external.owner_harness import OwnerHarnessAdapter
 from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
-from services.agent_runner.agent_host.invocation.owner_native import read_native_owner_reply
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
@@ -51,12 +53,14 @@ from .config import (
     require_executable,
     require_external_directory,
 )
-from .native import NativeGraph
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .provision import ProvisionedNode, provision
 from .routes import LocalRoutes
 from .schedule_wakes import machine_schedule_principal
 from .schedules import ScheduleLaunch, start_schedule_tasks
+
+if TYPE_CHECKING:
+    from .native import NativeGraph
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
@@ -136,6 +140,10 @@ def _owner_turns(
 
     async def read_reply(agent: UUID, result: OwnerTurnResult) -> str:
         if result.harness == Harness.MEIVA.value:
+            from services.agent_runner.agent_host.invocation.owner_native import (
+                read_native_owner_reply,
+            )
+
             return await asyncio.to_thread(read_native_owner_reply, writes, agent, result)
         return await harness.read_reply(agent, result)
 

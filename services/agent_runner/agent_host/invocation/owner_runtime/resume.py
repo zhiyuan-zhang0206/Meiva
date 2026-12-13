@@ -13,7 +13,6 @@ from base.agents.runtime_events.provider_binding import (
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.codex.transcript.window import unique_resume_rollout
-from services.agent_runner.agent_host.invocation.owner_native import verify_native_owner_checkpoint
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
     has_turn_schema,
     latest_completed,
@@ -126,6 +125,10 @@ def _verify_completed(
     if result.harness != entry.harness.value:
         raise ResumeEvidenceError("configured harness conflicts with the completed provider turn")
     if entry.native is not None:
+        from services.agent_runner.agent_host.invocation.owner_native import (
+            verify_native_owner_checkpoint,
+        )
+
         if result.session_id != str(entry.native.thread_id):
             raise ResumeEvidenceError(
                 "configured Native thread differs from its committed owner turn"

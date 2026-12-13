@@ -17,7 +17,6 @@ from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ..provider.owner_turn import OWNER_HARNESS_ENV_KEYS
 from .config import read_config, read_local_token, require_directory
-from .native import native_graphs
 from .process import OwnerProcess, digest_local_token, serve_owner
 from .schedules import ScheduleLaunch
 
@@ -65,13 +64,18 @@ def main() -> None:
             key: value for key, value in environment.items() if key in _LOCAL_ENV
         }
         schedule_environment.update(HOME=str(home), MEIVA_HOME=str(home))
-        native = native_graphs(
-            config,
-            home=home,
-            executable=sys.executable,
-            environ=schedule_environment,
-            rng=random.SystemRandom(),
-        )
+        # Import the graph and providers only for a configured active Native agent.
+        native = {}
+        if any(entry.activate and entry.native is not None for entry in config.agents):
+            from .native import native_graphs
+
+            native = native_graphs(
+                config,
+                home=home,
+                executable=sys.executable,
+                environ=schedule_environment,
+                rng=random.SystemRandom(),
+            )
         # meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
         os.environ.clear()
         os.environ.update(schedule_environment)
