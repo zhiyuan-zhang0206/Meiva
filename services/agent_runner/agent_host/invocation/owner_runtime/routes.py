@@ -4,6 +4,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from base.agents.inbox.owner_write import (
     UnprovenFutureRouteError,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.incarnation.prior_messages import read_prior_chat
 from base.agents.to_user.document import read_workspace_document
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
@@ -502,7 +504,34 @@ class LocalRoutes:
             )
         next_id = page[query.limit - 1][1].receipt.inbox_id if len(page) > query.limit else None
         cursor = "next_before_id" if descending else "next_after_id"
-        return _json(200, {"entries": entries, cursor: next_id})
+        prior = await self._prior_page(agent, query, next_id, authorize)
+        return _json(200, {"entries": entries, cursor: next_id, **prior})
+
+    async def _prior_page(
+        self, agent: UUID, query: _Timeline, next_id: int | None, authorize: OwnerScopeCheck | None
+    ) -> dict[str, object]:
+        earliest = next_id is None if query.order == "desc" else query.after_id == 0
+        if not earliest or authorize is None or query.scope_generation is None:
+            return {}
+        messages = await asyncio.to_thread(
+            self._read_prior, agent, query.scope_generation, authorize
+        )
+        return {"prior_messages": messages} if messages else {}
+
+    def _read_prior(
+        self, agent: UUID, generation: int, authorize: OwnerScopeCheck
+    ) -> list[dict[str, str]]:
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            conn,
+            state,
+        ):
+            if state.placement.generation != generation:
+                raise OwnerTurnGenerationMismatchError("prior conversation placement changed")
+            try:
+                return read_prior_chat(conn, agent, generation)
+            except (ValueError, SQLiteError) as error:
+                _log.warning("Operator prior conversation unavailable: %s", type(error).__name__)
+                return []
 
     async def read_history(self, body: bytes) -> JSONAnswer:
         query = _History.model_validate_json(body)

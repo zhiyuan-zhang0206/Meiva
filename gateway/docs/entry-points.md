@@ -200,3 +200,21 @@ workspace directory components and the file itself must be free of symlinks;
 non-regular or multiply linked files are refused. An absent file produces null
 content and modification time. An empty file has empty content and its UTC
 modification time. Reads do not open linked resources or persist output.
+
+### Prior conversation messages
+
+The existing scoped Node timeline may include `prior_messages` before live
+entries. Only a signed operator `timeline` read with the exact current
+`generation` can receive it, on the first ascending page or on the oldest
+descending page (when `next_before_id` is null). These messages have separate
+IDs and never move a live cursor or enter the inbox.
+
+The Owner reads operator-imported rows from `owner_prior_chat_messages` in the
+existing Agent SQLite database. The table has no execution consumers. Imports
+use one transaction and contiguous `position` values from 1, with each row
+bound to the Agent UUID and generation. A row carries a separate 64-digit
+lowercase hexadecimal `id`, a `user` or `assistant` role, nonempty `content`,
+and an RFC 3339 UTC `created_at`. Reads require chronological order and unique
+IDs, and are limited to 4,096 rows and 2 MiB of UTF-8 content. An absent table,
+empty selection, or invalid batch leaves the optional field absent. Ordinary
+live timeline reads never install or write this table.

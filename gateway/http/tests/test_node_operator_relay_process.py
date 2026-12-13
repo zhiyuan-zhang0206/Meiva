@@ -11,6 +11,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
@@ -21,7 +22,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import PeerRequest, body_digest, canonical_json
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
 from gateway.http.tests.node_fixture import (
     GATEWAY_TOKEN,
@@ -620,3 +621,126 @@ async def test_workspace_documents_allow_local_granted_reads_without_a_peer(
         reply = await get_when(client, document, lambda r: r.status_code == 200)
         assert _VALUES.validate_json(reply.content)["content"] == "local working document"
         assert (await client.get(_LIVE_AGENTS)).json() == {"agents": []}
+
+
+async def _assert_prior_pages(
+    client: httpx.AsyncClient, database: Path, messages: list[dict[str, str]]
+) -> None:
+    newest = f"{_AGENT_ROUTE}/timeline?order=desc&limit=1&generation=0"
+    empty = _VALUES.validate_json((await client.get(newest)).content)
+    assert empty == {"entries": [], "next_before_id": None, "prior_messages": messages}
+    unscoped = _VALUES.validate_json((await client.get(f"{_AGENT_ROUTE}/timeline")).content)
+    assert "prior_messages" not in unscoped
+    assert (await client.get(newest.replace("generation=0", "generation=1"))).status_code == 409
+
+    for index in range(2):
+        sent = await _scoped_send(client, operator_key(f"new-{index}"), f"new message {index}")
+        assert sent.status_code == 200
+    first = _VALUES.validate_json((await client.get(newest)).content)
+    marker = first["next_before_id"]
+    assert marker is not None and "prior_messages" not in first
+    oldest = _VALUES.validate_json((await client.get(f"{newest}&before_id={marker}")).content)
+    assert oldest["next_before_id"] is None and oldest["prior_messages"] == messages
+    asc = f"{_AGENT_ROUTE}/timeline?order=asc&after_id=0&limit=1&generation=0"
+    assert _VALUES.validate_json((await client.get(asc)).content)["prior_messages"] == messages
+
+    await _assert_prior_custody(client, database, f"{newest}&before_id={marker}", oldest)
+
+
+async def _assert_prior_custody(
+    client: httpx.AsyncClient, database: Path, route: str, oldest: dict[str, JsonValue]
+) -> None:
+    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+        _ = conn.execute(
+            "UPDATE owner_prior_chat_messages SET content = content || 'x' "
+            "WHERE agent = ? AND generation = 0 AND position = 1",
+            (str(AGENT),),
+        )
+    too_large = _VALUES.validate_json((await client.get(route)).content)
+    assert "prior_messages" not in too_large and too_large["next_before_id"] is None
+    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+        _ = conn.execute(
+            "UPDATE owner_prior_chat_messages SET agent = ?, content = substr(content, 1, 512) "
+            "WHERE agent = ? AND generation = 0",
+            (str(OTHER_AGENT), str(AGENT)),
+        )
+    outside_scope = _VALUES.validate_json((await client.get(route)).content)
+    assert "prior_messages" not in outside_scope and outside_scope["next_before_id"] is None
+    assert (
+        _ROWS.validate_python(outside_scope["entries"])[0]["inbox_id"]
+        == _ROWS.validate_python(oldest["entries"])[0]["inbox_id"]
+    )
+    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+        _ = conn.execute(
+            "UPDATE owner_prior_chat_messages SET agent = ?, position = position + 4096 "
+            "WHERE agent = ? AND generation = 0",
+            (str(AGENT), str(OTHER_AGENT)),
+        )
+    invalid = _VALUES.validate_json((await client.get(route)).content)
+    assert "prior_messages" not in invalid and invalid["next_before_id"] is None
+
+
+def _seed_prior(database: Path, messages: list[dict[str, str]]) -> None:
+    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+        install_prior_chat_schema(conn)
+        _ = conn.executemany(
+            "INSERT INTO owner_prior_chat_messages "
+            "(agent, generation, position, id, role, content, created_at) "
+            "VALUES (?, 0, ?, ?, ?, ?, ?)",
+            [
+                (str(AGENT), pos, row["id"], row["role"], row["content"], row["created_at"])
+                for pos, row in enumerate(messages, start=1)
+            ],
+        )
+
+
+async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
+    source.mkdir()
+    target.mkdir()
+    origin_port, owner_port, origin_peer, owner_peer, gateway_port = (
+        unused_tcp_port_factory() for _ in range(5)
+    )
+    origin, owner = _configs(
+        source,
+        target,
+        origin_port,
+        owner_port,
+        origin_peer,
+        owner_peer,
+        owner_peer,
+        actions=["timeline", "send"],
+    )
+    database = target / "state" / "agents" / str(AGENT) / "agent.db"
+    first = datetime(2026, 12, 13, tzinfo=UTC)
+    messages = [
+        {
+            "id": f"{index:064x}",
+            "role": "user" if index % 2 == 0 else "assistant",
+            "content": f"prior Markdown **{index}**".ljust(512, "x"),
+            "created_at": (first + timedelta(seconds=index)).isoformat(),
+        }
+        for index in range(4096)
+    ]
+    async with (
+        serve_fixture(source, "ingress.log", partial(start_owner, source, origin)),
+        serve_fixture(target, "receiver.log", partial(start_owner, target, owner)),
+        serve_fixture(
+            source, "gateway.log", partial(start_gateway, source, gateway_port, origin_port)
+        ),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            trust_env=False,
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+        ) as client,
+    ):
+        newest = f"{_AGENT_ROUTE}/timeline?order=desc&limit=1&generation=0"
+        empty = await get_when(client, newest, lambda r: r.status_code == 200)
+        assert _VALUES.validate_json(empty.content) == {"entries": [], "next_before_id": None}
+        _seed_prior(database, messages)
+        assert (
+            await client.get(newest, headers={"Authorization": "Bearer forbidden"})
+        ).status_code == 401
+        await _assert_prior_pages(client, database, messages)
