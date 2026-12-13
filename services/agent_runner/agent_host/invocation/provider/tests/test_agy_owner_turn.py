@@ -270,7 +270,11 @@ def test_managed_spawn_scope_requires_its_separate_parent_grant(tmp_path: Path) 
 
     without = owner_action_scopes(python, socket, same_claim, allow_send=True)
     with_spawn = owner_action_scopes(
-        python, socket, same_claim, allow_send=True, authorize_spawn=same_claim
+        python,
+        socket,
+        same_claim,
+        allow_send=True,
+        spawn_authority=(same_claim, lambda spawn: spawn.harness in (None, Harness.CODEX)),
     )
     assert len(without) == 2
     spawn = with_spawn[-1]
@@ -297,6 +301,7 @@ def test_managed_spawn_scope_requires_its_separate_parent_grant(tmp_path: Path) 
         {**valid, "operation_key": None},
         {**valid, "parent": "caller-chosen"},
         {**valid, "harness": "meiva"},
+        {**valid, "harness": "antigravity"},
         {**valid, "machine": "other"},
         {**valid, "provider_home": "caller-chosen"},
     )

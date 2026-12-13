@@ -513,6 +513,13 @@ class ManagedBirthService:
     def allows_parent(self, parent: UUID) -> bool:
         return bool(self._parent_profiles(parent))
 
+    def permits_spawn(self, parent: UUID, request: SpawnAgent) -> bool:
+        try:
+            _ = self._select_profile(parent, request)
+        except (PrincipalNotAuthorizedError, ValueError):
+            return False
+        return True
+
     def _select_profile(self, parent: UUID, request: SpawnAgent) -> ChatBirthConfig:
         choices = self._parent_profiles(parent)
         if not choices:

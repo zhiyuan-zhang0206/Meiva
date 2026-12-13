@@ -179,11 +179,17 @@ class OwnerSDKServer:
         }
         may_identify = _can_identify(disabled)
         may_send = _sdk_allowed(disabled, "agents.send_message")
-        may_spawn = (
-            _sdk_allowed(disabled, "agents.spawn")
-            and self._births is not None
-            and self._births.allows_parent(turn.inbound.receipt.agent)
-        )
+        spawn_authority = None
+        births, parent = self._births, turn.inbound.receipt.agent
+        if (
+            births is not None
+            and _sdk_allowed(disabled, "agents.spawn")
+            and births.allows_parent(parent)
+        ):
+            spawn_authority = (
+                partial(self._approve_spawn, parent),
+                partial(births.permits_spawn, parent),
+            )
         owner_mcp = (
             owner_action_scopes(
                 self.interpreter,
@@ -191,7 +197,7 @@ class OwnerSDKServer:
                 self._approve_current_provider,
                 allow_send=may_send and self._delivery is not None,
                 allow_identity=may_identify,
-                authorize_spawn=self._approve_spawn if may_spawn else None,
+                spawn_authority=spawn_authority,
             )
             if config.harness is Harness.ANTIGRAVITY
             else ()
@@ -202,7 +208,7 @@ class OwnerSDKServer:
             partial(self._register, turn, config.workspace, reads, disabled=disabled),
             workspace_read_scopes(self.interpreter, self.path, reads, self._approve_workspace_read),
             owner_mcp,
-            may_spawn=may_spawn,
+            may_spawn=spawn_authority is not None,
             may_identify=may_identify,
             may_send=may_send,
         )
@@ -249,12 +255,13 @@ class OwnerSDKServer:
         permit.session = UUID(session)
         return True
 
-    def _approve_spawn(self, pid: int, session: str) -> bool:
+    def _approve_spawn(self, parent: UUID, pid: int, session: str) -> bool:
         launch = self._launched.get(pid)
         return (
             isinstance(launch, _Launch)
             and self._births is not None
-            and self._births.allows_parent(launch.turn.inbound.receipt.agent)
+            and launch.turn.inbound.receipt.agent == parent
+            and self._births.allows_parent(parent)
             and self._approve_current_provider(pid, session)
         )
 

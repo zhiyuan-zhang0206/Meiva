@@ -1,6 +1,8 @@
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
+from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 from base.lm.harness.session.acp.transport import StdioMcpServer, StdioMcpToolScope
 
@@ -22,12 +24,12 @@ def owner_action_scopes(
     *,
     allow_send: bool,
     allow_identity: bool = True,
-    authorize_spawn: Callable[[int, str], bool] | None = None,
+    spawn_authority: tuple[Callable[[int, str], bool], Callable[[SpawnAgent], bool]] | None = None,
 ) -> tuple[StdioMcpToolScope, ...]:
     server = StdioMcpServer(
         name=OWNER_MCP_SERVER_NAME,
         command=python,
-        args=("-I", "-m", OWNER_MCP_MODULE, *((OWNER_SPAWN_ARGUMENT,) if authorize_spawn else ())),
+        args=("-I", "-m", OWNER_MCP_MODULE, *((OWNER_SPAWN_ARGUMENT,) if spawn_authority else ())),
         env=((OWNER_SDK_SOCKET_ENV, str(socket)),),
     )
     summaries = dict(OWNER_TOOL_SUMMARIES)
@@ -51,14 +53,15 @@ def owner_action_scopes(
                 _valid_send,
             )
         )
-    if authorize_spawn is not None:
+    if spawn_authority is not None:
+        authorize_spawn, permits_spawn = spawn_authority
         operations.append(
             StdioMcpToolScope(
                 server,
                 f"mcp_{server.name}_{OWNER_SPAWN_TOOL}",
                 (("toolSummary", summaries[OWNER_SPAWN_TOOL]),),
                 authorize_spawn,
-                _valid_spawn,
+                partial(_valid_spawn, permits_spawn),
             )
         )
     return tuple(operations)
@@ -72,9 +75,9 @@ def _valid_send(arguments: dict[str, object]) -> bool:
     return True
 
 
-def _valid_spawn(arguments: dict[str, object]) -> bool:
+def _valid_spawn(permits_spawn: Callable[[SpawnAgent], bool], arguments: dict[str, object]) -> bool:
     try:
-        _ = parse_owner_spawn(arguments)
+        request = parse_owner_spawn(arguments)
     except ValueError:
         return False
-    return True
+    return permits_spawn(request)
