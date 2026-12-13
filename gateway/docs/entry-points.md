@@ -115,6 +115,7 @@ for the gateway-to-host hop.
 | --- | --- |
 | `GET /api/node/agents` | List this host's local agent UUIDs, harnesses, and owner generations. |
 | `GET /api/node/agents/{agent}/timeline` | Read input, status, and available provider reply evidence in inbox order. Supply `after_id` and `limit` to continue at `next_after_id`. |
+| `POST /api/node/agents/{agent}/turns/{inbox_id}/cancel` | Stop one claimed turn using its decimal inbox ID and placement `generation`. Retries target the same claim. |
 | `POST /api/node/agents/{agent}/inbox` | Submit `operation_key` and `content`. Reuse the same operation key and content to retrieve the receipt without adding another inbox row. |
 
 Each route requires `Authorization: Bearer <gateway-token>`. The gateway

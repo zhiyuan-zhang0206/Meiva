@@ -14,6 +14,7 @@ import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Response
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
+from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 from base.host.net.auth import bearer_header, verify_bearer_digest
 
 
@@ -22,6 +23,12 @@ class InboxSubmission(BaseModel):
 
     operation_key: Annotated[str, Field(min_length=1)]
     content: Annotated[str, Field(min_length=1)]
+
+
+class CancelSubmission(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    generation: Annotated[int, Field(ge=0, le=MAX_SEQ)]
 
 
 def _read_token(home: Path, file: Path) -> str:
@@ -126,6 +133,15 @@ def create_app(owner_url: str, *, gateway_token: str, owner_token: str) -> FastA
         if limit is not None:
             payload["limit"] = limit
         return await call_owner("history", payload)
+
+    @router.post("/{agent}/turns/{inbox_id}/cancel")
+    async def cancel(
+        agent: UUID7, inbox_id: ConfirmedSeq, submission: CancelSubmission
+    ) -> Response:
+        return await call_owner(
+            "cancel",
+            {"agent": str(agent), "inbox_id": inbox_id, "generation": submission.generation},
+        )
 
     @router.post("/{agent}/inbox")
     async def inbox(agent: UUID7, submission: InboxSubmission) -> Response:

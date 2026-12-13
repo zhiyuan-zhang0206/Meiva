@@ -22,11 +22,15 @@ from base.agents.inbox.owner_write import (
 )
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.runtime_event import MAX_SEQ, Seq
+from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
-from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
+from services.agent_runner.agent_host.invocation.owner_turn import (
+    OwnerTurnExecutor,
+    OwnerTurnGenerationMismatchError,
+    OwnerTurnNotFoundError,
+)
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnRecord
 
 from .config import InboxID, StrictJSON
@@ -46,6 +50,12 @@ class _Submit(StrictJSON):
 class _ReadTurn(StrictJSON):
     agent: UUID
     inbox_id: InboxID
+
+
+class _CancelTurn(StrictJSON):
+    agent: UUID
+    inbox_id: ConfirmedSeq
+    generation: Annotated[int, Field(ge=0, le=MAX_SEQ)]
 
 
 class _Timeline(StrictJSON):
@@ -96,6 +106,10 @@ def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
             return _json(503, {"error": "local owner is unavailable"})
         except HistoryEvidenceUnavailableError:
             return _json(503, {"error": "migration history evidence is unavailable"})
+        except OwnerTurnNotFoundError:
+            return _json(404, {"error": "turn has not been claimed"})
+        except OwnerTurnGenerationMismatchError:
+            return _json(409, {"error": "turn placement generation has changed"})
         except OperationKeyConflictError:
             return _json(409, {"error": "operation key identifies another message"})
         except ValueError:
@@ -117,6 +131,7 @@ class LocalRoutes:
         routes = {
             ("POST", "/owner-local/inbox"): _errors(self.submit),
             ("POST", "/owner-local/turns"): _errors(self.read_turn),
+            ("POST", "/owner-local/cancel"): _errors(self.cancel_turn),
             ("POST", "/owner-local/roster"): _errors(self.read_roster),
             ("POST", "/owner-local/timeline"): _errors(self.read_timeline),
             ("POST", "/owner-local/history"): _errors(self.read_history),
@@ -165,6 +180,21 @@ class LocalRoutes:
         response = await self._render_turn(agent, turn)
         status = 503 if response.get("reply_unavailable") else 200
         return _json(status, response)
+
+    async def cancel_turn(self, body: bytes) -> JSONAnswer:
+        query = _CancelTurn.model_validate_json(body)
+        agent = self.require_agent(query.agent)
+        record = self.turns.request_cancel(agent, int(query.inbox_id), generation=query.generation)
+        return _json(
+            200,
+            {
+                "agent": str(agent),
+                "inbox_id_decimal": str(record.inbox_id),
+                "generation": record.generation,
+                "status": record.status.value,
+                "cancel_requested": record.cancel_requested,
+            },
+        )
 
     async def read_roster(self, body: bytes) -> JSONAnswer:
         _ = StrictJSON.model_validate_json(body)
@@ -238,6 +268,8 @@ class LocalRoutes:
     async def _render_turn(self, agent: UUID, turn: OwnerTurnRecord) -> dict[str, object]:
         response: dict[str, object] = {
             "inbox_id": turn.inbox_id,
+            "inbox_id_decimal": str(turn.inbox_id),
+            "cancel_requested": turn.cancel_requested,
             "generation": turn.generation,
             "status": turn.status.value,
             "result": None if turn.result is None else turn.result.model_dump(mode="json"),

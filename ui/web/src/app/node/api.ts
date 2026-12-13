@@ -16,6 +16,9 @@ export interface NodeTurn {
   readonly input: string;
   readonly reply: string | null;
   readonly reply_unavailable?: boolean;
+  readonly generation?: number;
+  readonly inbox_id_decimal?: string;
+  readonly cancel_requested?: boolean;
 }
 
 interface TurnPage {
@@ -47,6 +50,17 @@ export interface PendingMessage {
   readonly content: string;
 }
 
+export interface CancelTurn {
+  readonly agent: string;
+  readonly inbox_id_decimal: string;
+  readonly generation: number;
+}
+
+interface Cancellation extends CancelTurn {
+  readonly status: TurnStatus;
+  readonly cancel_requested: boolean;
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -70,7 +84,10 @@ function isNodeTurn(value: unknown): value is NodeTurn {
     isTurnStatus(value.status) &&
     typeof value.input === "string" &&
     (value.reply === null || typeof value.reply === "string") &&
-    (value.reply_unavailable === undefined || typeof value.reply_unavailable === "boolean");
+    (value.reply_unavailable === undefined || typeof value.reply_unavailable === "boolean") &&
+    (value.generation === undefined || typeof value.generation === "number") &&
+    (value.inbox_id_decimal === undefined || isPositiveDecimalId(value.inbox_id_decimal)) &&
+    (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean");
 }
 
 function parseRoster(value: unknown): Roster {
@@ -96,13 +113,13 @@ function parseTimeline(value: unknown): TurnPage {
   return { entries: value.entries, next_after_id: value.next_after_id };
 }
 
-function isPublicationId(value: unknown): value is string {
+function isPositiveDecimalId(value: unknown): value is string {
   return typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value) &&
     (value.length < 19 || value <= "9223372036854775807");
 }
 
 function isHistoryEntry(value: unknown): value is NodeHistoryEntry {
-  return isObject(value) && isPublicationId(value.publication_id) &&
+  return isObject(value) && isPositiveDecimalId(value.publication_id) &&
     typeof value.created_at === "string" && Number.isFinite(Date.parse(value.created_at)) &&
     (typeof value.content === "string" || value.content === null) &&
     typeof value.reply_unavailable === "boolean" && typeof value.seen === "boolean";
@@ -111,7 +128,7 @@ function isHistoryEntry(value: unknown): value is NodeHistoryEntry {
 function parseHistory(value: unknown): HistoryPage {
   if (
     !isObject(value) || !Array.isArray(value.entries) || !value.entries.every(isHistoryEntry) ||
-    (value.next_after_id !== null && !isPublicationId(value.next_after_id))
+    (value.next_after_id !== null && !isPositiveDecimalId(value.next_after_id))
   ) {
     throw new Error("Invalid node history page");
   }
@@ -145,6 +162,19 @@ export function createNodeClient(token: string, transport: Pick<HttpTransport, "
     history: async (agent: string, afterId: string, signal: AbortSignal) => {
       const query = new URLSearchParams({ after_id: afterId });
       return parseHistory(await request(`agents/${encodeURIComponent(agent)}/history?${query}`, signal));
+    },
+    cancel: async (target: CancelTurn): Promise<Cancellation> => {
+      const { agent, inbox_id_decimal, generation } = target;
+      const path = `agents/${encodeURIComponent(agent)}/turns/${encodeURIComponent(inbox_id_decimal)}/cancel`;
+      const reply = await request(path, undefined, { generation });
+      if (
+        !isObject(reply) || reply.agent !== agent || reply.inbox_id_decimal !== inbox_id_decimal ||
+        reply.generation !== generation || !isTurnStatus(reply.status) || reply.status === "received" ||
+        typeof reply.cancel_requested !== "boolean"
+      ) {
+        throw new Error("Invalid node cancellation receipt");
+      }
+      return { ...target, status: reply.status, cancel_requested: reply.cancel_requested };
     },
     send: async (message: PendingMessage) => {
       const { agent, operation_key, content } = message;

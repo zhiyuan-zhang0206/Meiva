@@ -1,7 +1,8 @@
 # meiva:link docs/future/runner-local-authority.md
 
+import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from sqlite3 import Connection
 from typing import Literal
@@ -22,6 +23,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     publication_key,
     read_by_publication,
     read_turn,
+    record_cancel_request,
     set_running,
     settle_turn,
 )
@@ -39,18 +41,59 @@ _INBOX_PAGE_SIZE = 128
 _BLOCKS_ADMISSION = frozenset({OwnerTurnStatus.RUNNING, OwnerTurnStatus.RECONCILIATION_REQUIRED})
 
 
+class OwnerTurnNotFoundError(LookupError): ...
+
+
+class OwnerTurnGenerationMismatchError(ValueError): ...
+
+
+@dataclass(slots=True)
+class _TurnExecution:
+    inbox_id: int
+    generation: int
+    task: asyncio.Task[OwnerTurnRecord]
+    cancelling: bool = False
+
+    def signal_cancel(self, record: OwnerTurnRecord) -> None:
+        if (
+            not self.cancelling
+            and record.status is OwnerTurnStatus.RUNNING
+            and (record.inbox_id, record.generation) == (self.inbox_id, self.generation)
+        ):
+            self.cancelling = self.task.cancel()
+
+
 @dataclass(frozen=True, slots=True)
 class OwnerTurnExecutor:
     writes: OwnerLocalWrites
     execute: Callable[[OwnerTurnInput], Awaitable[OwnerTurnResult]]
     now: Callable[[], datetime]
     resolve_reply: Callable[[UUID, OwnerTurnResult], Awaitable[str]] | None = None
+    _executions: dict[UUID, _TurnExecution] = field(default_factory=dict, init=False, compare=False)
 
     async def run_next(self, agent: UUID) -> OwnerTurnRecord | None:
         claim = self._claim_next(agent)
         if claim is None:
             return None
         running, turn_input = claim
+        async with asyncio.TaskGroup() as tasks:
+            child = tasks.create_task(self._execute_claim(running, turn_input))
+            execution = _TurnExecution(running.inbox_id, running.generation, child)
+            self._executions[agent] = execution
+            try:
+                terminal = await child
+            except asyncio.CancelledError:
+                parent = asyncio.current_task()
+                if not execution.cancelling or (parent is not None and parent.cancelling()):
+                    raise
+                terminal = _uncertain(running)
+            finally:
+                del self._executions[agent]
+        return self._settle(agent, running, terminal)
+
+    async def _execute_claim(
+        self, running: OwnerTurnRecord, turn_input: OwnerTurnInput
+    ) -> OwnerTurnRecord:
         try:
             result = await self.execute(turn_input)
             result = OwnerTurnResult.model_validate(result)
@@ -64,14 +107,26 @@ class OwnerTurnExecutor:
             logger.opt(exception=True).warning(
                 "Owner-local turn {} requires reconciliation", running.inbox_operation_id
             )
-            terminal = replace(
-                running,
-                status=OwnerTurnStatus.RECONCILIATION_REQUIRED,
-                failure_reason=OwnerTurnFailure.EXECUTION_UNCERTAIN,
-            )
+            terminal = _uncertain(running)
         else:
             terminal = replace(running, status=OwnerTurnStatus.COMPLETED, result=result)
-        return self._settle(agent, running, terminal)
+        return terminal
+
+    def request_cancel(self, agent: UUID, inbox_id: int, *, generation: int) -> OwnerTurnRecord:
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+            if not state.writable:
+                raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
+            record = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
+            if record is None:
+                raise OwnerTurnNotFoundError("owner turn has no matching claim")
+            _validate_claim(conn, agent, record, current_generation=state.placement.generation)
+            if generation != record.generation or generation != state.placement.generation:
+                raise OwnerTurnGenerationMismatchError("owner turn belongs to another generation")
+            record = record_cancel_request(conn, record)
+        execution = self._executions.get(agent)
+        if execution is not None:
+            execution.signal_cancel(record)
+        return record
 
     def recover(self, agent: UUID) -> OwnerTurnRecord | None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
@@ -224,11 +279,7 @@ class OwnerTurnExecutor:
                     raise ValueError("Native outcome differs from the committed checkpoint")
                 return committed
             if terminal.result is not None and terminal.result.harness == "meiva":
-                terminal = replace(
-                    running,
-                    status=OwnerTurnStatus.RECONCILIATION_REQUIRED,
-                    failure_reason=OwnerTurnFailure.EXECUTION_UNCERTAIN,
-                )
+                terminal = _uncertain(running)
             return settle_turn(conn, running, self._publish(conn, terminal))
 
     def require_running_claim(self, conn: Connection, request: OwnerTurnInput) -> OwnerTurnRecord:
@@ -264,6 +315,14 @@ class OwnerTurnExecutor:
             created_at=self.now(),
         )
         return replace(record, publication_id=publication.id)
+
+
+def _uncertain(running: OwnerTurnRecord) -> OwnerTurnRecord:
+    return replace(
+        running,
+        status=OwnerTurnStatus.RECONCILIATION_REQUIRED,
+        failure_reason=OwnerTurnFailure.EXECUTION_UNCERTAIN,
+    )
 
 
 def _require_claim_receipt(conn: Connection, agent: UUID, claim: OwnerTurnRecord) -> None:

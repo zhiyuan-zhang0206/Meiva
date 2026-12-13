@@ -1,0 +1,191 @@
+from asyncio import CancelledError, Event, create_task
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Lock
+from uuid import UUID
+
+import pytest
+
+from base.agents.inbox.owner_write import (
+    InboundRequest,
+    NotCurrentOwnerError,
+    OperationKey,
+    OriginPrincipal,
+)
+from base.cluster.authority.peer_contract.membership_store import MembershipLog
+from base.cluster.authority.peer_contract.tests.signing import (
+    AGENT,
+    CLUSTER,
+    KEYS,
+    public_key,
+    signed_handoff,
+    signed_membership,
+    signed_origin,
+    verify_document,
+)
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_turn import (
+    OwnerTurnExecutor,
+    OwnerTurnGenerationMismatchError,
+    OwnerTurnNotFoundError,
+)
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerTurnFailure,
+    OwnerTurnInput,
+    OwnerTurnResult,
+    OwnerTurnStatus,
+)
+
+
+class _Wake:
+    def wake(self, agent: UUID) -> None:
+        assert agent == AGENT
+
+
+def _owner(directory: Path) -> OwnerLocalWrites:
+    (directory / str(AGENT)).mkdir()
+    genesis = signed_membership()
+    log = MembershipLog(
+        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    )
+    node = OwnerLocalNode(directory, directory / "node.db", log, "mini", False, 0, Lock())
+    writes = OwnerLocalWrites(node, lambda _principal, agent: agent == AGENT, _Wake())
+    writes.append_membership(genesis)
+    writes.activate(AGENT, (signed_origin(),))
+    return writes
+
+
+def _submit(writes: OwnerLocalWrites, content: str) -> int:
+    return writes.accept(
+        InboundRequest(
+            AGENT, 0, OriginPrincipal("operator:fixture"), OperationKey(content), "chat", content
+        )
+    ).receipt.inbox_id
+
+
+def _now() -> datetime:
+    return datetime(2026, 12, 13, tzinfo=UTC)
+
+
+def _reply(text: str) -> OwnerTurnResult:
+    return OwnerTurnResult(
+        harness="claude_code",
+        session_id="test-session",
+        provider_turn_id=text,
+        evidence_ref=f"verified-{text}",
+        reply_ref=f"reply-{text}",
+    )
+
+
+async def test_user_cancel_matches_only_the_explicit_claim_and_owner(tmp_path: Path) -> None:
+    writes = _owner(tmp_path)
+    first, queued = _submit(writes, "running"), _submit(writes, "queued")
+    launched = Event()
+    clean_exit = Event()
+    attempts: list[int] = []
+
+    async def execute(turn: OwnerTurnInput) -> OwnerTurnResult:
+        attempts.append(turn.inbound.receipt.inbox_id)
+        launched.set()
+        try:
+            _ = await Event().wait()
+        except CancelledError:
+            _ = await clean_exit.wait()
+            raise
+        raise AssertionError("test provider unexpectedly completed")
+
+    turns = OwnerTurnExecutor(writes, execute, _now)
+    processing = create_task(turns.run_next(AGENT))
+    _ = await launched.wait()
+    with pytest.raises(OwnerTurnGenerationMismatchError):
+        _ = turns.request_cancel(AGENT, first, generation=1)
+    with pytest.raises(OwnerTurnNotFoundError):
+        _ = turns.request_cancel(AGENT, queued, generation=0)
+    request = turns.request_cancel(AGENT, first, generation=0)
+    assert request.status is OwnerTurnStatus.RUNNING and request.cancel_requested
+    assert turns.request_cancel(AGENT, first, generation=0) == request
+    clean_exit.set()
+    settled = await processing
+    assert settled is not None and settled.cancel_requested
+    assert settled.status is OwnerTurnStatus.RECONCILIATION_REQUIRED
+    assert settled.failure_reason is OwnerTurnFailure.EXECUTION_UNCERTAIN
+    assert turns.request_cancel(AGENT, first, generation=0) == settled
+    assert await turns.run_next(AGENT) is None and attempts == [first]
+    origin = signed_origin()
+    writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
+    with pytest.raises(NotCurrentOwnerError):
+        _ = turns.request_cancel(AGENT, first, generation=0)
+
+
+async def test_proven_completion_wins_a_cancel_and_old_retries_leave_new_turn_alone(
+    tmp_path: Path,
+) -> None:
+    writes = _owner(tmp_path)
+    first, second = _submit(writes, "first"), _submit(writes, "second")
+    first_launched, second_launched, finish_second = Event(), Event(), Event()
+
+    async def execute(turn: OwnerTurnInput) -> OwnerTurnResult:
+        if turn.inbound.receipt.inbox_id == first:
+            first_launched.set()
+            try:
+                _ = await Event().wait()
+            except CancelledError:
+                return _reply("first")
+        assert turn.previous == _reply("first")
+        second_launched.set()
+        _ = await finish_second.wait()
+        return _reply("second")
+
+    turns = OwnerTurnExecutor(writes, execute, _now)
+    active = create_task(turns.run_next(AGENT))
+    _ = await first_launched.wait()
+    assert turns.request_cancel(AGENT, first, generation=0).cancel_requested
+    completed = await active
+    assert completed is not None and completed.result == _reply("first")
+    assert completed.cancel_requested and completed.status is OwnerTurnStatus.COMPLETED
+
+    next_turn = create_task(turns.run_next(AGENT))
+    _ = await second_launched.wait()
+    assert turns.request_cancel(AGENT, first, generation=0) == completed
+    finish_second.set()
+    next_completed = await next_turn
+    assert next_completed is not None and next_completed.inbox_id == second
+    assert (
+        next_completed.status is OwnerTurnStatus.COMPLETED and not next_completed.cancel_requested
+    )
+
+
+async def test_cold_recovery_preserves_the_request_after_lost_stop_confirmation(
+    tmp_path: Path,
+) -> None:
+    writes = _owner(tmp_path)
+    first, second = _submit(writes, "interrupted"), _submit(writes, "next")
+    launched, interrupted = Event(), Event()
+
+    async def execute(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        launched.set()
+        try:
+            _ = await Event().wait()
+        except CancelledError:
+            interrupted.set()
+            _ = await Event().wait()
+            raise
+        raise AssertionError("test provider unexpectedly completed")
+
+    previous = OwnerTurnExecutor(writes, execute, _now)
+    processing = create_task(previous.run_next(AGENT))
+    _ = await launched.wait()
+    assert previous.request_cancel(AGENT, first, generation=0).cancel_requested
+    _ = await interrupted.wait()
+    _ = processing.cancel()
+    with pytest.raises(CancelledError):
+        _ = await processing
+
+    cold = OwnerTurnExecutor(writes, execute, _now)
+    recovered = cold.recover(AGENT)
+    assert recovered is not None and recovered.cancel_requested
+    assert recovered.status is OwnerTurnStatus.RECONCILIATION_REQUIRED
+    assert recovered.failure_reason is OwnerTurnFailure.DAEMON_RESTART
+    assert cold.request_cancel(AGENT, first, generation=0) == recovered
+    assert cold.read(AGENT, second) is None
+    assert await cold.run_next(AGENT) is None

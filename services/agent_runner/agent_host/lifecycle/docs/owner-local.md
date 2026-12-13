@@ -124,6 +124,7 @@ The Node gateway uses this token on its internal requests.
 | `/owner-local/roster` | Empty object | Active Agent UUIDs, owning node and placement generation, plus any configured local archive UUIDs |
 | `/owner-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/owner-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
+| `/owner-local/cancel` | `agent`, decimal string `inbox_id`, claim `generation` | The target turn's status and durable `cancel_requested` flag |
 | `/owner-local/timeline` | `agent`, optional `after_id` and `limit` | Received input, status and verified reply, with a next cursor |
 
 For an offline import, place its reviewed reconciled receipt at
@@ -141,6 +142,21 @@ ledger and its import audit in a read-only snapshot. Publications whose provider
 body is unavailable retain their IDs. Opening history leaves the seen cursor
 and inbox untouched. A locally owned Agent configured with \`activate: false\`
 can serve history with its receipt and cannot accept new operator messages.
+
+The Node UI reads the claimed turn's `inbox_id_decimal` and `generation` from
+the timeline. The operator can stop that one running turn. The host records the
+request before signaling the live execution and checks the current placement
+generation, Agent scope, and inbox receipt. A request for a queued or unknown
+turn returns 404. A mismatched generation returns 409. A transferred or frozen
+owner refuses the request.
+
+A repeated stop request reports the same durable flag and the current status.
+A verified completed result wins a race with the stop. Otherwise the recorded
+turn requires reconciliation when execution may have started. The host retains
+its committed inbox receipt and waits for reconciliation before launching the
+next turn. A daemon restart preserves the stop request and applies the
+ordinary cold recovery fence. Provider timeout and graceful shutdown follow
+their existing paths.
 
 Re-submit the same operation key and content after a lost response to obtain
 the original receipt. Reusing the key for different content returns HTTP 409.

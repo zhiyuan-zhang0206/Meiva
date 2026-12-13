@@ -56,6 +56,7 @@ class OwnerTurnRecord:
     result: OwnerTurnResult | None = None
     publication_id: int | None = None
     failure_reason: OwnerTurnFailure | None = None
+    cancel_requested: bool = False
 
     def matches(self, receipt: DeliveryReceipt) -> bool:
         return (self.inbox_id, self.inbox_operation_id, self.receipt_digest) == (

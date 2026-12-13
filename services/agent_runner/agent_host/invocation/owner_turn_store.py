@@ -1,3 +1,4 @@
+from dataclasses import replace
 from hashlib import sha256
 from sqlite3 import Connection
 
@@ -54,7 +55,39 @@ def has_turn_schema(conn: Connection) -> bool:
 
 
 def read_turn(conn: Connection, inbox_id: int) -> OwnerTurnRecord | None:
-    return _read(conn, "WHERE inbox_id = ?", (inbox_id,))
+    record = _read(conn, "WHERE inbox_id = ?", (inbox_id,))
+    return None if record is None else _with_cancel_request(conn, record)
+
+
+def record_cancel_request(conn: Connection, record: OwnerTurnRecord) -> OwnerTurnRecord:
+    if record.status is not OwnerTurnStatus.RUNNING:
+        return record
+    _ = conn.execute("""
+        CREATE TABLE IF NOT EXISTS owner_turn_cancel_requests (
+            inbox_id INTEGER PRIMARY KEY REFERENCES owner_turns(inbox_id)
+        ) STRICT
+        """)
+    _ = conn.execute(
+        "INSERT INTO owner_turn_cancel_requests (inbox_id) VALUES (?) "
+        "ON CONFLICT(inbox_id) DO NOTHING",
+        (record.inbox_id,),
+    )
+    return replace(record, cancel_requested=True)
+
+
+def _with_cancel_request(conn: Connection, record: OwnerTurnRecord) -> OwnerTurnRecord:
+    if object_of(
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_turn_cancel_requests'"
+        ).fetchone
+    ) != (1,):
+        return record
+    found = object_of(
+        conn.execute(
+            "SELECT 1 FROM owner_turn_cancel_requests WHERE inbox_id = ?", (record.inbox_id,)
+        ).fetchone
+    )
+    return replace(record, cancel_requested=found == (1,))
 
 
 def read_by_publication(conn: Connection, key: bytes) -> OwnerTurnRecord | None:
@@ -127,7 +160,7 @@ def settle_turn(
     )
     if cursor.rowcount != 1:
         raise RuntimeError("owner turn claim no longer matches the journal")
-    return terminal
+    return _with_cancel_request(conn, terminal)
 
 
 def _read(

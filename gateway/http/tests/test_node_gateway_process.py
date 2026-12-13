@@ -10,7 +10,7 @@ from functools import partial
 from hashlib import sha256
 from importlib.resources import files
 from pathlib import Path
-from typing import BinaryIO, TypedDict
+from typing import BinaryIO, NotRequired, TypedDict
 
 import httpx
 from pydantic import TypeAdapter
@@ -51,6 +51,7 @@ class _Result(TypedDict):
 
 class _Entry(TypedDict):
     inbox_id: int
+    cancel_requested: NotRequired[bool]
     input: str
     status: str
     result: _Result | None
@@ -595,3 +596,77 @@ async def test_node_import_history_requires_proof_and_local_ownership(
                 chain=[origin, signed_handoff(origin, "air")],
             )
         assert (await web.get(history)).status_code == 503
+
+
+async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = _configure(home, owner_port)
+    owner = partial(_start_owner, home, config)
+    provider = home / "claude-config"
+    timeline = f"{_AGENT_ROUTE}/timeline"
+    roster = "/api/node/agents"
+    async with (
+        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            trust_env=False,
+            timeout=10,
+        ) as web,
+    ):
+        async with _serve(home, "owner.log", owner):
+            _ = await _get_when(web, roster, lambda reply: reply.status_code == 200)
+            first = await _submit(web, "active-for-cancel", "wait")
+            queued = await _submit(web, "queued-after-cancel", "next")
+            stop = f"{_AGENT_ROUTE}/turns/{first['inbox_id']}/cancel"
+            queued_stop = f"{_AGENT_ROUTE}/turns/{queued['inbox_id']}/cancel"
+            _ = await _get_when(
+                web,
+                timeline,
+                lambda reply: (
+                    reply.status_code == 200
+                    and any(file.stat().st_size for file in provider.glob("projects/*/*.jsonl"))
+                ),
+            )
+            assert (await web.post(queued_stop, json={"generation": 0})).status_code == 404
+            assert (await web.post(stop, json={"generation": 1})).status_code == 409
+            unauthorized = await web.post(
+                stop, json={"generation": 0}, headers={"Authorization": f"Bearer {_OWNER_TOKEN}"}
+            )
+            assert unauthorized.status_code == 401
+            requested = await web.post(stop, json={"generation": 0})
+            assert requested.status_code == 200
+            assert _RECEIPT.validate_json(requested.content) == {
+                "agent": str(AGENT),
+                "inbox_id_decimal": str(first["inbox_id"]),
+                "generation": 0,
+                "status": "running",
+                "cancel_requested": True,
+            }
+
+            def settled(reply: httpx.Response) -> bool:
+                return reply.status_code == 200 and any(
+                    item["status"] == "reconciliation_required" and item.get("cancel_requested")
+                    for item in _PAGE.validate_json(reply.content)["entries"]
+                )
+
+            _ = await _get_when(web, timeline, settled)
+
+        async with _serve(home, "owner.log", owner):
+            _ = await _get_when(web, roster, lambda reply: reply.status_code == 200)
+            replay = await web.post(stop, json={"generation": 0})
+            assert replay.status_code == 200
+            result = _RECEIPT.validate_json(replay.content)
+            assert (
+                result["cancel_requested"] is True and result["status"] == "reconciliation_required"
+            )
+            page = _PAGE.validate_json((await web.get(timeline)).content)
+            assert [row["status"] for row in page["entries"]] == [
+                "reconciliation_required",
+                "received",
+            ]
+
+    assert len((provider / "launches").read_text(encoding="utf-8").splitlines()) == 1

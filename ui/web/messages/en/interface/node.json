@@ -28,6 +28,10 @@
   "sendUnconfirmed": "Delivery could not be confirmed. Retry to check the same message.",
   "input": "Message",
   "reply": "Reply",
+  "stopTurn": "Stop turn",
+  "stopRequested": "Stop requested.",
+  "stopUnconfirmed": "The stop request could not be confirmed. You can retry it.",
+  "stopNeedsReview": "The stop was requested. This turn may have produced effects and needs reconciliation.",
   "replyUnavailable": "Provider evidence for this reply is currently unavailable.",
   "status": {
     "received": "Received",

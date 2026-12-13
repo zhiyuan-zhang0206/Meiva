@@ -80,6 +80,24 @@ describe("Node gateway wire contract", () => {
     await expect(client.timeline(agent.agent, 0, signal)).rejects.toThrow("Invalid node timeline page");
   });
 
+  it("stops exactly one inbox and generation when the request has to be retried", async () => {
+    const target = { agent: agent.agent, inbox_id_decimal: "9007199254740993", generation: 2 };
+    const receipt = { ...target, status: "reconciliation_required", cancel_requested: true };
+    const { client, requests } = wire(
+      Response.json({ detail: "lost response" }, { status: 503 }),
+      Response.json(receipt),
+    );
+
+    await expect(client.cancel(target)).rejects.toMatchObject({ status: 503 });
+    await expect(client.cancel(target)).resolves.toEqual(receipt);
+    const path = `/api/node/agents/${agent.agent}/turns/9007199254740993/cancel`;
+    const body = JSON.stringify({ generation: 2 });
+    expect(requests.map(({ path: requested, init }) => [requested, init.method, init.body])).toEqual([
+      [path, "POST", body],
+      [path, "POST", body],
+    ]);
+  });
+
   it("retries the same operation after a failed request and accepts the replay receipt", async () => {
     const { client, requests } = wire(
       Response.json({ detail: "unavailable" }, { status: 503 }),

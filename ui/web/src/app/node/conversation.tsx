@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
 
-import { prepareMessage, type NodeClient, type NodeTurn, type PendingMessage } from "./api";
+import { prepareMessage, type CancelTurn, type NodeClient, type NodeTurn, type PendingMessage } from "./api";
 
 interface ConversationProps {
   readonly agent: string;
@@ -65,7 +65,9 @@ export function NodeConversation({ agent, client }: ConversationProps) {
       {timeline.isPending && <p role="status">{t("loadingTimeline")}</p>}
       {timeline.isSuccess && entries.length === 0 && <p>{t("emptyTimeline")}</p>}
       <ol className="space-y-3">
-        {entries.map((entry) => <Turn key={entry.inbox_id} entry={entry} />)}
+        {entries.map((entry) => (
+          <Turn key={`${agent}:${entry.inbox_id_decimal ?? entry.inbox_id}`} agent={agent} client={client} entry={entry} />
+        ))}
       </ol>
       {timeline.hasNextPage && (
         <Button variant="outline" disabled={timeline.isFetching} onClick={() => void timeline.fetchNextPage()}>
@@ -94,15 +96,41 @@ export function NodeConversation({ agent, client }: ConversationProps) {
   );
 }
 
-function Turn({ entry }: { readonly entry: NodeTurn }) {
+function Turn({ agent, client, entry }: {
+  readonly agent: string;
+  readonly client: NodeClient;
+  readonly entry: NodeTurn;
+}) {
   const t = useTranslations("node");
+  const queryClient = useQueryClient();
+  const cancel = useMutation({
+    mutationFn: client.cancel,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["node", "timeline", agent] }),
+  });
+  const { generation, inbox_id_decimal } = entry;
+  const target: CancelTurn | null = generation === undefined || !Number.isSafeInteger(generation) || inbox_id_decimal === undefined
+    ? null
+    : { agent, generation, inbox_id_decimal };
+  const requested = cancel.data?.cancel_requested ?? entry.cancel_requested ?? false;
+  const status = entry.status === "running" ? cancel.data?.status ?? entry.status : entry.status;
+
   return (
     <li className="space-y-3 rounded-xl border border-border bg-card px-4 py-3">
       <div className={cn("items-baseline justify-between gap-4 text-sm", FLEX)}>
         <span className="font-semibold">{t("input")}</span>
-        <span className="text-muted-foreground">{t(`status.${entry.status}`)}</span>
+        <span className="text-muted-foreground">{t(`status.${status}`)}</span>
       </div>
       <p className="whitespace-pre-wrap break-words">{entry.input}</p>
+      {status === "running" && target && !requested && (
+        <Button variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate(target)}>
+          {t("stopTurn")}
+        </Button>
+      )}
+      {status === "running" && requested && <p role="status">{t("stopRequested")}</p>}
+      {status === "running" && !requested && cancel.isError && <p role="alert">{t("stopUnconfirmed")}</p>}
+      {status === "reconciliation_required" && requested && (
+        <p className="text-sm text-muted-foreground">{t("stopNeedsReview")}</p>
+      )}
       {entry.reply !== null && (
         <div className="space-y-1 border-t border-border pt-3">
           <p className="text-sm font-semibold">{t("reply")}</p>
