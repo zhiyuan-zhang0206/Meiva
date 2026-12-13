@@ -29,6 +29,13 @@ def main() -> int:
             encoding="utf-8",
         )
         return 0
+    if mode in {"known_failure", "mismatched_failure"}:
+        _ = outcome_path.write_text(
+            json.dumps({"ok": False, "returncode": 23, "timed_out": False, "run_id": run_id})
+            + "\n",
+            encoding="utf-8",
+        )
+        return 23 if mode == "known_failure" else 1
     if mode == "silent_ok":
         return 0
     if mode == "grandchild_hang":

@@ -305,3 +305,24 @@ def test_machine_schedule_adopts_genuine_completion_after_owner_exit(tmp_path: P
         else:
             raise AssertionError((home / "runtime.log").read_text())
         assert effects.read_text() == "once\n"
+
+
+def test_supervised_machine_failure_advances_recurrence(tmp_path: Path) -> None:
+    home, work = tmp_path / "home", tmp_path / "original-schedules"
+    slot = datetime.now(UTC) - timedelta(minutes=3)
+    base = _definition(work, 9, slot, "every")
+    failed = base.model_copy(update={"script": base.script + "raise RuntimeError('fixture')\n"})
+    port = _create_node(home, work, (failed,), ())
+    key = OccurrenceKey("9", slot)
+    db = home / "state" / "node.db"
+    with _start(home) as process:
+        _ready(port, process, home)
+        for _ in range(160):
+            if _check_slots(db, (key,), completed=True):
+                break
+            sleep(0.06)
+        else:
+            raise AssertionError((home / "runtime.log").read_text())
+        assert (work / "9" / "effects").read_text() == "once\n"
+        (outcome,) = (db.parent / "schedule-runs").glob("*/outcome.json")
+        assert json.loads(outcome.read_bytes())["ok"] is False

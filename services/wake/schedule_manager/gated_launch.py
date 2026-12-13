@@ -208,12 +208,16 @@ def _start_and_register_gated_child[Owner: UUID | str](
 
 
 def read_outcome_ok(path: Path, *, expected_run_id: int) -> bool:
+    return _read_outcome_exit_code(path, expected_run_id=expected_run_id) == 0
+
+
+def _read_outcome_exit_code(path: Path, *, expected_run_id: int) -> int | None:
     try:
         raw = read_run_state_json(path)
     except (OSError, ValueError, RecursionError):
-        return False
+        return None
     if not _is_dict(raw):
-        return False
+        return None
     ok = raw.get("ok")
     returncode = raw.get("returncode")
     timed_out = raw.get("timed_out")
@@ -221,11 +225,14 @@ def read_outcome_ok(path: Path, *, expected_run_id: int) -> bool:
     if (
         not isinstance(ok, bool)
         or not _is_int(returncode)
-        or not isinstance(timed_out, bool)
+        or not 0 <= returncode <= 255
+        or timed_out is not False
         or not _is_int(run_id)
+        or run_id != expected_run_id
+        or ok != (returncode == 0)
     ):
-        return False
-    return ok and returncode == 0 and not timed_out and run_id == expected_run_id
+        return None
+    return returncode
 
 
 def _kill_group_on_timeout(
@@ -269,8 +276,9 @@ def _await_gated_child_and_settle(
 
     known_completed = (
         not timed_out
-        and returncode == 0
-        and read_outcome_ok(handle.outcome_path, expected_run_id=handle.run_claim.run_id)
+        and returncode is not None
+        and returncode
+        == _read_outcome_exit_code(handle.outcome_path, expected_run_id=handle.run_claim.run_id)
     )
     trans_res = settle_occurrence(
         store,

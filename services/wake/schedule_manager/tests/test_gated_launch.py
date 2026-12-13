@@ -403,3 +403,28 @@ def test_runner_outcome_writer_includes_matching_run_id(tmp_path: Path) -> None:
     substituted = tmp_path / "substituted.json"
     substituted.symlink_to(outcome_path)
     assert gated_launch.read_outcome_ok(substituted, expected_run_id=7) is False
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("known_failure", OccurrenceState.COMPLETED),
+        ("mismatched_failure", OccurrenceState.EXECUTION_UNKNOWN),
+    ],
+)
+def test_supervised_failure_requires_agreement_between_outcome_and_exit(
+    tmp_path: Path, mode: str, expected: OccurrenceState
+) -> None:
+    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=2))
+    host = _MultiAgentHost(custody)
+    key = OccurrenceKey("111", datetime(2026, 8, 10, tzinfo=UTC))
+    request = _request_for(tmp_path, key=key, schedule_id=111, run_id=9, mode=mode)
+    result = dispatch_gated_occurrence(
+        host, request, process_control=SYSTEM_PROCESS_CONTROL, wait_timeout_s=5
+    )
+    assert result.launched
+    assert result.settlement is not None
+    assert result.settlement.known_completed is (expected is OccurrenceState.COMPLETED)
+    occurrence = host.occurrence_store(_AGENT_A).read_occurrence(key)
+    assert occurrence is not None and occurrence.state is expected
+    assert gated_launch.read_outcome_ok(request.outcome_path, expected_run_id=9) is False
