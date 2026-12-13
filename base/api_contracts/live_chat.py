@@ -49,13 +49,13 @@ class ChatViewState(BaseModel):
     manual_unread_revision: ConfirmedSeq | None
 
 
-type ChatViewAction = Literal[
+ChatViewAction = Literal[
     "set_chat_visibility", "advance_chat_seen", "mark_chat_unread", "clear_chat_unread"
 ]
 
 
 def is_chat_view_action(action: str) -> bool:
-    return action in get_args(ChatViewAction.__value__)
+    return action in get_args(ChatViewAction)
 
 
 class _ChatViewWrite(BaseModel):
