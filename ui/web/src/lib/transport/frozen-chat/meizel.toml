@@ -2,7 +2,8 @@ exports = ["api.ts"]
 
 [uses]
 "api.test.ts" = ["api.ts"]
-"api.ts" = ["wire.ts"]
+"api.ts" = ["context.ts", "wire.ts"]
+"context.test.ts" = ["api.ts"]
 
 [purity]
 "wire.ts" = "strict"

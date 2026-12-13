@@ -4,6 +4,7 @@ import type { HttpTransport } from "../transport";
 import { createApi, type Api } from "../gateway/api-factory";
 import { frozenAgentRow, frozenId, readFrozenRoster, readFrozenTimeline } from "./wire";
 import { createHttp } from "../gateway/http";
+import { frozenContextUnavailable, readFrozenContext, type FrozenContextKind } from "./context";
 import { ApiError } from "../gateway/plans";
 
 type RuntimeTimelineSelector = Parameters<Api["getRuntimeTimeline"]>[1];
@@ -89,6 +90,27 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
     return readFrozenTimeline(payload);
   }
 
+  async function fetchContext(agentId: number, kind: FrozenContextKind, signal?: AbortSignal) {
+    const current = authorized();
+    row(agentId);
+    const pin = current.roster.manifest_sha256;
+    if (pin === undefined) throw frozenContextUnavailable();
+    const query = new URLSearchParams({ manifest_sha256: pin });
+    const payload = await readSigned(transport, `${CHAT}/${agentId}/context/${kind}?${query}`, current.bearer, signal)
+      .catch((error: unknown) => {
+        if (session === current && error instanceof ApiError && error.status === 401) {
+          session = null;
+          sessionInvalid();
+        }
+        if (error instanceof ApiError && [403, 404, 405, 503].includes(error.status)) {
+          throw frozenContextUnavailable(error.status, error.status === 503);
+        }
+        throw error;
+      });
+    if (session !== current || signal?.aborted) throw new DOMException("Chat request expired", "AbortError");
+    return readFrozenContext(payload);
+  }
+
   async function fetchAround(
     agentId: number, cursor: string, head: string, signal?: AbortSignal,
   ): Promise<FrozenChatTimelinePage> {
@@ -134,6 +156,13 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
         .map(frozenAgentRow).sort((left, right) => right.agent_id - left.agent_id);
       const agents = rows.slice(0, limit ?? rows.length);
       return Promise.resolve({ agents, next_cursor: agents.length < rows.length ? (agents.at(-1)?.agent_id ?? null) : null });
+    },
+    async getToUser(agentId, signal, files = []) {
+      if (files.length > 0) throw missingAction();
+      return { ...await fetchContext(agentId, "to-user", signal), resources: {}, legacy_html: false };
+    },
+    getOngoing(agentId, signal) {
+      return fetchContext(agentId, "ongoing", signal);
     },
     async getRuntimeTimeline(agentId, selector, signal) {
       const current = authorized();

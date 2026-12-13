@@ -146,3 +146,13 @@ This is not an offline document store or an archival snapshot.
 On desktop the home page mounts the panel for every selected agent (the document
 area owns its empty and legacy states); on narrow viewports the header's To user
 action opens the same panel as the reading view.
+
+## Frozen Chat documents
+
+The original Shared context panel opens the selected archived Agent's
+`to_user.md` through the same-origin, manifest-pinned context endpoint.
+This client accepts only the Agent's signed numeric alias and the fixed
+document kind. Ready Markdown and verified empty documents retain the
+published modification time and version. Missing or unavailable custody
+is displayed as unavailable. The archived read does not grant workspace
+paths, attachment fetches or a write capability.

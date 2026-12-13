@@ -15,7 +15,7 @@ export function useToUser(agentId: number | null, files: string[] = []) {
       if (agentId == null) throw new Error("To user requires an agent");
       return client.getToUser(agentId, signal, files);
     },
-    enabled: !frozenChat && agentId != null,
+    enabled: agentId != null && (!frozenChat || files.length === 0),
     staleTime: Infinity,
     retry: false,
     refetchOnMount: "always",
