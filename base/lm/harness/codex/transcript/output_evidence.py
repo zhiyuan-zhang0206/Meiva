@@ -21,6 +21,32 @@ from base.lm.harness.session.transcript.entries import MAIN_RECORD, Anomaly, Not
 # meiva:link base/lm/harness/docs/input-output-evidence.md
 
 
+_HARNESS_PROVENANCE = {"provenance": {"type": "harness", "hook": False}}
+_COLLABORATION_PROVENANCE = {"provenance": {"type": "tool", "namespace": "collaboration"}}
+_CONTEXT_FIELDS: dict[str, tuple[str, Mapping[str, object]]] = {
+    "model.base_instructions": ("developer", _HARNESS_PROVENANCE),
+    "host_skills.instructions": ("developer", {"provenance": {"type": "skills"}}),
+    "permissions.instructions": ("developer", _HARNESS_PROVENANCE),
+    "collaboration_mode.instructions": ("developer", _HARNESS_PROVENANCE),
+    "multi_agent.role_instructions": ("developer", _COLLABORATION_PROVENANCE),
+    "multi_agent.mode_instructions": ("developer", _COLLABORATION_PROVENANCE),
+    "agents_md.instructions": ("user", {"provenance": {"type": "agents_md"}}),
+    "environments.environment_context": ("user", _HARNESS_PROVENANCE),
+}
+_CONTEXT_KINDS = tuple(_CONTEXT_FIELDS)
+# meiva:link base/lm/harness/docs/owner-turn.md
+_CONTEXT_SHAPES = (
+    ("model.base_instructions",),
+    ("host_skills.instructions",),
+    ("host_skills.instructions", "permissions.instructions"),
+    ("host_skills.instructions", "permissions.instructions", "collaboration_mode.instructions"),
+    ("multi_agent.role_instructions",),
+    ("multi_agent.mode_instructions",),
+    ("environments.environment_context",),
+    ("agents_md.instructions", "environments.environment_context"),
+)
+
+
 @dataclass(frozen=True, slots=True)
 class CodexInputReceipt:
     turn_id: str
@@ -231,27 +257,19 @@ def _provider_context(payload: Mapping[str, object], turn: str) -> bool | None:
     if payload.get("type") != "message" or not is_object_dict(metadata):
         return None
     kinds = metadata.get("content_item_kinds")
-    context_kinds = (
-        "environments.environment_context",
-        "host_skills.instructions",
-        "permissions.instructions",
-    )
-    if not is_object_list(kinds) or not any(kind in context_kinds for kind in kinds):
+    if not is_object_list(kinds) or not any(kind in _CONTEXT_KINDS for kind in kinds):
         return None
     if metadata.get("turn_id") != turn:
         return False
     role = payload.get("role")
     provenance = metadata.get("content_item_metadata")
-    harness = {"provenance": {"type": "harness", "hook": False}}
-    if role == "user":
-        return kinds == ["environments.environment_context"] and provenance == [harness]
-    if role != "developer":
-        return False
-    skills = {"provenance": {"type": "skills"}}
-    return (kinds, provenance) in (
-        (["host_skills.instructions"], [skills]),
-        (["host_skills.instructions", "permissions.instructions"], [skills, harness]),
-    )
+    for shape in _CONTEXT_SHAPES:
+        if kinds == list(shape):
+            fields = [_CONTEXT_FIELDS[kind] for kind in shape]
+            return all(expected == role for expected, _ in fields) and provenance == [
+                witness for _, witness in fields
+            ]
+    return False
 
 
 def _observe_raw_tool(turn: _Turn, kind: str, payload: Mapping[str, object]) -> bool:

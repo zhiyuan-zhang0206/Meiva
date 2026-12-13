@@ -52,8 +52,11 @@ Codex app-server on stdio in the workspace. On resume it verifies the thread
 reported by the app-server before submitting a new input. Its turn reference
 uses the native turn ID, the app-server's input key, and a SHA-256 over the
 rollout through the matching `task_complete` row. The rollout must verify that
-the app-server input key belonged to that exact native turn. A known native
-environment-context row before the user input can accompany a fresh thread.
+the app-server input key belonged to that exact native turn. Codex can write
+its model instructions, skills, permissions, collaboration instructions, and
+workspace context before the input. These records must match observed native
+row shapes and provenance for the same turn. Tool calls and results remain
+part of the sealed turn, and the closing row supplies the final reply.
 The owner cold-reads the reply from the task completion row when its prefix
 still verifies.
 
