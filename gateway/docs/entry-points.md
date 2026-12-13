@@ -118,11 +118,9 @@ digest. Display sequence cursors and saved reading positions belong to the
 manifest that issued them. A coordinated snapshot update uses the same new
 manifest pin for all shard readers and ingress nodes.
 
-To continue serving the original v2 browser and its unversioned bookmarks,
-configure `--frozen-chat-legacy-v2-manifest-sha256` with that already approved
-v2 digest. The compatibility flag must match the active manifest pin. In this
-mode the directory uses the original shape, and timeline reads can omit the
-digest. Explicit mismatched digests still return 409.
+Reload an old browser tab to obtain the current directory and bookmark pin.
+During a rollback, restore the corresponding Gateway, browser and signed
+bundle together so that a tab holding a different digest receives 409.
 
 ### Original-owner Chat relay
 

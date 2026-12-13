@@ -26,6 +26,7 @@ _URL = "/api/node/chat/agents"
 class _Roster(TypedDict):
     agents: list[dict[str, object]]
     snapshot_at: str
+    manifest_sha256: str
 
 
 _ROSTER = TypeAdapter(_Roster)
@@ -123,9 +124,7 @@ def _fixture(root: Path, *, second_page_agent: str = _AGENT) -> tuple[bytes, str
     return signer.public_key().public_bytes_raw(), body_digest(payload)
 
 
-def _store(
-    root: Path, evidence: tuple[bytes, str], archive: str = _ARCHIVE, *, legacy_v2: bool = False
-) -> FrozenChatStore:
+def _store(root: Path, evidence: tuple[bytes, str], archive: str = _ARCHIVE) -> FrozenChatStore:
     key, manifest_digest = evidence
     return FrozenChatStore.load(
         root,
@@ -134,14 +133,13 @@ def _store(
         archive_sha256=archive,
         manifest_sha256=manifest_digest,
         euid=os.geteuid(),
-        legacy_v2_manifest_sha256=manifest_digest if legacy_v2 else None,
     )
 
 
 @pytest.fixture
-def frozen_client(tmp_path: Path) -> Generator[TestClient]:
+def frozen_client(tmp_path: Path) -> Generator[tuple[TestClient, str]]:
     root = tmp_path / "signed"
-    store = _store(root, _fixture(root), legacy_v2=True)
+    store = _store(root, _fixture(root))
     app = create_app(
         "http://127.0.0.1:1",
         gateway_token=_GATEWAY,
@@ -149,24 +147,30 @@ def frozen_client(tmp_path: Path) -> Generator[TestClient]:
         frozen_chat=store,
     )
     with TestClient(app) as client:
-        yield client
+        yield client, store.manifest_sha256
 
 
-def test_frozen_roster_uses_no_live_owner(frozen_client: TestClient) -> None:
-    assert frozen_client.get(_URL).status_code == 401
-    roster = frozen_client.get(_URL, headers=_AUTH)
+def test_frozen_roster_uses_no_live_owner(frozen_client: tuple[TestClient, str]) -> None:
+    client, manifest_sha256 = frozen_client
+    assert client.get(_URL).status_code == 401
+    roster = client.get(_URL, headers=_AUTH)
     assert roster.status_code == 200
     assert roster.headers["cache-control"] == "no-store"
     assert roster.json()["snapshot_at"] == _TIMESTAMP
-    assert "manifest_sha256" not in roster.json()
-    rows = _ROSTER.validate_json(roster.content)["agents"]
+    directory = _ROSTER.validate_json(roster.content)
+    assert directory["manifest_sha256"] == manifest_sha256
+    rows = directory["agents"]
     assert [row["alias"] for row in rows] == [_ALIAS, "123"]
     assert "pages" not in rows[0]
 
 
-def test_frozen_timeline_has_original_ids_and_paginates_forward(frozen_client: TestClient) -> None:
+def test_frozen_timeline_has_original_ids_and_paginates_forward(
+    frozen_client: tuple[TestClient, str],
+) -> None:
+    client, manifest_sha256 = frozen_client
+    scope = {"manifest_sha256": manifest_sha256}
     route = f"{_URL}/{_ALIAS}/timeline"
-    first = frozen_client.get(route, headers=_AUTH)
+    first = client.get(route, params=scope, headers=_AUTH)
     assert first.status_code == 200
     assert first.headers["cache-control"] == "no-store"
     assert first.json()["next_after_id"] == "2"
@@ -177,28 +181,30 @@ def test_frozen_timeline_has_original_ids_and_paginates_forward(frozen_client: T
         "id": "2"
     }
     assert (
-        frozen_client.get(route, params={"after_id": "1"}, headers=_AUTH).json()["entries"]
+        client.get(route, params=scope | {"after_id": "1"}, headers=_AUTH).json()["entries"]
         == first.json()["entries"][1:]
     )
-    assert frozen_client.get(route, params={"after_id": "2"}, headers=_AUTH).json() == {
+    assert client.get(route, params=scope | {"after_id": "2"}, headers=_AUTH).json() == {
         "entries": [_entry("reply", content=None) | {"id": "3"}],
         "next_after_id": None,
     }
-    assert frozen_client.get(route, params={"after_id": "3"}, headers=_AUTH).json() == {
+    assert client.get(route, params=scope | {"after_id": "3"}, headers=_AUTH).json() == {
         "entries": [],
         "next_after_id": None,
     }
 
 
-def test_frozen_timeline_can_start_from_the_newest_page(frozen_client: TestClient) -> None:
+def test_frozen_timeline_can_start_from_the_newest_page(
+    frozen_client: tuple[TestClient, str],
+) -> None:
+    client, manifest_sha256 = frozen_client
+    scope = {"manifest_sha256": manifest_sha256, "order": "desc"}
     route = f"{_URL}/{_ALIAS}/timeline"
-    assert frozen_client.get(route, params={"order": "desc"}, headers=_AUTH).json() == {
+    assert client.get(route, params=scope, headers=_AUTH).json() == {
         "entries": [_entry("reply", content=None) | {"id": "3"}],
         "next_after_id": "3",
     }
-    assert frozen_client.get(
-        route, params={"order": "desc", "after_id": "3"}, headers=_AUTH
-    ).json() == {
+    assert client.get(route, params=scope | {"after_id": "3"}, headers=_AUTH).json() == {
         "entries": [
             _entry("reply", content="Visible original reply") | {"id": "2"},
             _entry("input", content="Request with a missing attachment", attachment=True)
@@ -206,26 +212,26 @@ def test_frozen_timeline_can_start_from_the_newest_page(frozen_client: TestClien
         ],
         "next_after_id": None,
     }
-    assert frozen_client.get(
-        route, params={"order": "desc", "after_id": "1"}, headers=_AUTH
-    ).json() == {
+    assert client.get(route, params=scope | {"after_id": "1"}, headers=_AUTH).json() == {
         "entries": [],
         "next_after_id": None,
     }
 
 
-def test_frozen_identity_cannot_authorize_writes(frozen_client: TestClient) -> None:
+def test_frozen_identity_cannot_authorize_writes(frozen_client: tuple[TestClient, str]) -> None:
+    client, manifest_sha256 = frozen_client
+    scope = {"manifest_sha256": manifest_sha256}
     route = f"{_URL}/{_ALIAS}/timeline"
-    assert frozen_client.get(f"{_URL}/456/timeline", headers=_AUTH).status_code == 404
+    assert client.get(f"{_URL}/456/timeline", params=scope, headers=_AUTH).status_code == 404
     assert (
-        frozen_client.get(
-            route, params={"after_id": "9223372036854775808"}, headers=_AUTH
+        client.get(
+            route, params=scope | {"after_id": "9223372036854775808"}, headers=_AUTH
         ).status_code
         == 422
     )
-    assert frozen_client.post(route, headers=_AUTH).status_code == 405
+    assert client.post(route, headers=_AUTH).status_code == 405
     assert (
-        frozen_client.post(
+        client.post(
             f"/api/node/agents/{_AGENT}/inbox",
             headers=_AUTH,
             json={"operation_key": "owner-test", "content": "Do not queue"},
@@ -270,25 +276,11 @@ def test_corrupt_and_cross_owner_pages_are_withheld(tmp_path: Path) -> None:
         assert client.get(_URL, headers=_AUTH).status_code == 200
 
 
-@pytest.fixture
-def versioned_client(tmp_path: Path) -> Generator[tuple[TestClient, str]]:
-    root = tmp_path / "versioned"
-    store = _store(root, _fixture(root))
-    app = create_app(
-        "http://127.0.0.1:1",
-        gateway_token=_GATEWAY,
-        owner_token=_OWNER,
-        frozen_chat=store,
-    )
-    with TestClient(app) as client:
-        yield client, store.manifest_sha256
-
-
 @pytest.mark.parametrize(("order", "cursor"), [("asc", "2"), ("desc", "3"), ("desc", "0")])
 def test_versioned_pages_only_accept_the_roster_pin(
-    versioned_client: tuple[TestClient, str], order: str, cursor: str
+    frozen_client: tuple[TestClient, str], order: str, cursor: str
 ) -> None:
-    client, manifest_sha256 = versioned_client
+    client, manifest_sha256 = frozen_client
     route = f"{_URL}/{_ALIAS}/timeline"
     assert client.get(route).status_code == 401
     assert client.get(_URL, headers=_AUTH).json()["manifest_sha256"] == manifest_sha256
@@ -304,26 +296,3 @@ def test_versioned_pages_only_accept_the_roster_pin(
         ).status_code
         == 200
     )
-
-
-def test_legacy_v2_compatibility_refuses_a_stale_explicit_pin(frozen_client: TestClient) -> None:
-    route = f"{_URL}/{_ALIAS}/timeline"
-    assert (
-        frozen_client.get(route, headers=_AUTH, params={"manifest_sha256": "f" * 64}).status_code
-        == 409
-    )
-
-
-def test_legacy_v2_compatibility_requires_its_reviewed_pin(tmp_path: Path) -> None:
-    root = tmp_path / "signed"
-    key, manifest_sha256 = _fixture(root)
-    with pytest.raises(FrozenChatEvidenceError, match="Legacy v2 compatibility"):
-        _ = FrozenChatStore.load(
-            root,
-            operator_key=key,
-            cluster="test-cutover",
-            archive_sha256=_ARCHIVE,
-            manifest_sha256=manifest_sha256,
-            euid=os.geteuid(),
-            legacy_v2_manifest_sha256="f" * 64,
-        )
