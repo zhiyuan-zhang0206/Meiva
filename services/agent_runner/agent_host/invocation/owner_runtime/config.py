@@ -301,6 +301,7 @@ class NodeConfig(StrictJSON):
     peer: PeerConfig | None = None
     machine_schedules: MachineSchedulesConfig | None = None
     machine_schedule_peer_grants: list[SignedDocument] = Field(default_factory=list)
+    operator_peer_grants: list[SignedDocument] = Field(default_factory=list)
     legacy_aliases: LegacyAliasConfig | None = None
     cluster_read: ClusterReadConfig | None = None
     enable_sdk: bool = False
@@ -328,14 +329,20 @@ class NodeConfig(StrictJSON):
         native_threads = [entry.native.thread_id for entry in self.agents if entry.native]
         if len(set(native_threads)) != len(native_threads):
             raise ValueError("Native thread IDs on this node must be unique")
-        if self.peer is not None and self.peer.port == self.port:
-            raise ValueError("local and peer listeners must have distinct ports")
+        self._validate_peer()
         for agent in self.agents:
             if agent.activate and agent.native is None:
                 _ = self.provider_for(agent)
         if not self.enable_sdk and any(agent.antigravity_workspace_reads for agent in self.agents):
             raise ValueError("Antigravity workspace MCP reads require the owner SDK")
         return self
+
+    def _validate_peer(self) -> None:
+        if self.peer is None:
+            if self.operator_peer_grants:
+                raise ValueError("operator relay grants require the enrolled peer listener")
+        elif self.peer.port == self.port:
+            raise ValueError("local and peer listeners must have distinct ports")
 
     @model_validator(mode="after")
     def validate_blocked_history_aliases(self) -> Self:

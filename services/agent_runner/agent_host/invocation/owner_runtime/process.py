@@ -70,8 +70,10 @@ from .peer.machine_peer_wire import (
     MachineScheduleGrant,
     verify_machine_schedule_grant,
 )
+from .peer.operator_relay import OperatorRelay, load_operator_grants
+from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
 from .provision import ProvisionedNode, provision
-from .routes import LocalRoutes
+from .routes import LocalRoutes, RouteMap
 from .schedules import ScheduleLaunch, start_schedule_tasks
 
 _log = logging.getLogger(__name__)
@@ -258,13 +260,14 @@ async def serve_owner(
             agy_background,
             aliases=provisioned.aliases,
         )
+        operator_relay = _operator_relay(process, writes, provisioned.trust, peer, local_routes)
         server = await start_health_server(
             "agent_host",
             config.port,
             home=home,
             image=process.image,
             auth_digests=frozenset({process.local_token_digest}),
-            extra_routes=local_routes.build(delivery),
+            extra_routes=_local_operator_routes(local_routes, delivery, operator_relay),
         )
         listeners = await serving.enter_async_context(AsyncExitStack())
         _ = listeners.push_async_callback(stop_health_server, server)
@@ -289,11 +292,17 @@ async def serve_owner(
                         turns, harness, agent, wake.pending[agent], stop, poll_s=config.poll_s
                     )
                 )
-            _start_peer_workers(tasks, peer, home, process, active, stop)
+            _start_peer_workers(tasks, peer, home, process, active, stop, operator=operator_relay)
             _ = await stop.wait()
             await listeners.aclose()
             for signal in wake.pending.values():
                 signal.set()
+
+
+def _local_operator_routes(
+    routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: OperatorRelay | None
+) -> RouteMap:
+    return routes.build(delivery, operator=None if relay is None else relay.forward)
 
 
 def _local_cluster_projection(
@@ -315,6 +324,39 @@ def _local_cluster_projection(
     )
 
 
+def _operator_relay(
+    process: OwnerProcess,
+    writes: OwnerLocalWrites,
+    trust: ClusterTrust,
+    peer: "_PeerWorker | None",
+    routes: LocalRoutes,
+) -> OperatorRelay | None:
+    config = process.config
+    if not config.operator_peer_grants:
+        return None
+    if peer is None or process.read_nonce is None:
+        raise ValueError(
+            "operator relay requires the enrolled peer listener and request randomness"
+        )
+    grants = load_operator_grants(
+        tuple(grant.evidence() for grant in config.operator_peer_grants), trust, node=config.node
+    )
+    if any(
+        grant.ingress == config.node and grant.audience not in peer.config.endpoints
+        for grant in grants
+    ):
+        raise ValueError("operator relay grant has no enrolled peer endpoint")
+    return OperatorRelay(
+        writes,
+        routes.apply_operator,
+        grants,
+        peer.exchange,
+        peer.sign,
+        process.read_nonce,
+        process.clock.now,
+    )
+
+
 def _start_peer_workers(
     tasks: asyncio.TaskGroup,
     peer: "_PeerWorker | None",
@@ -322,11 +364,15 @@ def _start_peer_workers(
     process: OwnerProcess,
     active: set[UUID],
     stop: asyncio.Event,
+    *,
+    operator: OperatorRelay | None,
 ) -> None:
     if peer is None:
         return
     poll_s = process.config.poll_s
-    _ = tasks.create_task(_serve_peer_listener(peer, home, process.image, stop, poll_s=poll_s))
+    _ = tasks.create_task(
+        _serve_peer_listener(peer, home, process.image, stop, poll_s=poll_s, operator=operator)
+    )
     for agent in active:
         _ = tasks.create_task(_run_outbox(peer, agent, stop, poll_s=poll_s))
     if peer.machine is not None and process.config.machine_schedules is not None:
@@ -475,6 +521,7 @@ class _PeerWorker:
     delivery: AgentMessageDelivery
     exchange: AgentMessagePeerExchange
     config: PeerConfig
+    sign: Callable[[bytes], bytes]
     machine: MachineSchedulePeer | None
     cluster_read: ClusterReadPeer | None = None
 
@@ -509,7 +556,7 @@ async def _start_peer(
     reads = None
     if cluster_read is not None and nonce is not None:
         reads = cluster_read_peer(cluster_read, exchange, signer.sign, nonce)
-    return _PeerWorker(delivery, exchange, peer, machine, reads)
+    return _PeerWorker(delivery, exchange, peer, signer.sign, machine, reads)
 
 
 async def _serve_peer_listener(
@@ -519,6 +566,7 @@ async def _serve_peer_listener(
     stop: asyncio.Event,
     *,
     poll_s: float,
+    operator: OperatorRelay | None,
 ) -> None:
     peer_route = ("POST", AGENT_MESSAGE_PEER_PATH)
     handler = agent_message_peer_route(
@@ -532,6 +580,10 @@ async def _serve_peer_listener(
         read_route = ("POST", CLUSTER_READ_PEER_PATH)
         routes[read_route] = peer.cluster_read.route
         limits[read_route] = MAX_CLUSTER_READ_REQUEST_BYTES
+    if operator is not None:
+        operator_route = ("POST", OPERATOR_PEER_PATH)
+        routes[operator_route] = operator.receive
+        limits[operator_route] = MAX_OPERATOR_REQUEST
     waiting_for_interface = False
     while not stop.is_set():
         try:

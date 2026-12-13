@@ -114,6 +114,7 @@ from .owner_outbox import (
     settle_attempt,
     validate_publication_read_result,
 )
+from .owner_turn_types import OwnerScopeCheck
 
 
 @dataclass(frozen=True, slots=True)
@@ -466,23 +467,21 @@ class OwnerLocalWrites:
         self.waker.wake(request.agent)
         return result
 
-    def peer_schedule_receipt(
+    def peer_inbound_receipt(
         self,
         request: InboundRequest,
         *,
         commit: bool,
         authorize: Callable[[ClusterTrust, PlacementPrefix], None],
     ) -> DeliveryResult | None:
-        with self.local_turn_transaction(request.agent, write=commit) as (conn, state):
-            authorize(self._read_trust(), state.placement)
+        transaction = self.local_turn_transaction(request.agent, write=commit, authorize=authorize)
+        with transaction as (conn, _):
             if not commit:
                 receipt = read_receipt(
                     conn, request.agent, request.principal, request.operation_key
                 )
                 if receipt is not None and receipt.digest != request_digest(request):
-                    raise OperationKeyConflictError(
-                        "machine schedule receipt has different content"
-                    )
+                    raise OperationKeyConflictError("peer request receipt has different content")
                 return None if receipt is None else DeliveryResult(receipt, inserted=False)
             result = self._accept(conn, request, target=request.agent)
         self.waker.wake(request.agent)
@@ -537,14 +536,11 @@ class OwnerLocalWrites:
 
     @contextmanager
     def local_turn_transaction(
-        self, agent: UUID, *, write: bool
+        self, agent: UUID, *, write: bool, authorize: OwnerScopeCheck | None = None
     ) -> Generator[tuple[Connection, AuthorityState]]:
         database = self._agent_database(agent)
         with self.node.commit_gate:
-            with read_transaction(
-                self.node.node_database, timeout_s=self.node.timeout_s
-            ) as node_db:
-                _ = self._committed_trust(node_db)
+            trust = self._snapshot_trust()
             if not database.is_file():
                 raise NotCurrentOwnerError(f"no committed local placement for agent {agent}")
             transaction = (
@@ -555,6 +551,8 @@ class OwnerLocalWrites:
             with transaction as conn:
                 state = self._authority(agent).read(conn)
                 self._require_local_head(state)
+                if authorize is not None:
+                    authorize(trust, state.placement)
                 yield conn, state
 
     @contextmanager
@@ -563,10 +561,7 @@ class OwnerLocalWrites:
     ) -> Generator[tuple[Connection, Path, tuple[PlacementLink, ...]]]:
         database = self._agent_database(agent)
         with self.node.commit_gate:
-            with read_transaction(
-                self.node.node_database, timeout_s=self.node.timeout_s
-            ) as node_db:
-                _ = self._committed_trust(node_db)
+            _ = self._snapshot_trust()
             if not database.is_file():
                 raise NotCurrentOwnerError(f"no committed placement for agent {agent}")
             with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
@@ -729,6 +724,10 @@ class OwnerLocalWrites:
 
     def _read_trust(self) -> ClusterTrust:
         with self._transaction(self.node.node_database) as conn:
+            return self._committed_trust(conn)
+
+    def _snapshot_trust(self) -> ClusterTrust:
+        with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
             return self._committed_trust(conn)
 
     def _committed_trust(self, conn: Connection) -> ClusterTrust:

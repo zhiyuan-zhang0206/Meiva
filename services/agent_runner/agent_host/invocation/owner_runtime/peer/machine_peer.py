@@ -64,7 +64,7 @@ class MachineSchedulePeer:
         def authorize(trust: ClusterTrust, target: PlacementPrefix) -> None:
             _ = authenticate_machine_schedule(trust, packet, grant, node=node, target=target)
 
-        result = self.writes.peer_schedule_receipt(
+        result = self.writes.peer_inbound_receipt(
             request.inbound(grant),
             commit=packet.envelope.action == MACHINE_SUBMIT,
             authorize=authorize,

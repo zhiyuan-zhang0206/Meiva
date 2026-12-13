@@ -30,20 +30,27 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.external.owner_agy_background import (
     OwnerAgyBackground,
 )
-from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_local import (
+    OwnerLocalWrites,
+)
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnExecutor,
     OwnerTurnGenerationMismatchError,
     OwnerTurnNotFoundError,
 )
-from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnRecord
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerScopeCheck,
+    OwnerTurnRecord,
+)
 
 from .config import InboxID, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history
+from .peer.operator_wire import OperatorAction
 
 _log = logging.getLogger(__name__)
 type JSONAnswer = tuple[int, bytes, str]
 type RouteMap = dict[tuple[str, str], RouteHandler]
+type OperatorForward = Callable[[OperatorAction, UUID, bytes], Awaitable[JSONAnswer | None]]
 
 
 class _Submit(StrictJSON):
@@ -148,13 +155,19 @@ class LocalRoutes:
     agy_background: OwnerAgyBackground | None = None
     aliases: LegacyAgentAliases | None = None
 
-    def build(self, delivery: AgentMessageDelivery | None) -> RouteMap:
+    def build(
+        self, delivery: AgentMessageDelivery | None, *, operator: OperatorForward | None = None
+    ) -> RouteMap:
         routes = {
-            ("POST", "/owner-local/inbox"): _errors(self.submit),
+            ("POST", "/owner-local/inbox"): self._routed("send", _Submit, self.submit, operator),
             ("POST", "/owner-local/turns"): _errors(self.read_turn),
-            ("POST", "/owner-local/cancel"): _errors(self.cancel_turn),
+            ("POST", "/owner-local/cancel"): self._routed(
+                "cancel", _CancelTurn, self.cancel_turn, operator
+            ),
             ("POST", "/owner-local/roster"): _errors(self.read_roster),
-            ("POST", "/owner-local/timeline"): _errors(self.read_timeline),
+            ("POST", "/owner-local/timeline"): self._routed(
+                "timeline", _Timeline, self.read_timeline, operator
+            ),
             ("POST", "/owner-local/history"): _errors(self.read_history),
             ("POST", "/owner-local/background"): _errors(self.read_background),
             ("POST", "/owner-local/resolve-alias"): _errors(self.resolve_alias),
@@ -167,6 +180,53 @@ class LocalRoutes:
             routes["POST", "/owner-local/send"] = _errors(send)
         return routes
 
+    def _routed(
+        self,
+        action: OperatorAction,
+        model: type[_Submit | _CancelTurn | _Timeline],
+        local: RouteHandler,
+        operator: OperatorForward | None,
+    ) -> RouteHandler:
+        if operator is None:
+            return _errors(local)
+
+        async def call(body: bytes) -> JSONAnswer:
+            request = model.model_validate_json(body)
+            result = await operator(
+                action, parse_agent_uuid(request.agent), request.model_dump_json().encode()
+            )
+            return await local(body) if result is None else result
+
+        return _errors(call)
+
+    async def apply_operator(
+        self,
+        action: OperatorAction,
+        agent: UUID,
+        generation: int,
+        body: bytes,
+        authorize: OwnerScopeCheck,
+    ) -> JSONAnswer:
+        async def call(raw: bytes) -> JSONAnswer:
+            if action == "send":
+                message = _Submit.model_validate_json(raw)
+                if message.agent != agent:
+                    raise ValueError("operator input targets a different Agent")
+                return await self._commit_message(
+                    message, generation=generation, authorize=authorize
+                )
+            if action == "cancel":
+                query = _CancelTurn.model_validate_json(raw)
+                if query.agent != agent or query.generation != generation:
+                    raise OwnerTurnGenerationMismatchError("operator cancellation scope changed")
+                return self._commit_cancel(query, authorize=authorize)
+            timeline = _Timeline.model_validate_json(raw)
+            if timeline.agent != agent:
+                raise ValueError("operator timeline targets a different Agent")
+            return await self._query_timeline(timeline, authorize=authorize)
+
+        return await _errors(call)(body)
+
     def require_agent(self, raw: UUID) -> UUID:
         agent = parse_agent_uuid(raw)
         if agent not in self.agents:
@@ -174,22 +234,33 @@ class LocalRoutes:
         return agent
 
     async def submit(self, body: bytes) -> JSONAnswer:
-        message = _Submit.model_validate_json(body)
+        return await self._commit_message(_Submit.model_validate_json(body))
+
+    async def _commit_message(
+        self,
+        message: _Submit,
+        *,
+        generation: int | None = None,
+        authorize: OwnerScopeCheck | None = None,
+    ) -> JSONAnswer:
         agent = self.require_agent(message.agent)
         operation_key = OperationKey(message.operation_key)
 
         def commit() -> dict[str, object]:
-            _, placement, _ = self.writes.read_route_snapshot(agent)
-            result = self.writes.accept(
-                InboundRequest(
-                    agent,
-                    placement.generation,
-                    self.local_principal,
-                    operation_key,
-                    "chat",
-                    message.content,
-                )
+            current = generation
+            if current is None:
+                _, placement, _ = self.writes.read_route_snapshot(agent)
+                current = placement.generation
+            request = InboundRequest(
+                agent, current, self.local_principal, operation_key, "chat", message.content
             )
+            result = (
+                self.writes.accept(request)
+                if authorize is None
+                else self.writes.peer_inbound_receipt(request, commit=True, authorize=authorize)
+            )
+            if result is None:
+                raise NotCurrentOwnerError("operator send returned no committed receipt")
             return {**_receipt(result.receipt), "inserted": result.inserted}
 
         return _json(200, await asyncio.to_thread(commit))
@@ -205,9 +276,15 @@ class LocalRoutes:
         return _json(status, response)
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:
-        query = _CancelTurn.model_validate_json(body)
+        return self._commit_cancel(_CancelTurn.model_validate_json(body))
+
+    def _commit_cancel(
+        self, query: _CancelTurn, *, authorize: OwnerScopeCheck | None = None
+    ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
-        record = self.turns.request_cancel(agent, int(query.inbox_id), generation=query.generation)
+        record = self.turns.request_cancel(
+            agent, int(query.inbox_id), generation=query.generation, authorize=authorize
+        )
         return _json(
             200,
             {
@@ -255,10 +332,18 @@ class LocalRoutes:
         return _json(200, {"agent": str(agent)})
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
-        query = _Timeline.model_validate_json(body)
+        return await self._query_timeline(_Timeline.model_validate_json(body))
+
+    async def _query_timeline(
+        self, query: _Timeline, *, authorize: OwnerScopeCheck | None = None
+    ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
         page = await asyncio.to_thread(
-            self.turns.read_page, agent, after_id=query.after_id, limit=query.limit + 1
+            self.turns.read_page,
+            agent,
+            after_id=query.after_id,
+            limit=query.limit + 1,
+            authorize=authorize,
         )
         entries: list[dict[str, object]] = []
         for turn, fact in page[: query.limit]:

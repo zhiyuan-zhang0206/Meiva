@@ -369,6 +369,30 @@ bodies, the secret environment, and provider credentials stay in owner custody.
 An unavailable, stale, or conflicting source causes the whole SDK read to
 report cluster unavailability.
 
+### Live operator relay between owner Nodes
+
+An existing Node gateway operator can use the same inbox, timeline and turn
+cancellation paths from an enrolled ingress Node. Install the same reviewed
+`operator_peer_grants` signed document on the ingress and destination, and configure
+the destination's endpoint on the ingress. The operator-signed payload domain is
+`meiva.operator-peer-grant.v1`. Each grant identifies the cluster, ingress,
+audience, Agent UUID, placement generation and the permitted actions. Enable
+`timeline`, `send` and `cancel` independently. An empty grant list leaves the
+local endpoints and their authorization unchanged.
+
+Each request carries the committed membership revision, signed placement head,
+request time and nonce. The destination checks the grant and current placement
+in the owner database transaction. A relayed send uses the same
+`operator:<cluster>` principal and operation key as a local operator send. The
+destination signs the exact receipt, bound to the specific attempt. A remote
+failure returns an unconfirmed outcome. The ingress issues at most one attempt,
+without writing locally. An operator can retry the same operation key and content
+to retrieve an earlier committed receipt.
+
+Cancellation remains tied to the exact destination turn and generation. Timeline
+reads come from the current execution owner. A frozen Chat or directory identity
+adds no operator relay or execution grant.
+
 ## Imported legacy Agent numbers
 
 Run the [offline authority conversion](../../../../../docs/future/runner-local-authority.md)

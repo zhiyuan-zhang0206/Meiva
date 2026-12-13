@@ -4,3 +4,4 @@
 "test_node_frozen_chat_peer.py" = ["node_fixture.py", "frozen_chat_peer_fixture.py"]
 "frozen_context_fixture.py" = ["frozen_chat_peer_fixture.py"]
 "test_node_frozen_context.py" = ["node_fixture.py", "frozen_chat_peer_fixture.py", "frozen_context_fixture.py"]
+"test_node_operator_relay_process.py" = ["node_fixture.py"]

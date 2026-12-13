@@ -1,8 +1,9 @@
-exports = ["cluster_read.py", "machine_peer.py", "machine_peer_wire.py", "read_floor.py"]
+exports = ["cluster_read.py", "machine_peer.py", "machine_peer_wire.py", "operator_relay.py", "operator_wire.py", "read_floor.py"]
 
 [uses]
 "cluster_read.py" = ["read_floor.py"]
 "machine_peer.py" = ["machine_peer_wire.py"]
+"operator_relay.py" = ["operator_wire.py"]
 
 [purity]
 "__init__.py" = "strict"

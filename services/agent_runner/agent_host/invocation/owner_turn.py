@@ -14,7 +14,9 @@ from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
 from base.agents.inbox.sqlite_store import OwnerInboundFact, read_inbound_fact, read_inbound_facts
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
-from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_local import (
+    OwnerLocalWrites,
+)
 from services.agent_runner.agent_host.invocation.owner_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
     ensure_turn_schema,
@@ -30,6 +32,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     settle_turn,
 )
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerScopeCheck,
     OwnerTurnFailure,
     OwnerTurnInput,
     OwnerTurnNotSubmittedError,
@@ -120,8 +123,18 @@ class OwnerTurnExecutor:
             terminal = replace(running, status=OwnerTurnStatus.COMPLETED, result=result)
         return terminal
 
-    def request_cancel(self, agent: UUID, inbox_id: int, *, generation: int) -> OwnerTurnRecord:
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+    def request_cancel(
+        self,
+        agent: UUID,
+        inbox_id: int,
+        *,
+        generation: int,
+        authorize: OwnerScopeCheck | None = None,
+    ) -> OwnerTurnRecord:
+        with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
+            conn,
+            state,
+        ):
             if not state.writable:
                 raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
             record = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
@@ -206,7 +219,12 @@ class OwnerTurnExecutor:
         return await self._reply(agent, self.read(agent, inbox_id))
 
     def read_page(
-        self, agent: UUID, *, after_id: int = 0, limit: int
+        self,
+        agent: UUID,
+        *,
+        after_id: int = 0,
+        limit: int,
+        authorize: OwnerScopeCheck | None = None,
     ) -> tuple[tuple[OwnerTurnRecord | None, OwnerInboundFact], ...]:
         if (
             type(after_id) is not int
@@ -215,7 +233,10 @@ class OwnerTurnExecutor:
             or not 0 < limit <= _INBOX_PAGE_SIZE
         ):
             raise ValueError("invalid owner turn page")
-        with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            conn,
+            state,
+        ):
             facts = read_inbound_facts(conn, agent, after_id=after_id, limit=limit)
             exists = has_turn_schema(conn)
             return tuple(

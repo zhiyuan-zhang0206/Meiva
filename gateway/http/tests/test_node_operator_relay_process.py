@@ -1,0 +1,298 @@
+import asyncio
+import json
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from pathlib import Path
+from typing import cast
+
+import httpx
+from pydantic import JsonValue, TypeAdapter
+
+from base.cluster.authority.peer_contract.tests.signing import (
+    AGENT,
+    CLUSTER,
+    KEYS,
+    signed_membership,
+    signed_origin,
+    verify_document,
+)
+from base.cluster.authority.peer_contract.trust import PeerRequest, body_digest, canonical_json
+from base.db.sqlite.write import read_transaction
+from base.host.boundary.untyped import object_of
+from gateway.http.tests.node_fixture import (
+    GATEWAY_TOKEN,
+    configure_node,
+    get_when,
+    serve_fixture,
+    start_gateway,
+    start_owner,
+)
+
+_AGENT_ROUTE = f"/api/node/agents/{AGENT}"
+_VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
+_ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
+_LOST_KEY = "operator-relay-lost-ack"
+
+
+def _configs(
+    source: Path,
+    target: Path,
+    source_port: int,
+    target_port: int,
+    source_peer: int,
+    target_peer: int,
+    proxy_port: int,
+) -> tuple[Path, Path]:
+    scope = canonical_json(
+        {
+            "domain": "meiva.operator-peer-grant.v1",
+            "cluster": CLUSTER,
+            "ingress": "air",
+            "audience": "mini",
+            "agent": str(AGENT),
+            "generation": 0,
+            "actions": ["timeline", "send", "cancel"],
+        }
+    )
+    grant: JsonValue = {
+        "payload": scope.decode(),
+        "signature": KEYS["operator"].sign(scope).hex(),
+    }
+    origin_config = configure_node(source, source_port)
+    owner_config = configure_node(target, target_port)
+    for home, path, node, peer, endpoints in (
+        (source, origin_config, "air", source_peer, {"mini": f"http://127.0.0.1:{proxy_port}"}),
+        (target, owner_config, "mini", target_peer, {}),
+    ):
+        keyfile = home / "node-key"
+        _ = keyfile.write_text(KEYS[node].private_bytes_raw().hex())
+        keyfile.chmod(0o600)
+        config = _VALUES.validate_json(path.read_bytes())
+        config["node"] = node
+        config["peer"] = {
+            "host": "127.0.0.1",
+            "port": peer,
+            "node_key_file": str(keyfile),
+            "endpoints": dict[str, JsonValue](endpoints),
+        }
+        config["operator_peer_grants"] = [grant]
+        if node == "air":
+            (fixture,) = _ROWS.validate_python(config["agents"])
+            config["routes"] = [{"agent": str(AGENT), "placement": fixture["placement"]}]
+            config["agents"] = []
+        _ = path.write_text(json.dumps(config), encoding="utf-8")
+    return origin_config, owner_config
+
+
+async def _send(client: httpx.AsyncClient, key: str, content: str) -> httpx.Response:
+    return await client.post(
+        f"{_AGENT_ROUTE}/inbox", json={"operation_key": key, "content": content}
+    )
+
+
+def _timeline(response: httpx.Response) -> list[dict[str, JsonValue]]:
+    assert response.status_code == 200, response.text
+    return _ROWS.validate_python(_VALUES.validate_json(response.content)["entries"])
+
+
+class _FaultProxy:
+    def __init__(self, owner_peer: int) -> None:
+        self.lost_attempts = 0
+        self.downstream = httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{owner_peer}", trust_env=False
+        )
+
+    async def receive(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            head = await reader.readuntil(b"\r\n\r\n")
+            method, route, _ = head.split(b"\r\n", 1)[0].decode().split()
+            length = next(
+                int(line.split(b":", 1)[1])
+                for line in head.split(b"\r\n")
+                if line.lower().startswith(b"content-length:")
+            )
+            body = await reader.readexactly(length)
+            response = await self.downstream.request(method, route, content=body)
+            if _LOST_KEY.encode() in body:
+                self.lost_attempts += 1
+                if self.lost_attempts == 1:
+                    assert response.status_code == 200
+                    return
+            writer.write(
+                f"HTTP/1.1 {response.status_code} Relayed\r\n"
+                f"Content-Length: {len(response.content)}\r\n"
+                "Content-Type: application/json\r\nConnection: close\r\n\r\n".encode()
+                + response.content
+            )
+            await writer.drain()
+        except httpx.ConnectError:
+            writer.write(b"HTTP/1.1 503 Offline\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+
+async def _verify_peer_denials(peer: httpx.AsyncClient) -> None:
+    membership = verify_document(signed_membership()).revision
+    origin = signed_origin()
+    now = datetime.now(UTC)
+    for sender, audience, head, at in (
+        ("mba", "mini", origin.digest(), now),
+        ("air", "mba", origin.digest(), now),
+        ("air", "mini", "f" * 64, now),
+        ("air", "mini", origin.digest(), now - timedelta(minutes=2)),
+    ):
+        body = canonical_json(
+            {
+                "action": "send",
+                "membership_version": membership.version,
+                "membership_digest": membership.digest,
+                "nonce": "1" * 64,
+                "issued_at": at.isoformat().replace("+00:00", "Z"),
+                "head": head,
+                "values": {
+                    "agent": str(AGENT),
+                    "content": "outside the authorized fixture scope",
+                    "operation_key": "must-never-commit",
+                },
+            }
+        )
+        unsigned = PeerRequest(
+            CLUSTER, sender, audience, AGENT, 0, "operator.call", body_digest(body), b""
+        )
+        envelope = replace(unsigned, signature=KEYS[sender].sign(unsigned.signing_bytes()))
+        response = await peer.post(
+            "/owner-local/operator-peer",
+            content=canonical_json(
+                {
+                    "envelope": envelope.signing_bytes().decode(),
+                    "signature": envelope.signature.hex(),
+                    "body": body.decode(),
+                }
+            ),
+        )
+        assert response.status_code == 403, response.text
+
+
+async def _verify_default_off(source: Path, origin: Path, client: httpx.AsyncClient) -> None:
+    config = _VALUES.validate_json(origin.read_bytes())
+    _ = config.pop("operator_peer_grants")
+    inactive = source / "operator-disabled.json"
+    _ = inactive.write_text(json.dumps(config))
+    async with serve_fixture(source, "disabled.log", partial(start_owner, source, inactive)):
+        _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
+        assert (await _send(client, "not-granted", "must be refused")).status_code == 404
+        assert (await client.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
+
+
+async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
+    posted = await _send(client, "operator-relay-cancel", "wait")
+    assert posted.status_code == 200
+    inbox_id = _VALUES.validate_json(posted.content)["inbox_id"]
+    _ = await get_when(
+        client,
+        timeline,
+        lambda r: any(
+            entry["inbox_id"] == inbox_id and entry["status"] == "running" for entry in _timeline(r)
+        ),
+    )
+    stop = f"{_AGENT_ROUTE}/turns/{inbox_id}/cancel"
+    assert (await client.post(stop, json={"generation": 1})).status_code == 409
+    cancelled = await client.post(stop, json={"generation": 0})
+    assert cancelled.status_code == 200, cancelled.text
+    assert _VALUES.validate_json(cancelled.content)["cancel_requested"] is True
+
+
+async def _assert_lost_ack(client: httpx.AsyncClient, timeline: str, proxy: _FaultProxy) -> None:
+    _ = await get_when(client, timeline, lambda r: r.status_code == 200)
+    dropped = await _send(client, _LOST_KEY, "delivered once")
+    assert dropped.status_code == 503
+    _ = await get_when(
+        client,
+        timeline,
+        lambda r: any(
+            e["status"] == "completed" and e["input"] == "delivered once" for e in _timeline(r)
+        ),
+    )
+    assert proxy.lost_attempts == 1
+    await _verify_peer_denials(proxy.downstream)
+    assert len(_timeline(await client.get(timeline))) == 1
+
+
+async def _assert_explicit_replay(
+    client: httpx.AsyncClient, timeline: str, proxy: _FaultProxy
+) -> None:
+    _ = await get_when(client, timeline, lambda r: r.status_code == 200)
+    assert proxy.lost_attempts == 1
+    replayed = await _send(client, _LOST_KEY, "delivered once")
+    assert replayed.status_code == 200
+    receipt = _VALUES.validate_json(replayed.content)
+    assert receipt["inserted"] is False and proxy.lost_attempts == 2
+    assert len(_timeline(await client.get(timeline))) == 1
+    assert (await _send(client, _LOST_KEY, "different")).status_code == 409
+
+    await _verify_cancel(client, timeline)
+
+
+async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
+    source.mkdir()
+    target.mkdir()
+    origin_port, owner_port, origin_peer, owner_peer, proxy_port, gateway_port = tuple(
+        unused_tcp_port_factory() for _ in range(6)
+    )
+    origin, owner = _configs(
+        source, target, origin_port, owner_port, origin_peer, owner_peer, proxy_port
+    )
+    proxy = _FaultProxy(owner_peer)
+    relay = await asyncio.start_server(proxy.receive, "127.0.0.1", proxy_port)
+    receiver = partial(start_owner, target, owner)
+    ingress = partial(start_owner, source, origin)
+    timeline = f"{_AGENT_ROUTE}/timeline"
+    async with (
+        relay,
+        proxy.downstream,
+        serve_fixture(
+            source, "gateway.log", partial(start_gateway, source, gateway_port, origin_port)
+        ),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            trust_env=False,
+            timeout=10,
+        ) as client,
+    ):
+        await _verify_default_off(source, origin, client)
+        async with serve_fixture(source, "ingress.log", ingress):
+            _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
+            assert (await _send(client, "offline-before-start", "not delivered")).status_code == 503
+            assert (await client.get(timeline)).status_code == 503
+
+        async with (
+            serve_fixture(target, "owner.log", receiver),
+            serve_fixture(source, "ingress.log", ingress),
+        ):
+            await _assert_lost_ack(client, timeline, proxy)
+
+        async with serve_fixture(target, "owner.log", receiver):
+            assert proxy.lost_attempts == 1
+            async with serve_fixture(source, "ingress.log", ingress):
+                await _assert_explicit_replay(client, timeline, proxy)
+
+    for origin_dir, expected in ((source, False), (target, True)):
+        db = origin_dir / "state" / "agents" / str(AGENT) / "agent.db"
+        with read_transaction(db, timeout_s=3) as conn:
+            table = object_of(
+                conn.execute("SELECT 1 FROM sqlite_schema WHERE name='owner_inbox'").fetchone
+            )
+            assert (table is not None) == expected
+            if expected:
+                (count,) = cast(
+                    tuple[int], conn.execute("SELECT count(*) FROM owner_inbox").fetchone()
+                )
+                assert count == 2

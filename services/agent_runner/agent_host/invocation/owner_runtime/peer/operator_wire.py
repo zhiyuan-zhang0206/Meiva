@@ -1,0 +1,214 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Annotated, Literal
+
+from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
+
+from base.cluster.authority.peer_contract.placement import PlacementPrefix
+from base.cluster.authority.peer_contract.trust import (
+    ClusterTrust,
+    PeerContractError,
+    authenticate_peer,
+    canonical_json,
+    check_signature,
+)
+from base.cluster.authority.peer_contract.wire import decode_peer_request
+from services.agent_runner.agent_host.invocation.agent_message_wire import (
+    AgentMessagePacket,
+    AgentMessageScope,
+    signed_message_packet,
+)
+
+OPERATOR_CALL = "operator.call"
+OPERATOR_REPLY = "operator.reply"
+OPERATOR_PEER_PATH = "/owner-local/operator-peer"
+MAX_OPERATOR_REQUEST = 64 << 10
+MAX_OPERATOR_REPLY = 8 << 20
+_MAX_REQUEST_AGE = timedelta(seconds=30)
+_MAX_FUTURE_SKEW = timedelta(seconds=5)
+
+type OperatorAction = Literal["timeline", "send", "cancel"]
+type NodeID = Annotated[str, Field(min_length=1, max_length=128)]
+type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+type Generation = Annotated[int, Field(ge=0, le=2**63 - 1)]
+type ReplyStatus = Literal[200, 400, 404, 409, 503]
+
+
+class _Wire(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, hide_input_in_errors=True)
+
+    def wire(self) -> bytes:
+        return canonical_json(self.model_dump(mode="json"))
+
+
+class OperatorPeerGrant(_Wire):
+    domain: Literal["meiva.operator-peer-grant.v1"]
+    cluster: NodeID
+    ingress: NodeID
+    audience: NodeID
+    agent: UUID7
+    generation: Generation
+    actions: Annotated[tuple[OperatorAction, ...], Field(min_length=1, max_length=3)]
+
+    @model_validator(mode="after")
+    def validate_scope(self) -> "OperatorPeerGrant":
+        if self.ingress == self.audience or len(set(self.actions)) != len(self.actions):
+            raise ValueError("operator relay grant requires distinct nodes and unique actions")
+        return self
+
+
+def verify_operator_grant(
+    trust: ClusterTrust, payload: bytes, signature: bytes
+) -> OperatorPeerGrant:
+    check_signature(trust.verify, trust.operator_key, payload, signature)
+    grant = OperatorPeerGrant.model_validate_json(payload)
+    if payload != grant.wire() or grant.cluster != trust.cluster_id:
+        raise PeerContractError("operator relay grant is outside the committed cluster")
+    _ = trust.require_active(grant.ingress)
+    _ = trust.require_active(grant.audience)
+    return grant
+
+
+class OperatorCall(_Wire):
+    action: OperatorAction
+    membership_version: Generation
+    membership_digest: Digest
+    nonce: Digest
+    issued_at: AwareDatetime
+    head: Digest
+    values: dict[str, JsonValue]
+
+
+class OperatorReply(_Wire):
+    attempt: Digest
+    status: ReplyStatus
+    values: dict[str, JsonValue]
+
+
+class _Packet(_Wire):
+    envelope: str
+    signature: Annotated[str, Field(pattern=r"^[0-9a-f]{128}$")]
+    body: str
+
+
+def encode_operator_packet(packet: AgentMessagePacket) -> bytes:
+    if packet.placement:
+        raise PeerContractError("operator relay does not carry replacement placement")
+    return _Packet(
+        envelope=packet.envelope.signing_bytes().decode(),
+        signature=packet.envelope.signature.hex(),
+        body=packet.body.decode(),
+    ).wire()
+
+
+def decode_operator_packet(raw: bytes) -> AgentMessagePacket:
+    packet = _Packet.model_validate_json(raw)
+    if packet.wire() != raw:
+        raise PeerContractError("operator relay packet is not canonical")
+    return AgentMessagePacket(
+        decode_peer_request(packet.envelope.encode(), bytes.fromhex(packet.signature)),
+        packet.body.encode(),
+    )
+
+
+def require_operator_scope(
+    grant: OperatorPeerGrant,
+    target: PlacementPrefix,
+    action: OperatorAction,
+) -> None:
+    if action not in grant.actions or (
+        target.cluster_id,
+        target.agent,
+        target.owner_node,
+        target.generation,
+    ) != (grant.cluster, grant.agent, grant.audience, grant.generation):
+        raise PeerContractError("operator relay requires the granted current Agent placement")
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorAttempt:
+    grant: OperatorPeerGrant
+    packet: AgentMessagePacket
+
+    def answer(self, trust: ClusterTrust, reply: AgentMessagePacket) -> OperatorReply:
+        grant = self.grant
+        peer = authenticate_peer(
+            trust,
+            reply.envelope,
+            audience_node=grant.ingress,
+            action=OPERATOR_REPLY,
+            body=reply.body,
+        )
+        result = OperatorReply.model_validate_json(peer.body)
+        call = OperatorCall.model_validate_json(self.packet.body)
+        if (
+            reply.placement
+            or (peer.node_id, peer.agent, peer.generation)
+            != (grant.audience, grant.agent, grant.generation)
+            or (peer.membership.version, peer.membership.digest)
+            != (call.membership_version, call.membership_digest)
+            or result.attempt != self.packet.attempt_digest
+            or result.wire() != peer.body
+        ):
+            raise PeerContractError("operator relay reply does not match the attempted delivery")
+        return result
+
+
+def operator_attempt(
+    grant: OperatorPeerGrant,
+    target: PlacementPrefix,
+    trust: ClusterTrust,
+    action: OperatorAction,
+    values: dict[str, JsonValue],
+    nonce: str,
+    now: datetime,
+    sign: Callable[[bytes], bytes],
+) -> OperatorAttempt:
+    require_operator_scope(grant, target, action)
+    call = OperatorCall(
+        action=action,
+        membership_version=trust.revision.version,
+        membership_digest=trust.revision.digest,
+        nonce=nonce,
+        issued_at=now,
+        head=target.digests[-1],
+        values=values,
+    )
+    packet = signed_message_packet(
+        sign,
+        AgentMessageScope(
+            grant.cluster, grant.ingress, grant.audience, grant.agent, grant.generation
+        ),
+        action=OPERATOR_CALL,
+        body=call.wire(),
+    )
+    return OperatorAttempt(grant, packet)
+
+
+def accept_operator_call(
+    trust: ClusterTrust,
+    grant: OperatorPeerGrant,
+    target: PlacementPrefix,
+    packet: AgentMessagePacket,
+    *,
+    node: str,
+    now: datetime,
+) -> OperatorCall:
+    peer = authenticate_peer(
+        trust, packet.envelope, audience_node=node, action=OPERATOR_CALL, body=packet.body
+    )
+    call = OperatorCall.model_validate_json(peer.body)
+    require_operator_scope(grant, target, call.action)
+    if (
+        packet.placement
+        or (peer.node_id, peer.audience_node, peer.agent, peer.generation)
+        != (grant.ingress, grant.audience, grant.agent, grant.generation)
+        or (peer.membership.version, peer.membership.digest)
+        != (call.membership_version, call.membership_digest)
+        or call.head != target.digests[-1]
+        or not -_MAX_FUTURE_SKEW <= now - call.issued_at <= _MAX_REQUEST_AGE
+        or call.wire() != peer.body
+    ):
+        raise PeerContractError("operator relay request does not match its granted placement")
+    return call
