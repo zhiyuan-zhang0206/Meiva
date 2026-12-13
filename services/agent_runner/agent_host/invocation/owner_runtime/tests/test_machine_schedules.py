@@ -357,7 +357,7 @@ def _configure_wake_target(home: Path) -> None:
 
 def test_machine_wake_delivers_once_and_holds_unproved_legacy_claim(tmp_path: Path) -> None:
     home, work = tmp_path / "home", tmp_path / "original-schedules"
-    slot = datetime.now(UTC) - timedelta(minutes=3)
+    slot = _DUE_SLOT
     due, held = OccurrenceKey("11", slot), OccurrenceKey("12", slot)
     definitions = tuple(
         _definition(work, sid, slot, "at").model_copy(
