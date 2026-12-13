@@ -463,6 +463,8 @@ async def test_native_process_restart_keeps_unproved_work_fenced(tmp_path: Path)
     assert record.failure_reason is OwnerTurnFailure.DAEMON_RESTART
     assert record.status is OwnerTurnStatus.RECONCILIATION_REQUIRED
     assert _interrupt_outcome(cold, first) == (None, None)
+    with pytest.raises(ValueError, match="requires checkpoint reconciliation"):
+        _ = reopened.reconcile(AGENT, first, proven_outcome=OwnerTurnFailure.NOT_SUBMITTED)
     assert await reopened.run_next(AGENT) is None
     assert reopened.read(AGENT, later) is None
     assert (tmp_path / "synthetic-effect").read_text(encoding="utf-8") == "one invocation\n"

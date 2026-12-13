@@ -128,7 +128,8 @@ When the graph finishes before a requested stop takes effect, final settlement
 records `target_gone`. The existing stall guard can record a hard-unwind receipt
 without a final checkpoint. Recovery keeps a previously running claim without
 final settlement pending reconciliation and blocks later turns on that agent.
-Deferrals and SDK delivery require their own settlement support.
+An admitted Native claim requires checkpoint reconciliation before later work
+can run. Deferrals and SDK delivery require their own settlement support.
 
 `TurnCheckpoints` supplies a saver and an optional read scope to the same
 Native session that drives the Hosted graph. The Hosted PostgreSQL factory

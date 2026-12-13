@@ -15,6 +15,7 @@ from base.agents.inbox.sqlite_store import OwnerInboundFact, read_inbound_fact, 
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
     ensure_turn_schema,
     has_turn_schema,
@@ -173,6 +174,8 @@ class OwnerTurnExecutor:
             ):
                 raise LookupError("no unresolved owner turn matches the inbox cursor")
             _validate_claim(conn, agent, current, current_generation=state.placement.generation)
+            if has_native_admission(conn, inbox_id):
+                raise ValueError("An admitted Native turn requires checkpoint reconciliation")
             if proven_outcome is OwnerTurnFailure.NOT_SUBMITTED:
                 terminal = replace(
                     current, status=OwnerTurnStatus.FAILED, failure_reason=proven_outcome

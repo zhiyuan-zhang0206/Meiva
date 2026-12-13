@@ -18,6 +18,19 @@ from base.native_process.runtime_incarnation import (
 type OwnerNativeStopKind = Literal["interrupt", "stall"]
 
 
+def has_native_admission(conn: Connection, inbox_id: int) -> bool:
+    has_schema = object_of(
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_native_admissions'"
+        ).fetchone
+    ) == (1,)
+    return has_schema and object_of(
+        conn.execute(
+            "SELECT 1 FROM owner_native_admissions WHERE inbox_id = ?", (inbox_id,)
+        ).fetchone
+    ) == (1,)
+
+
 @dataclass(frozen=True, slots=True)
 class NativeStopJournal:
     incarnation: RuntimeIncarnation
