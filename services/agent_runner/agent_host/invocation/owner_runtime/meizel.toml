@@ -16,7 +16,7 @@ exports = ["__main__.py", "birth.py", "config.py"]
 "history_references.py" = ["config.py"]
 "routes.py" = ["config.py", "history.py", "interactions", "peer"]
 "schedules.py" = ["config.py", "machine_schedules.py", "owner_sdk.py", "peer", "schedule_wakes.py"]
-"tests" = ["__init__.py", "__main__.py", "birth.py", "cluster_read.py", "config.py", "owner_sdk.py", "peer", "provision.py"]
+"tests" = ["__init__.py", "__main__.py", "birth.py", "cluster_read.py", "config.py", "owner_sdk.py", "peer", "provider_settings.py", "provision.py"]
 
 [purity]
 "__init__.py" = "strict"

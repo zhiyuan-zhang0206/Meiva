@@ -354,7 +354,10 @@ def _agy(config: OwnerHarnessConfig, clock: SessionClock) -> AgySession:
     _ = environ.pop(OAUTH_TOKEN_ENV, None)
     environ["HOME"] = str(config.provider_home)
     settings = AntigravityConfig(
-        cwd=config.workspace, executable=(str(config.executable),), require_output_attribution=True
+        cwd=config.workspace,
+        executable=(str(config.executable),),
+        skip_permissions=config.harness_skip_permissions,
+        require_output_attribution=True,
     )
     if config.model is not None:
         settings = replace(

@@ -49,6 +49,7 @@ def harness_config(
         reasoning_effort=entry.reasoning_effort,
         sdk_disable=entry.sdk_disable,
         user_delivery_mode="prefix" if entry.user_delivery_mode == "prefix" else "naive",
+        harness_skip_permissions=config.harness_skip_permissions or entry.harness_skip_permissions,
         codex_workspace_tools=entry.codex_workspace_tools,
         managed_claude_credentials=managed_claude_credentials
         and entry.harness is Harness.CLAUDE_CODE,

@@ -111,12 +111,24 @@ for ordinary final replies. Existing profiles retain their established behavior
 when the field is absent. Prefix replies that ask to be hidden, or lack a valid
 display marker, remain in the provider record and have no public reply. This
 also applies to Antigravity background replies. A committed display choice
-survives an Owner restart. Claude uses normal provider approvals, and the
-Owner does not pass an approval-bypass flag.
+survives an Owner restart.
 
-A profile requesting SDK publication, external evaluation isolation, or
-approval bypass stays inactive while other profiles continue to start. SDK
-publication and questions need an Owner capability that supports them.
+`harness_skip_permissions` is an optional boolean on the Owner Node config
+and on each Agent entry, defaulting to `false`. Setting it at either level
+requests the external provider's native full-permission mode for the Agent's
+normal starts, resumes, and resident sessions. Managed births inherit the
+Node setting. This mode allows the provider's tools to act with the operating
+system permissions of the service account. Established Owner SDK grants,
+placement, and publication rules still apply. Native execution keeps its own
+policy.
+
+Antigravity uses its `--dangerously-skip-permissions` option. ACP requests
+that the provider delegates to the Owner still require a current ACP session,
+an active process and turn, and an exact configured tool and option.
+
+A profile requesting SDK publication or external evaluation isolation stays
+inactive while other profiles continue to start. SDK publication and questions
+need an Owner capability that supports them.
 
 ### Native prefix profile
 

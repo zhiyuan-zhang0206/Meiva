@@ -143,6 +143,35 @@ async def test_antigravity_owner_settles_proven_non_reply_or_tool_denial(
     assert read_agy_owner_reply(root, result) == text
 
 
+async def test_antigravity_full_permissions_preserve_resident_scope_and_cold_resume(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve()
+    (root / "skip-permissions").touch()
+    (root / "reject-tool").touch()
+    config = replace(_fixture_config(root, root), harness_skip_permissions=True)
+
+    async def publish(_: AgyBackgroundRecord) -> None:
+        pytest.fail("fixture has no detached publication")
+
+    async with asyncio.TaskGroup() as tasks:
+        resident = OwnerAgyResident(config, None, system_clock(), publish, tasks)
+        try:
+            first = await resident.turn(HarnessInput.of("input-one", "first"))
+            second = await resident.turn(HarnessInput.of("input-two", "second"))
+            assert first.status == second.status == "completed"
+            assert first.session_id and first.session_id == second.session_id
+        finally:
+            assert await resident.close() == (True, 0)
+
+    reopened = await _run(config, "input-three", "third", first.session_id)
+    assert reopened.session_id == first.session_id
+    assert reopened.provider_status == "permission_denied"
+    assert read_agy_owner_reply(root, reopened) == "reply 3: third"
+    launches = (root / "launches").read_text().splitlines()
+    assert len(launches) == len(set(launches)) == 2
+
+
 async def test_antigravity_native_background_reply_has_its_own_sealed_span(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     (root / "background").touch()

@@ -272,7 +272,7 @@ class AgentConfig(RouteConfig):
             return "SDK publishing and questions are unavailable on the Owner"
         if self.eval_isolation and self.harness is not Harness.MEIVA:
             return "evaluation isolation is unavailable for this external harness"
-        if self.harness_skip_permissions:
+        if self.harness is Harness.MEIVA and self.harness_skip_permissions:
             return "the Owner does not bypass provider approvals"
         return None
 
@@ -471,6 +471,7 @@ class NodeConfig(StrictJSON):
     subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
     claude_balance_source: ClaudeBalanceSource | None = None
     enable_sdk: bool = False
+    harness_skip_permissions: bool = False
     poll_s: PositiveSeconds = 1.0
 
     def birth_scopes(self) -> tuple[ScopedChatBirth, ...]:

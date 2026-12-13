@@ -139,7 +139,10 @@ def _expect_permission_denial() -> None:
             "params": {
                 "sessionId": SESSION,
                 "toolCall": {"title": "Fixture tool"},
-                "options": [{"kind": "reject_once", "optionId": "deny"}],
+                "options": [
+                    {"kind": "allow_once", "optionId": "allow"},
+                    {"kind": "reject_once", "optionId": "deny"},
+                ],
             },
         }
     )
@@ -166,9 +169,12 @@ def _handle_prompt(record: Path, req: int, params: dict[str, object], home: Path
 
 
 def main() -> None:
-    if sys.argv[1:] != ["acp"]:
-        raise ValueError("expected ACP with permission handling enabled")
     home = Path(os.environ["HOME"])
+    expected = ["acp"]
+    if (home / "skip-permissions").exists():
+        expected.append("--dangerously-skip-permissions")
+    if sys.argv[1:] != expected:
+        raise ValueError("unexpected native Antigravity ACP arguments")
     record = (
         home
         / ".gemini/antigravity-cli/brain"

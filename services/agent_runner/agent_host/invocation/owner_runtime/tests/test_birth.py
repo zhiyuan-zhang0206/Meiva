@@ -20,6 +20,7 @@ from base.agents.runtime_events.provider_binding import (
     staged_record_binding_batches,
 )
 from base.api_contracts.agent_contract import Harness
+from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
@@ -56,6 +57,9 @@ from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     SignedDocument,
     managed_profile_digest,
     read_config,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.provider_settings import (
+    harness_config,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.provision import provision
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
@@ -118,6 +122,39 @@ def _fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
 
 def _commit(path: Path, body: str) -> None:
     write_text_atomic(path, body, encoding="utf-8", mode=0o600, sync_parent=True)
+
+
+@pytest.mark.parametrize(
+    ("node_opt_in", "agent_opt_in", "expected"),
+    [(False, False, False), (True, False, True), (False, True, True)],
+)
+def test_external_provider_permissions_use_approved_node_or_agent_settings(
+    tmp_path: Path, node_opt_in: bool, agent_opt_in: bool, expected: bool
+) -> None:
+    request, agent = _fixture(tmp_path)
+    node = read_config(request.config, home=request.home)
+    assert node.harness_skip_permissions is False
+    configured = NodeConfig.model_validate(
+        {
+            **node.model_dump(),
+            "harness_skip_permissions": node_opt_in,
+            "agents": [
+                {
+                    **agent.model_dump(),
+                    "harness_skip_permissions": agent_opt_in,
+                    "sdk_disable": ("agents",),
+                }
+            ],
+        }
+    )
+    entry = configured.agents[0]
+    assert entry.unavailable_policy() is None
+    assert entry.model_copy(update={"eval_isolation": True}).unavailable_policy() is not None
+    options = harness_config(
+        configured, request.home, entry, {"HOME": str(tmp_path)}, clock=system_clock().now
+    )
+    assert options.harness_skip_permissions is expected
+    assert options.sdk_disable == ("agents",)
 
 
 def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -> None:
