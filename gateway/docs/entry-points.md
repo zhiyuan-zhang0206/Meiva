@@ -126,12 +126,17 @@ unavailable or unconfigured Owner contributes no writable entry.
 
 The original Chat joins the signed archived alias and UUID to that live entry.
 The archived timeline and context retain their original signed snapshot pin.
-For current display names, the Gateway can take `--live-chat-labels-file`
-under its existing home. This optional, owner-owned mode-0600 JSON file has
-an `agents` list of objects containing an Agent UUID in `agent`, its approved
-decimal string in `alias`, and its current display name in `label`. A label
-appears only in the authenticated live roster on an exact UUID and alias
-match. A label cannot expose a new Agent or change its current permissions.
+For current Agent metadata, set `--live-chat-labels-file` under the Gateway
+home. The optional, owner-owned mode-0600 JSON file has an `agents` list.
+Each row has the Agent UUID in `agent`, the approved decimal string in `alias`,
+and the current roster owner in `node`. Optional fields are `label`,
+`llm_model`, `reasoning_effort`, `spawned_at` (a UTC timestamp), and
+`parent_alias` (a decimal string). An optional `ancestors` list gives up to
+32 approved visible ancestors in parent-to-root order, each with `alias`
+and optional `label`. The first ancestor must match `parent_alias`. These
+fields are applied only to authenticated roster entries whose UUID, alias
+and owner match. Ancestors without their own roster entry are display-only
+and metadata never changes Agent permissions.
 All live roster, send, read and stop operations require their existing grants.
 
 Live actions use the ordinary `/api/node/agents/{uuid}` routes with the expected
