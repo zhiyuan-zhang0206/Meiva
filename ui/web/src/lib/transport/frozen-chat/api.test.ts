@@ -169,22 +169,39 @@ describe("Node Status adapter", () => {
     recording_since: roster.snapshot_at, window_hours: 0,
     activity: { agents: 2, started: 3, completed: 1, failed: 0, reconciliation_required: 1 },
     running: 1, tokens: null, cost_usd: null, subscription_cost_usd: null };
+  const balance = { provider: "codex", account: "one", node: "node-a",
+    observed_at: roster.snapshot_at, expires_at: "2030-01-01T00:00:00Z",
+    windows: [{ group: "default", name: "primary", remaining_percent: 0, duration_minutes: 300,
+      resets_at: null }] };
+  const balances = { observed_at: roster.snapshot_at, entries: [balance], unavailable_nodes: [] };
 
-  it("uses the two explicit authenticated Node paths and leaves legacy methods closed", async () => {
+  it("uses the explicit authenticated Node Status paths and leaves legacy methods closed", async () => {
     const { api, fetch } = setup((path) => Promise.resolve(Response.json(
       path.endsWith("agents") ? { ...roster, manifest_sha256: pin }
-        : path.includes("/usage?") ? usage : observation,
+        : path.includes("/usage?") ? usage : path.endsWith("/balances") ? balances : observation,
     )));
     await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 401 });
+    await expect(api.nodeStatus.balances?.()).rejects.toMatchObject({ status: 401 });
     await api.login("operator", "fixture");
     await expect(api.nodeStatus.read()).resolves.toEqual(observation);
     await expect(api.nodeStatus.usage(0)).resolves.toEqual(usage);
+    await expect(api.nodeStatus.balances?.()).resolves.toEqual(balances);
     await expect(api.getSystemStatus()).rejects.toMatchObject({ status: 405 });
     await expect(api.getStatsDashboard(0)).rejects.toMatchObject({ status: 405 });
     expect(fetch.mock.calls.slice(1).map(([url, init]) => [url, new Headers(init.headers).get("X-Meiva-Browser-Origin")])).toEqual([
       ["/api/node/status/live", nodeBrowserOrigin()],
       ["/api/node/status/usage?hours=0", nodeBrowserOrigin()],
+      ["/api/node/status/balances", nodeBrowserOrigin()],
     ]);
+  });
+
+  it("refuses a subscription account repeated by two nodes", async () => {
+    const { api } = setup((path) => Promise.resolve(Response.json(
+      path.endsWith("agents") ? { ...roster, manifest_sha256: pin }
+        : { ...balances, entries: [balance, { ...balance, node: "node-b" }] },
+    )));
+    await api.login("operator", "fixture");
+    await expect(api.nodeStatus.balances?.()).rejects.toMatchObject({ status: 502 });
   });
 
   it("refuses unsupported observations and a usage response for a different window", async () => {

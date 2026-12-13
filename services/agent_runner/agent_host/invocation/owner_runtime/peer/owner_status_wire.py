@@ -12,7 +12,9 @@ type _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 class OwnerStatusChallenge(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    domain: Literal["meiva.owner-status.challenge.v1"] = "meiva.owner-status.challenge.v1"
+    domain: Literal[
+        "meiva.owner-status.challenge.v1", "meiva.subscription-balances.challenge.v1"
+    ] = "meiva.owner-status.challenge.v1"
     cluster: str
     membership: _Digest
     sender: str
@@ -34,4 +36,14 @@ class SignedOwnerStatus(BaseModel):
 def reply_message(payload: bytes) -> bytes:
     return canonical_json(
         {"domain": "meiva.owner-status.reply.v1", "request": body_digest(payload)}
+    )
+
+
+def balances_reply_message(challenge: bytes, payload: bytes) -> bytes:
+    return canonical_json(
+        {
+            "domain": "meiva.subscription-balances.reply.v1",
+            "request": body_digest(challenge),
+            "response": body_digest(payload),
+        }
     )

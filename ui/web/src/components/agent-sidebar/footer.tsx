@@ -46,6 +46,7 @@ import { useFrozenChat, useWallNow } from "@/lib/transport/transport-context";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 
 import { SidebarIconButton } from "./icon-button";
+import { SubscriptionBalances } from "./subscription-balances";
 
 /** Shared by the expanded footer and collapsed rail. */
 export const STATUS_POPOVER_CLASS =
@@ -275,9 +276,7 @@ export function StatusCards({
           ) : null}
         </div>
       </div>
-      {frozen && (
-        <p className="px-3 py-2 text-muted-foreground">{t("statusQuotasUnavailable")}</p>
-      )}
+      {frozen ? <SubscriptionBalances now={now} card={PluginStatCard} /> : null}
       {pluginCards.length > 0 && (
           <div className="divide-y divide-border/60 px-3 py-2">
             {pluginCards.map((card) => (

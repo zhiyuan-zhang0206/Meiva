@@ -1,25 +1,45 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from pathlib import Path
 from sqlite3 import Error as SQLiteError
 
 from base.agents.inbox.owner_write import NotCurrentOwnerError
-from base.api_contracts.status import LiveOwnerPeerObservation, LiveOwnerState, LiveOwnerStatus
+from base.api_contracts.status import (
+    LiveOwnerPeerObservation,
+    LiveOwnerState,
+    LiveOwnerStatus,
+    LiveSubscriptionBalances,
+    SubscriptionBalance,
+)
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
     PeerContractError,
     check_signature,
 )
+from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
-from .owner_status_wire import OwnerStatusChallenge, SignedOwnerStatus, reply_message
+from ..config import NodeConfig
+from .listener import PeerRoute
+from .owner_status_wire import (
+    OwnerStatusChallenge,
+    SignedOwnerStatus,
+    balances_reply_message,
+    reply_message,
+)
+from .subscription_balances import LocalSubscriptionBalances
 
 OWNER_STATUS_PATH = "/owner-local/status"
 OWNER_STATUS_PEER_PATH = "/owner-local/status-peer"
+OWNER_BALANCES_PATH = "/owner-local/balances"
+OWNER_BALANCES_PEER_PATH = "/owner-local/balances-peer"
 OWNER_STATUS_PACKET_LIMIT = 2_048
+_BALANCES_REPLY_MAX = 32_768
+_BALANCES_DOMAIN = "meiva.subscription-balances.challenge.v1"
 _QUERY_TIMEOUT_S = 1.5
 _FRESHNESS = timedelta(seconds=10)
 
@@ -35,6 +55,13 @@ class LiveOwnerStatusPeer:
     sign: Callable[[bytes], bytes]
     nonce: Callable[[], str]
     clock: Callable[[], datetime]
+    local_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
+
+    def routes(self) -> tuple[PeerRoute, PeerRoute]:
+        return (
+            PeerRoute(OWNER_STATUS_PEER_PATH, self.receive, OWNER_STATUS_PACKET_LIMIT),
+            PeerRoute(OWNER_BALANCES_PEER_PATH, self.receive_balances, OWNER_STATUS_PACKET_LIMIT),
+        )
 
     async def observe(self, node: str, trust: ClusterTrust) -> LiveOwnerPeerObservation:
         state: LiveOwnerState = "unverified"
@@ -48,7 +75,13 @@ class LiveOwnerStatusPeer:
         return LiveOwnerPeerObservation(node=node, state=state)
 
     async def _probe(self, node: str, trust: ClusterTrust) -> None:
+        raw, signed = self._challenge(node, trust, balances=False)
+        reply = await self.exchange.post_peer(node, OWNER_STATUS_PEER_PATH, signed, limit=64)
+        check_signature(trust.verify, trust.require_active(node), reply_message(raw), reply)
+
+    def _challenge(self, node: str, trust: ClusterTrust, *, balances: bool) -> tuple[bytes, bytes]:
         challenge = OwnerStatusChallenge(
+            domain=_BALANCES_DOMAIN if balances else "meiva.owner-status.challenge.v1",
             cluster=trust.cluster_id,
             membership=trust.revision.digest,
             sender=self.node,
@@ -58,10 +91,33 @@ class LiveOwnerStatusPeer:
         )
         raw = challenge.wire()
         signed = SignedOwnerStatus(payload=raw.decode(), signature=self.sign(raw).hex())
-        reply = await self.exchange.post_peer(
-            node, OWNER_STATUS_PEER_PATH, signed.model_dump_json().encode(), limit=64
-        )
-        check_signature(trust.verify, trust.require_active(node), reply_message(raw), reply)
+        return raw, signed.model_dump_json().encode()
+
+    async def balances(
+        self, node: str, trust: ClusterTrust
+    ) -> tuple[SubscriptionBalance, ...] | None:
+        if node not in self.endpoints:
+            return None
+        try:
+            async with asyncio.timeout(_QUERY_TIMEOUT_S):
+                raw, request = self._challenge(node, trust, balances=True)
+                reply = await self.exchange.post_peer(
+                    node, OWNER_BALANCES_PEER_PATH, request, limit=_BALANCES_REPLY_MAX
+                )
+            signed = SignedOwnerStatus.model_validate_json(reply)
+            payload = signed.payload.encode()
+            check_signature(
+                trust.verify,
+                trust.require_active(node),
+                balances_reply_message(raw, payload),
+                bytes.fromhex(signed.signature),
+            )
+            result = LiveSubscriptionBalances.model_validate_json(payload)
+            if result.unavailable_nodes or any(entry.node != node for entry in result.entries):
+                raise PeerContractError("Subscription reply names an unexpected Owner")
+            return result.entries
+        except (OSError, ValueError, SQLiteError, NotCurrentOwnerError):
+            return None
 
     async def receive(self, raw: bytes) -> _Answer:
         try:
@@ -71,12 +127,37 @@ class LiveOwnerStatusPeer:
         return 200, answer, "application/octet-stream"
 
     def _respond(self, raw: bytes) -> bytes:
+        return self.sign(reply_message(self._authorize(raw, balances=False)))
+
+    async def receive_balances(self, raw: bytes) -> _Answer:
+        try:
+            answer = await asyncio.to_thread(self._respond_balances, raw)
+        except (ValueError, OSError, NotCurrentOwnerError, SQLiteError):
+            return 403, b'{"error":"subscription balance proof refused"}', "application/json"
+        return 200, answer, "application/octet-stream"
+
+    def _respond_balances(self, raw: bytes) -> bytes:
+        challenge = self._authorize(raw, balances=True)
+        entries = self.local_balances()
+        result = LiveSubscriptionBalances(observed_at=self.clock(), entries=entries)
+        payload = result.model_dump_json()
+        return (
+            SignedOwnerStatus(
+                payload=payload,
+                signature=self.sign(balances_reply_message(challenge, payload.encode())).hex(),
+            )
+            .model_dump_json()
+            .encode()
+        )
+
+    def _authorize(self, raw: bytes, *, balances: bool) -> bytes:
         signed = SignedOwnerStatus.model_validate_json(raw)
         payload = signed.payload.encode()
         challenge = OwnerStatusChallenge.model_validate_json(payload)
         trust = self.read_trust()
         if (
             payload != challenge.wire()
+            or (challenge.domain == _BALANCES_DOMAIN) != balances
             or (challenge.cluster, challenge.membership, challenge.audience)
             != (trust.cluster_id, trust.revision.digest, self.node)
             or challenge.sender == self.node
@@ -89,7 +170,7 @@ class LiveOwnerStatusPeer:
             payload,
             bytes.fromhex(signed.signature),
         )
-        return self.sign(reply_message(payload))
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +179,13 @@ class LocalOwnerStatus:
     read_trust: Callable[[], ClusterTrust]
     clock: Callable[[], datetime]
     peer: LiveOwnerStatusPeer | None
+    local_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
+
+    def routes(self) -> dict[tuple[str, str], RouteHandler]:
+        return {
+            ("POST", OWNER_STATUS_PATH): self.read,
+            ("POST", OWNER_BALANCES_PATH): self.read_balances,
+        }
 
     async def read(self, raw: bytes) -> _Answer:
         if raw != b"{}":
@@ -113,12 +201,77 @@ class LocalOwnerStatus:
         return 200, result.model_dump_json().encode(), "application/json"
 
     async def _collect(self, trust: ClusterTrust) -> tuple[LiveOwnerPeerObservation, ...]:
-        names = sorted(
-            key.node_id
-            for key in trust.revision.keys
-            if key.node_id != self.node and key.node_id not in trust.revoked
-        )
+        names = self._peer_names(trust)
         peer = self.peer
         if peer is None:
             return tuple(LiveOwnerPeerObservation(node=node, state="unverified") for node in names)
         return tuple(await asyncio.gather(*(peer.observe(node, trust) for node in names)))
+
+    def _peer_names(self, trust: ClusterTrust) -> list[str]:
+        return sorted(
+            key.node_id
+            for key in trust.revision.keys
+            if key.node_id != self.node and key.node_id not in trust.revoked
+        )
+
+    async def read_balances(self, raw: bytes) -> _Answer:
+        if raw != b"{}":
+            return 400, b'{"error":"subscription balances take no parameters"}', "application/json"
+        try:
+            trust = await asyncio.to_thread(self.read_trust)
+            names = self._peer_names(trust)
+            local = await asyncio.to_thread(self.local_balances)
+            if self.peer is None:
+                remote = [None for _ in names]
+            else:
+                remote = await asyncio.gather(*(self.peer.balances(node, trust) for node in names))
+            if (await asyncio.to_thread(self.read_trust)).revision != trust.revision:
+                raise PeerContractError("Owner membership changed during subscription observation")
+            result = self._merge_balances(names, local, remote)
+        except (ValueError, OSError, NotCurrentOwnerError, SQLiteError):
+            return 503, b'{"error":"subscription balances are unavailable"}', "application/json"
+        return 200, result.model_dump_json().encode(), "application/json"
+
+    def _merge_balances(
+        self,
+        names: list[str],
+        local: tuple[SubscriptionBalance, ...],
+        remote: Sequence[tuple[SubscriptionBalance, ...] | None],
+    ) -> LiveSubscriptionBalances:
+        now = self.clock()
+        values: dict[tuple[str, str], SubscriptionBalance] = {}
+        unavailable: set[str] = set()
+        conflicts: set[tuple[str, str]] = set()
+        for node, entries in zip([self.node, *names], [local, *remote], strict=True):
+            if entries is None or any(
+                entry.observed_at is not None and entry.observed_at > now for entry in entries
+            ):
+                unavailable.add(node)
+                continue
+            for entry in entries:
+                key = entry.provider, entry.account
+                if key in values:
+                    conflicts.add(key)
+                    unavailable.update((node, values[key].node))
+                else:
+                    values[key] = entry
+        return LiveSubscriptionBalances(
+            observed_at=now,
+            entries=tuple(value for key, value in sorted(values.items()) if key not in conflicts),
+            unavailable_nodes=tuple(sorted(unavailable)),
+        )
+
+
+def owner_status(
+    config: NodeConfig,
+    home: Path,
+    uid: int,
+    read_trust: Callable[[], ClusterTrust],
+    clock: Callable[[], datetime],
+    peer: LiveOwnerStatusPeer | None,
+) -> LocalOwnerStatus:
+    balances = LocalSubscriptionBalances(
+        home, config.node, uid, config.subscription_balances, clock
+    )
+    bound = None if peer is None else replace(peer, local_balances=balances.read)
+    return LocalOwnerStatus(config.node, read_trust, clock, bound, balances.read)

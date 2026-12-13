@@ -39,3 +39,26 @@ export interface LiveOwnerUsage {
   readonly cost_usd: null;
   readonly subscription_cost_usd: null;
 }
+
+export interface SubscriptionWindow {
+  readonly group: "default" | "gemini" | "claude_gpt";
+  readonly name: "primary" | "secondary" | "session" | "weekly";
+  readonly remaining_percent: number;
+  readonly duration_minutes: number | null;
+  readonly resets_at: string | null;
+}
+
+export interface SubscriptionBalance {
+  readonly provider: "codex" | "claude" | "antigravity";
+  readonly account: string;
+  readonly node: string;
+  readonly observed_at: string | null;
+  readonly expires_at: string | null;
+  readonly windows: readonly SubscriptionWindow[];
+}
+
+export interface LiveSubscriptionBalances {
+  readonly observed_at: string;
+  readonly entries: readonly SubscriptionBalance[];
+  readonly unavailable_nodes: readonly string[];
+}

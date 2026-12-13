@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LiveOwnerUsage, StatsDashboard } from "@/lib/contracts/types";
+import type { LiveOwnerUsage, LiveSubscriptionBalances, StatsDashboard } from "@/lib/contracts/types";
 import { transport } from "@/test-support/fake-api";
 import { handlers, makeAgent, resetSidebarTestState, SCENARIO_NOW, state, wrap } from "./sidebar-test-mock";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
@@ -530,7 +530,7 @@ describe("current Owner Usage popover", () => {
     expect(screen.getByText("Turns completed").closest("div")?.textContent).toBe("Turns completed4");
     expect(screen.queryByText("$0.00")).toBeNull();
     expect(screen.getByText("OpenAI API").closest("div")?.textContent).toBe("OpenAI API—");
-    expect(screen.getByText("Plugin balances and quotas are unavailable.")).toBeTruthy();
+    expect(screen.getByText("Subscription balances are unavailable.")).toBeTruthy();
     expect(screen.getByText("Attention history is unavailable.")).toBeTruthy();
     expect(screen.queryByText("Switches")).toBeNull();
     const select = screen.getByLabelText<HTMLSelectElement>("Status time window");
@@ -546,5 +546,54 @@ describe("current Owner Usage popover", () => {
     expect(usage.mock.calls.map(([hours]) => hours)).toEqual([24, 24, 6, 6]);
     expect(transport.getStatsDashboard).not.toHaveBeenCalled();
     expect(transport.putSetting).not.toHaveBeenCalled();
+  });
+
+  it("shows subscription percentages, stale readings and provider resets independently of Usage", async () => {
+    const now = new Date(SCENARIO_NOW);
+    const stamp = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
+    const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
+      observed_at: now.toISOString(), unavailable_nodes: ["company-air"],
+      entries: [
+        { node: "mini", account: "managed", provider: "codex", observed_at: stamp(-5),
+          expires_at: stamp(25), windows: [
+            { group: "default", name: "primary", duration_minutes: 300, remaining_percent: 0, resets_at: stamp(15) },
+          ] },
+        { node: "mini", account: "managed", provider: "claude", observed_at: null,
+          expires_at: null, windows: [] },
+        { node: "air", account: "managed", provider: "antigravity", observed_at: stamp(-90),
+          expires_at: stamp(-60), windows: [
+            { group: "gemini", name: "weekly", duration_minutes: 10_080, remaining_percent: 45, resets_at: null },
+          ] },
+      ],
+    });
+    const usage = vi.fn<(hours: LiveOwnerUsage["window_hours"]) => Promise<LiveOwnerUsage>>()
+      .mockImplementation((hours) => Promise.resolve({
+        scope: "live_owner_usage", node: "mini", window_hours: hours, as_of: stamp(0),
+        recording_since: stamp(-120), activity: null, running: 0,
+        tokens: null, cost_usd: null, subscription_cost_usd: null,
+      }));
+    wrap(
+      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+        <WallClockProvider wallNow={() => now.getTime()}>
+          <AgentSidebar {...handlers} />
+        </WallClockProvider>
+      </ApiProvider>,
+    );
+    expect(balances).not.toHaveBeenCalled();
+    openStatus();
+    const panel = await screen.findByRole("region", { name: "Balances" });
+    expect(await screen.findByText(/0% remaining/)).toBeTruthy();
+    expect(screen.getByText(/resets in/).getAttribute("title")).toBeTruthy();
+    expect(screen.getByText("Claude Code")).toBeTruthy();
+    expect(screen.getByText("Antigravity · Claude and GPT models")).toBeTruthy();
+    expect(screen.getByText(/45% remaining/)).toBeTruthy();
+    expect(screen.getByText(/Stale reading/)).toBeTruthy();
+    expect(screen.getByText(/Reset time unavailable/)).toBeTruthy();
+    expect(screen.getByText("Readings unavailable from company-air.")).toBeTruthy();
+    const select = screen.getByLabelText<HTMLSelectElement>("Status time window");
+    fireEvent.change(select, { target: { value: "6" } });
+    await waitFor(() => expect(usage).toHaveBeenCalledWith(6, expect.any(AbortSignal)));
+    expect(panel.textContent).toContain("0% remaining");
+    expect(balances).toHaveBeenCalledTimes(1);
   });
 });

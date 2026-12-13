@@ -6,7 +6,12 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel
 
-from base.api_contracts.status import LiveOwnerStatus, LiveOwnerUsage, OwnerUsageRequest
+from base.api_contracts.status import (
+    LiveOwnerStatus,
+    LiveOwnerUsage,
+    LiveSubscriptionBalances,
+    OwnerUsageRequest,
+)
 
 type ReadState = Literal["responding", "degraded", "unavailable", "unverified"]
 type ServiceName = Literal["entry_gateway", "local_agent_owner", "agent_owner_peer"]
@@ -77,6 +82,21 @@ def live_node_status_router(
             ) from None
         if result.window_hours != query.hours:
             raise HTTPException(503, "Local Owner usage window does not match", headers=_NO_CACHE)
+        return Response(result.model_dump_json(), media_type="application/json", headers=_NO_CACHE)
+
+    @router.get("/balances")
+    async def balances(request: Request) -> Response:
+        if request.query_params:
+            raise HTTPException(400, "Subscription balances take no parameters", headers=_NO_CACHE)
+        reply = await call_owner("balances", {})
+        if reply.status_code != 200:
+            raise HTTPException(503, "Subscription balances are unavailable", headers=_NO_CACHE)
+        try:
+            result = LiveSubscriptionBalances.model_validate_json(bytes(reply.body))
+        except ValueError:
+            raise HTTPException(
+                503, "Subscription balances are unavailable", headers=_NO_CACHE
+            ) from None
         return Response(result.model_dump_json(), media_type="application/json", headers=_NO_CACHE)
 
     return router

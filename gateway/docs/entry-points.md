@@ -99,6 +99,13 @@ Owner process. Pending inbox entries are outside this projection. The
 response leaves provider tokens and costs unavailable until independently
 verified settlement receipts are recorded.
 
+`GET /api/node/status/balances` reads subscription quota snapshots independently
+of the Usage window. The local Owner reads its configured, private collector
+receipts and queries enrolled peers for their signed projections. Each account
+appears once. Conflicting account claims are omitted and the affected nodes are
+reported as unavailable. The gateway returns only subscription observation times,
+remaining percentages, and reset times.
+
 ## Owner-local Node gateway
 
 The Node gateway serves one running owner-local agent host over loopback HTTP.

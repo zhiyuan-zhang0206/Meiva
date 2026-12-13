@@ -1,5 +1,6 @@
 import type {
-  LiveOwnerUsage, NodeObservationState, NodeStatusObservation, NodeSystemStatus,
+  LiveOwnerUsage, LiveSubscriptionBalances, NodeObservationState, NodeStatusObservation,
+  NodeSystemStatus, SubscriptionBalance, SubscriptionWindow,
 } from "../../contracts/types";
 import { ApiError } from "../gateway/plans";
 
@@ -88,4 +89,62 @@ export function readNodeUsage(value: unknown, hours: LiveOwnerUsage["window_hour
     scope: data.scope, node: data.node, as_of: asOf, window_hours: hours, recording_since: since,
     activity, running: count(data.running), tokens: null, cost_usd: null, subscription_cost_usd: null,
   };
+}
+
+function readSubscriptionWindow(value: unknown): SubscriptionWindow {
+  const row = object(value);
+  const { group, name } = row;
+  const remaining = nonnegative(row.remaining_percent);
+  const duration = row.duration_minutes === null ? null : count(row.duration_minutes);
+  if (
+    (group !== "default" && group !== "gemini" && group !== "claude_gpt") ||
+    (name !== "primary" && name !== "secondary" && name !== "session" && name !== "weekly") ||
+    remaining > 100 || duration === 0
+  ) return invalid();
+  return { group, name, remaining_percent: remaining, duration_minutes: duration,
+    resets_at: row.resets_at === null ? null : instant(row.resets_at) };
+}
+
+function readSubscriptionBalance(value: unknown, asOf: string): SubscriptionBalance {
+  const row = object(value);
+  const { provider, account, node } = row;
+  if (
+    (provider !== "codex" && provider !== "claude" && provider !== "antigravity") ||
+    typeof account !== "string" || !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(account) ||
+    typeof node !== "string" || !node.trim() || node.length > 80 ||
+    !Array.isArray(row.windows) || row.windows.length > 4
+  ) return invalid();
+  const observed = row.observed_at === null ? null : instant(row.observed_at);
+  const expires = row.expires_at === null ? null : instant(row.expires_at);
+  const windows = row.windows.map(readSubscriptionWindow);
+  if (observed === null || expires === null) {
+    if (observed !== expires || windows.length > 0) return invalid();
+  } else if (!windows.length || Date.parse(observed) > Date.parse(asOf) ||
+      Date.parse(observed) >= Date.parse(expires)) return invalid();
+  const slots = new Set<string>();
+  for (const window of windows) {
+    const valid = provider === "codex"
+      ? window.group === "default" && (window.name === "primary" || window.name === "secondary")
+      : (provider === "claude" ? window.group === "default" : window.group !== "default") &&
+        (window.name === "session" || window.name === "weekly");
+    const slot = `${window.group}/${window.name}`;
+    if (!valid || slots.has(slot)) return invalid();
+    slots.add(slot);
+  }
+  return { provider, account, node, observed_at: observed, expires_at: expires, windows };
+}
+
+export function readNodeBalances(value: unknown): LiveSubscriptionBalances {
+  const row = object(value);
+  const observed = instant(row.observed_at);
+  if (!Array.isArray(row.entries) || row.entries.length > 128 ||
+      !Array.isArray(row.unavailable_nodes)) return invalid();
+  const entries = row.entries.map((entry) => readSubscriptionBalance(entry, observed));
+  if (entries.length !== new Set(entries.map(({ provider, account }) => `${provider}/${account}`)).size) return invalid();
+  const nodes = row.unavailable_nodes.map((node: unknown) => {
+    if (typeof node !== "string" || !node.trim() || node.length > 80) return invalid();
+    return node;
+  });
+  if (nodes.length !== new Set(nodes).size) return invalid();
+  return { observed_at: observed, entries, unavailable_nodes: nodes };
 }

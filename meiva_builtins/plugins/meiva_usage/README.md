@@ -118,6 +118,44 @@ Before re-enabling an older CLI collector, remove its old credential selector fi
 from `configs/meiva_usage/config.json` and set an interval of at least 15 minutes.
 The `credentials_path` and `account_email` selectors are for the Codex collector.
 
+### Owner-local subscription balances
+
+The Owner can show Codex, Claude Code, and Antigravity subscription windows
+without the legacy statistics database. Assign each subscription to one Owner
+Node in its `node.json`. Use a stable, opaque account ID for each provider
+account across the cluster.
+
+```json
+{
+  "subscription_balances": [
+    {"provider": "codex", "account": "subscription-a"},
+    {"provider": "claude", "account": "subscription-b"},
+    {"provider": "antigravity", "account": "subscription-c"}
+  ]
+}
+```
+
+The local managed collector can publish a reading after obtaining the official
+provider result. Run the publisher as the user who owns the Node home. Pass the
+observation time from the collection and a freshness period suited to its
+cadence.
+
+```bash
+.venv/bin/python -m meiva_builtins.plugins.meiva_usage.owner_snapshot \
+  --owner-home /absolute/node-home --node example-node --provider codex \
+  --account subscription-a --observed-at 2026-12-13T08:25:14Z --valid-minutes 30 \
+  < /absolute/local-capture
+```
+
+Codex supplies the JSON result of `account/rateLimits/read`. Claude Code and
+Antigravity supply the rendered text of the official `/usage` panel, as seen
+after terminal escape sequences have been applied. The publisher accepts only
+those source shapes and stores the numeric windows in the Owner's private
+`subscription-balances` directory. Use the existing, locally authorized
+collection path for each provider. Opening Balances only reads these receipts.
+It does not launch CLI processes, initiate login, or refresh provider
+credentials. An unconfigured source or missing receipt stays unavailable.
+
 ### 6. Organization admin cost probes (`openai`, `anthropic`)
 
 For providers without a direct balance endpoint, `meiva_usage` polls their official Organization Admin Cost APIs:

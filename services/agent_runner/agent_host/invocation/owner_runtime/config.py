@@ -24,6 +24,7 @@ from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.incarnation.owner_sdk import WorkspaceReadName
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.status import SubscriptionAccount
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
@@ -462,6 +463,7 @@ class NodeConfig(StrictJSON):
     operator_peer_grants: list[SignedDocument] = Field(default_factory=list)
     legacy_aliases: LegacyAliasConfig | None = None
     cluster_read: ClusterReadConfig | None = None
+    subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
     enable_sdk: bool = False
     poll_s: PositiveSeconds = 1.0
 
@@ -499,6 +501,10 @@ class NodeConfig(StrictJSON):
 
     @model_validator(mode="after")
     def validate_provider_roster(self) -> Self:
+        if len({(entry.provider, entry.account) for entry in self.subscription_balances}) != len(
+            self.subscription_balances
+        ):
+            raise ValueError("Subscription balance accounts must be unique")
         for agent in self.agents:
             if agent.activate and agent.native is None:
                 _ = self.provider_for(agent)

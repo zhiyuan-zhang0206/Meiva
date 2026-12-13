@@ -69,13 +69,7 @@ from .peer.machine_peer_wire import (
 )
 from .peer.operator_relay import OperatorRelay, load_operator_grants
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
-from .peer.owner_status import (
-    OWNER_STATUS_PACKET_LIMIT,
-    OWNER_STATUS_PATH,
-    OWNER_STATUS_PEER_PATH,
-    LiveOwnerStatusPeer,
-    LocalOwnerStatus,
-)
+from .peer.owner_status import LiveOwnerStatusPeer, owner_status
 from .peer.queue_workers import QueueWake, monitor_residents, run_inbox, run_outbox, sweep_queues
 from .provider_settings import harness_config
 from .provision import ProvisionedNode, ensure_placement_directory, provision
@@ -459,12 +453,16 @@ async def _run_live_services(
             workspaces={entry.agent: entry.workspace for entry in config.agents},
         )
         operator_relay = _operator_relay(process, writes, provisioned.trust, peer, local_routes)
-        live_status = LocalOwnerStatus(
-            config.node,
+        live_status = owner_status(
+            config,
+            home,
+            process.euid,
             writes.read_membership_snapshot,
             process.clock.now,
             None if peer is None else peer.status,
         )
+        if peer is not None:
+            peer = replace(peer, status=live_status.peer)
 
         async def read_usage(raw: bytes) -> tuple[int, bytes, str]:
             return await activity.read(raw, turns.running_count)
@@ -477,8 +475,8 @@ async def _run_live_services(
             auth_digests=frozenset({process.local_token_digest}),
             extra_routes={
                 **local_operator_routes(local_routes, delivery, operator_relay),
-                ("POST", OWNER_STATUS_PATH): live_status.read,
                 ("POST", OWNER_ACTIVITY_PATH): read_usage,
+                **live_status.routes(),
             },
         )
         _ = listeners.push_async_callback(stop_health_server, server)
@@ -763,9 +761,7 @@ async def _serve_peer_listener(
         None
         if operator is None
         else PeerRoute(OPERATOR_PEER_PATH, operator.receive, MAX_OPERATOR_REQUEST),
-        None
-        if peer.status is None
-        else PeerRoute(OWNER_STATUS_PEER_PATH, peer.status.receive, OWNER_STATUS_PACKET_LIMIT),
+        *(() if peer.status is None else peer.status.routes()),
     )
     await serve_peer_listener(peer.config, home, image, stop, routes, poll_s=poll_s)
 

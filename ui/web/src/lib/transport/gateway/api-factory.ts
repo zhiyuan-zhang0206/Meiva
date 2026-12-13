@@ -25,7 +25,7 @@ import type {
   ReplySuggestionResponse,
 } from "../../contracts/types";
 import type { RuntimeTimelinePage } from "../../contracts/types";
-import type { LiveOwnerUsage, NodeSystemStatus } from "../../contracts/types";
+import type { LiveOwnerUsage, LiveSubscriptionBalances, NodeSystemStatus } from "../../contracts/types";
 import { isAgentStatus, projectAgentStatus } from "../../contracts/types";
 import { agentShellPath, backgroundTaskPath, commandsPath, inspectStatisticsPath, listAgentsPath } from "./routes/agent-routes";
 import { createControlApi } from "./api-control";
@@ -58,6 +58,7 @@ export type Api = ReturnType<typeof createApi> & {
   readonly nodeStatus?: {
     read(signal?: AbortSignal): Promise<NodeSystemStatus>;
     usage(hours: LiveOwnerUsage["window_hours"], signal?: AbortSignal): Promise<LiveOwnerUsage>;
+    balances?(signal?: AbortSignal): Promise<LiveSubscriptionBalances>;
   };
 };
 

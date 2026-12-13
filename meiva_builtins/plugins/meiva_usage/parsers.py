@@ -21,6 +21,7 @@ from meiva_builtins.plugins.meiva_usage.types import (
 __all__ = (
     "parse_anthropic_cost_report_page",
     "parse_codex_primary_window",
+    "parse_codex_secondary_window",
     "parse_openai_costs_page",
     "sanitize_codex_rpc_error",
 )
@@ -34,19 +35,24 @@ def _is_list(val: object) -> TypeGuard[list[object]]:
     return isinstance(val, list)
 
 
-def _find_codex_candidate(payload: Mapping[str, object]) -> Mapping[str, object] | None:
+def _find_codex_limits(payload: Mapping[str, object]) -> Mapping[str, object] | None:
     rate_limits = payload.get("rateLimits")
-    if _is_mapping(rate_limits):
-        primary = rate_limits.get("primary")
-        if _is_mapping(primary):
-            return primary
+    if _is_mapping(rate_limits) and _is_mapping(rate_limits.get("primary")):
+        return rate_limits
     limits_by_id = payload.get("rateLimitsByLimitId")
     if _is_mapping(limits_by_id):
         codex_limits = limits_by_id.get("codex")
-        if _is_mapping(codex_limits):
-            primary = codex_limits.get("primary")
-            if _is_mapping(primary):
-                return primary
+        if _is_mapping(codex_limits) and _is_mapping(codex_limits.get("primary")):
+            return codex_limits
+    return None
+
+
+def _find_codex_candidate(payload: Mapping[str, object]) -> Mapping[str, object] | None:
+    limits = _find_codex_limits(payload)
+    if limits is not None:
+        candidate = limits.get("primary")
+        if _is_mapping(candidate):
+            return candidate
     if "usedPercent" in payload:
         return payload
     return None
@@ -57,6 +63,16 @@ def parse_codex_primary_window(payload: Mapping[str, object]) -> RateWindow:
     if candidate is None:
         raise UsageProbeError("Codex payload missing primary rate limit window")
 
+    return _parse_codex_window(candidate)
+
+
+def parse_codex_secondary_window(payload: Mapping[str, object]) -> RateWindow | None:
+    limits = _find_codex_limits(payload)
+    candidate = limits.get("secondary") if limits is not None else None
+    return _parse_codex_window(candidate) if _is_mapping(candidate) else None
+
+
+def _parse_codex_window(candidate: Mapping[str, object]) -> RateWindow:
     used_pct_raw = candidate.get("usedPercent")
     if used_pct_raw is None:
         raise UsageProbeError("Codex primary window missing usedPercent")
