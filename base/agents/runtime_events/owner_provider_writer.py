@@ -21,7 +21,8 @@ def acquire_provider_writer(conn: Connection, *, writer: UUID, generation: int) 
         raise ValueError("provider writer reservation requires a transaction")
     _ = conn.execute(_CREATE)
     attempt = conn.execute(
-        "INSERT INTO owner_provider_writer VALUES (1, ?, ?) ON CONFLICT(singleton) DO NOTHING",
+        "INSERT INTO owner_provider_writer (singleton, writer, generation) "
+        "VALUES (1, ?, ?) ON CONFLICT(singleton) DO NOTHING",
         (str(writer), generation),
     )
     if attempt.rowcount != 1:

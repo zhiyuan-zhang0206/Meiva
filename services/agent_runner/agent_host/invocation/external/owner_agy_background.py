@@ -64,7 +64,8 @@ class OwnerAgyBackground:
             if unconfirmed:
                 _ = conn.execute(_CREATE_UNCERTAIN)
                 _ = conn.execute(
-                    "INSERT INTO owner_agy_background_uncertain VALUES (?, ?, ?)",
+                    "INSERT INTO owner_agy_background_uncertain "
+                    "(writer, generation, unconfirmed) VALUES (?, ?, ?)",
                     (str(writer), generation, unconfirmed),
                 )
             release_provider_writer(conn, writer=writer, generation=generation)
@@ -91,7 +92,8 @@ class OwnerAgyBackground:
                 conn, business_key, source, mode="naive", created_at=self.now()
             )
             _ = conn.execute(
-                "INSERT INTO owner_agy_background VALUES (?, ?, ?, ?)",
+                "INSERT INTO owner_agy_background "
+                "(publication_id, source_key, generation, evidence) VALUES (?, ?, ?, ?)",
                 (publication.id, source, generation, evidence.model_dump_json()),
             )
 

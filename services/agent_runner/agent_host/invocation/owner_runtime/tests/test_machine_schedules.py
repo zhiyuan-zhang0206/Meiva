@@ -412,7 +412,7 @@ def test_machine_wake_delivers_once_and_holds_unproved_legacy_claim(tmp_path: Pa
 
 def test_machine_round_injects_only_approved_private_secret_file(tmp_path: Path) -> None:
     home, work = tmp_path / "home", tmp_path / "original-schedules"
-    slot = datetime.now(UTC) - timedelta(minutes=3)
+    slot = _DUE_SLOT
     good, extra, symlink = (home / name for name in ("approved.json", "extra.json", "other.json"))
     definitions = tuple(
         item.model_copy(
