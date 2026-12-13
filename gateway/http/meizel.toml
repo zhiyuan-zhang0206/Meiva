@@ -6,14 +6,15 @@ exports = ["auth", "config.py", "disconnect.py", "error_handlers.py", "ingress.p
 "error_handlers.py" = ["config.py", "middleware"]
 "ingress.py" = []
 "model_catalog.py" = ["config.py"]
-"frozen_chat_peer.py" = ["frozen_chat.py"]
-"node.py" = ["frozen_chat.py", "frozen_chat_peer.py"]
-"tests" = ["config.py", "error_handlers.py", "frozen_chat.py", "frozen_chat_peer.py", "ingress.py", "middleware", "node.py"]
+"frozen_context.py" = ["frozen_chat.py"]
+"frozen_chat_peer.py" = ["frozen_chat.py", "frozen_context.py"]
+"node.py" = ["frozen_chat.py", "frozen_chat_peer.py", "frozen_context.py"]
+"tests" = ["config.py", "error_handlers.py", "frozen_chat.py", "frozen_chat_peer.py", "frozen_context.py", "ingress.py", "middleware", "node.py"]
 
 [purity]
 "__init__.py" = "strict"
 "ingress.py" = "strict"
 
 [roots]
-"node.py" = { kinds = ["argv", "pid", "random"], why = "the standalone Node gateway reads explicit listener, owner and frozen Chat options and passes its account to private evidence readers" }
-"frozen_chat_peer.py" = { kinds = ["argv", "pid", "random"], why = "the dedicated frozen history peer reads private launch options, the account and peer entropy" }
+"node.py" = { kinds = ["argv", "clock", "pid", "random"], why = "the standalone Node gateway reads explicit listener, owner and frozen Chat options and passes its account to private evidence readers" }
+"frozen_chat_peer.py" = { kinds = ["argv", "clock", "pid", "random"], why = "the dedicated frozen history peer reads private launch options, the account and peer entropy" }

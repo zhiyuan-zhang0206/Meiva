@@ -86,9 +86,14 @@ def _agent(owner: str, sequence: int) -> tuple[dict[str, object], bytes]:
 
 
 def build_frozen_chat_peers(
-    root: Path, endpoints: dict[str, str], *, ca: bytes | None = None
+    root: Path,
+    endpoints: dict[str, str],
+    *,
+    ca: bytes | None = None,
+    operator: Ed25519PrivateKey | None = None,
 ) -> dict[str, FrozenPeerFixture]:
-    operator = Ed25519PrivateKey.generate()
+    if operator is None:
+        operator = Ed25519PrivateKey.generate()
     members = {owner: Ed25519PrivateKey.generate() for owner in OWNERS}
     unsigned = MembershipDocument(
         CLUSTER,

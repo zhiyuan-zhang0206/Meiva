@@ -155,6 +155,46 @@ pinned manifest. A peer timeout or invalid reply returns 503 for that
 remote owner's page, while the directory and other owners remain available.
 Browser and Owner bearer credentials stay on their original hops.
 
+### Frozen Chat context
+
+The same authenticated directory can expose three original-owner resources.
+Use `GET /api/node/chat/agents/{alias}/context/{kind}?manifest_sha256=<digest>`
+with `to-user`, `ongoing`, or `inspector` for `kind`. The only accepted query
+is the active directory digest. Unknown aliases return 404 and missing or stale
+pins return 409. Missing evidence, unavailable owners, or failed integrity
+checks return 503. A verified absent or blank document returns 200 with
+`state: empty`. A verified blank file retains its modification time and SHA-256.
+Present documents return `state: ready` with the UTF-8 Markdown, modification
+time and SHA-256. Inspector responses carry the signed identity and harness
+with any independently approved historic attributes. An omitted attribute
+represents missing evidence for that attribute. These resources are read-only
+and carry `Cache-Control: no-store`.
+
+Configure `--frozen-chat-context-directory` and
+`--frozen-chat-context-manifest-sha256` together on the browser Gateway and the
+dedicated context listener. The context directory uses the existing owner-only
+file and directory modes. Its `manifest.json` contains an Ed25519 signature
+over canonical JSON with domain `meiva.frozen-chat-context.v1`, the cluster,
+archive and Chat manifest digests, the authorization validity window, and the
+signed Agent UUID, original alias, original owner, kind and local blob digest
+for each resource. Keep the shared index on every reader and keep each local
+blob only on its original owner at `<agent-uuid>/<kind>.json`. Markdown bodies
+are bounded to 256 KiB. The Gateway reads these approved blobs from the sealed
+directory and provides no workspace file or link lookup.
+
+Run a distinct `gateway.http.frozen_chat_peer` listener for context with the
+same Node home, Chat and relay profile settings plus the two context flags,
+`--frozen-chat-context-client-ca-file` and the listener TLS pair. Its only
+route is the signed context peer exchange over mTLS. The relay profile maps
+the other signed owners to literal HTTPS origins in `context_endpoints`.
+It names the client certificate and key in `context_peer_client_cert_file`
+and `context_peer_client_key_file`, and the server CA in `peer_tls_ca_file`.
+Context requests bind the enrolled sender, original owner, operator principal,
+current membership and all evidence digests to a one-request nonce and a short
+expiration. The reply must be signed by the original owner and match the
+requested resource digest. Keep the existing timeline listener on its
+existing port with its existing options.
+
 Parent node: [Gateway](gateway.md).
 
 The route-contract test recursively follows the current FastAPI include

@@ -217,6 +217,13 @@ def read_frozen_chat_file(parent: int | None, name: Path | str, euid: int, maxim
         return data
 
 
+def read_frozen_chat_child(
+    directory: Path, child: str, filename: str, euid: int, maximum: int
+) -> bytes:
+    with _directory(directory, euid) as root, _directory(child, euid, parent=root) as parent:
+        return read_frozen_chat_file(parent, filename, euid, maximum)
+
+
 @dataclass(frozen=True, slots=True)
 class FrozenChatStore:
     directory: Path
@@ -287,7 +294,7 @@ class FrozenChatStore:
             return self.legacy_v2
         return manifest_sha256 == self.manifest_sha256
 
-    def _agent(self, alias: str) -> _Agent:
+    def agent_for_alias(self, alias: str) -> _Agent:
         agent = next((row for row in self.manifest.agents if row.alias == alias), None)
         if agent is None:
             raise KeyError(alias)
@@ -298,7 +305,7 @@ class FrozenChatStore:
         return frozenset(agent.owner for agent in self.manifest.agents)
 
     def page_key(self, alias: str, index: int) -> FrozenChatPageKey:
-        agent = self._agent(alias)
+        agent = self.agent_for_alias(alias)
         if not 0 <= index < len(agent.pages):
             raise FrozenChatEvidenceError("Unknown frozen Chat page")
         ref = agent.pages[index]
@@ -307,7 +314,7 @@ class FrozenChatStore:
         )
 
     def _timeline_window(self, alias: str, cursor: int, order: _Order) -> _Window | None:
-        agent = self._agent(alias)
+        agent = self.agent_for_alias(alias)
         boundaries = tuple(accumulate((ref.count for ref in agent.pages), initial=0))
         return _window(boundaries, cursor, order)
 
@@ -335,13 +342,13 @@ class FrozenChatStore:
         try:
             if self.page_key(key.alias, key.index) != key:
                 raise FrozenChatEvidenceError("Frozen Chat page key differs from the manifest")
-            with (
-                _directory(self.directory, self.euid) as root,
-                _directory(str(key.agent), self.euid, parent=root) as pages,
-            ):
-                raw = read_frozen_chat_file(
-                    pages, f"page-{key.index:05d}.json", self.euid, MAX_FROZEN_CHAT_PAGE_BYTES
-                )
+            raw = read_frozen_chat_child(
+                self.directory,
+                str(key.agent),
+                f"page-{key.index:05d}.json",
+                self.euid,
+                MAX_FROZEN_CHAT_PAGE_BYTES,
+            )
             if body_digest(raw) != key.sha256:
                 raise FrozenChatEvidenceError("Frozen Chat page digest differs from the manifest")
             return raw

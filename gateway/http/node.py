@@ -5,6 +5,7 @@ import re
 import stat
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from ipaddress import ip_address
 from pathlib import Path
 from secrets import token_hex
@@ -28,6 +29,14 @@ from gateway.http.frozen_chat import (
     load_frozen_chat,
 )
 from gateway.http.frozen_chat_peer import FrozenChatPeer
+from gateway.http.frozen_context import (
+    FrozenContextArguments,
+    FrozenContextRelay,
+    FrozenContextStore,
+    frozen_context_arguments,
+    frozen_context_router,
+    load_frozen_context,
+)
 
 
 class InboxSubmission(BaseModel):
@@ -80,7 +89,13 @@ def create_app(
     owner_token: str,
     frozen_chat: FrozenChatStore | None = None,
     frozen_chat_relay: FrozenChatRelay | None = None,
+    frozen_context: FrozenContextStore | None = None,
+    frozen_context_relay: FrozenContextRelay | None = None,
 ) -> FastAPI:
+    if frozen_context is not None and (
+        frozen_context.chat is not frozen_chat or frozen_context_relay is None
+    ):
+        raise ValueError("Frozen context needs its original Chat store and local owner")
     if gateway_token == owner_token or not (gateway_token and owner_token):
         raise ValueError("The Node gateway and owner must use distinct, nonempty tokens")
 
@@ -181,10 +196,13 @@ def create_app(
     app.include_router(router)
     if frozen_chat is not None:
         app.include_router(frozen_chat_router(frozen_chat, authenticate, frozen_chat_relay))
+        app.include_router(
+            frozen_context_router(frozen_chat, frozen_context, authenticate, frozen_context_relay)
+        )
     return app
 
 
-class _Arguments(FrozenChatArguments):
+class _Arguments(FrozenChatArguments, FrozenContextArguments):
     home: Path
     owner_url: str
     token_file: Path
@@ -209,6 +227,7 @@ def main() -> None:
     _ = parser.add_argument("--tls-cert-file", type=Path)
     _ = parser.add_argument("--tls-key-file", type=Path)
     frozen_chat_arguments(parser)
+    frozen_context_arguments(parser)
     _ = parser.add_argument("--frozen-chat-relay-profile", type=Path)
     args = parser.parse_args(namespace=_Arguments())
 
@@ -220,12 +239,17 @@ def main() -> None:
             raise ValueError("A non-loopback gateway bind requires TLS")  # noqa: TRY301
         home = args.home.resolve(strict=True)
         frozen_chat = load_frozen_chat(args, euid=os.geteuid())
+        context = load_frozen_context(args, frozen_chat, clock=lambda: datetime.now(UTC))
         relay = None
         if args.frozen_chat_relay_profile is not None:
             if frozen_chat is None:
                 raise ValueError("Frozen Chat relay requires approved frozen Chat evidence")  # noqa: TRY301
             relay = FrozenChatPeer.load(
-                frozen_chat, home, args.frozen_chat_relay_profile, nonce=lambda: token_hex(32)
+                frozen_chat,
+                home,
+                args.frozen_chat_relay_profile,
+                nonce=lambda: token_hex(32),
+                context=context,
             )
         app = create_app(
             args.owner_url,
@@ -233,6 +257,8 @@ def main() -> None:
             owner_token=_read_token(home, args.owner_token_file),
             frozen_chat=frozen_chat,
             frozen_chat_relay=relay,
+            frozen_context=context,
+            frozen_context_relay=relay,
         )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
