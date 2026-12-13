@@ -219,7 +219,7 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
     config = configure_node(home, owner_port, legacy_aliases=True)
     gateway_url = f"http://127.0.0.1:{gateway_port}"
     operator_file = home / "operator.json"
-    operator = {
+    operator: dict[str, object] = {
         "url": gateway_url,
         "token_file": str(home / "gateway-token"),
         "aliases": {"42": str(AGENT), "999": str(OTHER_AGENT)},
