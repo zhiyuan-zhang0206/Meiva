@@ -26,6 +26,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_record import (
     read_agy_owner_reply,
 )
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
+    OwnerAgyResident,
     OwnerHarnessConfig,
     run_owner_turn,
 )
@@ -166,3 +167,30 @@ async def test_antigravity_native_background_reply_has_its_own_sealed_span(tmp_p
                 pytest.fail("The ACP process ended without its detached reply")
     finally:
         await session.close()
+
+
+@pytest.mark.parametrize(
+    ("exit_early", "status", "retirement_confirmed"),
+    [(False, "completed", True), (True, "unknown", False)],
+)
+async def test_resident_retirement_requires_terminal_foreground_evidence(
+    tmp_path: Path, exit_early: bool, status: str, retirement_confirmed: bool
+) -> None:
+    root = tmp_path.resolve()
+    if exit_early:
+        (root / "exit-before-terminal").touch()
+
+    async def publish(_: AgyBackgroundRecord) -> None:
+        pytest.fail("fixture has no detached publication")
+
+    async with asyncio.TaskGroup() as tasks:
+        resident = OwnerAgyResident(
+            _fixture_config(root, root), None, system_clock(), publish, tasks
+        )
+        try:
+            result = await resident.turn(
+                HarnessInput.of("input-one", "fixture text"), timeout_seconds=8
+            )
+            assert result.status == status
+        finally:
+            assert await resident.close() == (retirement_confirmed, 0)

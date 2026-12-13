@@ -231,6 +231,7 @@ class OwnerAgyResident:
         self._ready = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._unconfirmed_background = 0
+        self._unconfirmed_foreground = False
 
     async def _serve(self) -> None:
         background: TurnStarted | None = None
@@ -279,7 +280,7 @@ class OwnerAgyResident:
         tools: OwnerToolLaunch | None = None,
     ) -> OwnerHarnessOutcome:
         observed = _Observed()
-        submitted = False
+        submitted = confirmed = False
         events: asyncio.Queue[BridgeEvent] | None = None
         registrations = ExitStack()
 
@@ -310,7 +311,9 @@ class OwnerAgyResident:
                     terminal = await observed.wait(
                         self._session, input.key, self._identity, events=_queued_events(events)
                     )
-                return _outcome(terminal, self._identity, observed, agy=True)
+                outcome = _outcome(terminal, self._identity, observed, agy=True)
+                confirmed = outcome.status == "completed"
+                return outcome
         except asyncio.CancelledError:
             if submitted:
                 await _interrupt(self._session, observed.turn_id)
@@ -322,6 +325,8 @@ class OwnerAgyResident:
                 "unknown" if submitted else "not_submitted", self._identity, type(error).__name__
             )
         finally:
+            if submitted and not confirmed:
+                self._unconfirmed_foreground = True
             if events is not None and self._wanted is events:
                 self._wanted = None
 
@@ -336,7 +341,8 @@ class OwnerAgyResident:
             raise
         if self._task is not None:
             await self._task
-        return self._session.close_isolated is True, pending + self._unconfirmed_background
+        confirmed = self._session.close_isolated is True and not self._unconfirmed_foreground
+        return confirmed, pending + self._unconfirmed_background
 
     @property
     def has_background_work(self) -> bool:

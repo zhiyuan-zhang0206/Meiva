@@ -182,6 +182,8 @@ def main() -> None:
             prompt = cast(list[dict[str, str]], parameters["prompt"])
             if (home / "reject-tool").exists():
                 _expect_permission_denial()
+            if (home / "exit-before-terminal").exists():
+                return
             _prompt(record, cast(int, req), prompt[0]["text"], home)
             if (home / "background").exists():
                 _background(record, home / "release-background")

@@ -402,8 +402,11 @@ The local owner keeps one persistent provider writer reservation while the
 ACP session is open. Frozen Agents drain that producer before the handoff
 can be exported. The source export checks the reservation in Agent SQLite
 even when its caller supplies a drain confirmation. Graceful shutdown
-records unresolved background work without replaying it. A writer whose
-isolation could not be confirmed continues to fence the handoff.
+records unresolved background work without replaying it. If foreground
+delivery may have started without a proved terminal provider outcome, the
+owner keeps the writer reservation across shutdown and restart. This also
+covers a provider that exits before its descendants can be observed. Source
+handoff remains fenced until isolation is independently established.
 
 An old Agent with a usable native session and gaps in its historical bindings
 can use a separate forward resume proof. The offline operator fences the old
