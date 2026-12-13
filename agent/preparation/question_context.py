@@ -16,7 +16,14 @@ from base.log import logger
 
 
 async def read_agent_open_questions(ctx: MeivaContext, agent_id: int | None) -> list[OpenQuestion]:
-    if ctx.db is None or agent_id is None:
+    if agent_id is None:
+        return []
+    owner = ctx.native_owner_prompt
+    if owner is not None:
+        if ctx.require_identity().agent_id != agent_id:
+            raise ValueError("Native owner questions belong to a different agent")
+        return list(await owner.open_questions())
+    if ctx.db is None:
         return []
 
     def read() -> list[OpenQuestion]:

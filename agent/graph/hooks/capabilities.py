@@ -22,8 +22,8 @@ is whatever the configured list resolves to, so a name that resolved to nothing
 at build time and resolves now is drift, while a skill outside the list never
 becomes drift and the narrowing holds.
 
-The note is suppressed on two turns: a container/eval run (no `ops_pool`, the
-same signal `init_context` reduces its head by), and any turn a compaction is
+The note is suppressed in container/eval runs that have no standing context,
+and on any turn a compaction is
 about to replace the window — see the defer in `__call__`, which is what keeps
 this hook from destroying the compaction it rides along with.
 """
@@ -61,11 +61,8 @@ class _NewlyInstalledSkillsHook(Hook):
         _config: RunnableConfig,
         /,
     ) -> dict[str, object] | None:
-        if runtime.context.ops_pool is None:
-            # Container mode (eval harness) — the same signal `init_context` uses
-            # to reduce its head to the system prompt alone. An eval's context is
-            # deterministic by construction, and a note whose trigger is whatever
-            # the host filesystem gained mid-run is exactly what that excludes.
+        if not runtime.context.builds_standing_context():
+            # An eval's context is deterministic and excludes live skill drift.
             return None
 
         if auto_compact_will_fire(
