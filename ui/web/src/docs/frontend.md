@@ -31,10 +31,17 @@ A Node installation can serve the original Chat homepage with `MEIVA_NODE_CHAT=1
 and the same-origin `MEIVA_NODE_GATEWAY_URL` rewrite. The existing sign-in form
 accepts the local Node access token in the password field. The username can
 remain blank. The token stays in memory.
-The existing sidebar and timeline use the operator-signed conversations and
-retain the original `/?agent_id=` links. Reloading and signing back in restores an
-older reading bookmark through the two signed page directions. The composer keeps
-its disabled state for archived conversations. `/node` remains available as a separate console.
+The original sidebar and composer open current-owner conversations using
+their approved live operator grants. Links can select a current UUID or a
+verified legacy number in `/?agent_id=`. Each live request carries the grant's
+generation and sends through its authorized owner. Empty rosters and empty live
+timelines work without an archive.
+
+Set `MEIVA_NODE_CHAT_HISTORY=0` for a live-only installation. The sign-in and
+Chat pages then skip archive reads entirely. With archive reads enabled, a
+missing archive leaves the live operator login and roster available. Signed
+archived conversations keep their original links and reading bookmarks.
+The separate `/node` console remains available.
 
 ## Core principles
 

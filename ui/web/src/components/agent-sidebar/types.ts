@@ -2,11 +2,12 @@ import type { PendingAction } from "@/lib/agents/use-agents";
 import type { useSidebarDirectory } from "./directory";
 import type { InspectorActivitySection } from "@/lib/state/store";
 import type { Harness } from "@/lib/harness/harness";
-import type { AgentRow, AgentLineage } from "@/lib/contracts/types";
+import type { AgentRow, AgentLineage, AgentUuid, ConversationAddress, LiveConversationLink } from "@/lib/contracts/types";
 
 export interface Props {
   /** Server-driven agent list (TanStack Query cache, kept in sync by useAgents via SSE). */
   agents: AgentRow[];
+  liveAgents?: readonly LiveConversationLink[];
   ancestors?: AgentLineage[];
   onVisibility?: (id: number, visible: boolean) => void;
   /** Per-agent lifecycle pending state (mutation isPending → row spinner). */
@@ -28,9 +29,11 @@ export interface Props {
 
 export interface InnerProps {
   agents: AgentRow[];
+  liveAgents?: readonly LiveConversationLink[];
   directory: ReturnType<typeof useSidebarDirectory>;
   ancestors?: AgentLineage[];
-  activeId: number | null;
+  activeId: ConversationAddress | null;
+  onSelectLive?: (id: AgentUuid) => void;
   onSelect: (agent: AgentRow) => void;
   onMarkUnread?: (agentUuid: string, agentId: number) => Promise<void>;
   onInspect?: (id: number, section: InspectorActivitySection) => void;

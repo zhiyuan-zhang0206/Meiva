@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import type { ConversationAddress } from "../contracts/types";
 
 import {
   onlyOpen,
@@ -19,8 +20,8 @@ const toastState: { timer: ReturnType<typeof setTimeout> | null } = { timer: nul
 
 interface UISlice {
   /** Currently selected agent/thread ID */
-  activeId: number | null;
-  setActiveId: (id: number | null) => void;
+  activeId: ConversationAddress | null;
+  setActiveId: (id: ConversationAddress | null) => void;
 
   /** Monotonic token — value change steals focus to the composer textarea */
   composerFocusToken: number;

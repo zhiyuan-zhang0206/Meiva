@@ -1,6 +1,7 @@
 exports = ["agents", "auth", "browser", "composer", "context", "contracts", "focus", "fold", "format", "harness", "input", "inspector", "layout", "markdown", "notifications", "plugins", "state", "telemetry", "timeline", "transport"]
 
 [uses]
+"browser" = ["contracts"]
 "agents" = ["browser", "context", "contracts", "fold", "format", "layout", "state", "telemetry", "transport"]
 "auth" = ["browser", "transport"]
 "composer" = ["contracts", "layout", "transport"]

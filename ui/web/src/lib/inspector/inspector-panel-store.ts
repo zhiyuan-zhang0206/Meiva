@@ -62,7 +62,7 @@ export function useInspectorOpen(): { open: boolean; setOpen: (open: boolean, ag
   const { isLarge } = useBreakpoint();
   const frozenChat = useFrozenChat();
   const storage = useBrowser().session;
-  const activeId = useStore((s) => s.activeId);
+  const activeId = useStore((s) => typeof s.activeId === "number" ? s.activeId : null);
   const frozenOpen = useSyncExternalStore(
     subscribeFrozenInspector,
     () => frozenChat && readFrozenInspectorOpen(storage, activeId),
@@ -86,7 +86,7 @@ export function useInspectorOpen(): { open: boolean; setOpen: (open: boolean, ag
   const setOpen = useCallback((next: boolean, agentId?: number) => {
     if (frozenChat) {
       const store = useStore.getState();
-      const selected = agentId ?? store.activeId;
+      const selected = agentId ?? (typeof store.activeId === "number" ? store.activeId : null);
       if (!next && store.inspectorFocus?.agentId === selected) store.setInspectorFocus(null);
       if (selected !== null && next !== readFrozenInspectorOpen(storage, selected)) {
         writeFrozenInspectorOpen(storage, selected, next);

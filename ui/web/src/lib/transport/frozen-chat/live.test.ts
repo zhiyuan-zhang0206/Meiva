@@ -181,3 +181,52 @@ it("rejects older and newer generations on the numeric live route without closin
     expect(await api.getAgent(42)).toMatchObject({ agent_id: 42 });
   }
 });
+
+it("signs in to a live-only deployment and sends to alias and UUID grants without archive", async () => {
+  const uuidOnly: LiveChatAgent = {
+    ...live, agent: "018f4a49-52fd-7afd-8291-c1e0ec45a122", alias: null, node: "node-y",
+  };
+  const key = "node-send-v2:11111111-1111-4111-8111-111111111111";
+  const fetch = vi.fn<HttpTransport["fetch"]>((path, options) => {
+    const expected = new Headers(options.headers).get("Authorization") === "Bearer fixture";
+    if (!expected) return Promise.resolve(new Response(null, { status: 401 }));
+    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live, uuidOnly] }));
+    const found = [live, uuidOnly].find((row) => path === `/api/node/agents/${row.agent}/inbox?generation=${row.generation}`);
+    if (!found) throw new Error("Unexpected route in live-only Chat.");
+    return Promise.resolve(Response.json({
+      agent: found.agent, operation_key: key, inbox_id: 7, generation: found.generation, inserted: true,
+    }));
+  });
+  const transport: HttpTransport = {
+    fetch, openUpload: vi.fn(), now: () => 0,
+    keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
+  };
+  const api = createFrozenChatApi(transport, () => { throw new Error("No archive in this fixture."); }, vi.fn(), false);
+  await expect(api.login("operator", "wrong")).rejects.toMatchObject({ status: 401 });
+  await expect(api.login("operator", "fixture")).resolves.toEqual({ ok: true });
+  expect(await api.checkAuth()).toEqual({ authenticated: true });
+  expect(await api.getAgentRoster()).toEqual({ agents: [], ancestors: [] });
+  for (const row of [live, uuidOnly]) await api.liveChat.prepareSubmit(row)(key, "new input");
+  expect(fetch.mock.calls.every(([path]) => path !== "/api/node/chat/agents")).toBe(true);
+});
+
+it("authenticates when optional archive is missing and the live roster is empty", async () => {
+  const transport: HttpTransport = {
+    fetch: (path) => Promise.resolve(path === rosterPath
+      ? Response.json({ agents: [] }) : new Response(null, { status: 404 })),
+    openUpload: vi.fn(), now: () => 0,
+    keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
+  };
+  const api = createFrozenChatApi(transport, () => { throw new Error("No archive in this fixture."); }, vi.fn());
+  await expect(api.login("operator", "fixture")).resolves.toEqual({ ok: true });
+  expect(await api.liveChat.roster(signalled)).toEqual([]);
+});
+
+it("retains new grants alongside an independent signed archive", async () => {
+  const current: LiveChatAgent = {
+    ...live, agent: "018f4a49-52fd-7afd-8291-c1e0ec45a123", alias: null,
+  };
+  const { api, client } = await connected(() => Promise.resolve(Response.json({ agents: [current] })), pin);
+  expect(await client.roster(signalled)).toEqual([current]);
+  expect(await api.getAgent(42)).toMatchObject({ agent_id: 42 });
+});

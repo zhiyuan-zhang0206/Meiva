@@ -32,6 +32,21 @@ beforeAll(installMenuPolyfills);
 afterEach(cleanup);
 beforeEach(resetSidebarTestState);
 
+it("selects an authorized live row by UUID without a legacy row mutation", () => {
+  const agent = "0190a000-0000-7000-8000-000000000001";
+  wrap(<AgentSidebar {...handlers} agents={[makeAgent({ agent_id: 12 })]} liveAgents={[{ agent, label: "Live test agent" }]} />);
+
+  const liveRow = screen.getByRole("button", { name: "Live test agent" });
+  fireEvent.click(liveRow);
+  expect(useStore.getState().activeId).toBe(agent);
+  expect(liveRow.getAttribute("aria-current")).toBe("true");
+  expect(transport.writePublicationReadState).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "#12" }));
+  expect(useStore.getState().activeId).toBe(12);
+  expect(liveRow.hasAttribute("aria-current")).toBe(false);
+});
+
 describe("DesktopSidebar collapse/expand", () => {
   it("collapsed=true → the sidebar renders nothing at all", () => {
     state.sidebarCollapsed = true;

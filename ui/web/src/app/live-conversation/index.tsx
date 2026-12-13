@@ -6,7 +6,7 @@ import { useState, type ReactNode } from "react";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { PendingSendIO } from "@/lib/transport/api";
-import { LiveContinuationProvider } from "@/lib/transport/transport-context";
+import { LiveChatViewProvider } from "@/lib/transport/transport-context";
 
 import { useLiveConversation } from "./view";
 
@@ -23,12 +23,19 @@ export function ArchivedLiveChat({ children, client, getJournal }: {
     retry: false,
   });
   const selected = useStore((state) => state.activeId);
-  const continuing = selected === null || !roster.isSuccess || !roster.isFetchedAfterMount ? undefined
-    : roster.data.find((row) => row.alias === String(selected));
+  const agents = roster.isSuccess && roster.isFetchedAfterMount ? roster.data : [];
+  const continuing = agents.find((row) =>
+    typeof selected === "number" ? row.alias === String(selected) : row.agent === selected);
   const continuation = useLiveConversation(continuing, client, journal);
   return (
-    <LiveContinuationProvider value={continuing?.alias == null ? undefined : { ...continuation, alias: continuing.alias }}>
+    <LiveChatViewProvider value={{
+      agents, loading: roster.isPending, failed: roster.isError,
+      continuation: selected === null || continuing === undefined ? undefined : {
+        ...continuation, address: selected, agent: continuing.agent, generation: continuing.generation,
+        label: continuing.alias === null ? continuing.agent : `#${continuing.alias}`,
+      },
+    }}>
       {children}
-    </LiveContinuationProvider>
+    </LiveChatViewProvider>
   );
 }

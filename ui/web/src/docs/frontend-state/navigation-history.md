@@ -25,6 +25,15 @@ two selected agents pushes, because the agent the app opens on rewrites its own
 entry in place and must not leave a duplicate behind it. External links keep opening in a new tab and
 non-Markdown resources keep their own document.
 
+The original Chat uses the same `agent_id` query parameter for two address
+forms. A legacy link keeps its canonical positive decimal alias. A current
+Agent link uses its lowercase canonical UUIDv7. The browser preserves each form
+through login, reload, selection and traversal. An invalid or repeated address
+does not select a remembered conversation. Numeric IDs pass only to legacy
+reads. A UUID opens a live conversation only when the authorized live roster
+contains that exact UUID. The sidebar does not infer an alias or grant action
+permissions from a row's presence.
+
 A link from before the panel had tabs carries a to-user chain (`?agent_id=…&file=…&file=…`). It
 opens the chain's last file as a tab; the panel's next navigation writes the entry with `view`.
 

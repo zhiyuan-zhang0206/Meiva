@@ -986,7 +986,7 @@ describe("warm V2 agent switches without flash", () => {
 
     const bumpReconnect = () => undefined;
     function Harness() {
-      const activeId = useStore((s) => s.activeId);
+      const activeId = useStore((s) => typeof s.activeId === "number" ? s.activeId : null);
       const sseRuntime: SseRuntime = useMemo(() => ({
         authStatus: "authenticated",
         isVisible: true,

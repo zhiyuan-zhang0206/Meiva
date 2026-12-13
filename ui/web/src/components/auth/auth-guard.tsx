@@ -13,7 +13,7 @@ import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 import { Spinner } from "@/components/ui/spinner";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import { readConversationAlias } from "@/lib/browser/navigation/navigation";
+import { conversationLoginParameter } from "@/lib/browser/navigation/navigation";
 import { useFrozenChat } from "@/lib/transport/transport-context";
 import { useNavigation } from "@/lib/browser/navigation/navigation-provider";
 
@@ -31,9 +31,9 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (status === "unauthenticated" && !isLoginPage) {
       const search = browser.navigation.location()?.search ?? "";
-      const alias = frozenChat && navigation.pathname() === "/" && new URLSearchParams(search).has("agent_id")
-        ? (readConversationAlias(search) ?? "") : null;
-      navigation.replace(alias === null ? "/login" : `/login?agent_id=${alias}`);
+      const address = frozenChat && navigation.pathname() === "/"
+        ? conversationLoginParameter(search) : null;
+      navigation.replace(address === null ? "/login" : `/login?agent_id=${address}`);
     }
   }, [status, isLoginPage, navigation, browser, frozenChat]);
 

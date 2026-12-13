@@ -28,6 +28,7 @@ import { EventStreamProvider, SseRuntimeContext } from "@/lib/transport/useEvent
 import { initTelemetry } from "@/lib/telemetry/telemetry";
 import { setNavFallbackMs, useNavTimingReport } from "@/lib/telemetry/nav-timing";
 import { SEPARATE_SSE_CHANNELS } from "@/lib/state/sse-merge";
+import { legacyConversationId } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import { SETTINGS_QUERY_KEY, useUserSettings } from "@/lib/state/use-user-settings";
 
@@ -216,7 +217,7 @@ export function Providers({
 function RootEventStreams({ children, snapshotOnly }: { children: React.ReactNode; snapshotOnly: boolean }) {
   const { status: authStatus } = useAuth();
   const isVisible = useDocumentVisible();
-  const activeId = useStore((state) => state.activeId);
+  const activeId = useStore((state) => legacyConversationId(state.activeId));
   const reconnectNonce = useStore((state) => state.reconnectNonce);
   const bumpReconnect = useStore((state) => state.bumpReconnect);
   const runtime = {

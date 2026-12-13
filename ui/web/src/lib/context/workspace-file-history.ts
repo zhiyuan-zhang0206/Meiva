@@ -3,6 +3,7 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
+import { readConversationAddress } from "@/lib/browser/navigation/navigation";
 import { useStore } from "@/lib/state/store";
 
 import { PUSHED_ENTRY, readView, withView } from "./reference-url";
@@ -36,7 +37,7 @@ export function useWorkspaceFileHistory(activeId: number | null, onOpenFile?: (a
           const where = navigation.location();
           if (where === null) return;
           const url = withView(where.href, target);
-          const switchesConversation = target !== null && new URL(where.href).searchParams.get("agent_id") !== String(target.agentId);
+          const switchesConversation = target !== null && readConversationAddress(new URL(where.href).search) !== target.agentId;
           if (mode === "push" || switchesConversation) navigation.push(url, { ...asRecord(navigation.state()), [PUSHED_ENTRY]: true });
           else navigation.replace(url, navigation.state());
           if (target !== null) useStore.getState().setActiveId(target.agentId);

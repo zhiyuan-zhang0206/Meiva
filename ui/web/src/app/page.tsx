@@ -11,13 +11,13 @@ import { Composer } from "@/components/conversation/composer";
 import { UploadButton } from "@/components/conversation/upload-button";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { FocusReporter } from "@/lib/focus/focus-reporter";
-import { useFrozenChat, useLiveContinuation } from "@/lib/transport/transport-context";
+import { useFrozenChat, useLiveChatView } from "@/lib/transport/transport-context";
 import { AgentEventStreamProvider } from "@/lib/transport/useEventStream";
 import { TimelineView } from "@/components/timeline";
-import { useAgent, useAgents } from "@/lib/agents/use-agents";
+import { useAgent, useAgents, useArchivedConversationId } from "@/lib/agents/use-agents";
 import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useContextPanelOpen } from "@/lib/context/context-panel-open";
-import type { AgentRow } from "@/lib/contracts/types";
+import type { AgentRow, ConversationAddress } from "@/lib/contracts/types";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { useTokenUsage } from "@/lib/inspector/use-token-usage";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
@@ -50,7 +50,8 @@ export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
   const frozenChat = useFrozenChat();
   const selectedId = useStore((state) => state.activeId);
   const pool = useRuntimeTimelinePool();
-  const agentId = useConversationAgent(selectedId, pool);
+  const archiveId = useArchivedConversationId(selectedId);
+  const agentId = useConversationAgent(archiveId, pool);
   const agent = useAgent(agentId).data;
   const pinnedHiddenId = agent?.display_to_user === false ? agentId : null;
   return (
@@ -62,7 +63,8 @@ export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
           bfcacheId={bfcacheId}
           agentId={agentId}
           agent={agent}
-          switchingConversation={agentId !== selectedId}
+          selectedAddress={selectedId}
+          switchingConversation={agentId !== archiveId}
         />
       </PresentedAgentContext>
     </AgentEventStreamProvider>
@@ -74,10 +76,11 @@ export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
 // reads subscribe to the active agent's event stream, and a provider cannot supply a read its own
 // component makes.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
-function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
+function HomePageWiring({ bfcacheId, agentId, agent, selectedAddress, switchingConversation }: {
   bfcacheId: string;
   agentId: number | null;
   agent: AgentRow | undefined;
+  selectedAddress: ConversationAddress | null;
   switchingConversation: boolean;
 }) {
   const frozenChat = useFrozenChat();
@@ -88,8 +91,10 @@ function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
   const showError = useCallback((msg: string) => showToast(msg), [showToast]);
   const breakpoint = useBreakpoint();
   const sidebar = useSidebarCollapsed();
-  const agents = useAgents(showError);
-  const continuation = useLiveContinuation();
+  const live = useLiveChatView();
+  const agents = useAgents(showError, live?.agents);
+  const liveAgents = live?.agents.filter((row) => !agents.agents.some((archived) =>
+    archived.agent_uuid === row.agent && String(archived.agent_id) === row.alias));
   const inspector = useInspectorOpen();
   const settings = useUserSettings();
   const [contextPanelOpen, setContextPanelOpen] = useContextPanelOpen();
@@ -121,7 +126,11 @@ function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
       sidebar={sidebar}
       agents={{ ...agents, activeId: agentId, activeAgent: agent }}
       switchingConversation={switchingConversation}
-      continuation={continuation}
+      continuation={live?.continuation}
+      selectedAddress={selectedAddress}
+      liveAgents={liveAgents}
+      liveLoading={live?.loading}
+      liveUnavailable={live?.failed}
       inspector={inspector}
       settings={settings}
       timeline={timeline}

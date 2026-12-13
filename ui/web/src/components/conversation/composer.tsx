@@ -1,6 +1,6 @@
 "use client";
 
-import type { Quote } from "@/lib/contracts/types";
+import type { AgentUuid, Quote } from "@/lib/contracts/types";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -91,6 +91,7 @@ interface Props {
   filesUploading?: boolean;
   focusToken?: number;
   agentId?: number | null;
+  draftAddress?: AgentUuid;
   maxWidthCss?: string;
   suggestions?: readonly string[] | null;
   suggestionOfferId?: number | null;
@@ -112,6 +113,7 @@ export function Composer({
   filesUploading = false,
   focusToken,
   agentId = null,
+  draftAddress,
   maxWidthCss,
   suggestions = null,
   suggestionOfferId = null,
@@ -126,9 +128,10 @@ export function Composer({
   const session = browser.session;
   const objectUrls = browser.objectUrls;
   const prevAgentIdRef = useRef(agentId);
+  const draftId = draftAddress ?? agentId;
   const [value, setValue] = useState(() => {
-    if (agentId == null) return "";
-    return readSession(session, draftKey(agentId)) ?? "";
+    if (draftId === null) return "";
+    return readSession(session, draftKey(draftId)) ?? "";
   });
   const [quote, setQuote] = useState<Quote | null>(() => agentId == null ? null : readQuote(session, agentId));
   const quoteRef = useRef(quote);
@@ -276,14 +279,14 @@ export function Composer({
   }, [agentId, session]);
 
   useEffect(() => {
-    if (agentId == null) return;
+    if (draftId === null) return;
     const trimmed = value.trim();
     if (trimmed) {
-      writeSession(session, draftKey(agentId), value);
+      writeSession(session, draftKey(draftId), value);
     } else {
-      removeSession(session, draftKey(agentId));
+      removeSession(session, draftKey(draftId));
     }
-  }, [value, agentId, session]);
+  }, [value, draftId, session]);
 
   const send = async (content: string, fileIds: string[]) => {
     const sendingAgentId = agentId;

@@ -15,7 +15,7 @@ import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useStore } from "@/lib/state/store";
 import { useUserSettings } from "@/lib/state/use-user-settings";
 
-import type { AgentRow, ManualUnreadCommand } from "@/lib/contracts/types";
+import type { AgentRow, ConversationAddress, ManualUnreadCommand } from "@/lib/contracts/types";
 
 import { SidebarBody } from "./body";
 import { useSidebarDirectory } from "./directory";
@@ -83,7 +83,7 @@ export function AgentSidebar(props: Props) {
 
   // Mobile: auto-close the drawer after selecting an agent.
   const selectAgent = useCallback(
-    (id: number) => {
+    (id: ConversationAddress) => {
       setActiveId(id);
       setMobileSidebarOpen(false);
     },
@@ -139,6 +139,8 @@ export function AgentSidebar(props: Props) {
       {!isNarrow ? (
       <DesktopSidebar
         agents={sidebarAgents}
+        liveAgents={props.liveAgents}
+        onSelectLive={selectAgent}
         ancestors={props.ancestors}
         directory={directory}
         activeId={activeId}
@@ -162,6 +164,8 @@ export function AgentSidebar(props: Props) {
       ) : (
       <MobileSidebar
         agents={sidebarAgents}
+        liveAgents={props.liveAgents}
+        onSelectLive={selectAgent}
         ancestors={props.ancestors}
         directory={directory}
         activeId={activeId}
@@ -189,6 +193,8 @@ export function AgentSidebar(props: Props) {
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
         agents={sidebarAgents}
+        liveAgents={props.liveAgents}
+        onSelectLive={selectAgent}
         onSelect={handleSelect}
       />
     </>

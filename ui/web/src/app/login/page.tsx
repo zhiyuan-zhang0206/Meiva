@@ -10,7 +10,7 @@ import { LoginForm } from "@/components/auth/login-form";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useAuth } from "@/lib/auth/auth-context";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import { readConversationAlias } from "@/lib/browser/navigation/navigation";
+import { conversationLoginParameter } from "@/lib/browser/navigation/navigation";
 import { useFrozenChat } from "@/lib/transport/transport-context";
 import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
@@ -36,8 +36,8 @@ export default function LoginPage() {
   const frozenChat = useFrozenChat();
   const redirectHome = useCallback(() => {
     const search = browser.navigation.location()?.search ?? "";
-    const alias = frozenChat && new URLSearchParams(search).has("agent_id") ? (readConversationAlias(search) ?? "") : null;
-    router.replace(alias === null ? "/" : `/?agent_id=${alias}`);
+    const address = frozenChat ? conversationLoginParameter(search) : null;
+    router.replace(address === null ? "/" : `/?agent_id=${address}`);
   }, [router, browser, frozenChat]);
   return <LoginPageView status={status} redirectHome={redirectHome} />;
 }

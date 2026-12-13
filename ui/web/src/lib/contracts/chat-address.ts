@@ -1,4 +1,15 @@
 export type AgentUuid = `${string}-${string}-${string}-${string}-${string}`;
+export type ConversationAddress = number | AgentUuid;
+
+export interface LiveConversationLink {
+  readonly agent: AgentUuid;
+  readonly alias?: string | null;
+  readonly label?: string | null;
+}
+
+export function legacyConversationId(address: ConversationAddress | null): number | null {
+  return typeof address === "number" ? address : null;
+}
 
 export function isAgentUuid(value: unknown): value is AgentUuid {
   return typeof value === "string" && value.length === 36 &&

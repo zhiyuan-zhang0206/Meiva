@@ -1,4 +1,4 @@
-import type { Quote } from "@/lib/contracts/types";
+import type { ConversationAddress, Quote } from "@/lib/contracts/types";
 import { isQuote } from "@/lib/contracts/types";
 // meiva:note
 // One session owner retains the composer's drafts, submit identity, and active upload
@@ -18,7 +18,7 @@ export function readQuote(session: BrowserStorage, agentId: number): Quote | nul
   } catch { return null; }
 }
 
-export const draftKey = (id: number) => `composer-draft-${id}`;
+export const draftKey = (id: ConversationAddress) => `composer-draft-${id}`;
 export const sendAttemptKey = (id: number) => `composer-send-attempt-${id}`;
 export const activeUploadBatchKey = (id: number) => `composer-upload-batch-${id}`;
 

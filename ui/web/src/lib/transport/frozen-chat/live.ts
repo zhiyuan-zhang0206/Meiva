@@ -10,19 +10,20 @@ import {
   type LiveTurn,
 } from "./live-wire";
 
-const LIVE_ROSTER = "/api/node/chat/live/agents";
+export const LIVE_ROSTER = "/api/node/chat/live/agents";
 
 export const INBOX_REJECTED_BEFORE_ADMISSION = "rejected-before-admission";
 
 interface LiveSession {
-  readonly roster: FrozenChatRoster;
+  readonly roster: FrozenChatRoster | null;
   liveAgents: ReadonlyMap<AgentUuid, LiveChatAgent>;
 }
 
 type Request = (path: string, signal?: AbortSignal, body?: unknown) => Promise<unknown>;
 
-function matchesArchive(row: LiveChatAgent, roster: FrozenChatRoster): boolean {
-  return row.alias !== null && roster.agents.some(({ agent, alias }) => agent === row.agent && alias === row.alias);
+function consistentWithArchive(row: LiveChatAgent, roster: FrozenChatRoster | null): boolean {
+  return roster === null || roster.agents.every(({ agent, alias }) =>
+    (agent === row.agent) === (alias === row.alias));
 }
 
 function sameGrant(left: LiveChatAgent, right: LiveChatAgent): boolean {
@@ -48,7 +49,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     async roster(signal: AbortSignal) {
       const session = authorize();
       try {
-        const rows = readLiveRoster(await request(LIVE_ROSTER, signal)).filter((row) => matchesArchive(row, session.roster));
+        const rows = readLiveRoster(await request(LIVE_ROSTER, signal)).filter((row) => consistentWithArchive(row, session.roster));
         session.liveAgents = new Map(rows.map((row) => [row.agent, row]));
         return rows;
       } catch (error: unknown) {

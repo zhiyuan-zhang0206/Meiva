@@ -35,6 +35,7 @@ import {
   remarkGfmTablePipes,
 } from "@/lib/markdown/remark-plugins";
 import { PresentedAgentContext } from "@/lib/state/presented-agent";
+import { legacyConversationId } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import { cn } from "@/lib/format/utils";
 
@@ -259,7 +260,7 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   const [math, setMath] = useState<MarkdownMath | null>(null);
   const mathSource = useMarkdownMath();
   const presentedId = useContext(PresentedAgentContext);
-  const workspaceAgentId = useStore((s) => presentedId === undefined ? s.activeId : presentedId);
+  const workspaceAgentId = useStore((s) => presentedId === undefined ? legacyConversationId(s.activeId) : presentedId);
 
   const defaultOpenFile = useCallback(
     (path: string, lineRange?: string) => {

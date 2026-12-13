@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { AgentRow } from "@/lib/contracts/types";
+import type { AgentRow, AgentUuid, LiveConversationLink } from "@/lib/contracts/types";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
@@ -21,6 +21,8 @@ export function SearchOverlay({
   onSearchQueryChange,
   agents,
   onSelect,
+  liveAgents,
+  onSelectLive,
 }: {
   open: boolean;
   onClose: () => void;
@@ -28,6 +30,8 @@ export function SearchOverlay({
   onSearchQueryChange: (q: string) => void;
   agents: AgentRow[];
   onSelect: (agent: AgentRow) => void;
+  liveAgents?: readonly LiveConversationLink[];
+  onSelectLive?: (id: AgentUuid) => void;
 }) {
   const t = useTranslations("sidebar");
   const agentText = useTranslations("agentRow");
@@ -57,7 +61,10 @@ export function SearchOverlay({
     ? (searching ? directory.data?.pages.flatMap((page) => page.agents) ?? [] : [])
     : agents.filter((agent) => agent.display_to_user !== false)
       .sort((a, b) => b.agent_id - a.agent_id);
-  const reportNoMatch = results.length === 0 && (!query || (searching && directory.isSuccess));
+  const liveResults = (liveAgents ?? []).filter((agent) =>
+    agent.agent.includes(query.toLowerCase()) || agent.alias?.includes(query) === true || agent.label?.toLowerCase().includes(query.toLowerCase())
+  );
+  const reportNoMatch = results.length === 0 && liveResults.length === 0 && (!query || (searching && directory.isSuccess));
 
   return (
     <div className="fixed inset-x-0 top-0 z-50 h-[var(--visual-viewport-height,100dvh)] w-[var(--visual-viewport-width,100%)] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
@@ -125,6 +132,20 @@ export function SearchOverlay({
                   <span className={cn("truncate", a.display_to_user === false && "opacity-65")}>
                     {a.label ? `#${a.agent_id} · ${a.label}` : `#${a.agent_id}`}
                   </span>
+                </button>
+              </li>
+            ))}
+            {liveResults.map((agent) => (
+              <li key={agent.agent}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectLive?.(agent.agent);
+                    onClose();
+                  }}
+                  className={cn("w-full items-center gap-2 px-3 py-2 text-left font-mono text-xs text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground", FLEX)}
+                >
+                  <span className="truncate">{agent.label ?? (agent.alias ? `#${agent.alias}` : agent.agent)}</span>
                 </button>
               </li>
             ))}

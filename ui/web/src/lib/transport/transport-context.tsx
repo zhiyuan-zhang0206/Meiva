@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { BackendTimelineItem } from "../contracts/types";
+import type { AgentUuid, BackendTimelineItem, ConversationAddress, LiveConversationLink } from "../contracts/types";
 
 import type { Api } from "./gateway/api-factory";
 import type { StreamHub } from "./stream/stream-hub";
@@ -57,7 +57,12 @@ export function useWallNow(): () => number {
 }
 
 export interface LiveContinuationView {
-  readonly alias: string;
+  readonly address: ConversationAddress;
+  readonly agent: AgentUuid;
+  readonly generation: number;
+  readonly label: string;
+  readonly available: boolean;
+  readonly loading: boolean;
   readonly items: readonly BackendTimelineItem[];
   readonly status: ReactNode;
   readonly active: boolean;
@@ -71,8 +76,16 @@ export interface LiveContinuationView {
   readonly stop: () => void;
 }
 
-const LiveContinuationContext = createContext<LiveContinuationView | undefined>(undefined);
-export const LiveContinuationProvider = LiveContinuationContext.Provider;
-export function useLiveContinuation() {
-  return useContext(LiveContinuationContext);
+interface LiveChatView {
+  readonly agents: readonly LiveConversationLink[];
+  readonly continuation?: LiveContinuationView;
+  readonly loading: boolean;
+  readonly failed: boolean;
+}
+
+const LiveChatViewContext = createContext<LiveChatView | null>(null);
+export const LiveChatViewProvider = LiveChatViewContext.Provider;
+
+export function useLiveChatView(): LiveChatView | null {
+  return useContext(LiveChatViewContext);
 }

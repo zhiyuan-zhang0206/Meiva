@@ -23,6 +23,7 @@ interface AppShellProps {
   readonly children: ReactNode;
   readonly nonce?: string;
   readonly frozenChat?: boolean;
+  readonly archiveEnabled?: boolean;
 }
 
 export function AppShell(props: AppShellProps) {
@@ -33,10 +34,10 @@ export function AppShell(props: AppShellProps) {
   );
 }
 
-function SelectedShell({ children, nonce, frozenChat = false }: AppShellProps) {
+function SelectedShell({ children, nonce, frozenChat = false, archiveEnabled = true }: AppShellProps) {
   const navigation = useNavigation();
   const [archive] = useState(() => frozenChat
-    ? createFrozenChatApi(systemHttpTransport(), adaptFrozenTimelinePage, notifySessionInvalid)
+    ? createFrozenChatApi(systemHttpTransport(), adaptFrozenTimelinePage, notifySessionInvalid, archiveEnabled)
     : undefined);
   if (navigation.pathname() === "/node") {
     return (

@@ -30,7 +30,7 @@ import { useReplySuggestion } from "@/lib/composer/use-reply-suggestion";
 import { useToUser } from "@/lib/context/use-to-user";
 import { useWorkspaceFileHistory } from "@/lib/context/workspace-file-history";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import type { AgentRow, DeliveredUploadStatus, UserMessage } from "@/lib/contracts/types";
+import type { AgentRow, ConversationAddress, DeliveredUploadStatus, LiveConversationLink, UserMessage } from "@/lib/contracts/types";
 import { errMsg } from "@/lib/contracts/errors";
 import { noteMessageReceipt } from "@/lib/format/interaction-timing";
 import { cn } from "@/lib/format/utils";
@@ -72,7 +72,6 @@ type AgentsView = Pick<
   | "ancestors"
   | "nodes"
   | "activeAgent"
-  | "activeId"
   | "pendingActions"
   | "pendingSpawnCount"
   | "spawn"
@@ -80,7 +79,7 @@ type AgentsView = Pick<
   | "restart"
   | "compact"
   | "isLoading"
->;
+> & { activeId: number | null };
 type BreakpointView = Pick<ReturnType<typeof useBreakpoint>, "isNarrow" | "isLarge">;
 type SidebarView = ReturnType<typeof useSidebarCollapsed>;
 type InspectorView = Pick<ReturnType<typeof useInspectorOpen>, "setOpen">;
@@ -122,6 +121,10 @@ export interface HomePageProps {
   agents: AgentsView;
   switchingConversation: boolean;
   continuation?: LiveContinuationView;
+  selectedAddress?: ConversationAddress | null;
+  liveLoading?: boolean;
+  liveUnavailable?: boolean;
+  liveAgents?: readonly LiveConversationLink[];
   inspector: InspectorView;
   settings: SettingsView;
   timeline: TimelineViewState;
@@ -144,6 +147,10 @@ export function HomePageView(props: HomePageProps) {
     agents,
     switchingConversation,
     continuation,
+    selectedAddress,
+    liveAgents,
+    liveLoading,
+    liveUnavailable,
     AgentSidebar,
     bfcacheId,
     breakpoint,
@@ -237,8 +244,9 @@ export function HomePageView(props: HomePageProps) {
     <ErrorBoundary diagnostics={diagnostics}>
       <AgentSidebar
         agents={roster}
+        liveAgents={liveAgents}
         ancestors={agents.ancestors}
-        isLoading={agentsLoading}
+        isLoading={agentsLoading || liveLoading === true}
         pendingActions={pendingActions}
         pendingSpawnCount={pendingSpawnCount}
         onVisibility={setAgentVisibility}
@@ -272,6 +280,9 @@ export function HomePageView(props: HomePageProps) {
         store={store}
         timeline={timeline}
         continuation={continuation}
+        selectedAddress={selectedAddress}
+        liveLoading={liveLoading}
+        liveUnavailable={liveUnavailable}
         bfcacheId={bfcacheId}
         alerts={alerts}
         HeaderBar={HeaderBar}
@@ -336,6 +347,9 @@ interface HomeContentProps {
   store: StoreView;
   timeline: TimelineViewState;
   continuation?: LiveContinuationView;
+  selectedAddress?: ConversationAddress | null;
+  liveLoading?: boolean;
+  liveUnavailable?: boolean;
   bfcacheId: string;
   alerts: AlertsSignal;
   HeaderBar: HeaderBarSlot;
@@ -362,6 +376,9 @@ function HomeContent({
   store,
   timeline,
   continuation,
+  selectedAddress = activeId,
+  liveLoading = false,
+  liveUnavailable = false,
   bfcacheId,
   alerts,
   HeaderBar,
@@ -386,7 +403,10 @@ function HomeContent({
     ? undefined
     : timelineMaxWidthCss(userSettings["display.timeline_width_px"]);
 
-  const threadKey = timelineReadingKey(activeId, frozenChat, timeline.sourceReady, timeline.frozenChatManifestSha256);
+  const resumed = frozenChat && !switchingConversation && continuation?.address === selectedAddress
+    ? continuation : undefined;
+  const archiveKey = timelineReadingKey(activeId, frozenChat, timeline.sourceReady, timeline.frozenChatManifestSha256);
+  const threadKey = archiveKey ?? (resumed ? `node:${resumed.agent}:${resumed.generation}` : undefined);
   const scrollMemoryKey = threadKey === undefined ? undefined : `${bfcacheId}:agent:${threadKey}`;
   const reloadReadingRestoreEnabled = userSettings["feature.reloadReadingRestore"] !== false;
   const reloadRestore = useMemo<ReloadRestoreConfig>(() => {
@@ -511,9 +531,7 @@ function HomeContent({
   // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
   const activeLabel = activeAgent
     ? `Agent #${activeAgent.agent_id}${activeAgent.label ? ` \u00b7 ${activeAgent.label}` : ""}`
-    : "\u2026";
-  const resumed = frozenChat && activeId !== null && continuation?.alias === String(activeId)
-    ? continuation : undefined;
+    : resumed?.label ?? (selectedAddress !== null ? String(selectedAddress) : "\u2026");
   const timelineWorking = resumed?.active === true || (turnActive && activeAgentRunning);
   const composerMode: "disabled" | "idle" | "busy" = frozenChat
     ? resumed?.canStop ? "busy" : resumed?.canSend ? "idle" : "disabled"
@@ -633,10 +651,13 @@ function HomeContent({
               </InlineError>
             </div>
           )}
-          {timeline.historyUnmigrated && !liveItems?.length && (
+          {timeline.historyUnmigrated && !resumed && (
             <p role="status" className="pointer-events-none absolute inset-0 z-10 grid place-content-center px-6 text-center text-sm text-muted-foreground">
               {timelineText("historyUnmigrated")}
             </p>
+          )}
+          {frozenChat && (liveUnavailable || (selectedAddress !== null && !liveLoading && !resumed && activeId === null)) && (
+            <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">{t("liveConversationUnavailable")}</p>
           )}
           <TimelineView
             key={threadKey ?? "unselected"}
@@ -656,7 +677,7 @@ function HomeContent({
             onLoadOlder={pageOlder}
             onLoadAround={timeline.loadAround}
             onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
-            loading={(isLoading && !liveItems?.length) || (agentsLoading && activeId === null)}
+            loading={(isLoading && !resumed?.available) || resumed?.loading === true || ((agentsLoading || liveLoading) && selectedAddress === null)}
             maxWidthCss={contentColumnMaxWidth}
             onOpeningShown={onOpeningShown}
             reveal={openedQuiet || liveItems?.length ? NO_UNREAD_REVEAL : seenReveal}
@@ -715,13 +736,15 @@ function HomeContent({
                 {resumed?.status}
                 {!frozenChat && activeId !== null && <PendingQuestions key={activeId} agentId={activeId} questions={pendingQuestions} failed={questions.error} maxWidthCss={composerMaxWidth} />}
                 <Composer
+                  key={activeId === null ? resumed?.agent : undefined}
+                  draftAddress={activeId === null ? resumed?.agent : undefined}
                   diagnostics={diagnostics}
                   quoteSelection={resumed ? undefined : quoteSelection}
                   supportsRichDelivery={resumed === undefined}
                   canSend={resumed?.canSend}
                   maxWidthCss={composerMaxWidth}
                   mode={composerMode}
-                  emptyConversation={activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError &&
+                  emptyConversation={(resumed?.available === true || (activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError)) &&
                     !timelineWorking && !hasMoreOlder && displayedItems.length === 0 &&
                     visiblePendingMessages.length === 0 && visibleSendingChat === null && pendingQuestions.length === 0}
                   onSend={resumed?.submit ?? handleSend}

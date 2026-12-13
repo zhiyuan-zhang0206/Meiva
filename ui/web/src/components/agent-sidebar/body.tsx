@@ -9,12 +9,12 @@ import { DirectoryControls } from "./directory";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { buildAgentTree, type AgentNode } from "@/lib/agents/agent-tree";
-import type { AgentRow } from "@/lib/contracts/types";
+import type { AgentRow, LiveConversationLink } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { useStore } from "@/lib/state/store";
 
 import type { InnerProps } from "./types";
-import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
+import { FLEX, FLEX_1, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 
 export function SidebarBody(props: InnerProps) {
   const t = useTranslations("sidebar");
@@ -26,16 +26,17 @@ export function SidebarBody(props: InnerProps) {
       ancestors: [...(ancestors ?? []), ...agents],
     });
   }, [agents, ancestors, showHidden]);
+  const liveAgents = props.liveAgents ?? [];
   const treeProps = pendingSpawnCount > 0 ? { ...props, activeId: null } : props;
 
   return (
     <AgentHoverGroup>
       <ScrollArea className={cn(FLEX_1, MIN_H_0)}>
-        {isLoading ? (
+        {isLoading && liveAgents.length === 0 ? (
           <div className={cn("items-center justify-center py-8", FLEX)}>
             <Spinner label={t("loadingAgents")} />
           </div>
-        ) : tree.length === 0 && pendingSpawnCount === 0 && (!showHidden || directory.isSuccess) ? (
+        ) : tree.length === 0 && liveAgents.length === 0 && pendingSpawnCount === 0 && (!showHidden || directory.isSuccess) ? (
           // meiva:note
           // Zero agents is the one moment the create action needs words: a bare
           // + does not explain itself to someone who has never spawned (the
@@ -72,11 +73,47 @@ export function SidebarBody(props: InnerProps) {
                 {...treeProps}
               />
             ))}
+            {liveAgents.map((agent) => (
+              <LiveSidebarRow
+                key={agent.agent}
+                agent={agent}
+                active={treeProps.activeId === agent.agent || (treeProps.activeId !== null && String(treeProps.activeId) === agent.alias)}
+                onSelect={() => props.onSelectLive?.(agent.agent)}
+              />
+            ))}
           </ul>
         )}
         {showHidden && !isLoading && <DirectoryControls directory={directory} />}
       </ScrollArea>
     </AgentHoverGroup>
+  );
+}
+
+function LiveSidebarRow({ agent, active, onSelect }: {
+  agent: LiveConversationLink;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <li className="agent-row-item group relative">
+      <div
+        className={cn(
+          FLEX,
+          "agent-row-pill w-full items-center pr-3 font-mono text-xs leading-4",
+          active && "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground",
+        )}
+        style={{ paddingLeft: "10px" }}
+      >
+        <button
+          type="button"
+          aria-current={active ? "true" : undefined}
+          onClick={onSelect}
+          className={cn(MIN_W_0, "min-h-5 w-full cursor-default truncate text-left pointer-coarse:min-h-6")}
+        >
+          {agent.label ?? (agent.alias ? `#${agent.alias}` : agent.agent)}
+        </button>
+      </div>
+    </li>
   );
 }
 
