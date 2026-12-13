@@ -241,7 +241,7 @@ class OwnerSDKServer:
         self,
         launch: _Launch | ScheduleProcess,
         peer: OwnedProcess,
-        request: IdentifyCaller | ReserveScheduleCall | SendFromSchedule | SendToAgent,
+        request: IdentifyCaller | ReserveScheduleCall | SendFromSchedule | SendToAgent | ReadWorkspace,
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         if isinstance(launch, ScheduleProcess):
             if isinstance(request, ReserveScheduleCall):
