@@ -1,9 +1,10 @@
 "use client";
 
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useCallback, useMemo, useState } from "react";
 
+import { isOwnerQuote, type AnswerQuestions, type ChatQuote, type QuestionDisplay } from "@/lib/contracts/types";
 import { liveWorkspaceQueryKey } from "@/lib/context/use-to-user";
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
@@ -44,12 +45,23 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     getNextPageParam: (page) => page.next_before_id,
     retry: false,
   });
+  const questionKey = useMemo(() => ["original-chat", "live-questions", agent, node, generation] as const,
+    [agent, node, generation]);
+  const questions = useQuery({
+    queryKey: questionKey, enabled: row !== undefined,
+    queryFn: ({ signal }) => {
+      if (!row) throw new Error("Missing live Chat grant.");
+      return client.questions(row, signal);
+    },
+    retry: false,
+  });
   const refresh = useCallback(async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: key }),
+      queryClient.invalidateQueries({ queryKey: questionKey }),
       queryClient.invalidateQueries({ queryKey: liveWorkspaceQueryKey(agent, node, generation) }),
     ]);
-  }, [queryClient, key, agent, node, generation]);
+  }, [queryClient, key, questionKey, agent, node, generation]);
   const drafts = useLiveStream(row, client, refresh);
   const stop = useMutation({
     mutationFn: ({ grant, turn }: { grant: LiveChatAgent; turn: LiveTurn }) => client.stop(grant, turn),
@@ -100,23 +112,28 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
       (terminal.cancel_requested ? "stopNeedsReview" : "status.reconciliation_required") : null;
   const stopUnconfirmed = target?.isError === true && !requested;
 
-  async function submit(content: string, files: string[], _composerKey: string, quote?: unknown) {
-    if (!row || !canSend || files.length !== 0 || quote !== undefined) return false;
+  async function submit(content: string, files: string[], _composerKey: string, quote?: ChatQuote) {
+    if (!row || !canSend || files.length !== 0 ||
+        (quote !== undefined && (!isOwnerQuote(quote) || quote.source_agent_id !== row.agent))) return false;
+    const reference = quote && isOwnerQuote(quote) ? {
+      source_item_id: quote.source_item_id, text: quote.text, role: quote.source_role,
+    } : undefined;
     const setSendIssue = (issue: SendIssue) => setSendIssues((current) => new Map(current).set(row.agent, issue));
     let send: ReturnType<LiveChatClient["prepareSubmit"]>;
     try { send = client.prepareSubmit(row); }
     catch { setSendIssue("sendUnconfirmed"); return false; }
     let attempt: Awaited<ReturnType<typeof preserveLiveSend>>;
     try {
-      attempt = await preserveLiveSend(journal, row.agent, content, newOperationKey);
+      attempt = await preserveLiveSend(journal, row.agent, reference ? JSON.stringify([content, reference]) : content, newOperationKey);
     } catch (error: unknown) {
       setSendIssue(error instanceof RetryTextMismatch ? "retryTextMismatch" : "sendJournalUnavailable");
       return false;
     }
-    try { await send(attempt.key, content); }
+    try { if (reference) await send(attempt.key, content, reference); else await send(attempt.key, content); }
     catch (error: unknown) {
       if (attempt.firstAttempt && error instanceof ApiError &&
-          error.status === 422 && error.code === INBOX_REJECTED_BEFORE_ADMISSION) {
+          ((error.status === 422 && error.code === INBOX_REJECTED_BEFORE_ADMISSION) ||
+           (error.status === 409 && error.code === "quote_unavailable"))) {
         try {
           completeLiveSend(journal, row.agent, attempt.key);
           setSendIssue("sendRejected");
@@ -154,6 +171,14 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
       else if (hasOlderPrior) void prior.fetchNextPage({ cancelRefetch: false });
     },
     submit,
+    pendingQuestions: questions.isFetchedAfterMount ? questions.data ?? [] : [],
+    questionsFailed: questions.isError,
+    replaceQuestions(open: QuestionDisplay[]) { queryClient.setQueryData(questionKey, open); },
+    answerQuestions(body: AnswerQuestions, operationKey: string) {
+      if (!row) throw new Error("Missing live Chat grant.");
+      return client.answerQuestions(row, body, operationKey);
+    },
+    refreshQuestions: refresh,
     stop: () => {
       if (row && active && canStop) stop.mutate({ grant: row, turn: active });
     },

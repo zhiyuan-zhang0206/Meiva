@@ -9,8 +9,16 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, TextContent, Tool
 
-from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError, SendToAgent, SpawnAgent
+from base.agents.incarnation.owner_sdk import (
+    AskUser,
+    CloseUserQuestion,
+    OwnerSDKClient,
+    OwnerSDKError,
+    SendToAgent,
+    SpawnAgent,
+)
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.ask import parse_ask_items
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 
@@ -19,12 +27,16 @@ from .owner_peer_mcp import PEER_TOOL_ARGUMENT, PEER_TOOL_SUMMARIES, call_peer_t
 OWNER_MCP_SERVER_NAME = "meiva_owner"
 OWNER_MCP_MODULE = "services.agent_runner.agent_host.invocation.provider.owner_sdk_mcp"
 OWNER_SPAWN_TOOL = "spawn_agent"
+OWNER_ASK_TOOL = "ask_user"
+OWNER_CLOSE_QUESTION_TOOL = "close_user_question"
 OWNER_SPAWN_ARGUMENT = "--allow-spawn"
 _BIRTH_HARNESSES = (Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY)
 OWNER_TOOL_SUMMARIES = (
     ("agent_identity", "Read agent identity"),
     ("send_message", "Send agent message"),
     (OWNER_SPAWN_TOOL, "Spawn managed agent"),
+    (OWNER_ASK_TOOL, "Ask user questions"),
+    (OWNER_CLOSE_QUESTION_TOOL, "Close a user question"),
 )
 
 
@@ -104,6 +116,65 @@ def _spawn_tool() -> Tool:
     )
 
 
+def parse_owner_ask(arguments: object) -> AskUser:
+    if not is_object_dict(arguments) or set(arguments) != {"questions", "operation_key"}:
+        raise ValueError("Asking requires questions and an operation key")
+    operation_key = arguments["operation_key"]
+    if not isinstance(operation_key, str):
+        raise TypeError("Invalid question operation key")
+    return AskUser(operation_key=operation_key, body=parse_ask_items(arguments["questions"]))
+
+
+def parse_owner_question_close(arguments: object) -> CloseUserQuestion:
+    if not is_object_dict(arguments) or set(arguments) != {"id"}:
+        raise ValueError("Closing a question requires its id")
+    return CloseUserQuestion.model_validate(arguments)
+
+
+def _ask(client: OwnerSDKClient, arguments: object) -> str:
+    request = parse_owner_ask(arguments)
+    return json.dumps({"ids": client.ask(request.body, operation_key=request.operation_key)})
+
+
+def _close_question(client: OwnerSDKClient, arguments: object) -> str:
+    request = parse_owner_question_close(arguments)
+    client.close_question(request.id)
+    return "closed"
+
+
+def _question_tools() -> list[Tool]:
+    return [
+        Tool(
+            name=OWNER_ASK_TOOL,
+            description=_description(
+                OWNER_ASK_TOOL,
+                "Ask the user persistent text or choice questions. Each item has title, optional content, optional type (text, single_select, multi_select), ordered options with id, label and optional description, and optional note_suggestion. Answers or skips arrive together as one new user message. Reuse the operation key only when retrying the same request.",
+            ),
+            input_schema={
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["questions", "operation_key"],
+                "properties": {
+                    "questions": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+                    "operation_key": {"type": "string"},
+                },
+            },
+        ),
+        Tool(
+            name=OWNER_CLOSE_QUESTION_TOOL,
+            description=_description(
+                OWNER_CLOSE_QUESTION_TOOL, "Withdraw one of this Agent's open questions by its id."
+            ),
+            input_schema={
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id"],
+                "properties": {"id": {"type": "integer", "minimum": 1}},
+            },
+        ),
+    ]
+
+
 async def serve_owner_sdk(
     client: OwnerSDKClient, *, allow_spawn: bool = False, peer_tools: tuple[str, ...] = ()
 ) -> None:
@@ -138,6 +209,7 @@ async def serve_owner_sdk(
                     },
                 ),
                 *([_spawn_tool()] if allow_spawn else []),
+                *_question_tools(),
                 *(peer_tool(name) for name in peer_tools),
             ]
         )
@@ -149,6 +221,10 @@ async def serve_owner_sdk(
                     content = (await asyncio.to_thread(client.identity)).model_dump_json()
                 case "send_message":
                     content = await asyncio.to_thread(_send, client, params.arguments)
+                case "ask_user":
+                    content = await asyncio.to_thread(_ask, client, params.arguments)
+                case "close_user_question":
+                    content = await asyncio.to_thread(_close_question, client, params.arguments)
                 case "spawn_agent" if allow_spawn:
                     content = await asyncio.to_thread(_spawn, client, params.arguments)
                 case str() as name if name in peer_tools:
@@ -157,7 +233,7 @@ async def serve_owner_sdk(
                     )
                 case _:
                     return _denied()
-        except (OwnerSDKError, ValueError):
+        except (OwnerSDKError, LookupError, TypeError, ValueError):
             return _denied()
         return CallToolResult(content=[TextContent(type="text", text=content)])
 

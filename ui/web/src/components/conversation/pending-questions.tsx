@@ -5,12 +5,13 @@ import { ChevronUp } from "lucide-react";
 import { useId } from "react";
 import { useTranslations } from "next-intl";
 
-import { QuestionsForm } from "@/components/notifications/questions-form";
-import type { QuestionItem } from "@/lib/contracts/types";
+import { QuestionBatchForm, type QuestionBatchAnswer } from "@/components/notifications/questions-form";
+import type { QuestionDisplay, QuestionItem } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { invalidateOpenQuestions, replaceAgentQuestions } from "@/lib/notifications/use-questions";
 import { useStore } from "@/lib/state/store";
+import { useApi } from "@/lib/transport/transport-context";
 
 // meiva:note
 // The panel reserves a single row above the composer so opening it can
@@ -22,8 +23,29 @@ export function PendingQuestions({ agentId, questions, failed, maxWidthCss }: {
   failed: boolean;
   maxWidthCss?: string;
 }) {
-  const t = useTranslations("questionDetail");
   const cache = useQueryClient();
+  const api = useApi();
+  return <QuestionPanel
+    agentId={agentId} questions={questions} failed={failed} maxWidthCss={maxWidthCss}
+    answer={(body, key) => api.answerQuestions(agentId, body, key)}
+    onSettled={() => invalidateOpenQuestions(cache)}
+    onChanged={(open) => replaceAgentQuestions(cache, agentId, open)}
+  />;
+}
+
+export function QuestionPanel<T extends QuestionDisplay>({
+  agentId, questions, failed, maxWidthCss, answer, onSettled, onChanged, answerable,
+}: {
+  agentId: string | number;
+  questions: readonly T[];
+  failed: boolean;
+  maxWidthCss?: string;
+  answer: QuestionBatchAnswer<T>;
+  answerable?: boolean;
+  onSettled: (ids: number[]) => void | Promise<void>;
+  onChanged: (open: T[]) => void;
+}) {
+  const t = useTranslations("questionDetail");
   const expanded = useStore((s) => !s.questionPanelCollapsed[agentId]);
   const toggleQuestionPanel = useStore((s) => s.toggleQuestionPanel);
   const contentId = useId();
@@ -45,12 +67,14 @@ export function PendingQuestions({ agentId, questions, failed, maxWidthCss }: {
         {questions.length > 0 && (
           <>
             <div id={contentId}>
-              <QuestionsForm
+              <QuestionBatchForm
                 agentId={agentId}
                 questions={questions}
                 expanded={expanded}
-                onSettled={() => invalidateOpenQuestions(cache)}
-                onChanged={(open) => replaceAgentQuestions(cache, agentId, open)}
+                answer={answer}
+                answerable={answerable}
+                onSettled={onSettled}
+                onChanged={onChanged}
               />
             </div>
             <button

@@ -28,7 +28,7 @@ from base.lm.harness import (
 )
 from base.lm.harness.antigravity import AgySession, AntigravityConfig, resolve_antigravity_cli_model
 from base.lm.harness.base_session import SessionBinding, SessionClock
-from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig
+from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig, LocalMcpTools
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.transcript.output_evidence import (
@@ -49,6 +49,8 @@ from .agy_record import AgyOwnerRecordError, AgyTerminalReason
 from .codex_record import CodexOwnerRecordError, CodexRecordFloor, capture_codex_record_floor
 from .owner_peer_mcp import peer_tool_arguments
 from .owner_sdk_mcp import (
+    OWNER_ASK_TOOL,
+    OWNER_CLOSE_QUESTION_TOOL,
     OWNER_MCP_MODULE,
     OWNER_MCP_SERVER_NAME,
     OWNER_SPAWN_ARGUMENT,
@@ -89,6 +91,8 @@ class OwnerToolLaunch:
     may_identify: bool = True
     may_send: bool = True
     peer_tools: tuple[str, ...] = ()
+    may_ask: bool = False
+    may_close_question: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,6 +210,30 @@ def _provider_environment(config: OwnerHarnessConfig) -> dict[str, str]:
     return environ
 
 
+def _claude_questions(tools: OwnerToolLaunch | None) -> LocalMcpTools | None:
+    if tools is None:
+        return None
+    allowed = tuple(
+        tool
+        for tool, enabled in (
+            (OWNER_ASK_TOOL, tools.may_ask),
+            (OWNER_CLOSE_QUESTION_TOOL, tools.may_close_question),
+        )
+        if enabled
+    )
+    return (
+        LocalMcpTools(
+            OWNER_MCP_SERVER_NAME,
+            tools.python,
+            ("-I", "-m", OWNER_MCP_MODULE),
+            ((OWNER_SDK_SOCKET_ENV, str(tools.socket_path)),),
+            allowed,
+        )
+        if allowed
+        else None
+    )
+
+
 def _claude(
     config: OwnerHarnessConfig, clock: SessionClock, *, fresh: str | None, live_reply: bool
 ) -> ClaudeSession:
@@ -221,6 +249,7 @@ def _claude(
         reasoning_effort=config.reasoning_effort,
         permission_mode="default",
         new_session_id=fresh,
+        local_mcp=_claude_questions(config.tools),
         system_prompt_append=REPLY_DRAFT_INSTRUCTION if live_reply else None,
     )
     if config.model is not None:
@@ -257,7 +286,12 @@ def _codex(config: OwnerHarnessConfig, clock: SessionClock, *, live_reply: bool)
 
 def _codex_sdk_scope(tools: OwnerToolLaunch | None) -> CodexWorkspaceSDK | None:
     if tools is None or not (
-        tools.may_identify or tools.may_send or tools.may_spawn or tools.peer_tools
+        tools.may_identify
+        or tools.may_send
+        or tools.may_spawn
+        or tools.may_ask
+        or tools.may_close_question
+        or tools.peer_tools
     ):
         return None
     return CodexWorkspaceSDK(
@@ -270,6 +304,8 @@ def _codex_sdk_scope(tools: OwnerToolLaunch | None) -> CodexWorkspaceSDK | None:
                 "agent_identity": tools.may_identify,
                 "send_message": tools.may_send,
                 OWNER_SPAWN_TOOL: tools.may_spawn,
+                OWNER_ASK_TOOL: tools.may_ask,
+                OWNER_CLOSE_QUESTION_TOOL: tools.may_close_question,
             }.get(name, False)
         )
         + tools.peer_tools,

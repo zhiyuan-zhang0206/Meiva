@@ -1,0 +1,4 @@
+exports = ["activity.py", "operator_contracts.py", "questions.py", "quote_admission.py"]
+
+[purity]
+"__init__.py" = "strict"

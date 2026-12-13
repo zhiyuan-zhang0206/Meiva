@@ -9,7 +9,7 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { QuoteCard, QuoteTarget } from "./view/quote/quote";
-import { isQuote } from "@/lib/contracts/types";
+import { isChatQuote } from "@/lib/contracts/types";
 
 import { CopyButton } from "./buttons";
 import { ItemTimestamp } from "./timestamp";
@@ -145,7 +145,7 @@ export const TimelineRow = memo(function TimelineRow({
       <ItemTimestamp iso={item.created_at} />
     ) : null;
   const canCopy = (isPrimaryMessage ? !item.partial : copyable) && config.copy;
-  const quote = "quote" in item && isQuote(item.quote) ? item.quote : null;
+  const quote = "quote" in item && isChatQuote(item.quote) ? item.quote : null;
   const copy = canCopy ? <CopyButton text={copyPayloadFor(item)} compact /> : null;
   const primaryFooter = isPrimaryMessage && (stamp ?? copy) ? <>{stamp}{copy}</> : null;
   const secondaryFooter =

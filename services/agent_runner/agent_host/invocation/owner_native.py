@@ -29,6 +29,7 @@ from base.agents.history.timeline import build_timeline_items
 from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.inbound import ClaimedInbound
+from base.agents.messages.quote import owner_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.boundary.untyped import object_mapping
 from base.native_process.runtime_incarnation import (
@@ -173,7 +174,7 @@ class OwnerNativeTurn:
         return ClaimedInbound(
             fact.receipt.inbox_id,
             self.incarnation.agent_id,
-            fact.content,
+            quoted_context(fact.content, owner_chat_quote(fact.payload_json)),
             fact.kind,
             source,
             claimed_at=self.attempt.claimed_at,

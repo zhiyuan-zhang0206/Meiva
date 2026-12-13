@@ -105,6 +105,40 @@ print(meiva.self.AGENT_UUID)
     return (result.stdout if result.returncode == 0 else result.stderr).strip()
 
 
+def _sdk_ask() -> str:
+    program = """
+import os
+import meiva
+from pathlib import Path
+from base.agents.incarnation.owner_sdk import OwnerSDKClient
+from base.api_contracts.ask import parse_ask_items
+
+questions = [
+    {"title": "Fixture text question", "note_suggestion": "A suggested answer"},
+    {"title": "Fixture choice question", "type": "multi_select",
+     "options": [{"id": "one", "label": "One"}, {"id": "two", "label": "Two"}]},
+]
+ids = meiva.ui.ask(questions)
+client = OwnerSDKClient(Path(os.environ["MEIVA_OWNER_SDK_SOCKET"]))
+closed = client.ask(parse_ask_items([{"title": "Withdraw this"}]), operation_key="test-withdraw")
+assert closed == client.ask(parse_ask_items([{"title": "Withdraw this"}]), operation_key="test-withdraw")
+meiva.ui.close_question(closed[0])
+meiva.ui.close_question(closed[0])
+assert len(ids) == 2
+print("Fixture questions created")
+"""
+    result = subprocess.run(  # noqa: S603 - trusted fixture interpreter and fixed SDK program
+        [os.environ["MEIVA_PYTHON"], "-I", "-c", program],
+        text=True,
+        timeout=15,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr)
+    return result.stdout.strip()
+
+
 def _stream_fixture(record: Path, session: str, key: str) -> str:
     def stream(event: dict[str, object], *, child: bool = False) -> None:
         _emit(
@@ -153,6 +187,10 @@ def _stream_fixture(record: Path, session: str, key: str) -> str:
     return "MEIVA_DISPLAY_TO_USER\nfirst second"
 
 
+def _fixture_response(prompt: str, record: Path, session: str, key: str) -> str:
+    return _sdk_ask() if prompt == "fixture ask user" else _stream_fixture(record, session, key)
+
+
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     parent, count = _previous_turns(record)
     content = inbound["message"]
@@ -183,8 +221,8 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         }.get(prompt.rsplit("\n\n", 1)[-1], answer)
     if prompt.startswith("sdk send to "):
         answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
-    if prompt == "fixture stream reply":
-        answer = _stream_fixture(record, session, key)
+    if prompt in {"fixture ask user", "fixture stream reply"}:
+        answer = _fixture_response(prompt, record, session, key)
     if prompt == "check provider environment":
         credential_keys = (
             "ANTHROPIC_API_KEY",

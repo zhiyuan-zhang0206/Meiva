@@ -1,6 +1,8 @@
-import type { AgentUuid, FrozenChatRoster, LiveChatViewChange, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import type { AgentUuid, AnswerQuestions, FrozenChatRoster, LiveChatViewChange, LiveWorkspaceDocumentKind, OwnerQuoteInput } from "@/lib/contracts/types";
 
 import { ApiError } from "../gateway/plans";
+import { record } from "./wire";
+import { readLiveQuestions } from "./live-question-wire";
 import type { LiveChatFrame } from "./live-stream";
 import {
   checkLiveSubmission,
@@ -109,6 +111,33 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       requireScope(session, row);
       return readEarlierChatTimeline(payload, before);
     },
+    async questions(row: LiveChatAgent, signal: AbortSignal) {
+      const session = authorize();
+      requireScope(session, row);
+      const query = new URLSearchParams({ generation: String(row.generation) });
+      const payload = await request(resource(row, "questions", query), signal);
+      requireScope(session, row);
+      return readLiveQuestions(payload);
+    },
+    async answerQuestions(row: LiveChatAgent, answers: AnswerQuestions, key: string) {
+      const session = authorize();
+      requireGrant(row, "submit");
+      const operationKey = `node-send-v2:${key}`;
+      const query = new URLSearchParams({ generation: String(row.generation) });
+      const reply = await request(resource(row, "questions/answers", query), undefined, {
+          operation_key: operationKey, answers,
+      });
+      requireScope(session, row);
+      if (record(reply) && reply.code === "questions_changed") {
+        return { kind: "changed", open: readLiveQuestions(reply) } as const;
+      }
+      if (!record(reply) || reply.agent !== row.agent || reply.generation !== row.generation ||
+          reply.operation_key !== operationKey || typeof reply.inbox_id !== "number" ||
+          !Number.isSafeInteger(reply.inbox_id) || reply.inbox_id < 1) {
+        throw new ApiError(502, "Invalid question response receipt.");
+      }
+      return { kind: "settled" } as const;
+    },
     async workspaceDocument(row: LiveChatAgent, kind: LiveWorkspaceDocumentKind, signal: AbortSignal) {
       const session = authorize();
       requireScope(session, row);
@@ -130,11 +159,11 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     prepareSubmit(row: LiveChatAgent) {
       const session = authorize();
       requireGrant(row, "submit");
-      return async (operationKey: string, content: string) => {
+      return async (operationKey: string, content: string, quote?: OwnerQuoteInput) => {
         if (authorize() !== session) throw new ApiError(403, "The live Chat session changed.");
         const current = requireGrant(row, "submit");
         const receipt = await request(resource(current, "inbox", new URLSearchParams({ generation: String(current.generation) })), undefined, {
-          operation_key: operationKey, content,
+          operation_key: operationKey, content, ...(quote ? { quote } : {}),
         });
         checkLiveSubmission(receipt, current, operationKey);
       };

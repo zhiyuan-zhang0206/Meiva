@@ -9,7 +9,7 @@ from base.lm.harness.claude.auth import (
     MissingApiKeyError,
     build_env,
 )
-from base.lm.harness.claude.config import DEFAULT_MODEL, BridgeConfig
+from base.lm.harness.claude.config import DEFAULT_MODEL, BridgeConfig, LocalMcpTools
 from base.lm.harness.session import SessionTotals
 
 # meiva:note
@@ -25,6 +25,7 @@ __all__ = [
     "AuthMode",
     "BridgeConfig",
     "CancelReport",
+    "LocalMcpTools",
     "MissingApiKeyError",
     "SessionTotals",
     "build_env",

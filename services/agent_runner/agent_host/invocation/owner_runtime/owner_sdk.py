@@ -26,13 +26,17 @@ from base.agents.incarnation.owner_sdk import (
     OWNER_SDK_FRAME_LIMIT,
     OWNER_SDK_READ_LIMIT,
     OWNER_SDK_REQUEST,
+    AskUser,
     CallerIdentity,
+    CloseUserQuestion,
     IdentifyCaller,
     InterruptAgent,
     OwnerAgentCall,
     OwnerSDKRead,
     OwnerSDKRefusal,
     OwnerSDKResult,
+    QuestionClosed,
+    QuestionsAsked,
     ReadAgentDirectory,
     ReadAgentLastMessage,
     ReadAgentStatus,
@@ -76,6 +80,7 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
 )
 
 from .birth import ManagedBirthService
+from .interactions.questions import OwnerQuestions
 from .machine_schedules import MachineScheduleHost
 from .peer.agent_calls import AgentPeerCalls
 
@@ -150,6 +155,8 @@ class OwnerSDKServer:
         aliases: LegacyAgentAliases | None = None,
         machine_sender: MachineScheduleSender | None = None,
         directory: ScheduleClusterDirectory | None = None,
+        questions: OwnerQuestions | None = None,
+        question_changed: Callable[[UUID, int], None] | None = None,
     ) -> None:
         self.path = path
         self.interpreter = interpreter
@@ -159,6 +166,8 @@ class OwnerSDKServer:
         self._aliases = aliases
         self._machine_sender = machine_sender
         self._directory = directory
+        self._questions = questions
+        self._question_changed = question_changed
         self._births: ManagedBirthService | None = None
         self._peer_calls: AgentPeerCalls | None = None
         self._launched: dict[int, _Launch | ScheduleProcess] = {}
@@ -191,6 +200,8 @@ class OwnerSDKServer:
         }
         may_identify = _can_identify(disabled)
         may_send = _sdk_allowed(disabled, "agents.send_message")
+        may_ask = self._questions is not None and _sdk_allowed(disabled, "ui.ask")
+        may_close = self._questions is not None and _sdk_allowed(disabled, "ui.close_question")
         spawn_authority = None
         births, parent = self._births, turn.inbound.receipt.agent
         if (
@@ -202,17 +213,7 @@ class OwnerSDKServer:
                 partial(self._approve_spawn, parent),
                 partial(births.permits_spawn, parent),
             )
-        peer_tools = tuple(
-            name
-            for name in PEER_TOOL_SUMMARIES
-            if _sdk_allowed(disabled, "agents." + name)
-            and (
-                self._directory is not None
-                if name == "list_agents"
-                else self._peer_calls is not None
-                and (self._aliases is not None or self._births is not None)
-            )
-        )
+        peer_tools = self._provider_peer_tools(disabled)
         owner_mcp = (
             owner_action_scopes(
                 self.interpreter,
@@ -221,6 +222,8 @@ class OwnerSDKServer:
                 allow_send=may_send and self._delivery is not None,
                 allow_identity=may_identify,
                 peer_tools=peer_tools,
+                allow_ask=may_ask,
+                allow_close_question=may_close,
                 spawn_authority=spawn_authority,
             )
             if config.harness is Harness.ANTIGRAVITY
@@ -236,6 +239,19 @@ class OwnerSDKServer:
             may_identify=may_identify,
             may_send=may_send,
             peer_tools=peer_tools,
+            may_ask=may_ask,
+            may_close_question=may_close,
+        )
+
+    def _provider_peer_tools(self, disabled: tuple[str, ...]) -> tuple[str, ...]:
+        point_calls = self._peer_calls is not None and (
+            self._aliases is not None or self._births is not None
+        )
+        return tuple(
+            name
+            for name in PEER_TOOL_SUMMARIES
+            if (self._directory is not None if name == "list_agents" else point_calls)
+            and _sdk_allowed(disabled, "agents." + name)
         )
 
     @contextmanager
@@ -372,7 +388,9 @@ class OwnerSDKServer:
         | ReserveScheduleCall
         | SendFromSchedule
         | SendToAgent
-        | ReadWorkspace,
+        | ReadWorkspace
+        | AskUser
+        | CloseUserQuestion,
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         if isinstance(launch, ScheduleProcess):
             if isinstance(request, ReserveScheduleCall):
@@ -383,6 +401,8 @@ class OwnerSDKServer:
         if isinstance(request, (ReserveScheduleCall, SendFromSchedule)):
             return OwnerSDKRefusal(reason="unauthorized")
         agent = launch.turn.inbound.receipt.agent
+        if isinstance(request, (AskUser, CloseUserQuestion)):
+            return self._question_action(launch, peer, request)
         if isinstance(request, ReadWorkspace):
             return self._read_workspace(launch, request)
         if isinstance(request, IdentifyCaller):
@@ -411,6 +431,31 @@ class OwnerSDKServer:
             authorize_source=launch.require_claim,
         )
         return SendAccepted()
+
+    def _question_action(
+        self, launch: _Launch, peer: OwnedProcess, request: AskUser | CloseUserQuestion
+    ) -> OwnerSDKResult | OwnerSDKRefusal:
+        questions = self._questions
+        sdk_name = "ui.ask" if isinstance(request, AskUser) else "ui.close_question"
+        if questions is None or not _sdk_allowed(launch.disabled, sdk_name):
+            return OwnerSDKRefusal(reason="unauthorized")
+
+        def authorize(conn: Connection, generation: int) -> None:
+            if self._authenticate(peer) is not launch:
+                raise _UnverifiedCallerError("Questions require their live SDK caller")
+            launch.require_claim(conn, generation)
+
+        agent = launch.turn.inbound.receipt.agent
+        if isinstance(request, AskUser):
+            asked = questions.ask(
+                agent, request.body, OperationKey(request.operation_key), authorize
+            )
+            return QuestionsAsked(ids=asked.ids)
+        try:
+            questions.close(agent, request.id, authorize)
+        except KeyError:
+            return OwnerSDKRefusal(reason="question_not_found")
+        return QuestionClosed()
 
     def _require_schedule_read(self, launch: ScheduleProcess) -> None:
         owner = launch.owner
@@ -604,7 +649,7 @@ class OwnerSDKServer:
                 return await self._read_directory(launch, request)
             if isinstance(request, (ReadAgentStatus, ReadAgentLastMessage, InterruptAgent)):
                 return await self._agent_call(launch, request)
-            return await asyncio.to_thread(self._dispatch, launch, peer, request)
+            return await self._dispatch_with_notification(launch, peer, request)
         except (psutil.Error, RootClientError, PrincipalNotAuthorizedError, _UnverifiedCallerError):
             return OwnerSDKRefusal(reason="unauthorized")
         except (AgentNumberConflictError, OperationKeyConflictError):
@@ -613,6 +658,27 @@ class OwnerSDKServer:
             return OwnerSDKRefusal(reason="unavailable")
         except ValueError:
             return OwnerSDKRefusal(reason="invalid_request")
+
+    async def _dispatch_with_notification(
+        self,
+        launch: _Launch | ScheduleProcess,
+        peer: OwnedProcess,
+        request: IdentifyCaller
+        | ReserveScheduleCall
+        | SendFromSchedule
+        | SendToAgent
+        | ReadWorkspace
+        | AskUser
+        | CloseUserQuestion,
+    ) -> OwnerSDKResult | OwnerSDKRefusal:
+        result = await asyncio.to_thread(self._dispatch, launch, peer, request)
+        if (
+            isinstance(result, (QuestionsAsked, QuestionClosed))
+            and isinstance(launch, _Launch)
+            and self._question_changed is not None
+        ):
+            self._question_changed(launch.turn.inbound.receipt.agent, launch.turn.generation)
+        return result
 
 
 def owner_sdk_socket_path(home: Path, lifetime: AsyncExitStack) -> Path:

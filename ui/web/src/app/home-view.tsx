@@ -1,6 +1,6 @@
 "use client";
 
-import type { Quote } from "@/lib/contracts/types";
+import { isOwnerQuote, type ChatQuote, type Quote } from "@/lib/contracts/types";
 
 import { useSeenPosition } from "@/lib/context/use-seen-position";
 import { useUserMessages, withUserMessages } from "@/lib/context/use-user-messages";
@@ -12,7 +12,7 @@ import type { AgentSidebar as AgentSidebarComponent } from "@/components/agent-s
 import { ErrorBoundary } from "@/components/connection/error-boundary";
 import { CodeHighlighterPreloader } from "@/components/content/code-highlighter-preloader";
 import type { Composer as ComposerComponent, StageQueueBatch } from "@/components/conversation/composer";
-import { PendingQuestions } from "@/components/conversation/pending-questions";
+import { PendingQuestions, QuestionPanel } from "@/components/conversation/pending-questions";
 import { PendingStrip } from "@/components/conversation/pending-strip";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
 import { CurrentSharedContextPanel, type SharedContextPanel as ContextPanelComponent } from "@/components/context/shared-context-panel";
@@ -445,8 +445,8 @@ function HomeContent({
     if (!reloadReadingRestoreEnabled) return { state: "disabled" };
     return { state: "enabled", session: browser.session, now: wallNow };
   }, [browser.session, reloadReadingRestoreEnabled, userSettingsLoading, wallNow]);
-  const [quoteSelection, setQuoteSelection] = useState<{ quote: Quote; revision: number } | null>(null);
-  const acceptQuote = useCallback((quote: Quote) => setQuoteSelection((previous) => ({ quote, revision: (previous?.revision ?? 0) + 1 })), []);
+  const [quoteSelection, setQuoteSelection] = useState<{ quote: ChatQuote; revision: number } | null>(null);
+  const acceptQuote = useCallback((quote: ChatQuote) => setQuoteSelection((previous) => ({ quote, revision: (previous?.revision ?? 0) + 1 })), []);
 
   const stageSeqRef = useRef(0);
   const [stageQueue, setStageQueue] = useState<StageQueueBatch | null>(null);
@@ -713,7 +713,8 @@ function HomeContent({
             onOpeningShown={onOpeningShown}
             onReadingTail={resumed?.onReadingTail}
             reveal={openedQuiet || liveItems?.length ? NO_UNREAD_REVEAL : seenReveal}
-            onQuote={resumed ? undefined : acceptQuote}
+            quoteAgent={resumed?.agent}
+            onQuote={resumed?.available || !frozenChat ? acceptQuote : undefined}
             bottomOverlayHeight={bottomOverlayHeight}
           />
           <HeaderBar
@@ -766,20 +767,32 @@ function HomeContent({
               )}
               <div className="relative">
                 {resumed?.status}
+                {resumed?.answerQuestions && resumed.replaceQuestions && resumed.refreshQuestions && (
+                  <QuestionPanel
+                    key={`${resumed.agent}:${resumed.generation}`}
+                    agentId={`${resumed.agent}:${resumed.generation}`}
+                    questions={resumed.pendingQuestions ?? []} failed={resumed.questionsFailed === true}
+                    maxWidthCss={composerMaxWidth} answer={resumed.answerQuestions}
+                    onSettled={resumed.refreshQuestions} onChanged={resumed.replaceQuestions}
+                    answerable={resumed.canSend}
+                  />
+                )}
                 {!frozenChat && activeId !== null && <PendingQuestions key={activeId} agentId={activeId} questions={pendingQuestions} failed={questions.error} maxWidthCss={composerMaxWidth} />}
                 <Composer
-                  key={activeId === null ? resumed?.agent : undefined}
+                  key={resumed ? `${resumed.agent}:${resumed.generation}` : undefined}
                   draftAddress={activeId === null ? resumed?.agent : undefined}
                   diagnostics={diagnostics}
-                  quoteSelection={resumed ? undefined : quoteSelection}
+                  quoteAddress={resumed?.agent}
+                  quoteSelection={quoteSelection}
                   supportsRichDelivery={resumed === undefined}
                   canSend={resumed?.canSend}
                   maxWidthCss={composerMaxWidth}
                   mode={composerMode}
                   emptyConversation={(resumed?.available === true || (activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError)) &&
                     !timelineWorking && !hasMoreOlder && displayedItems.length === 0 &&
-                    visiblePendingMessages.length === 0 && visibleSendingChat === null && pendingQuestions.length === 0}
-                  onSend={resumed?.submit ?? handleSend}
+                    visiblePendingMessages.length === 0 && visibleSendingChat === null && pendingQuestions.length === 0 && !resumed?.pendingQuestions?.length}
+                  onSend={resumed?.submit ?? ((content, files, key, quote) =>
+                    handleSend(content, files, key, quote && !isOwnerQuote(quote) ? quote : undefined))}
                   onStop={resumed?.stop ?? handleStop}
                   stageQueue={stageQueue}
                   onDeliveringBatchChange={setDeliveringBatch}

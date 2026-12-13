@@ -20,7 +20,9 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
+from base.agents.messages.quote import OwnerChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
+from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 from base.clock import SYSTEM_TIMERS
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
@@ -37,6 +39,14 @@ class InboxSubmission(BaseModel):
 
     operation_key: Annotated[str, Field(min_length=1)]
     content: Annotated[str, Field(min_length=1)]
+    quote: OwnerChatQuote | None = None
+
+
+class QuestionSubmission(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    operation_key: Annotated[str, Field(min_length=1)]
+    answers: AnswerQuestions
 
 
 class CancelSubmission(BaseModel):
@@ -83,7 +93,9 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
     router = APIRouter(prefix="/api/node/agents", dependencies=[Depends(sessions.authenticate)])
 
     async def invoke(
-        action: Literal["send", "cancel", "timeline", "workspace_document"],
+        action: Literal[
+            "send", "cancel", "timeline", "workspace_document", "questions", "answer_questions"
+        ],
         agent: UUID7,
         generation: int | None,
         values: dict[str, object],
@@ -153,6 +165,22 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
             )
         return reply
 
+    @router.get("/{agent}/questions")
+    async def questions(
+        agent: UUID7, generation: Annotated[int, Query(ge=0, le=MAX_SEQ)]
+    ) -> Response:
+        return await invoke("questions", agent, generation, {})
+
+    @router.post("/{agent}/questions/answers")
+    async def answer_questions(
+        agent: UUID7,
+        submission: QuestionSubmission,
+        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
+    ) -> Response:
+        return await invoke(
+            "answer_questions", agent, generation, submission.model_dump(mode="json")
+        )
+
     @router.get("/{agent}/history")
     async def history(
         agent: UUID7,
@@ -183,7 +211,9 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
     async def inbox(
         agent: UUID7, submission: InboxSubmission, generation: RequestedGeneration = None
     ) -> Response:
-        return await invoke("send", agent, generation, submission.model_dump())
+        return await invoke(
+            "send", agent, generation, submission.model_dump(mode="json", exclude_none=True)
+        )
 
     return router
 

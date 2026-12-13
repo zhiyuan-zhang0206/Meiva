@@ -59,7 +59,7 @@ async def _scoped_send(
     )
 
 
-def _timeline(response: httpx.Response) -> list[dict[str, JsonValue]]:
+def timeline_rows(response: httpx.Response) -> list[dict[str, JsonValue]]:
     assert response.status_code == 200, response.text
     return _ROWS.validate_python(_VALUES.validate_json(response.content)["entries"])
 
@@ -165,17 +165,18 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
         client,
         timeline,
         lambda r: any(
-            entry["inbox_id"] == inbox_id and entry["status"] == "running" for entry in _timeline(r)
+            entry["inbox_id"] == inbox_id and entry["status"] == "running"
+            for entry in timeline_rows(r)
         ),
     )
     recent = await client.get(timeline, params={"order": "desc", "limit": 1})
-    [latest] = _timeline(recent)
+    [latest] = timeline_rows(recent)
     assert latest["inbox_id"] == inbox_id and latest["input_source"] == "operator"
     assert _VALUES.validate_json(recent.content)["next_before_id"] == inbox_id
     older = await client.get(
         f"{_LIVE_TARGET}/timeline?order=desc&generation=0&before_id={inbox_id}"
     )
-    [prior] = _timeline(older)
+    [prior] = timeline_rows(older)
     assert prior["input"] == "delivered once" and prior["input_source"] == "operator"
     assert _VALUES.validate_json(older.content)["next_before_id"] is None
 
@@ -214,12 +215,12 @@ async def _assert_lost_ack(client: httpx.AsyncClient, timeline: str, proxy: _Fau
         client,
         timeline,
         lambda r: any(
-            e["status"] == "completed" and e["input"] == "delivered once" for e in _timeline(r)
+            e["status"] == "completed" and e["input"] == "delivered once" for e in timeline_rows(r)
         ),
     )
     assert proxy.lost_attempts == 1
     await _verify_peer_denials(proxy.downstream)
-    assert len(_timeline(await client.get(timeline))) == 1
+    assert len(timeline_rows(await client.get(timeline))) == 1
 
 
 async def _assert_explicit_replay(
@@ -231,7 +232,7 @@ async def _assert_explicit_replay(
     assert replayed.status_code == 200
     receipt = _VALUES.validate_json(replayed.content)
     assert receipt["inserted"] is False and proxy.lost_attempts == 2
-    assert len(_timeline(await client.get(timeline))) == 1
+    assert len(timeline_rows(await client.get(timeline))) == 1
     assert (await _scoped_send(client, _LOST_KEY, "different")).status_code == 409
 
     await _verify_cancel(client, timeline)
@@ -338,7 +339,7 @@ async def test_operator_live_agents_requires_a_local_grant_and_reports_each_acti
         rejected = await _scoped_send(client, "before-admission", "")
         assert rejected.status_code == 422
         assert rejected.headers["X-Meiva-Inbox-Disposition"] == "rejected-before-admission"
-        assert _timeline(await client.get(f"{_LIVE_TARGET}/timeline?generation=0")) == []
+        assert timeline_rows(await client.get(f"{_LIVE_TARGET}/timeline?generation=0")) == []
         assert (await client.post(_LIVE_AGENTS)).status_code == 405
         assert (
             await _send(client, "local-signed-capability", "runnable target")
@@ -432,7 +433,9 @@ async def _exercise_live_chat(
             assert reply.status_code == 200, reply.text
             await _assert_visible_provider_chunks(local_lines)
             await _assert_visible_provider_chunks(remote_lines)
-            before = _timeline(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0"))
+            before = timeline_rows(
+                await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0")
+            )
             assert before[0]["reply"] is None and before[0]["status"] == "running"
         async with client.stream("GET", f"{owner}{watch}") as reconnected:
             local_lines = reconnected.aiter_lines()
@@ -441,9 +444,8 @@ async def _exercise_live_chat(
             (workspace_dir / "release-stream-fixture").touch()
             assert (await _next_event(local_lines))[0] == "timeline_head"
         assert (await _next_event(remote_lines))[0] == "timeline_head"
-    after = _timeline(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0"))
-    assert len(after) == 1
-    assert after[0]["reply"] == "first second"
+    after = timeline_rows(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0"))
+    assert len(after) == 1 and after[0]["reply"] == "first second"
 
 
 async def _authorize_live_chat(client: httpx.AsyncClient, ingress: str, watch: str) -> None:
@@ -628,7 +630,7 @@ async def _assert_prior_custody(
     assert "prior_messages" not in invalid and invalid["next_before_id"] is None
 
 
-def _seed_prior(database: Path, messages: list[dict[str, str]]) -> None:
+def seed_prior_chat(database: Path, messages: list[dict[str, str]]) -> None:
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         install_prior_chat_schema(conn)
         _ = conn.executemany(
@@ -738,7 +740,7 @@ async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline
         newest = f"{_AGENT_ROUTE}/timeline?order=desc&limit=1&generation=0"
         empty = await get_when(client, newest, lambda r: r.status_code == 200)
         assert _VALUES.validate_json(empty.content) == {"entries": [], "next_before_id": None}
-        _seed_prior(database, messages)
+        seed_prior_chat(database, messages)
         assert (
             await client.get(newest, headers={"Authorization": "Bearer forbidden"})
         ).status_code == 401

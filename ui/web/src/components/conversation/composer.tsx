@@ -1,6 +1,6 @@
 "use client";
 
-import type { AgentUuid, Quote } from "@/lib/contracts/types";
+import { isOwnerQuote, type AgentUuid, type ChatQuote } from "@/lib/contracts/types";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -81,8 +81,9 @@ interface Props {
   supportsRichDelivery?: boolean;
   emptyConversation?: boolean;
   children?: React.ReactNode;
-  onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: Quote) => Promise<boolean>;
-  quoteSelection?: { quote: Quote; revision: number } | null;
+  onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: ChatQuote) => Promise<boolean>;
+  quoteSelection?: { quote: ChatQuote; revision: number } | null;
+  quoteAddress?: AgentUuid;
   onStop: () => void;
   onUploadFiles?: (files: File[]) => void;
   stageQueue?: StageQueueBatch | null;
@@ -106,6 +107,7 @@ export function Composer({
   onSend,
   onStop,
   quoteSelection,
+  quoteAddress,
   onUploadFiles,
   stageQueue = null,
   onDeliveringBatchChange,
@@ -133,7 +135,8 @@ export function Composer({
     if (draftId === null) return "";
     return readSession(session, draftKey(draftId)) ?? "";
   });
-  const [quote, setQuote] = useState<Quote | null>(() => agentId == null ? null : readQuote(session, agentId));
+  const quoteId = quoteAddress ?? agentId;
+  const [quote, setQuote] = useState<ChatQuote | null>(() => quoteId == null ? null : readQuote(session, quoteId));
   const quoteRef = useRef(quote);
   useEffect(() => { quoteRef.current = quote; }, [quote]);
   const [replySelection, setReplySelection] = useState<{
@@ -206,16 +209,16 @@ export function Composer({
   const taRef = useRef<HTMLTextAreaElement>(null);
   const consumedQuoteRevision = useRef<number | null>(null);
   useEffect(() => {
-    if (!quoteSelection || quoteSelection.revision === consumedQuoteRevision.current || quoteSelection.quote.source_agent_id !== agentId) return;
+    if (!quoteSelection || quoteSelection.revision === consumedQuoteRevision.current || quoteSelection.quote.source_agent_id !== quoteId) return;
     consumedQuoteRevision.current = quoteSelection.revision;
     const selected = quoteSelection.quote;
     setQuote(selected);
     writeSession(session, quoteKey(quoteSelection.quote.source_agent_id), JSON.stringify(selected));
     taRef.current?.focus({ preventScroll: true });
-  }, [quoteSelection, agentId, session]);
+  }, [quoteSelection, quoteId, session]);
   const clearQuote = () => {
     setQuote(null);
-    if (agentId != null) removeSession(session, quoteKey(agentId));
+    if (quoteId != null) removeSession(session, quoteKey(quoteId));
   };
   const acRef = useRef<SlashAutocompleteHandle>(null);
   const pendingCaret = useRef<number | null>(null);
@@ -270,13 +273,13 @@ export function Composer({
     if (agentId != null && agentId !== prevId) {
       const draft = readSession(session, draftKey(agentId)) ?? "";
       setValue(draft);
-      setQuote(readQuote(session, agentId));
+      setQuote(readQuote(session, quoteAddress ?? agentId));
       setCaret(draft.length);
       const attempt = readSendAttempt(session, agentId);
       sendAttemptRef.current = attempt;
     }
     prevAgentIdRef.current = agentId;
-  }, [agentId, session]);
+  }, [agentId, quoteAddress, session]);
 
   useEffect(() => {
     if (draftId === null) return;
@@ -320,9 +323,9 @@ export function Composer({
             fileIds,
             content,
             attempt.clientMessageId,
-            attempt.quote,
+            attempt.quote && !isOwnerQuote(attempt.quote) ? attempt.quote : undefined,
           );
-          recordBatchAccepted(acceptedBatch, content, attempt.quote);
+          recordBatchAccepted(acceptedBatch, content, attempt.quote && !isOwnerQuote(attempt.quote) ? attempt.quote : undefined);
           void queryClient.invalidateQueries({ queryKey: ["pending", sendingAgentId] });
           void queryClient.invalidateQueries({ queryKey: ["timeline", sendingAgentId] });
           ok = true;
@@ -358,10 +361,11 @@ export function Composer({
         }
         if (sendingAgentId != null) {
           removeSession(session, draftKey(sendingAgentId));
-          if (sendingQuote && JSON.stringify(readQuote(session, sendingAgentId)) === JSON.stringify(sendingQuote)) {
-            removeSession(session, quoteKey(sendingAgentId));
-          }
+
           removeSession(session, sendAttemptKey(sendingAgentId));
+        }
+        if (quoteId !== null && sendingQuote && JSON.stringify(readQuote(session, quoteId)) === JSON.stringify(sendingQuote)) {
+          removeSession(session, quoteKey(quoteId));
         }
         if (isAttempt(sendAttemptRef.current, attempt.clientMessageId)) {
           sendAttemptRef.current = null;

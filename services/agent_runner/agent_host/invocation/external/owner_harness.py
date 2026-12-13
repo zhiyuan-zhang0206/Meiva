@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from uuid import UUID, uuid5
 
+from base.agents.messages.quote import owner_chat_quote, quoted_context
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
@@ -116,7 +117,11 @@ class OwnerHarnessAdapter:
         input_key = inbound.receipt.inbox_operation_id
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
-        prompt = _owner_input(config, input_key, inbound.content)
+        prompt = _owner_input(
+            config,
+            input_key,
+            quoted_context(inbound.content, owner_chat_quote(inbound.payload_json)),
+        )
         result = await self._invoke(request, config, prompt, resume, draft=draft)
         if result.status == "not_submitted":
             raise OwnerTurnNotSubmittedError(result.detail or "Provider startup failed")

@@ -47,6 +47,14 @@ async function readSigned(transport: HttpTransport, path: string, origin: string
     if (typeof issue === "object" && issue !== null && "detail" in issue && issue.detail === FROZEN_CHAT_CHANGED_MESSAGE) {
       throw new ApiError(409, FROZEN_CHAT_CHANGED_MESSAGE);
     }
+    if (body !== undefined && /\/questions\/answers\?generation=[0-9]+$/.test(path) &&
+        typeof issue === "object" && issue !== null && "code" in issue && issue.code === "questions_changed") {
+      return issue;
+    }
+    if (body !== undefined && /\/inbox\?generation=[0-9]+$/.test(path) &&
+        typeof issue === "object" && issue !== null && "code" in issue && issue.code === "quote_unavailable") {
+      throw new ApiError(409, "The quoted message is unavailable.", issue);
+    }
   }
   if (!response.ok) {
     const proven = body !== undefined && response.status === 422 &&

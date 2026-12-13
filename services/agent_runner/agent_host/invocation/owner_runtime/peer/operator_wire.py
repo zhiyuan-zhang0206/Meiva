@@ -31,8 +31,23 @@ MAX_OPERATOR_REPLY = 8 << 20
 _MAX_REQUEST_AGE = timedelta(seconds=30)
 _MAX_FUTURE_SKEW = timedelta(seconds=5)
 
-type OperatorAction = Literal["timeline", "send", "cancel", "workspace_document"] | ChatViewAction
+type OperatorPermission = (
+    Literal["timeline", "send", "cancel", "workspace_document"] | ChatViewAction
+)
+type OperatorAction = OperatorPermission | Literal["questions", "answer_questions"]
 type OperatorQuery = OperatorAction | Literal["capabilities"]
+
+
+def operator_permission(action: OperatorQuery) -> OperatorPermission:
+    match action:
+        case "capabilities" | "questions":
+            return "timeline"
+        case "answer_questions":
+            return "send"
+        case _:
+            return action
+
+
 type NodeID = Annotated[str, Field(min_length=1, max_length=128)]
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type Generation = Annotated[int, Field(ge=0, le=2**63 - 1)]
@@ -53,7 +68,7 @@ class OperatorPeerGrant(_Wire):
     audience: NodeID
     agent: UUID7
     generation: Generation
-    actions: Annotated[tuple[OperatorAction, ...], Field(min_length=1)]
+    actions: Annotated[tuple[OperatorPermission, ...], Field(min_length=1)]
 
     @model_validator(mode="after")
     def validate_scope(self) -> "OperatorPeerGrant":
@@ -162,7 +177,7 @@ def require_operator_scope(
     target: PlacementPrefix,
     action: OperatorQuery,
 ) -> None:
-    required = "timeline" if action == "capabilities" else action
+    required = operator_permission(action)
     if required not in grant.actions or (
         target.cluster_id,
         target.agent,
@@ -201,6 +216,12 @@ class OperatorAttempt:
         return result
 
 
+def permits_operator_payload(
+    grant: OperatorPeerGrant, action: OperatorAction, values: dict[str, JsonValue]
+) -> bool:
+    return action != "send" or values.get("quote") is None or "timeline" in grant.actions
+
+
 def operator_attempt(
     grant: OperatorPeerGrant,
     target: PlacementPrefix,
@@ -212,6 +233,8 @@ def operator_attempt(
     sign: Callable[[bytes], bytes],
 ) -> OperatorAttempt:
     require_operator_scope(grant, target, action)
+    if action != "capabilities" and not permits_operator_payload(grant, action, values):
+        raise PeerContractError("A quote requires the operator timeline scope")
     call = OperatorCall(
         action=action,
         membership_version=trust.revision.version,
@@ -246,6 +269,10 @@ def accept_operator_call(
     )
     call = OperatorCall.model_validate_json(peer.body)
     require_operator_scope(grant, target, call.action)
+    if call.action != "capabilities" and not permits_operator_payload(
+        grant, call.action, call.values
+    ):
+        raise PeerContractError("A quote requires the operator timeline scope")
     if (
         packet.placement
         or (peer.node_id, peer.audience_node, peer.agent, peer.generation)

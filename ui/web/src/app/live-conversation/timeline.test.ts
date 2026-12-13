@@ -43,7 +43,12 @@ it("joins the terminal block before live turns, preserving one stable item per m
   expect(items.map(({ payload }) => payload))
     .toEqual(["Earlier question", "Earlier answer", "New question", "New answer", "New question", "New answer"]);
   expect(new Set(items.map(({ item_id }) => item_id)).size).toBe(6);
-  expect(items.every(({ runtimeQuoteEligible }) => runtimeQuoteEligible === false)).toBe(true);
+  expect(items.every(({ runtimeQuoteEligible }) => runtimeQuoteEligible === true)).toBe(true);
   expect(items.map(({ item_id }) => item_id))
     .toEqual(currentTimelineItems([{ ...latest }, { ...terminal }], turns, "Unavailable", agent).map(({ item_id }) => item_id));
+});
+
+it("does not offer a quote from an unpublished reply or non-operator input", () => {
+  const items = currentTimelineItems(undefined, [{ ...fresh, input_source: "other", reply: null, reply_unavailable: true }], "Unavailable", agent);
+  expect(items.every(({ runtimeQuoteEligible }) => runtimeQuoteEligible === false)).toBe(true);
 });

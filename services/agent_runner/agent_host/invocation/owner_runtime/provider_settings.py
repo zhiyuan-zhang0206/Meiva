@@ -1,6 +1,7 @@
 import stat
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from pathlib import Path
+from uuid import UUID
 
 from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.api_contracts.agent_contract import Harness
@@ -46,6 +47,27 @@ def harness_config(
             for name, read in entry.antigravity_workspace_reads.items()
         },
     )
+
+
+def harness_configs_for(
+    config: NodeConfig,
+    home: Path,
+    environ: Mapping[str, str],
+    local: Set[UUID],
+    *,
+    managed_claude_credentials: bool,
+) -> dict[UUID, OwnerHarnessConfig]:
+    return {
+        entry.agent: harness_config(
+            config,
+            home,
+            entry,
+            environ,
+            managed_claude_credentials=managed_claude_credentials,
+        )
+        for entry in config.agents
+        if entry.agent in local and entry.native is None
+    }
 
 
 def validate_birth_workspace(

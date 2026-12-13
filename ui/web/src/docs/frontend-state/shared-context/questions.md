@@ -48,3 +48,9 @@ acceptance applies to conversation reply suggestions.
 While the panel is open it rises over the timeline's bottom edge, where the
 scroll-to-bottom arrow floats; the arrow steps aside until the panel closes
 (user ruling 2026-11-20).
+
+In Owner-backed Chat, the same panel is keyed by Agent UUID and placement
+generation. It reads the signed current question set and submits answers
+through the selected Agent's current Owner, including across authorized
+ingress nodes. A reply or skip appears as part of the Owner's ordinary inbound
+chat after the answer batch commits.

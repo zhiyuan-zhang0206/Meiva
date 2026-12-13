@@ -170,3 +170,20 @@ fixture has no credentials and sends no network requests. A Preview can install
 it with a shebang pointing to the Preview interpreter and pass it as the
 configured Claude executable. Provider behavior against a real account requires
 its own isolated provider configuration and acceptance run.
+
+## Persistent user questions
+
+When the Node enables its Owner SDK, the current Agent can call
+`meiva.ui.ask` and `meiva.ui.close_question` through its verified execution
+child. External conversations expose the same operations as
+`ask_user` and `close_user_question` through the managed Owner MCP tools.
+The Owner authenticates the local process and checks the same current
+generation and running claim inside the write transaction. The SDK profile
+may disable either operation. Use a stable operation key if retrying a single
+ask after an uncertain result.
+
+The Owner stores the questions locally by Agent and generation. Browser
+answers and skips return as one ordinary chat input with a
+`Re: question #id` block for each question. The question panel updates on a
+live timeline signal and reads the Owner's committed state. Withdrawn questions
+do not enqueue an input.

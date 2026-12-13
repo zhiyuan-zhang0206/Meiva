@@ -15,6 +15,7 @@ from pydantic import (
 )
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.ask import AskBatch
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 OWNER_SDK_FRAME_LIMIT = 64 * 1024
@@ -66,6 +67,26 @@ class SendToAgent(_Wire):
     target: UUID7 | LegacyAgentAlias
     operation_key: str
     content: str
+
+
+class AskUser(_Wire):
+    action: Literal["ask_user"] = "ask_user"
+    operation_key: Annotated[str, Field(min_length=1, max_length=256)]
+    body: AskBatch
+
+
+class CloseUserQuestion(_Wire):
+    action: Literal["close_user_question"] = "close_user_question"
+    id: Annotated[int, Field(gt=0, le=2**53 - 1)]
+
+
+class QuestionsAsked(_Wire):
+    result: Literal["questions_asked"] = "questions_asked"
+    ids: list[int]
+
+
+class QuestionClosed(_Wire):
+    result: Literal["question_closed"] = "question_closed"
 
 
 type ScheduleCallOrdinal = Annotated[int, Field(gt=0, le=2**63 - 1)]
@@ -197,6 +218,7 @@ class OwnerSDKRefusal(_Wire):
         "unknown_alias",
         "cluster_unavailable",
         "schedule_not_found",
+        "question_not_found",
     ]
 
 
@@ -209,6 +231,8 @@ type OwnerSDKRequest = (
     | ReadWorkspace
     | SpawnAgent
     | OwnerAgentCall
+    | AskUser
+    | CloseUserQuestion
 )
 type OwnerSDKResult = (
     CallerIdentity
@@ -219,6 +243,8 @@ type OwnerSDKResult = (
     | WorkspaceRead
     | SpawnAccepted
     | OwnerAgentResult
+    | QuestionsAsked
+    | QuestionClosed
 )
 
 OWNER_SDK_REQUEST: TypeAdapter[OwnerSDKRequest] = TypeAdapter(
@@ -256,6 +282,21 @@ class OwnerSDKClient:
             SendToAgent(target=target, operation_key=operation_key, content=content)
         )
         if not isinstance(reply, SendAccepted):
+            raise OwnerSDKError("Node owner SDK returned another response")
+
+    def ask(self, body: AskBatch, *, operation_key: str) -> list[int]:
+        request = AskUser(body=body, operation_key=operation_key)
+        try:
+            reply = self._request(request)
+        except _OwnerSDKTransportError:
+            reply = self._request(request)
+        if not isinstance(reply, QuestionsAsked):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return reply.ids
+
+    def close_question(self, question_id: int) -> None:
+        reply = self._request(CloseUserQuestion(id=question_id))
+        if not isinstance(reply, QuestionClosed):
             raise OwnerSDKError("Node owner SDK returned another response")
 
     def reserve_schedule_call(self, target: int) -> int:
@@ -343,5 +384,10 @@ class OwnerSDKClient:
         except ValidationError as exc:
             raise OwnerSDKError("Node owner SDK response is invalid") from exc
         if isinstance(reply, OwnerSDKRefusal):
+            if isinstance(request, CloseUserQuestion):
+                if reply.reason == "question_not_found":
+                    raise LookupError(f"question {request.id} does not exist")
+                if reply.reason == "operation_conflict":
+                    raise ValueError(f"question {request.id} is no longer open")
             raise OwnerSDKError(f"Node owner SDK refused the operation: {reply.reason}")
         return reply

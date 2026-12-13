@@ -5,10 +5,9 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
-from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, ValidationError
+from pydantic import ValidationError
 
 from base.agents.inbox.owner_write import (
     AgentFrozenError,
@@ -31,12 +30,11 @@ from base.agents.incarnation.prior_messages import (
     read_prior_chat,
     read_prior_chat_page,
 )
+from base.agents.messages.quote import owner_chat_payload, owner_chat_quote
 from base.agents.to_user.document import read_workspace_document
-from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import LiveWatch, is_chat_view_action
-from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
-from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias, LegacyAgentAliases
+from base.api_contracts.live_chat import is_chat_view_action
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.external.owner_agy_background import (
@@ -55,8 +53,24 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnRecord,
 )
 
-from .config import InboxID, ManagedBirthFacts, StrictJSON
+from .config import ManagedBirthFacts, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history
+from .interactions.operator_contracts import (
+    AgentSend,
+    OperatorAgentTarget,
+    OperatorAnswerQuestions,
+    OperatorCancelTurn,
+    OperatorHistory,
+    OperatorReadTurn,
+    OperatorResolveAlias,
+    OperatorScopedWatch,
+    OperatorSubmit,
+    OperatorTimelinePage,
+    OperatorTimelineTail,
+    OperatorWorkspaceDocument,
+)
+from .interactions.questions import OwnerQuestions, ResolvedQuestions
+from .interactions.quote_admission import valid_owner_quote
 from .peer.chat_view import ChatViewSubmission, read_chat_view, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_relay import OperatorRelay
@@ -66,60 +80,6 @@ _log = logging.getLogger(__name__)
 type JSONAnswer = tuple[int, bytes, str]
 type RouteMap = dict[tuple[str, str], RouteHandler]
 type OperatorForward = Callable[[OperatorAction, UUID, bytes], Awaitable[JSONAnswer | None]]
-
-
-class _Submit(StrictJSON):
-    agent: UUID
-    operation_key: str
-    content: str
-
-
-class _ReadTurn(StrictJSON):
-    agent: UUID
-    inbox_id: InboxID
-
-
-class _ResolveAlias(StrictJSON):
-    alias: LegacyAgentAlias
-
-
-class _CancelTurn(StrictJSON):
-    agent: UUID
-    inbox_id: ConfirmedSeq
-    generation: Annotated[int, Field(ge=0, le=MAX_SEQ)]
-
-
-class _AfterTimeline(StrictJSON):
-    agent: UUID
-    after_id: Annotated[int, Field(ge=0, le=MAX_SEQ)] = 0
-    limit: Annotated[int, Field(ge=1, le=64)] = 32
-
-
-class _Timeline(_AfterTimeline):
-    before_id: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None = None
-    order: Literal["asc", "desc"] = "asc"
-    scope_generation: Annotated[int, Field(ge=0, le=MAX_SEQ)] | None = None
-    before_prior_id: Annotated[str, Field(max_length=256)] | None = None
-
-
-class _WorkspaceDocument(StrictJSON):
-    agent: UUID
-    kind: WorkspaceDocumentKind
-
-
-class _ScopedWatch(StrictJSON):
-    agent: UUID
-    watch: LiveWatch
-
-
-class _History(StrictJSON):
-    agent: UUID
-    after_id: Seq = "0"
-    limit: Annotated[int, Field(ge=1, le=64)] = 32
-
-
-class _Send(_Submit):
-    source: UUID
 
 
 def _json(status: int, response: dict[str, object]) -> JSONAnswer:
@@ -198,6 +158,7 @@ class LocalRoutes:
     lookup_number: Callable[[int], UUID | None] | None = None
     watch: LiveChatWatch | None = None
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
+    questions: OwnerQuestions | None = None
 
     def build(
         self,
@@ -207,14 +168,16 @@ class LocalRoutes:
         operator_roster: RouteHandler | None = None,
     ) -> RouteMap:
         routes = {
-            ("POST", "/owner-local/inbox"): self._routed("send", _Submit, self.submit, operator),
+            ("POST", "/owner-local/inbox"): self._routed(
+                "send", OperatorSubmit, self.submit, operator
+            ),
             ("POST", "/owner-local/turns"): _errors(self.read_turn),
             ("POST", "/owner-local/cancel"): self._routed(
-                "cancel", _CancelTurn, self.cancel_turn, operator
+                "cancel", OperatorCancelTurn, self.cancel_turn, operator
             ),
             ("POST", "/owner-local/roster"): _errors(self.read_roster),
             ("POST", "/owner-local/timeline"): self._routed(
-                "timeline", _Timeline, self.read_timeline, operator
+                "timeline", OperatorTimelinePage, self.read_timeline, operator
             ),
             ("POST", "/owner-local/history"): _errors(self.read_history),
             ("POST", "/owner-local/background"): _errors(self.read_background),
@@ -233,7 +196,7 @@ class LocalRoutes:
     def _routed(
         self,
         action: OperatorAction,
-        model: type[_Submit | _CancelTurn | _Timeline],
+        model: type[OperatorSubmit | OperatorCancelTurn | OperatorTimelinePage],
         local: RouteHandler,
         operator: OperatorForward | None,
     ) -> RouteHandler:
@@ -316,29 +279,31 @@ class LocalRoutes:
             return await _errors(change_view)(body)
 
         async def call(raw: bytes) -> JSONAnswer:
+            if action in {"questions", "answer_questions"}:
+                return await self._apply_questions(action, agent, generation, raw, authorize)
             if action == "workspace_document":
-                query = _WorkspaceDocument.model_validate_json(raw)
+                query = OperatorWorkspaceDocument.model_validate_json(raw)
                 if query.agent != agent:
                     raise ValueError("operator document targets a different Agent")
                 return await asyncio.to_thread(self._read_workspace_document, query, authorize)
             if action == "send":
-                message = _Submit.model_validate_json(raw)
+                message = OperatorSubmit.model_validate_json(raw)
                 if message.agent != agent:
                     raise ValueError("operator input targets a different Agent")
                 return await self._commit_message(
                     message, generation=generation, authorize=authorize
                 )
             if action == "cancel":
-                query = _CancelTurn.model_validate_json(raw)
+                query = OperatorCancelTurn.model_validate_json(raw)
                 if query.agent != agent or query.generation != generation:
                     raise OwnerTurnGenerationMismatchError("operator cancellation scope changed")
                 return self._commit_cancel(query, authorize=authorize)
             if "watch" in json.loads(raw):
-                request = _ScopedWatch.model_validate_json(raw)
+                request = OperatorScopedWatch.model_validate_json(raw)
                 if request.agent != agent:
                     raise ValueError("operator watch targets a different Agent")
                 return await self._watch_timeline(request, generation, authorize)
-            timeline = _Timeline.model_validate_json(raw)
+            timeline = OperatorTimelinePage.model_validate_json(raw)
             if timeline.agent != agent:
                 raise ValueError("operator timeline targets a different Agent")
             if timeline.scope_generation is not None and timeline.scope_generation != generation:
@@ -366,8 +331,56 @@ class LocalRoutes:
             },
         )
 
+    async def _apply_questions(
+        self,
+        action: OperatorAction,
+        agent: UUID,
+        generation: int,
+        body: bytes,
+        authorize: OwnerScopeCheck,
+    ) -> JSONAnswer:
+        query = (
+            OperatorAgentTarget.model_validate_json(body)
+            if action == "questions"
+            else OperatorAnswerQuestions.model_validate_json(body)
+        )
+        if query.agent != agent:
+            raise ValueError("operator questions target a different Agent")
+        questions = self.questions
+        if questions is None:
+            return _json(404, {"error": "questions are unavailable"})
+        _ = self.require_agent(agent)
+        if isinstance(query, OperatorAnswerQuestions):
+            answer = await asyncio.to_thread(
+                questions.answer,
+                agent,
+                query.answers,
+                OperationKey(query.operation_key),
+                self.local_principal,
+                authorize,
+            )
+            if isinstance(answer, ResolvedQuestions):
+                return _json(
+                    200,
+                    {
+                        "agent": str(agent),
+                        "generation": generation,
+                        "operation_key": query.operation_key,
+                        "inbox_id": answer.inbox_id,
+                    },
+                )
+            return _json(
+                409,
+                {
+                    "code": "questions_changed",
+                    "open": [item.model_dump(mode="json") for item in answer],
+                },
+            )
+        open_questions = await asyncio.to_thread(questions.read, agent, authorize)
+        return _json(200, {"open": [item.model_dump(mode="json") for item in open_questions]})
+
     def _read_workspace_document(
-        self, query: _WorkspaceDocument, authorize: OwnerScopeCheck
+        self, query: OperatorWorkspaceDocument, authorize: OwnerScopeCheck
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
         workspace = self.workspaces.get(agent)
@@ -386,7 +399,7 @@ class LocalRoutes:
         )
 
     async def _watch_timeline(
-        self, request: _ScopedWatch, generation: int, authorize: OwnerScopeCheck
+        self, request: OperatorScopedWatch, generation: int, authorize: OwnerScopeCheck
     ) -> JSONAnswer:
         agent = self.require_agent(request.agent)
         if self.watch is None:
@@ -412,17 +425,49 @@ class LocalRoutes:
         return agent
 
     async def submit(self, body: bytes) -> JSONAnswer:
-        return await self._commit_message(_Submit.model_validate_json(body))
+        return await self._commit_message(OperatorSubmit.model_validate_json(body))
 
     async def _commit_message(
         self,
-        message: _Submit,
+        message: OperatorSubmit,
         *,
         generation: int | None = None,
         authorize: OwnerScopeCheck | None = None,
     ) -> JSONAnswer:
         agent = self.require_agent(message.agent)
         operation_key = OperationKey(message.operation_key)
+        if (quote := message.quote) is not None:
+            if authorize is None or generation is None:
+                return _json(400, {"error": "A quote requires the current conversation scope"})
+            prior = InboundRequest(
+                agent,
+                generation,
+                self.local_principal,
+                operation_key,
+                "chat",
+                message.content,
+                owner_chat_payload(message.quote),
+            )
+            receipt = await asyncio.to_thread(
+                self.writes.peer_inbound_receipt,
+                prior,
+                commit=False,
+                authorize=authorize,
+            )
+            if receipt is not None:
+                return _json(200, {**_receipt(receipt.receipt), "inserted": False})
+            if not await valid_owner_quote(
+                self.writes,
+                self.turns,
+                self.local_principal,
+                agent,
+                generation,
+                quote,
+                authorize,
+            ):
+                return _json(
+                    409, {"code": "quote_unavailable", "error": "The quoted message is unavailable"}
+                )
 
         def commit() -> dict[str, object]:
             current = generation
@@ -430,7 +475,13 @@ class LocalRoutes:
                 _, placement, _ = self.writes.read_route_snapshot(agent)
                 current = placement.generation
             request = InboundRequest(
-                agent, current, self.local_principal, operation_key, "chat", message.content
+                agent,
+                current,
+                self.local_principal,
+                operation_key,
+                "chat",
+                message.content,
+                owner_chat_payload(message.quote),
             )
             result = (
                 self.writes.accept(request)
@@ -444,7 +495,7 @@ class LocalRoutes:
         return _json(200, await asyncio.to_thread(commit))
 
     async def read_turn(self, body: bytes) -> JSONAnswer:
-        query = _ReadTurn.model_validate_json(body)
+        query = OperatorReadTurn.model_validate_json(body)
         agent = self.require_agent(query.agent)
         turn = await asyncio.to_thread(self.turns.read, agent, query.inbox_id)
         if turn is None:
@@ -454,10 +505,10 @@ class LocalRoutes:
         return _json(status, response)
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:
-        return self._commit_cancel(_CancelTurn.model_validate_json(body))
+        return self._commit_cancel(OperatorCancelTurn.model_validate_json(body))
 
     def _commit_cancel(
-        self, query: _CancelTurn, *, authorize: OwnerScopeCheck | None = None
+        self, query: OperatorCancelTurn, *, authorize: OwnerScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
         record = self.turns.request_cancel(
@@ -508,7 +559,7 @@ class LocalRoutes:
         return _json(200, await asyncio.to_thread(snapshot))
 
     async def resolve_alias(self, body: bytes) -> JSONAnswer:
-        query = _ResolveAlias.model_validate_json(body)
+        query = OperatorResolveAlias.model_validate_json(body)
         agent = None if self.aliases is None else self.aliases.by_alias.get(query.alias)
         if agent is None and self.lookup_number is not None:
             agent = await asyncio.to_thread(self.lookup_number, query.alias)
@@ -519,10 +570,10 @@ class LocalRoutes:
         return _json(200, {"agent": str(agent)})
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
-        return await self._query_timeline(_Timeline.model_validate_json(body))
+        return await self._query_timeline(OperatorTimelinePage.model_validate_json(body))
 
     async def _query_timeline(
-        self, query: _Timeline, *, authorize: OwnerScopeCheck | None = None
+        self, query: OperatorTimelinePage, *, authorize: OwnerScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
         if query.before_prior_id is not None:
@@ -533,7 +584,7 @@ class LocalRoutes:
         return await self._live_timeline(agent, query, authorize)
 
     async def _live_timeline(
-        self, agent: UUID, query: _Timeline, authorize: OwnerScopeCheck | None
+        self, agent: UUID, query: OperatorTimelinePage, authorize: OwnerScopeCheck | None
     ) -> JSONAnswer:
         descending = query.order == "desc"
         if (descending and "after_id" in query.model_fields_set) or (
@@ -566,8 +617,15 @@ class LocalRoutes:
                 else await self._render_turn(agent, turn)
             )
             input_source = "operator" if fact.receipt.principal == self.local_principal else "other"
+            quote = owner_chat_quote(fact.payload_json)
             entries.append(
-                {**details, "input": fact.content, "kind": fact.kind, "input_source": input_source}
+                {
+                    **details,
+                    "input": fact.content,
+                    "kind": fact.kind,
+                    "input_source": input_source,
+                    **({"quote": quote.model_dump(mode="json")} if quote is not None else {}),
+                }
             )
         next_id = page[query.limit - 1][1].receipt.inbox_id if len(page) > query.limit else None
         cursor = "next_before_id" if descending else "next_after_id"
@@ -575,7 +633,11 @@ class LocalRoutes:
         return _json(200, {"entries": entries, cursor: next_id, **prior})
 
     async def _prior_page(
-        self, agent: UUID, query: _Timeline, next_id: int | None, authorize: OwnerScopeCheck | None
+        self,
+        agent: UUID,
+        query: OperatorTimelinePage,
+        next_id: int | None,
+        authorize: OwnerScopeCheck | None,
     ) -> dict[str, object]:
         earliest = next_id is None if query.order == "desc" else query.after_id == 0
         if not earliest or authorize is None or query.scope_generation is None:
@@ -588,7 +650,9 @@ class LocalRoutes:
         return {"prior_messages": messages} if messages else {}
 
     @staticmethod
-    def _verify_prior_request(query: _Timeline, authorize: OwnerScopeCheck | None) -> None:
+    def _verify_prior_request(
+        query: OperatorTimelinePage, authorize: OwnerScopeCheck | None
+    ) -> None:
         if query.order != "desc" or query.scope_generation is None or authorize is None:
             raise ValueError("prior message pages require a descending scoped timeline")
         if query.before_prior_id != "latest" and (
@@ -597,7 +661,7 @@ class LocalRoutes:
             raise ValueError("prior and live cursors must be separate")
 
     async def _prior_window(
-        self, agent: UUID, query: _Timeline, authorize: OwnerScopeCheck | None
+        self, agent: UUID, query: OperatorTimelinePage, authorize: OwnerScopeCheck | None
     ) -> PriorChatPage:
         generation, cursor = query.scope_generation, query.before_prior_id
         if generation is None or cursor is None or authorize is None:
@@ -638,7 +702,7 @@ class LocalRoutes:
                 return []
 
     async def read_history(self, body: bytes) -> JSONAnswer:
-        query = _History.model_validate_json(body)
+        query = OperatorHistory.model_validate_json(body)
         agent = parse_agent_uuid(query.agent)
         if agent not in self.history_receipts:
             _ = self.require_agent(agent)
@@ -659,7 +723,7 @@ class LocalRoutes:
         return _json(200, {"entries": entries, "next_after_id": next_id})
 
     async def read_background(self, body: bytes) -> JSONAnswer:
-        query = _AfterTimeline.model_validate_json(body)
+        query = OperatorTimelineTail.model_validate_json(body)
         agent = self.require_agent(query.agent)
         if self.agy_background is None or self.agents[agent] is not Harness.ANTIGRAVITY:
             return _json(200, {"entries": [], "next_after_id": None, "unconfirmed": 0})
@@ -703,7 +767,7 @@ class LocalRoutes:
         return {**response, "reply": reply}
 
     async def send(self, body: bytes, delivery: AgentMessageDelivery) -> JSONAnswer:
-        message = _Send.model_validate_json(body)
+        message = AgentSend.model_validate_json(body)
         source = self.require_agent(message.source)
         target = parse_agent_uuid(message.agent)
         key = OperationKey(message.operation_key)

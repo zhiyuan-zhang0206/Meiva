@@ -51,9 +51,10 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import Owne
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
 from . import cluster_read as signed_directory
-from .activity import OWNER_ACTIVITY_PATH, LocalOwnerActivity
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig, PeerConfig
+from .interactions.activity import OWNER_ACTIVITY_PATH, LocalOwnerActivity
+from .interactions.questions import OwnerQuestions
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .peer.agent_calls import AgentPeerCalls
 from .peer.cluster_read import CLUSTER_READ_PEER_PATH, MAX_CLUSTER_READ_REQUEST_BYTES
@@ -71,7 +72,7 @@ from .peer.operator_relay import OperatorRelay, load_operator_grants
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
 from .peer.owner_status import LiveOwnerStatusPeer, owner_status
 from .peer.queue_workers import QueueWake, monitor_residents, run_inbox, run_outbox, sweep_queues
-from .provider_settings import harness_config
+from .provider_settings import harness_config, harness_configs_for
 from .provision import ProvisionedNode, ensure_placement_directory, provision
 from .routes import LocalRoutes, local_operator_routes
 from .schedules import ScheduleLaunch, start_schedule_tasks
@@ -107,22 +108,6 @@ class OwnerProcess:
     native: Mapping[UUID, _NativeTurnGraph]
     read_nonce: Callable[[], str] | None = None
     managed_claude_credentials: bool = False
-
-
-def _harness_configs(
-    process: OwnerProcess, home: Path, provisioned: ProvisionedNode
-) -> dict[UUID, OwnerHarnessConfig]:
-    return {
-        entry.agent: harness_config(
-            process.config,
-            home,
-            entry,
-            process.environ,
-            managed_claude_credentials=process.managed_claude_credentials,
-        )
-        for entry in process.config.agents
-        if entry.agent in provisioned.local_agents and entry.native is None
-    }
 
 
 def _owner_turns(
@@ -242,7 +227,13 @@ async def serve_owner(
         if grant.audience == config.node
     )
     active.update(provisioned.local_agents)
-    harness_configs = _harness_configs(process, home, provisioned)
+    harness_configs = harness_configs_for(
+        config,
+        home,
+        process.environ,
+        provisioned.local_agents,
+        managed_claude_credentials=process.managed_claude_credentials,
+    )
     async with AsyncExitStack() as serving:
         cluster_read = signed_directory.local_cluster_projection(
             config,
@@ -272,10 +263,12 @@ async def serve_owner(
             if managed is None
             else AgentMessageDelivery(writes, managed.sign, outbox.wake)
         )
-        sdk = await _start_sdk(serving, process, writes, peer, home, provisioned.aliases, delivery)
+        watch = _start_live_chat(process, active)
+        sdk = await _start_sdk(
+            serving, process, writes, peer, home, provisioned.aliases, delivery, watch
+        )
         harness, agy_background = _harness_runner(process, writes, harness_configs, sdk)
         _ = await serving.enter_async_context(harness.resident_scope())
-        watch = _start_live_chat(process, active)
         activity = LocalOwnerActivity(
             home / "turn-activity.sqlite3", config.node, process.darwin, process.clock.now
         )
@@ -451,6 +444,7 @@ async def _run_live_services(
             lookup_number=None if birth_service is None else birth_service.lookup,
             watch=watch,
             workspaces={entry.agent: entry.workspace for entry in config.agents},
+            questions=OwnerQuestions(writes, process.clock.now),
         )
         operator_relay = _operator_relay(process, writes, provisioned.trust, peer, local_routes)
         live_status = owner_status(
@@ -568,6 +562,7 @@ async def _start_sdk(
     home: Path,
     aliases: LegacyAgentAliases | None,
     delivery: AgentMessageDelivery | None,
+    watch: LiveChatWatch | None,
 ) -> OwnerSDKServer | None:
     targets = process.config.approved_schedule_targets()
     directory = None if peer is None or peer.cluster_read is None else peer.cluster_read.directory
@@ -593,6 +588,10 @@ async def _start_sdk(
         aliases,
         sender,
         directory,
+        OwnerQuestions(writes, process.clock.now),
+        None
+        if watch is None
+        else lambda agent, generation: watch.publish(agent, generation, TimelineHead()),
     )
     return await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
 

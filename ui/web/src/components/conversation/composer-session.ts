@@ -1,5 +1,5 @@
-import type { ConversationAddress, Quote } from "@/lib/contracts/types";
-import { isQuote } from "@/lib/contracts/types";
+import type { ChatQuote, ConversationAddress } from "@/lib/contracts/types";
+import { isChatQuote } from "@/lib/contracts/types";
 // meiva:note
 // One session owner retains the composer's drafts, submit identity, and active upload
 // batch: the page's session storage when it has it, and this page view's memory when
@@ -9,12 +9,12 @@ import { isQuote } from "@/lib/contracts/types";
 
 import type { BrowserStorage } from "@/lib/browser/browser";
 
-export const quoteKey = (id: number) => `composer-quote-${id}`;
+export const quoteKey = (id: ConversationAddress) => `composer-quote-${id}`;
 
-export function readQuote(session: BrowserStorage, agentId: number): Quote | null {
+export function readQuote(session: BrowserStorage, agentId: ConversationAddress): ChatQuote | null {
   try {
     const value: unknown = JSON.parse(readSession(session, quoteKey(agentId)) ?? "null");
-    return isQuote(value) ? value : null;
+    return isChatQuote(value) && value.source_agent_id === agentId ? value : null;
   } catch { return null; }
 }
 
@@ -28,7 +28,7 @@ export interface SendAttempt {
   agentId: number | null;
   content: string;
   fileIds: string[];
-  quote?: Quote;
+  quote?: ChatQuote;
 }
 
 export function isAttempt(attempt: SendAttempt | null, clientMessageId: string): boolean {
@@ -104,7 +104,7 @@ function isSendAttempt(value: unknown): value is SendAttempt {
     "fileIds" in value &&
     Array.isArray(value.fileIds) &&
     value.fileIds.every((id) => typeof id === "string") &&
-    (!("quote" in value) || value.quote === undefined || isQuote(value.quote))
+    (!("quote" in value) || value.quote === undefined || isChatQuote(value.quote))
   );
 }
 
@@ -128,7 +128,7 @@ export function resolveSendAttempt(
   content: string,
   fileIds: string[],
   mintClientMessageId: () => string,
-  quote?: Quote,
+  quote?: ChatQuote,
 ): SendAttempt {
   const signature = JSON.stringify(quote ? [sendingAgentId, content, fileIds, quote] : [sendingAgentId, content, fileIds]);
   let candidate = current;

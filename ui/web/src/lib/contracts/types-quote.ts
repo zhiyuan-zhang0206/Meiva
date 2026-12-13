@@ -1,12 +1,35 @@
+import { isAgentUuid, type AgentUuid } from "./chat-address";
 import type { components } from "./types-generated";
 
 // meiva:note
 // A reader-selected snapshot with durable provenance and a display locator.
 export type Quote = components["schemas"]["Quote"];
 
+export interface OwnerQuoteInput {
+  readonly source_item_id: string;
+  readonly text: string;
+  readonly role: "user" | "assistant";
+}
+
+export type OwnerQuote = Omit<Quote, "source_agent_id"> & {
+  source_agent_id: AgentUuid;
+  source_role: OwnerQuoteInput["role"];
+};
+export type ChatQuote = Quote | OwnerQuote;
+
+export function isOwnerQuote(value: ChatQuote): value is OwnerQuote {
+  return typeof value.source_agent_id === "string";
+}
+
 export function isQuote(value: unknown): value is Quote {
+  return isChatQuote(value) && !isOwnerQuote(value);
+}
+
+export function isChatQuote(value: unknown): value is ChatQuote {
   if (typeof value !== "object" || value === null) return false;
-  return "source_agent_id" in value && typeof value.source_agent_id === "number" &&
+  return "source_agent_id" in value &&
+    (typeof value.source_agent_id === "number" || (isAgentUuid(value.source_agent_id) &&
+      "source_role" in value && (value.source_role === "user" || value.source_role === "assistant"))) &&
     "source_item_id" in value && typeof value.source_item_id === "string" &&
     "author" in value && typeof value.author === "string" &&
     (!("created_at" in value) || value.created_at === null || typeof value.created_at === "string") &&

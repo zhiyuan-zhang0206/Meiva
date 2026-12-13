@@ -1,4 +1,4 @@
-import type { BackendTimelineItem } from "@/lib/contracts/types";
+import type { AgentUuid, BackendTimelineItem } from "@/lib/contracts/types";
 import type { LiveChatAgent, LiveTimelinePage, LiveTurn, PriorChatMessage } from "@/lib/transport/frozen-chat/live-wire";
 
 function earlierMessages(terminal: LiveTimelinePage | undefined, pages: readonly LiveTimelinePage[]) {
@@ -18,7 +18,7 @@ export function currentTimelineItems(
   pages: readonly LiveTimelinePage[] | undefined,
   entries: readonly LiveTurn[],
   unavailable: string,
-  agent: string,
+  agent: AgentUuid,
   olderPages: readonly LiveTimelinePage[] = [],
 ): BackendTimelineItem[] {
   const prior: BackendTimelineItem[] = earlierMessages(pages?.at(-1), olderPages).map((message) => {
@@ -33,14 +33,14 @@ export function currentTimelineItems(
       created_at: message.created_at,
       show_timestamp: true,
       inbound_id: null,
-      runtimeQuoteEligible: false,
+      runtimeQuoteEligible: true,
       ...(input ? {} : { user_facing: true }),
     };
   });
   return [...prior, ...liveTimelineItems(entries, unavailable, agent)];
 }
 
-function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, agent: string): BackendTimelineItem[] {
+function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
   return entries.flatMap((entry) => {
     const origin = `owner-live:${agent}:${entry.generation}:${entry.inbox_id}`;
     const identityFor = (part: number) => ({ item_id: `${origin}:${part}`, reading_locator: `${origin}:${part}` });
@@ -52,11 +52,17 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
       payload: entry.input,
       source: entry.input_source === "operator" ? "user" : null,
       inbound_id: entry.inbox_id,
+      runtimeQuoteEligible: entry.input_source === "operator",
+      ...(entry.quote ? { quote: {
+        source_agent_id: agent, source_item_id: entry.quote.source_item_id,
+        source_role: entry.quote.role, author: entry.quote.role === "user" ? "User" : "Agent",
+        text: entry.quote.text, created_at: null,
+      } } : {}),
     };
     if (entry.reply !== null) {
       return [input, {
         ...base, ...identityFor(1), kind: "agent_chat", payload: entry.reply,
-        source: null, inbound_id: null, user_facing: true,
+        source: null, inbound_id: null, user_facing: true, runtimeQuoteEligible: true,
       }];
     }
     return entry.reply_unavailable ? [input, {

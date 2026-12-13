@@ -1,3 +1,4 @@
+import type { ChatQuote } from "./types-quote";
 import type { UserMessage } from "./types-user-delivery";
 import type { components } from "./types-generated";
 
@@ -20,7 +21,7 @@ export interface BackendTimelineItem {
   readonly reading_locator?: string | null;
   readonly browser_send_id?: string | null;
   readonly publication_key?: string | null;
-  readonly quote?: Schemas["Quote"] | null;
+  readonly quote?: ChatQuote | null;
   readonly activity_pending?: boolean | null;
   readonly source_message_id?: string | null;
   readonly source_inbound_id?: number | null;

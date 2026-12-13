@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { AgentUuid, BackendTimelineItem, ConversationAddress, LiveChatViewChange, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
+import type { AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
 import type { Api } from "./gateway/api-factory";
 import type { StreamHub } from "./stream/stream-hub";
@@ -70,11 +70,18 @@ export interface LiveContinuationView {
   readonly active: boolean;
   readonly canSend: boolean;
   readonly canStop: boolean;
+  readonly pendingQuestions?: readonly QuestionDisplay[];
+  readonly questionsFailed?: boolean;
+  readonly answerQuestions?: (
+    body: AnswerQuestions, key: string,
+  ) => Promise<{ kind: "settled" } | { kind: "changed"; open: QuestionDisplay[] }>;
+  readonly replaceQuestions?: (open: QuestionDisplay[]) => void;
+  readonly refreshQuestions?: () => Promise<void>;
   readonly hasMoreOlder: boolean;
   readonly loadingOlder: boolean;
   readonly readerLoadingOlder: boolean;
   readonly loadOlder: (reader: boolean) => void;
-  readonly submit: (content: string, files: string[], composerKey: string, quote?: unknown) => Promise<boolean>;
+  readonly submit: (content: string, files: string[], composerKey: string, quote?: ChatQuote) => Promise<boolean>;
   readonly stop: () => void;
   readonly onReadingTail?: (reading: boolean) => void;
   readonly unhide?: () => void;

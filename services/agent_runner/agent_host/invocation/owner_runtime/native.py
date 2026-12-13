@@ -52,11 +52,12 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 )
 
 from .config import NodeConfig, read_native_model_key, require_external_directory
+from .interactions.questions import OwnerQuestions
 from .owner_sdk import OwnerSDKServer
 
 _log = logging.getLogger(__name__)
 _DISCONNECTED_GATEWAY = "http://127.0.0.1:1"
-_UNAVAILABLE_SDK = ("files", "mcps", "schedules", "ui", "understand")
+_UNAVAILABLE_SDK = ("files", "mcps", "schedules", "ui.publish", "understand")
 _LEGACY_SDK = (
     "agents.send_system_note",
     "agents.spawn",
@@ -153,12 +154,16 @@ class NativeGraph:
         saver = await asyncio.to_thread(binding.open_saver)
         resources = HostedServiceResources()
         events = _EventCount()
+
+        async def open_questions() -> Sequence[OpenQuestion]:
+            return await asyncio.to_thread(OwnerQuestions(executor.writes, clock.now).read, agent)
+
         ctx = MeivaContext(
             clock_factory=lambda: clock,
             hosted_resources=await resources.turn(),
             original_incarnation=binding.incarnation,
             claim_native_inbox=binding.claim_inbox,
-            native_owner_prompt=self.prompt,
+            native_owner_prompt=replace(self.prompt, open_questions=open_questions),
             agent=self.slices,
             extensions=EMPTY,
             commands=CommandCatalog.system(skills=list, home=home),
@@ -316,7 +321,9 @@ def native_graphs(
     profiles: dict[
         tuple[str, str | None, str, bool, tuple[str, ...], tuple[str, ...]], AgentSlices
     ] = {}
-    disabled_sdk = _UNAVAILABLE_SDK + (_LEGACY_SDK if config.enable_sdk else ("agents", "self"))
+    disabled_sdk = _UNAVAILABLE_SDK + (
+        _LEGACY_SDK if config.enable_sdk else ("agents", "self", "ui")
+    )
     for entry in entries:
         native, model = entry.native, entry.model
         if native is None or model is None:

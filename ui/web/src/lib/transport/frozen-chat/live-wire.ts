@@ -1,4 +1,4 @@
-import { isAgentUuid, type LiveChatCapabilities, type LiveConversationLink, type LiveWorkspaceDocument } from "@/lib/contracts/types";
+import { isAgentUuid, type LiveChatCapabilities, type LiveConversationLink, type LiveWorkspaceDocument, type OwnerQuoteInput } from "@/lib/contracts/types";
 
 import { isChatView } from "./view-wire";
 import { frozenId, record } from "./wire";
@@ -22,6 +22,7 @@ export interface LiveTurn {
   readonly failure_reason?: string | null;
   readonly input: string;
   readonly input_source?: "operator" | "other";
+  readonly quote?: OwnerQuoteInput;
   readonly reply: string | null;
   readonly publication_id_decimal?: string | null;
   readonly reply_unavailable?: boolean;
@@ -55,6 +56,13 @@ export function readLiveWorkspaceDocument(value: unknown): LiveWorkspaceDocument
 
 function integer(value: unknown, minimum: number): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum;
+}
+
+function ownerQuote(value: unknown): value is OwnerQuoteInput {
+  return record(value) && typeof value.source_item_id === "string" &&
+    value.source_item_id.length > 0 && value.source_item_id.length <= 200 &&
+    (value.role === "user" || value.role === "assistant") &&
+    typeof value.text === "string" && value.text.trim() !== "" && Array.from(value.text).length <= 4000;
 }
 
 function status(value: unknown): value is TurnStatus {
@@ -112,6 +120,7 @@ function turn(value: unknown): value is LiveTurn {
   return record(value) && integer(value.inbox_id, 1) &&
     (value.inbox_id_decimal === undefined || value.inbox_id_decimal === String(value.inbox_id)) &&
     integer(value.generation, 0) && status(value.status) && typeof value.input === "string" &&
+    (value.quote === undefined || ownerQuote(value.quote)) &&
     (value.failure_reason == null || typeof value.failure_reason === "string") &&
     (value.input_source === undefined || value.input_source === "operator" || value.input_source === "other") &&
     (value.reply === null || typeof value.reply === "string") &&

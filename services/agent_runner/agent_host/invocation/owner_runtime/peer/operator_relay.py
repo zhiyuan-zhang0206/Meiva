@@ -15,6 +15,7 @@ from base.agents.inbox.owner_write import (
     inbox_operation_id,
     request_digest,
 )
+from base.agents.messages.quote import OwnerChatQuote, owner_chat_payload
 from base.api_contracts.live_chat import ChatViewState, is_chat_view_action
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
@@ -51,6 +52,8 @@ from .operator_wire import (
     encode_operator_packet,
     live_operations,
     operator_attempt,
+    operator_permission,
+    permits_operator_payload,
     require_operator_scope,
     verify_operator_grant,
 )
@@ -94,7 +97,7 @@ def _verify_effect(
     request: dict[str, JsonValue],
     reply: OperatorReply,
 ) -> None:
-    if reply.status != 200 or action in {"timeline", "workspace_document"}:
+    if reply.status != 200 or action in {"timeline", "workspace_document", "questions"}:
         return
     if reply.values.get("agent") != str(grant.agent):
         raise PeerContractError("operator effect confirms a different Agent")
@@ -103,6 +106,8 @@ def _verify_effect(
         raise PeerContractError("operator effect confirms an invalid generation")
     if action == "cancel":
         _verify_cancel_receipt(grant, request, reply.values, generation)
+    elif action == "answer_questions":
+        _verify_question_receipt(grant, request, reply.values, generation)
     elif action == "send":
         _verify_send_receipt(grant, request, reply.values, generation)
     elif is_chat_view_action(action):
@@ -114,6 +119,22 @@ def _verify_effect(
         ):
             raise PeerContractError("operator effect confirms a different Chat view change")
         _ = ChatViewState.model_validate(reply.values.get("chat_view"))
+
+
+def _verify_question_receipt(
+    grant: OperatorPeerGrant,
+    request: dict[str, JsonValue],
+    values: dict[str, JsonValue],
+    generation: int,
+) -> None:
+    inbox_id = values.get("inbox_id")
+    if (
+        generation != grant.generation
+        or type(inbox_id) is not int
+        or inbox_id <= 0
+        or values.get("operation_key") != request.get("operation_key")
+    ):
+        raise PeerContractError("Operator question response has a different receipt")
 
 
 def _verify_cancel_receipt(
@@ -141,7 +162,11 @@ def _verify_send_receipt(
         raise PeerContractError("operator send is missing its content or operation key")
     key = OperationKey(raw_key)
     principal = OriginPrincipal(f"operator:{grant.cluster}")
-    expected = InboundRequest(grant.agent, grant.generation, principal, key, "chat", content)
+    raw_quote = request.get("quote")
+    quote = None if raw_quote is None else OwnerChatQuote.model_validate(raw_quote)
+    expected = InboundRequest(
+        grant.agent, grant.generation, principal, key, "chat", content, owner_chat_payload(quote)
+    )
     inbox_id, inserted = values.get("inbox_id"), values.get("inserted")
     if (
         values.get("operation_key") != raw_key
@@ -243,13 +268,15 @@ class OperatorRelay:
                 return 409, b'{"error":"operator placement has changed"}', _JSON_CONTENT
             if grant is None and target.owner_node == node:
                 return None
-            if grant is None or action not in grant.actions:
+            if grant is None or operator_permission(action) not in grant.actions:
+                return _SCOPE_REFUSED
+            values = _JSON_OBJECT.validate_json(raw)
+            if not permits_operator_payload(grant, action, values):
                 return _SCOPE_REFUSED
             if grant.audience == node:
                 return await self.apply(
                     action, agent, grant.generation, raw, self._bound_scope(grant, target, action)
                 )
-            values = _JSON_OBJECT.validate_json(raw)
             answer = await self._remote(grant, trust, target, action, values)
             _verify_effect(grant, action, values, answer)
             return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT

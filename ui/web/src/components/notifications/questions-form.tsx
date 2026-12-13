@@ -8,7 +8,7 @@ import { ChatMarkdown } from "@/components/content/markdown";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { errMsg } from "@/lib/contracts/errors";
-import type { AnswerQuestions, QuestionItem } from "@/lib/contracts/types";
+import type { AnswerQuestions, QuestionDisplay, QuestionItem } from "@/lib/contracts/types";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
 import { FLEX, QUESTION_REGION_MAX_HEIGHT_CLASS } from "@/lib/layout/layout";
@@ -44,6 +44,29 @@ export function QuestionsForm({
   className?: string;
 }) {
   const client = useApi();
+  return <QuestionBatchForm
+    agentId={agentId} questions={questions} expanded={expanded}
+    onSettled={onSettled} onChanged={onChanged} className={className}
+    answer={(body, key) => client.answerQuestions(agentId, body, key)}
+  />;
+}
+
+export type QuestionBatchAnswer<T extends QuestionDisplay> = (
+  body: AnswerQuestions, key: string,
+) => Promise<{ kind: "settled" } | { kind: "changed"; open: T[] }>;
+
+export function QuestionBatchForm<T extends QuestionDisplay>({
+  agentId, questions, answer, expanded = true, onSettled, onChanged, className, answerable = true,
+}: {
+  agentId: string | number;
+  questions: readonly T[];
+  answer: QuestionBatchAnswer<T>;
+  answerable?: boolean;
+  expanded?: boolean;
+  onSettled: (ids: number[]) => void | Promise<void>;
+  onChanged: (open: T[]) => void;
+  className?: string;
+}) {
   const t = useTranslations("questionDetail");
   const { formatAbsolute, formatShort } = useTimeFormat();
   const ordered = useMemo(() => [...questions].sort((a, b) => a.id - b.id), [questions]);
@@ -82,7 +105,7 @@ export function QuestionsForm({
   const askedAt = t("askedAt", { time: formatAbsolute(question.created_at) });
 
   const submit = async () => {
-    if (nextQuestion || inFlight.current) return;
+    if (!answerable || nextQuestion || inFlight.current) return;
     const body: AnswerQuestions = {
       expected_ids: openIds,
       results: ordered.map((q) => {
@@ -97,7 +120,7 @@ export function QuestionsForm({
     try {
       const intent = JSON.stringify({ agentId, body });
       if (attempt.current?.intent !== intent) attempt.current = { intent, key: newOperationKey() };
-      const result = await client.answerQuestions(agentId, body, attempt.current.key);
+      const result = await answer(body, attempt.current.key);
       if (result.kind === "changed") {
         setChanged(true);
         setPending(false);
@@ -138,7 +161,7 @@ export function QuestionsForm({
           <QuestionRow
             question={question}
             draft={draft}
-            pending={pending}
+            pending={pending || !answerable}
             onEnter={enter}
             onDraftChange={(nextDraft) => setQuestionDraft(agentId, question.id, nextDraft)}
           />
@@ -191,7 +214,7 @@ export function QuestionsForm({
           <Button
             size="default"
             className="relative rounded-md px-3 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
-            disabled={pending || Boolean(nextQuestion)}
+            disabled={pending || !answerable || Boolean(nextQuestion)}
             aria-busy={pending}
             aria-label={t("submit")}
             onClick={() => void submit()}
@@ -212,7 +235,7 @@ function QuestionRow({
   onDraftChange,
   onEnter,
 }: {
-  question: QuestionItem;
+  question: QuestionDisplay;
   draft: QuestionDraft;
   pending: boolean;
   onDraftChange: (draft: QuestionDraft) => void;

@@ -269,3 +269,22 @@ resume after an import changes. Preserve rows and their positions after
 publication, and append new rows in one transaction with continuous positions.
 Clients that omit `before_prior_id` keep the existing timeline and
 single-batch prior message behavior.
+
+### Current conversation questions and quotes
+
+An authenticated browser reads `GET /api/node/agents/{agent}/questions?generation=N`
+within its signed timeline scope. It submits the complete observed open set
+to `POST /api/node/agents/{agent}/questions/answers?generation=N` with
+`operation_key` and `answers`. The answer uses the signed send scope and a
+current Node operation key. If the open set changed, the Owner returns
+`409 questions_changed` with the current open set. The Owner commits question
+resolution, one chat inbox fact, and its receipt in the same Agent SQLite
+transaction. Repeating the same operation returns its original inbox ID.
+
+A scoped Chat send may carry a `quote` with `source_item_id`, `role` and
+`text`. The Owner checks the source in the same Agent and generation under
+the operator timeline and send scopes. Sources include imported visible
+messages, committed user inputs, and verified published replies. The
+selected text is sent as a user-supplied snapshot separate from the new
+message, and the ordinary timeline renders the quote using its source
+locator. The quote participates in the send receipt's content digest.

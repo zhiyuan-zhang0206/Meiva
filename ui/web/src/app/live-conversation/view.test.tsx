@@ -131,7 +131,9 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
   const client = createLiveChatClient(
     () => scope,
     (path) => {
-      const query = new URL(path, "https://fixture.test").searchParams;
+      const url = new URL(path, "https://fixture.test");
+      if (url.pathname.endsWith("/questions")) return Promise.resolve({ open: [] });
+      const query = url.searchParams;
       queries.push(query);
       const prior = query.get("before_prior_id");
       if (prior === "older:1") return Promise.resolve({

@@ -142,6 +142,7 @@ export function projectAgentStatus(row: WireAgentCard | WireAgentRow | AgentRow)
 // AnswerQuestions is the one-shot submission body.
 export type OpenQuestion = Schemas["OpenQuestion"];
 export type QuestionItem = Schemas["QuestionItem"];
+export type QuestionDisplay = Pick<QuestionItem, "id" | "title" | "content" | "created_at" | "question">;
 // meiva:note
 // The unresolved-questions feed (GET /api/questions).
 export type AttentionCounts = Schemas["AttentionCounts"];
@@ -370,6 +371,6 @@ export type {
 export type ClusterPluginsView = Schemas["ClusterPluginsView"];
 export type ClusterPluginSaved = Schemas["ClusterPluginSaved"];
 
-export { type Quote, isQuote, quoteRequest } from "./types-quote";
+export { type ChatQuote, type OwnerQuote, type OwnerQuoteInput, type Quote, isChatQuote, isOwnerQuote, isQuote, quoteRequest } from "./types-quote";
 
 export { isAgentUuid, legacyConversationId, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveChatCapabilities, type LiveChatViewChange, type LiveChatViewState, type LiveConversationLink, type LiveInspectorMetadata, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";
