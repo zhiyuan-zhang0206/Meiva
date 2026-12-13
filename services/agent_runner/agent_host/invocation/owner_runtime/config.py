@@ -105,6 +105,25 @@ class DirectoryFacts(StrictJSON):
     original_machine: str | None = None
 
 
+class ManagedBirthFacts(StrictJSON):
+    receipt: HexKey
+    parent: UUID7 | None = None
+    alias: LegacyAgentAlias | None = None
+    label: str | None = None
+    display_to_user: bool = True
+
+
+class ChatBirthConfig(StrictJSON):
+    label: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")] | None = None
+    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY]
+    executable: Path
+    provider_home: Path
+    workspace_root: Path
+    node_key_file: Path
+    model: Annotated[str, Field(min_length=1)] | None = None
+    reasoning_effort: str | None = None
+
+
 class AgentConfig(RouteConfig):
     workspace: Path
     activate: bool
@@ -126,6 +145,7 @@ class AgentConfig(RouteConfig):
     directory_source_sha256: HexKey | None = None
     directory_facts: DirectoryFacts | None = None
     directory_only: bool = False
+    managed_birth: ManagedBirthFacts | None = None
     enable_schedules: bool = False
     schedule_script_digests: dict[ScheduleID, HexKey] = Field(default_factory=dict)
     schedule_message_targets: ScheduleMessageTargets = Field(default_factory=dict)
@@ -163,8 +183,6 @@ class AgentConfig(RouteConfig):
         if self.codex_workspace_tools and (
             not self.activate
             or self.harness is not Harness.CODEX
-            or self.initial_session_id is not None
-            or self.forward_resume_registry is not None
             or self.migration_receipt_sha256 is not None
         ):
             raise ValueError("Managed workspace tools require an active non-imported Codex agent")
@@ -305,6 +323,8 @@ class NodeConfig(StrictJSON):
     antigravity_home: Path | None = None
     port: Port
     local_token_file: Path
+    chat_birth: ChatBirthConfig | None = None
+    chat_birth_permit: SignedDocument | None = None
     peer: PeerConfig | None = None
     machine_schedules: MachineSchedulesConfig | None = None
     machine_schedule_peer_grants: list[SignedDocument] = Field(default_factory=list)

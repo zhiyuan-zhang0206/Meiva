@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -43,7 +43,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnRecord,
 )
 
-from .config import InboxID, StrictJSON
+from .config import InboxID, ManagedBirthFacts, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history
 from .peer.operator_wire import LiveOperations, LiveOperatorAgent, OperatorAction
 
@@ -160,6 +160,10 @@ class LocalRoutes:
     blocked_history_receipts: Mapping[UUID, str]
     agy_background: OwnerAgyBackground | None = None
     aliases: LegacyAgentAliases | None = None
+    managed_births: Mapping[UUID, ManagedBirthFacts] = field(
+        default_factory=dict[UUID, ManagedBirthFacts]
+    )
+    lookup_number: Callable[[int], UUID | None] | None = None
 
     def build(
         self,
@@ -359,6 +363,11 @@ class LocalRoutes:
                     archived.append(str(agent))
                 else:
                     alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
+                    birth = self.managed_births.get(agent)
+                    if birth is not None:
+                        if not birth.display_to_user:
+                            continue
+                        alias = birth.alias
                     agents.append(
                         {
                             "agent": str(agent),
@@ -375,8 +384,12 @@ class LocalRoutes:
     async def resolve_alias(self, body: bytes) -> JSONAnswer:
         query = _ResolveAlias.model_validate_json(body)
         agent = None if self.aliases is None else self.aliases.by_alias.get(query.alias)
-        if agent is None:
-            return _json(404, {"error": "legacy Agent number is unknown"})
+        if agent is None and self.lookup_number is not None:
+            agent = await asyncio.to_thread(self.lookup_number, query.alias)
+        if agent is None or (
+            agent in self.managed_births and not self.managed_births[agent].display_to_user
+        ):
+            return _json(404, {"error": "Agent number is unavailable in the operator roster"})
         return _json(200, {"agent": str(agent)})
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:

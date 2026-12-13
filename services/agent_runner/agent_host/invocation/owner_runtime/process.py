@@ -4,7 +4,7 @@ import logging
 import socket
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from hashlib import sha256
 from ipaddress import ip_address
@@ -27,13 +27,16 @@ from base.cluster.authority.peer_contract.trust import ClusterTrust, body_digest
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.daemon.schedules.occurrence import OccurrenceKey
 from base.native_process.loaded_commit import LoadedCommit
-from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
+from services.agent_runner.agent_host.invocation.agent_message_delivery import (
+    AgentMessageDelivery,
+)
 from services.agent_runner.agent_host.invocation.agent_message_http import (
     AGENT_MESSAGE_PEER_PATH,
     MAX_AGENT_MESSAGE_PACKET_BYTES,
     AgentMessagePeerExchange,
     agent_message_peer_route,
 )
+from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from services.agent_runner.agent_host.invocation.external.owner_agy_background import (
     OwnerAgyBackground,
 )
@@ -45,19 +48,17 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
     OwnerTurnResult,
 )
-from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
-    PinnedWorkspaceRead,
-)
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
+from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .cluster_read import ClusterReadPeer, LocalClusterProjection, cluster_read_peer
 from .config import (
+    AgentConfig,
+    ManagedBirthFacts,
     NodeConfig,
     PeerConfig,
     read_node_key,
-    require_executable,
-    require_external_directory,
 )
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .peer.cluster_read import CLUSTER_READ_PEER_PATH, MAX_CLUSTER_READ_REQUEST_BYTES
@@ -71,7 +72,8 @@ from .peer.machine_peer_wire import (
 from .peer.operator_relay import OperatorRelay, load_operator_grants
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
 from .peer.queue_workers import QueueWake, monitor_residents, run_inbox, run_outbox, sweep_queues
-from .provision import ProvisionedNode, provision
+from .provider_settings import harness_config
+from .provision import ProvisionedNode, ensure_placement_directory, provision
 from .routes import LocalRoutes, RouteMap
 from .schedules import ScheduleLaunch, start_schedule_tasks
 
@@ -111,27 +113,11 @@ class OwnerProcess:
 def _harness_configs(
     process: OwnerProcess, home: Path, provisioned: ProvisionedNode
 ) -> dict[UUID, OwnerHarnessConfig]:
-    config = process.config
-    result: dict[UUID, OwnerHarnessConfig] = {}
-    for entry in config.agents:
-        if entry.agent not in provisioned.local_agents or entry.native is not None:
-            continue
-        executable, provider_home = config.provider_for(entry)
-        result[entry.agent] = OwnerHarnessConfig(
-            harness=entry.harness,
-            workspace=require_external_directory(entry.workspace, home=home),
-            environ=process.environ,
-            executable=require_executable(executable),
-            provider_home=require_external_directory(provider_home, home=home),
-            model=entry.model,
-            reasoning_effort=entry.reasoning_effort,
-            codex_workspace_tools=entry.codex_workspace_tools,
-            antigravity_workspace_reads={
-                name: PinnedWorkspaceRead(read.path, bytes.fromhex(read.sha256))
-                for name, read in entry.antigravity_workspace_reads.items()
-            },
-        )
-    return result
+    return {
+        entry.agent: harness_config(process.config, home, entry, process.environ)
+        for entry in process.config.agents
+        if entry.agent in provisioned.local_agents and entry.native is None
+    }
 
 
 def _owner_turns(
@@ -185,7 +171,17 @@ def _owner_turns(
 async def serve_owner(
     instance: HeldInstanceLock, process: OwnerProcess, stop: asyncio.Event
 ) -> None:
-    home, config = instance.home, process.config
+    home = instance.home
+    managed = await asyncio.to_thread(
+        prepare_managed_birth,
+        process.config,
+        home=home,
+        uid=process.euid,
+        deployment=process.image.sha,
+    )
+    if managed is not None:
+        process = replace(process, config=managed.config)
+    config = process.config
     active: set[UUID] = set()
     loop = asyncio.get_running_loop()
     inbox, outbox = QueueWake(loop), QueueWake(loop)
@@ -229,8 +225,14 @@ async def serve_owner(
             cluster_read=cluster_read,
             nonce=process.read_nonce,
         )
-        delivery = None if peer is None else peer.delivery
-        sdk = await _start_sdk(serving, process, writes, peer, home, provisioned.aliases)
+        delivery = (
+            peer.delivery
+            if peer is not None
+            else None
+            if managed is None
+            else AgentMessageDelivery(writes, managed.sign, outbox.wake)
+        )
+        sdk = await _start_sdk(serving, process, writes, peer, home, provisioned.aliases, delivery)
         harness, agy_background = _harness_runner(process, writes, harness_configs, sdk)
         _ = await serving.enter_async_context(harness.resident_scope())
         turns, provider_roster = _owner_turns(
@@ -238,6 +240,147 @@ async def serve_owner(
         )
         for agent in active:
             _ = await asyncio.to_thread(turns.recover, agent)
+        await _run_live_services(
+            home,
+            process,
+            managed,
+            provisioned,
+            writes,
+            stop,
+            active,
+            known,
+            inbox,
+            outbox,
+            operator,
+            delivery,
+            sdk,
+            peer,
+            harness,
+            turns,
+            provider_roster,
+            agy_background,
+            harness_configs,
+        )
+
+
+@dataclass(slots=True)
+class _BirthWorkers:
+    tasks: asyncio.TaskGroup
+    process: OwnerProcess
+    home: Path
+    writes: OwnerLocalWrites
+    stop: asyncio.Event
+    active: set[UUID]
+    known: set[OriginPrincipal]
+    inbox: QueueWake
+    outbox: QueueWake
+    delivery: AgentMessageDelivery | None
+    peer: "_PeerWorker | None"
+    harness: OwnerHarnessAdapter
+    turns: OwnerTurnExecutor
+    roster: dict[UUID, Harness]
+    births: dict[UUID, ManagedBirthFacts]
+
+    def start(self, agent: UUID) -> None:
+        poll_s = self.process.config.poll_s
+        _ = self.tasks.create_task(
+            run_inbox(self.turns, self.harness, agent, self.inbox.register(agent), self.stop)
+        )
+        if self.delivery is not None:
+            exchange = _no_peer if self.peer is None else self.peer.exchange
+            _ = self.tasks.create_task(
+                run_outbox(
+                    self.delivery,
+                    exchange,
+                    agent,
+                    self.outbox.register(agent),
+                    self.stop,
+                    poll_s=poll_s,
+                )
+            )
+
+    async def register(self, entry: AgentConfig) -> None:
+        if entry.agent in self.active:
+            return
+        if self.stop.is_set():
+            raise RuntimeError("Owner is stopping")
+        facts = entry.managed_birth
+        if facts is None:
+            raise ValueError("New Agent has no permitted managed birth")
+        settings = harness_config(self.process.config, self.home, entry, self.process.environ)
+        _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
+        await asyncio.to_thread(self.writes.activate, entry.agent, entry.chain())
+        _ = await asyncio.to_thread(self.turns.recover, entry.agent)
+        self.harness.register_birth(entry.agent, settings)
+        self.roster[entry.agent] = entry.harness
+        self.births[entry.agent] = facts
+        self.known.add(OriginPrincipal(f"agent:{entry.agent}"))
+        self.active.add(entry.agent)
+        self.start(entry.agent)
+
+
+async def _run_live_services(
+    home: Path,
+    process: OwnerProcess,
+    managed: ManagedBirthState | None,
+    provisioned: ProvisionedNode,
+    writes: OwnerLocalWrites,
+    stop: asyncio.Event,
+    active: set[UUID],
+    known: set[OriginPrincipal],
+    inbox: QueueWake,
+    outbox: QueueWake,
+    operator: OriginPrincipal,
+    delivery: AgentMessageDelivery | None,
+    sdk: OwnerSDKServer | None,
+    peer: "_PeerWorker | None",
+    harness: OwnerHarnessAdapter,
+    turns: OwnerTurnExecutor,
+    provider_roster: dict[UUID, Harness],
+    agy_background: OwnerAgyBackground,
+    harness_configs: Mapping[UUID, OwnerHarnessConfig],
+) -> None:
+    config = process.config
+    births = {
+        entry.agent: entry.managed_birth
+        for entry in config.agents
+        if entry.managed_birth is not None
+    }
+    async with asyncio.TaskGroup() as tasks, AsyncExitStack() as listeners:
+        workers = _BirthWorkers(
+            tasks,
+            process,
+            home,
+            writes,
+            stop,
+            active,
+            known,
+            inbox,
+            outbox,
+            delivery,
+            peer,
+            harness,
+            turns,
+            provider_roster,
+            births,
+        )
+        birth_service = None
+        if managed is not None:
+            if sdk is None:
+                raise ValueError("Managed child creation requires the local Owner SDK")
+            birth_service = await asyncio.to_thread(
+                ManagedBirthService,
+                managed,
+                writes,
+                provisioned.trust,
+                provisioned.aliases,
+                process.clock.now,
+                partial(fresh_agent, process.clock),
+                workers.register,
+                stop,
+            )
+            sdk.register_managed_births(birth_service)
+
         local_routes = LocalRoutes(
             writes,
             turns,
@@ -249,6 +392,8 @@ async def serve_owner(
             config.blocked_history_receipts(),
             agy_background,
             aliases=provisioned.aliases,
+            managed_births=births,
+            lookup_number=None if birth_service is None else birth_service.lookup,
         )
         operator_relay = _operator_relay(process, writes, provisioned.trust, peer, local_routes)
         server = await start_health_server(
@@ -259,47 +404,29 @@ async def serve_owner(
             auth_digests=frozenset({process.local_token_digest}),
             extra_routes=_local_operator_routes(local_routes, delivery, operator_relay),
         )
-        listeners = await serving.enter_async_context(AsyncExitStack())
         _ = listeners.push_async_callback(stop_health_server, server)
         _log.info("Owner-local agent host ready on 127.0.0.1:%s", config.port)
-
-        async with asyncio.TaskGroup() as tasks:
-
-            def start_agent(agent: UUID) -> None:
-                _ = tasks.create_task(run_inbox(turns, harness, agent, inbox.register(agent), stop))
-                if peer is not None:
-                    _ = tasks.create_task(
-                        run_outbox(
-                            peer.delivery,
-                            peer.exchange,
-                            agent,
-                            outbox.register(agent),
-                            stop,
-                            poll_s=config.poll_s,
-                        )
-                    )
-
-            for agent in active:
-                start_agent(agent)
-            _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
-            _ = tasks.create_task(monitor_residents(harness, stop, poll_s=config.poll_s))
-            start_schedule_tasks(
-                tasks,
-                writes,
-                config,
-                process.schedules,
-                process.clock.now,
-                {agent: harness.workspace for agent, harness in harness_configs.items()},
-                stop,
-                delivery=delivery,
-                sdk=sdk,
-                machine_peer=None if peer is None else peer.machine,
-            )
-            _start_peer_workers(tasks, peer, home, process, stop, operator=operator_relay)
-            _ = await stop.wait()
-            await listeners.aclose()
-            inbox.stop()
-            outbox.stop()
+        for agent in active:
+            workers.start(agent)
+        _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
+        _ = tasks.create_task(monitor_residents(harness, stop, poll_s=config.poll_s))
+        start_schedule_tasks(
+            tasks,
+            writes,
+            config,
+            process.schedules,
+            process.clock.now,
+            {agent: entry.workspace for agent, entry in harness_configs.items()},
+            stop,
+            delivery=delivery,
+            sdk=sdk,
+            machine_peer=None if peer is None else peer.machine,
+        )
+        _start_peer_workers(tasks, peer, home, process, stop, operator=operator_relay)
+        _ = await stop.wait()
+        await listeners.aclose()
+        inbox.stop()
+        outbox.stop()
 
 
 def _local_operator_routes(
@@ -400,6 +527,7 @@ async def _start_sdk(
     peer: "_PeerWorker | None",
     home: Path,
     aliases: LegacyAgentAliases | None,
+    delivery: AgentMessageDelivery | None,
 ) -> OwnerSDKServer | None:
     targets = process.config.approved_schedule_targets()
     directory = None if peer is None or peer.cluster_read is None else peer.cluster_read.directory
@@ -421,7 +549,7 @@ async def _start_sdk(
         process.schedules.interpreter,
         process.pid,
         writes,
-        None if peer is None else peer.delivery,
+        delivery,
         aliases,
         sender,
         directory,
@@ -647,6 +775,10 @@ async def _resolve_peer_endpoint(peer: PeerConfig, endpoint: httpx.URL) -> httpx
     raise ConnectionError(
         "Plaintext peer endpoint has no address inside the protected peer network"
     )
+
+
+async def _no_peer(_packet: AgentMessagePacket) -> AgentMessagePacket:
+    raise ConnectionError("No peer connection is configured")
 
 
 async def _reconcile_machine_sends(

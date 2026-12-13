@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS owner_agy_background_uncertain (
 class OwnerAgyBackground:
     writes: OwnerLocalWrites
     now: Callable[[], datetime]
-    homes: Mapping[UUID, Path]
+    homes: dict[UUID, Path]
 
     def reserve(self, agent: UUID, generation: int, writer: UUID) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, authority):

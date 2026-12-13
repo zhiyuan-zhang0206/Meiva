@@ -443,9 +443,32 @@ committed in the Node database. Later boots require that exact payload, so
 transfer and cold restarts preserve the mapping.
 
 The operator CLI resolves numbers through the authenticated Node gateway. The
-SDK uses the same mapping after it authenticates the local tool process. These
-lookups cover the frozen import. Assigning numbers to Agents born after cutover
-uses a separate allocation policy.
+SDK uses the same frozen mapping after authenticating the local tool process.
+
+## Managed SDK births
+
+A local Agent with a current tool claim and an entry in the signed managed
+birth permit's `sdk_parents` can call `meiva.agents.spawn`. The owner derives
+the parent from the authenticated tool process and accepts the single configured
+`chat_birth` provider profile. It uses the existing durable birth reservation and
+runner-signed BIRTH placement. The new Agent uses its own workspace and a fresh
+provider session. The default visibility is private to the Agent directory,
+with operator roster visibility controlled by `display_to_user`.
+
+Membership's `agent_numbering` binds the acknowledged legacy high-water mark
+and disjoint slots. A wholly new cluster declares the empty source's SHA-256
+and maximum zero. A cluster carrying forward a signed legacy maximum may use
+it without attaching legacy history or alias data to the active owner. When
+present, the full alias map's source must match membership and its greatest
+number must fit within the signed maximum. The local node persists the number
+and UUID before creating the workspace. Retrying the same parent and operation
+key returns the same number and delivers the initial prompt once. A different
+request using the same key is rejected.
+
+The local SDK resolves the new number to its UUID before using the ordinary
+inbox and outbox. An operator may resolve it through the local gateway when the
+Agent is visible. Peer discovery of newly allocated numbers and old provider
+session restoration are outside this local birth flow.
 
 ## Peer API
 

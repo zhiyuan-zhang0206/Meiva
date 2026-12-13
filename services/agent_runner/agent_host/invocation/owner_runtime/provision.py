@@ -75,7 +75,7 @@ def provision(
     active: set[UUID] = set()
     entries = {entry.agent: entry for entry in config.agents}
     for placement in placements:
-        directory = _placement_directory(writes, placement.agent)
+        directory = ensure_placement_directory(writes, placement.agent)
         entry = entries.get(placement.agent)
         if entry is not None and entry.directory_only:
             _seal_directory_only(
@@ -99,7 +99,7 @@ def provision(
     return ProvisionedNode(trust, frozenset(active), aliases)
 
 
-def _placement_directory(writes: OwnerLocalWrites, agent: UUID) -> Path:
+def ensure_placement_directory(writes: OwnerLocalWrites, agent: UUID) -> Path:
     directory = writes.node.agent_state_dir / str(agent)
     if directory.resolve() != directory:
         raise ValueError("agent directory must belong to the locked daemon home")

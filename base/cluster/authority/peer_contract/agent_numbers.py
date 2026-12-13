@@ -28,12 +28,16 @@ class AgentNumberStore:
     node: str
     source: AgentNumbering
 
-    def validate_cut(self, aliases: LegacyAgentAliases, cut: str) -> None:
-        if (
+    def validate_cut(self, aliases: LegacyAgentAliases | None, cut: str | None) -> None:
+        if (aliases is None) != (cut is None):
+            raise PeerContractError("Frozen aliases and their source cut must appear together")
+        if aliases is not None and (
             cut != self.source.source_sha256
-            or max(aliases.by_alias, default=0) != self.source.frozen_maximum
+            or max(aliases.by_alias, default=0) > self.source.frozen_maximum
         ):
-            raise PeerContractError("Number allocation does not match the complete frozen aliases")
+            raise PeerContractError("Number allocation would overlap the frozen Agent aliases")
+        if self.source.frozen_maximum == 0 and self.source.source_sha256 != body_digest(b""):
+            raise PeerContractError("A new Agent namespace must explicitly declare an empty source")
         _ = self.source.alias(self.node, 0)
 
     def initialize(self, conn: Connection) -> None:

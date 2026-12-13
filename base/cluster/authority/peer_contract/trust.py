@@ -137,6 +137,7 @@ class AgentNumbering:
             raise PeerContractError(
                 "Agent numbering slots must be disjoint enrolled node assignments"
             )
+        object.__setattr__(self, "slots", tuple(sorted(self.slots)))
 
     def wire_fields(self) -> dict[str, object]:
         return {

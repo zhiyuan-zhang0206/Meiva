@@ -14,6 +14,7 @@ from pydantic import (
     ValidationError,
 )
 
+from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 OWNER_SDK_FRAME_LIMIT = 64 * 1024
@@ -41,6 +42,23 @@ class ReadWorkspace(_Wire):
     action: Literal["workspace_read"] = "workspace_read"
     tool: WorkspaceReadName
     session: UUID
+
+
+class SpawnAgent(_Wire):
+    action: Literal["spawn"] = "spawn"
+    operation_key: Annotated[str, Field(min_length=1, max_length=256)]
+    prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None
+    label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+    harness: Harness | None = None
+    model: Annotated[str, Field(min_length=1)] | None = None
+    reasoning_effort: str | None = None
+    machine: str | None = None
+    display_to_user: bool = False
+
+
+class SpawnAccepted(_Wire):
+    result: Literal["spawned"] = "spawned"
+    alias: LegacyAgentAlias
 
 
 class SendToAgent(_Wire):
@@ -151,6 +169,7 @@ type OwnerSDKRequest = (
     | SendFromSchedule
     | OwnerSDKRead
     | ReadWorkspace
+    | SpawnAgent
 )
 type OwnerSDKResult = (
     CallerIdentity
@@ -159,6 +178,7 @@ type OwnerSDKResult = (
     | AgentDirectoryRead
     | ScheduleDirectoryRead
     | WorkspaceRead
+    | SpawnAccepted
 )
 
 OWNER_SDK_REQUEST: TypeAdapter[OwnerSDKRequest] = TypeAdapter(
@@ -184,6 +204,12 @@ class OwnerSDKClient:
         if not isinstance(reply, WorkspaceRead):
             raise OwnerSDKError("Node owner SDK returned another response")
         return reply.content
+
+    def spawn(self, request: SpawnAgent) -> int:
+        reply = self._request(request)
+        if not isinstance(reply, SpawnAccepted):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return reply.alias
 
     def send(self, target: UUID | int, content: str, *, operation_key: str) -> None:
         reply = self._request(

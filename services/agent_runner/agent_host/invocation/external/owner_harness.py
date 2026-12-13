@@ -83,6 +83,13 @@ class OwnerHarnessAdapter:
                 await self.close()
                 self._provider_tasks = None
 
+    def register_birth(self, agent: UUID, config: OwnerHarnessConfig) -> None:
+        if agent in self._configs:
+            raise ValueError("A live birth requires a newly configured Agent and provider session")
+        self._configs[agent] = config
+        if config.harness is Harness.ANTIGRAVITY and self._background is not None:
+            self._background.homes[agent] = config.provider_home
+
     async def run_turn(self, request: OwnerTurnInput) -> OwnerTurnResult:
         inbound = request.inbound
         config = self._configs[inbound.receipt.agent]

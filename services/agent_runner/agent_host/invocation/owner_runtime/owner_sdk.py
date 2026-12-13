@@ -20,6 +20,7 @@ from base.agents.inbox.owner_write import (
     NotCurrentOwnerError,
     OperationKey,
     OperationKeyConflictError,
+    PrincipalNotAuthorizedError,
 )
 from base.agents.incarnation.owner_sdk import (
     OWNER_SDK_FRAME_LIMIT,
@@ -39,9 +40,12 @@ from base.agents.incarnation.owner_sdk import (
     SendAccepted,
     SendFromSchedule,
     SendToAgent,
+    SpawnAccepted,
+    SpawnAgent,
     WorkspaceRead,
 )
 from base.api_contracts.agent_contract import Harness
+from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.cluster_read import ClusterReadError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
@@ -66,6 +70,7 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerToolLaunch,
 )
 
+from .birth import ManagedBirthService
 from .machine_schedules import MachineScheduleHost
 
 _REQUEST_TIMEOUT = 3.0
@@ -139,7 +144,22 @@ class OwnerSDKServer:
         self._aliases = aliases
         self._machine_sender = machine_sender
         self._directory = directory
+        self._births: ManagedBirthService | None = None
         self._launched: dict[int, _Launch | ScheduleProcess] = {}
+
+    def register_managed_births(self, service: ManagedBirthService) -> None:
+        if self._births is not None:
+            raise RuntimeError("Managed birth service is already registered")
+        self._births = service
+
+    @contextmanager
+    def _birth_scope(self, launch: _Launch, peer: OwnedProcess) -> Generator[None]:
+        agent = launch.turn.inbound.receipt.agent
+        with self._writes.local_turn_transaction(agent, write=False) as (conn, state):
+            if self._authenticate(peer) is not launch or not state.writable:
+                raise _UnverifiedCallerError("Managed birth requires its live caller")
+            launch.require_claim(conn, state.placement.generation)
+            yield
 
     def tools(self, turn: OwnerTurnInput, config: OwnerHarnessConfig) -> OwnerToolLaunch:
         reads = {
@@ -266,6 +286,18 @@ class OwnerSDKServer:
                 return launch
         raise _UnverifiedCallerError("Peer has no live SDK registration")
 
+    def _resolve_agent_number(self, number: int) -> UUID | None:
+        imported = None if self._aliases is None else self._aliases.by_alias.get(number)
+        if imported is not None or self._births is None:
+            return imported
+        return self._births.lookup(number)
+
+    def _agent_number(self, agent: UUID) -> int | None:
+        imported = None if self._aliases is None else self._aliases.by_agent.get(agent)
+        if imported is not None or self._births is None:
+            return imported
+        return self._births.number(agent)
+
     def _dispatch(
         self,
         launch: _Launch | ScheduleProcess,
@@ -289,13 +321,14 @@ class OwnerSDKServer:
             return self._read_workspace(launch, request)
         if isinstance(request, IdentifyCaller):
             self._require_active(launch)
-            alias = None if self._aliases is None else self._aliases.by_agent.get(agent)
-            return CallerIdentity(agent=agent, workspace=launch.workspace, alias=alias)
+            return CallerIdentity(
+                agent=agent, workspace=launch.workspace, alias=self._agent_number(agent)
+            )
         if self._delivery is None:
             raise NotCurrentOwnerError("This owner has no agent delivery configured")
         target = request.target
         if isinstance(target, int):
-            target = None if self._aliases is None else self._aliases.by_alias.get(target)
+            target = self._resolve_agent_number(target)
             if target is None:
                 self._require_active(launch)
                 return OwnerSDKRefusal(reason="unknown_alias")
@@ -451,14 +484,23 @@ class OwnerSDKServer:
                 return OwnerSDKRefusal(reason="invalid_request")
             request = OWNER_SDK_REQUEST.validate_json(line)
             launch = self._authenticate(peer)
+            if isinstance(request, SpawnAgent):
+                if not isinstance(launch, _Launch) or self._births is None:
+                    return OwnerSDKRefusal(reason="unauthorized")
+                alias = await self._births.create_child(
+                    launch.turn.inbound.receipt.agent,
+                    request,
+                    partial(self._birth_scope, launch, peer),
+                )
+                return SpawnAccepted(alias=alias)
             if isinstance(
                 request, (ReadAgentDirectory, ReadScheduleDirectory, ReadScheduleDetails)
             ):
                 return await self._read_directory(launch, request)
             return await asyncio.to_thread(self._dispatch, launch, peer, request)
-        except (psutil.Error, RootClientError, _UnverifiedCallerError):
+        except (psutil.Error, RootClientError, PrincipalNotAuthorizedError, _UnverifiedCallerError):
             return OwnerSDKRefusal(reason="unauthorized")
-        except OperationKeyConflictError:
+        except (AgentNumberConflictError, OperationKeyConflictError):
             return OwnerSDKRefusal(reason="operation_conflict")
         except (AgentFrozenError, NotCurrentOwnerError, Error, OSError, RuntimeError):
             return OwnerSDKRefusal(reason="unavailable")

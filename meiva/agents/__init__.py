@@ -5,7 +5,7 @@ from uuid import UUID
 
 import meiva.sdk_surface.agent_identity
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.agents.incarnation.owner_sdk import ReadAgentDirectory
+from base.agents.incarnation.owner_sdk import ReadAgentDirectory, SpawnAgent
 from base.api_contracts import agent_contract as _agent_contract
 from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
 
@@ -119,11 +119,14 @@ def spawn(
     label: str | None = None,
     *,
     display_to_user: bool = False,
+    operation_key: str | None = None,
 ) -> int:
     """Start a new agent; does not block.
 
     The runtime identifies each creation or fork. A replay of the original
     execution recovers its accepted agent ID. Acceptance only records birth.
+    Pass the same `operation_key` to recover a Node creation after an uncertain
+    response. A Node uses the local parent's approved child profile.
 
     `prompt` is the first message — make it self-contained; omit it to leave the agent idling.
     `label` names the new agent's role, which peers and the fleet view show; omit it to let the
@@ -171,6 +174,7 @@ def spawn(
         config=config_overlay,
         label=label,
         display_to_user=display_to_user,
+        operation_key=operation_key,
     )
 
 
@@ -213,6 +217,7 @@ def spawn_impl(
     config: dict[str, object] | None,
     label: str | None,
     display_to_user: bool,
+    operation_key: str | None = None,
 ) -> int:
     prompt = coerce_str(prompt, "prompt", allow_none=True)
     fork_from = coerce_typed(fork_from, "fork_from", int, allow_none=True)
@@ -223,8 +228,34 @@ def spawn_impl(
     from base.agents.model.overlay_columns import require_spawn_model, split_overlay_columns
 
     harness, fields = split_overlay_columns(config)
+    owner = attachment_transport.node_owner_client()
+    operation_key = coerce_str(operation_key, "operation_key", allow_none=True)
+    if owner is not None:
+        if fork_from is not None or fields.keys() - {"llm_model", "reasoning_effort"}:
+            raise ValueError("Node creation requires a fresh Agent and its approved child profile")
+        model, effort = fields.get("llm_model"), fields.get("reasoning_effort")
+        if (model is not None and not isinstance(model, str)) or (
+            effort is not None and not isinstance(effort, str)
+        ):
+            raise ValueError("Node child model and reasoning effort must be strings")
+        return owner.spawn(
+            SpawnAgent(
+                operation_key=(
+                    process_context.current_context().sdk_operation_uid()
+                    if operation_key is None
+                    else operation_key
+                ),
+                prompt=prompt,
+                label=label,
+                harness=harness,
+                model=model,
+                reasoning_effort=effort,
+                machine=machine,
+                display_to_user=display_to_user,
+            )
+        )
     if fork_from is None:
-        require_spawn_model(fields)
+        _ = require_spawn_model(fields)
     spawner = meiva.sdk_surface.agent_identity.require_actor()
     if fields:
         _validate_spawn_config_overlay(fields, harness)
@@ -237,7 +268,11 @@ def spawn_impl(
         config=config,
         label=label,
         display_to_user=display_to_user,
-        idempotency_key=process_context.current_context().sdk_operation_uid(),
+        idempotency_key=(
+            process_context.current_context().sdk_operation_uid()
+            if operation_key is None
+            else operation_key
+        ),
     )
 
 
