@@ -61,7 +61,7 @@ function validWindow(row: unknown, hours: ActivityWindow, alias: string): row is
 }
 
 function readActivity(value: unknown, alias: string, snapshotAt: string): FrozenInspectorFacts["activity"] {
-  if (value === undefined) return undefined;
+  if (value == null) return undefined;
   if (!record(value) || typeof value.as_of !== "string" || !Array.isArray(value.windows) ||
       value.windows.length !== INSPECTOR_ACTIVITY_WINDOWS.length) throw frozenContextUnavailable(502);
   const asOf = preciseInstant(value.as_of);

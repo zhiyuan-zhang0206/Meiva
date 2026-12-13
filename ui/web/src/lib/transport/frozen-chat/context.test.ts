@@ -130,6 +130,8 @@ it("reads only the five original Activity windows at the exact authenticated arc
     payload = { ...base, activity: invalid };
     await expect(api.frozenInspector.read(405)).rejects.toMatchObject({ status: 502 });
   }
-  payload = base;
-  expect((await api.frozenInspector.read(405)).activity).toBeUndefined();
+  for (const original of [base, { ...base, activity: null }]) {
+    payload = original;
+    expect((await api.frozenInspector.read(405)).activity).toBeUndefined();
+  }
 });
