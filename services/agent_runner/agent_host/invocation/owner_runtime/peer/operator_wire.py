@@ -30,8 +30,8 @@ MAX_OPERATOR_REPLY = 8 << 20
 _MAX_REQUEST_AGE = timedelta(seconds=30)
 _MAX_FUTURE_SKEW = timedelta(seconds=5)
 
-type OperatorAction = Literal["timeline", "send", "cancel"]
-type OperatorQuery = Literal["timeline", "send", "cancel", "capabilities"]
+type OperatorAction = Literal["timeline", "send", "cancel", "workspace_document"]
+type OperatorQuery = Literal["timeline", "send", "cancel", "workspace_document", "capabilities"]
 type NodeID = Annotated[str, Field(min_length=1, max_length=128)]
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type Generation = Annotated[int, Field(ge=0, le=2**63 - 1)]
@@ -52,7 +52,7 @@ class OperatorPeerGrant(_Wire):
     audience: NodeID
     agent: UUID7
     generation: Generation
-    actions: Annotated[tuple[OperatorAction, ...], Field(min_length=1, max_length=3)]
+    actions: Annotated[tuple[OperatorAction, ...], Field(min_length=1, max_length=4)]
 
     @model_validator(mode="after")
     def validate_scope(self) -> "OperatorPeerGrant":

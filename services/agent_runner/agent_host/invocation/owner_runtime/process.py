@@ -436,7 +436,6 @@ async def _run_live_services(
                 stop,
             )
             sdk.register_managed_births(birth_service)
-
         local_routes = LocalRoutes(
             writes,
             turns,
@@ -451,6 +450,7 @@ async def _run_live_services(
             managed_births=births,
             lookup_number=None if birth_service is None else birth_service.lookup,
             watch=watch,
+            workspaces={entry.agent: entry.workspace for entry in config.agents},
         )
         operator_relay = _operator_relay(process, writes, provisioned.trust, peer, local_routes)
         live_status = LocalOwnerStatus(

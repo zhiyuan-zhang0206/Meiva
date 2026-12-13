@@ -15,6 +15,7 @@ from base.agents.to_user import (
     resolve_file,
     to_user_limits,
 )
+from base.agents.to_user.document import read_workspace_document
 from base.agents.to_user.resources import resource_path
 from base.config import settings
 
@@ -240,3 +241,34 @@ def test_every_refused_read_lands_in_one_class(tmp_path: Path) -> None:
     with pytest.raises(UnicodeError) as unreadable:
         read_document(tmp_path, limits=LIMITS, files=[resources["broken.md"].file])
     assert read_failure(unreadable.value) is ToUserReadFailure.UNREADABLE
+
+
+@pytest.mark.parametrize(
+    "material", ("linked-root", "linked-parent", "hard-link", "fifo", "invalid-utf8", "oversize")
+)
+def test_fixed_workspace_documents_refuse_unsafe_sources(tmp_path: Path, material: str) -> None:
+    real = tmp_path.resolve() / "real"
+    real.mkdir()
+    workspace = real / "workspace"
+    workspace.mkdir()
+    document = workspace / "ongoing.md"
+    if material == "linked-root":
+        link = real / "alias"
+        link.symlink_to(workspace, target_is_directory=True)
+        workspace = link
+    elif material == "linked-parent":
+        link = tmp_path.resolve() / "alias"
+        link.symlink_to(real, target_is_directory=True)
+        workspace = link / "workspace"
+    elif material == "hard-link":
+        outside = real / "elsewhere.md"
+        _ = outside.write_text("outside")
+        document.hardlink_to(outside)
+    elif material == "fifo":
+        os.mkfifo(document)
+    elif material == "invalid-utf8":
+        _ = document.write_bytes(bytes([255]))
+    else:
+        _ = document.write_text("Too much input")
+    with pytest.raises((OSError, ValueError)):
+        _ = read_workspace_document(workspace, "ongoing", max_bytes=10)

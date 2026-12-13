@@ -64,8 +64,10 @@ def _configs(
     source_peer: int,
     target_peer: int,
     proxy_port: int,
+    *,
+    actions: list[str] | None = None,
 ) -> tuple[Path, Path]:
-    grant = _operator_grant("air", ["timeline", "send", "cancel"])
+    grant = _operator_grant("air", ["timeline", "send", "cancel"] if actions is None else actions)
     origin_config = configure_node(source, source_port, legacy_aliases=True)
     owner_config = configure_node(target, target_port, legacy_aliases=True)
     for home, path, node, peer, endpoints in (
@@ -511,3 +513,110 @@ async def _authorize_live_chat(client: httpx.AsyncClient, ingress: str, watch: s
     assert (
         await client.get(f"{ingress}/api/node/agents/{OTHER_AGENT}/stream?generation=0")
     ).status_code == 404
+
+
+async def _assert_workspace_read(client: httpx.AsyncClient, workspace: Path) -> None:
+    root = f"{_AGENT_ROUTE}/workspace"
+    to_user = f"{root}/to-user?generation=0"
+    ongoing = f"{root}/ongoing?generation=0"
+    doc = workspace / "to_user.md"
+    for content in ("first context", "updated context", ""):
+        _ = doc.write_text(content)
+        response = await client.get(to_user)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        data = _VALUES.validate_json(response.content)
+        assert data["content"] == content
+        instant = data["modified_at"]
+        assert isinstance(instant, str) and datetime.fromisoformat(
+            instant
+        ).utcoffset() == timedelta(0)
+    assert (await client.get(ongoing)).json() == {"content": None, "modified_at": None}
+    _ = (workspace / "ongoing.md").write_text("latest work")
+    assert _VALUES.validate_json((await client.get(ongoing)).content)["content"] == "latest work"
+    assert (await client.get(to_user + "&file=unapproved")).status_code == 400
+    assert (await client.get(f"{root}/other?generation=0")).status_code == 422
+    assert (await client.get(f"{root}/to-user?generation=1")).status_code == 409
+    assert (
+        await client.get(to_user, headers={"Authorization": "Bearer forbidden"})
+    ).status_code == 401
+    doc.unlink()
+    doc.symlink_to(workspace / "ongoing.md")
+    assert (await client.get(to_user)).status_code == 503
+
+
+async def test_workspace_documents_use_the_exact_signed_grant_on_both_nodes(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
+    source.mkdir()
+    target.mkdir()
+    origin_port, owner_port, origin_peer, owner_peer, gateway_port = (
+        unused_tcp_port_factory() for _ in range(5)
+    )
+    granted = ["timeline", "workspace_document"]
+    origin, owner = _configs(
+        source,
+        target,
+        origin_port,
+        owner_port,
+        origin_peer,
+        owner_peer,
+        owner_peer,
+        actions=granted,
+    )
+    ingress = partial(start_owner, source, origin)
+    receiver = partial(start_owner, target, owner)
+    document = f"{_AGENT_ROUTE}/workspace/to-user?generation=0"
+    async with (
+        serve_fixture(
+            source, "gateway.log", partial(start_gateway, source, gateway_port, origin_port)
+        ),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            trust_env=False,
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+        ) as client,
+    ):
+        async with serve_fixture(source, "ingress.log", ingress):
+            _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
+            assert (await client.get(document)).status_code == 503
+        config = _VALUES.validate_json(origin.read_bytes())
+        config["operator_peer_grants"] = [_operator_grant("air", ["timeline"])]
+        _ = origin.write_bytes(_VALUES.dump_json(config))
+        async with serve_fixture(source, "ingress.log", ingress):
+            _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
+            assert (await client.get(document)).status_code == 403
+        config["operator_peer_grants"] = [_operator_grant("air", granted)]
+        _ = origin.write_bytes(_VALUES.dump_json(config))
+        async with (
+            serve_fixture(source, "ingress.log", ingress),
+            serve_fixture(target, "owner.log", receiver),
+        ):
+            _ = await get_when(client, document, lambda r: r.status_code == 200)
+            await _assert_workspace_read(client, target / "workspace")
+
+
+async def test_workspace_documents_allow_local_granted_reads_without_a_peer(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, owner_port)
+    data = _VALUES.validate_json(config.read_bytes())
+    data["operator_peer_grants"] = [_operator_grant("mini", ["workspace_document"])]
+    _ = config.write_bytes(_VALUES.dump_json(data))
+    _ = (home / "workspace" / "to_user.md").write_text("local working document")
+    document = f"{_AGENT_ROUTE}/workspace/to-user?generation=0"
+    async with (
+        serve_fixture(home, "owner.log", partial(start_owner, home, config)),
+        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            trust_env=False,
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+        ) as client,
+    ):
+        reply = await get_when(client, document, lambda r: r.status_code == 200)
+        assert _VALUES.validate_json(reply.content)["content"] == "local working document"
+        assert (await client.get(_LIVE_AGENTS)).json() == {"agents": []}

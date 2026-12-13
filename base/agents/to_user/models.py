@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field
 DOCUMENT_FILENAME = "to_user.md"
 ONGOING_FILENAME = "ongoing.md"
 
+type WorkspaceDocumentKind = Literal["to-user", "ongoing"]
+
 # meiva:note
 # Linux refuses a path longer than PATH_MAX, so no document can name a file with a longer name.
 MAX_FILE_LENGTH = 4096

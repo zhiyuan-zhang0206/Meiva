@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
+from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 from base.clock import SYSTEM_TIMERS
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
@@ -81,7 +82,7 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
     router = APIRouter(prefix="/api/node/agents", dependencies=[Depends(sessions.authenticate)])
 
     async def invoke(
-        action: Literal["send", "cancel", "timeline"],
+        action: Literal["send", "cancel", "timeline", "workspace_document"],
         agent: UUID7,
         generation: int | None,
         values: dict[str, object],
@@ -131,6 +132,22 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
         generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
     ) -> Response:
         return await stream_live_chat(request, call_owner, agent, generation, sessions.authorized)
+
+    @router.get("/{agent}/workspace/{kind}")
+    async def workspace_document(
+        request: Request,
+        agent: UUID7,
+        kind: WorkspaceDocumentKind,
+        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
+    ) -> Response:
+        if request.query_params.multi_items() != [("generation", str(generation))]:
+            raise HTTPException(400, "Workspace document takes only a placement generation")
+        reply = await invoke("workspace_document", agent, generation, {"kind": kind})
+        if reply.status_code == 404:
+            raise HTTPException(
+                403, "Workspace document read is not granted", headers={"Cache-Control": "no-store"}
+            )
+        return reply
 
     @router.get("/{agent}/history")
     async def history(

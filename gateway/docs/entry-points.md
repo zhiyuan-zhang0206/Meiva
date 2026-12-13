@@ -184,3 +184,19 @@ resources as uncacheable.
 24 hours after issuance or when the Gateway restarts. The opaque cookie
 cannot authorize another origin or be forwarded to the Owner. Existing CLI
 clients still authenticate with their normal Node bearer.
+
+
+### Current workspace documents
+
+`GET /api/node/agents/{uuid}/workspace/{to-user|ongoing}?generation=<generation>`
+reads the corresponding `to_user.md` or `ongoing.md` from the current Owner's
+configured workspace. A valid operator credential and a signed `workspace_document`
+action for the exact ingress, Owner, Agent and placement generation are both
+required. Add the action to the existing grant before signing it again. A grant
+with the new action requires the matching release on both enrolled peers.
+
+The Owner reads only the fixed root Markdown file, up to 1 MiB of UTF-8. All
+workspace directory components and the file itself must be free of symlinks;
+non-regular or multiply linked files are refused. An absent file produces null
+content and modification time. An empty file has empty content and its UTC
+modification time. Reads do not open linked resources or persist output.

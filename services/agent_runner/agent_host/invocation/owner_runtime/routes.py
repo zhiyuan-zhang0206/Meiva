@@ -3,6 +3,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -22,6 +23,8 @@ from base.agents.inbox.owner_write import (
     UnprovenFutureRouteError,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.to_user.document import read_workspace_document
+from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import LiveWatch
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
@@ -87,6 +90,11 @@ class _Timeline(_AfterTimeline):
     before_id: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None = None
     order: Literal["asc", "desc"] = "asc"
     scope_generation: Annotated[int, Field(ge=0, le=MAX_SEQ)] | None = None
+
+
+class _WorkspaceDocument(StrictJSON):
+    agent: UUID
+    kind: WorkspaceDocumentKind
 
 
 class _ScopedWatch(StrictJSON):
@@ -173,6 +181,7 @@ class LocalRoutes:
     )
     lookup_number: Callable[[int], UUID | None] | None = None
     watch: LiveChatWatch | None = None
+    workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
 
     def build(
         self,
@@ -267,6 +276,11 @@ class LocalRoutes:
         authorize: OwnerScopeCheck,
     ) -> JSONAnswer:
         async def call(raw: bytes) -> JSONAnswer:
+            if action == "workspace_document":
+                query = _WorkspaceDocument.model_validate_json(raw)
+                if query.agent != agent:
+                    raise ValueError("operator document targets a different Agent")
+                return await asyncio.to_thread(self._read_workspace_document, query, authorize)
             if action == "send":
                 message = _Submit.model_validate_json(raw)
                 if message.agent != agent:
@@ -292,6 +306,25 @@ class LocalRoutes:
             return await self._query_timeline(timeline, authorize=authorize)
 
         return await _errors(call)(body)
+
+    def _read_workspace_document(
+        self, query: _WorkspaceDocument, authorize: OwnerScopeCheck
+    ) -> JSONAnswer:
+        agent = self.require_agent(query.agent)
+        workspace = self.workspaces.get(agent)
+        if workspace is None:
+            return _json(503, {"error": "workspace document is unavailable"})
+        try:
+            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize):
+                content, modified = read_workspace_document(
+                    workspace, query.kind, max_bytes=1 << 20
+                )
+        except (OSError, ValueError):
+            return _json(503, {"error": "workspace document is unavailable"})
+        return _json(
+            200,
+            {"content": content, "modified_at": None if modified is None else modified.isoformat()},
+        )
 
     async def _watch_timeline(
         self, request: _ScopedWatch, generation: int, authorize: OwnerScopeCheck

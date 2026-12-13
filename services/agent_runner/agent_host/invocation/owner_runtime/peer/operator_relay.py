@@ -93,7 +93,7 @@ def _verify_effect(
     request: dict[str, JsonValue],
     reply: OperatorReply,
 ) -> None:
-    if reply.status != 200 or action == "timeline":
+    if reply.status != 200 or action in {"timeline", "workspace_document"}:
         return
     if reply.values.get("agent") != str(grant.agent):
         raise PeerContractError("operator effect confirms a different Agent")
