@@ -656,17 +656,15 @@ def _harness_runner(
     configs: Mapping[UUID, OwnerHarnessConfig],
     sdk: OwnerSDKServer | None,
 ) -> tuple[OwnerHarnessAdapter, OwnerAgyBackground]:
-    background = OwnerAgyBackground(
-        writes,
-        process.clock.now,
-        {
-            agent: entry.provider_home
-            for agent, entry in configs.items()
-            if entry.harness is Harness.ANTIGRAVITY
-        },
-    )
+    agy_homes = {
+        agent: entry.provider_home
+        for agent, entry in configs.items()
+        if entry.harness is Harness.ANTIGRAVITY
+    }
+    background = OwnerAgyBackground(writes, process.clock.now, agy_homes)
     return OwnerHarnessAdapter(
         configs,
+        writes,
         clock=process.clock,
         background=background,
         register_tools=sdk.tools if sdk is not None and process.config.enable_sdk else None,

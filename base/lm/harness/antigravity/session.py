@@ -367,7 +367,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         )
         if self._projection is not None:
             self._projection.keys.append(entry.key)
-        blocks = prompt_blocks(entry.blocks)
+        blocks = prompt_blocks(transport.prompt_input(entry))
 
         def writing() -> None:
             log_prompt(self._home, self._session_id, entry.key, blocks)

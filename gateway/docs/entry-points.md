@@ -312,6 +312,16 @@ existing inbox receipt. Accepted files become available to the Agent at
 those paths. The Owner never replaces an existing different file at that
 path. An exact replay returns the original receipt.
 
+Claude, Codex, and Antigravity carry recognized PNG, JPEG, GIF, and WebP
+attachments as native image blocks when they fit the delivery limits. The
+Owner reads the original bytes from the accepted inbox's attachment storage
+and still supplies the workspace path. At most 5 MiB per image and 6 MiB per
+turn are inlined. This leaves half the 16 MiB Owner record window available
+after base64 encoding. Antigravity uses 2 MiB total to fit its 4 MiB native
+input scan, and uses workspace paths when the ACP peer explicitly disallows
+image prompts. Other attachments, mismatched formats, and larger images remain files
+in the workspace.
+
 Chat timeline items carry attachment metadata. Authenticated reads of
 `GET /api/node/agents/{agent}/attachments/{attachment}` serve the staged
 bytes without exposing a server path. Agent replies can link to existing

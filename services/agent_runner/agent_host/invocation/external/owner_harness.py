@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -10,13 +11,22 @@ from base.agents.messages.quote import owner_chat_quote, quoted_context
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.agents.upload_delivery.owner_attachments import (
     WORKSPACE_REPLY_INSTRUCTION,
+    AttachmentInfo,
+    inbound_attachments,
+    read_claimed_attachment,
     with_attachment_note,
 )
 from base.api_contracts.agent_contract import Harness
-from base.lm.harness import HarnessInput
+from base.lm.attach.files import image_dimensions_from_bytes
+from base.lm.harness import HarnessInput, ImageBlock
+from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
+from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPUT_IMAGE_BYTES
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_turn import require_running_claim
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerProviderStatus,
     OwnerTurnInput,
@@ -70,6 +80,7 @@ class OwnerHarnessAdapter:
     def __init__(
         self,
         configs: Mapping[UUID, OwnerHarnessConfig],
+        writes: OwnerLocalWrites,
         *,
         clock: SessionClock,
         register_tools: Callable[[OwnerTurnInput, OwnerHarnessConfig], OwnerToolLaunch]
@@ -77,6 +88,7 @@ class OwnerHarnessAdapter:
         background: OwnerAgyBackground | None = None,
     ) -> None:
         self._configs = dict(configs)
+        self._writes = writes
         self._clock = clock
         self._register_tools = register_tools
         self._background = background
@@ -122,11 +134,14 @@ class OwnerHarnessAdapter:
         input_key = inbound.receipt.inbox_operation_id
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
+        files = inbound_attachments(inbound.payload_json)
+        images = await self._inline_images(request, config.harness, files)
         prompt = _owner_input(
             config,
             input_key,
             quoted_context(content, owner_chat_quote(inbound.payload_json)),
-            has_attachments=content != inbound.content,
+            has_attachments=bool(files),
+            images=images,
         )
         result = await self._invoke(request, config, prompt, resume, draft=draft)
         if result.status == "not_submitted":
@@ -134,6 +149,42 @@ class OwnerHarnessAdapter:
         if result.status != "completed" or result.session_id is None:
             raise RuntimeError(result.detail or "Provider outcome is unknown")
         return await asyncio.to_thread(_verified_result, config, result, input_key)
+
+    async def _inline_images(
+        self, request: OwnerTurnInput, harness: Harness, files: list[AttachmentInfo]
+    ) -> tuple[ImageBlock, ...]:
+        eligible = tuple(
+            file
+            for file in files
+            if file.content_type in IMAGE_MIME_TYPES and file.size <= MAX_IMAGE_BYTES
+        )
+        if not eligible:
+            return ()
+        return await asyncio.to_thread(self._read_claim_images, request, eligible, harness)
+
+    def _read_claim_images(
+        self, request: OwnerTurnInput, files: tuple[AttachmentInfo, ...], harness: Harness
+    ) -> tuple[ImageBlock, ...]:
+        # meiva:link gateway/docs/entry-points.md
+        remaining = min(MAX_INPUT_IMAGE_BYTES, MAX_BLOCK_BYTES * 3 // 8)
+        if harness is Harness.ANTIGRAVITY:
+            remaining = min(remaining, MAX_SCAN_BYTES // 2)
+        with self._writes.local_turn_transaction(request.inbound.receipt.agent, write=False) as (
+            conn,
+            state,
+        ):
+            if not state.writable or state.placement.generation != request.generation:
+                raise OwnerTurnNotSubmittedError("The attachment claim changed before delivery")
+            _ = require_running_claim(conn, request)
+            blocks: list[ImageBlock] = []
+            for file in files:
+                if file.size > remaining:
+                    continue
+                data = read_claimed_attachment(conn, request.inbound.receipt.generation, file)
+                if image_dimensions_from_bytes(data, expected_mime=file.content_type) is not None:
+                    blocks.append(ImageBlock(file.content_type, base64.b64encode(data).decode()))
+                    remaining -= file.size
+        return tuple(blocks)
 
     async def _invoke(
         self,
@@ -258,13 +309,18 @@ class OwnerHarnessAdapter:
 
 
 def _owner_input(
-    config: OwnerHarnessConfig, key: str, content: str, *, has_attachments: bool
+    config: OwnerHarnessConfig,
+    key: str,
+    content: str,
+    *,
+    has_attachments: bool,
+    images: tuple[ImageBlock, ...],
 ) -> HarnessInput:
     if config.user_delivery_mode == "prefix":
         content = f"{REPLY_VISIBILITY_RULE}\n{WORKSPACE_REPLY_INSTRUCTION}\n\n{content}"
     elif has_attachments:
         content = f"{WORKSPACE_REPLY_INSTRUCTION}\n\n{content}"
-    return HarnessInput.of(key, content)
+    return HarnessInput.of(key, content, images)
 
 
 def _require_managed_subscription(config: OwnerHarnessConfig) -> None:

@@ -36,6 +36,7 @@ from base.lm.harness.antigravity.trajectory import (
 )
 from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
+from base.lm.harness.delivery import HarnessInput, InputBlock, TextBlock
 from base.lm.harness.events import SessionFailed, StreamEnd, StreamEndReason
 from base.lm.harness.process import (
     ChildProbe,
@@ -97,6 +98,7 @@ class AgyTransport:
         self._config = config
         self._clock = clock
         self._mcp_scopes = mcp_scopes
+        self._accepts_prompt_images = True
         self._environ = dict(environ)
         self._process_marker = ("MEIVA_AGY_GEN_ID", generation_id)
         csrf_seed = self._environ.get("MEIVA_HARNESS_HANDLE") or str(config.cwd)
@@ -207,6 +209,14 @@ class AgyTransport:
                 "antigravity stderr: {}", text, agent_id=self._agent_id, harness="antigravity"
             )
 
+    def prompt_input(self, item: HarnessInput) -> tuple[InputBlock, ...]:
+        if self._accepts_prompt_images:
+            return item.blocks
+        text = tuple(block for block in item.blocks if isinstance(block, TextBlock))
+        if not text:
+            raise ValueError("Antigravity does not accept an image-only prompt")
+        return text
+
     async def open_session(
         self, *, resume: str | None, mcp_servers: tuple[StdioMcpServer, ...] = ()
     ) -> str:
@@ -216,6 +226,9 @@ class AgyTransport:
         except (TransportClosedError, OSError) as exc:
             raise await self._startup_error(exc) from exc
         require_steering_version(initialized)
+        caps = initialized.get("agentCapabilities")
+        prompt = caps.get("promptCapabilities") if is_object_dict(caps) else None
+        self._accepts_prompt_images = not (is_object_dict(prompt) and prompt.get("image") is False)
         initialized_at = self._clock.monotonic()
         scopes = self._mcp_scopes
         metadata: dict[str, object] | None = None

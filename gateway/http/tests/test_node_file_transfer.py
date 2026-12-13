@@ -60,18 +60,24 @@ class _Timeline(BaseModel):
     entries: list[_Turn]
 
 
-async def _upload(client: httpx.AsyncClient) -> None:
+async def _upload(
+    client: httpx.AsyncClient,
+    *,
+    file_id: UUID = _FILE,
+    name: str = "request.bin",
+    data: bytes = _CONTENT,
+) -> None:
     offset = 0
-    while offset < len(_CONTENT):
-        end = min(len(_CONTENT), offset + 24 * 1024)
+    while offset < len(data):
+        end = min(len(data), offset + 24 * 1024)
         payload = {
-            "name": "request.bin",
-            "sha256": sha256(_CONTENT).hexdigest(),
-            "size": len(_CONTENT),
+            "name": name,
+            "sha256": sha256(data).hexdigest(),
+            "size": len(data),
             "offset": offset,
-            "data": base64.b64encode(_CONTENT[offset:end]).decode(),
+            "data": base64.b64encode(data[offset:end]).decode(),
         }
-        path = f"{_BLOB}/parts?generation=0"
+        path = f"{_AGENT}/attachments/{file_id}/parts?generation=0"
         reply = await client.post(path, json=payload)
         assert reply.status_code == 200, reply.text
         assert _Staged.model_validate_json(reply.content).received == end
@@ -206,6 +212,47 @@ async def _check_agent_reply(client: httpx.AsyncClient, quote: OwnerChatQuote | 
     )
 
 
+async def _exercise_image_and_resume(
+    client: httpx.AsyncClient, target: Path, *, quote: OwnerChatQuote | None
+) -> None:
+    file_id = UUID("01973f67-f008-4312-9912-f4504eca5ff2")
+    fake_id = UUID("01973f67-f008-4312-9912-f4504eca5ff3")
+    png = (target / "workspace" / "sent-image.png").read_bytes()
+    await _upload(client, file_id=file_id, name="shot.png", data=png)
+    await _upload(client, file_id=fake_id, name="not-an-image.png", data=b"File reference only")
+    href = f"{_AGENT}/inbox?generation=0"
+    timeline = f"{_AGENT}/timeline?generation=0&order=desc"
+    for key, prompt, ids in (
+        ("with-image", "Look at the screenshot.", [str(file_id), str(fake_id)]),
+        ("after-image", "Continue the conversation.", []),
+    ):
+        reference = quote if key == "with-image" else None
+        accepted = await client.post(
+            href,
+            json={
+                "operation_key": operator_key(key),
+                "content": prompt,
+                "attachment_ids": ids,
+                **({"quote": reference.model_dump(mode="json")} if reference is not None else {}),
+            },
+        )
+        assert accepted.status_code == 200, accepted.text
+
+        def completed_latest(response: httpx.Response, expected: str = prompt) -> bool:
+            if response.status_code != 200:
+                return False
+            row = _Timeline.model_validate_json(response.content).entries[0]
+            return row.status == "completed" and (row.reply or "").endswith(expected)
+
+        settled = await get_when(client, timeline, completed_latest)
+        row = _Timeline.model_validate_json(settled.content).entries[0]
+        assert row.quote == reference
+    assert (target / "workspace" / "uploads" / str(fake_id) / "not-an-image.png").is_file()
+    launches = (target / "claude-config" / "launches").read_text().splitlines()
+    assert len(launches) == 3
+    assert len({launch.split()[1] for launch in launches}) == 1
+
+
 @pytest.mark.parametrize("with_quote", [False, True], ids=["attachment", "attachment-and-quote"])
 async def test_files_and_chat_attachments_follow_the_signed_owner_over_real_http(
     tmp_path: Path,
@@ -258,3 +305,4 @@ async def test_files_and_chat_attachments_follow_the_signed_owner_over_real_http
                 text="Earlier report.",
             )
         await _exercise_message(client, mini / "workspace", quote=quote)
+        await _exercise_image_and_resume(client, mini, quote=quote)

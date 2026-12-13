@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from base.lm.harness.delivery.inputs import (
     IMAGE_MIME_TYPES,
+    MAX_IMAGE_BYTES,
+    MAX_INPUT_IMAGE_BYTES,
     HarnessInput,
     ImageBlock,
     InputBlock,
@@ -22,6 +24,8 @@ from base.lm.harness.delivery.reconcile import (
 
 __all__ = [
     "IMAGE_MIME_TYPES",
+    "MAX_IMAGE_BYTES",
+    "MAX_INPUT_IMAGE_BYTES",
     "DeliveryLedger",
     "HarnessInput",
     "ImageBlock",

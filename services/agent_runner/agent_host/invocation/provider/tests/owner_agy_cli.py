@@ -54,7 +54,7 @@ def _background(record: Path, release: Path) -> None:
             _ = stream.write(json.dumps(row) + "\n")
 
 
-def _prompt(record: Path, req: int, text: str, home: Path) -> None:
+def _prompt(record: Path, req: int, text: str, home: Path, images: int) -> None:
     rows = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
     step = len(rows)
     answer = f"reply {step // 2 + 1}: {text}"
@@ -66,6 +66,7 @@ def _prompt(record: Path, req: int, text: str, home: Path) -> None:
             "status": "DONE",
             "created_at": STAMP,
             "content": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>",
+            "media": [{"type": "image"}] * images,
         },
         {
             "step_index": step + 1,
@@ -147,6 +148,23 @@ def _expect_permission_denial() -> None:
         raise ValueError("expected the client to reject the fixture tool")
 
 
+def _handle_prompt(record: Path, req: int, params: dict[str, object], home: Path) -> bool:
+    prompt = cast(list[dict[str, str]], params["prompt"])
+    if (home / "reject-tool").exists():
+        _expect_permission_denial()
+    if (home / "exit-before-terminal").exists():
+        return False
+    images = [item for item in prompt if item.get("type") == "image"]
+    if images and (home / "no-images").exists():
+        raise ValueError("the adapter sent an image despite an explicit unsupported capability")
+    if images and images != [{"type": "image", "mimeType": "image/png", "data": "YQ=="}]:
+        raise ValueError("unexpected inline fixture image")
+    _prompt(record, req, prompt[0]["text"], home, len(images))
+    if (home / "background").exists():
+        _background(record, home / "release-background")
+    return True
+
+
 def main() -> None:
     if sys.argv[1:] != ["acp"]:
         raise ValueError("expected ACP with permission handling enabled")
@@ -166,7 +184,16 @@ def main() -> None:
         parameters = cast(dict[str, object], frame.get("params"))
         if method == "initialize":
             _frame(
-                {"id": req, "result": {"protocolVersion": 1, "agentInfo": {"version": "1.5.30"}}}
+                {
+                    "id": req,
+                    "result": {
+                        "protocolVersion": 1,
+                        "agentInfo": {"version": "1.5.30"},
+                        "agentCapabilities": {
+                            "promptCapabilities": {"image": not (home / "no-images").exists()}
+                        },
+                    },
+                }
             )
         elif method == "session/new":
             if record.exists():
@@ -178,15 +205,10 @@ def main() -> None:
             _frame({"id": req, "result": {}})
         elif method == "session/set_model":
             _frame({"id": req, "result": {}})
-        elif method == "session/prompt":
-            prompt = cast(list[dict[str, str]], parameters["prompt"])
-            if (home / "reject-tool").exists():
-                _expect_permission_denial()
-            if (home / "exit-before-terminal").exists():
-                return
-            _prompt(record, cast(int, req), prompt[0]["text"], home)
-            if (home / "background").exists():
-                _background(record, home / "release-background")
+        elif method == "session/prompt" and not _handle_prompt(
+            record, cast(int, req), parameters, home
+        ):
+            return
 
 
 if __name__ == "__main__":

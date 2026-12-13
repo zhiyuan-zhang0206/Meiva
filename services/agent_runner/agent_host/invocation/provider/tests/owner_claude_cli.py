@@ -226,11 +226,44 @@ def _environment_reply() -> str:
     )
 
 
+def _input_blocks(content: object) -> tuple[str, tuple[object, ...]]:
+    if isinstance(content, str):
+        return content, ()
+    if not isinstance(content, list):
+        raise TypeError("expected text or ordered blocks")
+    texts: list[str] = []
+    images: list[object] = []
+    for block in cast(list[object], content):
+        if not _object(block):
+            raise TypeError("expected an input block")
+        if block.get("type") == "text" and isinstance(text := block.get("text"), str):
+            texts.append(text)
+        elif block.get("type") == "image":
+            images.append(block.get("source"))
+        else:
+            raise TypeError("unexpected input block")
+    return "\n\n".join(texts), tuple(images)
+
+
+def _assert_inline_image(prompt: str, images: tuple[object, ...]) -> None:
+    if not prompt.endswith("Look at the screenshot."):
+        return
+    (image,) = images
+    if not _object(image) or image.get("media_type") != "image/png":
+        raise ValueError("The screenshot must arrive as a PNG input block")
+    data = image.get("data")
+    target = Path(next(line[2:] for line in prompt.splitlines() if line.endswith("/shot.png")))
+    if not isinstance(data, str) or base64.b64decode(data, validate=True) != target.read_bytes():
+        raise ValueError("Inline PNG and workspace PNG must match")
+
+
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     parent, count = _previous_turns(record)
     content = inbound["message"]
-    if not _object(content) or not isinstance(prompt := content.get("content"), str):
-        raise TypeError("expected one text input")
+    if not _object(content):
+        raise TypeError("expected the input message")
+    prompt, images = _input_blocks(content.get("content"))
+    _assert_inline_image(prompt, images)
     common = {
         "sessionId": session,
         "timestamp": datetime.now(UTC).isoformat(),

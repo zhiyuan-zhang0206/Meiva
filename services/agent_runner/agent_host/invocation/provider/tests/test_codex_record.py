@@ -27,7 +27,10 @@ def _event(kind: str, **payload: object) -> dict[str, object]:
     return _row("event_msg", type=kind, **payload)
 
 
-def _messages() -> tuple[dict[str, object], ...]:
+def _messages(*, image: bool = False) -> tuple[dict[str, object], ...]:
+    input_blocks = [{"type": "text", "text": "question"}]
+    if image:
+        input_blocks.append({"type": "image", "url": "data:image/png;base64,YQ=="})
     return (
         _row("session_meta", id=_SESSION),
         _event(
@@ -76,7 +79,7 @@ def _messages() -> tuple[dict[str, object], ...]:
                 "type": "UserMessage",
                 "id": "input-1",
                 "client_id": _KEY,
-                "content": [{"type": "text", "text": "question"}],
+                "content": input_blocks,
             },
         ),
         _event(
@@ -100,7 +103,7 @@ def test_codex_reply_proof_pins_native_input_turn_and_prefix(tmp_path: Path) -> 
     home = tmp_path.resolve()
     path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
     path.parent.mkdir(parents=True)
-    record = "".join(json.dumps(row) + "\n" for row in _messages())
+    record = "".join(json.dumps(row) + "\n" for row in _messages(image=True))
     _ = path.write_text(record, encoding="utf-8")
 
     accepted = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)

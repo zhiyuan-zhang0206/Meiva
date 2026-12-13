@@ -11,7 +11,7 @@ from base.clock.tests.fakes import system_clock
 from base.lm.harness import TurnCompleted, TurnOrigin, TurnStarted
 from base.lm.harness.antigravity import AntigravityConfig
 from base.lm.harness.base_session import SessionBinding
-from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.delivery import HarnessInput, ImageBlock
 from base.lm.harness.wiring import open_antigravity_session
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
@@ -42,10 +42,18 @@ def _fixture_config(workspace: Path, home: Path) -> OwnerHarnessConfig:
 
 
 async def _run(
-    config: OwnerHarnessConfig, key: str, text: str, resume: str | None = None
+    config: OwnerHarnessConfig,
+    key: str,
+    text: str,
+    resume: str | None = None,
+    *,
+    images: tuple[ImageBlock, ...] = (),
 ) -> AgyOwnerRecord:
     result = await run_owner_turn(
-        config, HarnessInput.of(key, text), resume=resume, clock=system_clock()
+        config,
+        HarnessInput.of(key, text, images),
+        resume=resume,
+        clock=system_clock(),
     )
     assert result.status == "completed" and result.session_id, result
     assert result.agy_projection and result.agy_stop_reason, result
@@ -54,13 +62,20 @@ async def _run(
     )
 
 
-async def test_antigravity_owner_pins_reply_bytes_across_a_new_process(tmp_path: Path) -> None:
+@pytest.mark.parametrize("allows_images", [True, False])
+async def test_antigravity_owner_pins_reply_bytes_across_a_new_process(
+    tmp_path: Path, allows_images: bool
+) -> None:
     root = tmp_path.resolve()
     workspace, home = root / "work", root / "provider"
     workspace.mkdir()
     home.mkdir()
     config = _fixture_config(workspace, home)
-    first = await _run(config, "input-one", "same repeated text")
+    if not allows_images:
+        (home / "no-images").touch()
+    first = await _run(
+        config, "input-one", "same repeated text", images=(ImageBlock("image/png", "YQ=="),)
+    )
     second = await _run(config, "input-two", "same repeated text", first.session_id)
     assert first.turn_id != second.turn_id
     assert first.session_id == second.session_id
@@ -69,6 +84,7 @@ async def test_antigravity_owner_pins_reply_bytes_across_a_new_process(tmp_path:
     assert len(set((home / "launches").read_text().splitlines())) == 2
     path = agy_owner_record_path(home, first.session_id)
     previous_bytes = path.read_bytes()[first.start : first.end]
+    assert (b'"media": [{"type": "image"}]' in previous_bytes) is allows_images
     old = AgyOwnerRecord(
         session_id=first.session_id,
         turn_id=first.turn_id,

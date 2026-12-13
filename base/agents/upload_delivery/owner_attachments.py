@@ -275,6 +275,17 @@ def _copy_to_workspace(directory: int, row: _FileRow, blob: Blob) -> None:
     os.fsync(directory)
 
 
+def read_claimed_attachment(conn: Connection, generation: int, info: AttachmentInfo) -> bytes:
+    row = _ready(conn, generation, info.id)
+    if not row[5] or _info(info.id, row) != info:
+        raise AttachmentConflictError("The attachment no longer matches the accepted input")
+    with conn.blobopen("owner_chat_attachments", "data", row[0], readonly=True) as blob:
+        data = blob.read(info.size)
+    if hashlib.sha256(data).hexdigest() != row[2]:
+        raise AttachmentConflictError("The accepted attachment failed its stored digest")
+    return data
+
+
 def attachment_path(file: AttachmentInfo) -> str:
     return f"uploads/{file.id}/{file.name}"
 
