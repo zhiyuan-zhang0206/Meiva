@@ -66,7 +66,7 @@ function event(entry: FrozenChatTimelineEntry, agentId: number, contextId: strin
 export function adaptFrozenTimelinePage(
   page: FrozenChatTimelinePage, options: FrozenChatTimelineOptions,
 ): RuntimeTimelinePage {
-  const { agentId, snapshotAt, direction, headSeq, afterSeq, throughSeq } = options;
+  const { agentId, snapshotAt, manifestSha256, direction, headSeq, afterSeq, throughSeq } = options;
   if (!Number.isSafeInteger(agentId) || agentId <= 0 || !Number.isFinite(Date.parse(snapshotAt))) {
     throw new Error("Invalid frozen Chat identity or snapshot time");
   }
@@ -88,7 +88,7 @@ export function adaptFrozenTimelinePage(
   const scanned = !forward ? head
     : last === undefined ? (after < head ? after : head)
       : high < through ? high : through;
-  const contextId = `frozen-chat:${agentId}:${snapshotAt}`;
+  const contextId = `frozen-chat:${agentId}:${manifestSha256 ?? snapshotAt}`;
   const visible = forward
     ? ordered.filter(({ id }) => sequence(id) > after && sequence(id) <= through)
     : ordered;
@@ -109,5 +109,6 @@ export function adaptFrozenTimelinePage(
     delivery_mode: "prefix",
     server_now: snapshotAt,
     frozenChat: true,
+    ...(manifestSha256 === undefined ? {} : { frozenChatManifestSha256: manifestSha256 }),
   };
 }

@@ -30,6 +30,13 @@ bookmarks with extra fields still restore their row and offset. Following
 the tail clears it, so a reload from the tail opens on the latest rows. Turning the feature off bypasses all `Browser.session` reads
 and writes.
 
+Frozen Chat uses the authenticated manifest SHA-256 with the original agent
+alias to scope in-memory places, session bookmarks and bookmarked page
+positions. The timeline waits for its manifest before restoring a place. A
+bookmark from another manifest opens on the current archive's normal initial
+page. The explicit legacy v2 view retains its original unversioned bookmark
+keys.
+
 
 A saved place also records the timeline response's `current_epoch` (`epoch` on the
 place and on the bookmark). A harness switch re-labels every row of the ended epoch

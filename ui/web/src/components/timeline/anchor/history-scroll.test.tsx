@@ -16,7 +16,9 @@ import {
   RELOAD_BOOKMARK_TTL_MS,
   RELOAD_BOOKMARKS_STORAGE_KEY,
   RELOAD_RESTORE_SEARCH_TIMEOUT_MS,
+  runtimeReadingSequence,
   saveReloadBookmark,
+  timelineReadingKey,
 } from "../model/reading-position";
 import { TestStreamProvider } from "@/test-support/fake-stream";
 
@@ -1314,4 +1316,27 @@ describe("virtualized restore", () => {
       expect(viewport().scrollTop).toBe(nextTop);
     }
   });
+});
+
+
+it("keeps reading bookmarks and around cursors within the authenticated Chat manifest", () => {
+  const { session } = fakeBrowser();
+  const now = 100;
+  const v2 = timelineReadingKey(42, true, true);
+  const v3 = timelineReadingKey(42, true, true, "a".repeat(64));
+  const next = timelineReadingKey(42, true, true, "b".repeat(64));
+  expect(timelineReadingKey(42, true, false)).toBeUndefined();
+  expect(v2).toBe("42");
+  const bookmark = { itemId: "row", rank: 0, viewportTop: 10, scrollTop: 20, savedAt: now };
+  const oldLocator = "runtime:v2:17";
+  saveReloadBookmark(session, v2!, { ...bookmark, readingLocator: oldLocator }, now);
+  expect(readReloadBookmark(session, v3!, now)).toBeNull();
+  const newLocator = `frozen-chat:${"a".repeat(64)}:17`;
+  saveReloadBookmark(session, v3!, { ...bookmark, readingLocator: newLocator }, now);
+  expect(readReloadBookmark(session, v3!, now)?.readingLocator).toBe(newLocator);
+  expect(readReloadBookmark(session, next!, now)).toBeNull();
+  expect(runtimeReadingSequence(oldLocator, v2)).toBe("17");
+  expect(runtimeReadingSequence(oldLocator, v3)).toBeNull();
+  expect(runtimeReadingSequence(newLocator, next)).toBeNull();
+  expect(runtimeReadingSequence(newLocator, v3)).toBe("17");
 });

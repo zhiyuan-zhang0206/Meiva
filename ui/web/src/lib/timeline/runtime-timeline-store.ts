@@ -108,6 +108,7 @@ export interface RuntimeTimelineSnapshot {
   readonly activeTurnStartedAt: string | null;
   readonly ready: boolean;
   readonly historyUnmigrated: boolean;
+  readonly frozenChatManifestSha256?: string;
   readonly hasMoreOlder: boolean;
 }
 
@@ -180,6 +181,7 @@ export class RuntimeTimelineStore {
   private currentSnapshot = EMPTY_RUNTIME_SNAPSHOT;
   private sequence = "0";
   private context: string | null = null;
+  private frozenChatManifestSha256?: string;
   private older: string | null = null;
   private deliveryMode: DeliveryMode = "prefix";
   private readonly listeners = new Set<() => void>();
@@ -421,6 +423,7 @@ export class RuntimeTimelineStore {
       }
     }
     this.context = page.active_context_id;
+    this.frozenChatManifestSha256 = page.frozenChatManifestSha256;
     this.epoch = page.active_epoch ?? 0;
     this.turn = page.active_turn_id;
     this.activeTurnStartedAtValue = page.active_turn_id !== null ? page.active_turn_started_at : null;
@@ -432,7 +435,9 @@ export class RuntimeTimelineStore {
 
   private itemFor(event: Event, quoteEligible: boolean): BackendTimelineItem | null {
     const kind = event.kind;
-    const locator = `runtime:v2:${event.seq}`;
+    const locator = this.frozenChatManifestSha256 === undefined
+      ? `runtime:v2:${event.seq}`
+      : `frozen-chat:${this.frozenChatManifestSha256}:${event.seq}`;
     const base = {
       item_id: event.source_key,
       source: null,
@@ -744,6 +749,7 @@ export class RuntimeTimelineStore {
       activeTurnStartedAt: this.activeTurnStartedAtValue,
       ready: this.acceptedPage,
       historyUnmigrated: this.acceptedPage && this.context === null,
+      frozenChatManifestSha256: this.frozenChatManifestSha256,
       hasMoreOlder: this.older !== null,
     };
     for (const listener of this.listeners) listener();

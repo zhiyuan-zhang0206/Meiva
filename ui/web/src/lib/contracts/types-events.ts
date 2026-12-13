@@ -220,6 +220,7 @@ export interface NotificationEvent extends BaseEvent {
 export type RuntimeTimelinePage = Omit<Schemas["TimelinePage"], "items"> & {
   items: (Schemas["RuntimeEventV2"] & { readonly frozenChat?: FrozenChatEvidence })[];
   readonly frozenChat?: true;
+  readonly frozenChatManifestSha256?: string;
 };
 
 export interface TimelineHeadEvent extends BaseEvent {

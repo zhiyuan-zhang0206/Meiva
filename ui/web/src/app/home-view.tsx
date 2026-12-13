@@ -19,7 +19,7 @@ import type { SharedContextPanel as ContextPanelComponent } from "@/components/c
 import { ContextPanelToggle } from "@/components/shell/context-panel-toggle";
 import type { HeaderBar as HeaderBarComponent } from "@/components/shell/header-bar";
 import { HomeLayout } from "@/components/shell/home-layout";
-import { hasQuietTailReturn, hasSavedTimelinePlace, hasTailDeparture, type ReloadRestoreConfig, type TimelineView as TimelineViewComponent } from "@/components/timeline";
+import { hasQuietTailReturn, hasSavedTimelinePlace, hasTailDeparture, timelineReadingKey, type ReloadRestoreConfig, type TimelineView as TimelineViewComponent } from "@/components/timeline";
 import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { usePendingMessages, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
@@ -99,6 +99,7 @@ type TimelineViewState = Pick<
   | "isLoading"
   | "sourceReady"
   | "historyUnmigrated"
+  | "frozenChatManifestSha256"
   | "error"
   | "isFetching"
   | "retryTimeline"
@@ -380,6 +381,8 @@ function HomeContent({
     ? undefined
     : timelineMaxWidthCss(userSettings["display.timeline_width_px"]);
 
+  const threadKey = timelineReadingKey(activeId, frozenChat, timeline.sourceReady, timeline.frozenChatManifestSha256);
+  const scrollMemoryKey = threadKey === undefined ? undefined : `${bfcacheId}:agent:${threadKey}`;
   const reloadReadingRestoreEnabled = userSettings["feature.reloadReadingRestore"] !== false;
   const reloadRestore = useMemo<ReloadRestoreConfig>(() => {
     if (userSettingsLoading) return { state: "loading" };
@@ -522,9 +525,7 @@ function HomeContent({
   // tail returns still wait for the entry seen feed so unread boundaries stay intact.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
   const openedState = () => {
-    const contentKey = activeId == null ? undefined : String(activeId);
-    const entryKey = `${bfcacheId}:agent:${activeId ?? "unselected"}`;
-    const tailReturn = hasTailDeparture(entryKey, contentKey);
+    const tailReturn = hasTailDeparture(scrollMemoryKey, threadKey);
     const pub = publications.data;
     const hasCachedUnseen =
       pub?.items.some((message) => message.content !== null && message.id > pub.seen_id) ?? false;
@@ -534,21 +535,24 @@ function HomeContent({
       !isLoading &&
       timeline.sourceFresh !== false &&
       !hasCachedUnseen &&
-      hasQuietTailReturn(entryKey, contentKey, displayedItems, compactBuffer);
+      hasQuietTailReturn(scrollMemoryKey, threadKey, displayedItems, compactBuffer);
     return {
       agentId: activeId,
+      threadKey,
       rosterRow: activeAgent !== undefined,
       shown: false,
       quiet: activeAgent?.has_unread_user_messages === false && (!tailReturn || quietTailReturn),
-      savedPlace: hasSavedTimelinePlace(entryKey, contentKey, reloadRestore),
+      savedPlace: hasSavedTimelinePlace(scrollMemoryKey, threadKey, reloadRestore),
     };
   };
   const [opened, setOpened] = useState(openedState);
-  if (opened.agentId !== activeId) setOpened(openedState());
+  if (opened.agentId !== activeId || opened.threadKey !== threadKey) setOpened(openedState());
   else if (!opened.rosterRow && activeAgent !== undefined) setOpened({ ...openedState(), shown: opened.shown });
   const onOpeningShown = useCallback(() => {
-    setOpened((current) => current.agentId === activeId && !current.shown ? { ...current, shown: true } : current);
-  }, [activeId]);
+    setOpened((current) => current.agentId === activeId && current.threadKey === threadKey && !current.shown
+      ? { ...current, shown: true }
+      : current);
+  }, [activeId, threadKey]);
   const openedQuiet = opened.agentId === activeId && opened.quiet;
   const seenReveal = useSeenPosition({
     agentId: activeId,
@@ -621,12 +625,12 @@ function HomeContent({
             </p>
           )}
           <TimelineView
-            key={activeId ?? "unselected"}
+            key={threadKey ?? "unselected"}
             items={displayedItems}
             compactBuffer={compactBuffer}
             liveCompact={timeline.liveCompact}
-            threadKey={activeId != null ? String(activeId) : undefined}
-            scrollMemoryKey={`${bfcacheId}:agent:${activeId ?? "unselected"}`}
+            threadKey={threadKey}
+            scrollMemoryKey={scrollMemoryKey}
             reloadRestore={reloadRestore}
             streamingCode={streamingCode}
             turnActive={timelineWorking}

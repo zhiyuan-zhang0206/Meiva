@@ -22,6 +22,7 @@ export interface UseTimelineResult {
   sourceReady: boolean;
   prewarming: boolean;
   historyUnmigrated?: boolean;
+  frozenChatManifestSha256?: string;
   sourceFresh?: boolean;
   error: Error | null;
   isFetching: boolean;

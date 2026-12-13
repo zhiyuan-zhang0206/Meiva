@@ -31,7 +31,7 @@ import { useViewportAnchor, type AnchorChangeCause } from "./anchor/use-viewport
 import { LoadOlderSpinner, LoadOlderKeyboardButton, ColdLoadSpinner, FOOTER_HEIGHT_VAR, ScrollToBottomButton } from "./overlays";
 import { TimelineImageScope, useTimelineInitialImageGate } from "./model/image-loading";
 
-export type { ReloadRestoreConfig } from "./model/reading-position";
+export { timelineReadingKey, type ReloadRestoreConfig } from "./model/reading-position";
 export type { RevealDecision } from "./anchor/use-placement";
 export { hasSavedPlace as hasSavedTimelinePlace, hasTailDeparture } from "./anchor/saved";
 

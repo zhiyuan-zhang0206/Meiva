@@ -236,6 +236,7 @@ export function useRuntimeTimeline(
     sourceReady: ready,
     prewarming: pool.isPrewarming(agentId),
     historyUnmigrated: view.historyUnmigrated,
+    frozenChatManifestSha256: view.frozenChatManifestSha256,
     sourceFresh: view.fresh && isVisible,
     isLoading: !ready && error === null,
     error,

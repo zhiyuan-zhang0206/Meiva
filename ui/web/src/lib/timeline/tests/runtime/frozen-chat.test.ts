@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { adaptFrozenTimelinePage, type FrozenChatTimelinePage } from "../../frozen-chat";
+import { RuntimeTimelineStore } from "../../runtime-timeline-store";
 
 const at = "2026-12-13T08:01:00+00:00";
 const snapshotAt = "2026-12-13T08:25:14+00:00";
@@ -60,6 +61,18 @@ describe("signed frozen Chat timeline projection", () => {
       ...options, direction: "forward", headSeq: missing.id, afterSeq: missing.id,
     });
     expect(latest).toMatchObject({ items: [], head_seq: missing.id, scanned_through: missing.id });
+  });
+
+  it("binds the reading locator and timeline context to the exact manifest", () => {
+    const manifestSha256 = "a".repeat(64);
+    const store = new RuntimeTimelineStore(42);
+    const page = { entries: [reply], next_after_id: null };
+    const current = adaptFrozenTimelinePage(page, { ...options, direction: "tail", manifestSha256 });
+    const stale = adaptFrozenTimelinePage(page, { ...options, direction: "older", manifestSha256: "b".repeat(64) });
+    expect(store.acceptPage(current, "tail")).toBe(true);
+    expect(store.acceptPage(stale, "older")).toBe(false);
+    expect(store.snapshot().frozenChatManifestSha256).toBe(manifestSha256);
+    expect(store.items()[0].reading_locator).toBe(`frozen-chat:${manifestSha256}:${reply.id}`);
   });
 
   it("rejects repeated positions, inconsistent cursors and unapproved bodies", () => {
