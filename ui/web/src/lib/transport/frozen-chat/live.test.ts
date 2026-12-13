@@ -1,3 +1,4 @@
+import { nodeBrowserOrigin, nodeSessionFetch } from "./node-session-test-mock";
 import { describe, expect, it, vi } from "vitest";
 
 import type { HttpTransport } from "../transport";
@@ -25,11 +26,11 @@ async function connected(respond: HttpTransport["fetch"], pin?: string) {
       ? Promise.resolve(Response.json({ agents: [archived], snapshot_at: "2026-12-13T08:00:00Z", manifest_sha256: pin }))
       : respond(path, options));
   const transport: HttpTransport = {
-    fetch, openUpload: vi.fn(), now: () => 0,
+    fetch: nodeSessionFetch(fetch), openUpload: vi.fn(), now: () => 0,
     keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
   };
   const notify = vi.fn();
-  const api = createFrozenChatApi(transport, () => { throw new Error("archive timeline outside this fixture"); }, notify);
+  const api = createFrozenChatApi(transport, () => { throw new Error("archive timeline outside this fixture"); }, notify, true, nodeBrowserOrigin);
   await api.login("operator", "fixture");
   return { api, client: api.liveChat, fetch, notify };
 }
@@ -99,13 +100,13 @@ describe("live Chat transport", () => {
     await client.prepareSubmit(row)("node-send-v2:once", "Hello");
     expect(await client.stop(row, turn)).toEqual({ status: "running", cancel_requested: true });
     expect(fetch.mock.calls.slice(1).map(([path, request]) => [
-      path, request.method, request.body, request.mode, new Headers(request.headers).get("Authorization"),
+      path, request.method, request.body, request.mode, new Headers(request.headers).get("X-Meiva-Browser-Origin"),
     ])).toEqual([
-      [rosterPath, "GET", undefined, "same-origin", "Bearer fixture"],
-      [`${base}/timeline?order=desc&limit=32&generation=3`, "GET", undefined, "same-origin", "Bearer fixture"],
-      [`${base}/timeline?order=desc&limit=32&before_id=37&generation=3`, "GET", undefined, "same-origin", "Bearer fixture"],
-      [`${base}/inbox?generation=3`, "POST", '{"operation_key":"node-send-v2:once","content":"Hello"}', "same-origin", "Bearer fixture"],
-      [`${base}/turns/37/cancel?generation=3`, "POST", '{"generation":3}', "same-origin", "Bearer fixture"],
+      [rosterPath, "GET", undefined, "same-origin", nodeBrowserOrigin()],
+      [`${base}/timeline?order=desc&limit=32&generation=3`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
+      [`${base}/timeline?order=desc&limit=32&before_id=37&generation=3`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
+      [`${base}/inbox?generation=3`, "POST", '{"operation_key":"node-send-v2:once","content":"Hello"}', "same-origin", nodeBrowserOrigin()],
+      [`${base}/turns/37/cancel?generation=3`, "POST", '{"generation":3}', "same-origin", nodeBrowserOrigin()],
     ]);
   });
 
@@ -120,7 +121,7 @@ describe("live Chat transport", () => {
     await expect(client.stop(second, { ...turn, generation: 4 })).rejects.toMatchObject({ status: 403 });
     const previousLogin = client.prepareSubmit(second);
     await api.logout();
-    await api.login("operator", "renewed");
+    await api.login("operator", "fixture");
     await client.roster(signalled);
     await expect(previousLogin("once", "Hello")).rejects.toMatchObject({ status: 403 });
     expect(fetch.mock.calls.some(([, options]) => options.method === "POST")).toBe(false);
@@ -204,9 +205,7 @@ it("signs in to a live-only deployment and sends to alias and UUID grants withou
     ...live, agent: "018f4a49-52fd-7afd-8291-c1e0ec45a122", alias: null, node: "node-y",
   };
   const key = "node-send-v2:11111111-1111-4111-8111-111111111111";
-  const fetch = vi.fn<HttpTransport["fetch"]>((path, options) => {
-    const expected = new Headers(options.headers).get("Authorization") === "Bearer fixture";
-    if (!expected) return Promise.resolve(new Response(null, { status: 401 }));
+  const fetch = vi.fn<HttpTransport["fetch"]>((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live, uuidOnly] }));
     const found = [live, uuidOnly].find((row) => path === `/api/node/agents/${row.agent}/inbox?generation=${row.generation}`);
     if (!found) throw new Error("Unexpected route in live-only Chat.");
@@ -215,10 +214,10 @@ it("signs in to a live-only deployment and sends to alias and UUID grants withou
     }));
   });
   const transport: HttpTransport = {
-    fetch, openUpload: vi.fn(), now: () => 0,
+    fetch: nodeSessionFetch(fetch), openUpload: vi.fn(), now: () => 0,
     keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
   };
-  const api = createFrozenChatApi(transport, () => { throw new Error("No archive in this fixture."); }, vi.fn(), false);
+  const api = createFrozenChatApi(transport, () => { throw new Error("No archive in this fixture."); }, vi.fn(), false, nodeBrowserOrigin);
   await expect(api.login("operator", "wrong")).rejects.toMatchObject({ status: 401 });
   await expect(api.login("operator", "fixture")).resolves.toEqual({ ok: true });
   expect(await api.checkAuth()).toEqual({ authenticated: true });
@@ -229,12 +228,12 @@ it("signs in to a live-only deployment and sends to alias and UUID grants withou
 
 it("authenticates when optional archive is missing and the live roster is empty", async () => {
   const transport: HttpTransport = {
-    fetch: (path) => Promise.resolve(path === rosterPath
-      ? Response.json({ agents: [] }) : new Response(null, { status: 404 })),
+    fetch: nodeSessionFetch((path) => Promise.resolve(path === rosterPath
+      ? Response.json({ agents: [] }) : new Response(null, { status: 404 }))),
     openUpload: vi.fn(), now: () => 0,
     keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
   };
-  const api = createFrozenChatApi(transport, () => { throw new Error("No archive in this fixture."); }, vi.fn());
+  const api = createFrozenChatApi(transport, () => { throw new Error("No archive in this fixture."); }, vi.fn(), true, nodeBrowserOrigin);
   await expect(api.login("operator", "fixture")).resolves.toEqual({ ok: true });
   expect(await api.liveChat.roster(signalled)).toEqual([]);
 });

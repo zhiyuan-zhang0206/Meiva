@@ -1,3 +1,4 @@
+import { nodeBrowserOrigin, nodeSessionFetch } from "@/lib/transport/frozen-chat/node-session-test-mock";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, type RenderOptions, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
@@ -461,9 +462,9 @@ it("switches the archived panel from Ongoing to an authorized Inspector and back
     }));
   });
   const api = createFrozenChatApi({
-    fetch, openUpload: vi.fn(), now: () => 0,
+    fetch: nodeSessionFetch(fetch), openUpload: vi.fn(), now: () => 0,
     keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
-  }, vi.fn(), vi.fn());
+  }, vi.fn(), vi.fn(), true, nodeBrowserOrigin);
   await api.login("viewer", "fixture");
   try {
     act(() => useStore.setState({ activeId: 405 }));

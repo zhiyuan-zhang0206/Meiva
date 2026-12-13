@@ -160,3 +160,27 @@ current generation query on timeline, inbox and cancel. The Owner uses its ordin
 transaction, current signed placement, and operator grant on each action. The
 descending live timeline carries its own `before_id` cursor. A missing grant
 prevents access to the conversation through this router.
+
+### Browser sessions
+
+Pass `--browser-origin` once for each exact public browser origin using this
+Node gateway. HTTPS is required except for an explicitly enrolled HTTP
+loopback origin. The same-origin frontend sends `X-Meiva-Browser-Origin` on
+Node requests. Forward it through the proxy, together with the browser's actual
+`Origin` for writes. Do not use the rewritten upstream `Host` to select an
+origin or enable CORS for these routes.
+
+The login form submits the existing Node bearer to `POST /api/node/auth/login`
+over the same origin. A successful exchange returns a host-only `HttpOnly`,
+`SameSite=Strict` session cookie on `/api/node`, with `Secure` on HTTPS. The
+name is `meiva-node-session-` followed by the first 16 hex digits of the SHA-256
+of the configured origin, and has the `__Secure-` prefix on HTTPS. At a proxy
+serving several same-host ports, forward only the cookie for the matching
+origin. Allow `Set-Cookie` on login and logout, and treat all three session
+resources as uncacheable.
+
+`GET /api/node/auth/check` restores the browser session after reload.
+`POST /api/node/auth/logout` revokes it on the Gateway. Each session expires
+24 hours after issuance or when the Gateway restarts. The opaque cookie
+cannot authorize another origin or be forwarded to the Owner. Existing CLI
+clients still authenticate with their normal Node bearer.

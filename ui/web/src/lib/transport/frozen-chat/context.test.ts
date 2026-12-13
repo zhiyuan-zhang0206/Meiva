@@ -1,3 +1,4 @@
+import { nodeBrowserOrigin, nodeSessionFetch } from "./node-session-test-mock";
 import { expect, it, vi } from "vitest";
 
 import { INSPECTOR_ACTIVITY_WINDOWS } from "../../contracts/types";
@@ -19,9 +20,9 @@ async function open(respond: HttpTransport["fetch"], roster: object = signedRost
     path === "/api/node/chat/agents" ? Promise.resolve(Response.json(roster)) : respond(path, init));
   const expire = vi.fn();
   const api = createFrozenChatApi({
-    fetch, now: () => 0, openUpload: vi.fn(),
+    fetch: nodeSessionFetch(fetch, "fixture-context"), now: () => 0, openUpload: vi.fn(),
     keys: { randomUUID: () => "fixture", getRandomValues: (bytes) => bytes },
-  }, vi.fn(), expire);
+  }, vi.fn(), expire, true, nodeBrowserOrigin);
   await api.login("viewer", "fixture-context");
   return { api, fetch, expire };
 }
@@ -35,7 +36,7 @@ it("reads the signed Markdown workspace document through the original To User ad
   });
   expect(fetch).toHaveBeenLastCalledWith(`/api/node/chat/agents/405/context/to-user?manifest_sha256=${manifest}`, expect.objectContaining({
     method: "GET", mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store",
-    headers: { Authorization: "Bearer fixture-context" },
+    headers: { "X-Meiva-Browser-Origin": nodeBrowserOrigin() },
   }));
 });
 

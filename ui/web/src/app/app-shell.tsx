@@ -36,7 +36,10 @@ export function AppShell(props: AppShellProps) {
 function SelectedShell({ children, nonce, frozenChat = false }: AppShellProps) {
   const navigation = useNavigation();
   const [nodeApi] = useState(() => frozenChat
-    ? createFrozenChatApi(systemHttpTransport(), adaptFrozenTimelinePage, notifySessionInvalid, false)
+    ? createFrozenChatApi(systemHttpTransport(), adaptFrozenTimelinePage, notifySessionInvalid, false, () => {
+      const href = browser.navigation.location()?.href;
+      return href === undefined ? "" : new URL(href).origin;
+    })
     : undefined);
   if (navigation.pathname() === "/node") {
     return (

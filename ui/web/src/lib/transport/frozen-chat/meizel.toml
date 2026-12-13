@@ -1,11 +1,11 @@
-exports = ["api.ts", "live.ts", "live-wire.ts"]
+exports = ["api.ts", "live.ts", "live-wire.ts", "node-session-test-mock.ts"]
 
 [uses]
-"api.test.ts" = ["api.ts"]
+"api.test.ts" = ["api.ts", "node-session-test-mock.ts"]
 "api.ts" = ["context.ts", "live-stream.ts", "live.ts", "live-wire.ts", "status.ts", "wire.ts"]
-"context.test.ts" = ["api.ts"]
+"context.test.ts" = ["api.ts", "node-session-test-mock.ts"]
 
-"live.test.ts" = ["api.ts", "live-wire.ts"]
+"live.test.ts" = ["api.ts", "live-wire.ts", "node-session-test-mock.ts"]
 "live.ts" = ["live-stream.ts", "live-wire.ts"]
 "live-stream.test.ts" = ["live-stream.ts"]
 "live-wire.ts" = ["wire.ts"]

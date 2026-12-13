@@ -15,7 +15,11 @@ _HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"
 
 
 async def stream_live_chat(
-    request: Request, call_owner: CallOwner, agent: UUID, generation: int
+    request: Request,
+    call_owner: CallOwner,
+    agent: UUID,
+    generation: int,
+    authorized: Callable[[Request], bool],
 ) -> StreamingResponse:
     async def read(cursor: str | None) -> LiveWatchPage:
         reply = await call_owner(
@@ -40,7 +44,7 @@ async def stream_live_chat(
 
     async def frames() -> AsyncIterator[str]:
         page = first
-        while not await request.is_disconnected():
+        while authorized(request) and not await request.is_disconnected():
             if page.reset:
                 yield "event: reset\ndata: {}\n\n"
             for item in page.events:

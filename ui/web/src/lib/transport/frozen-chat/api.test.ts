@@ -1,3 +1,4 @@
+import { nodeBrowserOrigin, nodeSessionFetch } from "./node-session-test-mock";
 import { describe, expect, it, vi } from "vitest";
 
 import type { FrozenChatTimelineOptions, FrozenChatTimelinePage } from "../../contracts/types";
@@ -16,10 +17,10 @@ const roster = {
 function setup(respond: HttpTransport["fetch"], archiveEnabled = true) {
   const fetch = vi.fn(respond);
   const openUpload = vi.fn<HttpTransport["openUpload"]>();
-  const transport: HttpTransport = { fetch, openUpload, now: () => 0, keys: { randomUUID: () => "fixture", getRandomValues: (data) => data } };
+  const transport: HttpTransport = { fetch: nodeSessionFetch(fetch), openUpload, now: () => 0, keys: { randomUUID: () => "fixture", getRandomValues: (data) => data } };
   const adapt = vi.fn((_page: FrozenChatTimelinePage, _options: FrozenChatTimelineOptions): never => { throw new Error("adapter reached"); });
   const expire = vi.fn();
-  return { api: createFrozenChatApi(transport, adapt, expire, archiveEnabled), fetch, adapt, expire, openUpload };
+  return { api: createFrozenChatApi(transport, adapt, expire, archiveEnabled, nodeBrowserOrigin), fetch, adapt, expire, openUpload };
 }
 
 function item(id: string) {
@@ -27,8 +28,8 @@ function item(id: string) {
 }
 
 describe("original Chat's Node API adapter", () => {
-  it("uses the original authentication contract with the node token kept in this client", async () => {
-    const { api, fetch } = setup((_, init) => Promise.resolve(new Headers(init.headers).get("Authorization") === "Bearer fixture" ? Response.json(roster) : new Response(null, { status: 401 })));
+  it("authenticates the original Chat without sending the login credential to reader routes", async () => {
+    const { api, fetch } = setup(() => Promise.resolve(Response.json(roster)));
     expect(await api.checkAuth()).toEqual({ authenticated: false });
     await expect(api.login("other", "")).rejects.toMatchObject({ status: 401 });
     await expect(api.login("operator", "wrong")).rejects.toMatchObject({ status: 401 });
@@ -180,9 +181,9 @@ describe("Node Status adapter", () => {
     await expect(api.nodeStatus.usage(0)).resolves.toEqual(usage);
     await expect(api.getSystemStatus()).rejects.toMatchObject({ status: 405 });
     await expect(api.getStatsDashboard(0)).rejects.toMatchObject({ status: 405 });
-    expect(fetch.mock.calls.slice(1).map(([url, init]) => [url, new Headers(init.headers).get("Authorization")])).toEqual([
-      ["/api/node/status/live", "Bearer fixture"],
-      ["/api/node/status/usage?hours=0", "Bearer fixture"],
+    expect(fetch.mock.calls.slice(1).map(([url, init]) => [url, new Headers(init.headers).get("X-Meiva-Browser-Origin")])).toEqual([
+      ["/api/node/status/live", nodeBrowserOrigin()],
+      ["/api/node/status/usage?hours=0", nodeBrowserOrigin()],
     ]);
   });
 

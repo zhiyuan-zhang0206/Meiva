@@ -37,7 +37,7 @@ class NodeStatusSnapshot(BaseModel):
 
 
 def live_node_status_router(
-    authenticate: Callable[..., None],
+    authenticate: Callable[..., Awaitable[None] | None],
     call_owner: Callable[[str, dict[str, object]], Awaitable[Response]],
 ) -> APIRouter:
     router = APIRouter(prefix="/api/node/status", dependencies=[Depends(authenticate)])

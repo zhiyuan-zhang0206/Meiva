@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import os
+import random
 import re
 import stat
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -12,7 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -20,10 +21,12 @@ from fastapi.routing import APIRoute
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
+from base.clock import SYSTEM_TIMERS
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
-from base.host.net.auth import bearer_header, verify_bearer_digest
+from base.host.net.auth import bearer_header, new_session_id
 from gateway.http.live_chat import stream_live_chat
 from gateway.http.live_labels import LiveChatLabels
+from gateway.http.node_session import NodeSessions
 from gateway.http.node_status import live_node_status_router
 
 
@@ -74,8 +77,8 @@ type CallOwner = Callable[[str, dict[str, object]], Awaitable[Response]]
 type RequestedGeneration = Annotated[int | None, Query(ge=0, le=MAX_SEQ)]
 
 
-def _agent_routes(authenticate: Callable[..., None], call_owner: CallOwner) -> APIRouter:
-    router = APIRouter(prefix="/api/node/agents", dependencies=[Depends(authenticate)])
+def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
+    router = APIRouter(prefix="/api/node/agents", dependencies=[Depends(sessions.authenticate)])
 
     async def invoke(
         action: Literal["send", "cancel", "timeline"],
@@ -127,7 +130,7 @@ def _agent_routes(authenticate: Callable[..., None], call_owner: CallOwner) -> A
         agent: UUID7,
         generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
     ) -> Response:
-        return await stream_live_chat(request, call_owner, agent, generation)
+        return await stream_live_chat(request, call_owner, agent, generation, sessions.authorized)
 
     @router.get("/{agent}/history")
     async def history(
@@ -186,6 +189,7 @@ def create_app(
     gateway_token: str,
     owner_token: str,
     live_chat_labels: LiveChatLabels | None = None,
+    browser_origins: tuple[str, ...] = (),
 ) -> FastAPI:
     if gateway_token == owner_token or not (gateway_token and owner_token):
         raise ValueError("The Node gateway and owner must use distinct, nonempty tokens")
@@ -200,11 +204,12 @@ def create_app(
         async with owner:
             yield
 
-    def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
-        if not verify_bearer_digest(authorization, (digest,)):
-            raise HTTPException(
-                401, "Node gateway authentication required", headers={"WWW-Authenticate": "Bearer"}
-            )
+    sessions = NodeSessions(
+        digest,
+        browser_origins,
+        SYSTEM_TIMERS.monotonic,
+        lambda: new_session_id(random.SystemRandom()),
+    )
 
     async def call_owner(path: str, payload: dict[str, object]) -> Response:
         try:
@@ -228,10 +233,11 @@ def create_app(
         )
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.include_router(_agent_routes(authenticate, call_owner))
-    app.include_router(live_node_status_router(authenticate, call_owner))
+    app.include_router(sessions.router())
+    app.include_router(_agent_routes(sessions, call_owner))
+    app.include_router(live_node_status_router(sessions.authenticate, call_owner))
 
-    @app.get("/api/node/chat/live/agents", dependencies=[Depends(authenticate)])
+    @app.get("/api/node/chat/live/agents", dependencies=[Depends(sessions.authenticate)])
     async def operator_live_agents() -> Response:
         response = await call_owner("operator-live-agents", {})
         if live_chat_labels is None or response.status_code != 200:
@@ -259,6 +265,7 @@ class _Arguments(argparse.Namespace):
     tls_cert_file: Path | None
     tls_key_file: Path | None
     live_chat_labels_file: Path | None
+    browser_origin: list[str]
 
 
 def main() -> None:
@@ -274,6 +281,7 @@ def main() -> None:
     _ = parser.add_argument("--tls-cert-file", type=Path)
     _ = parser.add_argument("--tls-key-file", type=Path)
     _ = parser.add_argument("--live-chat-labels-file", type=Path)
+    _ = parser.add_argument("--browser-origin", action="append", default=[])
     args = parser.parse_args(namespace=_Arguments())
 
     try:
@@ -293,6 +301,7 @@ def main() -> None:
             gateway_token=_read_token(home, args.token_file),
             owner_token=_read_token(home, args.owner_token_file),
             live_chat_labels=labels,
+            browser_origins=tuple(args.browser_origin),
         )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
