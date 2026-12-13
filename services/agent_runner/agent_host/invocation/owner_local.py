@@ -463,7 +463,7 @@ class OwnerLocalWrites:
 
     def accept(self, request: InboundRequest) -> DeliveryResult:
         with self._local_agent_transaction(request.agent) as (conn, _):
-            result = self._accept(conn, request, target=request.agent)
+            result = self.stage_inbound(conn, request, target=request.agent)
         self.waker.wake(request.agent)
         return result
 
@@ -483,7 +483,7 @@ class OwnerLocalWrites:
                 if receipt is not None and receipt.digest != request_digest(request):
                     raise OperationKeyConflictError("peer request receipt has different content")
                 return None if receipt is None else DeliveryResult(receipt, inserted=False)
-            result = self._accept(conn, request, target=request.agent)
+            result = self.stage_inbound(conn, request, target=request.agent)
         self.waker.wake(request.agent)
         return result
 
@@ -508,7 +508,7 @@ class OwnerLocalWrites:
                 request = InboundRequest(
                     target, state.placement.generation, principal, key, "chat", content
                 )
-                result = self._accept(conn, request, target=target)
+                result = self.stage_inbound(conn, request, target=target)
         self.waker.wake(target)
         return result
 
@@ -590,7 +590,7 @@ class OwnerLocalWrites:
             inbound = PeerInbound.model_validate_json(origin.peer.body)
             request = inbound.inbound(OriginPrincipal(origin.principal))
             with self._transaction(self._agent_database(target)) as conn:
-                result = self._accept(conn, request, target=target)
+                result = self.stage_inbound(conn, request, target=target)
         self.waker.wake(request.agent)
         return result
 
@@ -678,7 +678,9 @@ class OwnerLocalWrites:
                 expected_generation=expected_generation,
             )
 
-    def _accept(self, conn: Connection, request: InboundRequest, *, target: UUID) -> DeliveryResult:
+    def stage_inbound(
+        self, conn: Connection, request: InboundRequest, *, target: UUID
+    ) -> DeliveryResult:
         state = self._authority(target).read(conn)
         self._require_local_head(state)
         facts = OwnerFacts(

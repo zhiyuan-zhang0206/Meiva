@@ -421,7 +421,36 @@ The Owner SDK still checks the kernel caller, running claim and placement for
 each invocation. Codex approval is limited to the enumerated SDK tools on this
 server. Command tools inherit no ambient shell variables or SDK socket access.
 
-### Cluster directory reads from schedules
+### Agent collaboration
+
+A live, SDK-enabled Agent can call `meiva.agents.list_agents`,
+`get_status`, `get_last_message`, and `interrupt` using existing numeric
+Agent numbers. Each call uses the registered process and current claim.
+Per-Agent `sdk_disable` applies to these methods. Isolated Native Agents
+cannot read another Agent's output. Managed Codex and Antigravity expose
+their installed subset of these operations through the same Owner MCP server.
+
+`list_agents` uses the verified cluster directory described below. It requires
+`cluster_read` and complete current signed data. A running Agent does not need
+a schedule grant. Point reads and interrupts use the existing enrolled peer
+listener, membership, numeric aliases, and signed Agent routes. The
+destination applies its existing Agent admission scope. Missing or unavailable
+owners fail the call. A reachable Agent with no running claim is idling. A
+reachable Agent with no verified reply returns `None`. The last-message read
+uses sealed Owner turn output, or the most recent imported assistant message
+if there has been no local reply. Provider drafts stay in the live Chat path.
+
+An interrupt pins the target turn and generation before sending. The target
+commits the caller's reason and the stop request in one transaction. If the
+selected turn has ended or the target was idling, only the reason is queued,
+and the call returns false. Retrying the same operation key takes the original
+outcome. The key is bound to the target and reason, and cannot stop a new
+turn. A local Native execution supplies its existing replay key by default.
+Use an explicit `operation_key` for retryable calls from external Python or MCP.
+The reason is delivered as ordinary Agent chat. Background work retains its
+existing independent lifecycle.
+
+### Cluster directory and schedule reads
 
 Set `cluster_read` on all participating Nodes. Configure `expected_nodes` with
 the complete set of active signed members and use the enrolled peer listener
@@ -430,7 +459,7 @@ its current Agent scopes. `machine_paused` must match the persisted machine
 schedule scope. A paused Node can answer reads with its original definitions
 and cursor while its schedule runner is disabled.
 
-Authorize each SDK reader by approved schedule ID in `machine_readers`, or by
+Authorize each schedule SDK reader by approved schedule ID in `machine_readers`, or by
 Agent UUID and approved schedule ID in `agent_readers`. Each grant lists
 `agents`, `schedules`, or both. The private socket requires the original
 schedule process or its live descendant and the current occurrence claim. The

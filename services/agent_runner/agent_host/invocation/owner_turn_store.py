@@ -209,6 +209,10 @@ def latest_turn(conn: Connection) -> OwnerTurnRecord | None:
     return _read(conn, "ORDER BY inbox_id DESC LIMIT 1")
 
 
+def latest_turn_with_reply(conn: Connection) -> OwnerTurnRecord | None:
+    return _read(conn, "WHERE publication_id IS NOT NULL ORDER BY inbox_id DESC LIMIT 1")
+
+
 def latest_completed(conn: Connection) -> OwnerTurnRecord | None:
     return _read(
         conn, "WHERE status = ? ORDER BY inbox_id DESC LIMIT 1", (OwnerTurnStatus.COMPLETED,)

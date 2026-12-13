@@ -1,6 +1,8 @@
-exports = ["chat_view.py", "cluster_read.py", "endpoint.py", "listener.py", "live_chat.py", "machine_peer.py", "machine_peer_wire.py", "operator_relay.py", "operator_wire.py", "owner_status.py", "queue_workers.py", "read_floor.py"]
+exports = ["agent_call_wire.py", "agent_calls.py", "chat_view.py", "cluster_read.py", "endpoint.py", "listener.py", "live_chat.py", "machine_peer.py", "machine_peer_wire.py", "operator_relay.py", "operator_wire.py", "owner_status.py", "queue_workers.py", "read_floor.py"]
 
 [uses]
+"agent_calls.py" = ["agent_call_wire.py", "agent_interrupt.py"]
+"agent_interrupt.py" = ["agent_call_wire.py"]
 "cluster_read.py" = ["read_floor.py"]
 "machine_peer.py" = ["machine_peer_wire.py"]
 "operator_relay.py" = ["operator_wire.py"]

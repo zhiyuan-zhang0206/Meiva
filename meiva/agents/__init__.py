@@ -272,7 +272,7 @@ def spawn_impl(
     )
 
 
-def interrupt(agent_id: int, message: str) -> bool:
+def interrupt(agent_id: int, message: str, *, operation_key: str | None = None) -> bool:
     """Interrupt the agent's running turn and tell it why; the agent stays alive.
 
     `message` is mandatory and non-blank. The agent is first told its turn was
@@ -281,12 +281,21 @@ def interrupt(agent_id: int, message: str) -> bool:
     interruption and is delivered either way, whether a turn was running or not.
     Returns True if a running turn was interrupted, or False if the agent was
     already idling and did not need interruption. Background work and shell
-    sessions continue independently."""
+    sessions continue independently. On a Node, retain the same operation key
+    to confirm a result after an uncertain response."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
     schedule_capability.assert_schedule_capability("agents.interrupt", target_agent_id=agent_id)
     message = coerce_str(message, "message")
     if not message.strip():
         raise ValueError("message must not be blank")
+    operation_key = coerce_str(operation_key, "operation_key", allow_none=True)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        if operation_key is None and process_context.in_exec_turn():
+            operation_key = process_context.current_context().sdk_operation_uid()
+        return owner.interrupt(agent_id, message, operation_key=operation_key)
+    if operation_key is not None:
+        raise ValueError("operation_key is supported for Node interruptions")
     status = gateway_client.interrupt(agent_id, message=message)
     match status:
         case "interrupted":
@@ -367,8 +376,12 @@ def get_last_message(agent_id: int) -> str | None:
     not a message inbox. To check whether the agent sent you a message, look
     at the messages you received, not this text. While the agent is working it
     can be a half-finished preamble that ends mid-sentence (often with a
-    trailing colon), not a conclusion."""
+    trailing colon), not a conclusion. A Node reads the latest verified committed
+    reply, falling back to the latest imported assistant message."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        return owner.agent_last_message(agent_id)
     caller = meiva.sdk_surface.agent_identity.require_actor()
     return gateway_client.get_last_message(agent_id, caller)
 
@@ -376,4 +389,7 @@ def get_last_message(agent_id: int) -> str | None:
 def get_status(agent_id: int) -> Literal["running", "idling"]:
     """Read the agent's current status by ID, independently of directory pages."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        return owner.agent_status(agent_id)
     return agent_status(gateway_client.get_agent(agent_id)["status"])

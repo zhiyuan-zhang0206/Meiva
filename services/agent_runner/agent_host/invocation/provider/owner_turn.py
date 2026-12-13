@@ -47,6 +47,7 @@ from .agy_background_record import AgyBackgroundRecord, prove_agy_background_rep
 from .agy_mcp_workspace import PinnedWorkspaceRead
 from .agy_record import AgyOwnerRecordError, AgyTerminalReason
 from .codex_record import CodexOwnerRecordError, CodexRecordFloor, capture_codex_record_floor
+from .owner_peer_mcp import peer_tool_arguments
 from .owner_sdk_mcp import (
     OWNER_MCP_MODULE,
     OWNER_MCP_SERVER_NAME,
@@ -87,6 +88,7 @@ class OwnerToolLaunch:
     may_spawn: bool = False
     may_identify: bool = True
     may_send: bool = True
+    peer_tools: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,7 +256,9 @@ def _codex(config: OwnerHarnessConfig, clock: SessionClock, *, live_reply: bool)
 
 
 def _codex_sdk_scope(tools: OwnerToolLaunch | None) -> CodexWorkspaceSDK | None:
-    if tools is None or not (tools.may_identify or tools.may_send or tools.may_spawn):
+    if tools is None or not (
+        tools.may_identify or tools.may_send or tools.may_spawn or tools.peer_tools
+    ):
         return None
     return CodexWorkspaceSDK(
         OWNER_MCP_SERVER_NAME,
@@ -267,10 +271,14 @@ def _codex_sdk_scope(tools: OwnerToolLaunch | None) -> CodexWorkspaceSDK | None:
                 "send_message": tools.may_send,
                 OWNER_SPAWN_TOOL: tools.may_spawn,
             }.get(name, False)
-        ),
+        )
+        + tools.peer_tools,
         tools.python,
         tools.socket_path,
-        (OWNER_SPAWN_ARGUMENT,) if tools.may_spawn else (),
+        (
+            *((OWNER_SPAWN_ARGUMENT,) if tools.may_spawn else ()),
+            *peer_tool_arguments(tools.peer_tools),
+        ),
     )
 
 

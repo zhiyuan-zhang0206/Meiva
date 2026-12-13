@@ -14,6 +14,8 @@ from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 
+from .owner_peer_mcp import PEER_TOOL_ARGUMENT, PEER_TOOL_SUMMARIES, call_peer_tool, peer_tool
+
 OWNER_MCP_SERVER_NAME = "meiva_owner"
 OWNER_MCP_MODULE = "services.agent_runner.agent_host.invocation.provider.owner_sdk_mcp"
 OWNER_SPAWN_TOOL = "spawn_agent"
@@ -102,7 +104,9 @@ def _spawn_tool() -> Tool:
     )
 
 
-async def serve_owner_sdk(client: OwnerSDKClient, *, allow_spawn: bool = False) -> None:
+async def serve_owner_sdk(
+    client: OwnerSDKClient, *, allow_spawn: bool = False, peer_tools: tuple[str, ...] = ()
+) -> None:
     async def list_tools(_context: object, _params: object) -> ListToolsResult:
         return ListToolsResult(
             tools=[
@@ -134,6 +138,7 @@ async def serve_owner_sdk(client: OwnerSDKClient, *, allow_spawn: bool = False) 
                     },
                 ),
                 *([_spawn_tool()] if allow_spawn else []),
+                *(peer_tool(name) for name in peer_tools),
             ]
         )
 
@@ -146,6 +151,10 @@ async def serve_owner_sdk(client: OwnerSDKClient, *, allow_spawn: bool = False) 
                     content = await asyncio.to_thread(_send, client, params.arguments)
                 case "spawn_agent" if allow_spawn:
                     content = await asyncio.to_thread(_spawn, client, params.arguments)
+                case str() as name if name in peer_tools:
+                    content = await asyncio.to_thread(
+                        call_peer_tool, client, name, params.arguments
+                    )
                 case _:
                     return _denied()
         except (OwnerSDKError, ValueError):
@@ -166,10 +175,14 @@ def _denied() -> CallToolResult:
 
 if __name__ == "__main__":
     options = sys.argv[1:]
-    if options not in ([], [OWNER_SPAWN_ARGUMENT]):
+    names = PEER_TOOL_SUMMARIES.keys()
+    permitted = {OWNER_SPAWN_ARGUMENT, *(PEER_TOOL_ARGUMENT + name for name in names)}
+    if len(set(options)) != len(options) or set(options) - permitted:
         raise ValueError("Invalid Owner SDK tools launch options")
     asyncio.run(
         serve_owner_sdk(
-            OwnerSDKClient(Path(os.environ[OWNER_SDK_SOCKET_ENV])), allow_spawn=bool(options)
+            OwnerSDKClient(Path(os.environ[OWNER_SDK_SOCKET_ENV])),
+            allow_spawn=OWNER_SPAWN_ARGUMENT in options,
+            peer_tools=tuple(name for name in names if PEER_TOOL_ARGUMENT + name in options),
         )
     )

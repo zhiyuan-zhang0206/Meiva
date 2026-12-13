@@ -29,6 +29,15 @@ Use `AgentRow.spawner` for the recorded spawner (`agent:<id>` for agent spawns).
 The [gateway relationship endpoint](../../../gateway/inspect/docs/inspect.md)
 provides the birth chain and ranked ties.
 
+### Owner runtime
+
+Owner Agent tools use the same numeric IDs, directory filters and result
+types. A status or last-message error can indicate an unavailable peer.
+`get_last_message` returns the latest verified committed reply on the Owner
+runtime. When using `interrupt` across an uncertain response, retain the same
+`operation_key` to confirm the original stop and reason. See the
+[Owner collaboration contract](../../../services/agent_runner/agent_host/lifecycle/docs/owner-local.md#agent-collaboration).
+
 ### Data Types
 - `AgentDirectoryPage`: agents (`list[AgentRow]`), next_cursor (exclusive ID cursor, or None at the end)
 - `AgentRow`: agent_id, label, status, machine, spawner, last_active_at, display_to_user

@@ -165,6 +165,26 @@ def _has_prior_table(conn: Connection) -> bool:
     )
 
 
+def read_latest_prior_reply(conn: Connection, agent: UUID, generation: int) -> str | None:
+    if not _has_prior_table(conn):
+        return None
+    scope = (str(agent), generation)
+    rows = _ROWS.validate_python(
+        conn.execute(
+            "SELECT position, id, role, content, created_at "
+            + _SCOPE
+            + " AND role = 'assistant' ORDER BY position DESC LIMIT 1",
+            scope,
+        ).fetchall(),
+        strict=True,
+    )
+    if not rows:
+        return None
+    if len(rows[0][3].encode()) > _MAX_BYTES:
+        raise PriorChatPageUnavailableError("Prior assistant reply exceeds the read limit")
+    return _verified_messages(rows, first_position=rows[0][0])[0]["content"]
+
+
 def read_prior_chat(conn: Connection, agent: UUID, generation: int) -> list[dict[str, str]]:
     if not _has_prior_table(conn):
         return []

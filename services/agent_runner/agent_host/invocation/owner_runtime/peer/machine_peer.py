@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from sqlite3 import Connection
 from typing import Literal
@@ -135,6 +135,14 @@ class MachineSchedulePeer:
                     "machine schedule receipt remains unknown"
                 ) from None
         await asyncio.to_thread(self._confirm, grant, request, attempt, reply)
+
+    async def reconcile_until_stop(
+        self, exchange: PeerMessageExchange, stop: asyncio.Event, *, poll_s: float
+    ) -> None:
+        while not stop.is_set():
+            await self.reconcile_pending(exchange)
+            with suppress(TimeoutError):
+                _ = await asyncio.wait_for(stop.wait(), timeout=max(poll_s, 1.0))
 
     async def reconcile_pending(self, exchange: PeerMessageExchange) -> None:
         for request in await asyncio.to_thread(self._pending):

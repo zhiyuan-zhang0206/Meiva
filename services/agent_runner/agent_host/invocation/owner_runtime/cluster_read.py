@@ -47,7 +47,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
 )
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnStatus
 
-from .config import AgentConfig, ClusterReadConfig, DirectoryCapability, DirectoryFacts
+from .config import AgentConfig, ClusterReadConfig, DirectoryCapability, DirectoryFacts, NodeConfig
 from .history import read_verified_directory_facts
 from .peer.cluster_read import ClusterReadCollector, cluster_read_exchange, cluster_read_peer_route
 from .peer.read_floor import SQLiteReadFloor
@@ -343,6 +343,30 @@ class ClusterSDKDirectory:
 class ClusterReadPeer:
     directory: ClusterSDKDirectory
     route: RouteHandler
+
+
+def local_cluster_projection(
+    config: NodeConfig,
+    node: OwnerLocalNode,
+    aliases: LegacyAgentAliases | None,
+    active: frozenset[UUID],
+    *,
+    euid: int,
+    has_nonce: bool,
+) -> LocalClusterProjection | None:
+    if config.cluster_read is None:
+        return None
+    if aliases is None or not has_nonce:
+        raise ValueError("cluster reads require verified aliases and process randomness")
+    return LocalClusterProjection(
+        node,
+        config.cluster_read,
+        aliases,
+        config.agents,
+        frozenset(item.agent for item in (*config.agents, *config.routes)),
+        active,
+        euid,
+    )
 
 
 def cluster_read_peer(

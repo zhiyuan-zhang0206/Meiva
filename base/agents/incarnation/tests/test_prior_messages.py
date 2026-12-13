@@ -7,6 +7,7 @@ from base.agents.incarnation.prior_messages import (
     PriorChatCursorStaleError,
     PriorChatPageUnavailableError,
     install_prior_chat_schema,
+    read_latest_prior_reply,
     read_prior_chat_page,
 )
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -73,3 +74,15 @@ def test_prior_cursor_is_bound_to_the_scope_and_page_boundary(tmp_path: Path) ->
         pytest.raises(PriorChatCursorStaleError, match="page boundary"),
     ):
         _ = read_prior_chat_page(conn, _AGENT, 0, cursor)
+
+
+def test_latest_prior_reply_preserves_position_and_skips_user_mail(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    _write_messages(database, ["previous user", "restored output", "latest question"])
+    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+        _ = conn.execute(
+            "UPDATE owner_prior_chat_messages SET role = 'assistant' WHERE position = 2"
+        )
+    with read_transaction(database, timeout_s=5.0) as conn:
+        assert read_latest_prior_reply(conn, _AGENT, 0) == "restored output"
+        assert read_latest_prior_reply(conn, _OTHER, 0) is None

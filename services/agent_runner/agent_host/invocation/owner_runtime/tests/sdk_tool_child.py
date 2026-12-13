@@ -1,8 +1,10 @@
+import os
 import sys
 from pathlib import Path
 from uuid import UUID
 
 from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
+from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 
 
 def main() -> None:
@@ -13,6 +15,19 @@ def main() -> None:
             action = line.strip()
             if action == "identity":
                 reply = str(client.identity().agent)
+            elif action in {"list", "status", "last", "interrupt"}:
+                os.environ[OWNER_SDK_SOCKET_ENV] = str(client.path)
+                from meiva import agents
+
+                match action:
+                    case "list":
+                        reply = str([row.agent_id for row in agents.list_agents(limit=1).agents])
+                    case "status":
+                        reply = agents.get_status(42)
+                    case "last":
+                        reply = str(agents.get_last_message(42))
+                    case _:
+                        reply = str(agents.interrupt(42, "fixture reason"))
             elif action.startswith("workspace "):
                 _, name, session = action.split()
                 reply = client.read_workspace(name, UUID(session))

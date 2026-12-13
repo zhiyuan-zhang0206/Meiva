@@ -91,6 +91,44 @@ class ReadAgentDirectory(_Wire):
     limit: Annotated[int, Field(ge=1, le=200)] = 100
 
 
+class ReadAgentStatus(_Wire):
+    action: Literal["agent_status"] = "agent_status"
+    target: LegacyAgentAlias
+
+
+class ReadAgentLastMessage(_Wire):
+    action: Literal["agent_last_message"] = "agent_last_message"
+    target: LegacyAgentAlias
+
+
+class InterruptAgent(_Wire):
+    action: Literal["agent_interrupt"] = "agent_interrupt"
+    target: LegacyAgentAlias
+    message: Annotated[str, Field(min_length=1, pattern=r"\S")]
+    operation_key: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+
+
+type OwnerAgentCall = ReadAgentStatus | ReadAgentLastMessage | InterruptAgent
+
+
+class AgentStatusRead(_Wire):
+    result: Literal["agent_status"] = "agent_status"
+    status: Literal["running", "idling"]
+
+
+class AgentLastMessageRead(_Wire):
+    result: Literal["agent_last_message"] = "agent_last_message"
+    text: str | None
+
+
+class AgentInterruptResult(_Wire):
+    result: Literal["agent_interrupt"] = "agent_interrupt"
+    interrupted: bool
+
+
+type OwnerAgentResult = AgentStatusRead | AgentLastMessageRead | AgentInterruptResult
+
+
 class ReadScheduleDirectory(_Wire):
     action: Literal["read_schedules"] = "read_schedules"
 
@@ -170,6 +208,7 @@ type OwnerSDKRequest = (
     | OwnerSDKRead
     | ReadWorkspace
     | SpawnAgent
+    | OwnerAgentCall
 )
 type OwnerSDKResult = (
     CallerIdentity
@@ -179,6 +218,7 @@ type OwnerSDKResult = (
     | ScheduleDirectoryRead
     | WorkspaceRead
     | SpawnAccepted
+    | OwnerAgentResult
 )
 
 OWNER_SDK_REQUEST: TypeAdapter[OwnerSDKRequest] = TypeAdapter(
@@ -239,6 +279,26 @@ class OwnerSDKClient:
             raise OwnerSDKError("Node owner SDK returned another response")
         return response
 
+    def agent_status(self, target: int) -> Literal["running", "idling"]:
+        response = self._request(ReadAgentStatus(target=target))
+        if not isinstance(response, AgentStatusRead):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return response.status
+
+    def agent_last_message(self, target: int) -> str | None:
+        response = self._request(ReadAgentLastMessage(target=target))
+        if not isinstance(response, AgentLastMessageRead):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return response.text
+
+    def interrupt(self, target: int, message: str, *, operation_key: str | None = None) -> bool:
+        response = self._request(
+            InterruptAgent(target=target, message=message, operation_key=operation_key)
+        )
+        if not isinstance(response, AgentInterruptResult):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return response.interrupted
+
     def read_schedules(self) -> tuple[ScheduleReadFields, ...]:
         response = self._request(ReadScheduleDirectory())
         if not isinstance(response, ScheduleDirectoryRead):
@@ -261,11 +321,15 @@ class OwnerSDKClient:
         raw = request.model_dump_json().encode() + b"\n"
         if len(raw) > OWNER_SDK_FRAME_LIMIT:
             raise OwnerSDKError("Node owner SDK request is too large")
-        read = isinstance(request, (ReadAgentDirectory, ReadScheduleDirectory, ReadScheduleDetails))
+        read = isinstance(
+            request,
+            (ReadAgentDirectory, ReadScheduleDirectory, ReadScheduleDetails, ReadAgentLastMessage),
+        )
+        timeout = 20 if read or isinstance(request, InterruptAgent) else 6
         limit = OWNER_SDK_READ_LIMIT if read else OWNER_SDK_FRAME_LIMIT
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
-                channel.settimeout(20 if read else 6)
+                channel.settimeout(timeout)
                 channel.connect(str(self.path))
                 channel.sendall(raw)
                 with channel.makefile("rb") as response:

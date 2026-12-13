@@ -28,10 +28,14 @@ from base.agents.incarnation.owner_sdk import (
     OWNER_SDK_REQUEST,
     CallerIdentity,
     IdentifyCaller,
+    InterruptAgent,
+    OwnerAgentCall,
     OwnerSDKRead,
     OwnerSDKRefusal,
     OwnerSDKResult,
     ReadAgentDirectory,
+    ReadAgentLastMessage,
+    ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
     ReadWorkspace,
@@ -65,6 +69,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace impo
     read_pinned_workspace_file,
     workspace_read_scopes,
 )
+from services.agent_runner.agent_host.invocation.provider.owner_peer_mcp import PEER_TOOL_SUMMARIES
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerHarnessConfig,
     OwnerToolLaunch,
@@ -72,6 +77,7 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
 
 from .birth import ManagedBirthService
 from .machine_schedules import MachineScheduleHost
+from .peer.agent_calls import AgentPeerCalls
 
 _REQUEST_TIMEOUT = 3.0
 type MachineScheduleSender = Callable[[OccurrenceKey, UUID, str, int, str], bool]
@@ -154,7 +160,13 @@ class OwnerSDKServer:
         self._machine_sender = machine_sender
         self._directory = directory
         self._births: ManagedBirthService | None = None
+        self._peer_calls: AgentPeerCalls | None = None
         self._launched: dict[int, _Launch | ScheduleProcess] = {}
+
+    def register_peer_calls(self, service: AgentPeerCalls) -> None:
+        if self._peer_calls is not None:
+            raise RuntimeError("Agent peer calls are already registered")
+        self._peer_calls = service
 
     def register_managed_births(self, service: ManagedBirthService) -> None:
         if self._births is not None:
@@ -190,6 +202,17 @@ class OwnerSDKServer:
                 partial(self._approve_spawn, parent),
                 partial(births.permits_spawn, parent),
             )
+        peer_tools = tuple(
+            name
+            for name in PEER_TOOL_SUMMARIES
+            if _sdk_allowed(disabled, "agents." + name)
+            and (
+                self._directory is not None
+                if name == "list_agents"
+                else self._peer_calls is not None
+                and (self._aliases is not None or self._births is not None)
+            )
+        )
         owner_mcp = (
             owner_action_scopes(
                 self.interpreter,
@@ -197,6 +220,7 @@ class OwnerSDKServer:
                 self._approve_current_provider,
                 allow_send=may_send and self._delivery is not None,
                 allow_identity=may_identify,
+                peer_tools=peer_tools,
                 spawn_authority=spawn_authority,
             )
             if config.harness is Harness.ANTIGRAVITY
@@ -211,6 +235,7 @@ class OwnerSDKServer:
             may_spawn=spawn_authority is not None,
             may_identify=may_identify,
             may_send=may_send,
+            peer_tools=peer_tools,
         )
 
     @contextmanager
@@ -412,18 +437,49 @@ class OwnerSDKServer:
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         directory = self._directory
         capability = "agents" if isinstance(request, ReadAgentDirectory) else "schedules"
-        if (
-            not isinstance(launch, ScheduleProcess)
-            or directory is None
-            or (capability not in directory.capabilities(launch.owner, launch.slot))
-        ):
-            return OwnerSDKRefusal(reason="unauthorized")
-        await asyncio.to_thread(self._require_schedule_read, launch)
+        if isinstance(launch, ScheduleProcess):
+            if directory is None or capability not in directory.capabilities(
+                launch.owner, launch.slot
+            ):
+                return OwnerSDKRefusal(reason="unauthorized")
+            require = partial(self._require_schedule_read, launch)
+        else:
+            if not isinstance(request, ReadAgentDirectory) or not _sdk_allowed(
+                launch.disabled, "agents.list_agents"
+            ):
+                return OwnerSDKRefusal(reason="unauthorized")
+            require = partial(self._require_active, launch)
+        await asyncio.to_thread(require)
+        if directory is None:
+            return OwnerSDKRefusal(reason="cluster_unavailable")
         try:
             result = await directory.read(request)
         except (ClusterReadError, TimeoutError):
             return OwnerSDKRefusal(reason="cluster_unavailable")
-        await asyncio.to_thread(self._require_schedule_read, launch)
+        await asyncio.to_thread(require)
+        return result
+
+    async def _agent_call(
+        self, launch: _Launch | ScheduleProcess, request: OwnerAgentCall
+    ) -> OwnerSDKResult | OwnerSDKRefusal:
+        method = {
+            "agent_status": "agents.get_status",
+            "agent_last_message": "agents.get_last_message",
+            "agent_interrupt": "agents.interrupt",
+        }[request.action]
+        if not isinstance(launch, _Launch) or not _sdk_allowed(launch.disabled, method):
+            return OwnerSDKRefusal(reason="unauthorized")
+        await asyncio.to_thread(self._require_active, launch)
+        target = self._resolve_agent_number(request.target)
+        if target is None:
+            return OwnerSDKRefusal(reason="unknown_alias")
+        if self._peer_calls is None:
+            return OwnerSDKRefusal(reason="unavailable")
+        result = await self._peer_calls.call(
+            launch.turn.inbound.receipt.agent, target, request, launch.require_claim
+        )
+        if not isinstance(request, InterruptAgent):
+            await asyncio.to_thread(self._require_active, launch)
         return result
 
     def _schedule_target(self, launch: ScheduleProcess, alias: int) -> UUID | None:
@@ -546,12 +602,14 @@ class OwnerSDKServer:
                 request, (ReadAgentDirectory, ReadScheduleDirectory, ReadScheduleDetails)
             ):
                 return await self._read_directory(launch, request)
+            if isinstance(request, (ReadAgentStatus, ReadAgentLastMessage, InterruptAgent)):
+                return await self._agent_call(launch, request)
             return await asyncio.to_thread(self._dispatch, launch, peer, request)
         except (psutil.Error, RootClientError, PrincipalNotAuthorizedError, _UnverifiedCallerError):
             return OwnerSDKRefusal(reason="unauthorized")
         except (AgentNumberConflictError, OperationKeyConflictError):
             return OwnerSDKRefusal(reason="operation_conflict")
-        except (AgentFrozenError, NotCurrentOwnerError, Error, OSError, RuntimeError):
+        except (AgentFrozenError, NotCurrentOwnerError, Error, LookupError, OSError, RuntimeError):
             return OwnerSDKRefusal(reason="unavailable")
         except ValueError:
             return OwnerSDKRefusal(reason="invalid_request")

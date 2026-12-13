@@ -58,10 +58,6 @@ _log = logging.getLogger(__name__)
 _DISCONNECTED_GATEWAY = "http://127.0.0.1:1"
 _UNAVAILABLE_SDK = ("files", "mcps", "schedules", "ui", "understand")
 _LEGACY_SDK = (
-    "agents.get_last_message",
-    "agents.get_status",
-    "agents.interrupt",
-    "agents.list_agents",
     "agents.send_system_note",
     "agents.spawn",
     "agents.spawn_impl",
@@ -69,6 +65,13 @@ _LEGACY_SDK = (
     "self.compact",
     "self.set_label",
 )
+
+
+def _native_sdk_disable(
+    configured: tuple[str, ...], disabled: tuple[str, ...], *, isolated: bool
+) -> tuple[str, ...]:
+    result_reads = ("agents.get_last_message",) if isolated else ()
+    return (*configured, *result_reads, *disabled)
 
 
 class _GraphHooks:
@@ -334,7 +337,9 @@ def native_graphs(
                     "user_delivery_mode": delivery,
                     "eval_isolation": entry.eval_isolation,
                     "eval_network_allowlist": entry.eval_network_allowlist,
-                    "sdk_disable": (*disabled_sdk, *entry.sdk_disable),
+                    "sdk_disable": _native_sdk_disable(
+                        disabled_sdk, entry.sdk_disable, isolated=entry.eval_isolation
+                    ),
                     "reasoning_effort": entry.reasoning_effort or "",
                 },
                 default_reader=lambda _domain, field: boot.get_field(field),

@@ -127,14 +127,19 @@ def agent_message_peer_route(
     *,
     additional_receiver: Callable[[AgentMessagePacket], AgentMessagePacket] | None = None,
     additional_actions: frozenset[str] = frozenset(),
+    agent_call: tuple[str, Callable[[AgentMessagePacket], Awaitable[AgentMessagePacket]]]
+    | None = None,
 ) -> RouteHandler:
     async def handler(raw: bytes) -> tuple[int, bytes, str]:
         try:
             packet = _decode(raw)
-            receive = delivery.receive
-            if packet.envelope.action in additional_actions and additional_receiver is not None:
-                receive = additional_receiver
-            reply = await asyncio.to_thread(receive, packet)
+            if agent_call is not None and packet.envelope.action == agent_call[0]:
+                reply = await agent_call[1](packet)
+            else:
+                receive = delivery.receive
+                if packet.envelope.action in additional_actions and additional_receiver is not None:
+                    receive = additional_receiver
+                reply = await asyncio.to_thread(receive, packet)
             return 200, _encode(reply), _JSON
         except OperationKeyConflictError:
             return 409, b'{"error":"agent message operation key conflict"}', _JSON

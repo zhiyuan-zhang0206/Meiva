@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from collections.abc import Callable, Mapping
-from contextlib import AsyncExitStack, suppress
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
@@ -50,11 +50,12 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
+from . import cluster_read as signed_directory
 from .activity import OWNER_ACTIVITY_PATH, LocalOwnerActivity
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
-from .cluster_read import ClusterReadPeer, LocalClusterProjection, cluster_read_peer
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig, PeerConfig
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
+from .peer.agent_calls import AgentPeerCalls
 from .peer.cluster_read import CLUSTER_READ_PEER_PATH, MAX_CLUSTER_READ_REQUEST_BYTES
 from .peer.endpoint import peer_endpoint, resolve_peer_endpoint
 from .peer.listener import PeerRoute, serve_peer_listener
@@ -249,7 +250,14 @@ async def serve_owner(
     active.update(provisioned.local_agents)
     harness_configs = _harness_configs(process, home, provisioned)
     async with AsyncExitStack() as serving:
-        cluster_read = _local_cluster_projection(process, writes, provisioned)
+        cluster_read = signed_directory.local_cluster_projection(
+            config,
+            writes.node,
+            provisioned.aliases,
+            provisioned.local_agents,
+            euid=process.euid,
+            has_nonce=process.read_nonce is not None,
+        )
         peer = await _start_peer(
             serving,
             config.peer,
@@ -394,6 +402,7 @@ async def _run_live_services(
     activity: LocalOwnerActivity,
 ) -> None:
     config = process.config
+    peer = _register_agent_calls(process, writes, turns, delivery, sdk, peer)
     births = {
         entry.agent: entry.managed_birth
         for entry in config.agents
@@ -497,25 +506,6 @@ async def _run_live_services(
         outbox.stop()
 
 
-def _local_cluster_projection(
-    process: OwnerProcess, writes: OwnerLocalWrites, provisioned: ProvisionedNode
-) -> LocalClusterProjection | None:
-    config = process.config
-    if config.cluster_read is None:
-        return None
-    if provisioned.aliases is None or process.read_nonce is None:
-        raise ValueError("cluster reads require verified aliases and process randomness")
-    return LocalClusterProjection(
-        writes.node,
-        config.cluster_read,
-        provisioned.aliases,
-        config.agents,
-        frozenset(item.agent for item in (*config.agents, *config.routes)),
-        provisioned.local_agents,
-        process.euid,
-    )
-
-
 def _operator_relay(
     process: OwnerProcess,
     writes: OwnerLocalWrites,
@@ -569,9 +559,7 @@ def _start_peer_workers(
         _serve_peer_listener(peer, home, process.image, stop, poll_s=poll_s, operator=operator)
     )
     if peer.machine is not None and process.config.machine_schedules is not None:
-        _ = tasks.create_task(
-            _reconcile_machine_sends(peer.machine, peer.exchange, stop, poll_s=poll_s)
-        )
+        _ = tasks.create_task(peer.machine.reconcile_until_stop(peer.exchange, stop, poll_s=poll_s))
 
 
 async def _start_sdk(
@@ -695,8 +683,9 @@ class _PeerWorker:
     config: PeerConfig
     sign: Callable[[bytes], bytes]
     machine: MachineSchedulePeer | None
-    cluster_read: ClusterReadPeer | None = None
+    cluster_read: signed_directory.ClusterReadPeer | None = None
     status: LiveOwnerStatusPeer | None = None
+    agent_calls: AgentPeerCalls | None = None
 
 
 async def _start_peer(
@@ -709,7 +698,7 @@ async def _start_peer(
     grants: Mapping[str, MachineScheduleGrant],
     owner_uid: int,
     wake_outbox: Callable[[UUID], None],
-    cluster_read: LocalClusterProjection | None = None,
+    cluster_read: signed_directory.LocalClusterProjection | None = None,
     nonce: Callable[[], str] | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> _PeerWorker | None:
@@ -733,7 +722,7 @@ async def _start_peer(
     machine = None if not grants else MachineSchedulePeer(writes, signer.sign, grants)
     reads = None
     if cluster_read is not None and nonce is not None:
-        reads = cluster_read_peer(cluster_read, exchange, signer.sign, nonce)
+        reads = signed_directory.cluster_read_peer(cluster_read, exchange, signer.sign, nonce)
     status = None
     if nonce is not None and clock is not None:
         status = LiveOwnerStatusPeer(
@@ -757,10 +746,12 @@ async def _serve_peer_listener(
     poll_s: float,
     operator: OperatorRelay | None,
 ) -> None:
+    calls = peer.agent_calls
     handler = agent_message_peer_route(
         peer.delivery,
         additional_receiver=None if peer.machine is None else peer.machine.receive,
         additional_actions=frozenset({MACHINE_SUBMIT, MACHINE_LOOKUP}),
+        agent_call=None if calls is None else calls.peer_handler(),
     )
     routes = (
         PeerRoute(AGENT_MESSAGE_PEER_PATH, handler, MAX_AGENT_MESSAGE_PACKET_BYTES),
@@ -779,17 +770,21 @@ async def _serve_peer_listener(
     await serve_peer_listener(peer.config, home, image, stop, routes, poll_s=poll_s)
 
 
-async def _reconcile_machine_sends(
-    machine: MachineSchedulePeer,
-    exchange: AgentMessagePeerExchange,
-    stop: asyncio.Event,
-    *,
-    poll_s: float,
-) -> None:
-    while not stop.is_set():
-        await machine.reconcile_pending(exchange)
-        with suppress(TimeoutError):
-            _ = await asyncio.wait_for(stop.wait(), timeout=max(poll_s, 1.0))
+def _register_agent_calls(
+    process: OwnerProcess,
+    writes: OwnerLocalWrites,
+    turns: OwnerTurnExecutor,
+    delivery: AgentMessageDelivery | None,
+    sdk: OwnerSDKServer | None,
+    peer: _PeerWorker | None,
+) -> _PeerWorker | None:
+    if sdk is None or not process.config.enable_sdk or process.read_nonce is None:
+        return peer
+    agent_calls = AgentPeerCalls(
+        writes, turns, process.read_nonce, delivery, None if peer is None else peer.exchange
+    )
+    sdk.register_peer_calls(agent_calls)
+    return None if peer is None else replace(peer, agent_calls=agent_calls)
 
 
 def digest_local_token(token: str) -> str:

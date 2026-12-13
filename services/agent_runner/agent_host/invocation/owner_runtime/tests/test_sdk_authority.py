@@ -8,13 +8,24 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 from uuid import UUID
 
 import pytest
 
 from base.agents.inbox.owner_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.incarnation.owner_sdk import (
+    AgentDirectoryRead,
+    AgentDirectoryRow,
+    OwnerSDKRead,
+    OwnerSDKRefusal,
+    ReadAgentDirectory,
+)
 from base.api_contracts.agent_contract import Harness
-from base.cluster.authority.peer_contract.legacy_aliases import legacy_alias_payload
+from base.cluster.authority.peer_contract.legacy_aliases import (
+    legacy_alias_payload,
+    verify_legacy_aliases,
+)
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
@@ -28,6 +39,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import PeerContractError
+from base.daemon.schedules.occurrence import OccurrenceKey
 from base.db.sqlite.write import read_transaction
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
@@ -42,6 +54,9 @@ from services.agent_runner.agent_host.invocation.owner_runtime.owner_sdk import 
     OwnerSDKServer,
     owner_sdk_socket_path,
     serve_owner_sdk,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.peer.agent_calls import (
+    AgentPeerCalls,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.provision import provision
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
@@ -207,7 +222,7 @@ async def _tool_process(path: Path) -> AsyncGenerator[asyncio.subprocess.Process
         str(OTHER_AGENT),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
-        env={"PATH": os.defpath},
+        env={"PATH": os.defpath, "MEIVA_HOME": str(path.parent), "MEIVA_CONFIG_FETCH": "skip"},
     )
     try:
         yield process
@@ -361,3 +376,87 @@ def test_workspace_read_rejects_changed_bytes_and_symlink_components(tmp_path: P
         _ = read_pinned_workspace_file(
             tmp_path, PinnedWorkspaceRead(Path("alias/daily.txt"), digest)
         )
+
+
+class _AgentDirectory:
+    def capabilities(
+        self, owner: str | UUID, slot: OccurrenceKey
+    ) -> frozenset[Literal["agents", "schedules"]]:
+        assert owner is not None and slot.schedule_id
+        return frozenset()
+
+    async def read(self, request: OwnerSDKRead) -> AgentDirectoryRead | OwnerSDKRefusal:
+        assert isinstance(request, ReadAgentDirectory) and request.limit == 1
+        return AgentDirectoryRead(
+            agents=(
+                AgentDirectoryRow(
+                    agent_id=42,
+                    label="Fixture",
+                    status="running",
+                    spawner="user",
+                    machine="mini",
+                    last_active_at=datetime(2026, 12, 13, tzinfo=UTC),
+                    display_to_user=True,
+                ),
+            ),
+            next_cursor=None,
+        )
+
+
+async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_methods(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    entered: asyncio.Queue[OwnerTurnInput] = asyncio.Queue()
+
+    async def execute(request: OwnerTurnInput) -> OwnerTurnResult:
+        entered.put_nowait(request)
+        _ = await asyncio.Event().wait()
+        raise AssertionError("fixture provider unexpectedly completed")
+
+    turns = OwnerTurnExecutor(writes, execute, lambda: datetime(2026, 12, 13, tzinfo=UTC))
+    cut = "a" * 64
+    signed = legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
+    aliases = verify_legacy_aliases(
+        writes.read_membership_snapshot(), signed, KEYS["operator"].sign(signed), expected_cut=cut
+    )
+    processing = asyncio.create_task(turns.run_next(AGENT))
+    try:
+        claim = await asyncio.wait_for(entered.get(), 5)
+        async with AsyncExitStack() as lifetime:
+            path = owner_sdk_socket_path(home, lifetime)
+            sdk = OwnerSDKServer(
+                path,
+                Path(sys.executable),
+                os.getpid(),
+                writes,
+                None,
+                aliases=aliases,
+                directory=_AgentDirectory(),
+            )
+            sdk.register_peer_calls(AgentPeerCalls(writes, turns, lambda: "fixture-nonce"))
+            _ = await lifetime.enter_async_context(serve_owner_sdk(sdk, euid=os.geteuid()))
+            caller = await lifetime.enter_async_context(_tool_process(path))
+            await _reject_unauthorized(caller, b"list")
+            await _reject_unauthorized(caller, b"status")
+            configs = OwnerHarnessConfig(
+                Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+            )
+            with sdk.tools(claim, configs).register(caller.pid):
+                assert await _request(caller, b"list") == "[42]"
+                assert await _request(caller, b"status") == "running"
+                assert await _request(caller, b"last") == "None"
+            disabled = ("agents.get_last_message", "agents.interrupt")
+            scoped = sdk.tools(
+                claim, replace(configs, harness=Harness.ANTIGRAVITY, sdk_disable=disabled)
+            )
+            assert scoped.peer_tools == ("list_agents", "get_status")
+            with sdk.tools(claim, replace(configs, sdk_disable=disabled)).register(caller.pid):
+                assert await _request(caller, b"status") == "running"
+                await _reject_unauthorized(caller, b"last")
+                await _reject_unauthorized(caller, b"interrupt")
+    finally:
+        _ = processing.cancel()
+        with suppress(asyncio.CancelledError):
+            _ = await processing

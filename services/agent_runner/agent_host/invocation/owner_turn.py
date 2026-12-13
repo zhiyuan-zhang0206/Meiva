@@ -10,10 +10,12 @@ from uuid import UUID
 
 from loguru import logger
 
-from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
+from base.agents.inbox.owner_write import AgentFrozenError, InboundRequest, NotCurrentOwnerError
 from base.agents.inbox.sqlite_store import OwnerInboundFact, read_inbound_fact, read_inbound_facts
+from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.owner_local import (
     OwnerLocalWrites,
 )
@@ -23,6 +25,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     has_turn_schema,
     latest_completed,
     latest_turn,
+    latest_turn_with_reply,
     publication_key,
     read_by_publication,
     read_turn,
@@ -165,10 +168,63 @@ class OwnerTurnExecutor:
             if generation != record.generation or generation != state.placement.generation:
                 raise OwnerTurnGenerationMismatchError("owner turn belongs to another generation")
             record = record_cancel_request(conn, record)
+        self.signal_cancel(agent, record)
+        return record
+
+    def signal_cancel(self, agent: UUID, record: OwnerTurnRecord) -> None:
         execution = self._executions.get(agent)
         if execution is not None:
             execution.signal_cancel(record)
-        return record
+
+    def interrupt_with_reason(
+        self, request: InboundRequest, *, selected: int | None, authorize: OwnerScopeCheck
+    ) -> tuple[bool, OwnerTurnRecord | None]:
+        with self.writes.local_turn_transaction(request.agent, write=True, authorize=authorize) as (
+            conn,
+            state,
+        ):
+            accepted = self.writes.stage_inbound(conn, request, target=request.agent)
+            inbox_id = accepted.receipt.inbox_id
+            if accepted.inserted:
+                current = latest_turn(conn) if has_turn_schema(conn) else None
+                stopped = None
+                if (
+                    current is not None
+                    and current.status is OwnerTurnStatus.RUNNING
+                    and (current.inbox_id, current.generation)
+                    == (selected, state.placement.generation)
+                ):
+                    _validate_claim(
+                        conn, request.agent, current, current_generation=request.routed_generation
+                    )
+                    stopped = record_cancel_request(conn, current)
+                _ = conn.execute("""
+                    CREATE TABLE IF NOT EXISTS owner_interrupt_results (
+                        reason_inbox_id INTEGER PRIMARY KEY REFERENCES owner_inbox(id),
+                        stopped_inbox_id INTEGER REFERENCES owner_turns(inbox_id)
+                    ) STRICT
+                    """)
+                _ = conn.execute(
+                    "INSERT INTO owner_interrupt_results VALUES (?, ?)",
+                    (inbox_id, None if stopped is None else stopped.inbox_id),
+                )
+                result = stopped is not None
+            else:
+                prior = object_of(
+                    conn.execute(
+                        "SELECT stopped_inbox_id FROM owner_interrupt_results WHERE reason_inbox_id = ?",
+                        (inbox_id,),
+                    ).fetchone
+                )
+                match prior:
+                    case (None,):
+                        result, stopped = False, None
+                    case (int() as stopped_inbox_id,):
+                        result, stopped = True, read_turn(conn, stopped_inbox_id)
+                    case _:
+                        raise ValueError("owner interrupt receipt has no original outcome")
+        self.writes.waker.wake(request.agent)
+        return result, stopped
 
     def recover(self, agent: UUID) -> OwnerTurnRecord | None:
         if self.is_drained(agent):
@@ -243,6 +299,27 @@ class OwnerTurnExecutor:
 
     async def read_reply(self, agent: UUID, inbox_id: int) -> str | None:
         return await self._reply(agent, self.read(agent, inbox_id))
+
+    async def read_latest_reply(self, agent: UUID, *, authorize: OwnerScopeCheck) -> str | None:
+        def snapshot() -> tuple[OwnerTurnRecord | None, str | None]:
+            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+                conn,
+                state,
+            ):
+                record = latest_turn_with_reply(conn) if has_turn_schema(conn) else None
+                if record is not None:
+                    _validate_claim(
+                        conn, agent, record, current_generation=state.placement.generation
+                    )
+                    return record, None
+                return None, read_latest_prior_reply(conn, agent, state.placement.generation)
+
+        record, prior = await asyncio.to_thread(snapshot)
+        if record is None:
+            return prior
+        reply = await self._reply(agent, record)
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize):
+            return reply or None
 
     def read_page(
         self,

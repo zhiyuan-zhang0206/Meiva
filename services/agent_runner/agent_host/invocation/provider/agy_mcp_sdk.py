@@ -6,6 +6,7 @@ from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 from base.lm.harness.session.acp.transport import StdioMcpServer, StdioMcpToolScope
 
+from .owner_peer_mcp import PEER_TOOL_SUMMARIES, peer_tool_arguments, valid_peer_tool
 from .owner_sdk_mcp import (
     OWNER_MCP_MODULE,
     OWNER_MCP_SERVER_NAME,
@@ -24,12 +25,19 @@ def owner_action_scopes(
     *,
     allow_send: bool,
     allow_identity: bool = True,
+    peer_tools: tuple[str, ...] = (),
     spawn_authority: tuple[Callable[[int, str], bool], Callable[[SpawnAgent], bool]] | None = None,
 ) -> tuple[StdioMcpToolScope, ...]:
     server = StdioMcpServer(
         name=OWNER_MCP_SERVER_NAME,
         command=python,
-        args=("-I", "-m", OWNER_MCP_MODULE, *((OWNER_SPAWN_ARGUMENT,) if spawn_authority else ())),
+        args=(
+            "-I",
+            "-m",
+            OWNER_MCP_MODULE,
+            *((OWNER_SPAWN_ARGUMENT,) if spawn_authority else ()),
+            *peer_tool_arguments(peer_tools),
+        ),
         env=((OWNER_SDK_SOCKET_ENV, str(socket)),),
     )
     summaries = dict(OWNER_TOOL_SUMMARIES)
@@ -64,6 +72,16 @@ def owner_action_scopes(
                 partial(_valid_spawn, permits_spawn),
             )
         )
+    operations.extend(
+        StdioMcpToolScope(
+            server,
+            f"mcp_{server.name}_{name}",
+            (("toolSummary", PEER_TOOL_SUMMARIES[name]),),
+            authorize,
+            partial(valid_peer_tool, name),
+        )
+        for name in peer_tools
+    )
     return tuple(operations)
 
 

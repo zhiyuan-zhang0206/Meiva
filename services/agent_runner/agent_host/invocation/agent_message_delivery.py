@@ -147,7 +147,7 @@ class AgentMessageDelivery:
         origin = packet.envelope
         request = inbound.inbound(OriginPrincipal(f"agent:{parse_agent_uuid(origin.agent)}"))
         target = request.agent
-        self._observe_origin(packet, request.principal, target)
+        self.authenticate_origin(packet, request.principal, target, action=INBOX_ACCEPT)
         trust, route, chain = self.writes.read_route_snapshot(target)
         if route.generation > inbound.routed_generation:
             return signed_message_packet(
@@ -280,31 +280,43 @@ class AgentMessageDelivery:
             body=reply.body,
         )
 
-    def _observe_origin(
-        self, packet: AgentMessagePacket, principal: OriginPrincipal, target: UUID
+    def authenticate_origin(
+        self, packet: AgentMessagePacket, principal: OriginPrincipal, target: UUID, *, action: str
+    ) -> None:
+        with self.writes.node.commit_gate:
+            self.authenticate_origin_at_gate(
+                self._trust(), packet, principal, target, action=action
+            )
+
+    def authenticate_origin_at_gate(
+        self,
+        trust: ClusterTrust,
+        packet: AgentMessagePacket,
+        principal: OriginPrincipal,
+        target: UUID,
+        *,
+        action: str,
     ) -> None:
         origin = packet.envelope
-        with self.writes.node.commit_gate:
-            trust = self._trust()
-            _ = authenticate_peer(
-                trust,
-                origin,
-                audience_node=self.writes.node.local_node,
-                action=INBOX_ACCEPT,
-                body=packet.body,
-            )
-            held = self._known_placement(origin.agent)
-            offered = verify_placement_chain(trust, held=held, chain=packet.placement)
-            if offered.generation < held.generation or (offered.generation, offered.owner_node) != (
-                origin.generation,
-                origin.sender_node,
-            ):
-                raise PeerContractError("signed agent origin does not hold the current generation")
-            if not self.writes.admit_inbound(principal, target):
-                raise PrincipalNotAuthorizedError(principal.value)
-            if offered.generation > held.generation:
-                _ = self._read_authority(target)
-                self._commit_observation(trust, origin.agent, packet)
+        _ = authenticate_peer(
+            trust,
+            origin,
+            audience_node=self.writes.node.local_node,
+            action=action,
+            body=packet.body,
+        )
+        held = self._known_placement(origin.agent)
+        offered = verify_placement_chain(trust, held=held, chain=packet.placement)
+        if offered.generation < held.generation or (offered.generation, offered.owner_node) != (
+            origin.generation,
+            origin.sender_node,
+        ):
+            raise PeerContractError("signed agent origin does not hold the current generation")
+        if not self.writes.admit_inbound(principal, target):
+            raise PrincipalNotAuthorizedError(principal.value)
+        if offered.generation > held.generation:
+            _ = self._read_authority(target)
+            self._commit_observation(trust, origin.agent, packet)
 
     def _observe_redirect(
         self, message: AgentMessage, attempt: AgentMessagePacket, reply: AgentMessagePacket
