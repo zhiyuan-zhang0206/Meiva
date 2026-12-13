@@ -126,6 +126,48 @@ describe("live Chat transport", () => {
     }));
   });
 
+  it("carries the reply and original href on every file window for only the current Agent", async () => {
+    const scoped = { ...live, capabilities: { ...live.capabilities, workspace_files: true } };
+    const other = { ...scoped, agent: "018f4a49-52fd-7afd-8291-c1e0ec45a122", alias: "43", node: "node-y" };
+    const source = `owner-prior:${live.agent}:${"b".repeat(64)}`;
+    const href = "file:///tmp/%E6%8A%A5%E5%91%8A%20draft.md#L2";
+    const forbidden = "/Users/other/.meiva/workspaces/43/report.md";
+    const version = "a".repeat(64);
+    const { client, fetch } = await connected((path) => {
+      if (path === rosterPath) return Promise.resolve(Response.json({ agents: [scoped, other] }));
+      const url = new URL(path, "http://gateway");
+      if (url.searchParams.get("path") === forbidden) {
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }
+      if (url.pathname.endsWith("/content")) {
+        return Promise.resolve(Response.json({
+          root: { kind: "machine", path: "/", agent_id: null }, name: "draft.md", path: "/tmp/draft.md",
+          extension: ".md", content: "ab", binary: false, size: 2, modified_at: "2026-12-13T10:00:00Z",
+        }));
+      }
+      const first = url.searchParams.get("offset") === "0";
+      return Promise.resolve(Response.json({
+        content_base64: first ? "YQ==" : "Yg==", size: 2, content_type: "text/plain",
+        next_offset: first ? 1 : null, version,
+      }));
+    });
+    const [row] = await client.roster(signalled);
+    const workspace = client.workspace(row);
+    expect(await workspace.content(href, signalled, source)).toMatchObject({ root: { kind: "machine" }, content: "ab" });
+    expect(await (await workspace.file(href, signalled, source)).text()).toBe("ab");
+    await expect(workspace.content(forbidden, signalled, source)).rejects.toMatchObject({ status: 404 });
+    expect(await workspace.content(href, signalled).catch((error: unknown) => String(error))).toMatch("Invalid workspace file");
+    expect(fetch.mock.calls.slice(2).map(([path]) => {
+      const url = new URL(path, "http://gateway");
+      expect(url.pathname).toContain(`/api/node/agents/${live.agent}/files/`);
+      expect(url.searchParams.get("generation")).toBe("3");
+      return ["path", "source_item_id", "offset", "version"].map((name) => url.searchParams.get(name));
+    })).toEqual([
+      [href, source, null, null], [href, source, "0", null], [href, source, "1", version],
+      [forbidden, source, null, null], [href, null, null, null],
+    ]);
+  });
+
   it("keeps earlier completed messages on the terminal page outside the inbox cursor", async () => {
     const prior = [
       { id: "a".repeat(64), role: "user", content: "An earlier question", created_at: "2026-01-15T08:00:00Z" },

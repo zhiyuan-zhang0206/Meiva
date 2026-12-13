@@ -1,7 +1,9 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import type { WorkspaceFileResponse } from "@/lib/contracts/types";
+import { deferred } from "@/test-support/deferred";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
 import { WorkspaceFileView } from "./workspace-file-view";
@@ -95,6 +97,37 @@ describe("WorkspaceFileView", () => {
       expect(screen.getByRole("heading", { name: "Specification" })).toBeTruthy();
     });
     expect(screen.getByText("Important")).toBeTruthy();
+  });
+
+  it("isolates an incoming reply file whose request settles after the Agent switches", async () => {
+    const first = deferred<WorkspaceFileResponse>();
+    const latter = deferred<WorkspaceFileResponse>();
+    const firstRead = vi.fn((_path: string, _signal: AbortSignal, _source?: string) => first.promise);
+    const latterRead = vi.fn((_path: string, _signal: AbortSignal, _source?: string) => latter.promise);
+    const resource = "file:///tmp/shared%20name.md#real-heading";
+    const fixture = {
+      root: { kind: "machine", path: "/", agent_id: null },
+      path: "/tmp/shared name.md", name: "shared name.md", extension: ".md", size: 12,
+      modified_at: "2026-12-13T00:00:00Z", binary: false,
+    } as const;
+    const show = (scope: string, sourceItemId: string, content: typeof firstRead) => (
+      <WorkspaceFileView key={scope}
+        target={{ path: resource, sourceItemId, anchor: "real-heading" }}
+        operator={{ scope, workspace: { list: vi.fn(), file: vi.fn(), content }, choose: vi.fn() }} />
+    );
+    const view = renderWithBrowser(show("agent-a:node-a:3", "old-reply", firstRead), { wrapper: TestWrapper });
+    const firstSignal = firstRead.mock.calls[0][1];
+    expect(firstRead.mock.calls[0][2]).toBe("old-reply");
+    view.rerender(show("agent-b:node-b:1", "current-reply", latterRead));
+    expect(firstSignal.aborted).toBe(true);
+    expect(latterRead.mock.calls[0][2]).toBe("current-reply");
+    act(() => { latter.resolve({ ...fixture, content: "# Real heading" }); });
+    expect((await screen.findByRole("heading", { name: "Real heading" })).id).toBe("real-heading");
+    await act(async () => {
+      first.resolve({ ...fixture, content: "# Prior Agent body" });
+      await first.promise;
+    });
+    expect(screen.queryByText("Prior Agent body")).toBeNull();
   });
 
   it("shows only the content spinner while loading, with no bar or refresh of its own", () => {

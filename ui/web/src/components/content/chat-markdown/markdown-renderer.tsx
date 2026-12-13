@@ -167,6 +167,7 @@ interface OperatorImages {
   scope: string;
   workspace?: OwnerWorkspace;
   base: string;
+  replyReference?: boolean;
 }
 
 function OperatorImage({ src, alt, operator }: { src: string; alt?: string; operator: OperatorImages }) {
@@ -194,8 +195,9 @@ const createDefaultComponents = (onOpenFile: (path: string, lineRange?: string) 
   pre: ({ node: _node, children }) => <>{children}</>,
   a: ({ node: _node, href, children, ...props }) => {
     const external = /^https?:/i.test(href ?? "");
-    const fileMatch = href ? isFilePath(href) : null;
+    const fileMatch = href ? isFilePath(href, { replyReference: operator?.replyReference }) : null;
     const isFile = Boolean(fileMatch?.isPath);
+    if (operator?.replyReference && !isFile && /^file:\/\//i.test(href ?? "")) return <span>{children}</span>;
     if (isFile && fileMatch) {
       if (operator && !operator.workspace) return <span>{children}</span>;
       return (
@@ -204,10 +206,11 @@ const createDefaultComponents = (onOpenFile: (path: string, lineRange?: string) 
           href={operator ? "#workspace-file-view" : href}
           data-testid="file-path-link"
           onClick={(e) => {
-            if (!operator && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)) return;
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
             e.preventDefault();
-            const path = operator ? ownerResourcePath(operator.base, fileMatch.path) : fileMatch.path;
-            if (path !== null) onOpenFile(path, fileMatch.lineRange);
+            const path = operator?.replyReference ? href :
+              operator ? ownerResourcePath(operator.base, fileMatch.path) : fileMatch.path;
+            if (path) onOpenFile(path, fileMatch.lineRange);
           }}
           className={cn("cursor-pointer", props.className)}
         >

@@ -71,12 +71,14 @@ export function LiveChat({ children, client, getJournal }: {
           })
           : undefined,
         workspace, attachmentUploads, readAttachment,
-        workspaceFile: fileScope === undefined ? undefined : files.get(fileScope),
-        openWorkspaceFile: workspace === undefined || fileScope === undefined ? undefined : (path, lineRange) => {
+        workspaceFile: workspace === undefined || fileScope === undefined ? undefined : files.get(fileScope),
+        openWorkspaceFile: workspace === undefined || fileScope === undefined ? undefined : (path, lineRange, sourceItemId) => {
+          if (useStore.getState().activeId !== selected) return;
+          const anchor = path !== undefined && sourceItemId !== undefined && lineRange === undefined ? fileAnchor(path) : undefined;
           setFiles((current) => {
             const next = new Map(current);
             if (path === undefined) next.delete(fileScope);
-            else next.set(fileScope, { path, lineRange });
+            else next.set(fileScope, { path, lineRange, sourceItemId, anchor });
             return next;
           });
         },
@@ -86,4 +88,14 @@ export function LiveChat({ children, client, getJournal }: {
       {children}
     </LiveChatViewProvider>
   );
+}
+
+function fileAnchor(path: string): string | undefined {
+  const separator = path.indexOf("#");
+  if (separator === -1) return undefined;
+  try {
+    return decodeURIComponent(path.slice(separator + 1)) || undefined;
+  } catch {
+    return undefined;
+  }
 }

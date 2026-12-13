@@ -63,6 +63,48 @@ describe("ChatMarkdown", () => {
       useWorkspaceFileStore.setState({ activeFile: null, tabs: {}, recent: [] });
     }
   });
+  it("opens one reply-authored file in place with its original href and line range", () => {
+    const onOpenFile = vi.fn();
+    const workspace = { list: vi.fn(), content: vi.fn(), file: vi.fn() };
+    const href = "file:///tmp/%E6%8A%A5%E5%91%8A%20draft.md#L2-L4";
+    renderMarkdown(
+      <ChatMarkdown
+        content={`[File](${href}) [Readme](README) [Website](https://example.com/docs.md) [Remote file](file://another-host/tmp/report.md)`}
+        onOpenFile={onOpenFile}
+        operatorImages={{ workspace, scope: "agent:node:1", base: "", replyReference: true }}
+      />,
+    );
+    const file = screen.getByRole("link", { name: "File" });
+    expect(file.getAttribute("href")).toBe("#workspace-file-view");
+    expect(fireEvent.click(file, { button: 0, ctrlKey: true })).toBe(true);
+    expect(fireEvent.click(file, { button: 0, metaKey: true })).toBe(true);
+    expect(onOpenFile).not.toHaveBeenCalled();
+    expect(fireEvent.click(file, { button: 0 })).toBe(false);
+    expect(onOpenFile).toHaveBeenLastCalledWith(href, "2-4");
+    fireEvent.click(screen.getByRole("link", { name: "Readme" }));
+    expect(onOpenFile).toHaveBeenLastCalledWith("README", undefined);
+    const website = screen.getByRole("link", { name: "Website" });
+    expect(website.getAttribute("target")).toBe("_blank");
+    expect(website.getAttribute("href")).toBe("https://example.com/docs.md");
+    expect(screen.queryByRole("link", { name: "Remote file" })).toBeNull();
+    expect(onOpenFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves unauthorized reply file references inert while retaining ordinary URLs", () => {
+    const onOpenFile = vi.fn();
+    renderMarkdown(
+      <ChatMarkdown
+        content="[Draft file](./notes.md) [Website](https://example.com)"
+        onOpenFile={onOpenFile}
+        operatorImages={{ scope: "no-current-grant", base: "", replyReference: true }}
+      />,
+    );
+    expect(screen.getByText("Draft file")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Draft file" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Website" })).toBeTruthy();
+    expect(onOpenFile).not.toHaveBeenCalled();
+  });
+
   it("leaves an explicit document resolver in control of image references", () => {
     const { container } = renderMarkdown(<ChatMarkdown content="![resolved](plot.png)" resolveUrl={() => "/api/agents/1/to-user/resource?file=plot.png"} />);
     expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/agents/1/to-user/resource?file=plot.png");

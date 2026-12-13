@@ -25,7 +25,7 @@ import { isOngoingPath, useWorkspaceFileStore, type WorkspaceFileTarget } from "
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { API_BASE } from "@/lib/transport/api-base";
-import { useApi } from "@/lib/transport/transport-context";
+import { useApi, type LiveWorkspaceFile } from "@/lib/transport/transport-context";
 import { useOwnerFileSave, useOwnerFileUrl } from "@/lib/context/owner-file-url";
 import type { OwnerWorkspace } from "@/lib/transport/frozen-chat/live";
 
@@ -81,7 +81,7 @@ const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
 
 type WorkspaceFileViewProps =
   | { agentId: number; target: WorkspaceFileTarget; operator?: undefined }
-  | { agentId?: undefined; target: Pick<WorkspaceFileTarget, "path" | "lineRange">;
+  | { agentId?: undefined; target: LiveWorkspaceFile;
       operator: { workspace: OwnerWorkspace; scope: string; choose: (file: string, lineRange?: string) => void } };
 
 // meiva:note
@@ -103,18 +103,27 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
   const requestPath = hosted ? resolveWorkspaceFile(target.path, target.machineAgentId ?? agentId,
     { preserveExplicit: isOngoingPath(target, agentId) }).requestPath : target.path;
 
-  const { data, error, isLoading, refetch } = useQuery({
-    queryKey: ["workspace-file", operator?.scope ?? ownerAgentId, requestPath],
+  const sourceItemId = operator === undefined ? undefined : target.sourceItemId;
+  const fileKey = ["workspace-file", operator?.scope ?? ownerAgentId, requestPath];
+  const query = useQuery({
+    queryKey: sourceItemId === undefined ? fileKey : [...fileKey, sourceItemId],
     queryFn: ({ signal }) => {
-      if (operator) return operator.workspace.content(requestPath, signal);
+      if (operator) return operator.workspace.content(requestPath, signal, sourceItemId);
       if (ownerAgentId === null) throw new Error("Missing workspace scope.");
       return client.getWorkspaceFile(ownerAgentId, requestPath, signal);
     },
     refetchInterval: (query) => (query.state.data?.binary === true ? false : FILE_REFRESH_MS),
+    refetchOnMount: sourceItemId === undefined ? true : "always",
   });
+  const { error, refetch } = query;
+  const checkPending = sourceItemId !== undefined && !query.isFetchedAfterMount && query.isFetching;
+  const isLoading = query.isLoading || checkPending;
+  const data = checkPending || (sourceItemId !== undefined && error !== null) ? undefined : query.data;
 
   const parsedRange = useMemo(() => parseLineRange(target.lineRange), [target.lineRange]);
   const firstHighlightedLineRef = useRef<HTMLDivElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  const namedAnchor = operator === undefined ? undefined : target.anchor;
 
   // meiva:note
   // The highlighted lines are brought into view once, when the file first arrives: the periodic
@@ -123,11 +132,13 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
   const hasData = data !== undefined;
   useEffect(() => {
     if (scrolledToRange.current || !hasData) return;
-    if (parsedRange && firstHighlightedLineRef.current) {
-      scrolledToRange.current = true;
-      firstHighlightedLineRef.current.scrollIntoView({ block: "center", behavior: "smooth" });
-    }
-  }, [parsedRange, hasData]);
+    const anchor = namedAnchor && sectionRef.current ?
+      [...sectionRef.current.querySelectorAll("[id]")].find((element) => element.id === namedAnchor) : undefined;
+    const focus = parsedRange ? firstHighlightedLineRef.current : anchor;
+    if (!focus) return;
+    scrolledToRange.current = true;
+    focus.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [parsedRange, namedAnchor, hasData]);
 
   const fallbackName = requestPath.split("/").pop() ?? requestPath;
   const fallbackDot = fallbackName.lastIndexOf(".");
@@ -140,8 +151,9 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
   const isPdf = ext === ".pdf";
   const binary = data?.binary === true || isImage || isVideo || isAudio || isPdf;
   const [download, setDownload] = useState(false);
-  const preview = useOwnerFileUrl(operator?.scope ?? "", `${requestPath}:${data?.modified_at ?? ""}`,
-    operator && data && (binary || download) ? (signal) => operator.workspace.file(requestPath, signal) : undefined);
+  const preview = useOwnerFileUrl(operator?.scope ?? "", JSON.stringify([requestPath, sourceItemId, data?.modified_at]),
+    operator && data && (binary || download) ?
+      (signal) => operator.workspace.file(requestPath, signal, sourceItemId) : undefined);
   const save = useOwnerFileSave(preview.url);
   function requestDownload() {
     save.wait();
@@ -155,6 +167,7 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
 
   return (
     <section
+      ref={sectionRef}
       id={operator ? "workspace-file-view" : undefined}
       data-testid="workspace-file-view"
       className={cn(FLEX, MIN_H_0, FLEX_COL, FLEX_1)}
@@ -182,14 +195,14 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
           <div className="p-6 text-center text-sm">
             {preview.error ? <InlineError>{errText(preview.error)}</InlineError> : <Spinner className="size-4" label={t("loading")} />}
           </div>
-        ) : isMarkdown && !data.binary ? (
+        ) : isMarkdown && !data.binary && (sourceItemId === undefined || parsedRange === null) ? (
           <div className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
             <ChatMarkdown
               content={data.content}
               resolveImageUrl={operator ? undefined : (src) =>
                 markdownImageUrl(resolveWorkspaceReference(target.path, src), ownerAgentId, API_BASE)
               }
-              operatorImages={operator ? { scope: operator.scope, workspace: operator.workspace, base: requestPath } : undefined}
+              operatorImages={operator ? { scope: operator.scope, workspace: operator.workspace, base: data.path } : undefined}
               onOpenFile={(nextPath, nextLines) => {
                 const path = operator ? nextPath : resolveWorkspaceReference(target.path, nextPath);
                 if (operator) operator.choose(path, nextLines);

@@ -164,7 +164,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
       {inspecting ? <CurrentInspector metadata={metadata} /> : showFiles ? (
         <div className={cn(MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
           {showTree && <OwnerFileTree workspace={workspace} scope={operatorScope} selected={currentPath} choose={openWorkspace} />}
-          {currentFile !== undefined && <WorkspaceFileView key={`${operatorScope}:${currentFile.path}`}
+          {currentFile !== undefined && <WorkspaceFileView key={JSON.stringify([operatorScope, currentFile.path, currentFile.lineRange, currentFile.sourceItemId])}
             target={currentFile}
             operator={{ workspace, scope: operatorScope, choose: openWorkspace }} />}
         </div>

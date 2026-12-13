@@ -217,6 +217,7 @@ export function HomePageView(props: HomePageProps) {
     else setMobileContextOpen(true);
   }, [isLarge, contextPanel]);
   const workspaceFile = current?.workspaceFile;
+  const inspecting = currentInspecting && workspaceFile === undefined;
   const lastWorkspaceFile = useRef<typeof workspaceFile>(undefined);
   useEffect(() => {
     if (workspaceFile !== undefined && workspaceFile !== lastWorkspaceFile.current) openContext();
@@ -326,9 +327,12 @@ export function HomePageView(props: HomePageProps) {
         onClose={dismissContext}
         onOpenSidebar={maximizeContext && sidebar.collapsed ? () => sidebar.setCollapsed(false) : undefined}
         ongoing={currentOngoing}
-        inspecting={currentInspecting}
+        inspecting={inspecting}
         onDocument={(ongoing) => setCurrentChoice(ongoing, false)}
-        onInspect={() => setCurrentChoice(currentOngoing, !currentInspecting)}
+        onInspect={() => {
+          current.openWorkspaceFile?.(undefined);
+          setCurrentChoice(currentOngoing, !inspecting);
+        }}
       />
     </ErrorBoundary>
   ) : showContext && activeId !== null ? (

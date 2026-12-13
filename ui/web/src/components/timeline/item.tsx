@@ -537,8 +537,13 @@ export const ItemView = memo(function ItemView({
   streaming: boolean;
 }) {
   const t = useTranslations("timeline");
-  const current = useLiveChatView()?.continuation;
-  const liveWorkspace = item.item_id.startsWith(`owner-live:${current?.agent}:${current?.generation}:`) ? current : undefined;
+  const liveChat = useLiveChatView();
+  const current = liveChat?.continuation;
+  const replySource = current && !item.partial && (
+    item.item_id.startsWith(`owner-prior:${current.agent}:`) ||
+    (item.item_id.startsWith(`owner-live:${current.agent}:`) && item.item_id.endsWith(":1"))
+  ) ? item.item_id : undefined;
+  const openReplyFile = replySource ? current?.openWorkspaceFile : undefined;
   const unavailableAttachment = item.frozenChat?.attachmentUnavailable
     ? <p className="text-xs text-muted-foreground">{t("frozenAttachmentUnavailable")}</p>
     : null;
@@ -620,9 +625,13 @@ export const ItemView = memo(function ItemView({
       return (
         <TimelineItemImageBatch>
           <div ref={bodyRef}>
-            <ChatMarkdown content={markdownPayload} onOpenFile={liveWorkspace?.openWorkspaceFile}
-              operatorImages={liveWorkspace ? {
-                scope: `${liveWorkspace.agent}:${liveWorkspace.generation}`, workspace: liveWorkspace.workspace, base: "",
+            <ChatMarkdown content={markdownPayload}
+              onOpenFile={openReplyFile && replySource ?
+                (href, lineRange) => openReplyFile(href, lineRange, replySource) : undefined}
+              operatorImages={liveChat ? {
+                scope: `${current?.agent}:${current?.inspector?.node}:${current?.generation}`,
+                workspace: openReplyFile ? current?.workspace : undefined,
+                base: "", replyReference: true,
               } : undefined} />
             {unavailableAttachment}
           </div>

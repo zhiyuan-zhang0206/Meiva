@@ -85,13 +85,17 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         list: async (path, signal) => readWorkspaceList(await scopedFileRequest(row, "workspace_files")(
           "files/list", signal, undefined, new URLSearchParams(path ? { path } : {}),
         )),
-        content: async (path, signal) => readWorkspaceFile(await scopedFileRequest(row, "workspace_files")(
-          "files/content", signal, undefined, new URLSearchParams({ path }),
-        )),
-        file: (path, signal) => {
+        content: async (path, signal, sourceItemId) => readWorkspaceFile(await scopedFileRequest(row, "workspace_files")(
+          "files/content", signal, undefined, fileQuery(path, sourceItemId),
+        ), sourceItemId !== undefined),
+        file: (path, signal, sourceItemId) => {
           const scoped = scopedFileRequest(row, "workspace_files");
-          return ownerFileBlob((offset, version) => scoped("files/raw", signal, undefined,
-            new URLSearchParams({ path, offset: String(offset), ...(version === undefined ? {} : { version }) })));
+          return ownerFileBlob((offset, version) => {
+            const query = fileQuery(path, sourceItemId);
+            query.set("offset", String(offset));
+            if (version !== undefined) query.set("version", version);
+            return scoped("files/raw", signal, undefined, query);
+          });
         },
       };
     },
@@ -235,6 +239,12 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       return readLiveCancellation(reply, current, inbox);
     },
   };
+}
+
+function fileQuery(path: string, sourceItemId?: string): URLSearchParams {
+  const query = new URLSearchParams({ path });
+  if (sourceItemId !== undefined) query.set("source_item_id", sourceItemId);
+  return query;
 }
 
 export type LiveChatClient = ReturnType<typeof createLiveChatClient>;

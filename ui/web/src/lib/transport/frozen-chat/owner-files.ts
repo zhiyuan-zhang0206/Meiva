@@ -16,8 +16,8 @@ export interface ChatAttachment {
 
 export interface OwnerWorkspace {
   list(path: string | undefined, signal: AbortSignal): Promise<WorkspaceDirListing>;
-  content(path: string, signal: AbortSignal): Promise<WorkspaceFileResponse>;
-  file(path: string, signal: AbortSignal): Promise<Blob>;
+  content(path: string, signal: AbortSignal, sourceItemId?: string): Promise<WorkspaceFileResponse>;
+  file(path: string, signal: AbortSignal, sourceItemId?: string): Promise<Blob>;
 }
 
 export interface OwnerAttachmentUpload {
@@ -100,8 +100,15 @@ export function readWorkspaceList(value: unknown): WorkspaceDirListing {
   return { root: value.root, path: value.path, parent: value.parent, truncated: value.truncated, entries: value.entries };
 }
 
-export function readWorkspaceFile(value: unknown): WorkspaceFileResponse {
-  if (!object(value) || !root(value.root) || typeof value.name !== "string" || typeof value.path !== "string" ||
+function referencedFileRoot(value: unknown): value is WorkspaceFileResponse["root"] {
+  return object(value) && typeof value.path === "string" &&
+    ((value.kind === "machine" || value.kind === "home") && value.agent_id === null ||
+      value.kind === "workspace" && (value.agent_id === null ||
+        typeof value.agent_id === "number" && Number.isSafeInteger(value.agent_id) && value.agent_id > 0));
+}
+
+export function readWorkspaceFile(value: unknown, referenced = false): WorkspaceFileResponse {
+  if (!object(value) || !referencedFileRoot(value.root) || (!referenced && !root(value.root)) || typeof value.name !== "string" || typeof value.path !== "string" ||
       typeof value.extension !== "string" || typeof value.content !== "string" || typeof value.binary !== "boolean" ||
       typeof value.size !== "number" || !date(value.modified_at)) throw new Error("Invalid workspace file.");
   return { root: value.root, name: value.name, path: value.path, extension: value.extension, content: value.content,
