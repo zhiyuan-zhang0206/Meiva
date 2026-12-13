@@ -1,13 +1,27 @@
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveChatAgent, LiveTimelinePage, LiveTurn, PriorChatMessage } from "@/lib/transport/frozen-chat/live-wire";
+
+function earlierMessages(terminal: LiveTimelinePage | undefined, pages: readonly LiveTimelinePage[]) {
+  const seen = new Set<string>();
+  const result: PriorChatMessage[] = [];
+  for (const page of [terminal, ...pages]) {
+    for (const message of (page?.prior_messages ?? []).toReversed()) {
+      if (seen.has(message.id)) continue;
+      seen.add(message.id);
+      result.push(message);
+    }
+  }
+  return result.reverse();
+}
 
 export function currentTimelineItems(
   pages: readonly LiveTimelinePage[] | undefined,
   entries: readonly LiveTurn[],
   unavailable: string,
   agent: string,
+  olderPages: readonly LiveTimelinePage[] = [],
 ): BackendTimelineItem[] {
-  const prior: BackendTimelineItem[] = (pages?.at(-1)?.prior_messages ?? []).map((message) => {
+  const prior: BackendTimelineItem[] = earlierMessages(pages?.at(-1), olderPages).map((message) => {
     const id = `owner-prior:${agent}:${message.id}`;
     const input = message.role === "user";
     return {

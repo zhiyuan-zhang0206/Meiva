@@ -38,7 +38,7 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     enabled: row !== undefined,
     queryFn: ({ pageParam, signal }) => {
       if (!row) throw new Error("Missing live Chat grant.");
-      return client.timeline(row.agent, pageParam === 0 ? null : pageParam, signal, row);
+      return client.timeline(row.agent, pageParam === 0 ? null : pageParam, signal, row, "latest");
     },
     initialPageParam: 0,
     getNextPageParam: (page) => page.next_before_id,
@@ -62,9 +62,30 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const entries = useMemo(() =>
     scopedData?.pages.toReversed().flatMap((page) => page.entries.toReversed()) ?? [],
   [scopedData]);
+  const priorStart = scopedData?.pages.at(-1)?.next_before_prior_id;
+  // The cursor binds the prior window. Live SSE may replace the live page without
+  // re-reading historical pages already kept for the same window.
+  const prior = useInfiniteQuery({
+    queryKey: ["original-chat", "prior-timeline", agent, node, generation, alias, priorStart],
+    enabled: false,
+    initialPageParam: priorStart,
+    queryFn: ({ pageParam, signal }) => {
+      if (!row || pageParam == null) throw new Error("Missing earlier Chat cursor.");
+      return client.earlierTimeline(row, pageParam, signal);
+    },
+    getNextPageParam: (page, _pages, _current, used) => {
+      const next = page.next_before_prior_id;
+      return next != null && !used.includes(next) ? next : null;
+    },
+    staleTime: Infinity,
+    retry: false,
+  });
+  const priorChanged = prior.error instanceof ApiError && prior.error.status === 409;
+  const olderPages = priorChanged ? undefined : prior.data?.pages;
+  const hasOlderPrior = priorStart != null && (prior.data === undefined || priorChanged || prior.hasNextPage);
   const unavailable = t("replyUnavailable");
-  const items = useMemo(() => agent === undefined ? [] : currentTimelineItems(scopedData?.pages, entries, unavailable, agent),
-    [scopedData, entries, agent, unavailable]);
+  const items = useMemo(() => agent === undefined ? [] : currentTimelineItems(scopedData?.pages, entries, unavailable, agent, olderPages),
+    [scopedData, entries, agent, unavailable, olderPages]);
   const active = row === undefined ? null : currentLiveTurn(entries, row);
   const target = active !== null && stop.variables?.turn.inbox_id === active.inbox_id &&
     stop.variables.grant.agent === row?.agent && stop.variables.turn.generation === active.generation ? stop : null;
@@ -115,12 +136,14 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     items: [...items, ...draftTimelineItems(drafts, active?.inbox_id_decimal)], active: active !== null, canSend, canStop,
     available,
     loading: timeline.isPending,
-    hasMoreOlder: timeline.hasNextPage,
-    loadingOlder: timeline.isFetching,
-    readerLoadingOlder: timeline.isFetchingNextPage && readerPull,
+    hasMoreOlder: timeline.hasNextPage || hasOlderPrior,
+    loadingOlder: timeline.hasNextPage ? timeline.isFetching : prior.isFetching,
+    readerLoadingOlder: readerPull && (timeline.isFetchingNextPage || prior.isFetching),
     loadOlder(reader: boolean) {
       setReaderPull(reader);
-      void timeline.fetchNextPage({ cancelRefetch: false });
+      if (timeline.hasNextPage) void timeline.fetchNextPage({ cancelRefetch: false });
+      else if (priorChanged) void refresh();
+      else if (hasOlderPrior) void prior.fetchNextPage({ cancelRefetch: false });
     },
     submit,
     stop: () => {
@@ -129,6 +152,7 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     status: (
       <>
         {timeline.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("timelineUnavailable")}</p>}
+        {prior.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("earlierTimelineUnavailable")}</p>}
         {(status !== undefined || latest?.reply_unavailable === true || sendIssue != null || target?.isError === true) && (
           <div className="px-4 py-1 text-sm text-muted-foreground">
             {status && <p role="status">{t(status.status === "reconciliation_required" && requested ? "stopNeedsReview" :

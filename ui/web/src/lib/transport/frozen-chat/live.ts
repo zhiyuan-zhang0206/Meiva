@@ -5,6 +5,7 @@ import type { LiveChatFrame } from "./live-stream";
 import {
   checkLiveSubmission,
   readLiveCancellation,
+  readEarlierChatTimeline,
   readLiveRoster,
   readLiveTimeline,
   readLiveWorkspaceDocument,
@@ -72,7 +73,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         throw error;
       }
     },
-    async timeline(agent: AgentUuid, before: number | null, signal: AbortSignal, expected?: LiveChatAgent) {
+    async timeline(agent: AgentUuid, before: number | null, signal: AbortSignal, expected?: LiveChatAgent, prior?: "latest") {
       const session = authorize();
       const row = session.liveAgents.get(agent);
       if (!row) throw new ApiError(404, "Unknown live Chat agent.");
@@ -83,6 +84,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const query = new URLSearchParams({ order: "desc", limit: "32" });
       if (before !== null) query.set("before_id", String(before));
       query.set("generation", String(row.generation));
+      if (prior !== undefined) query.set("before_prior_id", prior);
       const payload = await request(resource(row, "timeline", query), signal);
       const signedIn = authorize();
       const current = signedIn.liveAgents.get(agent);
@@ -94,6 +96,16 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         throw new ApiError(409, "The live Chat scope changed.");
       }
       return page;
+    },
+    async earlierTimeline(row: LiveChatAgent, before: string, signal: AbortSignal) {
+      const session = authorize();
+      requireScope(session, row);
+      const query = new URLSearchParams({
+        order: "desc", generation: String(row.generation), before_prior_id: before,
+      });
+      const payload = await request(resource(row, "timeline", query), signal);
+      requireScope(session, row);
+      return readEarlierChatTimeline(payload, before);
     },
     async workspaceDocument(row: LiveChatAgent, kind: LiveWorkspaceDocumentKind, signal: AbortSignal) {
       const session = authorize();

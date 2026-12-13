@@ -20,6 +20,7 @@
   "refresh": "Refresh",
   "loadMore": "Load more",
   "timelineUnavailable": "The conversation is unavailable.",
+  "earlierTimelineUnavailable": "Earlier messages could not be loaded.",
   "loadingTimeline": "Loading conversation…",
   "emptyTimeline": "Send a message to begin.",
   "message": "Message",

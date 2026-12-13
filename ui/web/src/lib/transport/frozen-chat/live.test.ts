@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { HttpTransport } from "../transport";
 import { createFrozenChatApi } from "./api";
-import { readLiveRoster, readLiveTimeline, type LiveChatAgent, type LiveTurn } from "./live-wire";
+import { readEarlierChatTimeline, readLiveRoster, readLiveTimeline, type LiveChatAgent, type LiveTurn } from "./live-wire";
 
 const live: LiveChatAgent = {
   agent: "018f4a49-52fd-7afd-8291-c1e0ec45a121", alias: "42",
@@ -131,6 +131,16 @@ describe("live Chat transport", () => {
     ]) {
       expect(() => readLiveTimeline({ entries: [], next_before_id: null, prior_messages: bad }, null)).toThrow("Invalid prior Chat");
     }
+  });
+
+  it("refuses history cursor loops and prior-only responses with live entries", () => {
+    const message = { id: "a".repeat(64), role: "assistant", content: "Older", created_at: "2026-01-15T08:00:00Z" };
+    const page = { entries: [], next_before_id: null, prior_messages: [message], next_before_prior_id: "older:2" };
+    expect(readEarlierChatTimeline(page, "older:1")).toEqual(page);
+    expect(() => readEarlierChatTimeline(page, "older:2")).toThrow("Invalid earlier Chat page");
+    expect(() => readEarlierChatTimeline({ ...page, entries: [turn] }, "older:1")).toThrow("Invalid earlier Chat page");
+    expect(() => readLiveTimeline({ ...page, entries: [turn], next_before_id: turn.inbox_id }, null)).toThrow();
+    expect(() => readEarlierChatTimeline({ ...page, next_before_prior_id: "latest" }, "older:1")).toThrow("Invalid earlier Chat cursor");
   });
 
   it("accepts 4096 prior messages with two MiB of text without advancing the live cursor", () => {

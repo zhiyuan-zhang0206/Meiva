@@ -36,6 +36,7 @@ export interface LiveTimelinePage {
   readonly entries: LiveTurn[];
   readonly next_before_id: number | null;
   readonly prior_messages?: readonly PriorChatMessage[];
+  readonly next_before_prior_id?: string | null;
 }
 
 export function record(value: unknown): value is Record<string, unknown> {
@@ -138,6 +139,14 @@ function readPriorMessages(value: unknown, cursor: number | null): readonly Prio
   return value;
 }
 
+function readPriorCursor(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return value;
+  if (typeof value !== "string" || value === "latest" || !/^[0-9a-z:]{1,234}$/.test(value)) {
+    throw new Error("Invalid earlier Chat cursor.");
+  }
+  return value;
+}
+
 export function readLiveTimeline(value: unknown, before: number | null): LiveTimelinePage {
   if (!record(value) || !Array.isArray(value.entries) || !value.entries.every(turn)) {
     throw new Error("Invalid live Chat timeline.");
@@ -151,11 +160,27 @@ export function readLiveTimeline(value: unknown, before: number | null): LiveTim
   if (cursor !== null && (!integer(cursor, 1) || value.entries.length === 0 || cursor !== last)) {
     throw new Error("Invalid live Chat timeline cursor.");
   }
+  const earlier = readPriorCursor(value.next_before_prior_id);
+  const prior = value.prior_messages === undefined ? undefined : readPriorMessages(value.prior_messages, cursor);
+  if ((earlier !== undefined && cursor !== null) || (earlier != null && !prior?.length)) {
+    throw new Error("Invalid earlier Chat cursor.");
+  }
   return {
     entries: value.entries,
     next_before_id: cursor,
-    ...(value.prior_messages === undefined ? {} : { prior_messages: readPriorMessages(value.prior_messages, cursor) }),
+    ...(prior === undefined ? {} : { prior_messages: prior }),
+    ...(earlier === undefined ? {} : { next_before_prior_id: earlier }),
   };
+}
+
+export function readEarlierChatTimeline(value: unknown, before: string): LiveTimelinePage {
+  const page = readLiveTimeline(value, null);
+  if (page.entries.length !== 0 || page.next_before_id !== null ||
+      page.prior_messages === undefined || page.next_before_prior_id === undefined ||
+      page.next_before_prior_id === before) {
+    throw new Error("Invalid earlier Chat page.");
+  }
+  return page;
 }
 
 export function checkLiveSubmission(value: unknown, agent: LiveChatAgent, operationKey: string) {
