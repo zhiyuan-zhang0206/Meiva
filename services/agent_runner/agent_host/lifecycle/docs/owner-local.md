@@ -70,6 +70,10 @@ Existing Claude configuration may use
 choose the model. Later turns resume from the most recent proved local result.
 An activation request with a configured initial session stays outside the
 active roster until the session is verified against the Agent's own binding.
+Claude and Codex legacy record checks use the claimed input keys preserved in
+the frozen migration archive. The owner verifies the original fact digests and
+uses the same provider wire IDs as the legacy transcript reader. These archived
+facts supply historical attribution and do not enter the live inbox.
 `turn_timeout_s` defaults to 300 seconds and `poll_s` to one second. A terminal
 interrupt stops new admission and lets current work settle. A forced stop may
 leave a turn in reconciliation after restart.

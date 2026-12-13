@@ -4,6 +4,7 @@ from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
+from base.agents.history.transcript_timeline.sent import archived_sent_loader
 from base.agents.runtime_events.owner_resume import read_provider_resume
 from base.agents.runtime_events.provider_binding import (
     iter_record_binding_batches,
@@ -236,6 +237,11 @@ def _verify_imported(
     locators = chain.from_iterable(
         part.locators for part in iter_record_binding_batches(conn, selected)
     )
-    for _ in staged_record_binding_batches(record, scope, locators, require_record_end=require_end):
+    load_sent = archived_sent_loader(
+        conn, agent_id=scope.agent_id, epoch=scope.epoch, harness=scope.harness
+    )
+    for _ in staged_record_binding_batches(
+        record, scope, locators, require_record_end=require_end, load_sent=load_sent
+    ):
         pass
     return scope.session_id

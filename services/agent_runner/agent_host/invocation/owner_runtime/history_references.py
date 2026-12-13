@@ -16,6 +16,7 @@ from base.agents.history.runtime_locators import RecordBodyLocator
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.record.harness import record_file
 from base.agents.history.transcript_timeline.record.read import read_sealed_record_bodies
+from base.agents.history.transcript_timeline.sent import archived_sent_loader
 from base.agents.runtime_events.model import wire_key
 from base.agents.runtime_events.provider_binding import (
     RecordBindingPart,
@@ -202,11 +203,11 @@ class HistoryReferences:
             return None
         try:
             located = _locate(conn, entry, record, self.placement, key)
-            return self._read(located, mode)
+            return self._read(conn, located, mode)
         except (OSError, Error, ValueError, RuntimeError, ZstdError):
             return None
 
-    def _read(self, located: _LocatedReply, mode: str) -> str | None:
+    def _read(self, conn: Connection, located: _LocatedReply, mode: str) -> str | None:
         path = _approved_record(located, euid=self.euid)
         part = located.part
         compressed = path.suffix == ".zst"
@@ -223,7 +224,12 @@ class HistoryReferences:
             start_anchor=part.start_anchor,
             policy=ReplyPolicy(explicit_visibility=False, delivery_mode=mode),
             render_tool=format_tool_use,
-            load_sent=lambda _until, _wanted: {},
+            load_sent=archived_sent_loader(
+                conn,
+                agent_id=located.scope.agent_id,
+                epoch=located.scope.epoch,
+                harness=located.scope.harness,
+            ),
             unread=UnreadRows(),
         )
         _ = _approved_record(located, euid=self.euid)
