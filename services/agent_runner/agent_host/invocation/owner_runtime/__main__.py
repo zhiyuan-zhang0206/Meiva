@@ -9,6 +9,7 @@ from pathlib import Path
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.db.sqlite.write import verify_sqlite_version
+from base.log import guard_default_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 
@@ -39,6 +40,7 @@ async def _run(instance: HeldInstanceLock, process: OwnerProcess) -> None:
 
 
 def main() -> None:
+    guard_default_logging()
     parser = argparse.ArgumentParser(description="Run an owner-local MetaHarness agent host.")
     _ = parser.add_argument("--home", type=Path, required=True, help="Absolute node home")
     _ = parser.add_argument(
@@ -53,15 +55,17 @@ def main() -> None:
     try:
         config = read_config(args.config, home=home)
         token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
-        parent_environment = dict(os.environ)
         environment = {
-            key: value for key, value in parent_environment.items() if key in OWNER_HARNESS_ENV_KEYS
+            key: value for key, value in os.environ.items() if key in OWNER_HARNESS_ENV_KEYS
         }
         environment["HOME"] = str(home)
         schedule_environment = {
-            key: value for key, value in parent_environment.items() if key in _LOCAL_ENV
+            key: value for key, value in environment.items() if key in _LOCAL_ENV
         }
         schedule_environment.update(HOME=str(home), MEIVA_HOME=str(home))
+        # meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
+        os.environ.clear()
+        os.environ.update(schedule_environment)
         process = OwnerProcess(
             config,
             LoadedCommit.capture(),

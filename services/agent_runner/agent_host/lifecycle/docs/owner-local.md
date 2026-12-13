@@ -76,6 +76,13 @@ leave a turn in reconciliation after restart.
 
 Start from the selected checkout and pass the node home explicitly.
 
+Claude Code uses the login in its configured provider home, or the Claude
+subscription token supplied to the owner process by its service launcher as
+`CLAUDE_CODE_OAUTH_TOKEN`. The owner captures the launch environment and keeps
+the token in memory for the Claude session launcher. The SDK's version probe,
+other providers, and scheduled processes inherit a credential-free environment.
+Supply the subscription token through the service's credential delivery.
+
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   -m services.agent_runner.agent_host.invocation.owner_runtime \

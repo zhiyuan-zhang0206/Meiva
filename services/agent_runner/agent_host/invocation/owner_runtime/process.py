@@ -4,7 +4,7 @@ import logging
 import socket
 from collections.abc import Mapping
 from contextlib import AsyncExitStack, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from hashlib import sha256
 from ipaddress import ip_address
@@ -55,7 +55,7 @@ class OwnerProcess:
     config: NodeConfig
     image: LoadedCommit
     local_token_digest: str
-    environ: Mapping[str, str]
+    environ: Mapping[str, str] = field(repr=False)
     darwin: bool
     clock: Clock
     schedules: ScheduleLaunch

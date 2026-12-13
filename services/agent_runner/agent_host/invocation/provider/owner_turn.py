@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -66,7 +66,7 @@ type OwnerHarnessStatus = Literal["completed", "not_submitted", "unknown"]
 class OwnerHarnessConfig:
     harness: Harness
     workspace: Path
-    environ: Mapping[str, str]
+    environ: Mapping[str, str] = field(repr=False)
     executable: Path
     provider_home: Path
     model: str | None = None
