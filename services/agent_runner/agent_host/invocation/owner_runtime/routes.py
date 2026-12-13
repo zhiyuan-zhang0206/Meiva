@@ -22,7 +22,7 @@ from base.agents.inbox.owner_write import (
 )
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.runtime_event import MAX_SEQ, Seq
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
@@ -30,6 +30,7 @@ from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExec
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnRecord
 
 from .config import InboxID, StrictJSON
+from .history import HistoryEvidenceUnavailableError, read_history
 
 _log = logging.getLogger(__name__)
 type JSONAnswer = tuple[int, bytes, str]
@@ -50,6 +51,12 @@ class _ReadTurn(StrictJSON):
 class _Timeline(StrictJSON):
     agent: UUID
     after_id: Annotated[int, Field(ge=0, le=MAX_SEQ)] = 0
+    limit: Annotated[int, Field(ge=1, le=64)] = 32
+
+
+class _History(StrictJSON):
+    agent: UUID
+    after_id: Seq = "0"
     limit: Annotated[int, Field(ge=1, le=64)] = 32
 
 
@@ -87,6 +94,8 @@ def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
             UnprovenFutureRouteError,
         ):
             return _json(503, {"error": "local owner is unavailable"})
+        except HistoryEvidenceUnavailableError:
+            return _json(503, {"error": "migration history evidence is unavailable"})
         except OperationKeyConflictError:
             return _json(409, {"error": "operation key identifies another message"})
         except ValueError:
@@ -101,6 +110,8 @@ class LocalRoutes:
     turns: OwnerTurnExecutor
     agents: Mapping[UUID, Harness]
     local_principal: OriginPrincipal
+    history_receipts: Mapping[UUID, str]
+    euid: int
 
     def build(self, delivery: AgentMessageDelivery | None) -> RouteMap:
         routes = {
@@ -108,6 +119,7 @@ class LocalRoutes:
             ("POST", "/owner-local/turns"): _errors(self.read_turn),
             ("POST", "/owner-local/roster"): _errors(self.read_roster),
             ("POST", "/owner-local/timeline"): _errors(self.read_timeline),
+            ("POST", "/owner-local/history"): _errors(self.read_history),
         }
         if delivery is not None:
 
@@ -157,22 +169,28 @@ class LocalRoutes:
     async def read_roster(self, body: bytes) -> JSONAnswer:
         _ = StrictJSON.model_validate_json(body)
 
-        def snapshot() -> list[dict[str, object]]:
+        def snapshot() -> dict[str, object]:
             agents: list[dict[str, object]] = []
-            for agent in sorted(self.agents):
+            archived: list[str] = []
+            for agent in sorted(self.agents.keys() | self.history_receipts.keys()):
                 _, placement, _ = self.writes.read_route_snapshot(agent)
-                if placement.owner_node == self.writes.node.local_node:
+                if placement.owner_node != self.writes.node.local_node:
+                    continue
+                harness = self.agents.get(agent)
+                if harness is None:
+                    archived.append(str(agent))
+                else:
                     agents.append(
                         {
                             "agent": str(agent),
                             "generation": placement.generation,
-                            "harness": self.agents[agent].value,
+                            "harness": harness.value,
                             "node": placement.owner_node,
                         }
                     )
-            return agents
+            return {"agents": agents, **({"archived_agents": archived} if archived else {})}
 
-        return _json(200, {"agents": await asyncio.to_thread(snapshot)})
+        return _json(200, await asyncio.to_thread(snapshot))
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
         query = _Timeline.model_validate_json(body)
@@ -197,6 +215,24 @@ class LocalRoutes:
             )
             entries.append({**details, "input": fact.content, "kind": fact.kind})
         next_id = page[query.limit - 1][1].receipt.inbox_id if len(page) > query.limit else None
+        return _json(200, {"entries": entries, "next_after_id": next_id})
+
+    async def read_history(self, body: bytes) -> JSONAnswer:
+        query = _History.model_validate_json(body)
+        agent = parse_agent_uuid(query.agent)
+        if agent not in self.history_receipts:
+            _ = self.require_agent(agent)
+        rows = await asyncio.to_thread(
+            read_history,
+            self.writes,
+            self.history_receipts,
+            agent,
+            after_id=int(query.after_id),
+            limit=query.limit + 1,
+            euid=self.euid,
+        )
+        entries = rows[: query.limit]
+        next_id = entries[-1]["publication_id"] if len(rows) > query.limit else None
         return _json(200, {"entries": entries, "next_after_id": next_id})
 
     async def _render_turn(self, agent: UUID, turn: OwnerTurnRecord) -> dict[str, object]:

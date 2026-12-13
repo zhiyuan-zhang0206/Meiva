@@ -5,7 +5,9 @@ import shlex
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 from functools import partial
+from hashlib import sha256
 from importlib.resources import files
 from pathlib import Path
 from typing import BinaryIO, TypedDict
@@ -13,15 +15,27 @@ from typing import BinaryIO, TypedDict
 import httpx
 from pydantic import TypeAdapter
 
+from base.agents.to_user.delivery.read_state import import_seen_position
+from base.agents.to_user.delivery.sqlite_store import (
+    StoredPublication,
+    ensure_publication_schema,
+    import_publications,
+    latest_publication_id,
+)
+from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
     KEYS,
+    OTHER_AGENT,
     public_key,
+    signed_handoff,
     signed_membership,
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.peer_contract.trust import body_digest
+from base.db.sqlite.write import write_transaction
 
 _AGENT_ROUTE = f"/api/node/agents/{AGENT}"
 
@@ -66,7 +80,7 @@ def _claude_executable(home: Path) -> Path:
     return executable
 
 
-def _configure(home: Path, port: int) -> Path:
+def _configure(home: Path, port: int, *, history_receipt: str | None = None) -> Path:
     workspace = home / "workspace"
     provider_home = home / "claude-config"
     for directory in (workspace, provider_home):
@@ -101,7 +115,8 @@ def _configure(home: Path, port: int) -> Path:
                             }
                         ],
                         "workspace": str(workspace),
-                        "activate": True,
+                        "activate": history_receipt is None,
+                        "migration_receipt_sha256": history_receipt,
                     }
                 ],
                 "claude": str(_claude_executable(home)),
@@ -349,3 +364,141 @@ async def test_node_gateway_works_with_peer_interface_absent(
     assert "Peer listener is waiting for its configured interface" in (
         home / "owner.log"
     ).read_text(encoding="utf-8")
+
+
+def _seed_old_publications(home: Path) -> tuple[Path, Path]:
+    directory = home / "state" / "agents" / str(AGENT)
+    directory.mkdir(parents=True)
+    database = directory / "agent.db"
+    origin = signed_origin()
+    authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
+    scope = sha256(b"fixture frozen import").hexdigest()
+    created = datetime(2026, 9, 1, tzinfo=UTC)
+    publications = [
+        StoredPublication(12000, "inline", "sdk", created, content="A published answer"),
+        StoredPublication(9007199254740993, "ref", "prefix", created, runtime_source_key=b"A" * 32),
+    ]
+    with write_transaction(database, darwin=False, timeout_s=3) as conn:
+        authority.create_schema(conn)
+        authority.observe(conn, trust=verify_document(signed_membership()), chain=[origin])
+        ensure_publication_schema(conn)
+        _ = import_publications(conn, publications)
+        import_seen_position(conn, seen_id=12000, latest_delivery_id=latest_publication_id)
+        _ = conn.execute("CREATE TABLE legacy_offline_scope (scope TEXT) STRICT")
+        _ = conn.execute("INSERT INTO legacy_offline_scope VALUES (?)", (scope,))
+        _ = conn.execute("""
+            CREATE TABLE legacy_offline_facts (
+                source_table TEXT, source_key TEXT, source_sha256 TEXT, source_json TEXT
+            ) STRICT
+            """)
+        for publication in publications:
+            ref = publication.runtime_source_key
+            source = json.dumps(
+                {
+                    "id": publication.id,
+                    "agent_id": 28,
+                    "created_at": created.isoformat(),
+                    "source_key": publication.source_key,
+                    "content": publication.content,
+                    "runtime_source_key": None if ref is None else f"\\x{ref.hex()}",
+                }
+            )
+            source_digest = body_digest(
+                b'{"table":"agent_publications","row":' + source.encode() + b"}"
+            )
+            _ = conn.execute(
+                "INSERT INTO legacy_offline_facts VALUES ('agent_publications', ?, ?, ?)",
+                (json.dumps([publication.id]), source_digest, source),
+            )
+    receipt = directory / "migration-receipt.json"
+    _ = receipt.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "agent_uuid": str(AGENT),
+                "alias": 28,
+                "owner": "mini",
+                "status": "inactive_reconciled",
+                "scope_sha256": scope,
+                "origin_sha256": body_digest(origin.signing_bytes() + origin.signature),
+                "source_counts": {"agent_publications": 2},
+            }
+        )
+    )
+    receipt.chmod(0o600)
+    return database, receipt
+
+
+async def test_node_import_history_requires_proof_and_local_ownership(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    database, receipt = _seed_old_publications(home)
+    proof = receipt.read_bytes()
+    before = sha256(database.read_bytes()).digest()
+    config = _configure(home, owner_port, history_receipt=sha256(proof).hexdigest())
+    history = f"{_AGENT_ROUTE}/history"
+    async with (
+        _serve(home, "owner.log", partial(_start_owner, home, config)),
+        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            trust_env=False,
+            timeout=10,
+        ) as web,
+    ):
+        roster = await _get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
+        assert _RECEIPT.validate_json(roster.content) == {
+            "agents": [],
+            "archived_agents": [str(AGENT)],
+        }
+        first = await web.get(history, params={"limit": 1})
+        assert first.status_code == 200 and first.headers["Cache-Control"] == "no-store"
+        assert _RECEIPT.validate_json(first.content) == {
+            "entries": [
+                {
+                    "publication_id": "12000",
+                    "created_at": "2026-09-01T00:00:00+00:00",
+                    "content": "A published answer",
+                    "reply_unavailable": False,
+                    "seen": True,
+                }
+            ],
+            "next_after_id": "12000",
+        }
+        second = await web.get(history, params={"after_id": "12000"})
+        assert second.status_code == 200
+        assert _RECEIPT.validate_json(second.content) == {
+            "entries": [
+                {
+                    "publication_id": "9007199254740993",
+                    "created_at": "2026-09-01T00:00:00+00:00",
+                    "content": None,
+                    "reply_unavailable": True,
+                    "seen": False,
+                }
+            ],
+            "next_after_id": None,
+        }
+        assert (
+            await web.get(history, headers={"Authorization": f"Bearer {_OWNER_TOKEN}"})
+        ).status_code == 401
+        assert (await web.get(f"/api/node/agents/{OTHER_AGENT}/history")).status_code == 404
+        assert (await web.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
+        _ = receipt.write_bytes(proof + b" ")
+        assert (await web.get(history)).status_code == 503
+        _ = receipt.write_bytes(proof)
+        assert sha256(database.read_bytes()).digest() == before
+        assert not (home / "claude-config" / "launches").exists()
+
+        origin = signed_origin()
+        authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
+        with write_transaction(database, darwin=False, timeout_s=3) as conn:
+            authority.observe(
+                conn,
+                trust=verify_document(signed_membership()),
+                chain=[origin, signed_handoff(origin, "air")],
+            )
+        assert (await web.get(history)).status_code == 503
