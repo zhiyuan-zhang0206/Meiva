@@ -8,8 +8,9 @@ exports = ["auth", "config.py", "disconnect.py", "error_handlers.py", "ingress.p
 "model_catalog.py" = ["config.py"]
 "frozen_context.py" = ["frozen_chat.py"]
 "frozen_chat_peer.py" = ["frozen_chat.py", "frozen_context.py"]
-"node.py" = ["frozen_chat.py", "frozen_chat_peer.py", "frozen_context.py"]
-"tests" = ["config.py", "error_handlers.py", "frozen_chat.py", "frozen_chat_peer.py", "frozen_context.py", "ingress.py", "middleware", "node.py"]
+"node.py" = ["frozen_chat.py", "frozen_chat_peer.py", "frozen_context.py", "node_status.py"]
+"node_status.py" = ["frozen_chat.py"]
+"tests" = ["config.py", "error_handlers.py", "frozen_chat.py", "frozen_chat_peer.py", "frozen_context.py", "ingress.py", "middleware", "node.py", "node_status.py"]
 
 [purity]
 "__init__.py" = "strict"

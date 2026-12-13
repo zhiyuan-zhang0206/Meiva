@@ -16,9 +16,14 @@ from pydantic import TypeAdapter
 
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
 from gateway.http.frozen_chat import FrozenChatEvidenceError, FrozenChatStore
-from gateway.http.frozen_chat_peer import FROZEN_CONTEXT_PEER_PATH, FrozenChatPeer
+from gateway.http.frozen_chat_peer import (
+    FROZEN_CONTEXT_PEER_PATH,
+    FROZEN_STATUS_PEER_PATH,
+    FrozenChatPeer,
+)
 from gateway.http.frozen_context import ContextKind, FrozenContextStore
 from gateway.http.node import create_app
+from gateway.http.node_status import NodeStatusSnapshot
 from gateway.http.tests.frozen_chat_peer_fixture import (
     ARCHIVE,
     CLUSTER,
@@ -183,7 +188,7 @@ async def test_context_uses_operator_scope_and_mtls_owner_without_copying_docume
     }
     contexts: dict[str, FrozenContextStore] = {}
     certificates: dict[str, tuple[Path, Path]] = {}
-    for fixture in (entry, remote):
+    for fixture in fixtures.values():
         node = fixture.home.name
         cert, key = context_test_leaf(fixture.home, "peer", ca)
         certificates[node] = (cert, key)
@@ -217,6 +222,7 @@ async def test_context_uses_operator_scope_and_mtls_owner_without_copying_docume
         frozen_chat_relay=relay,
         frozen_context=gateway,
         frozen_context_relay=relay,
+        status_peer=relay,
     )
     server = endpoints[remote.home.name]
     cert, key = certificates[remote.home.name]
@@ -252,13 +258,52 @@ async def test_context_uses_operator_scope_and_mtls_owner_without_copying_docume
         _ = await get_when(mutual, server, lambda response: response.status_code == 404)
         with pytest.raises(httpx.RequestError):
             _ = await no_certificate.get(server)
+        await _start_remaining_status_peers(
+            stack, mutual, endpoints, fixtures, contexts, certificates
+        )
         await _assert_browser(browser, unauthenticated, entry, remote, other, documents)
         await _assert_denials(relay, entry, remote, other, gateway, mutual, server)
-        _ = (owner.directory / remote.agent / "to-user.json").write_bytes(b'{"mutated":true}')
-        assert (await browser.get(_path(remote, "to-user"))).status_code == 503
-        running.terminate()
-        _ = await running.wait()
-        assert (await browser.get(_path(remote, "inspector"))).status_code == 503
+        await _assert_status_matrix(browser, unauthenticated, entry, remote)
+        await _assert_status_denials(relay, entry, remote, mutual, server)
+        await _assert_peer_down(browser, owner, entry, remote, running)
+
+
+async def _start_remaining_status_peers(
+    stack: AsyncExitStack,
+    client: httpx.AsyncClient,
+    endpoints: dict[str, str],
+    fixtures: dict[str, FrozenPeerFixture],
+    contexts: dict[str, FrozenContextStore],
+    certificates: dict[str, tuple[Path, Path]],
+) -> None:
+    for node in OWNERS[2:]:
+        fixture = fixtures[node]
+        cert, key = certificates[node]
+        start = partial(_start_context_peer, fixture, contexts[node], endpoints[node], cert, key)
+        _ = await stack.enter_async_context(serve_fixture(fixture.home, "status-peer.log", start))
+        _ = await get_when(client, endpoints[node], lambda response: response.status_code == 404)
+
+
+async def _assert_peer_down(
+    browser: httpx.AsyncClient,
+    owner: FrozenContextStore,
+    entry: FrozenPeerFixture,
+    remote: FrozenPeerFixture,
+    running: asyncio.subprocess.Process,
+) -> None:
+    _ = (owner.directory / remote.agent / "to-user.json").write_bytes(b'{"mutated":true}')
+    assert (await browser.get(_path(remote, "to-user"))).status_code == 503
+    running.terminate()
+    _ = await running.wait()
+    assert (await browser.get(_path(remote, "inspector"))).status_code == 503
+    response = await browser.get(_status_path(entry))
+    assert response.status_code == 200
+    nodes = {
+        node.node: node.state
+        for node in NodeStatusSnapshot.model_validate_json(response.content).nodes
+    }
+    assert nodes[remote.home.name] == "unavailable" and nodes[entry.home.name] == "responding"
+    assert sum(state == "responding" for state in nodes.values()) == 3
 
 
 async def _assert_browser(
@@ -323,6 +368,73 @@ async def _assert_denials(
         )
         result = await client.post(url, content=wire)
         assert result.status_code == status
+
+
+def _status_path(fixture: FrozenPeerFixture) -> str:
+    return f"/api/node/status?manifest_sha256={fixture.manifest_sha256}"
+
+
+async def _assert_status_matrix(
+    browser: httpx.AsyncClient,
+    unauthenticated: httpx.AsyncClient,
+    entry: FrozenPeerFixture,
+    remote: FrozenPeerFixture,
+) -> None:
+    url = _status_path(entry)
+    assert (await unauthenticated.get(url)).status_code == 401
+    assert (await browser.get("/api/node/status")).status_code == 409
+    assert (await browser.get(url + "&owner=somewhere-else")).status_code == 409
+    assert (await browser.post(url, json={})).status_code == 405
+    response = await browser.get(url)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    _assert_owner_observations(
+        NodeStatusSnapshot.model_validate_json(response.content), entry, remote
+    )
+
+
+def _assert_owner_observations(
+    result: NodeStatusSnapshot, entry: FrozenPeerFixture, remote: FrozenPeerFixture
+) -> None:
+    nodes = {node.node: node for node in result.nodes}
+    assert set(nodes) == set(OWNERS)
+    assert result.full_cluster_status == "unavailable"
+    assert all(node.agent_count is None and node.up_since_at is None for node in nodes.values())
+    assert nodes[entry.home.name].state == nodes[remote.home.name].state == "responding"
+    assert [(service.service, service.state) for service in nodes[entry.home.name].services] == [
+        ("entry_gateway", "responding"),
+        ("local_agent_owner", "unverified"),
+    ]
+    assert [(service.service, service.state) for service in nodes[remote.home.name].services] == [
+        ("archive_owner_peer", "responding")
+    ]
+    assert all(node.state == "responding" for node in nodes.values())
+    assert all(node.observed_at is not None for node in nodes.values())
+
+
+async def _assert_status_denials(
+    relay: FrozenChatPeer,
+    entry: FrozenPeerFixture,
+    remote: FrozenPeerFixture,
+    client: httpx.AsyncClient,
+    server: str,
+) -> None:
+    request = relay._status_request(remote.home.name)
+    message = _JSON.validate_json(request.wire())
+    url = server + FROZEN_STATUS_PEER_PATH
+    cases: tuple[dict[str, object], ...] = (
+        {"principal": "agent:unapproved"},
+        {"expires_at": _STAMP},
+        {"manifest_sha256": "0" * 64},
+        {"context_manifest_sha256": "0" * 64},
+        {"audience": entry.home.name},
+        {"membership_sha256": "0" * 64},
+    )
+    for change in cases:
+        encoded = canonical_json(message | change)
+        envelope = canonical_json(
+            {"payload": encoded.decode(), "signature": entry.signer.sign(encoded).hex()}
+        )
+        assert (await client.post(url, content=envelope)).status_code == 403
 
 
 def test_context_rejects_expired_index_and_symlink_blob(tmp_path: Path) -> None:

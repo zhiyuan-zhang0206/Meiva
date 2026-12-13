@@ -53,6 +53,7 @@ from gateway.http.frozen_context import (
 
 FROZEN_CHAT_PEER_PATH: Final = "/peer/frozen-chat/page"
 FROZEN_CONTEXT_PEER_PATH: Final = "/peer/frozen-chat/context"
+FROZEN_STATUS_PEER_PATH: Final = "/peer/frozen-chat/status"
 _CONTEXT_REQUEST_TTL: Final = timedelta(seconds=15)
 _MAX_REQUEST_BYTES = 4096
 _MAX_PROFILE_BYTES = 1 << 20
@@ -75,7 +76,7 @@ class _Signed(_Wire):
     signature: _Signature
 
 
-class _PeerScope(_Wire):
+class _NodeScope(_Wire):
     cluster: str
     membership_version: Annotated[int, Field(ge=1, le=MAX_SEQ)]
     membership_sha256: _Digest
@@ -83,9 +84,12 @@ class _PeerScope(_Wire):
     manifest_sha256: _Digest
     sender: str
     audience: str
+    nonce: _Digest
+
+
+class _PeerScope(_NodeScope):
     agent: UUID7
     alias: Annotated[str, Field(pattern=r"^[1-9][0-9]{0,18}$")]
-    nonce: _Digest
 
 
 class _Request(_PeerScope):
@@ -100,6 +104,13 @@ class _ContextRequest(_PeerScope):
     principal: str
     expires_at: AwareDatetime
     kind: ContextKind
+
+
+class _StatusRequest(_NodeScope):
+    domain: Literal["meiva.frozen-chat-status-request.v1"] = "meiva.frozen-chat-status-request.v1"
+    context_manifest_sha256: _Digest
+    principal: str
+    expires_at: AwareDatetime
 
 
 class _Profile(_Wire):
@@ -261,6 +272,17 @@ def _context_reply_message(request: _ContextRequest, raw: bytes) -> bytes:
             "domain": "meiva.frozen-chat-context-reply.v1",
             "request": body_digest(request.wire()),
             "resource_sha256": body_digest(raw),
+            "sender": request.audience,
+            "audience": request.sender,
+        }
+    )
+
+
+def _status_reply_message(request: _StatusRequest) -> bytes:
+    return canonical_json(
+        {
+            "domain": "meiva.frozen-chat-status-reply.v1",
+            "request": body_digest(request.wire()),
             "sender": request.audience,
             "audience": request.sender,
         }
@@ -450,7 +472,75 @@ class FrozenChatPeer:
         raw = context.read(key, owner=self.node)
         return self.sign(_context_reply_message(request, raw)) + raw
 
-    def _verify_request[RequestModel: _PeerScope](
+    def can_probe_status(self, node: str) -> bool:
+        return (
+            self.context is not None
+            and self.context_tls is not None
+            and node in self.context_endpoints
+        )
+
+    async def probe_status(self, node: str) -> None:
+        tls = self.context_tls
+        if tls is None:
+            raise FrozenChatEvidenceError("Frozen Chat status requires its approved mTLS transport")
+        request = self._status_request(node)
+        endpoint = self.context_endpoints[node].copy_with(path=FROZEN_STATUS_PEER_PATH)
+        encoded = request.wire()
+        wire = _Signed(payload=encoded.decode("ascii"), signature=self.sign(encoded).hex()).wire()
+        try:
+            async with httpx.AsyncClient(
+                trust_env=False, verify=tls, timeout=_TIMEOUT_SECONDS
+            ) as client:
+                signature = await post_peer_bytes(
+                    client, endpoint, wire, limit=ED25519_SIGNATURE_BYTES
+                )
+        except (OSError, ValueError) as exc:
+            raise FrozenChatEvidenceError("Frozen Chat status peer is unavailable") from exc
+        if not verify_ed25519(
+            self.trust.require_active(node), _status_reply_message(request), signature
+        ):
+            raise FrozenChatEvidenceError(
+                "Frozen Chat status reply differs from its signed request"
+            )
+
+    def _status_request(self, node: str) -> _StatusRequest:
+        context = self.context
+        if context is None or not self.can_probe_status(node):
+            raise FrozenChatEvidenceError("Frozen Chat status peer is unconfigured")
+        context.require_current()
+        cluster, version, membership, archive, manifest = self._scope()
+        return _StatusRequest(
+            cluster=cluster,
+            membership_version=version,
+            membership_sha256=membership,
+            archive_sha256=archive,
+            manifest_sha256=manifest,
+            sender=self.node,
+            audience=node,
+            nonce=self.nonce(),
+            context_manifest_sha256=context.index_sha256,
+            principal=f"operator:{cluster}",
+            expires_at=context.clock() + _CONTEXT_REQUEST_TTL,
+        )
+
+    def receive_status(self, payload: bytes, source: str) -> bytes:
+        context = self.context
+        if context is None:
+            raise FrozenChatEvidenceError("Frozen Chat status peer is unconfigured")
+        context.require_current()
+        request = self._verify_request(
+            payload, source, decode=_StatusRequest, endpoints=self.context_endpoints
+        )
+        now = context.clock()
+        if (
+            request.context_manifest_sha256 != context.index_sha256
+            or request.principal != f"operator:{self.trust.cluster_id}"
+            or not now < request.expires_at <= now + 2 * _CONTEXT_REQUEST_TTL
+        ):
+            raise ValueError("Frozen Chat status request is outside its authorization")
+        return self.sign(_status_reply_message(request))
+
+    def _verify_request[RequestModel: _NodeScope](
         self,
         payload: bytes,
         source: str,
@@ -516,6 +606,12 @@ def create_frozen_chat_peer_app(peer: FrozenChatPeer, *, context_mtls: bool = Fa
         async def resource(request: Request) -> Response:
             return await _respond(
                 request, peer.receive_context, unavailable="Frozen Chat peer context is unavailable"
+            )
+
+        @app.post(FROZEN_STATUS_PEER_PATH)
+        async def status(request: Request) -> Response:
+            return await _respond(
+                request, peer.receive_status, unavailable="Frozen Chat peer status is unavailable"
             )
 
     return app

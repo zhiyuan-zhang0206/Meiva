@@ -199,6 +199,25 @@ expiration. The reply must be signed by the original owner and match the
 requested resource digest. Keep the existing timeline listener on its
 existing port with its existing options.
 
+### Frozen Chat node status
+
+`GET /api/node/status?manifest_sha256=<digest>` uses the Node browser bearer and
+the active, signed Chat directory digest. It reports each original owner in
+that directory. The entry Gateway reports its own response. The Gateway
+queries configured owner peers concurrently with a two-second probe budget
+over the existing context mTLS listener. A peer signs a fresh challenge that
+binds both nodes, the membership revision, archive and manifest digests, the
+operator scope and a short expiration. It returns no operational payload. A
+failed peer verification affects only that row, and an unconfigured probe
+reports `unverified`.
+
+Set `--status-owner-home` to the expected local Agent Owner unit home to add a
+read of its configured loopback `/healthz`. The Gateway checks the daemon name
+and home and exposes only its observed `responding`, `degraded` or `unavailable`
+state. Gateway and peer responses attest their read endpoints. Agent counts,
+uptime, pause state, service inventory, and full-cluster health have no verdict
+in this endpoint. The response is `Cache-Control: no-store`.
+
 Parent node: [Gateway](gateway.md).
 
 The route-contract test recursively follows the current FastAPI include
