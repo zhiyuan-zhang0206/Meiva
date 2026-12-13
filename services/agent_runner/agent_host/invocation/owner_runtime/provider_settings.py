@@ -1,13 +1,22 @@
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 
+from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.api_contracts.agent_contract import Harness
+from base.cluster.authority.peer_contract.trust import PeerContractError
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
 )
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 
-from .config import AgentConfig, NodeConfig, require_executable, require_external_directory
+from .config import (
+    AgentConfig,
+    ChatBirthConfig,
+    NodeConfig,
+    require_executable,
+    require_external_directory,
+)
 
 
 def harness_config(
@@ -37,3 +46,65 @@ def harness_config(
             for name, read in entry.antigravity_workspace_reads.items()
         },
     )
+
+
+def validate_birth_workspace(
+    config: NodeConfig, profile: ChatBirthConfig, home: Path, uid: int
+) -> None:
+    for directory in (profile.workspace_root, profile.provider_home):
+        if require_external_directory(directory, home=home) != directory:
+            raise PeerContractError("Managed birth directories must be canonical")
+        info = directory.stat()
+        if info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+            raise PeerContractError("Managed birth directories must be service-owned and private")
+    if (
+        require_executable(profile.executable) != profile.executable
+        or profile.provider_home.is_relative_to(profile.workspace_root)
+        or profile.workspace_root.is_relative_to(profile.provider_home)
+    ):
+        raise PeerContractError("Managed birth executable and workspace profile are inconsistent")
+
+    executable = {
+        Harness.CLAUDE_CODE: config.claude,
+        Harness.CODEX: config.codex,
+        Harness.ANTIGRAVITY: config.antigravity,
+    }[profile.harness]
+    if executable != profile.executable:
+        raise PeerContractError("Managed birth executable differs from the normal provider")
+
+
+def validate_birth_isolation(config: NodeConfig, profiles: tuple[ChatBirthConfig, ...]) -> None:
+    new_workspaces = {profile.workspace_root for profile in profiles}
+    existing_workspaces = {entry.workspace.resolve() for entry in config.agents}
+    provider_homes = {profile.provider_home for profile in profiles}
+    for workspace in new_workspaces | existing_workspaces:
+        if any(_overlaps(workspace, home) for home in provider_homes):
+            raise PeerContractError("Managed child workspaces and provider homes must be separate")
+    for workspace in new_workspaces:
+        if any(_overlaps(workspace, existing) for existing in existing_workspaces):
+            raise PeerContractError("Managed birth root overlaps an existing Agent workspace")
+
+
+def _overlaps(one: Path, other: Path) -> bool:
+    return one.is_relative_to(other) or other.is_relative_to(one)
+
+
+def select_birth_profile(
+    profiles: tuple[ChatBirthConfig, ...],
+    request: SpawnAgent,
+    preferred_harness: Harness | None,
+) -> ChatBirthConfig:
+    candidates = [
+        profile
+        for profile in profiles
+        if request.harness in (None, profile.harness)
+        and request.model in (None, profile.model)
+        and request.reasoning_effort in (None, profile.reasoning_effort)
+    ]
+    if request.harness is None:
+        preferred = [profile for profile in candidates if profile.harness is preferred_harness]
+        if preferred:
+            candidates = preferred
+    if len(candidates) != 1:
+        raise ValueError("Select one authorized local child profile by harness, model, or effort")
+    return candidates[0]

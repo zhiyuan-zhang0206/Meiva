@@ -10,6 +10,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, TextContent, Tool
 
 from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError, SendToAgent, SpawnAgent
+from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 
@@ -17,6 +18,7 @@ OWNER_MCP_SERVER_NAME = "meiva_owner"
 OWNER_MCP_MODULE = "services.agent_runner.agent_host.invocation.provider.owner_sdk_mcp"
 OWNER_SPAWN_TOOL = "spawn_agent"
 OWNER_SPAWN_ARGUMENT = "--allow-spawn"
+_BIRTH_HARNESSES = (Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY)
 OWNER_TOOL_SUMMARIES = (
     ("agent_identity", "Read agent identity"),
     ("send_message", "Send agent message"),
@@ -48,14 +50,28 @@ def _send(client: OwnerSDKClient, arguments: object) -> str:
 
 
 def parse_owner_spawn(arguments: object) -> SpawnAgent:
-    allowed = {"operation_key", "prompt", "label", "display_to_user"}
+    allowed = {
+        "operation_key",
+        "prompt",
+        "label",
+        "display_to_user",
+        "harness",
+        "model",
+        "reasoning_effort",
+    }
     if (
         not is_object_dict(arguments)
         or not isinstance(arguments.get("operation_key"), str)
         or arguments.keys() - allowed
     ):
         raise ValueError("Managed birth requires its operation key and approved input fields")
-    return SpawnAgent.model_validate(arguments)
+    fields = dict(arguments)
+    if "harness" in fields:
+        raw = fields["harness"]
+        if not isinstance(raw, str) or raw not in _BIRTH_HARNESSES:
+            raise ValueError("Managed birth requires a supported external harness")
+        fields["harness"] = Harness(raw)
+    return SpawnAgent.model_validate(fields)
 
 
 def _spawn(client: OwnerSDKClient, arguments: object) -> str:
@@ -67,7 +83,7 @@ def _spawn_tool() -> Tool:
         name=OWNER_SPAWN_TOOL,
         description=_description(
             OWNER_SPAWN_TOOL,
-            "Create a local child with the approved profile. Reuse the operation key after an uncertain result.",
+            "Create a local child with an approved profile. Select an approved harness, model, or effort if needed. Reuse the operation key after an uncertain result.",
         ),
         input_schema={
             "type": "object",
@@ -78,6 +94,9 @@ def _spawn_tool() -> Tool:
                 "prompt": {"type": "string"},
                 "label": {"type": "string"},
                 "display_to_user": {"type": "boolean"},
+                "harness": {"type": "string", "enum": [item.value for item in _BIRTH_HARNESSES]},
+                "model": {"type": "string"},
+                "reasoning_effort": {"type": "string"},
             },
         },
     )

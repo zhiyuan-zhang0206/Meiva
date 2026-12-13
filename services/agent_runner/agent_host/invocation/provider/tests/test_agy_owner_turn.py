@@ -292,7 +292,15 @@ def test_managed_spawn_scope_requires_its_separate_parent_grant(tmp_path: Path) 
     valid: dict[str, object] = {**label, "operation_key": "stable", "prompt": "fixture"}
     assert spawn.option(request(valid), "current") == "yes"
     assert spawn.option(request(valid), "other-session") is None
-    assert spawn.option(request(label), "current") is None
-    assert spawn.option(request({**valid, "operation_key": None}), "current") is None
-    assert spawn.option(request({**valid, "parent": "caller-chosen"}), "current") is None
-    assert spawn.option(request({**valid, "model": "caller-chosen"}), "current") is None
+    bad_inputs: tuple[dict[str, object], ...] = (
+        label,
+        {**valid, "operation_key": None},
+        {**valid, "parent": "caller-chosen"},
+        {**valid, "harness": "meiva"},
+        {**valid, "machine": "other"},
+        {**valid, "provider_home": "caller-chosen"},
+    )
+    for invalid in bad_inputs:
+        assert spawn.option(request(invalid), "current") is None
+    selected = {**valid, "harness": "codex", "model": "fixture"}
+    assert spawn.option(request(selected), "current") == "yes"

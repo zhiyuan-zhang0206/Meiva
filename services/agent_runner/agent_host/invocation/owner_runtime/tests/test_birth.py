@@ -1,5 +1,7 @@
 import json
+import os
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -41,12 +43,17 @@ from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNo
 from services.agent_runner.agent_host.invocation.owner_runtime.birth import (
     BirthRequest,
     configure_birth,
+    prepare_managed_birth,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     AgentConfig,
+    ChatBirthConfig,
+    ManagedChatPermit,
     NativeConfig,
     NodeConfig,
+    ScopedChatBirth,
     SignedDocument,
+    managed_profile_digest,
     read_config,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.provision import provision
@@ -138,6 +145,70 @@ def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -
     ):
         with pytest.raises(ValueError, match="active non-imported Codex"):
             _ = AgentConfig.model_validate({**codex, **changes})
+
+
+@pytest.mark.parametrize(
+    ("provider_mode", "overlap", "failure"),
+    [
+        (0o750, False, "service-owned and private"),
+        (0o700, True, "overlaps an existing Agent workspace"),
+        (0o700, False, None),
+    ],
+)
+def test_signed_birth_profiles_keep_private_separate_workspaces(
+    tmp_path: Path, provider_mode: int, overlap: bool, failure: str | None
+) -> None:
+    request, _ = _fixture(tmp_path)
+    node = read_config(request.config, home=request.home)
+    provider = tmp_path / "birth-provider"
+    provider.mkdir(mode=provider_mode)
+    workspace = request.workspace_root if overlap else tmp_path / "child-workspaces"
+    if not overlap:
+        workspace.mkdir(mode=0o700)
+    workspace.chmod(0o700)
+    executable = Path("/usr/bin/false").resolve()
+    profile = ChatBirthConfig(
+        harness=Harness.CLAUDE_CODE,
+        executable=executable,
+        workspace_root=workspace,
+        provider_home=provider,
+        node_key_file=request.key_file,
+    )
+    instant = datetime(2026, 12, 13, tzinfo=UTC)
+    permit = ManagedChatPermit(
+        domain="meiva.managed-chat-birth-permit.v1",
+        cluster=node.cluster,
+        genesis_digest=node.genesis_digest,
+        node=node.node,
+        node_public_key=public_key(KEYS["mini"]).hex(),
+        deployment="1" * 40,
+        profile_sha256=managed_profile_digest(profile),
+        generation=0,
+        kind=LinkKind.BIRTH,
+        not_before=instant,
+        expires_at=instant + timedelta(days=1),
+        actions=("submit",),
+        sdk_parents=(AGENT,),
+    )
+    payload = permit.signing_bytes()
+    scope = ScopedChatBirth(
+        profile=profile,
+        permit=SignedDocument(
+            payload=payload.decode(), signature=KEYS[OPERATOR].sign(payload).hex()
+        ),
+    )
+    configured = node.model_copy(update={"claude": executable, "chat_birth_profiles": (scope,)})
+    if failure is not None:
+        with pytest.raises(PeerContractError, match=failure):
+            _ = prepare_managed_birth(
+                configured, home=request.home, uid=os.geteuid(), deployment=permit.deployment
+            )
+        assert not (request.home / "state" / "managed-chat-births.json").exists()
+    else:
+        state = prepare_managed_birth(
+            configured, home=request.home, uid=os.geteuid(), deployment=permit.deployment
+        )
+        assert state is not None and state.profiles == ((profile, permit),)
 
 
 def test_native_model_credentials_require_an_explicit_source(tmp_path: Path) -> None:

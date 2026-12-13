@@ -24,8 +24,15 @@ from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.incarnation.owner_sdk import WorkspaceReadName
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
+from base.cluster.authority.peer_contract.trust import (
+    ClusterTrust,
+    PeerContractError,
+    body_digest,
+    canonical_json,
+)
 from base.cluster.authority.peer_contract.wire import decode_placement_link
 from base.lm.effort import EFFORT_VOCAB
 
@@ -132,12 +139,100 @@ class ChatBirthConfig(StrictJSON):
     reasoning_effort: str | None = None
 
     codex_workspace_tools: bool = False
+    sdk_disable: tuple[Annotated[str, Field(pattern=_SDK_PATH)], ...] = ()
 
     @model_validator(mode="after")
     def validate_workspace_tools(self) -> Self:
+        if self.reasoning_effort is not None and self.reasoning_effort not in EFFORT_VOCAB:
+            raise ValueError("Unknown child harness reasoning effort")
+        if self.reasoning_effort == "ultra" and self.harness is not Harness.CODEX:
+            raise ValueError("Ultra reasoning effort requires Codex")
         if self.codex_workspace_tools and self.harness is not Harness.CODEX:
             raise ValueError("Managed Codex workspace tools require a Codex birth profile")
         return self
+
+
+class ScopedChatBirth(StrictJSON):
+    profile: ChatBirthConfig
+    permit: SignedDocument
+
+
+class ManagedChatPermit(StrictJSON):
+    domain: Literal["meiva.managed-chat-birth-permit.v1"]
+    cluster: str
+    genesis_digest: HexKey
+    node: str
+    node_public_key: HexKey
+    deployment: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
+    profile_sha256: HexKey
+    generation: Literal[0]
+    kind: Literal[LinkKind.BIRTH]
+    not_before: AwareDatetime
+    expires_at: AwareDatetime
+    actions: Annotated[tuple[Literal["submit", "stop"], ...], Field(min_length=1, max_length=2)]
+    sdk_parents: tuple[UUID7, ...] = ()
+
+    @model_validator(mode="after")
+    def bounded_scope(self) -> ManagedChatPermit:
+        if (
+            self.expires_at <= self.not_before
+            or len(self.actions) != len(set(self.actions))
+            or len(self.sdk_parents) != len(set(self.sdk_parents))
+        ):
+            raise ValueError("Managed birth permit has invalid lifetime or duplicate authority")
+        return self
+
+    def signing_bytes(self) -> bytes:
+        return canonical_json(self.model_dump(mode="json", exclude_defaults=True))
+
+
+def managed_profile_digest(profile: ChatBirthConfig | None) -> str:
+    if profile is None:
+        raise PeerContractError("Managed birth has no provider profile")
+    optional: set[str] = set()
+    if profile.label is None:
+        optional.add("label")
+    if profile.reasoning_effort is None:
+        optional.add("reasoning_effort")
+    if not profile.codex_workspace_tools:
+        optional.add("codex_workspace_tools")
+    if not profile.sdk_disable:
+        optional.add("sdk_disable")
+    return body_digest(canonical_json(profile.model_dump(mode="json", exclude=optional)))
+
+
+def verify_managed_permit(
+    config: NodeConfig,
+    scope: ScopedChatBirth,
+    trust: ClusterTrust,
+    deployment: str | None,
+) -> ManagedChatPermit:
+    payload, signature = scope.permit.evidence()
+    permit = ManagedChatPermit.model_validate_json(payload)
+    if (
+        payload != permit.signing_bytes()
+        or not verify_ed25519(trust.operator_key, payload, signature)
+        or (
+            permit.cluster,
+            permit.genesis_digest,
+            permit.node,
+            permit.node_public_key,
+            permit.deployment,
+            permit.profile_sha256,
+        )
+        != (
+            config.cluster,
+            config.genesis_digest,
+            config.node,
+            trust.require_active(config.node).hex(),
+            deployment,
+            managed_profile_digest(scope.profile),
+        )
+    ):
+        raise PeerContractError(
+            "Managed birth permit differs from the enrolled deployment and profile"
+        )
+    return permit
 
 
 class AgentConfig(RouteConfig):
@@ -360,6 +455,7 @@ class NodeConfig(StrictJSON):
     local_token_file: Path
     chat_birth: ChatBirthConfig | None = None
     chat_birth_permit: SignedDocument | None = None
+    chat_birth_profiles: tuple[ScopedChatBirth, ...] = ()
     peer: PeerConfig | None = None
     machine_schedules: MachineSchedulesConfig | None = None
     machine_schedule_peer_grants: list[SignedDocument] = Field(default_factory=list)
@@ -369,6 +465,14 @@ class NodeConfig(StrictJSON):
     enable_sdk: bool = False
     poll_s: PositiveSeconds = 1.0
     turn_timeout_s: PositiveSeconds = 300.0
+
+    def birth_scopes(self) -> tuple[ScopedChatBirth, ...]:
+        profile, permit = self.chat_birth, self.chat_birth_permit
+        if profile is not None and permit is not None:
+            return (ScopedChatBirth(profile=profile, permit=permit), *self.chat_birth_profiles)
+        if profile is not None or permit is not None:
+            raise ValueError("A managed birth profile and its signed permit must appear together")
+        return self.chat_birth_profiles
 
     def approved_schedule_targets(self) -> tuple[ScheduleMessageTarget, ...]:
         bindings = [entry.schedule_message_targets for entry in self.agents]

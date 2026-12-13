@@ -6,17 +6,17 @@ import secrets
 import stat
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from pydantic import UUID7, AwareDatetime, Field, model_validator
+from pydantic import Field
 
 from base.agents.inbox.owner_write import (
     InboundRequest,
@@ -27,10 +27,8 @@ from base.agents.inbox.owner_write import (
 )
 from base.agents.incarnation.identity import build_agent_uuid, parse_agent_uuid
 from base.agents.incarnation.owner_sdk import SpawnAgent
-from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberStore
-from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import (
@@ -64,8 +62,19 @@ from .config import (
     read_config,
     read_node_key,
     require_directory,
-    require_executable,
     require_external_directory,
+    verify_managed_permit,
+)
+from .config import (
+    ManagedChatPermit as ManagedChatPermit,
+)
+from .config import (
+    managed_profile_digest as managed_profile_digest,
+)
+from .provider_settings import (
+    select_birth_profile,
+    validate_birth_isolation,
+    validate_birth_workspace,
 )
 from .provision import require_membership_prefix, verify_configured_membership
 
@@ -110,6 +119,7 @@ class BirthRequest:
     model: str | None
     managed: ManagedBirthFacts | None = None
     prompt: str | None = None
+    profile: ChatBirthConfig | None = None
 
 
 def configure_birth(
@@ -144,14 +154,14 @@ def _configure_birth(
         managed=request.managed,
         prompt=request.prompt,
         profile_sha256=(
-            None if request.managed is None else managed_profile_digest(config.chat_birth)
+            None if request.managed is None else managed_profile_digest(request.profile)
         ),
     )
     signer = _enrolled_signer(config, request.key_file, home=home)
     journal = _journal_path(home, request.operation_key)
     intent = _reserve_identity(journal, creation, allocate_agent, write_json)
     reservation = _reserve_workspace(journal, intent, signer, write_json)
-    agent = _new_agent(reservation, config.chat_birth)
+    agent = _new_agent(reservation, request.profile)
     profiles = [entry for entry in config.agents if entry.agent == agent.agent]
     if profiles and profiles != [agent]:
         raise ValueError("birth identity is already configured with different settings")
@@ -306,6 +316,7 @@ def _new_agent(
             reasoning_effort=profile.reasoning_effort,
             provider_home=profile.provider_home,
             codex_workspace_tools=profile.codex_workspace_tools,
+            sdk_disable=profile.sdk_disable,
             placement=[document],
             managed_birth=intent.managed,
         )
@@ -332,104 +343,10 @@ def _write_json(path: Path, body: str) -> None:
     write_text_atomic(path, body, encoding="utf-8", mode=0o600, sync_parent=True)
 
 
-class ManagedChatPermit(StrictJSON):
-    domain: Literal["meiva.managed-chat-birth-permit.v1"]
-    cluster: str
-    genesis_digest: HexKey
-    node: str
-    node_public_key: HexKey
-    deployment: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
-    profile_sha256: HexKey
-    generation: Literal[0]
-    kind: Literal[LinkKind.BIRTH]
-    not_before: AwareDatetime
-    expires_at: AwareDatetime
-    actions: Annotated[tuple[Literal["submit", "stop"], ...], Field(min_length=1, max_length=2)]
-    sdk_parents: tuple[UUID7, ...] = ()
-
-    @model_validator(mode="after")
-    def bounded_scope(self) -> "ManagedChatPermit":
-        if (
-            self.expires_at <= self.not_before
-            or len(self.actions) != len(set(self.actions))
-            or len(self.sdk_parents) != len(set(self.sdk_parents))
-        ):
-            raise ValueError("Managed birth permit has invalid lifetime or duplicate authority")
-        return self
-
-    def signing_bytes(self) -> bytes:
-        return canonical_json(self.model_dump(mode="json", exclude_defaults=True))
-
-
-def managed_profile_digest(profile: ChatBirthConfig | None) -> str:
-    if profile is None:
-        raise PeerContractError("Managed birth has no provider profile")
-    optional: set[str] = set()
-    if profile.label is None:
-        optional.add("label")
-    if profile.reasoning_effort is None:
-        optional.add("reasoning_effort")
-    if not profile.codex_workspace_tools:
-        optional.add("codex_workspace_tools")
-    return body_digest(canonical_json(profile.model_dump(mode="json", exclude=optional)))
-
-
-def _verify_managed_permit(
-    config: NodeConfig,
-    profile: ChatBirthConfig,
-    trust: ClusterTrust,
-    deployment: str | None,
-) -> ManagedChatPermit:
-    document = config.chat_birth_permit
-    if document is None:
-        raise PeerContractError("Managed birth requires an operator-signed permit")
-    payload, signature = document.evidence()
-    permit = ManagedChatPermit.model_validate_json(payload)
-    if (
-        payload != permit.signing_bytes()
-        or not verify_ed25519(trust.operator_key, payload, signature)
-        or (
-            permit.cluster,
-            permit.genesis_digest,
-            permit.node,
-            permit.node_public_key,
-            permit.deployment,
-            permit.profile_sha256,
-        )
-        != (
-            config.cluster,
-            config.genesis_digest,
-            config.node,
-            trust.require_active(config.node).hex(),
-            deployment,
-            managed_profile_digest(profile),
-        )
-    ):
-        raise PeerContractError(
-            "Managed birth permit differs from the enrolled deployment and profile"
-        )
-    return permit
-
-
-def _managed_workspace(profile: ChatBirthConfig, home: Path, uid: int) -> None:
-    for directory in (profile.workspace_root, profile.provider_home):
-        if require_external_directory(directory, home=home) != directory:
-            raise PeerContractError("Managed birth directories must be canonical")
-        info = directory.stat()
-        if info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
-            raise PeerContractError("Managed birth directories must be service-owned and private")
-    if (
-        require_executable(profile.executable) != profile.executable
-        or profile.provider_home.is_relative_to(profile.workspace_root)
-        or profile.workspace_root.is_relative_to(profile.provider_home)
-    ):
-        raise PeerContractError("Managed birth executable and workspace profile are inconsistent")
-
-
 def _read_managed_children(
     config: NodeConfig,
     state: Path,
-    profile: ChatBirthConfig,
+    profiles: Mapping[str, ChatBirthConfig],
     home: Path,
 ) -> tuple[AgentConfig, ...]:
     if not state.exists():
@@ -439,17 +356,20 @@ def _read_managed_children(
         stored.cluster != config.cluster
         or stored.node != config.node
         or stored.genesis_digest != config.genesis_digest
-        or stored.chat_birth != profile
     ):
         raise PeerContractError("Managed birth state belongs to another profile")
     children = tuple(entry for entry in stored.agents if entry.managed_birth is not None)
     for entry in children:
-        _require_managed_reservation(config, state, profile, home, entry)
+        _require_managed_reservation(config, state, profiles, home, entry)
     return children
 
 
 def _require_managed_reservation(
-    config: NodeConfig, state: Path, profile: ChatBirthConfig, home: Path, entry: AgentConfig
+    config: NodeConfig,
+    state: Path,
+    profiles: Mapping[str, ChatBirthConfig],
+    home: Path,
+    entry: AgentConfig,
 ) -> None:
     facts = entry.managed_birth
     if facts is None:
@@ -459,7 +379,7 @@ def _require_managed_reservation(
         raise PeerContractError("Managed birth lacks its durable reservation")
     info = journal.stat(follow_symlinks=False)
     if (
-        info.st_uid != profile.workspace_root.stat().st_uid
+        info.st_uid != home.stat().st_uid
         or stat.S_IMODE(info.st_mode) != 0o600
         or info.st_nlink != 1
         or info.st_size > 512 * 1024
@@ -467,6 +387,9 @@ def _require_managed_reservation(
         raise PeerContractError("Managed birth reservation is not a private bounded file")
     reservation = BirthReservation.model_validate_json(journal.read_bytes())
     intent = reservation.intent
+    profile = profiles.get(intent.profile_sha256) if intent.profile_sha256 is not None else None
+    if profile is None:
+        raise PeerContractError("Managed child requires its original signed birth profile")
     if (
         body_digest(intent.operation_key.encode()) != facts.receipt
         or (intent.cluster, intent.node, intent.config) != (config.cluster, config.node, state)
@@ -480,8 +403,7 @@ def _require_managed_reservation(
 @dataclass(frozen=True, slots=True)
 class ManagedBirthState:
     config: NodeConfig
-    profile: ChatBirthConfig
-    permit: ManagedChatPermit
+    profiles: tuple[tuple[ChatBirthConfig, ManagedChatPermit], ...]
     path: Path
     home: Path
     sign: Callable[[bytes], bytes]
@@ -496,39 +418,35 @@ def prepare_managed_birth(
 ) -> ManagedBirthState | None:
     if any(entry.managed_birth is not None for entry in config.agents):
         raise ValueError("Managed births must belong to the private runtime state")
-    profile = config.chat_birth
-    if profile is None:
-        if config.chat_birth_permit is not None:
-            raise PeerContractError("Managed birth permit has no provider profile")
+    configured = config.birth_scopes()
+    if not configured:
         return None
-    _managed_workspace(profile, home, uid)
-    executable = {
-        Harness.CLAUDE_CODE: config.claude,
-        Harness.CODEX: config.codex,
-        Harness.ANTIGRAVITY: config.antigravity,
-    }[profile.harness]
-    if executable != profile.executable:
-        raise PeerContractError("Managed birth executable differs from the normal provider")
-    signer = _enrolled_signer(config, profile.node_key_file, home=home)
+    first = configured[0].profile
+    signer = _enrolled_signer(config, first.node_key_file, home=home)
     log = MembershipLog(config.cluster, bytes.fromhex(config.operator_key), config.genesis_digest)
     trust = verify_configured_membership(
         log, tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     )
-    permit = _verify_managed_permit(config, profile, trust, deployment)
+    profiles = tuple(
+        (scope.profile, verify_managed_permit(config, scope, trust, deployment))
+        for scope in configured
+    )
+    by_digest = {permit.profile_sha256: profile for profile, permit in profiles}
+    if len(by_digest) != len(profiles):
+        raise PeerContractError("Managed birth profiles must have distinct signed identities")
+    for profile in by_digest.values():
+        validate_birth_workspace(config, profile, home, uid)
+    validate_birth_isolation(config, tuple(by_digest.values()))
     state = home / "state" / "managed-chat-births.json"
     if state.resolve() != state:
         raise PeerContractError("Managed birth state must be local to the Owner")
-    children = _read_managed_children(config, state, profile, home)
+    children = _read_managed_children(config, state, by_digest, home)
     combined = NodeConfig.model_validate(
         {**config.model_dump(exclude_unset=True), "agents": [*config.agents, *children]}
     )
-    for entry in children:
-        executable, provider_home = combined.provider_for(entry)
-        if (executable, provider_home) != (profile.executable, profile.provider_home):
-            raise PeerContractError("Managed birth provider differs from its approved profile")
     state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     _write_json(state, combined.model_dump_json(indent=2, exclude_unset=True) + "\n")
-    return ManagedBirthState(combined, profile, permit, state, home, signer.sign)
+    return ManagedBirthState(combined, profiles, state, home, signer.sign)
 
 
 type BirthCallerScope = Callable[[], AbstractContextManager[None]]
@@ -549,6 +467,7 @@ class ManagedBirthService:
         self._state, self._writes, self._now = state, writes, now
         self._allocate, self._register, self._stopping = allocate, register, stopping
         self._serial = asyncio.Lock()
+        self._harnesses = {entry.agent: entry.harness for entry in state.config.agents}
         numbering = trust.revision.agent_numbering
         self._numbers = (
             None if numbering is None else AgentNumberStore(state.config.node, numbering)
@@ -581,29 +500,30 @@ class ManagedBirthService:
         with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
             return self._numbers.number(conn, agent)
 
-    def allows_parent(self, parent: UUID) -> bool:
-        permit = self._state.permit
-        return (
-            self._numbers is not None
-            and parent in permit.sdk_parents
-            and permit.not_before <= self._now() < permit.expires_at
-            and not self._stopping.is_set()
+    def _parent_profiles(self, parent: UUID) -> tuple[ChatBirthConfig, ...]:
+        if self._numbers is None or self._stopping.is_set():
+            return ()
+        now = self._now()
+        return tuple(
+            profile
+            for profile, permit in self._state.profiles
+            if parent in permit.sdk_parents and permit.not_before <= now < permit.expires_at
         )
 
-    def _check_request(self, parent: UUID, request: SpawnAgent) -> None:
-        if not self.allows_parent(parent):
+    def allows_parent(self, parent: UUID) -> bool:
+        return bool(self._parent_profiles(parent))
+
+    def _select_profile(self, parent: UUID, request: SpawnAgent) -> ChatBirthConfig:
+        choices = self._parent_profiles(parent)
+        if not choices:
             raise PrincipalNotAuthorizedError("Caller has no active managed child birth grant")
-        state = self._state
-        profile = state.profile
         if (
-            request.machine not in (None, state.config.node)
-            or request.harness not in (None, profile.harness)
-            or request.model not in (None, profile.model)
-            or request.reasoning_effort not in (None, profile.reasoning_effort)
+            request.machine not in (None, self._state.config.node)
             or (request.prompt is not None and not request.prompt.strip())
             or (request.label is not None and not request.label.strip())
         ):
-            raise ValueError("Child birth differs from its approved local profile")
+            raise ValueError("Child birth differs from its approved local scope")
+        return select_birth_profile(choices, request, self._harnesses.get(parent))
 
     def _configure_child(
         self,
@@ -613,7 +533,7 @@ class ManagedBirthService:
     ) -> AgentConfig:
         state, numbers = self._state, self._numbers
         with scope():
-            self._check_request(parent, request)
+            profile = self._select_profile(parent, request)
             if numbers is None:
                 raise PeerContractError("Managed birth has no Agent number slot")
             caller_key = OperationKey(
@@ -628,7 +548,7 @@ class ManagedBirthService:
                 canonical_json(
                     {
                         "parent": str(parent),
-                        "profile": managed_profile_digest(state.profile),
+                        "profile": managed_profile_digest(profile),
                         "prompt": request.prompt,
                         "label": request.label,
                         "visible": request.display_to_user,
@@ -648,12 +568,13 @@ class ManagedBirthService:
                 BirthRequest(
                     state.home,
                     state.path,
-                    state.profile.workspace_root,
+                    profile.workspace_root,
                     scoped_key,
-                    state.profile.node_key_file,
-                    state.profile.model,
+                    profile.node_key_file,
+                    profile.model,
                     facts,
                     request.prompt,
+                    profile,
                 ),
                 state.home,
                 lambda: reserved.agent,
