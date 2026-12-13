@@ -10,6 +10,7 @@ from agent.runtime.native.session import TurnCheckpoints
 from agent.runtime.native.turn import native_checkpoint_config
 from agent.runtime.native_contract import NativeCompletion
 from base.agents.context import MeivaContext
+from base.agents.history.delta_read_compat import recovery_reconstruction_scope
 from base.lm.harness import format_fatal_reason
 
 from .runloop import (
@@ -57,7 +58,12 @@ HOSTED_GRAPH_HOOKS = _HostedGraphHooks()
 
 
 def native_runtime_factory(saver: AsyncPostgresSaver, graph: AgentGraph) -> TurnCheckpoints:
-    return TurnCheckpoints(saver, graph, HOSTED_GRAPH_HOOKS)
+    return TurnCheckpoints(
+        saver,
+        graph,
+        HOSTED_GRAPH_HOOKS,
+        open_read_scope=partial(recovery_reconstruction_scope, saver),
+    )
 
 
 async def reconcile_failure(

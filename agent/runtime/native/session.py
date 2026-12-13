@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Mapping
-from contextlib import ExitStack
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Callable, Mapping
+from contextlib import AbstractContextManager, ExitStack
+from dataclasses import dataclass, replace
 
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from agent.checkpoint import AgentGraph, flush_checkpoint
 from agent.runtime.native_contract import (
@@ -17,7 +17,6 @@ from agent.runtime.native_contract import (
 )
 from base.agents.context import MeivaContext
 from base.agents.history.delta_read_compat import (
-    recovery_reconstruction_scope,
     retained_reconstruction,
     seed_checkpoint_messages,
     seed_latest_checkpoint_messages,
@@ -38,18 +37,28 @@ def restart_resumes_turn(result: Mapping[str, object]) -> bool:
     return bool(result["restart_requested"]) and not bool(result["halted"])
 
 
+type NativeReadScope = ReconstructionScope[BaseCheckpointSaver[str]]
+type OpenNativeReadScope = Callable[[str], AbstractContextManager[NativeReadScope | None]]
+
+
 @dataclass(frozen=True)
 class TurnCheckpoints:
-    saver: AsyncPostgresSaver
+    saver: BaseCheckpointSaver[str]
     graph: AgentGraph
     hooks: NativeGraphHooks
-    reconstruction: ReconstructionScope[AsyncPostgresSaver] | None = None
+    reconstruction: NativeReadScope | None = None
+    open_read_scope: OpenNativeReadScope | None = None
 
-    def bind(self, scope: ReconstructionScope[AsyncPostgresSaver] | None) -> TurnCheckpoints:
+    def bind(self, scope: NativeReadScope | None) -> TurnCheckpoints:
         if scope is None:
             return self
         reader = scope.reader()
-        return TurnCheckpoints(reader, self.graph.copy({"checkpointer": reader}), self.hooks, scope)
+        return replace(
+            self,
+            saver=reader,
+            graph=self.graph.copy({"checkpointer": reader}),
+            reconstruction=scope,
+        )
 
     def session(
         self,
@@ -107,14 +116,14 @@ class MeivaRuntimeSession:
     def _open(self) -> None:
         if self._closed or self._opened:
             raise RuntimeError("Native session can only be opened once")
-        scope = self._resources.enter_context(
-            recovery_reconstruction_scope(self._checkpoints.saver, str(self._agent_id))
-        )
-        try:
-            self._checkpoints = self._checkpoints.bind(scope)
-        except BaseException:
-            self._resources.close()
-            raise
+        opener = self._checkpoints.open_read_scope
+        if opener is not None:
+            try:
+                scope = self._resources.enter_context(opener(str(self._agent_id)))
+                self._checkpoints = self._checkpoints.bind(scope)
+            except BaseException:
+                self._resources.close()
+                raise
         self._opened = True
 
     async def submit(self, sequence: int) -> NativeObservation | None:

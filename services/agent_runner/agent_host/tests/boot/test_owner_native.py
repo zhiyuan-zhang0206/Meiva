@@ -1,3 +1,4 @@
+from contextlib import aclosing
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -8,18 +9,18 @@ from uuid import UUID
 
 import pytest
 from langchain_core.messages import AIMessage
-from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from agent.graph.claim.node import claim_node
 from agent.nodes import BEFORE_TURN, CLAIM
-from agent.runtime.native.seal import with_final_checkpoint_writes
+from agent.runtime.native.session import TurnCheckpoints
 from agent.runtime.native.sqlite_checkpoint import read_native_checkpoint
 from agent.runtime.native.sqlite_saver import SQLiteNativeSaver
+from agent.runtime.native_contract import NativeStopAuthority, StallTiming
 from agent.state import AgentState
+from agent.turn.hosted import HOSTED_GRAPH_HOOKS
 from base.agents.context import MeivaContext
-from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
 from base.agents.inbox.owner_write import InboundRequest, OperationKey, OriginPrincipal
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
@@ -39,9 +40,10 @@ from base.native_process.runtime_incarnation import (
     ClaimAttempt,
     RuntimeIncarnation,
     RuntimeWriteLease,
+    StopReceipt,
     StopRequest,
 )
-from base.native_process.turn_identity import HostedTurnResources, NativeTurn
+from base.native_process.turn_identity import HostedServiceResources, NativeTurn
 from base.packages.composer_commands import CommandCatalog
 from base.packages.plugin_providers import build_model_catalog
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
@@ -112,7 +114,7 @@ def _graph(
 ) -> CompiledStateGraph[AgentState, MeivaContext, AgentState, AgentState]:
     async def respond(state: AgentState) -> dict[str, object]:
         assert state.messages and binding.request.inbound.content in state.messages[-1].text
-        if binding.turn > 1:
+        if binding.request.previous is not None:
             assert [message.id for message in state.messages if isinstance(message, AIMessage)] == [
                 "native-reply-1"
             ]
@@ -121,7 +123,10 @@ def _graph(
         return {
             "halted": True,
             "messages": [
-                AIMessage(content=f"native reply {binding.turn}", id=f"native-reply-{binding.turn}")
+                AIMessage(
+                    content=f"native reply {binding.attempt.row_id}",
+                    id=f"native-reply-{binding.attempt.row_id}",
+                )
             ],
         }
 
@@ -138,41 +143,62 @@ def _graph(
 
 async def _run_graph(binding: OwnerNativeTurn, *, fail_commit: bool, home: Path) -> None:
     async def no_stop(_reason: str | None) -> StopRequest | None:
-        raise AssertionError("the text-only owner admission should not poll for lifecycle stops")
+        return None
 
-    lease = binding.incarnation.write_lease
-    assert lease is not None
-    turn = NativeTurn(
-        binding.incarnation.agent_id,
-        lease.id,
-        binding.turn,
-        no_stop,
-        generation=binding.incarnation.generation,
-    )
-    config: RunnableConfig = {"configurable": {"thread_id": "7", "checkpoint_ns": ""}}
-    config = with_final_checkpoint_writes(bind_checkpoint_incarnation(config, binding.incarnation))
+    async def open_turn(number: int) -> NativeTurn:
+        assert number == binding.turn
+        lease = binding.incarnation.write_lease
+        assert lease is not None
+        return NativeTurn(
+            binding.incarnation.agent_id,
+            lease.id,
+            number,
+            no_stop,
+            generation=binding.incarnation.generation,
+        )
+
+    async def unexpected_stall(_number: int, _timeout: float) -> StopRequest:
+        raise AssertionError("the fixture graph should keep making progress")
+
+    async def unexpected_stop_receipt(_receipt: StopReceipt, _first: StopRequest | None) -> None:
+        raise AssertionError("the text fixture does not request a stop")
+
+    saver = binding.open_saver()
+    graph = _graph(binding, saver, fail_commit=fail_commit)
+    resources = HostedServiceResources()
     clock = Clock(ClockConfig("UTC", None, False), timers=SYSTEM_TIMERS, now=_turn_time)
     context = MeivaContext(
+        original_incarnation=binding.incarnation,
         claim_native_inbox=binding.claim_inbox,
         clock_factory=lambda: clock,
         event_publisher=MagicMock(),
         agent=fixture_slices(default_reader=defaults()),
         commands=CommandCatalog.system(skills=list, home=home),
         catalog=build_model_catalog(home=home),
-        hosted_resources=HostedTurnResources(native_turn=turn),
+        hosted_resources=await resources.turn(),
     )
-    graph = _graph(binding, binding.open_saver(), fail_commit=fail_commit)
-    _ = await graph.ainvoke(  # pyright: ignore[reportUnknownMemberType]
-        {"halted": True},  # pyright: ignore[reportArgumentType]
-        config,
-        context=context,
-        durability="sync",
+    session = TurnCheckpoints(saver, graph, HOSTED_GRAPH_HOOKS).session(
+        binding.incarnation.agent_id,
+        context,
+        StallTiming(0.05, 10.0, 1.0),
+        stops=NativeStopAuthority(open_turn, unexpected_stall, unexpected_stop_receipt),
     )
+    try:
+        await session.start()
+        async with aclosing(session.updates()) as updates:
+            _ = await session.submit(1)
+            observed = await anext(updates)
+            assert observed.seal is not None and observed.seal.final
+            completion = await session.reconcile(observed, planned_stop=False)
+            assert not completion.crashed
+    finally:
+        _ = await session.close()
+        await resources.aclose()
 
 
 async def _assert_published(runner: OwnerTurnExecutor, settled: OwnerTurnRecord) -> None:
     assert settled.result is not None
-    reply = f"native reply {settled.result.provider_turn_id}"
+    reply = f"native reply {settled.inbox_id}"
     assert await runner.read_reply(AGENT, settled.inbox_id) == reply
     assert settled.publication_id is not None
     with runner.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
@@ -204,8 +230,6 @@ async def test_native_checkpoint_and_owner_timeline_settle_together(
         "native chat",
     )
     receipt = host.accept(request).receipt
-    lease = RuntimeWriteLease(UUID(int=3), "mini", "meiva", 1, None, 1)
-    incarnation = RuntimeIncarnation(7, UUID(int=1), UUID(int=2), lease)
 
     def make_runner(writes: OwnerLocalWrites) -> OwnerTurnExecutor:
         async def execute(inbound: OwnerTurnInput) -> OwnerTurnResult:
@@ -213,8 +237,9 @@ async def test_native_checkpoint_and_owner_timeline_settle_together(
                 inbound = replace(inbound, generation=inbound.generation + 1)
             inbox_id = inbound.inbound.receipt.inbox_id
             attempt = ClaimAttempt(row_id=inbox_id, claimed_at=_turn_time())
-            turn = 1 if inbound.previous is None else int(inbound.previous.provider_turn_id) + 1
-            binding = OwnerNativeTurn(runner, inbound, incarnation, attempt, turn)
+            lease = RuntimeWriteLease(UUID(int=10 + inbox_id), "mini", "meiva", 1, None, 1)
+            incarnation = RuntimeIncarnation(7, UUID(int=1), UUID(int=2), lease)
+            binding = OwnerNativeTurn(runner, inbound, incarnation, attempt, turn=1)
             await _run_graph(binding, fail_commit=failure == "during_commit", home=tmp_path)
             if failure == "after_commit":
                 raise RuntimeError("completion notification lost")

@@ -119,9 +119,15 @@ LangGraph thread. A frozen owner can drain its existing claim under the same
 generation. Stops, deferrals, and SDK delivery require their own settlement
 support before broader admission.
 
-The Hosted factory currently constructs the PostgreSQL saver. Hosted Native
-stop fencing, polling and terminal stop settlement use the operations pool
-through `hosted_native_stops`. `TurnCheckpoints` uses PostgreSQL for recovery
-and flush, and the Hosted turn driver uses PostgreSQL for abort settlement
-and timeline boundaries. The standalone owner's composition currently
-selects the External runtime.
+`TurnCheckpoints` supplies a saver and an optional read scope to the same
+Native session that drives the Hosted graph. The Hosted PostgreSQL factory
+opens its retained reconstruction scope and keeps its buffered flush. An
+explicit SQLite binding reads the durable checkpoint through its saver on
+the next session open. The integration fixture uses that Native session to
+invoke the claim node, seal the final checkpoint and read a second turn
+after reopening the database.
+
+Hosted Native stop fencing, polling and terminal stop settlement use the
+operations pool through `hosted_native_stops`. The Hosted turn driver also
+uses PostgreSQL for abort settlement and timeline boundaries. The standalone
+owner's composition currently selects the External runtime.
