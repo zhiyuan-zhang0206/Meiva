@@ -1,10 +1,10 @@
-import type { FrozenChatRoster, FrozenChatTimelineOptions, FrozenChatTimelinePage, RuntimeTimelinePage } from "../../contracts/types";
+import type { FrozenChatAgent, FrozenChatRoster, FrozenChatTimelineOptions, FrozenChatTimelinePage, RuntimeTimelinePage } from "../../contracts/types";
 import type { HttpTransport } from "../transport";
 
-import { createApi, type Api } from "../gateway/api-factory";
+import { createApi, type Api, type FrozenInspectorReader } from "../gateway/api-factory";
 import { frozenAgentRow, frozenId, readFrozenRoster, readFrozenTimeline } from "./wire";
 import { createHttp } from "../gateway/http";
-import { frozenContextUnavailable, readFrozenContext, type FrozenContextKind } from "./context";
+import { frozenContextUnavailable, readFrozenContext, readFrozenInspector, type FrozenContextKind } from "./context";
 import { ApiError } from "../gateway/plans";
 
 type RuntimeTimelineSelector = Parameters<Api["getRuntimeTimeline"]>[1];
@@ -53,7 +53,7 @@ function timelineRequest(selector?: RuntimeTimelineSelector) {
   return { direction: "tail" as const, cursor: "0" };
 }
 
-export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatTimelineAdapter, sessionInvalid: () => void): Api {
+export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatTimelineAdapter, sessionInvalid: () => void): Api & { readonly frozenInspector: FrozenInspectorReader } {
   let session: FrozenSession | null = null;
   let sessionRevision = 0;
   const closedApi = createApi(createHttp({
@@ -67,11 +67,19 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
     return session;
   }
 
-  function row(id: number) {
-    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError(404, "Unknown agent.");
-    const found = authorized().roster.agents.find(({ alias }) => alias === String(id));
+  function findSignedAgent(current: FrozenSession | null, id: number) {
+    if (!Number.isSafeInteger(id) || id <= 0) return undefined;
+    return current?.roster.agents.find(({ alias }) => alias === String(id));
+  }
+
+  function signedAgent(current: FrozenSession, id: number) {
+    const found = findSignedAgent(current, id);
     if (found === undefined) throw new ApiError(404, "Unknown agent.");
-    return frozenAgentRow(found);
+    return found;
+  }
+
+  function row(id: number) {
+    return frozenAgentRow(signedAgent(authorized(), id));
   }
 
   async function fetchTimeline(agentId: number, order: "asc" | "desc", cursor: string, signal?: AbortSignal) {
@@ -90,9 +98,12 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
     return readFrozenTimeline(payload);
   }
 
-  async function fetchContext(agentId: number, kind: FrozenContextKind, signal?: AbortSignal) {
+  async function fetchContext<T>(
+    agentId: number, kind: FrozenContextKind,
+    decode: (payload: unknown, agent: FrozenChatAgent, pin: string) => T, signal?: AbortSignal,
+  ): Promise<T> {
     const current = authorized();
-    row(agentId);
+    const agent = signedAgent(current, agentId);
     const pin = current.roster.manifest_sha256;
     if (pin === undefined) throw frozenContextUnavailable();
     const query = new URLSearchParams({ manifest_sha256: pin });
@@ -108,7 +119,7 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
         throw error;
       });
     if (session !== current || signal?.aborted) throw new DOMException("Chat request expired", "AbortError");
-    return readFrozenContext(payload);
+    return decode(payload, agent, pin);
   }
 
   async function fetchAround(
@@ -130,6 +141,11 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
 
   return {
     ...closedApi,
+    frozenInspector: {
+      identity: (agentId) => findSignedAgent(session, agentId),
+      manifestSha256: () => session?.roster.manifest_sha256,
+      read: (agentId, signal) => fetchContext(agentId, "inspector", readFrozenInspector, signal),
+    },
     async login(_username, password) {
       if (password.length === 0) throw new ApiError(401, "Invalid credentials.");
       const revision = ++sessionRevision;
@@ -159,10 +175,10 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
     },
     async getToUser(agentId, signal, files = []) {
       if (files.length > 0) throw missingAction();
-      return { ...await fetchContext(agentId, "to-user", signal), resources: {}, legacy_html: false };
+      return { ...await fetchContext(agentId, "to-user", readFrozenContext, signal), resources: {}, legacy_html: false };
     },
     getOngoing(agentId, signal) {
-      return fetchContext(agentId, "ongoing", signal);
+      return fetchContext(agentId, "ongoing", readFrozenContext, signal);
     },
     async getRuntimeTimeline(agentId, selector, signal) {
       const current = authorized();

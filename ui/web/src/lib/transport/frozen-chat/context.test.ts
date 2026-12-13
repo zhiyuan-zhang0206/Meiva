@@ -70,3 +70,30 @@ it("uses neither unpinned history nor a response from a prior sign-in", async ()
   respond(Response.json({ state: "ready", content: "# Former session", modified_at: modified, version }));
   await expect(result).rejects.toMatchObject({ name: "AbortError" });
 });
+
+it("binds archived Inspector data to the signed owner, Agent and exact manifest", async () => {
+  const verified = {
+    state: "ready", alias: row.alias, agent: row.agent, owner: row.owner, harness: row.harness,
+    manifest_sha256: manifest, spawned_at: modified, llm_model: "fixture-model", reasoning_effort: "medium",
+  };
+  let reply: object = verified;
+  const { api, fetch } = await open(() => Promise.resolve(Response.json(reply)));
+  await expect(api.frozenInspector.read(406)).rejects.toMatchObject({ status: 404 });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(api.frozenInspector.manifestSha256()).toBe(manifest);
+  expect(api.frozenInspector.identity(405)).toEqual(row);
+  expect(api.frozenInspector.identity(406)).toBeUndefined();
+  expect(await api.frozenInspector.read(405)).toEqual(verified);
+  expect(fetch).toHaveBeenLastCalledWith(`/api/node/chat/agents/405/context/inspector?manifest_sha256=${manifest}`,
+    expect.objectContaining({ method: "GET", cache: "no-store", credentials: "same-origin" }));
+
+  for (const bad of [
+    { alias: "404" }, { agent: verified.agent.replace(/.$/, "3") }, { owner: "another-owner" },
+    { manifest_sha256: version }, { harness: "claude_code" }, { spawned_at: "2026-12-13" },
+  ]) {
+    reply = { ...verified, ...bad };
+    await expect(api.frozenInspector.read(405)).rejects.toMatchObject({ status: 502 });
+  }
+  await api.logout();
+  expect(api.frozenInspector.manifestSha256()).toBeUndefined();
+});

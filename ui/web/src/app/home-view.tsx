@@ -191,9 +191,9 @@ export function HomePageView(props: HomePageProps) {
     if (isLarge) contextPanel.setOpen(true);
     else setMobileContextOpen(true);
   };
-  useWorkspaceFileHistory(activeId, () => {
+  useWorkspaceFileHistory(activeId, (agentId) => {
     openContext();
-    inspector.setOpen(false);
+    inspector.setOpen(false, agentId);
   });
   // meiva:note
   // The file viewer fills the page in place of the conversation (desktop only); the sidebar stays.

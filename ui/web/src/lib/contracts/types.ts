@@ -54,6 +54,7 @@ export type {
   FrozenChatTimelineEntry,
   FrozenChatTimelineOptions,
   FrozenChatTimelinePage,
+  FrozenInspectorFacts,
 } from "./types-frozen-chat";
 
 export {

@@ -14,6 +14,18 @@ export interface FrozenChatRoster {
   readonly manifest_sha256?: string;
 }
 
+export interface FrozenInspectorFacts {
+  readonly state: "ready";
+  readonly alias: string;
+  readonly agent: string;
+  readonly owner: string;
+  readonly manifest_sha256: string;
+  readonly harness: FrozenChatAgent["harness"];
+  readonly spawned_at?: string | null;
+  readonly llm_model?: string | null;
+  readonly reasoning_effort?: string | null;
+}
+
 export interface FrozenChatTimelineEntry {
   readonly id: string;
   readonly legacy_id: string;

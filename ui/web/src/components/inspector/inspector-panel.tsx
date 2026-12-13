@@ -1,6 +1,7 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Info } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef } from "react";
 
@@ -8,6 +9,7 @@ import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { useAgent } from "@/lib/agents/use-agents";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { AgentInspectStatistics } from "@/lib/contracts/types";
+import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
 import { useInspectorHours, useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import {
@@ -23,6 +25,7 @@ import { useEventStream } from "@/lib/transport/useEventStream";
 import {
   ContextSection,
   CostActivitySection,
+  InspectReadError,
 } from "./inspector-cost-section";
 import {
   ConfigurationSection,
@@ -30,7 +33,9 @@ import {
   SchedulesSection,
 } from "./inspector-live-sections";
 import { ShellsSection, SubagentsSection } from "./background-tasks-section";
-import { useApi } from "@/lib/transport/transport-context";
+import { useApi, useFrozenChat } from "@/lib/transport/transport-context";
+
+import { Metric, Section } from "./inspector-section";
 
 function matchesInspectWindow(
   data: AgentInspectStatistics | undefined,
@@ -41,10 +46,64 @@ function matchesInspectWindow(
   return (data.window_hours ?? null) === hours;
 }
 
-export function InspectorPanel({ agentId, onWorkerNavigate }: {
+interface InspectorPanelProps {
   agentId: number;
   onWorkerNavigate?: () => void;
-}) {
+}
+
+export function InspectorPanel(props: InspectorPanelProps) {
+  return useFrozenChat() ? <FrozenInspectorPanel agentId={props.agentId} /> : <LiveInspectorPanel {...props} />;
+}
+
+function FrozenInspectorPanel({ agentId }: Pick<InspectorPanelProps, "agentId">) {
+  const t = useTranslations("inspector");
+  const { formatAbsolute } = useTimeFormat();
+  const { open } = useInspectorOpen();
+  const client = useApi();
+  const reader = client.frozenInspector;
+  const agent = reader?.identity(agentId);
+  const pin = reader?.manifestSha256();
+  const details = useQuery({
+    queryKey: ["frozen-inspector", pin, agent?.agent, agentId],
+    queryFn: open && reader && pin && agent
+      ? ({ signal }) => reader.read(agentId, signal)
+      : skipToken,
+    retry: false,
+    gcTime: INSPECTOR_RETENTION_MS,
+  });
+  if (!open) return null;
+  const snapshot = details.data;
+  const created = snapshot?.spawned_at;
+  const effort = snapshot?.reasoning_effort;
+  return (
+    <aside className={cn("h-full w-full bg-background", FLEX, FLEX_COL, MIN_H_0)}>
+      <ScrollArea className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
+        <div className="space-y-3.5 px-4 py-3">
+          {agent && <Section icon={<Info className="size-3" />} title={t("sectionAgentDetails")}>
+            <div className="grid grid-cols-2 gap-1">
+              <Metric label={t("titleAgent")} value={agent.label ? `#${agent.alias} · ${agent.label}` : `#${agent.alias}`} />
+              <Metric label={t("metricMachine")} value={agent.original_machine ?? agent.owner} />
+              {created && <Metric label={t("metricCreated")} value={formatAbsolute(created)} />}
+            </div>
+          </Section>}
+          {agent && <ConfigurationSection harness={agent.harness} inspect={{
+            config_overlay: { llm_model: snapshot?.llm_model, ...(effort == null ? {} : { reasoning_effort: effort }) },
+          }} />}
+          {(!pin || !agent) && <p role="status">{t("archivedDetailsUnavailable")}</p>}
+          {details.isFetching && <p role="status">{t("archivedDetailsLoading")}</p>}
+          {details.isError && <InspectReadError
+            message={t("archivedDetailsUnavailable")}
+            retryLabel={t("retryInspector")}
+            pending={details.isFetching}
+            onRetry={() => void details.refetch()}
+          />}
+        </div>
+      </ScrollArea>
+    </aside>
+  );
+}
+
+function LiveInspectorPanel({ agentId, onWorkerNavigate }: InspectorPanelProps) {
   const client = useApi();
   const t = useTranslations("inspector");
   const agent = useAgent(agentId).data;

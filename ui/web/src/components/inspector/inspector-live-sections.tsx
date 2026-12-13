@@ -215,7 +215,10 @@ function displaySkillName(name: string): string {
   return name === "*" ? name : name.replace(/_/g, "-");
 }
 
-export function ConfigurationSection({ harness, inspect }: { harness?: Harness; inspect: AgentInspectLive }) {
+export function ConfigurationSection({ harness, inspect }: {
+  harness?: Harness;
+  inspect: Pick<AgentInspectLive, "config_overlay">;
+}) {
   const { llm_model: model, ...overlay } = inspect.config_overlay;
   const entries = Object.entries(overlay);
   const t = useTranslations("inspector");

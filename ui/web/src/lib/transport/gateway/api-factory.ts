@@ -4,6 +4,8 @@ import type {
   AttentionCounts,
   AgentInspectStatistics,
   AgentInspectLive,
+  FrozenChatAgent,
+  FrozenInspectorFacts,
   BackgroundTaskDetail,
   AgentRow,
   WireAgentRow,
@@ -44,7 +46,15 @@ function pendingBridgeHeaders(inboundIds: readonly number[]) {
     : { "X-Meiva-Pending-Bridge": inboundIds.slice(-128).join(",") };
 }
 
-export type Api = ReturnType<typeof createApi>;
+export interface FrozenInspectorReader {
+  identity(agentId: number): FrozenChatAgent | undefined;
+  manifestSha256(): string | undefined;
+  read(agentId: number, signal?: AbortSignal): Promise<FrozenInspectorFacts>;
+}
+
+export type Api = ReturnType<typeof createApi> & {
+  readonly frozenInspector?: FrozenInspectorReader;
+};
 
 // meiva:note
 // Every endpoint is written against the Http client it is given, so the same

@@ -108,6 +108,37 @@ afterEach(() => {
   useStore.setState({ mobileInspectorOpen: false, inspectorHours: 24 });
 });
 
+it("keeps frozen Inspector navigation local to the tab and the selected alias", () => {
+  const browser = fakeBrowser();
+  const frozen = ({ children }: { children: ReactNode }) => createElement(
+    BrowserProvider, { browser },
+    createElement(ApiProvider, { api: testApi, frozenChat: true },
+      createElement(QueryClientProvider, { client: queryClient }, children)),
+  );
+  try {
+    act(() => useStore.setState({ activeId: 405 }));
+    const { result, unmount } = renderHook(() => useInspectorOpen(), { wrapper: frozen });
+    expect(result.current.open).toBe(false);
+    act(() => result.current.toggle());
+    expect(result.current.open).toBe(true);
+
+    act(() => useStore.setState({ activeId: 406 }));
+    expect(result.current.open).toBe(false);
+    act(() => result.current.setOpen(true));
+    act(() => result.current.setOpen(false, 405));
+    expect(result.current.open).toBe(true);
+
+    unmount();
+    const returned = renderHook(() => useInspectorOpen(), { wrapper: frozen });
+    expect(returned.result.current.open).toBe(true);
+    act(() => useStore.setState({ activeId: 405 }));
+    expect(returned.result.current.open).toBe(false);
+    expect(testApi.putSetting).not.toHaveBeenCalled();
+  } finally {
+    act(() => useStore.setState({ activeId: null }));
+  }
+});
+
 describe("useInspectorOpen — desktop (≥ lg)", () => {
   it("defaults to CLOSED when the setting is unset (side panel, #1415)", () => {
     setSettingValue("display.inspector_open", undefined);

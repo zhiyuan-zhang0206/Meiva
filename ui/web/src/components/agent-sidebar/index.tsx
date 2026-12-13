@@ -117,7 +117,7 @@ export function AgentSidebar(props: Props) {
     selectAgent(id);
     void queryClient.invalidateQueries({ queryKey: inspectLiveQueryKey(id) });
     useStore.getState().setInspectorFocus({ agentId: id, section });
-    setInspectorOpen(true);
+    setInspectorOpen(true, id);
     props.onOpenInspector();
   };
   const handleRename = (id: number, label: string) => {
