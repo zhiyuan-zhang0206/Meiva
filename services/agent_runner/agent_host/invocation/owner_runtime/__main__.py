@@ -69,7 +69,9 @@ def main() -> None:
             environment,
             sys.platform == "darwin",
             Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS),
-            ScheduleLaunch(Path(sys.executable), schedule_environment, SYSTEM_PROCESS_CONTROL),
+            ScheduleLaunch(
+                Path(sys.executable), schedule_environment, SYSTEM_PROCESS_CONTROL, home
+            ),
             os.geteuid(),
         )
         asyncio.run(_run(instance, process))
