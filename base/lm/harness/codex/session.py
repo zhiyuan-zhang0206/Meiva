@@ -184,6 +184,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._subagents = SubagentThreads()
         self._app_server_gone = False
         self._start_tree: dict[int, str] = {}
+        self._opened_rollout_path: str | None = None
 
     def _read_records(
         self, session_id: str, keys: Sequence[str]
@@ -252,6 +253,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         early = opening.frames()
         self._session_id = opened.session_id
         self._model = opened.model
+        self._opened_rollout_path = opened.rollout_path
         # meiva:note
         # Announce the opened thread before publishing its registry binding.
         self._emit(
@@ -287,6 +289,10 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         )
         self._close_isolated = settled if observable else None
         self._finish_close(reason)
+
+    @property
+    def opened_rollout_path(self) -> str | None:
+        return self._opened_rollout_path
 
     @property
     def cli_pid(self) -> int | None:

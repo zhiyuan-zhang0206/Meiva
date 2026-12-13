@@ -3,7 +3,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.runtime_events.owner_resume import read_claude_resume
+from base.agents.runtime_events.owner_resume import read_provider_resume
 from base.agents.runtime_events.provider_binding import (
     iter_record_binding_batches,
     read_record_binding_range,
@@ -11,6 +11,7 @@ from base.agents.runtime_events.provider_binding import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness.claude.transcript.window import project_record_path
+from base.lm.harness.codex.transcript.window import unique_resume_rollout
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
     has_turn_schema,
     latest_completed,
@@ -45,7 +46,7 @@ def verify_initial_session(
             _verify_completed(previous, entry, config, home=home)
             return None
         selected = (
-            read_claude_resume(connection, agent=entry.agent) if connection is not None else None
+            read_provider_resume(connection, agent=entry.agent) if connection is not None else None
         )
         if selected is None or connection is None:
             _match_hint(entry, None)
@@ -97,21 +98,24 @@ def _verify_imported(
     conn: Connection, selected: UUID, entry: AgentConfig, config: NodeConfig, *, home: Path
 ) -> str:
     scope = read_record_binding_range(conn, selected)
-    if (
-        scope is None
-        or scope.harness != entry.harness.value
-        or scope.harness != "claude_code"
-        or scope.sealed_end <= scope.floor
-    ):
+    if scope is None or scope.harness != entry.harness.value or scope.sealed_end <= scope.floor:
         raise ResumeEvidenceError("selected provider binding cannot prove the configured harness")
     if str(UUID(scope.session_id)) != scope.session_id:
-        raise ResumeEvidenceError("selected Claude session is not canonical")
+        raise ResumeEvidenceError("selected provider session is not canonical")
     _match_hint(entry, scope.session_id)
     workspace, provider = _record_paths(entry, config, home=home)
-    record = project_record_path(provider, workspace, scope.session_id)
+    if scope.harness == "codex" and scope.floor != 0:
+        raise ResumeEvidenceError("Codex import must seal the whole rollout from byte zero")
+    record = (
+        unique_resume_rollout(provider, scope.session_id, allow_compressed=True)
+        if scope.harness == "codex"
+        else project_record_path(provider, workspace, scope.session_id)
+    )
     locators = chain.from_iterable(
         part.locators for part in iter_record_binding_batches(conn, selected)
     )
-    for _ in staged_record_binding_batches(record, scope, locators):
+    for _ in staged_record_binding_batches(
+        record, scope, locators, require_record_end=scope.harness == "codex"
+    ):
         pass
     return scope.session_id

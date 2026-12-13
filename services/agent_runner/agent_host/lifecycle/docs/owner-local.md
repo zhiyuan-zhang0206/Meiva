@@ -173,7 +173,7 @@ only the reviewed script bytes. Schedules use the interpreter that launched
 the owner host and a node-local environment. They run independently of the
 chat inbox and use the Agent's SQLite occurrence journal to settle once.
 
-An imported Claude session starts from a provider binding selected in the
+An imported Claude or Codex session starts from a provider binding selected in the
 Agent's own SQLite database during offline conversion. The host verifies the
 committed Agent placement and the selected record's sealed bytes at the
 configured workspace and provider home before authorizing launch. A supplied
@@ -182,3 +182,14 @@ contradiction keeps the Agent outside the active roster. Once an owner has
 completed a turn, its SQLite turn and sealed provider evidence take precedence
 over the conversion binding. A fresh Agent without resume evidence starts a
 fresh provider session and accepts no configured resume hint.
+
+For Codex, select the binding for the frozen source Agent's current legacy
+harness epoch and reconcile its pending work before staging. The binding
+must cover the complete logical rollout from byte zero through EOF. Keep the
+rollout bytes and ordinals and stage one matching record under the configured
+`CODEX_HOME/sessions/YYYY/MM/DD`. A native `.jsonl.zst` copy is valid when it
+decompresses to those bytes. Move an archived thread into its standard sessions
+location as part of staging and preserve the corresponding provider companion
+state required by the app-server. Before submission the owner verifies the
+rollout path reported by the app-server. A partial binding, a competing
+rollout, or a different path keeps the Agent or turn fenced.

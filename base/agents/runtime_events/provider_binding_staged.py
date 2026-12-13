@@ -40,6 +40,7 @@ def staged_record_binding_batches(
     max_bytes: int = MAX_BLOCK_BYTES,
     load_sent: LoadSent = lambda _until, _wanted: {},
     input_locations: Sequence[InputBindingLocation] = (),
+    require_record_end: bool = False,
 ) -> Iterator[RecordBindingPart]:
     if not 1 < max_bytes <= MAX_BLOCK_BYTES:
         raise ValueError(f"The staged provider byte budget must be from 2 to {MAX_BLOCK_BYTES}")
@@ -74,14 +75,27 @@ def staged_record_binding_batches(
             scan = _StagedRecord(scope, source, load_sent, max_bytes)
             first = scan.position(stream, seekable=not compressed)
             yield from scan.parts(stream, first, locators)
-            if (
-                file_signature(os.fstat(handle.fileno())) != stamp
-                or file_signature(path.lstat()) != stamp
-                or source.watch_signature() != source_stamp
-            ):
-                raise StagedRecordBindingError(scope, BindingFailure("source_changed"))
+            if require_record_end and stream.read(1):
+                raise StagedRecordBindingError(scope, BindingFailure("unsealed_tail"))
+            _check_staged_source(path, handle.fileno(), stamp, source, source_stamp, scope)
     except (OSError, zstandard.ZstdError) as exc:
         raise StagedRecordBindingError(scope, BindingFailure("unreadable")) from exc
+
+
+def _check_staged_source(
+    path: Path,
+    fd: int,
+    stamp: tuple[int, ...],
+    source: RecordFile,
+    source_stamp: tuple[int, ...] | None,
+    scope: RecordBindingRange,
+) -> None:
+    if (
+        file_signature(os.fstat(fd)) != stamp
+        or file_signature(path.lstat()) != stamp
+        or source.watch_signature() != source_stamp
+    ):
+        raise StagedRecordBindingError(scope, BindingFailure("source_changed"))
 
 
 def _open_staged(path: Path) -> BufferedReader:
