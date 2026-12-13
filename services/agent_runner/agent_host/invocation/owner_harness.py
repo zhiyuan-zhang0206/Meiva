@@ -7,6 +7,11 @@ from uuid import UUID
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
+from services.agent_runner.agent_host.invocation.provider.agy_record import (
+    AgyOwnerRecord,
+    prove_agy_owner_turn,
+    read_agy_owner_reply,
+)
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeOwnerRecord,
     prove_owner_turn,
@@ -45,7 +50,7 @@ class OwnerHarnessAdapter:
         config = self._configs[inbound.receipt.agent]
         if inbound.kind != "chat" or not inbound.content.strip():
             raise OwnerTurnNotSubmittedError("Owner harness accepts text chat input")
-        if config.harness not in (Harness.CLAUDE_CODE, Harness.CODEX):
+        if config.harness is Harness.MEIVA:
             raise OwnerTurnNotSubmittedError("No owner-local record verifier for this harness")
         previous = request.previous
         if previous is not None and previous.harness != config.harness.value:
@@ -93,6 +98,14 @@ def _verified_result(
         )
         body = read_codex_owner_reply(config.provider_home, codex)
         evidence, harness = codex, "codex"
+    elif config.harness is Harness.ANTIGRAVITY:
+        if outcome.agy_reply is None:
+            raise RuntimeError("Antigravity result has no native planner evidence")
+        agy = prove_agy_owner_turn(
+            config.provider_home, outcome.session_id, input_key, outcome.agy_reply
+        )
+        body = read_agy_owner_reply(config.provider_home, agy)
+        evidence, harness = agy, "antigravity"
     else:
         claude = prove_owner_turn(
             config.provider_home,
@@ -118,6 +131,10 @@ def _read_reply(config: OwnerHarnessConfig, result: OwnerTurnResult) -> str:
         codex = CodexOwnerRecord.model_validate_json(result.evidence_ref)
         _check_identity(result, codex.session_id, codex.turn_id)
         return read_codex_owner_reply(config.provider_home, codex)
+    if result.harness == "antigravity":
+        agy = AgyOwnerRecord.model_validate_json(result.evidence_ref)
+        _check_identity(result, agy.session_id, agy.turn_id)
+        return read_agy_owner_reply(config.provider_home, agy)
     claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
     _check_identity(result, claude.session_id, claude.turn_id)
     return read_owner_reply(config.provider_home, config.workspace, claude)

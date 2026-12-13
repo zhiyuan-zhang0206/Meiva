@@ -17,6 +17,11 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     latest_completed,
 )
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnResult
+from services.agent_runner.agent_host.invocation.provider.agy_record import (
+    AgyOwnerRecord,
+    agy_owner_record_path,
+    read_agy_owner_reply,
+)
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeOwnerRecord,
     read_owner_reply,
@@ -87,6 +92,13 @@ def _verify_completed(
         if (claude.session_id, claude.turn_id) != (result.session_id, result.provider_turn_id):
             raise ResumeEvidenceError("completed Claude turn disagrees with its provider evidence")
         _ = read_owner_reply(provider, workspace, claude)
+    elif entry.harness is Harness.ANTIGRAVITY:
+        agy = AgyOwnerRecord.model_validate_json(result.evidence_ref)
+        if (agy.session_id, agy.turn_id) != (result.session_id, result.provider_turn_id):
+            raise ResumeEvidenceError(
+                "completed Antigravity turn disagrees with its provider evidence"
+            )
+        _ = read_agy_owner_reply(provider, agy)
     else:
         codex = CodexOwnerRecord.model_validate_json(result.evidence_ref)
         if (codex.session_id, codex.turn_id) != (result.session_id, result.provider_turn_id):
@@ -104,18 +116,19 @@ def _verify_imported(
         raise ResumeEvidenceError("selected provider session is not canonical")
     _match_hint(entry, scope.session_id)
     workspace, provider = _record_paths(entry, config, home=home)
-    if scope.harness == "codex" and scope.floor != 0:
-        raise ResumeEvidenceError("Codex import must seal the whole rollout from byte zero")
-    record = (
-        unique_resume_rollout(provider, scope.session_id, allow_compressed=True)
-        if scope.harness == "codex"
-        else project_record_path(provider, workspace, scope.session_id)
-    )
+    require_end = scope.harness != "claude_code"
+    if require_end and scope.floor != 0:
+        raise ResumeEvidenceError("provider import must seal the whole record from byte zero")
+    match scope.harness:
+        case "codex":
+            record = unique_resume_rollout(provider, scope.session_id, allow_compressed=True)
+        case "antigravity":
+            record = agy_owner_record_path(provider, scope.session_id)
+        case "claude_code":
+            record = project_record_path(provider, workspace, scope.session_id)
     locators = chain.from_iterable(
         part.locators for part in iter_record_binding_batches(conn, selected)
     )
-    for _ in staged_record_binding_batches(
-        record, scope, locators, require_record_end=scope.harness == "codex"
-    ):
+    for _ in staged_record_binding_batches(record, scope, locators, require_record_end=require_end):
         pass
     return scope.session_id

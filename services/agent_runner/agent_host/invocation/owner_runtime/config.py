@@ -49,7 +49,7 @@ class RouteConfig(StrictJSON):
 class AgentConfig(RouteConfig):
     workspace: Path
     activate: bool
-    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX] = Harness.CLAUDE_CODE
+    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] = Harness.CLAUDE_CODE
     provider_home: Path | None = None
     claude_config_dir: Path | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
@@ -102,6 +102,8 @@ class NodeConfig(StrictJSON):
     claude_config_dir: Path | None = None
     codex: Path | None = None
     codex_home: Path | None = None
+    antigravity: Path | None = None
+    antigravity_home: Path | None = None
     port: Port
     local_token_file: Path
     peer: PeerConfig | None = None
@@ -123,6 +125,8 @@ class NodeConfig(StrictJSON):
     def provider_for(self, agent: AgentConfig) -> tuple[Path, Path]:
         if agent.harness is Harness.CODEX:
             executable, default_home = self.codex, self.codex_home
+        elif agent.harness is Harness.ANTIGRAVITY:
+            executable, default_home = self.antigravity, self.antigravity_home
         else:
             executable, default_home = self.claude, self.claude_config_dir
         provider_home = agent.provider_home or agent.claude_config_dir or default_home

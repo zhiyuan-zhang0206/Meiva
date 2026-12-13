@@ -4,6 +4,7 @@ import asyncio
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -12,6 +13,7 @@ from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_env import NETWORK_PROXY_KEYS
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness import (
+    AssistantText,
     BridgeEvent,
     HarnessInput,
     InputInContext,
@@ -21,6 +23,8 @@ from base.lm.harness import (
     TurnFaulted,
     TurnStarted,
 )
+from base.lm.harness.antigravity import AgySession, AntigravityConfig, resolve_antigravity_cli_model
+from base.lm.harness.antigravity.transcript.snapshot import planner_reply_offset
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig
 from base.lm.harness.claude.delivery import key_uuid
@@ -33,9 +37,10 @@ from base.lm.harness.claude.transcript.output_evidence import (
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.session import CodexSession
-from base.lm.harness.wiring import cli_timezone, explicit_claude_environ
+from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.log import logger
 
+from .agy_record import AgyReplyWitness
 from .codex_record import CodexOwnerRecordError, CodexRecordFloor, capture_codex_record_floor
 
 # meiva:link base/lm/harness/docs/owner-turn.md
@@ -54,7 +59,7 @@ OWNER_HARNESS_ENV_KEYS = NETWORK_PROXY_KEYS | frozenset(
         OAUTH_TOKEN_ENV,
     }
 )
-type _Session = ClaudeSession | CodexSession
+type _Session = ClaudeSession | CodexSession | AgySession
 
 type OwnerHarnessStatus = Literal["completed", "not_submitted", "unknown"]
 
@@ -90,6 +95,7 @@ class OwnerHarnessOutcome:
     provider_turn_id: str | None = None
     record_floor: ClaudeRecordFloor | None = None
     codex_floor: CodexRecordFloor | None = None
+    agy_reply: AgyReplyWitness | None = None
 
 
 class OwnerHarnessStreamError(RuntimeError): ...
@@ -101,11 +107,16 @@ class _Observed:
     in_context: bool = False
     provider_turn_id: str | None = None
 
+    _agy_text: AssistantText | None = None
+    _agy_text_count: int = 0
+
     async def wait(self, session: _Session, key: str, expected_session: str) -> TurnCompleted:
         async for event in session.events():
             if isinstance(event, TurnCompleted) and event.turn_id == self.turn_id:
                 return self._verify_completion(event, expected_session)
             self._observe(event, key, expected_session, session.config.cwd)
+            if isinstance(session, AgySession):
+                self._record_agy_text(event)
         raise RuntimeError("Provider closed without a matching result")
 
     def _observe(
@@ -119,6 +130,24 @@ class _Observed:
             self.turn_id, self.provider_turn_id = event.turn_id, event.provider_turn_id
         if isinstance(event, InputInContext) and event.key == key:
             self.turn_id, self.in_context = event.turn_id, True
+
+    def _record_agy_text(self, event: BridgeEvent) -> None:
+        if isinstance(event, AssistantText) and event.turn_id == self.turn_id:
+            self._agy_text = event
+            self._agy_text_count += 1
+
+    def agy_reply(self, terminal: TurnCompleted) -> AgyReplyWitness | None:
+        if (
+            self._agy_text_count != 1
+            or self._agy_text is None
+            or terminal.stop_reason != "end_turn"
+        ):
+            return None
+        text = self._agy_text.text.strip()
+        offset = planner_reply_offset(self._agy_text.block or "")
+        if offset is None or not text or text != terminal.text.strip():
+            return None
+        return AgyReplyWitness(offset, sha256(text.encode()).hexdigest())
 
     def _verify_completion(self, event: TurnCompleted, expected_session: str) -> TurnCompleted:
         if not self.in_context or event.session_id != expected_session:
@@ -167,6 +196,20 @@ def _codex(config: OwnerHarnessConfig, clock: SessionClock) -> CodexSession:
     return CodexSession(settings, environ=environ, binding=SessionBinding(), clock=clock)
 
 
+def _agy(config: OwnerHarnessConfig, clock: SessionClock) -> AgySession:
+    environ = {key: value for key, value in config.environ.items() if key in OWNER_HARNESS_ENV_KEYS}
+    _ = environ.pop(OAUTH_TOKEN_ENV, None)
+    environ["HOME"] = str(config.provider_home)
+    settings = AntigravityConfig(cwd=config.workspace, executable=(str(config.executable),))
+    if config.model is not None:
+        settings = replace(
+            settings, model=resolve_antigravity_cli_model(config.model, config.reasoning_effort)
+        )
+    return open_antigravity_session(
+        settings, environ=environ, binding=SessionBinding(), clock=clock
+    )
+
+
 async def _interrupt(session: _Session, turn_id: str | None) -> None:
     try:
         async with asyncio.timeout(session.config.cancel_settle_seconds):
@@ -204,6 +247,8 @@ async def run_owner_turn(
                 timeout_seconds,
                 codex_home=config.provider_home if resume is not None else None,
             )
+        case Harness.ANTIGRAVITY:
+            return await _run_session(_agy(config, clock), input, resume, resume, timeout_seconds)
         case _:
             return OwnerHarnessOutcome("not_submitted", resume, "unsupported owner harness")
 
@@ -241,10 +286,19 @@ async def _run_claude(
     return replace(outcome, record_floor=floor)
 
 
-def _outcome(terminal: TurnCompleted, expected: str, turn: str | None) -> OwnerHarnessOutcome:
+def _outcome(
+    terminal: TurnCompleted, expected: str, observed: _Observed, *, agy: bool
+) -> OwnerHarnessOutcome:
     if terminal.is_error or terminal.interrupted:
         return OwnerHarnessOutcome("unknown", expected, "provider reported an unsuccessful turn")
-    return OwnerHarnessOutcome("completed", expected, provider_turn_id=turn)
+    reply = observed.agy_reply(terminal) if agy else None
+    if agy and reply is None:
+        return OwnerHarnessOutcome(
+            "unknown", expected, "Antigravity reply has no native projection"
+        )
+    return OwnerHarnessOutcome(
+        "completed", expected, provider_turn_id=observed.provider_turn_id, agy_reply=reply
+    )
 
 
 async def _run_session(
@@ -269,7 +323,7 @@ async def _run_session(
             submitted = True
             await session.deliver((input,))
             terminal = await observed.wait(session, input.key, expected)
-            outcome = _outcome(terminal, expected, observed.provider_turn_id)
+            outcome = _outcome(terminal, expected, observed, agy=isinstance(session, AgySession))
     except asyncio.CancelledError:
         if submitted:
             await _interrupt(session, observed.turn_id)
