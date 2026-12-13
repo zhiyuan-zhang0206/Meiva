@@ -19,7 +19,7 @@ import threading
 from collections import deque
 
 from base.events.live.projection import ExecOutputChunk
-from base.events.live.publisher import AgentEventPublisher
+from base.events.live.publisher import AgentEventSink
 
 from ._result import StreamCap
 
@@ -172,7 +172,7 @@ class ExecOutputChunkPublisher:
 
     def __init__(
         self,
-        event_publisher: AgentEventPublisher,
+        event_publisher: AgentEventSink,
         agent_id: int,
         item_id: str,
     ) -> None:

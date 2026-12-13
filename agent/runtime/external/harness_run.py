@@ -60,7 +60,7 @@ from agent.runtime.turn_stamp import persist_last_active
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import ResumeState
 from base.events.live.projection import LLMDone
-from base.events.live.publisher import AgentEventPublisher
+from base.events.live.publisher import AgentEventSink
 from base.lm.harness import (
     AssistantText,
     BridgeEvent,
@@ -96,7 +96,7 @@ class ForegroundRun:
         bridge: TurnEngine,
         projector: TimelineNotifications,
         state: ForegroundInput,
-        publisher: AgentEventPublisher,
+        publisher: AgentEventSink,
         *,
         usage: harness_activity.TurnUsage,
         check_completed_record: Callable[[], Awaitable[HarnessSetupError | None]],

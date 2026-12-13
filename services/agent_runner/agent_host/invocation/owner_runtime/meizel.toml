@@ -1,9 +1,10 @@
 exports = ["__main__.py", "birth.py", "config.py", "forward_resume_proof.py"]
 
 [uses]
-"__main__.py" = ["config.py", "process.py", "schedules.py"]
+"__main__.py" = ["config.py", "native.py", "process.py", "schedules.py"]
 "birth.py" = ["config.py", "provision.py"]
-"process.py" = ["config.py", "owner_sdk.py", "provision.py", "routes.py", "schedule_wakes.py", "schedules.py"]
+"native.py" = ["config.py"]
+"process.py" = ["config.py", "native.py", "owner_sdk.py", "provision.py", "routes.py", "schedule_wakes.py", "schedules.py"]
 "provision.py" = ["config.py", "resume.py"]
 "resume.py" = ["config.py", "forward_resume.py", "forward_resume_proof.py"]
 "forward_resume.py" = ["config.py", "forward_resume_proof.py"]
@@ -18,5 +19,6 @@ exports = ["__main__.py", "birth.py", "config.py", "forward_resume_proof.py"]
 "__init__.py" = "strict"
 
 [roots]
-"__main__.py" = { kinds = ["argv", "clock", "environ", "pid", "platform"], why = "standalone owner-local host entry reads explicit launch flags and captures provider environment, interpreter and host clock" }
+"__main__.py" = { kinds = ["argv", "clock", "environ", "pid", "platform", "random"], why = "standalone owner-local host entry captures launch flags, provider environment, interpreter, host clock and runtime randomness" }
+"native.py" = { kinds = ["settings"], why = "standalone Native composition builds graph and model configuration from the explicit node home and process settings" }
 "birth.py" = { kinds = ["argv", "clock", "random"], why = "offline Agent birth command reads explicit home and config flags, mints the new UUID with its UTC clock and cryptographic randomness, and allocates a fresh workspace under the configured parent" }

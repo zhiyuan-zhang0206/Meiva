@@ -17,7 +17,7 @@ from base.events.live.projection import (
     CompactionStatus,
     CompactStarted,
 )
-from base.events.live.publisher import AgentEventPublisher
+from base.events.live.publisher import AgentEventSink
 
 
 # meiva:note
@@ -46,7 +46,7 @@ def compact_finished_event(
 
 
 def emit_compact_started(
-    publisher: AgentEventPublisher | None,
+    publisher: AgentEventSink | None,
     agent_id: int,
     *,
     compact_id: str,
@@ -69,7 +69,7 @@ def emit_compact_started(
 
 
 def emit_compact_finished(
-    publisher: AgentEventPublisher | None,
+    publisher: AgentEventSink | None,
     agent_id: int,
     compact_id: str | None,
     *,

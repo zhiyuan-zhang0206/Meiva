@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.cluster.authority.peer_contract.placement import PlacementLink
+from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
 from base.cluster.authority.peer_contract.wire import decode_placement_link
 
 type Port = Annotated[int, Field(ge=1, le=65535)]
@@ -53,10 +53,20 @@ class RouteConfig(StrictJSON):
         return tuple(decode_placement_link(*item.evidence()) for item in self.placement)
 
 
+class NativeConfig(StrictJSON):
+    thread_id: InboxID
+    key_file: Path
+    delivery: Literal["prefix"]
+    label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+
+
 class AgentConfig(RouteConfig):
     workspace: Path
     activate: bool
-    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] = Harness.CLAUDE_CODE
+    harness: Literal[Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] = (
+        Harness.CLAUDE_CODE
+    )
+    native: NativeConfig | None = None
     provider_home: Path | None = None
     claude_config_dir: Path | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
@@ -75,6 +85,29 @@ class AgentConfig(RouteConfig):
             raise ValueError("claude_config_dir is an exclusive Claude Code provider-home override")
         if self.migration_references_sha256 is not None and self.migration_receipt_sha256 is None:
             raise ValueError("migration references require a pinned migration receipt")
+        return self
+
+    @model_validator(mode="after")
+    def validate_native_profile(self) -> Self:
+        if self.harness is Harness.MEIVA:
+            if self.native is None or self.model is None:
+                raise ValueError("Native requires an explicit prefix profile and model")
+            if (
+                self.provider_home is not None
+                or self.initial_session_id is not None
+                or self.forward_resume_registry is not None
+                or self.migration_receipt_sha256 is not None
+                or self.enable_schedules
+                or self.schedule_script_digests
+            ):
+                raise ValueError(
+                    "Native prefix profile supports a local birth without imported state or schedules"
+                )
+            chain = self.chain()
+            if len(chain) != 1 or chain[0].kind is not LinkKind.BIRTH:
+                raise ValueError("Native prefix profile requires a signed local birth")
+        elif self.native is not None:
+            raise ValueError("Native launch configuration requires the Meiva harness")
         return self
 
 
@@ -143,10 +176,13 @@ class NodeConfig(StrictJSON):
         ids = [parse_agent_uuid(entry.agent) for entry in (*self.agents, *self.routes)]
         if len(set(ids)) != len(ids):
             raise ValueError("agent IDs in agents and routes must be unique")
+        native_threads = [entry.native.thread_id for entry in self.agents if entry.native]
+        if len(set(native_threads)) != len(native_threads):
+            raise ValueError("Native thread IDs on this node must be unique")
         if self.peer is not None and self.peer.port == self.port:
             raise ValueError("local and peer listeners must have distinct ports")
         for agent in self.agents:
-            if agent.activate:
+            if agent.activate and agent.native is None:
                 _ = self.provider_for(agent)
         return self
 
@@ -165,6 +201,8 @@ class NodeConfig(StrictJSON):
         }
 
     def provider_for(self, agent: AgentConfig) -> tuple[Path, Path]:
+        if agent.harness is Harness.MEIVA:
+            raise ValueError("Native has no external provider launcher")
         if agent.harness is Harness.CODEX:
             executable, default_home = self.codex, self.codex_home
         elif agent.harness is Harness.ANTIGRAVITY:
@@ -201,6 +239,13 @@ def read_schedule_secret_env(path: Path, *, home: Path, owner_uid: int) -> dict[
     if any("\x00" in value for value in result.values()):
         raise ValueError("schedule secret environment contains an invalid value")
     return result
+
+
+def read_native_model_key(path: Path, *, home: Path) -> str:
+    key = _read_private_file(path, home=home).decode("ascii").strip()
+    if not key or not key.isprintable() or any(character.isspace() for character in key):
+        raise ValueError("Native model key file must contain one private credential")
+    return key
 
 
 def require_directory(path: Path) -> Path:

@@ -36,7 +36,7 @@ from base.agents.messages.inbound import (
 from base.db.protocols import AsyncPool
 from base.deploy.lifecycle.host_exit_message import HOST_RESTART_SOURCE
 from base.events.live.projection import Error
-from base.events.live.publisher import AgentEventPublisher
+from base.events.live.publisher import AgentEventSink
 from base.lm.harness import HarnessBridge, format_fatal_reason
 from base.log import logger
 from base.telemetry.tracing import link_inbox_input, turn_span
@@ -117,7 +117,7 @@ async def _run_turn(
     inputs: ForegroundInput,
     ctx: MeivaContext,
     agent_id: int,
-    publisher: AgentEventPublisher,
+    publisher: AgentEventSink,
     *,
     waits: Sequence[float],
 ) -> ExternalTurnResult:

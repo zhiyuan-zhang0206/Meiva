@@ -13,6 +13,7 @@ from base.agents.runtime_events.provider_binding import (
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.codex.transcript.window import unique_resume_rollout
+from services.agent_runner.agent_host.invocation.owner_native import verify_native_owner_checkpoint
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
     has_turn_schema,
     latest_completed,
@@ -54,9 +55,9 @@ def verify_initial_session(
             if connection is None or forward is None:
                 raise ResumeEvidenceError("forward resume requires a staged signed frozen boundary")
             return _forward_session(connection, forward, previous, entry, config, home=home)
-        if previous is not None:
+        if connection is not None and previous is not None:
             _match_hint(entry, previous.session_id)
-            _verify_completed(previous, entry, config, home=home)
+            _verify_completed(previous, entry, config, home=home, connection=connection)
             return None
         selected = (
             read_provider_resume(connection, agent=entry.agent) if connection is not None else None
@@ -90,7 +91,7 @@ def _forward_session(
         raise ResumeEvidenceError(
             "completed turn has a different session from the forward boundary"
         )
-    _verify_completed(previous, entry, config, home=home)
+    _verify_completed(previous, entry, config, home=home, connection=connection)
     return None
 
 
@@ -115,10 +116,22 @@ def _record_paths(entry: AgentConfig, config: NodeConfig, *, home: Path) -> tupl
 
 
 def _verify_completed(
-    result: OwnerTurnResult, entry: AgentConfig, config: NodeConfig, *, home: Path
+    result: OwnerTurnResult,
+    entry: AgentConfig,
+    config: NodeConfig,
+    *,
+    home: Path,
+    connection: Connection,
 ) -> None:
     if result.harness != entry.harness.value:
         raise ResumeEvidenceError("configured harness conflicts with the completed provider turn")
+    if entry.native is not None:
+        if result.session_id != str(entry.native.thread_id):
+            raise ResumeEvidenceError(
+                "configured Native thread differs from its committed owner turn"
+            )
+        verify_native_owner_checkpoint(connection, result)
+        return
     workspace, provider = _record_paths(entry, config, home=home)
     if entry.harness is Harness.CLAUDE_CODE:
         claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)

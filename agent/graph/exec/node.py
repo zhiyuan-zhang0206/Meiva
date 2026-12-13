@@ -78,7 +78,7 @@ from base.agents.messages.kwargs import ExecStatus, read_meiva_kwargs
 from base.agents.observation import ended_with
 from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.events.live.projection import Cancelled, ExecOutput, ExecStart
-from base.events.live.publisher import AgentEventPublisher
+from base.events.live.publisher import AgentEventSink
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
@@ -398,7 +398,7 @@ def _log_dispatch(plan: DispatchPlan, envelope: ExecEnvelope, agent_id: int) -> 
 # with the llm_node cancel path; a timeout is not a user cancel and sends nothing).
 def dispatch_exec_result(
     result: ExecResult,
-    event_publisher: AgentEventPublisher,
+    event_publisher: AgentEventSink,
     agent_id: int,
     *,
     elapsed_seconds: float,

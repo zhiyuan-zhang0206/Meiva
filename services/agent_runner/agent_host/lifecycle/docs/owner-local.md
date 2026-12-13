@@ -74,6 +74,33 @@ active roster until the session is verified against the Agent's own binding.
 interrupt stops new admission and lets current work settle. A forced stop may
 leave a turn in reconciliation after restart.
 
+### Fresh Native prefix profile
+
+For a new Agent with a signed local `BIRTH` and an existing workspace, select
+`harness: "meiva"`, a registered chat model in `model`, and this additional entry.
+
+```json
+"native": {
+  "thread_id": 701,
+  "key_file": "/absolute/node-home/model-key",
+  "delivery": "prefix",
+  "label": "Local assistant"
+}
+```
+
+Keep the positive thread ID unique on the node and stable across restarts. Give
+the model credential file mode `0600`. The model client reads the key at startup
+and retains it in the owner process. The ordinary CodeAct exec child runs in the
+Agent workspace under the Node account.
+
+This profile accepts text chat, runs `execute_code` in a local subprocess, and
+commits prefix replies and cancellation evidence through SQLite. Node gateway
+reads expose committed replies. The profile requires a fresh local birth.
+Imported checkpoints, plugin state, live SSE, SDK-side delivery, open questions,
+Agent schedules, heartbeat, and central usage accounting require separate
+owner-local implementations. The profile disables SDK modules that depend on
+cluster or legacy workspace authority.
+
 Start from the selected checkout and pass the node home explicitly.
 
 Claude Code uses the login in its configured provider home, or the Claude

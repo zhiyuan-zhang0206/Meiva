@@ -79,7 +79,7 @@ async def test_native_owner_establishes_and_rebuilds_the_standing_head(tmp_path:
 
     missing_prompt = Runtime(context=replace(ctx, native_owner_prompt=None))
     with pytest.raises(RuntimeError, match="requires standing context"):
-        await init_context_node(AgentState(), missing_prompt, config)
+        _ = await init_context_node(AgentState(), missing_prompt, config)
 
     first = await init_context_node(AgentState(), runtime, config)
     established = command_update(first)

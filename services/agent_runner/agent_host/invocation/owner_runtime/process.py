@@ -35,7 +35,12 @@ from services.agent_runner.agent_host.invocation.external.owner_agy_background i
 from services.agent_runner.agent_host.invocation.external.owner_harness import OwnerHarnessAdapter
 from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_native import read_native_owner_reply
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerTurnInput,
+    OwnerTurnResult,
+)
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
@@ -46,6 +51,7 @@ from .config import (
     require_executable,
     require_external_directory,
 )
+from .native import NativeGraph
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .provision import ProvisionedNode, provision
 from .routes import LocalRoutes
@@ -68,6 +74,7 @@ class OwnerProcess:
     schedules: ScheduleLaunch
     euid: int
     pid: int
+    native: Mapping[UUID, NativeGraph]
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +94,7 @@ def _harness_configs(
     config = process.config
     result: dict[UUID, OwnerHarnessConfig] = {}
     for entry in config.agents:
-        if entry.agent not in provisioned.local_agents:
+        if entry.agent not in provisioned.local_agents or entry.native is not None:
             continue
         executable, provider_home = config.provider_for(entry)
         result[entry.agent] = OwnerHarnessConfig(
@@ -100,6 +107,48 @@ def _harness_configs(
             initial_session_id=provisioned.initial_sessions.get(entry.agent),
         )
     return result
+
+
+def _owner_turns(
+    writes: OwnerLocalWrites,
+    process: OwnerProcess,
+    home: Path,
+    harness_configs: Mapping[UUID, OwnerHarnessConfig],
+    active: set[UUID],
+    harness: OwnerHarnessAdapter,
+) -> tuple[OwnerTurnExecutor, dict[UUID, Harness]]:
+    timeout = process.config.turn_timeout_s
+    native = {agent: graph for agent, graph in process.native.items() if agent in active}
+    if active != harness_configs.keys() | native.keys():
+        raise RuntimeError("An active agent is missing its configured runtime")
+
+    async def execute(request: OwnerTurnInput) -> OwnerTurnResult:
+        graph = native.get(request.inbound.receipt.agent)
+        if graph is None:
+            return await harness.run_turn(request)
+        return await graph.execute(
+            turns,
+            request,
+            home=home,
+            clock=process.clock,
+            timeout_s=timeout,
+        )
+
+    async def read_reply(agent: UUID, result: OwnerTurnResult) -> str:
+        if result.harness == Harness.MEIVA.value:
+            return await asyncio.to_thread(read_native_owner_reply, writes, agent, result)
+        return await harness.read_reply(agent, result)
+
+    turns = OwnerTurnExecutor(
+        writes,
+        execute,
+        process.clock.now,
+        resolve_reply=read_reply,
+        cooperative_cancel=native.__contains__,
+    )
+    provider_roster = {agent: entry.harness for agent, entry in harness_configs.items()}
+    provider_roster.update(dict.fromkeys(native, Harness.MEIVA))
+    return turns, provider_roster
 
 
 async def serve_owner(
@@ -134,10 +183,14 @@ async def serve_owner(
     async with AsyncExitStack() as serving:
         peer = await _start_peer(serving, config.peer, provisioned.trust, writes, home)
         delivery = None if peer is None else peer.delivery
-        turns, harness, agy_background = await _start_turns(
+        harness, agy_background = await _start_harness(
             serving, process, writes, delivery, home, harness_configs, aliases=provisioned.aliases
         )
-        provider_roster = {agent: entry.harness for agent, entry in harness_configs.items()}
+        turns, provider_roster = _owner_turns(
+            writes, process, home, harness_configs, active, harness
+        )
+        for agent in active:
+            _ = await asyncio.to_thread(turns.recover, agent)
         local_routes = LocalRoutes(
             writes,
             turns,
@@ -190,7 +243,7 @@ async def serve_owner(
                 signal.set()
 
 
-async def _start_turns(
+async def _start_harness(
     serving: AsyncExitStack,
     process: OwnerProcess,
     writes: OwnerLocalWrites,
@@ -199,7 +252,7 @@ async def _start_turns(
     configs: Mapping[UUID, OwnerHarnessConfig],
     *,
     aliases: LegacyAgentAliases | None,
-) -> tuple[OwnerTurnExecutor, OwnerHarnessAdapter, OwnerAgyBackground]:
+) -> tuple[OwnerHarnessAdapter, OwnerAgyBackground]:
     sdk = None
     if process.config.enable_sdk:
         authority = OwnerSDKServer(
@@ -213,12 +266,7 @@ async def _start_turns(
         sdk = await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
     harness, background = _harness_runner(process, writes, configs, sdk)
     _ = await serving.enter_async_context(harness.resident_scope())
-    turns = OwnerTurnExecutor(
-        writes, harness.run_turn, process.clock.now, resolve_reply=harness.read_reply
-    )
-    for agent in configs:
-        _ = await asyncio.to_thread(turns.recover, agent)
-    return turns, harness, background
+    return harness, background
 
 
 def _harness_runner(

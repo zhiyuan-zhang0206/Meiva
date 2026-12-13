@@ -142,7 +142,16 @@ after reopening the database.
 Hosted Native stop fencing, polling and terminal stop settlement use the
 operations pool through `hosted_native_stops`. The Hosted turn driver also
 uses PostgreSQL for abort settlement and timeline boundaries. The standalone
-owner's composition currently selects the External runtime.
+owner selects the Native graph for a configured and admitted
+[fresh Native prefix profile](../../agent_runner/agent_host/lifecycle/docs/owner-local.md).
+
+LangGraph can submit the root START pending writes before its asynchronous
+input checkpoint writer reaches SQLite, including during synchronous graph
+durability. The admitted SQLite saver retains an early START batch scoped to
+its exact thread, namespace and input checkpoint. It writes that batch in the
+transaction that creates the matching input checkpoint. Other writes still
+require a persisted checkpoint. A missing or conflicting checkpoint cannot
+produce an orphan pending-write row.
 
 ## Frozen PostgreSQL absence evidence
 

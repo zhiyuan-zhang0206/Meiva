@@ -17,6 +17,7 @@
 "services/wake/heartbeat/tests/test_heartbeat_liveness.py" = ["agent/db/__init__.py", "agent/ownership/tests/ownership_support.py", "agent/runtime/external/harness_inbox.py"]
 "services/agent_runner/agent_host/daemon.py" = ["agent/execution/parent_facts.py"]
 "services/agent_runner/agent_host/invocation/owner_native.py" = ["agent/runtime/native/sqlite_checkpoint.py", "agent/runtime/native/sqlite_saver.py"]
+"services/agent_runner/agent_host/invocation/owner_runtime/native.py" = ["agent/execution/parent_facts.py", "agent/graph/node_log/__init__.py", "agent/runtime/native/graph_hooks.py", "agent/runtime/native/session.py", "agent/turn/trace_checkpoint.py"]
 "services/agent_runner/agent_host/lifecycle/native_checkpoints.py" = ["agent/execution/parent_facts.py", "agent/runtime/native/session.py", "agent/turn/hosted.py"]
 "services/agent_runner/agent_host/tests" = ["agent/runtime/native", "agent/turn/hosted.py"]
 "services/agent_runner/agent_host/recovery/tests" = ["agent/turn/hosted.py"]

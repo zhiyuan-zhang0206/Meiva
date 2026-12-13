@@ -93,7 +93,7 @@ if TYPE_CHECKING:
     from base.config import ConfigBoot
     from base.db import Database
     from base.events.live.bus import EventBus
-    from base.events.live.publisher import AgentEventPublisher
+    from base.events.live.publisher import AgentEventSink
     from base.host.env.agent_slices import AgentSlices
     from base.packages.composer_commands import CommandCatalog
     from base.packages.plugins.extensions import ExtensionRegistry
@@ -208,7 +208,7 @@ class MeivaContext:
     # a node makes.
     provider_keys: ProviderKeys | None = None
 
-    event_publisher: AgentEventPublisher | None = None
+    event_publisher: AgentEventSink | None = None
     """Best-effort SSE event fan-out (chat / reasoning / code deltas, exec
     output chunks, timeline snapshots). Required by graph runtime; graph entry
     points assert non-None. `emit()` is non-blocking, so a slow central Redis

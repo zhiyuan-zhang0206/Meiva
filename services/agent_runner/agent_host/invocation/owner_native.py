@@ -348,13 +348,32 @@ def read_native_owner_reply(
             or record.result != result
         ):
             raise ValueError("Native reply does not belong to this committed owner turn")
-        checkpoint = read_native_checkpoint(
-            conn, thread_id=result.session_id, checkpoint_id=ref.checkpoint_id, serde=serde
-        )
-        reply = _reply(checkpoint, ref.inbox_id, int(result.provider_turn_id))
+        reply = _read_native_result(conn, result, ref, serde=serde)
     if reply is None:
         raise ValueError("Native checkpoint has no published reply")
     return reply
+
+
+def verify_native_owner_checkpoint(conn: Connection, result: OwnerTurnResult) -> None:
+    if result.harness != "meiva":
+        raise ValueError("Native resume requires a committed Native result")
+    ref = _CheckpointReference.model_validate_json(result.evidence_ref)
+    reply = _read_native_result(conn, result, ref)
+    if result.reply_ref != (result.evidence_ref if reply else None):
+        raise ValueError("Native result does not match its checkpoint reply")
+
+
+def _read_native_result(
+    conn: Connection,
+    result: OwnerTurnResult,
+    ref: _CheckpointReference,
+    *,
+    serde: CheckpointSerializer | None = None,
+) -> str | None:
+    checkpoint = read_native_checkpoint(
+        conn, thread_id=result.session_id, checkpoint_id=ref.checkpoint_id, serde=serde
+    )
+    return _reply(checkpoint, ref.inbox_id, int(result.provider_turn_id))
 
 
 def _reply(checkpoint: CheckpointTuple | None, inbox_id: int, turn: int) -> str | None:

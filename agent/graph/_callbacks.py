@@ -37,7 +37,7 @@ internal callback timing.
 Per-call instance: `llm_node` creates a new one on each entry (binds the
 current agent_id + independent buf state).
 
-Fan-out hands each event to the turn's `AgentEventPublisher` (`emit`, a
+Fan-out hands each event to the turn's `AgentEventSink` (`emit`, a
 non-blocking enqueue), not an awaited Redis publish: these are best-effort
 live-view events that must never stall the llm stream loop on a slow central
 Redis. `process_chunk` / `finish` are therefore synchronous.
@@ -64,7 +64,7 @@ from base.events.live.projection import (
     ReasoningDelta,
     ReasoningStart,
 )
-from base.events.live.publisher import AgentEventPublisher
+from base.events.live.publisher import AgentEventSink
 from base.host.boundary.untyped import object_of
 from base.lm.reasoning import to_canonical_reasoning
 
@@ -87,13 +87,13 @@ class RedisStreamHandler:
     gateway timeline endpoint for the blocks inside the same AIMessage, so the
     frontend merge uses a stable key for direct matching.
 
-    Events go to `AgentEventPublisher.emit` (non-blocking enqueue), so the
+    Events go to `AgentEventSink.emit` (non-blocking enqueue), so the
     methods are plain synchronous calls — no Redis await on the stream path.
     """
 
     def __init__(
         self,
-        event_publisher: AgentEventPublisher,
+        event_publisher: AgentEventSink,
         agent_id: int,
         msg_idx: int,
         turn_progress: TurnProgress,
