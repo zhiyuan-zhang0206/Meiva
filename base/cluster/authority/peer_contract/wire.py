@@ -1,6 +1,6 @@
 # meiva:link base/cluster/docs/peer-contract.md
 
-from typing import Annotated, Protocol, TypedDict
+from typing import Annotated, NotRequired, Protocol, TypedDict
 from uuid import UUID
 
 from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
@@ -14,6 +14,7 @@ from base.cluster.authority.peer_contract.publication_feed import (
 from base.cluster.authority.peer_contract.publication_read_ack import PublicationReadAck
 from base.cluster.authority.peer_contract.trust import (
     ED25519_SIGNATURE_BYTES,
+    AgentNumbering,
     MembershipDocument,
     NodeKey,
     PeerContractError,
@@ -41,6 +42,13 @@ _Generation = Annotated[int, Field(ge=0, le=MAX_SEQ)]
 
 
 @with_config(ConfigDict(extra="forbid", strict=True))
+class _AgentNumbering(TypedDict):
+    source_sha256: _Digest
+    frozen_maximum: _Generation
+    slots: list[tuple[str, int]]
+
+
+@with_config(ConfigDict(extra="forbid", strict=True))
 class _MembershipPayload(TypedDict):
     domain: str
     cluster: str
@@ -49,6 +57,7 @@ class _MembershipPayload(TypedDict):
     nodes: list[tuple[str, _Digest]]
     revoked: list[str]
     user_read_state_ingress: list[str]
+    agent_numbering: NotRequired[_AgentNumbering]
 
 
 @with_config(ConfigDict(extra="forbid", strict=True))
@@ -162,6 +171,14 @@ def decode_membership_document(payload: bytes, signature: bytes) -> MembershipDo
     raw = _decode(_MEMBERSHIP, payload, signature)
     try:
         nodes = tuple(NodeKey(node, bytes.fromhex(key)) for node, key in raw["nodes"])
+        fields = raw.get("agent_numbering")
+        numbering = (
+            None
+            if fields is None
+            else AgentNumbering(
+                fields["source_sha256"], fields["frozen_maximum"], tuple(fields["slots"])
+            )
+        )
     except PeerContractError as exc:
         raise PeerWireError("invalid enrolled node in signed membership") from exc
     return _require_canonical(
@@ -174,6 +191,7 @@ def decode_membership_document(payload: bytes, signature: bytes) -> MembershipDo
             revoked=frozenset(raw["revoked"]),
             user_read_state_ingress=frozenset(raw["user_read_state_ingress"]),
             signature=bytes(signature),
+            agent_numbering=numbering,
         ),
     )
 

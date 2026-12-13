@@ -24,6 +24,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import (
+    AgentNumbering,
     InvalidSignatureError,
     PeerContractError,
     RevokedNodeError,
@@ -91,6 +92,45 @@ def test_membership_codec_preserves_canonical_signed_bytes_without_trusting_them
     forgery = decode_membership_document(payload, b"\0" * 64)
     with pytest.raises(InvalidSignatureError):
         _ = verify_document(forgery)
+
+
+def test_numbering_slots_are_signed_disjoint_and_permanent() -> None:
+    def signed(numbering: AgentNumbering | None, version: int, previous: str | None):
+        document = replace(
+            signed_membership(),
+            version=version,
+            previous_digest=previous,
+            agent_numbering=numbering,
+        )
+        return replace(document, signature=KEYS["operator"].sign(document.signing_bytes()))
+
+    namespace = AgentNumbering("a" * 64, 100, (("mini", 0), ("air", 1)))
+    first = signed(namespace, 1, None)
+    trust = verify_document(decode_membership_document(first.signing_bytes(), first.signature))
+    assert trust.revision.agent_numbering == AgentNumbering(
+        "a" * 64, 100, (("air", 1), ("mini", 0))
+    )
+    assert [namespace.alias("mini", ordinal) for ordinal in range(3)] == [101, 117, 133]
+    assert [namespace.alias("air", ordinal) for ordinal in range(3)] == [102, 118, 134]
+    with pytest.raises(PeerContractError, match="disjoint"):
+        _ = AgentNumbering("a" * 64, 100, (("mini", 1), ("air", 1)))
+    with pytest.raises(PeerContractError, match="unenrolled"):
+        _ = verify_document(signed(AgentNumbering("a" * 64, 100, (("unknown", 2),)), 1, None))
+
+    extended = replace(namespace, slots=(*namespace.slots, ("mba", 2)))
+    assert (
+        verify_document(
+            signed(extended, 2, trust.revision.digest), held=trust.revision
+        ).revision.agent_numbering
+        == extended
+    )
+    for incompatible in (
+        None,
+        replace(namespace, frozen_maximum=102),
+        replace(namespace, slots=(("mini", 1), ("air", 0))),
+    ):
+        with pytest.raises(PeerContractError, match="cannot remove or reassign"):
+            _ = verify_document(signed(incompatible, 2, trust.revision.digest), held=trust.revision)
 
 
 def test_placement_and_peer_codecs_preserve_existing_signed_payloads() -> None:

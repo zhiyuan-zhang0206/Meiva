@@ -1,0 +1,135 @@
+# meiva:link base/cluster/docs/peer-contract.md
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from sqlite3 import Connection
+from uuid import UUID
+
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from base.cluster.authority.peer_contract.trust import (
+    AgentNumbering,
+    PeerContractError,
+    body_digest,
+)
+from base.host.boundary.untyped import object_of
+
+
+class AgentNumberConflictError(PeerContractError): ...
+
+
+@dataclass(frozen=True, slots=True)
+class AgentNumberReservation:
+    agent: UUID
+    alias: int
+
+
+@dataclass(frozen=True, slots=True)
+class AgentNumberStore:
+    node: str
+    source: AgentNumbering
+
+    def validate_cut(self, aliases: LegacyAgentAliases, cut: str) -> None:
+        if (
+            cut != self.source.source_sha256
+            or max(aliases.by_alias, default=0) != self.source.frozen_maximum
+        ):
+            raise PeerContractError("Number allocation does not match the complete frozen aliases")
+        _ = self.source.alias(self.node, 0)
+
+    def initialize(self, conn: Connection) -> None:
+        _ = conn.execute("""
+            CREATE TABLE IF NOT EXISTS owner_agent_number_head (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                namespace TEXT NOT NULL,
+                next_ordinal INTEGER NOT NULL CHECK (next_ordinal >= 0)
+            ) STRICT
+        """)
+        _ = conn.execute("""
+            CREATE TABLE IF NOT EXISTS owner_agent_numbers (
+                operation_digest TEXT PRIMARY KEY,
+                intent_digest TEXT NOT NULL,
+                agent TEXT UNIQUE NOT NULL,
+                alias INTEGER UNIQUE NOT NULL CHECK (alias > 0)
+            ) STRICT
+        """)
+        namespace = body_digest(
+            f"{self.node}:{self.source.source_sha256}:{self.source.alias(self.node, 0)}".encode()
+        )
+        _ = conn.execute(
+            "INSERT INTO owner_agent_number_head VALUES (1, ?, 0) ON CONFLICT DO NOTHING",
+            (namespace,),
+        )
+        row = object_of(
+            conn.execute(
+                "SELECT namespace FROM owner_agent_number_head WHERE singleton = 1"
+            ).fetchone
+        )
+        if row != (namespace,):
+            raise PeerContractError("The durable Agent number slot does not match membership")
+
+    def reserve(
+        self,
+        conn: Connection,
+        operation_digest: str,
+        intent_digest: str,
+        allocate: Callable[[], UUID],
+    ) -> AgentNumberReservation:
+        if not conn.in_transaction:
+            raise PeerContractError("Agent numbers require a local write transaction")
+        row = object_of(
+            conn.execute(
+                "SELECT intent_digest, agent, alias FROM owner_agent_numbers WHERE operation_digest = ?",
+                (operation_digest,),
+            ).fetchone
+        )
+        match row:
+            case (str() as intent, str() as agent, int() as alias) if intent == intent_digest:
+                return AgentNumberReservation(UUID(agent), alias)
+            case None:
+                pass
+            case _:
+                raise AgentNumberConflictError("The operation key identifies another Agent birth")
+
+        head = object_of(
+            conn.execute(
+                "UPDATE owner_agent_number_head SET next_ordinal = next_ordinal + 1 "
+                "WHERE singleton = 1 RETURNING next_ordinal - 1"
+            ).fetchone
+        )
+        match head:
+            case (int() as ordinal,):
+                alias = self.source.alias(self.node, ordinal)
+            case _:
+                raise PeerContractError("Agent number slot has no durable counter")
+        agent = allocate()
+        if agent.version != 7:
+            raise PeerContractError("Agent number allocation requires a UUIDv7 birth")
+        _ = conn.execute(
+            "INSERT INTO owner_agent_numbers VALUES (?, ?, ?, ?)",
+            (operation_digest, intent_digest, str(agent), alias),
+        )
+        return AgentNumberReservation(agent, alias)
+
+    def number(self, conn: Connection, agent: UUID) -> int | None:
+        match object_of(
+            conn.execute(
+                "SELECT alias FROM owner_agent_numbers WHERE agent = ?", (str(agent),)
+            ).fetchone
+        ):
+            case (int() as alias,):
+                return alias
+            case None:
+                return None
+            case _:
+                raise PeerContractError("Malformed durable Agent number")
+
+    def agent(self, conn: Connection, alias: int) -> UUID | None:
+        match object_of(
+            conn.execute("SELECT agent FROM owner_agent_numbers WHERE alias = ?", (alias,)).fetchone
+        ):
+            case (str() as agent,):
+                return UUID(agent)
+            case None:
+                return None
+            case _:
+                raise PeerContractError("Malformed durable Agent UUID for number")

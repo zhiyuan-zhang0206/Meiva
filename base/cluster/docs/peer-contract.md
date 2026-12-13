@@ -14,6 +14,12 @@ document's digest. `verify_membership` accepts the same canonical document
 again or the next version linked to the committed digest. It rejects gaps,
 forks and rollback. Reordering members leaves the digest unchanged.
 
+Membership can sign an `agent_numbering` allocation for births. It binds the
+full frozen alias source digest and maximum number to disjoint slots from
+0 through 15. An assigned node allocates `frozen_maximum + 1 + slot + 16 * ordinal`.
+Later membership may add unused slots, and must preserve the initial cut,
+maximum, and all assigned slots, including those of retired members.
+
 A public key binds one canonical node. Duplicate keys in a signed membership
 document fail verification, including when a duplicate belongs to a revoked
 node. Revocation, removal and key rotation retire the old binding. Later
