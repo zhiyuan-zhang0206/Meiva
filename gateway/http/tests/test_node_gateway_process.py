@@ -33,7 +33,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
     KEYS,
     OTHER_AGENT,
     public_key,
-    signed_handoff,
     signed_link,
     signed_membership,
     signed_origin,
@@ -44,8 +43,8 @@ from base.db.sqlite.write import read_transaction, write_transaction
 
 _AGENT_ROUTE = f"/api/node/agents/{AGENT}"
 
-_OWNER_TOKEN = "owner-fixture-token-owner-fixture-token"  # noqa: S105
-_GATEWAY_TOKEN = "gateway-fixture-token-gateway-fixture-token"  # noqa: S105
+OWNER_TOKEN = "owner-fixture-token-owner-fixture-token"  # noqa: S105
+GATEWAY_TOKEN = "gateway-fixture-token-gateway-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
 
 
@@ -86,14 +85,19 @@ def _claude_executable(home: Path) -> Path:
     return executable
 
 
-def _configure(
-    home: Path, port: int, *, history_receipt: str | None = None, sdk_peer_port: int | None = None
+def configure_node(
+    home: Path,
+    port: int,
+    *,
+    history_receipt: str | None = None,
+    reference_receipt: str | None = None,
+    sdk_peer_port: int | None = None,
 ) -> Path:
     workspace = home / "workspace"
     provider_home = home / "claude-config"
     for directory in (workspace, provider_home):
         directory.mkdir()
-    for name, token in (("owner-token", _OWNER_TOKEN), ("gateway-token", _GATEWAY_TOKEN)):
+    for name, token in (("owner-token", OWNER_TOKEN), ("gateway-token", GATEWAY_TOKEN)):
         file = home / name
         _ = file.write_text(token, encoding="ascii")
         file.chmod(0o600)
@@ -126,6 +130,7 @@ def _configure(
                         "workspace": str(workspace),
                         "activate": history_receipt is None,
                         "migration_receipt_sha256": history_receipt,
+                        "migration_references_sha256": reference_receipt,
                     },
                     *sdk_agents,
                 ],
@@ -177,7 +182,7 @@ def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[d
     return {"enable_sdk": True, "peer": peer}, [target]
 
 
-async def _start_gateway(
+async def start_gateway(
     home: Path, port: int, owner_port: int, env: dict[str, str], log: BinaryIO
 ) -> asyncio.subprocess.Process:
     return await asyncio.create_subprocess_exec(
@@ -200,7 +205,7 @@ async def _start_gateway(
     )
 
 
-async def _start_owner(
+async def start_owner(
     home: Path, config: Path, env: dict[str, str], log: BinaryIO
 ) -> asyncio.subprocess.Process:
     return await asyncio.create_subprocess_exec(
@@ -218,7 +223,7 @@ async def _start_owner(
 
 
 @asynccontextmanager
-async def _serve(
+async def serve_fixture(
     home: Path,
     log_name: str,
     start: Callable[[dict[str, str], BinaryIO], Awaitable[asyncio.subprocess.Process]],
@@ -250,7 +255,7 @@ async def _serve(
                     _ = await process.wait()
 
 
-async def _get_when(
+async def get_when(
     client: httpx.AsyncClient, path: str, ready: Callable[[httpx.Response], bool]
 ) -> httpx.Response:
     async with asyncio.timeout(15):
@@ -279,7 +284,7 @@ async def _completed(client: httpx.AsyncClient, inbox_id: object, expected_reply
             for entry in page["entries"]
         )
 
-    response = await _get_when(client, f"{_AGENT_ROUTE}/timeline", ready)
+    response = await get_when(client, f"{_AGENT_ROUTE}/timeline", ready)
     page = _PAGE.validate_json(response.content)
     entry = next(entry for entry in page["entries"] if entry["inbox_id"] == inbox_id)
     assert entry["status"] == "completed", entry
@@ -328,24 +333,24 @@ async def test_node_gateway_cold_boot_resume_and_replay(
 ) -> None:
     home = tmp_path.resolve()
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = _configure(home, owner_port)
-    owner = partial(_start_owner, home, config)
+    config = configure_node(home, owner_port)
+    owner = partial(start_owner, home, config)
     async with (
-        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
     ):
         roster_path = "/api/node/agents"
-        _ = await _get_when(web, roster_path, lambda response: response.status_code == 503)
-        denied = await web.get(roster_path, headers={"Authorization": f"Bearer {_OWNER_TOKEN}"})
+        _ = await get_when(web, roster_path, lambda response: response.status_code == 503)
+        denied = await web.get(roster_path, headers={"Authorization": f"Bearer {OWNER_TOKEN}"})
         assert denied.status_code == 401
 
-        async with _serve(home, "owner.log", owner) as first_owner:
-            roster = await _get_when(web, roster_path, lambda response: response.status_code == 200)
+        async with serve_fixture(home, "owner.log", owner) as first_owner:
+            roster = await get_when(web, roster_path, lambda response: response.status_code == 200)
             assert _RECEIPT.validate_json(roster.content) == {
                 "agents": [
                     {"agent": str(AGENT), "generation": 0, "harness": "claude_code", "node": "mini"}
@@ -360,8 +365,8 @@ async def test_node_gateway_cold_boot_resume_and_replay(
 
         unavailable = await web.get(roster_path)
         assert unavailable.status_code == 503
-        async with _serve(home, "owner.log", owner):
-            _ = await _get_when(web, roster_path, lambda response: response.status_code == 200)
+        async with serve_fixture(home, "owner.log", owner):
+            _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             second_turn = await _replay_and_continue(web, first, first_turn)
 
     first_result, second_result = first_turn["result"], second_turn["result"]
@@ -410,7 +415,7 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
 ) -> None:
     home = tmp_path.resolve()
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = _configure(home, owner_port)
+    config = configure_node(home, owner_port)
     gateway_url = f"http://127.0.0.1:{gateway_port}"
     _ = (home / "operator.json").write_text(
         json.dumps(
@@ -423,20 +428,20 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
         encoding="utf-8",
     )
     async with (
-        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
             base_url=gateway_url,
-            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
             trust_env=False,
         ) as web,
     ):
         roster_path = "/api/node/agents"
-        _ = await _get_when(web, roster_path, lambda response: response.status_code == 503)
+        _ = await get_when(web, roster_path, lambda response: response.status_code == 503)
         code, out, error = await _operator_cli(home, "ls")
         assert (code, out, error) == (1, "", "meiva agents: Node gateway returned HTTP 503\n")
 
-        async with _serve(home, "owner.log", partial(_start_owner, home, config)):
-            _ = await _get_when(web, roster_path, lambda response: response.status_code == 200)
+        async with serve_fixture(home, "owner.log", partial(start_owner, home, config)):
+            _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             code, out, error = await _operator_cli(home, "ls", "--query", "42")
             assert (code, error) == (0, "")
             assert out.splitlines()[-1] == f"42\t{AGENT}\tmini\tclaude_code\t0"
@@ -472,7 +477,7 @@ async def test_node_gateway_works_with_peer_interface_absent(
 ) -> None:
     home = tmp_path.resolve()
     owner_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
-    config = _configure(home, owner_port)
+    config = configure_node(home, owner_port)
     node = _RECEIPT.validate_json(config.read_bytes())
     key_path = home / "peer-key"
     _ = key_path.write_text(KEYS["mini"].private_bytes_raw().hex(), encoding="ascii")
@@ -486,16 +491,16 @@ async def test_node_gateway_works_with_peer_interface_absent(
     }
     _ = config.write_text(json.dumps(node), encoding="utf-8")
     async with (
-        _serve(home, "owner.log", partial(_start_owner, home, config)),
-        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        serve_fixture(home, "owner.log", partial(start_owner, home, config)),
+        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
     ):
-        _ = await _get_when(web, "/api/node/agents", lambda response: response.status_code == 200)
+        _ = await get_when(web, "/api/node/agents", lambda response: response.status_code == 200)
         accepted = await _submit(web, "local-without-peer", "local without peer")
         _ = await _completed(web, accepted["inbox_id"], "reply 1: local without peer")
 
@@ -504,7 +509,7 @@ async def test_node_gateway_works_with_peer_interface_absent(
     ).read_text(encoding="utf-8")
 
 
-def _seed_old_publications(home: Path) -> tuple[Path, Path]:
+def seed_old_publications(home: Path) -> tuple[Path, Path]:
     directory = home / "state" / "agents" / str(AGENT)
     directory.mkdir(parents=True)
     database = directory / "agent.db"
@@ -537,6 +542,7 @@ def _seed_old_publications(home: Path) -> tuple[Path, Path]:
                     "agent_id": 28,
                     "created_at": created.isoformat(),
                     "source_key": publication.source_key,
+                    "mode": publication.mode,
                     "content": publication.content,
                     "runtime_source_key": None if ref is None else f"\\x{ref.hex()}",
                 }
@@ -567,107 +573,32 @@ def _seed_old_publications(home: Path) -> tuple[Path, Path]:
     return database, receipt
 
 
-async def test_node_import_history_requires_proof_and_local_ownership(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
-) -> None:
-    home = tmp_path.resolve()
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    database, receipt = _seed_old_publications(home)
-    proof = receipt.read_bytes()
-    before = sha256(database.read_bytes()).digest()
-    config = _configure(home, owner_port, history_receipt=sha256(proof).hexdigest())
-    history = f"{_AGENT_ROUTE}/history"
-    async with (
-        _serve(home, "owner.log", partial(_start_owner, home, config)),
-        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
-        httpx.AsyncClient(
-            base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
-            trust_env=False,
-            timeout=10,
-        ) as web,
-    ):
-        roster = await _get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
-        assert _RECEIPT.validate_json(roster.content) == {
-            "agents": [],
-            "archived_agents": [str(AGENT)],
-        }
-        first = await web.get(history, params={"limit": 1})
-        assert first.status_code == 200 and first.headers["Cache-Control"] == "no-store"
-        assert _RECEIPT.validate_json(first.content) == {
-            "entries": [
-                {
-                    "publication_id": "12000",
-                    "created_at": "2026-09-01T00:00:00+00:00",
-                    "content": "A published answer",
-                    "reply_unavailable": False,
-                    "seen": True,
-                }
-            ],
-            "next_after_id": "12000",
-        }
-        second = await web.get(history, params={"after_id": "12000"})
-        assert second.status_code == 200
-        assert _RECEIPT.validate_json(second.content) == {
-            "entries": [
-                {
-                    "publication_id": "9007199254740993",
-                    "created_at": "2026-09-01T00:00:00+00:00",
-                    "content": None,
-                    "reply_unavailable": True,
-                    "seen": False,
-                }
-            ],
-            "next_after_id": None,
-        }
-        assert (
-            await web.get(history, headers={"Authorization": f"Bearer {_OWNER_TOKEN}"})
-        ).status_code == 401
-        assert (await web.get(f"/api/node/agents/{OTHER_AGENT}/history")).status_code == 404
-        assert (await web.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
-        _ = receipt.write_bytes(proof + b" ")
-        assert (await web.get(history)).status_code == 503
-        _ = receipt.write_bytes(proof)
-        assert sha256(database.read_bytes()).digest() == before
-        assert not (home / "claude-config" / "launches").exists()
-
-        origin = signed_origin()
-        authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
-        with write_transaction(database, darwin=False, timeout_s=3) as conn:
-            authority.observe(
-                conn,
-                trust=verify_document(signed_membership()),
-                chain=[origin, signed_handoff(origin, "air")],
-            )
-        assert (await web.get(history)).status_code == 503
-
-
 async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = _configure(home, owner_port)
-    owner = partial(_start_owner, home, config)
+    config = configure_node(home, owner_port)
+    owner = partial(start_owner, home, config)
     provider = home / "claude-config"
     timeline = f"{_AGENT_ROUTE}/timeline"
     roster = "/api/node/agents"
     async with (
-        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
     ):
-        async with _serve(home, "owner.log", owner):
-            _ = await _get_when(web, roster, lambda reply: reply.status_code == 200)
+        async with serve_fixture(home, "owner.log", owner):
+            _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
             first = await _submit(web, "active-for-cancel", "wait")
             queued = await _submit(web, "queued-after-cancel", "next")
             stop = f"{_AGENT_ROUTE}/turns/{first['inbox_id']}/cancel"
             queued_stop = f"{_AGENT_ROUTE}/turns/{queued['inbox_id']}/cancel"
-            _ = await _get_when(
+            _ = await get_when(
                 web,
                 timeline,
                 lambda reply: (
@@ -678,7 +609,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
             assert (await web.post(queued_stop, json={"generation": 0})).status_code == 404
             assert (await web.post(stop, json={"generation": 1})).status_code == 409
             unauthorized = await web.post(
-                stop, json={"generation": 0}, headers={"Authorization": f"Bearer {_OWNER_TOKEN}"}
+                stop, json={"generation": 0}, headers={"Authorization": f"Bearer {OWNER_TOKEN}"}
             )
             assert unauthorized.status_code == 401
             requested = await web.post(stop, json={"generation": 0})
@@ -697,10 +628,10 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
                     for item in _PAGE.validate_json(reply.content)["entries"]
                 )
 
-            _ = await _get_when(web, timeline, settled)
+            _ = await get_when(web, timeline, settled)
 
-        async with _serve(home, "owner.log", owner):
-            _ = await _get_when(web, roster, lambda reply: reply.status_code == 200)
+        async with serve_fixture(home, "owner.log", owner):
+            _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
             replay = await web.post(stop, json={"generation": 0})
             assert replay.status_code == 200
             result = _RECEIPT.validate_json(replay.content)
@@ -725,18 +656,18 @@ async def test_harness_tool_sdk_uses_the_local_agent_authority(
 
 async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], int]) -> None:
     owner_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
-    config = _configure(home, owner_port, sdk_peer_port=peer_port)
+    config = configure_node(home, owner_port, sdk_peer_port=peer_port)
     async with (
-        _serve(home, "owner.log", partial(_start_owner, home, config)),
-        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        serve_fixture(home, "owner.log", partial(start_owner, home, config)),
+        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
     ):
-        _ = await _get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
+        _ = await get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
         unmanaged = OwnerSDKClient(home / "run" / "owner-sdk.sock")
         with pytest.raises(OwnerSDKError, match="unauthorized"):
             _ = await asyncio.to_thread(unmanaged.identity)
@@ -744,7 +675,7 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
         first = await _submit(web, "call-node-sdk", f"sdk send to {OTHER_AGENT}")
         _ = await _completed(web, first["inbox_id"], str(AGENT))
         timeline = f"/api/node/agents/{OTHER_AGENT}/timeline"
-        _ = await _get_when(
+        _ = await get_when(
             web,
             timeline,
             lambda reply: (

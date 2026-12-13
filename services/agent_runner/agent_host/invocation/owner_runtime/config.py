@@ -57,6 +57,7 @@ class AgentConfig(RouteConfig):
     model: Annotated[str, Field(min_length=1)] | None = None
     initial_session_id: str | None = None
     migration_receipt_sha256: HexKey | None = None
+    migration_references_sha256: HexKey | None = None
     enable_schedules: bool = False
     schedule_script_digests: dict[ScheduleID, HexKey] = Field(default_factory=dict)
 
@@ -66,6 +67,8 @@ class AgentConfig(RouteConfig):
             self.harness is not Harness.CLAUDE_CODE or self.provider_home is not None
         ):
             raise ValueError("claude_config_dir is an exclusive Claude Code provider-home override")
+        if self.migration_references_sha256 is not None and self.migration_receipt_sha256 is None:
+            raise ValueError("migration references require a pinned migration receipt")
         return self
 
 
@@ -145,6 +148,13 @@ class NodeConfig(StrictJSON):
             entry.agent: entry.migration_receipt_sha256
             for entry in self.agents
             if entry.migration_receipt_sha256 is not None
+        }
+
+    def history_reference_receipts(self) -> dict[UUID, str]:
+        return {
+            entry.agent: entry.migration_references_sha256
+            for entry in self.agents
+            if entry.migration_references_sha256 is not None
         }
 
     def provider_for(self, agent: AgentConfig) -> tuple[Path, Path]:

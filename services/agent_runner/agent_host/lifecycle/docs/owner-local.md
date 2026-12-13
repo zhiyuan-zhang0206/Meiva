@@ -173,6 +173,34 @@ The loopback owner inbox attributes its authenticated operator to the stable
 `operator:{cluster}` principal. This preserves the inbox operation key and its
 receipt when a retry reaches another node serving the same cluster operator.
 
+
+### Verified imported provider replies
+
+To allow reference-only replies for a reconciled local Agent, create a
+private `migration-references.json` next to its migration receipt and pin the
+file's SHA-256 as `migration_references_sha256` in the Agent configuration.
+Create this sidecar from the same frozen cut by matching each publication to
+its visible reply in the original active stream, its provider binding, and the
+original file containing the sealed locator. Keep references whose binding
+belongs to the frozen Agent's owner and placement revision.
+
+The sidecar contains version `1`, the `agent_uuid`, the
+`migration_receipt_sha256`, and the frozen Agent placement row's
+`placement_fact_sha256`. Its `records` object maps approved binding UUIDs to the
+absolute canonical paths of the service account's local provider records.
+Each object in `entries` contains the original `publication_id`,
+`event_seq`, `event_sha256`, and `binding_id`. Exact event digests and
+coordinates match the imported evidence. The caller continues to supply only
+the Agent identity and decimal publication cursor.
+
+This optional resolver opens only the configured local records for the original
+committed placement. It verifies the sealed span and matching reply, applies
+the original publication's visibility mode, and bounds the bytes read by the
+page. Missing, moved, invalid, or over-budget evidence leaves that reference's
+body unavailable while preserving the publication ID, timestamp and seen flag.
+The existing inline history remains readable. Provider file checks and
+ownership do not require a provider login or a legacy gateway connection.
+
 ## External harness SDK
 
 Set `enable_sdk` in Node configuration to grant tools launched by a running

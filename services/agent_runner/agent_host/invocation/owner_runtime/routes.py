@@ -126,6 +126,7 @@ class LocalRoutes:
     local_principal: OriginPrincipal
     history_receipts: Mapping[UUID, str]
     euid: int
+    history_reference_receipts: Mapping[UUID, str]
 
     def build(self, delivery: AgentMessageDelivery | None) -> RouteMap:
         routes = {
@@ -260,6 +261,7 @@ class LocalRoutes:
             after_id=int(query.after_id),
             limit=query.limit + 1,
             euid=self.euid,
+            reference_digest=self.history_reference_receipts.get(agent),
         )
         entries = rows[: query.limit]
         next_id = entries[-1]["publication_id"] if len(rows) > query.limit else None
