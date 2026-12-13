@@ -57,6 +57,7 @@ from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     AgentConfig,
     LegacyAliasConfig,
     NodeConfig,
+    PeerConfig,
     ScheduleMessageTarget,
     SignedDocument,
 )
@@ -435,6 +436,43 @@ def test_machine_schedule_boot_refuses_other_owner_or_key(
     with _start(home) as process:
         assert process.wait(timeout=8) != 0
     assert reason in (home / "runtime.log").read_text()
+    assert list(work.iterdir()) == []
+
+
+@pytest.mark.parametrize("same_key_path", [True, False])
+def test_machine_schedule_boot_uses_only_the_enrolled_peer_key_custody(
+    tmp_path: Path, same_key_path: bool
+) -> None:
+    home, work = tmp_path / "home", tmp_path / "original-schedules"
+    future = datetime.max.replace(tzinfo=UTC) - timedelta(days=1)
+    item = _definition(work, 1, future, "at")
+    port = _create_node(home, work, (item,), ())
+    custody = tmp_path / "enrollment"
+    custody.mkdir(mode=0o700)
+    key = (home / "node-key").rename(custody / "node-key.hex")
+    config_path = home / "node.json"
+    config = NodeConfig.model_validate_json(config_path.read_bytes())
+    config.peer = PeerConfig(port=_port(), node_key_file=key, node_key_home=custody, endpoints={})
+    machine = config.machine_schedules
+    assert machine is not None
+    if same_key_path:
+        machine.node_key_file = key
+    else:
+        alternate = custody / "other-key.hex"
+        _ = alternate.write_text(KEYS[_OWNER].private_bytes_raw().hex())
+        alternate.chmod(0o600)
+        machine.node_key_file = alternate
+    _ = config_path.write_text(config.model_dump_json())
+
+    with _start(home) as process:
+        if same_key_path:
+            _ready(port, process, home)
+        else:
+            assert process.wait(timeout=8) != 0
+            assert (
+                "file must be a canonical absolute path within the explicit home"
+                in (home / "runtime.log").read_text()
+            )
     assert list(work.iterdir()) == []
 
 

@@ -613,7 +613,10 @@ chat inbox and use the Agent's SQLite occurrence journal to settle once.
 Machine-owned schedules use the named node's `state/node.db`. During offline
 staging, bind the database to its signed cluster and original node with
 `MachineScheduleScope` and import definitions, exact cursors and occurrence
-keys in one transaction. An `at` definition keeps its configured `run_at` even
+keys in one transaction. A machine schedule profile can reuse the enrolled
+peer key outside the node home when it names the exact same `node_key_file`.
+The configured custody directory, file owner and mode, and enrolled public key
+are checked before the runner starts. An `at` definition keeps its configured `run_at` even
 if a legacy manual launch changed the next cursor. The cursor is the occurrence
 identity. Keep unknown claims in the journal and leave the legacy runner
 fenced before enabling the converted schedule. Stage already paused machines with

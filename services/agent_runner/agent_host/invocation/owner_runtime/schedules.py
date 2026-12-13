@@ -23,6 +23,7 @@ from services.wake.schedule_manager.owner_local import (
 from .config import (
     MachineSchedulesConfig,
     NodeConfig,
+    PeerConfig,
     ScheduleMessageTargets,
     read_node_key,
     read_schedule_secret_env,
@@ -69,7 +70,13 @@ def start_schedule_tasks(
     }
     if config.machine_schedules is not None:
         machine, workspace = _machine_runner(
-            wake_delivery, config.machine_schedules, launch, now, sdk=sdk, machine_peer=machine_peer
+            wake_delivery,
+            config.machine_schedules,
+            launch,
+            now,
+            sdk=sdk,
+            machine_peer=machine_peer,
+            peer=config.peer,
         )
         _ = tasks.create_task(_run_schedules(machine, config.node, workspace, stop, config.poll_s))
     if not enabled:
@@ -103,11 +110,18 @@ def _machine_runner(
     *,
     sdk: OwnerSDKServer | None,
     machine_peer: MachineSchedulePeer | None,
+    peer: PeerConfig | None,
 ) -> tuple[OwnerScheduleRunner[str], Path]:
     host = MachineScheduleHost(wake_delivery.writes.node)
-    key = Ed25519PrivateKey.from_private_bytes(
-        read_node_key(config.node_key_file, home=launch.node_home)
-    )
+    if (
+        peer is not None
+        and peer.node_key_home is not None
+        and config.node_key_file == peer.node_key_file
+    ):
+        raw_key = peer.read_enrolled_key(home=launch.node_home, owner_uid=launch.effective_uid)
+    else:
+        raw_key = read_node_key(config.node_key_file, home=launch.node_home)
+    key = Ed25519PrivateKey.from_private_bytes(raw_key)
     host.authorize(key.public_key().public_bytes_raw())
     workspace = require_external_directory(config.workspace, home=launch.node_home)
 
