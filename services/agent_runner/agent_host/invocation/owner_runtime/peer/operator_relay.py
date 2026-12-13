@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter
 
 from base.agents.inbox.owner_write import (
     InboundRequest,
@@ -15,6 +15,7 @@ from base.agents.inbox.owner_write import (
     inbox_operation_id,
     request_digest,
 )
+from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
@@ -36,13 +37,19 @@ from .operator_wire import (
     MAX_OPERATOR_REQUEST,
     OPERATOR_PEER_PATH,
     OPERATOR_REPLY,
+    LiveOperations,
+    LiveOperatorAgent,
     OperatorAction,
+    OperatorCall,
     OperatorPeerGrant,
+    OperatorQuery,
     OperatorReply,
     accept_operator_call,
     decode_operator_packet,
     encode_operator_packet,
+    live_operations,
     operator_attempt,
+    require_operator_scope,
     verify_operator_grant,
 )
 
@@ -50,6 +57,8 @@ type JSONAnswer = tuple[int, bytes, str]
 type ApplyOperator = Callable[
     [OperatorAction, UUID, int, bytes, OwnerScopeCheck], Awaitable[JSONAnswer]
 ]
+
+type ReadActivity = Callable[[UUID, LiveOperations, OwnerScopeCheck], LiveOperatorAgent | None]
 
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _JSON_CONTENT = "application/json"
@@ -135,10 +144,50 @@ class OperatorRelay:
     writes: OwnerLocalWrites
     apply: ApplyOperator
     grants: tuple[OperatorPeerGrant, ...]
-    exchange: AgentMessagePeerExchange
-    sign: Callable[[bytes], bytes]
-    nonce: Callable[[], str]
+    exchange: AgentMessagePeerExchange | None
+    sign: Callable[[bytes], bytes] | None
+    nonce: Callable[[], str] | None
     now: Callable[[], datetime]
+    activity: ReadActivity
+
+    def _bound_scope(
+        self, grant: OperatorPeerGrant, target: PlacementPrefix, action: OperatorQuery
+    ) -> OwnerScopeCheck:
+        def authorize(trust: ClusterTrust, state: AuthorityState) -> None:
+            _ = trust.require_active(grant.ingress)
+            _ = trust.require_active(grant.audience)
+            if not state.writable or state.placement != target:
+                raise NotCurrentOwnerError("operator placement changed during authorization")
+            require_operator_scope(grant, state.placement, action)
+
+        return authorize
+
+    async def _remote(
+        self,
+        grant: OperatorPeerGrant,
+        trust: ClusterTrust,
+        target: PlacementPrefix,
+        action: OperatorQuery,
+        values: dict[str, JsonValue],
+    ) -> OperatorReply:
+        if self.exchange is None or self.sign is None or self.nonce is None:
+            raise ConnectionError("operator relay has no enrolled peer exchange")
+        attempt = operator_attempt(
+            grant, target, trust, action, values, self.nonce(), self.now(), self.sign
+        )
+        outgoing = encode_operator_packet(attempt.packet)
+        if len(outgoing) > MAX_OPERATOR_REQUEST:
+            raise ValueError("operator relay request exceeds its limit")
+        async with asyncio.timeout(_EXCHANGE_TIMEOUT):
+            reply = await self.exchange.post_peer(
+                grant.audience, OPERATOR_PEER_PATH, outgoing, limit=MAX_OPERATOR_REPLY
+            )
+        current_trust, current_target, _ = await asyncio.to_thread(
+            self.writes.read_route_snapshot, grant.agent
+        )
+        if target != current_target:
+            raise NotCurrentOwnerError("operator relay placement changed while awaiting the reply")
+        return attempt.answer(current_trust, decode_operator_packet(reply))
 
     async def forward(self, action: OperatorAction, agent: UUID, raw: bytes) -> JSONAnswer | None:
         node = self.writes.node.local_node
@@ -149,8 +198,6 @@ class OperatorRelay:
             return None
         try:
             trust, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, agent)
-            if target.owner_node == node:
-                return None
             grant = next(
                 (
                     grant
@@ -159,42 +206,96 @@ class OperatorRelay:
                 ),
                 None,
             )
+            if grant is None and target.owner_node == node:
+                return None
             if grant is None or action not in grant.actions:
                 return (
                     404,
                     b'{"error":"operator relay is not granted for this Agent"}',
                     _JSON_CONTENT,
                 )
-            values = _JSON_OBJECT.validate_json(raw)
-            attempt = operator_attempt(
-                grant, target, trust, action, values, self.nonce(), self.now(), self.sign
-            )
-            outgoing = encode_operator_packet(attempt.packet)
-            if len(outgoing) > MAX_OPERATOR_REQUEST:
-                return 400, b'{"error":"operator relay request exceeds its limit"}', _JSON_CONTENT
-            async with asyncio.timeout(_EXCHANGE_TIMEOUT):
-                incoming = await self.exchange.post_peer(
-                    grant.audience, OPERATOR_PEER_PATH, outgoing, limit=MAX_OPERATOR_REPLY
+            if grant.audience == node:
+                return await self.apply(
+                    action, agent, grant.generation, raw, self._bound_scope(grant, target, action)
                 )
-            confirmed_trust, confirmed_target, _ = await asyncio.to_thread(
-                self.writes.read_route_snapshot, agent
-            )
-            if target != confirmed_target:
-                return _UNAVAILABLE
-            answer = attempt.answer(confirmed_trust, decode_operator_packet(incoming))
+            values = _JSON_OBJECT.validate_json(raw)
+            answer = await self._remote(grant, trust, target, action, values)
             _verify_effect(grant, action, values, answer)
             return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
-        except (
-            ConnectionError,
-            NotCurrentOwnerError,
-            PeerContractError,
-            ValidationError,
-            ValueError,
-        ):
+        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
 
-    async def receive(self, raw: bytes) -> JSONAnswer:
+    async def live_roster(self, raw: bytes) -> JSONAnswer:
+        try:
+            parameters = _JSON_OBJECT.validate_json(raw)
+        except ValueError:
+            parameters = None
+        if parameters != {}:
+            return 400, b'{"error":"operator live roster takes no parameters"}', _JSON_CONTENT
         node = self.writes.node.local_node
+        eligible = [
+            grant for grant in self.grants if grant.ingress == node and "timeline" in grant.actions
+        ]
+        limiting = asyncio.Semaphore(8)
+
+        async def read(grant: OperatorPeerGrant) -> LiveOperatorAgent | None:
+            async with limiting:
+                return await self._activity(grant)
+
+        pages = await asyncio.gather(*(read(grant) for grant in eligible))
+        entries: dict[UUID, LiveOperatorAgent] = {}
+        conflicts: set[UUID] = set()
+        for row in pages:
+            if row is None:
+                continue
+            if row.agent in entries:
+                conflicts.add(row.agent)
+            entries[row.agent] = row
+        return (
+            200,
+            canonical_json(
+                {
+                    "agents": [
+                        entries[agent].model_dump(mode="json")
+                        for agent in sorted(entries.keys() - conflicts)
+                    ]
+                }
+            ),
+            _JSON_CONTENT,
+        )
+
+    async def _activity(self, grant: OperatorPeerGrant) -> LiveOperatorAgent | None:
+        try:
+            trust, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, grant.agent)
+            require_operator_scope(grant, target, "capabilities")
+            if grant.audience == self.writes.node.local_node:
+                return await asyncio.to_thread(
+                    self.activity,
+                    grant.agent,
+                    live_operations(grant),
+                    self._bound_scope(grant, target, "capabilities"),
+                )
+            reply = await self._remote(grant, trust, target, "capabilities", {})
+            if reply.status != 200:
+                return None
+            row = LiveOperatorAgent.model_validate_json(
+                canonical_json(dict[str, object](reply.values))
+            )
+            if (row.agent, row.generation, row.node, row.capabilities) != (
+                grant.agent,
+                grant.generation,
+                grant.audience,
+                live_operations(grant),
+            ):
+                raise PeerContractError("operator activity differs from its granted scope")
+            return row
+        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+            return None
+
+    async def receive(self, raw: bytes) -> JSONAnswer:
+        node, sign = self.writes.node.local_node, self.sign
+        if sign is None:
+            return _PEER_REFUSED
         try:
             if len(raw) > MAX_OPERATOR_REQUEST:
                 return 413, b'{"error":"operator relay request exceeds its limit"}', _JSON_CONTENT
@@ -209,40 +310,36 @@ class OperatorRelay:
                 ),
                 None,
             )
-            if grant is None:
+            if grant is None or grant.ingress == node:
                 return _PEER_REFUSED
             trust, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, grant.agent)
             call = accept_operator_call(trust, grant, target, packet, node=node, now=self.now())
         except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
             return _PEER_REFUSED
 
-        def authorize(current: ClusterTrust, placement: PlacementPrefix) -> None:
+        def authorize(current: ClusterTrust, state: AuthorityState) -> None:
+            if not state.writable:
+                raise NotCurrentOwnerError("operator relay requires the active owner")
             try:
                 _ = accept_operator_call(
-                    current, grant, placement, packet, node=node, now=self.now()
+                    current, grant, state.placement, packet, node=node, now=self.now()
                 )
             except ValueError as error:
                 raise NotCurrentOwnerError("operator relay authority changed") from error
 
-        status, body, _ = await self.apply(
-            call.action,
-            grant.agent,
-            grant.generation,
-            canonical_json(dict[str, object](call.values)),
-            authorize,
-        )
+        status, body, _ = await self._execute_call(grant, call, authorize)
         try:
             trust, current, _ = await asyncio.to_thread(
                 self.writes.read_route_snapshot, grant.agent
             )
-            authorize(trust, current)
+            _ = accept_operator_call(trust, grant, current, packet, node=node, now=self.now())
             values = _JSON_OBJECT.validate_json(body)
             answer = OperatorReply.model_validate(
                 {"attempt": packet.attempt_digest, "status": status, "values": values}
             )
             response = encode_operator_packet(
                 signed_message_packet(
-                    self.sign,
+                    sign,
                     AgentMessageScope(
                         grant.cluster, node, grant.ingress, grant.agent, grant.generation
                     ),
@@ -255,3 +352,26 @@ class OperatorRelay:
         if len(response) > MAX_OPERATOR_REPLY:
             return _UNAVAILABLE
         return 200, response, _JSON_CONTENT
+
+    async def _execute_call(
+        self, grant: OperatorPeerGrant, call: OperatorCall, authorize: OwnerScopeCheck
+    ) -> JSONAnswer:
+        if call.action != "capabilities":
+            return await self.apply(
+                call.action,
+                grant.agent,
+                grant.generation,
+                canonical_json(dict[str, object](call.values)),
+                authorize,
+            )
+        if call.values:
+            return 400, b'{"error":"operator activity takes no parameters"}', _JSON_CONTENT
+        try:
+            row = await asyncio.to_thread(
+                self.activity, grant.agent, live_operations(grant), authorize
+            )
+        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+            return _UNAVAILABLE
+        if row is None:
+            return 404, b'{"error":"operator activity requires a runnable Agent"}', _JSON_CONTENT
+        return 200, row.wire(), _JSON_CONTENT

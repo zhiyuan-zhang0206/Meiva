@@ -8,14 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from base.agents.history.runtime_locators import RecordHarness
 from base.agents.inbox.owner_write import DeliveryReceipt
 from base.agents.inbox.sqlite_store import OwnerInboundFact
-from base.cluster.authority.peer_contract.placement import PlacementPrefix
+from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import ClusterTrust
 
 _Reference = Annotated[str, Field(min_length=1, max_length=16384, pattern=r"\S")]
 type OwnerProviderStatus = Literal["refused", "permission_denied", "limit_reached"]
 
 
-type OwnerScopeCheck = Callable[[ClusterTrust, PlacementPrefix], None]
+type OwnerScopeCheck = Callable[[ClusterTrust, AuthorityState], None]
 
 
 class OwnerTurnStatus(StrEnum):

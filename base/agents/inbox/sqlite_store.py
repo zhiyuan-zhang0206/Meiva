@@ -185,16 +185,34 @@ class OwnerInboundFact:
 
 
 def read_inbound_facts(
-    conn: Connection, agent: UUID, *, after_id: int, limit: int
+    conn: Connection,
+    agent: UUID,
+    *,
+    after_id: int,
+    limit: int,
+    before_id: int | None = None,
+    descending: bool = False,
 ) -> list[OwnerInboundFact]:
     if (
         type(after_id) is not int
         or not 0 <= after_id <= MAX_SEQ
         or type(limit) is not int
         or not 0 < limit <= MAX_SEQ
+        or (descending and after_id != 0)
+        or (
+            before_id is not None
+            and (not descending or type(before_id) is not int or not 0 < before_id <= MAX_SEQ)
+        )
     ):
         raise ValueError("invalid inbox facts page")
-    return _read_inbound_facts(conn, agent, after_id=after_id, through_id=MAX_SEQ, limit=limit)
+    return _read_inbound_facts(
+        conn,
+        agent,
+        after_id=after_id,
+        through_id=MAX_SEQ if before_id is None else before_id - 1,
+        limit=limit,
+        descending=descending,
+    )
 
 
 def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> OwnerInboundFact | None:
@@ -204,34 +222,45 @@ def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> OwnerInbo
     return rows[0] if rows else None
 
 
+_INBOX_FACT_QUERY = """
+WITH input_ids(id) AS (
+    SELECT id FROM owner_inbox
+    WHERE id > ? AND id <= ? ORDER BY id {order} LIMIT ?
+), receipt_ids(id) AS (
+    SELECT inbox_id FROM owner_inbox_receipts
+    WHERE inbox_id > ? AND inbox_id <= ? ORDER BY inbox_id {order} LIMIT ?
+), inbox_ids(id) AS (
+    SELECT id FROM input_ids
+    UNION
+    SELECT id FROM receipt_ids
+    ORDER BY id {order} LIMIT ?
+)
+SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
+       receipts.generation, receipts.digest, receipts.inbox_operation_id,
+       inbox.principal, inbox.inbox_operation_id,
+       inbox.kind, inbox.content, inbox.payload_json
+FROM inbox_ids
+LEFT JOIN owner_inbox AS inbox ON inbox.id = inbox_ids.id
+LEFT JOIN owner_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
+ORDER BY inbox_ids.id {order}
+"""
+_INBOX_FACT_ASC = _INBOX_FACT_QUERY.format(order="ASC")
+_INBOX_FACT_DESC = _INBOX_FACT_QUERY.format(order="DESC")
+
+
 def _read_inbound_facts(
-    conn: Connection, agent: UUID, *, after_id: int, through_id: int, limit: int
+    conn: Connection,
+    agent: UUID,
+    *,
+    after_id: int,
+    through_id: int,
+    limit: int,
+    descending: bool = False,
 ) -> list[OwnerInboundFact]:
     if not conn.in_transaction:
         raise RuntimeError("inbox facts must share the owner snapshot transaction")
     rows = conn.execute(
-        """
-        WITH input_ids(id) AS (
-            SELECT id FROM owner_inbox
-            WHERE id > ? AND id <= ? ORDER BY id LIMIT ?
-        ), receipt_ids(id) AS (
-            SELECT inbox_id FROM owner_inbox_receipts
-            WHERE inbox_id > ? AND inbox_id <= ? ORDER BY inbox_id LIMIT ?
-        ), inbox_ids(id) AS (
-            SELECT id FROM input_ids
-            UNION
-            SELECT id FROM receipt_ids
-            ORDER BY id LIMIT ?
-        )
-        SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
-               receipts.generation, receipts.digest, receipts.inbox_operation_id,
-               inbox.principal, inbox.inbox_operation_id,
-               inbox.kind, inbox.content, inbox.payload_json
-        FROM inbox_ids
-        LEFT JOIN owner_inbox AS inbox ON inbox.id = inbox_ids.id
-        LEFT JOIN owner_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
-        ORDER BY inbox_ids.id
-        """,
+        _INBOX_FACT_DESC if descending else _INBOX_FACT_ASC,
         (after_id, through_id, limit, after_id, through_id, limit, limit),
     )
     return [_inbound_fact(agent, row) for row in object_sequence(rows.fetchall())]

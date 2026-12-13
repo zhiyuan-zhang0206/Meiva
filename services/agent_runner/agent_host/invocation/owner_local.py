@@ -472,7 +472,7 @@ class OwnerLocalWrites:
         request: InboundRequest,
         *,
         commit: bool,
-        authorize: Callable[[ClusterTrust, PlacementPrefix], None],
+        authorize: OwnerScopeCheck,
     ) -> DeliveryResult | None:
         transaction = self.local_turn_transaction(request.agent, write=commit, authorize=authorize)
         with transaction as (conn, _):
@@ -552,7 +552,7 @@ class OwnerLocalWrites:
                 state = self._authority(agent).read(conn)
                 self._require_local_head(state)
                 if authorize is not None:
-                    authorize(trust, state.placement)
+                    authorize(trust, state)
                 yield conn, state
 
     @contextmanager

@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
@@ -29,6 +30,7 @@ _MAX_REQUEST_AGE = timedelta(seconds=30)
 _MAX_FUTURE_SKEW = timedelta(seconds=5)
 
 type OperatorAction = Literal["timeline", "send", "cancel"]
+type OperatorQuery = Literal["timeline", "send", "cancel", "capabilities"]
 type NodeID = Annotated[str, Field(min_length=1, max_length=128)]
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type Generation = Annotated[int, Field(ge=0, le=2**63 - 1)]
@@ -53,8 +55,8 @@ class OperatorPeerGrant(_Wire):
 
     @model_validator(mode="after")
     def validate_scope(self) -> "OperatorPeerGrant":
-        if self.ingress == self.audience or len(set(self.actions)) != len(self.actions):
-            raise ValueError("operator relay grant requires distinct nodes and unique actions")
+        if len(set(self.actions)) != len(self.actions):
+            raise ValueError("operator relay grant requires unique actions")
         return self
 
 
@@ -71,7 +73,7 @@ def verify_operator_grant(
 
 
 class OperatorCall(_Wire):
-    action: OperatorAction
+    action: OperatorQuery
     membership_version: Generation
     membership_digest: Digest
     nonce: Digest
@@ -84,6 +86,23 @@ class OperatorReply(_Wire):
     attempt: Digest
     status: ReplyStatus
     values: dict[str, JsonValue]
+
+
+class LiveOperations(_Wire):
+    submit: bool
+    stop: bool
+
+
+class LiveOperatorAgent(_Wire):
+    agent: UUID7
+    generation: Generation
+    harness: Harness
+    node: NodeID
+    capabilities: LiveOperations
+
+
+def live_operations(grant: OperatorPeerGrant) -> LiveOperations:
+    return LiveOperations(submit="send" in grant.actions, stop="cancel" in grant.actions)
 
 
 class _Packet(_Wire):
@@ -115,9 +134,10 @@ def decode_operator_packet(raw: bytes) -> AgentMessagePacket:
 def require_operator_scope(
     grant: OperatorPeerGrant,
     target: PlacementPrefix,
-    action: OperatorAction,
+    action: OperatorQuery,
 ) -> None:
-    if action not in grant.actions or (
+    required = "timeline" if action == "capabilities" else action
+    if required not in grant.actions or (
         target.cluster_id,
         target.agent,
         target.owner_node,
@@ -159,7 +179,7 @@ def operator_attempt(
     grant: OperatorPeerGrant,
     target: PlacementPrefix,
     trust: ClusterTrust,
-    action: OperatorAction,
+    action: OperatorQuery,
     values: dict[str, JsonValue],
     nonce: str,
     now: datetime,

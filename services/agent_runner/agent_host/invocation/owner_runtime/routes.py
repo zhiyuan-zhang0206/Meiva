@@ -3,7 +3,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field, ValidationError
@@ -45,7 +45,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 
 from .config import InboxID, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history
-from .peer.operator_wire import OperatorAction
+from .peer.operator_wire import LiveOperations, LiveOperatorAgent, OperatorAction
 
 _log = logging.getLogger(__name__)
 type JSONAnswer = tuple[int, bytes, str]
@@ -74,10 +74,15 @@ class _CancelTurn(StrictJSON):
     generation: Annotated[int, Field(ge=0, le=MAX_SEQ)]
 
 
-class _Timeline(StrictJSON):
+class _AfterTimeline(StrictJSON):
     agent: UUID
     after_id: Annotated[int, Field(ge=0, le=MAX_SEQ)] = 0
     limit: Annotated[int, Field(ge=1, le=64)] = 32
+
+
+class _Timeline(_AfterTimeline):
+    before_id: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None = None
+    order: Literal["asc", "desc"] = "asc"
 
 
 class _History(StrictJSON):
@@ -156,7 +161,11 @@ class LocalRoutes:
     aliases: LegacyAgentAliases | None = None
 
     def build(
-        self, delivery: AgentMessageDelivery | None, *, operator: OperatorForward | None = None
+        self,
+        delivery: AgentMessageDelivery | None,
+        *,
+        operator: OperatorForward | None = None,
+        operator_roster: RouteHandler | None = None,
     ) -> RouteMap:
         routes = {
             ("POST", "/owner-local/inbox"): self._routed("send", _Submit, self.submit, operator),
@@ -171,6 +180,8 @@ class LocalRoutes:
             ("POST", "/owner-local/history"): _errors(self.read_history),
             ("POST", "/owner-local/background"): _errors(self.read_background),
             ("POST", "/owner-local/resolve-alias"): _errors(self.resolve_alias),
+            ("POST", "/owner-local/operator-live-agents"): operator_roster
+            or self.empty_operator_roster,
         }
         if delivery is not None:
 
@@ -193,11 +204,40 @@ class LocalRoutes:
         async def call(body: bytes) -> JSONAnswer:
             request = model.model_validate_json(body)
             result = await operator(
-                action, parse_agent_uuid(request.agent), request.model_dump_json().encode()
+                action,
+                parse_agent_uuid(request.agent),
+                request.model_dump_json(exclude_unset=True).encode(),
             )
             return await local(body) if result is None else result
 
         return _errors(call)
+
+    async def empty_operator_roster(self, body: bytes) -> JSONAnswer:
+        _ = StrictJSON.model_validate_json(body)
+        return _json(200, {"agents": []})
+
+    def operator_activity(
+        self,
+        agent: UUID,
+        capabilities: LiveOperations,
+        authorize: OwnerScopeCheck,
+    ) -> LiveOperatorAgent | None:
+        harness = self.agents.get(agent)
+        if harness is None:
+            return None
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            _,
+            state,
+        ):
+            if not state.writable:
+                return None
+            return LiveOperatorAgent(
+                agent=agent,
+                generation=state.placement.generation,
+                harness=harness,
+                node=self.writes.node.local_node,
+                capabilities=capabilities,
+            )
 
     async def apply_operator(
         self,
@@ -338,10 +378,17 @@ class LocalRoutes:
         self, query: _Timeline, *, authorize: OwnerScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
+        descending = query.order == "desc"
+        if (descending and "after_id" in query.model_fields_set) or (
+            not descending and query.before_id is not None
+        ):
+            raise ValueError("timeline cursor must match its order")
         page = await asyncio.to_thread(
             self.turns.read_page,
             agent,
             after_id=query.after_id,
+            before_id=query.before_id,
+            descending=descending,
             limit=query.limit + 1,
             authorize=authorize,
         )
@@ -360,9 +407,13 @@ class LocalRoutes:
                 if turn is None
                 else await self._render_turn(agent, turn)
             )
-            entries.append({**details, "input": fact.content, "kind": fact.kind})
+            input_source = "operator" if fact.receipt.principal == self.local_principal else "other"
+            entries.append(
+                {**details, "input": fact.content, "kind": fact.kind, "input_source": input_source}
+            )
         next_id = page[query.limit - 1][1].receipt.inbox_id if len(page) > query.limit else None
-        return _json(200, {"entries": entries, "next_after_id": next_id})
+        cursor = "next_before_id" if descending else "next_after_id"
+        return _json(200, {"entries": entries, cursor: next_id})
 
     async def read_history(self, body: bytes) -> JSONAnswer:
         query = _History.model_validate_json(body)
@@ -386,7 +437,7 @@ class LocalRoutes:
         return _json(200, {"entries": entries, "next_after_id": next_id})
 
     async def read_background(self, body: bytes) -> JSONAnswer:
-        query = _Timeline.model_validate_json(body)
+        query = _AfterTimeline.model_validate_json(body)
         agent = self.require_agent(query.agent)
         if self.agy_background is None or self.agents[agent] is not Harness.ANTIGRAVITY:
             return _json(200, {"entries": [], "next_after_id": None, "unconfirmed": 0})

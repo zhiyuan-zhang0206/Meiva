@@ -7,7 +7,7 @@ from typing import Literal
 from uuid import UUID
 
 from base.agents.inbox.owner_write import NotCurrentOwnerError, OperationKeyConflictError
-from base.cluster.authority.peer_contract.placement import PlacementPrefix
+from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError, body_digest
 from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
 from base.daemon.schedules.owner_definition import ScheduleWake, read_owner_schedule
@@ -61,8 +61,10 @@ class MachineSchedulePeer:
             raise PeerContractError("machine schedule peer has no operator grant")
         node = self.writes.node.local_node
 
-        def authorize(trust: ClusterTrust, target: PlacementPrefix) -> None:
-            _ = authenticate_machine_schedule(trust, packet, grant, node=node, target=target)
+        def authorize(trust: ClusterTrust, target: AuthorityState) -> None:
+            _ = authenticate_machine_schedule(
+                trust, packet, grant, node=node, target=target.placement
+            )
 
         result = self.writes.peer_inbound_receipt(
             request.inbound(grant),

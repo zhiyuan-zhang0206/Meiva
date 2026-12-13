@@ -224,6 +224,8 @@ class OwnerTurnExecutor:
         *,
         after_id: int = 0,
         limit: int,
+        before_id: int | None = None,
+        descending: bool = False,
         authorize: OwnerScopeCheck | None = None,
     ) -> tuple[tuple[OwnerTurnRecord | None, OwnerInboundFact], ...]:
         if (
@@ -237,7 +239,14 @@ class OwnerTurnExecutor:
             conn,
             state,
         ):
-            facts = read_inbound_facts(conn, agent, after_id=after_id, limit=limit)
+            facts = read_inbound_facts(
+                conn,
+                agent,
+                after_id=after_id,
+                limit=limit,
+                before_id=before_id,
+                descending=descending,
+            )
             exists = has_turn_schema(conn)
             return tuple(
                 (

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 import httpx
 import pytest
@@ -44,6 +44,7 @@ class _Entry(TypedDict):
     inbox_id: int
     cancel_requested: NotRequired[bool]
     input: str
+    input_source: Literal["operator", "other"]
     status: str
     result: _Result | None
     reply: str | None
@@ -55,6 +56,14 @@ class _Page(TypedDict):
 
 
 _PAGE = TypeAdapter(_Page)
+
+
+class _BeforePage(TypedDict):
+    entries: list[_Entry]
+    next_before_id: int | None
+
+
+_BEFORE_PAGE = TypeAdapter(_BeforePage)
 
 
 def _seed_migrated_retry_history(database: Path, retained_key: str) -> None:
@@ -192,7 +201,7 @@ async def _replay_and_continue(
     second = await _submit(web, "second-local", "continued message")
     assert second["inserted"] is True
     second_turn = await _completed(web, second["inbox_id"], "reply 2: continued message")
-    assert second_turn["input"] == "continued message"
+    assert (second_turn["input"], second_turn["input_source"]) == ("continued message", "operator")
     assert await _submit(web, "second-local", "continued message") == {
         **second,
         "inserted": False,
@@ -214,7 +223,27 @@ async def _replay_and_continue(
         "entries": [second_turn],
         "next_after_id": None,
     }
+    await _newest_first(web, first_turn, second_turn)
     return second_turn
+
+
+async def _newest_first(client: httpx.AsyncClient, first: _Entry, second: _Entry) -> None:
+    url = f"{_AGENT_ROUTE}/timeline"
+    recent = await client.get(url, params={"order": "desc", "limit": 1})
+    assert _BEFORE_PAGE.validate_json(recent.content) == {
+        "entries": [second],
+        "next_before_id": second["inbox_id"],
+    }
+    older = await client.get(
+        url, params={"order": "desc", "limit": 1, "before_id": second["inbox_id"]}
+    )
+    assert _BEFORE_PAGE.validate_json(older.content) == {"entries": [first], "next_before_id": None}
+    for params in (
+        {"order": "desc", "after_id": 0},
+        {"order": "asc", "before_id": 2},
+        {"order": "desc", "before_id": 0},
+    ):
+        assert (await client.get(url, params=params)).status_code == 400
 
 
 async def test_node_gateway_cold_boot_resume_and_replay(
@@ -510,7 +539,7 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
         first = await _submit(web, "call-node-sdk", f"sdk send to 43:{OTHER_AGENT}")
         _ = await _completed(web, first["inbox_id"], str(AGENT))
         timeline = f"/api/node/agents/{OTHER_AGENT}/timeline"
-        _ = await get_when(
+        peer_page = await get_when(
             web,
             timeline,
             lambda reply: (
@@ -521,6 +550,11 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
                 )
             ),
         )
+        assert {
+            entry["input_source"] for entry in _PAGE.validate_json(peer_page.content)["entries"]
+        } == {
+            "other",
+        }
         database = home / "state" / "agents" / str(OTHER_AGENT) / "agent.db"
         with read_transaction(database, timeout_s=3) as conn:
             assert conn.execute(

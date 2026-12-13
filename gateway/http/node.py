@@ -3,13 +3,13 @@ import hashlib
 import os
 import re
 import stat
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from ipaddress import ip_address
 from pathlib import Path
 from secrets import token_hex
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -90,6 +90,75 @@ def _owner_origin(value: str) -> str:
     return f"http://{parsed.netloc}/owner-local/"
 
 
+type CallOwner = Callable[[str, dict[str, object]], Awaitable[Response]]
+
+
+def _agent_routes(authenticate: Callable[..., None], call_owner: CallOwner) -> APIRouter:
+    router = APIRouter(prefix="/api/node/agents", dependencies=[Depends(authenticate)])
+
+    @router.get("")
+    async def roster() -> Response:
+        return await call_owner("roster", {})
+
+    @router.get("/aliases/{alias}")
+    async def resolve_alias(alias: LegacyAgentAlias) -> Response:
+        return await call_owner("resolve-alias", {"alias": alias})
+
+    @router.get("/{agent}/timeline")
+    async def timeline(
+        agent: UUID7,
+        after_id: int | None = None,
+        limit: int | None = None,
+        before_id: int | None = None,
+        order: Literal["asc", "desc"] | None = None,
+    ) -> Response:
+        payload: dict[str, object] = {"agent": str(agent)}
+        if after_id is not None:
+            payload["after_id"] = after_id
+        if before_id is not None:
+            payload["before_id"] = before_id
+        if order is not None:
+            payload["order"] = order
+        if limit is not None:
+            payload["limit"] = limit
+        return await call_owner("timeline", payload)
+
+    @router.get("/{agent}/history")
+    async def history(
+        agent: UUID7,
+        after_id: str | None = None,
+        limit: int | None = None,
+    ) -> Response:
+        payload: dict[str, object] = {"agent": str(agent)}
+        if after_id is not None:
+            payload["after_id"] = after_id
+        if limit is not None:
+            payload["limit"] = limit
+        return await call_owner("history", payload)
+
+    @router.post("/{agent}/turns/{inbox_id}/cancel")
+    async def cancel(
+        agent: UUID7, inbox_id: ConfirmedSeq, submission: CancelSubmission
+    ) -> Response:
+        return await call_owner(
+            "cancel",
+            {"agent": str(agent), "inbox_id": inbox_id, "generation": submission.generation},
+        )
+
+    @router.post("/{agent}/inbox")
+    async def inbox(agent: UUID7, submission: InboxSubmission) -> Response:
+        return await call_owner(
+            "inbox",
+            {
+                "agent": str(agent),
+                "operation_key": submission.operation_key,
+                "content": submission.content,
+            },
+        )
+
+    return router
+
+
 def create_app(
     owner_url: str,
     *,
@@ -151,64 +220,13 @@ def create_app(
             headers={"Cache-Control": "no-store"},
         )
 
-    router = APIRouter(prefix="/api/node/agents", dependencies=[Depends(authenticate)])
-
-    @router.get("")
-    async def roster() -> Response:
-        return await call_owner("roster", {})
-
-    @router.get("/aliases/{alias}")
-    async def resolve_alias(alias: LegacyAgentAlias) -> Response:
-        return await call_owner("resolve-alias", {"alias": alias})
-
-    @router.get("/{agent}/timeline")
-    async def timeline(
-        agent: UUID7,
-        after_id: int | None = None,
-        limit: int | None = None,
-    ) -> Response:
-        payload: dict[str, object] = {"agent": str(agent)}
-        if after_id is not None:
-            payload["after_id"] = after_id
-        if limit is not None:
-            payload["limit"] = limit
-        return await call_owner("timeline", payload)
-
-    @router.get("/{agent}/history")
-    async def history(
-        agent: UUID7,
-        after_id: str | None = None,
-        limit: int | None = None,
-    ) -> Response:
-        payload: dict[str, object] = {"agent": str(agent)}
-        if after_id is not None:
-            payload["after_id"] = after_id
-        if limit is not None:
-            payload["limit"] = limit
-        return await call_owner("history", payload)
-
-    @router.post("/{agent}/turns/{inbox_id}/cancel")
-    async def cancel(
-        agent: UUID7, inbox_id: ConfirmedSeq, submission: CancelSubmission
-    ) -> Response:
-        return await call_owner(
-            "cancel",
-            {"agent": str(agent), "inbox_id": inbox_id, "generation": submission.generation},
-        )
-
-    @router.post("/{agent}/inbox")
-    async def inbox(agent: UUID7, submission: InboxSubmission) -> Response:
-        return await call_owner(
-            "inbox",
-            {
-                "agent": str(agent),
-                "operation_key": submission.operation_key,
-                "content": submission.content,
-            },
-        )
-
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.include_router(router)
+    app.include_router(_agent_routes(authenticate, call_owner))
+
+    @app.get("/api/node/chat/live/agents", dependencies=[Depends(authenticate)])
+    async def operator_live_agents() -> Response:
+        return await call_owner("operator-live-agents", {})
+
     if frozen_chat is not None:
         app.include_router(frozen_chat_router(frozen_chat, authenticate, frozen_chat_relay))
         app.include_router(

@@ -34,6 +34,22 @@ _AGENT_ROUTE = f"/api/node/agents/{AGENT}"
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
 _LOST_KEY = "operator-relay-lost-ack"
+_LIVE_AGENTS = "/api/node/chat/live/agents"
+
+
+def _operator_grant(ingress: str, actions: list[str]) -> dict[str, JsonValue]:
+    scope = canonical_json(
+        {
+            "domain": "meiva.operator-peer-grant.v1",
+            "cluster": CLUSTER,
+            "ingress": ingress,
+            "audience": "mini",
+            "agent": str(AGENT),
+            "generation": 0,
+            "actions": actions,
+        }
+    )
+    return {"payload": scope.decode(), "signature": KEYS["operator"].sign(scope).hex()}
 
 
 def _configs(
@@ -45,21 +61,7 @@ def _configs(
     target_peer: int,
     proxy_port: int,
 ) -> tuple[Path, Path]:
-    scope = canonical_json(
-        {
-            "domain": "meiva.operator-peer-grant.v1",
-            "cluster": CLUSTER,
-            "ingress": "air",
-            "audience": "mini",
-            "agent": str(AGENT),
-            "generation": 0,
-            "actions": ["timeline", "send", "cancel"],
-        }
-    )
-    grant: JsonValue = {
-        "payload": scope.decode(),
-        "signature": KEYS["operator"].sign(scope).hex(),
-    }
+    grant = _operator_grant("air", ["timeline", "send", "cancel"])
     origin_config = configure_node(source, source_port)
     owner_config = configure_node(target, target_port)
     for home, path, node, peer, endpoints in (
@@ -185,6 +187,7 @@ async def _verify_default_off(source: Path, origin: Path, client: httpx.AsyncCli
     async with serve_fixture(source, "disabled.log", partial(start_owner, source, inactive)):
         _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
         assert (await _send(client, "not-granted", "must be refused")).status_code == 404
+        assert (await client.get(_LIVE_AGENTS)).json() == {"agents": []}
         assert (await client.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
 
 
@@ -199,6 +202,15 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
             entry["inbox_id"] == inbox_id and entry["status"] == "running" for entry in _timeline(r)
         ),
     )
+    recent = await client.get(timeline, params={"order": "desc", "limit": 1})
+    [latest] = _timeline(recent)
+    assert latest["inbox_id"] == inbox_id and latest["input_source"] == "operator"
+    assert _VALUES.validate_json(recent.content)["next_before_id"] == inbox_id
+    older = await client.get(f"{timeline}?order=desc&before_id={inbox_id}")
+    [prior] = _timeline(older)
+    assert prior["input"] == "delivered once" and prior["input_source"] == "operator"
+    assert _VALUES.validate_json(older.content)["next_before_id"] is None
+
     stop = f"{_AGENT_ROUTE}/turns/{inbox_id}/cancel"
     assert (await client.post(stop, json={"generation": 1})).status_code == 409
     cancelled = await client.post(stop, json={"generation": 0})
@@ -206,8 +218,25 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
     assert _VALUES.validate_json(cancelled.content)["cancel_requested"] is True
 
 
+def _assert_live(response: httpx.Response, *, submit: bool, stop: bool) -> None:
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert _VALUES.validate_json(response.content) == {
+        "agents": [
+            {
+                "agent": str(AGENT),
+                "generation": 0,
+                "harness": "claude_code",
+                "node": "mini",
+                "capabilities": {"submit": submit, "stop": stop},
+            }
+        ],
+    }
+
+
 async def _assert_lost_ack(client: httpx.AsyncClient, timeline: str, proxy: _FaultProxy) -> None:
     _ = await get_when(client, timeline, lambda r: r.status_code == 200)
+    _assert_live(await client.get(_LIVE_AGENTS), submit=True, stop=True)
     dropped = await _send(client, _LOST_KEY, "delivered once")
     assert dropped.status_code == 503
     _ = await get_when(
@@ -272,6 +301,7 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
             _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
             assert (await _send(client, "offline-before-start", "not delivered")).status_code == 503
             assert (await client.get(timeline)).status_code == 503
+            assert (await client.get(_LIVE_AGENTS)).json() == {"agents": []}
 
         async with (
             serve_fixture(target, "owner.log", receiver),
@@ -296,3 +326,37 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
                     tuple[int], conn.execute("SELECT count(*) FROM owner_inbox").fetchone()
                 )
                 assert count == 2
+
+
+async def test_operator_live_agents_requires_a_local_grant_and_reports_each_action(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    operator_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, operator_port)
+    candidate = _VALUES.validate_json(config.read_bytes())
+    candidate["operator_peer_grants"] = [_operator_grant("mini", ["timeline", "send"])]
+    _ = config.write_text(json.dumps(candidate))
+    async with (
+        serve_fixture(home, "owner.log", partial(start_owner, home, config)),
+        serve_fixture(
+            home, "gateway.log", partial(start_gateway, home, gateway_port, operator_port)
+        ),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}", trust_env=False, timeout=10
+        ) as client,
+    ):
+        _ = await get_when(client, _LIVE_AGENTS, lambda response: response.status_code == 401)
+        client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
+        _assert_live(
+            await get_when(client, _LIVE_AGENTS, lambda response: response.status_code == 200),
+            submit=True,
+            stop=False,
+        )
+        assert (await client.post(_LIVE_AGENTS)).status_code == 405
+        assert (
+            await _send(client, "local-signed-capability", "runnable target")
+        ).status_code == 200
+        assert (
+            await client.post(f"{_AGENT_ROUTE}/turns/1/cancel", json={"generation": 0})
+        ).status_code == 404

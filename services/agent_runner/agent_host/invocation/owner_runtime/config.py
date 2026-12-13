@@ -338,10 +338,7 @@ class NodeConfig(StrictJSON):
         return self
 
     def _validate_peer(self) -> None:
-        if self.peer is None:
-            if self.operator_peer_grants:
-                raise ValueError("operator relay grants require the enrolled peer listener")
-        elif self.peer.port == self.port:
+        if self.peer is not None and self.peer.port == self.port:
             raise ValueError("local and peer listeners must have distinct ports")
 
     @model_validator(mode="after")

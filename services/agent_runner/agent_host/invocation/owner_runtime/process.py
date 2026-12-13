@@ -302,7 +302,9 @@ async def serve_owner(
 def _local_operator_routes(
     routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: OperatorRelay | None
 ) -> RouteMap:
-    return routes.build(delivery, operator=None if relay is None else relay.forward)
+    if relay is None:
+        return routes.build(delivery)
+    return routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster)
 
 
 def _local_cluster_projection(
@@ -334,15 +336,18 @@ def _operator_relay(
     config = process.config
     if not config.operator_peer_grants:
         return None
-    if peer is None or process.read_nonce is None:
-        raise ValueError(
-            "operator relay requires the enrolled peer listener and request randomness"
-        )
     grants = load_operator_grants(
         tuple(grant.evidence() for grant in config.operator_peer_grants), trust, node=config.node
     )
-    if any(
-        grant.ingress == config.node and grant.audience not in peer.config.endpoints
+    remote = any(grant.ingress != grant.audience for grant in grants)
+    if remote and (peer is None or process.read_nonce is None):
+        raise ValueError(
+            "operator relay requires the enrolled peer listener and request randomness"
+        )
+    if peer is not None and any(
+        grant.ingress == config.node
+        and grant.audience != config.node
+        and grant.audience not in peer.config.endpoints
         for grant in grants
     ):
         raise ValueError("operator relay grant has no enrolled peer endpoint")
@@ -350,10 +355,11 @@ def _operator_relay(
         writes,
         routes.apply_operator,
         grants,
-        peer.exchange,
-        peer.sign,
+        None if peer is None else peer.exchange,
+        None if peer is None else peer.sign,
         process.read_nonce,
         process.clock.now,
+        routes.operator_activity,
     )
 
 

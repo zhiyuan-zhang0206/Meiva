@@ -175,7 +175,7 @@ The Node gateway uses this token on its internal requests.
 | `/owner-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/owner-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
 | `/owner-local/cancel` | `agent`, decimal string `inbox_id`, claim `generation` | The target turn's status and durable `cancel_requested` flag |
-| `/owner-local/timeline` | `agent`, optional `after_id` and `limit` | Received input, status and verified reply, with a next cursor |
+| `/owner-local/timeline` | `agent`, optional `order`, `after_id` or `before_id`, and `limit` | Received input, its operator or other source class, status and verified reply, with a next cursor |
 
 For an offline import, place its reviewed reconciled receipt at
 \`state/agents/<agent>/migration-receipt.json\` within the Node home. Use a private
@@ -194,7 +194,11 @@ and inbox untouched. A locally owned Agent configured with \`activate: false\`
 can serve history with its receipt and cannot accept new operator messages.
 
 The Node UI reads the claimed turn's `inbox_id_decimal` and `generation` from
-the timeline. The operator can stop that one running turn. The host records the
+the timeline. The default ascending view uses `after_id` and
+`next_after_id`. The original Chat opens the latest page using `order=desc`
+and continues with the exclusive `before_id` and `next_before_id` cursors.
+An input carries the operator source class only when its saved principal matches
+this cluster's operator authority. The operator can stop that one running turn. The host records the
 request before signaling the live execution and checks the current placement
 generation, Agent scope, and inbox receipt. A request for a queued or unknown
 turn returns 404. A mismatched generation returns 409. A transferred or frozen
@@ -377,8 +381,18 @@ cancellation paths from an enrolled ingress Node. Install the same reviewed
 the destination's endpoint on the ingress. The operator-signed payload domain is
 `meiva.operator-peer-grant.v1`. Each grant identifies the cluster, ingress,
 audience, Agent UUID, placement generation and the permitted actions. Enable
-`timeline`, `send` and `cancel` independently. An empty grant list leaves the
-local endpoints and their authorization unchanged.
+`timeline`, `send` and `cancel` independently. A grant with the same ingress
+and audience needs no network listener and restricts the added Chat capability
+to that Node. An empty grant list leaves local endpoints and their authorization
+unchanged.
+
+The existing gateway operator can read `GET /api/node/chat/live/agents`. An
+Agent enters that view only with a signed timeline grant and current runnable
+owner authority. A remote Node returns a fresh signed capability reply for
+its own Agent. If that reply is unavailable or placement has changed, the
+entry is withheld. The view reports independently granted submit and stop
+capabilities. The write path still validates the grant and local Agent
+authority when handling each request.
 
 Each request carries the committed membership revision, signed placement head,
 request time and nonce. The destination checks the grant and current placement
