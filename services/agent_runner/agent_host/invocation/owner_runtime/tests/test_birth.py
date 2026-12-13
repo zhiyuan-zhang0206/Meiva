@@ -44,6 +44,7 @@ from services.agent_runner.agent_host.invocation.owner_runtime.birth import (
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     AgentConfig,
+    NativeConfig,
     NodeConfig,
     SignedDocument,
     read_config,
@@ -137,6 +138,20 @@ def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -
     ):
         with pytest.raises(ValueError, match="active non-imported Codex"):
             _ = AgentConfig.model_validate({**codex, **changes})
+
+
+def test_native_model_credentials_require_an_explicit_source(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="requires one model credential source"):
+        _ = NativeConfig(thread_id=42, delivery="prefix")
+    with pytest.raises(ValueError, match="requires one model credential source"):
+        _ = NativeConfig(
+            thread_id=42,
+            delivery="prefix",
+            key_file=tmp_path / "key",
+            model_credentials_from_runner=True,
+        )
+    managed = NativeConfig(thread_id=42, delivery="prefix", model_credentials_from_runner=True)
+    assert managed.key_file is None
 
 
 def test_birth_reuses_reserved_identity_and_workspace_after_failed_config_write(

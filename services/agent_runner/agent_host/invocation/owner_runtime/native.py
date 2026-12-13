@@ -211,7 +211,12 @@ async def _no_open_questions() -> Sequence[OpenQuestion]:
 
 
 def _bind_native_model(
-    model: str, slices: AgentSlices, catalog: ModelCatalog, key_file: Path, home: Path
+    model: str,
+    slices: AgentSlices,
+    catalog: ModelCatalog,
+    key_file: Path | None,
+    home: Path,
+    runner_provider_environment: Mapping[str, str],
 ) -> BaseChatModel | None:
     binding = next(
         (binding for prefix, binding in catalog.bindings.items() if model.startswith(prefix)),
@@ -221,7 +226,14 @@ def _bind_native_model(
         _log.warning("Native model %s is not in the configured catalog", model)
         return None
     try:
-        keys = ProviderKeys({binding.key_env: read_native_model_key(key_file, home=home)})
+        keys = (
+            ProviderKeys.read((binding.key_env,), environ=runner_provider_environment, env_file={})
+            if key_file is None
+            else ProviderKeys({binding.key_env: read_native_model_key(key_file, home=home)})
+        )
+        if not keys.present(binding.key_env):
+            _log.warning("Native model credential for %s has not been delivered", model)
+            return None
         llm, _ = build_chat_model_bound(
             model,
             overrides=slices.overrides,
@@ -243,6 +255,7 @@ def native_graphs(
     executable: str,
     environ: Mapping[str, str],
     rng: random.Random,
+    runner_provider_environment: Mapping[str, str],
 ) -> dict[UUID, NativeGraph]:
     entries = [entry for entry in config.agents if entry.activate and entry.native is not None]
     if not entries:
@@ -260,7 +273,7 @@ def native_graphs(
     catalog = build_model_catalog(home=home)
     source_root = current_interpreter_source_root(executable)
     graphs: dict[UUID, NativeGraph] = {}
-    models: dict[tuple[str, Path], BaseChatModel | None] = {}
+    models: dict[tuple[str, Path | None], BaseChatModel | None] = {}
     model_slices: dict[str, AgentSlices] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (_LEGACY_SDK if config.enable_sdk else ("agents", "self"))
     for entry in entries:
@@ -282,7 +295,7 @@ def native_graphs(
         model_profile = (model, native.key_file)
         if model_profile not in models:
             models[model_profile] = _bind_native_model(
-                model, slices, catalog, native.key_file, home
+                model, slices, catalog, native.key_file, home, runner_provider_environment
             )
         graphs[entry.agent] = NativeGraph(
             native.thread_id,

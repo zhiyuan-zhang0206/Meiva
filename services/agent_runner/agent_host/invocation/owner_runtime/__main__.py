@@ -7,17 +7,19 @@ import secrets
 import signal
 import sqlite3
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.db.sqlite.write import verify_sqlite_version
+from base.host.env.bootstrap import launcher_context
 from base.log import guard_default_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ..provider.owner_turn import OWNER_HARNESS_ENV_KEYS
-from .config import read_config, read_local_token, require_directory
+from .config import NodeConfig, read_config, read_local_token, require_directory
 from .process import OwnerProcess, digest_local_token, serve_owner
 from .schedules import ScheduleLaunch
 
@@ -39,6 +41,19 @@ async def _run(instance: HeldInstanceLock, process: OwnerProcess) -> None:
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
             _ = loop.remove_signal_handler(sig)
+
+
+def _runner_provider_environment(
+    config: NodeConfig, environ: Mapping[str, str]
+) -> Mapping[str, str]:
+    if not any(
+        entry.activate and entry.native is not None and entry.native.model_credentials_from_runner
+        for entry in config.agents
+    ):
+        return {}
+    if launcher_context(environ) != "runner":
+        raise ValueError("Native managed model credentials require a runner launcher delivery")
+    return environ
 
 
 def main() -> None:
@@ -75,6 +90,7 @@ def main() -> None:
                 executable=sys.executable,
                 environ=schedule_environment,
                 rng=random.SystemRandom(),
+                runner_provider_environment=_runner_provider_environment(config, os.environ),
             )
         # meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
         os.environ.clear()

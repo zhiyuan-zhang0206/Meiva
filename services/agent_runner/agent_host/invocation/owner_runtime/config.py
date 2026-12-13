@@ -87,9 +87,16 @@ class RouteConfig(StrictJSON):
 
 class NativeConfig(StrictJSON):
     thread_id: InboxID
-    key_file: Path
+    key_file: Path | None = None
+    model_credentials_from_runner: bool = False
     delivery: Literal["prefix"]
     label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+
+    @model_validator(mode="after")
+    def validate_credential_source(self) -> Self:
+        if self.model_credentials_from_runner == (self.key_file is not None):
+            raise ValueError("Native requires one model credential source")
+        return self
 
 
 class WorkspaceReadConfig(StrictJSON):
