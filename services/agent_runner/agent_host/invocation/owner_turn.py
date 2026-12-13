@@ -227,6 +227,7 @@ class OwnerTurnExecutor:
         before_id: int | None = None,
         descending: bool = False,
         authorize: OwnerScopeCheck | None = None,
+        current_generation_only: bool = False,
     ) -> tuple[tuple[OwnerTurnRecord | None, OwnerInboundFact], ...]:
         if (
             type(after_id) is not int
@@ -246,6 +247,7 @@ class OwnerTurnExecutor:
                 limit=limit,
                 before_id=before_id,
                 descending=descending,
+                generation=state.placement.generation if current_generation_only else None,
             )
             exists = has_turn_schema(conn)
             return tuple(

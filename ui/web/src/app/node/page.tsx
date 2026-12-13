@@ -14,11 +14,8 @@ import { systemHttpTransport } from "@/lib/transport/system-transport";
 import { createNodeClient, NodeRequestError, type NodeClient } from "./api";
 import { NodeConversation } from "./conversation";
 import { NodeHistory } from "./history";
-import type { PendingSendIO } from "./pending-send";
+import { browserSendJournal, type PendingSendIO } from "@/lib/transport/api";
 
-function browserSendJournal(): PendingSendIO | null {
-  try { return { storage: window.sessionStorage, subtle: crypto.subtle }; } catch { return null; }
-}
 
 export default function NodePage() {
   const t = useTranslations("node");

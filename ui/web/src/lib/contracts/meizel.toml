@@ -12,7 +12,7 @@ exports = ["constants-generated.ts", "errors.ts", "models.ts", "types.ts"]
 "types-user-delivery.ts" = ["types-generated.ts"]
 "types.test.ts" = ["types.ts"]
 "types-node-status.ts" = ["types-generated.ts"]
-"types.ts" = ["types-node-status.ts", "types-events.ts", "types-frozen-chat.ts", "types-generated.ts", "types-quote.ts", "types-settings.ts", "types-user-delivery.ts"]
+"types.ts" = ["chat-address.ts", "types-node-status.ts", "types-events.ts", "types-frozen-chat.ts", "types-generated.ts", "types-quote.ts", "types-settings.ts", "types-user-delivery.ts"]
 
 [purity]
 "." = "strict"

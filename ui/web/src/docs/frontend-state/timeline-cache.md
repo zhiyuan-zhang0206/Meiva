@@ -29,3 +29,19 @@ The pool discards the least recently used entries when it reaches its limit.
 The agent's token usage and pending input are separate React Query keys.
 `conversation-snapshot` refreshes those keys after reconnect. A timeline
 read does not own or reset them.
+
+### A numeric Chat with a current Owner
+
+The original numeric URL, sidebar entry, Inspector, and signed historical
+timeline are unchanged as read surfaces. The current Owner feed appears on
+that page only when the signed archive identity and verified current legacy
+alias name the same UUID. The feeds keep separate cursors and item identities.
+The live feed starts at the latest current-generation inbox entries and uses
+its own older cursor, followed by the original history cursor. Owner
+unavailability removes live actions without invalidating the readable
+historical snapshot.
+
+A new ordinary Node send uses a fresh `node-send-v2` operation key. The
+tab journal stores its key and digest until a receipt verifies. Retrying
+uses the original text and key. A verified pre-admission rejection releases
+only a first attempt. An ambiguous failure leaves the send pending.

@@ -25,6 +25,7 @@
   "message": "Message",
   "sendMessage": "Send message",
   "retryMessage": "Retry message",
+  "sendRejected": "The node rejected this message before accepting it. Edit it and send again.",
   "sendUnconfirmed": "Delivery could not be confirmed. Retry to check the same message.",
   "legacyRetryFenced": "This legacy operation requires reconciliation. Keep its original key.",
   "reenterRetryText": "Re-enter the original message to retry its existing operation.",

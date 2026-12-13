@@ -278,3 +278,20 @@ subsequent request can provide `manifest_sha256` to require the same approved
 snapshot. The payload contains ledger costs and tokens. Vendor amounts may be
 unavailable, and live alerts, plugin statistics, attention and service status
 have independent sources.
+
+### Live controls on a signed numeric Chat
+
+The existing Node bearer authenticates `GET /api/node/chat/live/agents`.
+An entry requires a signed operator grant and an active current Owner
+transaction. The Owner sends its verified legacy alias, canonical UUID, Node
+and generation, as well as its specific submit and stop capabilities. An
+unavailable or unconfigured Owner contributes no writable entry.
+
+The original Chat joins the signed archived alias and UUID to that live entry.
+The archived timeline and context retain their original signed snapshot pin.
+Live actions use the ordinary `/api/node/agents/{uuid}` routes with the expected
+current generation query on timeline, inbox and cancel. The Owner uses its ordinary
+transaction, current signed placement, and operator grant on each action. The
+descending live timeline carries its own `before_id` cursor. The archived
+manifest is not a live authorization source, and the live router has no
+fallback to the general local inbox when a grant is missing.

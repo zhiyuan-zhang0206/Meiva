@@ -303,8 +303,14 @@ def _local_operator_routes(
     routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: OperatorRelay | None
 ) -> RouteMap:
     if relay is None:
-        return routes.build(delivery)
-    return routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster)
+        return {
+            **routes.build(delivery),
+            ("POST", "/owner-local/operator-scoped"): routes.refuse_scoped_operator,
+        }
+    return {
+        **routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster),
+        ("POST", "/owner-local/operator-scoped"): relay.scoped,
+    }
 
 
 def _local_cluster_projection(

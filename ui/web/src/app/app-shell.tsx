@@ -14,9 +14,10 @@ import { SYSTEM_THEME } from "@/lib/layout/system-theme";
 import { adaptFrozenTimelinePage } from "@/lib/timeline/frozen-chat";
 import { createFrozenChatApi } from "@/lib/transport/frozen-chat/api";
 import { notifySessionInvalid } from "@/lib/transport/sse-lifecycle";
-import { systemHttpTransport } from "@/lib/transport/system-transport";
+import { browserSendJournal, systemHttpTransport } from "@/lib/transport/system-transport";
 
 import { SettingsModalHost } from "./control/settings-modal";
+import { ArchivedLiveChat } from "./live-conversation";
 
 interface AppShellProps {
   readonly children: ReactNode;
@@ -53,7 +54,9 @@ function SelectedShell({ children, nonce, frozenChat = false }: AppShellProps) {
     <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation} client={archive} frozenChat={frozenChat}>
       <VisualViewportHeightSync />
       <AuthGuard>
-        {children}
+        {archive && navigation.pathname() === "/" ? (
+          <ArchivedLiveChat client={archive.liveChat} getJournal={browserSendJournal}>{children}</ArchivedLiveChat>
+        ) : children}
         <SettingsModalHost />
       </AuthGuard>
     </Providers>

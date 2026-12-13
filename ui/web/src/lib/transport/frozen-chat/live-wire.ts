@@ -1,0 +1,108 @@
+import { isAgentUuid, type AgentUuid } from "@/lib/contracts/types";
+
+import { frozenId } from "./wire";
+
+export interface LiveChatAgent {
+  readonly agent: AgentUuid;
+  readonly generation: number;
+  readonly harness: string;
+  readonly node: string;
+  readonly alias: string | null;
+  readonly capabilities: { readonly submit: boolean; readonly stop: boolean };
+}
+
+const STATUS = ["received", "running", "completed", "failed", "reconciliation_required"] as const;
+type TurnStatus = (typeof STATUS)[number];
+
+export interface LiveTurn {
+  readonly inbox_id: number;
+  readonly inbox_id_decimal?: string;
+  readonly generation: number;
+  readonly status: TurnStatus;
+  readonly input: string;
+  readonly input_source?: "operator" | "other";
+  readonly reply: string | null;
+  readonly reply_unavailable?: boolean;
+  readonly cancel_requested?: boolean;
+}
+
+interface LiveTimelinePage {
+  readonly entries: LiveTurn[];
+  readonly next_before_id: number | null;
+}
+
+export function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function integer(value: unknown, minimum: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum;
+}
+
+function status(value: unknown): value is TurnStatus {
+  return STATUS.some((known) => known === value);
+}
+
+function agent(value: unknown): value is LiveChatAgent {
+  return record(value) && isAgentUuid(value.agent) && integer(value.generation, 0) &&
+    typeof value.node === "string" && value.node.length > 0 &&
+    typeof value.harness === "string" && value.harness.length > 0 &&
+    (value.alias === null || frozenId(value.alias)) &&
+    record(value.capabilities) && typeof value.capabilities.submit === "boolean" &&
+    typeof value.capabilities.stop === "boolean";
+}
+
+export function readLiveRoster(value: unknown): LiveChatAgent[] {
+  if (!record(value) || !Array.isArray(value.agents) || !value.agents.every(agent) ||
+      new Set(value.agents.map(({ agent }) => agent)).size !== value.agents.length) {
+    throw new Error("Invalid live Chat roster.");
+  }
+  const aliases = value.agents.flatMap(({ alias }) => alias === null ? [] : [alias]);
+  if (new Set(aliases).size !== aliases.length) throw new Error("Invalid live Chat aliases.");
+  return value.agents;
+}
+
+function turn(value: unknown): value is LiveTurn {
+  return record(value) && integer(value.inbox_id, 1) &&
+    (value.inbox_id_decimal === undefined || value.inbox_id_decimal === String(value.inbox_id)) &&
+    integer(value.generation, 0) && status(value.status) && typeof value.input === "string" &&
+    (value.input_source === undefined || value.input_source === "operator" || value.input_source === "other") &&
+    (value.reply === null || typeof value.reply === "string") &&
+    (value.reply_unavailable === undefined || typeof value.reply_unavailable === "boolean") &&
+    (value.reply_unavailable !== true || value.reply === null) &&
+    (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean");
+}
+
+export function readLiveTimeline(value: unknown, before: number | null): LiveTimelinePage {
+  if (!record(value) || !Array.isArray(value.entries) || !value.entries.every(turn)) {
+    throw new Error("Invalid live Chat timeline.");
+  }
+  let last = before;
+  for (const entry of value.entries) {
+    if (last !== null && entry.inbox_id >= last) throw new Error("Invalid live Chat timeline ordering.");
+    last = entry.inbox_id;
+  }
+  const cursor = value.next_before_id;
+  if (cursor !== null && (!integer(cursor, 1) || value.entries.length === 0 || cursor !== last)) {
+    throw new Error("Invalid live Chat timeline cursor.");
+  }
+  return { entries: value.entries, next_before_id: cursor };
+}
+
+export function checkLiveSubmission(value: unknown, agent: LiveChatAgent, operationKey: string) {
+  if (!record(value) || value.agent !== agent.agent || value.operation_key !== operationKey ||
+      !integer(value.generation, 0) || value.generation > agent.generation ||
+      !integer(value.inbox_id, 1) || typeof value.inserted !== "boolean" ||
+      (value.inserted && value.generation !== agent.generation)) {
+    throw new Error("Invalid live Chat delivery receipt.");
+  }
+}
+
+export function readLiveCancellation(value: unknown, agent: LiveChatAgent, inbox: string) {
+  if (!record(value) || value.agent !== agent.agent || value.inbox_id_decimal !== inbox ||
+      value.generation !== agent.generation || !status(value.status) || value.status === "received" ||
+      typeof value.cancel_requested !== "boolean") {
+    throw new Error("Invalid live Chat cancellation receipt.");
+  }
+  return { status: value.status, cancel_requested: value.cancel_requested };
+}

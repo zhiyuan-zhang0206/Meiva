@@ -1,0 +1,135 @@
+"use client";
+
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useTranslations } from "next-intl";
+import { useMemo, useState } from "react";
+
+import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
+import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
+import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
+import { useApi } from "@/lib/transport/transport-context";
+
+import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
+import { currentLiveTurn, liveTimelineItems } from "./timeline";
+
+function savedSend(journal: PendingSendIO | null, agent: string) {
+  try { return journal ? (loadPendingSends(journal.storage).has(agent) ? "reenterRetryText" : null) : "sendJournalUnavailable"; }
+  catch { return "sendJournalUnavailable"; }
+}
+
+type SendIssue = ReturnType<typeof savedSend> | "retryTextMismatch" | "sendUnconfirmed" | "sendRejected";
+
+export function useLiveConversation(row: LiveChatAgent | undefined, client: LiveChatClient, journal: PendingSendIO | null) {
+  const t = useTranslations("node");
+  const { newOperationKey } = useApi();
+  const queryClient = useQueryClient();
+  const [sendIssues, setSendIssues] = useState<ReadonlyMap<string, SendIssue>>(() => new Map());
+  const [readerPull, setReaderPull] = useState(false);
+  const agent = row?.agent;
+  const pendingSend = useMemo(() => agent === undefined ? null : savedSend(journal, agent), [agent, journal]);
+  const sendIssue = agent === undefined ? null : sendIssues.has(agent) ? sendIssues.get(agent) : pendingSend;
+  const key = ["original-chat", "live-timeline", row?.agent, row?.node, row?.generation, row?.alias] as const;
+  const timeline = useInfiniteQuery({
+    queryKey: key,
+    enabled: row !== undefined,
+    queryFn: ({ pageParam, signal }) => {
+      if (!row) throw new Error("Missing live Chat grant.");
+      return client.timeline(row.agent, pageParam === 0 ? null : pageParam, signal, row);
+    },
+    initialPageParam: 0,
+    getNextPageParam: (page) => page.next_before_id,
+    refetchInterval: 2_000,
+    retry: false,
+  });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: key });
+  const stop = useMutation({
+    mutationFn: ({ grant, turn }: { grant: LiveChatAgent; turn: LiveTurn }) => client.stop(grant, turn),
+    onSettled: refresh,
+    retry: false,
+  });
+
+  const scopedData = !timeline.isFetchedAfterMount ? undefined : timeline.data;
+  const available = timeline.isSuccess && scopedData !== undefined;
+  const entries = useMemo(() =>
+    scopedData?.pages.toReversed().flatMap((page) => page.entries.toReversed()) ?? [],
+  [scopedData]);
+  const unavailable = t("replyUnavailable");
+  const items = useMemo(() => agent === undefined ? [] : liveTimelineItems(entries, unavailable, agent),
+    [entries, agent, unavailable]);
+  const active = row === undefined ? null : currentLiveTurn(entries, row);
+  const target = active !== null && stop.variables?.turn.inbox_id === active.inbox_id &&
+    stop.variables.grant.agent === row?.agent && stop.variables.turn.generation === active.generation ? stop : null;
+  const requested = active?.cancel_requested === true || target?.data?.cancel_requested === true;
+  const canStop = available && row?.capabilities.stop === true && active?.inbox_id_decimal !== undefined &&
+    active.cancel_requested === false && !target?.isPending && !target?.isSuccess;
+  const canSend = available && row?.capabilities.submit === true && journal !== null &&
+    sendIssue !== "sendJournalUnavailable";
+  const latest = entries.at(-1);
+  const status = active ?? latest;
+
+  async function submit(content: string, files: string[], _composerKey: string, quote?: unknown) {
+    if (!row || !canSend || files.length !== 0 || quote !== undefined) return false;
+    const setSendIssue = (issue: SendIssue) => setSendIssues((current) => new Map(current).set(row.agent, issue));
+    let send: ReturnType<LiveChatClient["prepareSubmit"]>;
+    try { send = client.prepareSubmit(row); }
+    catch { setSendIssue("sendUnconfirmed"); return false; }
+    let attempt: Awaited<ReturnType<typeof preserveLiveSend>>;
+    try {
+      attempt = await preserveLiveSend(journal, row.agent, content, newOperationKey);
+    } catch (error: unknown) {
+      setSendIssue(error instanceof RetryTextMismatch ? "retryTextMismatch" : "sendJournalUnavailable");
+      return false;
+    }
+    try { await send(attempt.key, content); }
+    catch (error: unknown) {
+      if (attempt.firstAttempt && error instanceof ApiError &&
+          error.status === 422 && error.code === INBOX_REJECTED_BEFORE_ADMISSION) {
+        try {
+          completeLiveSend(journal, row.agent, attempt.key);
+          setSendIssue("sendRejected");
+        } catch { setSendIssue("sendJournalUnavailable"); }
+      } else {
+        setSendIssue("sendUnconfirmed");
+        void refresh();
+      }
+      return false;
+    }
+    try {
+      completeLiveSend(journal, row.agent, attempt.key);
+      setSendIssue(null);
+    } catch { setSendIssue("sendJournalUnavailable"); }
+    void refresh();
+    return true;
+  }
+
+  return {
+    items, active: active !== null, canSend, canStop,
+    available,
+    loading: timeline.isPending,
+    hasMoreOlder: timeline.hasNextPage,
+    loadingOlder: timeline.isFetching,
+    readerLoadingOlder: timeline.isFetchingNextPage && readerPull,
+    loadOlder(reader: boolean) {
+      setReaderPull(reader);
+      void timeline.fetchNextPage({ cancelRefetch: false });
+    },
+    submit,
+    stop: () => {
+      if (row && active && canStop) stop.mutate({ grant: row, turn: active });
+    },
+    status: (
+      <>
+        {timeline.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("timelineUnavailable")}</p>}
+        {(status !== undefined || sendIssue != null || target?.isError === true) && (
+          <div className="px-4 py-1 text-sm text-muted-foreground">
+            {status && <p role="status">{t(status.status === "reconciliation_required" && requested ? "stopNeedsReview" :
+              requested ? "stopRequested" : `status.${status.status}`)}</p>}
+            {latest?.reply_unavailable && <p>{unavailable}</p>}
+            {target?.isError && !requested && <p role="alert">{t("stopUnconfirmed")}</p>}
+            {sendIssue && <p role="alert">{t(sendIssue)}</p>}
+          </div>
+        )}
+      </>
+    ),
+  };
+}

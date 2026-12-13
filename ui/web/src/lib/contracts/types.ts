@@ -371,3 +371,5 @@ export type ClusterPluginsView = Schemas["ClusterPluginsView"];
 export type ClusterPluginSaved = Schemas["ClusterPluginSaved"];
 
 export { type Quote, isQuote, quoteRequest } from "./types-quote";
+
+export { isAgentUuid, type AgentUuid } from "./chat-address";

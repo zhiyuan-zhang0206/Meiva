@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createNodeClient, prepareMessage } from "./api";
-import { hashPendingContent, loadPendingSends, storePendingSends } from "./pending-send";
+import { hashPendingContent, loadPendingSends, storePendingSends } from "@/lib/transport/api";
 
 const agent = {
   agent: "0190a000-0000-7000-8000-000000000001",
@@ -17,7 +17,7 @@ it("creates a distinct Node operation identity for each new message", () => {
   const second = prepareMessage(agent.agent, message.content);
   expect(first).toMatchObject({ agent: agent.agent, content: message.content });
   expect(first.operation_key).toMatch(
-    /^node-send-v1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    /^node-send-v2:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   );
   expect(second.operation_key).not.toBe(first.operation_key);
 });

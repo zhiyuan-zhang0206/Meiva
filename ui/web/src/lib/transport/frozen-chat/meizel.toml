@@ -1,9 +1,14 @@
-exports = ["api.ts"]
+exports = ["api.ts", "live.ts", "live-wire.ts"]
 
 [uses]
 "api.test.ts" = ["api.ts"]
-"api.ts" = ["context.ts", "status.ts", "wire.ts"]
+"api.ts" = ["context.ts", "live.ts", "live-wire.ts", "status.ts", "wire.ts"]
 "context.test.ts" = ["api.ts"]
 
+"live.test.ts" = ["api.ts", "live-wire.ts"]
+"live.ts" = ["live-wire.ts"]
+"live-wire.ts" = ["wire.ts"]
+
 [purity]
+"live-wire.ts" = "strict"
 "wire.ts" = "strict"

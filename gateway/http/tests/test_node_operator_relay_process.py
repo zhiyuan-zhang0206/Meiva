@@ -35,6 +35,7 @@ _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
 _LOST_KEY = "operator-relay-lost-ack"
 _LIVE_AGENTS = "/api/node/chat/live/agents"
+_LIVE_TARGET = _AGENT_ROUTE
 
 
 def _operator_grant(ingress: str, actions: list[str]) -> dict[str, JsonValue]:
@@ -62,8 +63,8 @@ def _configs(
     proxy_port: int,
 ) -> tuple[Path, Path]:
     grant = _operator_grant("air", ["timeline", "send", "cancel"])
-    origin_config = configure_node(source, source_port)
-    owner_config = configure_node(target, target_port)
+    origin_config = configure_node(source, source_port, legacy_aliases=True)
+    owner_config = configure_node(target, target_port, legacy_aliases=True)
     for home, path, node, peer, endpoints in (
         (source, origin_config, "air", source_peer, {"mini": f"http://127.0.0.1:{proxy_port}"}),
         (target, owner_config, "mini", target_peer, {}),
@@ -91,6 +92,16 @@ def _configs(
 async def _send(client: httpx.AsyncClient, key: str, content: str) -> httpx.Response:
     return await client.post(
         f"{_AGENT_ROUTE}/inbox", json={"operation_key": key, "content": content}
+    )
+
+
+async def _scoped_send(
+    client: httpx.AsyncClient, key: str, content: str, *, generation: int = 0
+) -> httpx.Response:
+    return await client.post(
+        f"{_LIVE_TARGET}/inbox",
+        params={"generation": generation},
+        json={"operation_key": key, "content": content},
     )
 
 
@@ -188,6 +199,7 @@ async def _verify_default_off(source: Path, origin: Path, client: httpx.AsyncCli
         _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
         assert (await _send(client, "not-granted", "must be refused")).status_code == 404
         assert (await client.get(_LIVE_AGENTS)).json() == {"agents": []}
+        assert (await _scoped_send(client, "no-scope", "must be refused")).status_code == 404
         assert (await client.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
 
 
@@ -206,12 +218,14 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
     [latest] = _timeline(recent)
     assert latest["inbox_id"] == inbox_id and latest["input_source"] == "operator"
     assert _VALUES.validate_json(recent.content)["next_before_id"] == inbox_id
-    older = await client.get(f"{timeline}?order=desc&before_id={inbox_id}")
+    older = await client.get(
+        f"{_LIVE_TARGET}/timeline?order=desc&generation=0&before_id={inbox_id}"
+    )
     [prior] = _timeline(older)
     assert prior["input"] == "delivered once" and prior["input_source"] == "operator"
     assert _VALUES.validate_json(older.content)["next_before_id"] is None
 
-    stop = f"{_AGENT_ROUTE}/turns/{inbox_id}/cancel"
+    stop = f"{_LIVE_TARGET}/turns/{inbox_id}/cancel?generation=0"
     assert (await client.post(stop, json={"generation": 1})).status_code == 409
     cancelled = await client.post(stop, json={"generation": 0})
     assert cancelled.status_code == 200, cancelled.text
@@ -225,6 +239,7 @@ def _assert_live(response: httpx.Response, *, submit: bool, stop: bool) -> None:
         "agents": [
             {
                 "agent": str(AGENT),
+                "alias": "42",
                 "generation": 0,
                 "harness": "claude_code",
                 "node": "mini",
@@ -237,7 +252,7 @@ def _assert_live(response: httpx.Response, *, submit: bool, stop: bool) -> None:
 async def _assert_lost_ack(client: httpx.AsyncClient, timeline: str, proxy: _FaultProxy) -> None:
     _ = await get_when(client, timeline, lambda r: r.status_code == 200)
     _assert_live(await client.get(_LIVE_AGENTS), submit=True, stop=True)
-    dropped = await _send(client, _LOST_KEY, "delivered once")
+    dropped = await _scoped_send(client, _LOST_KEY, "delivered once")
     assert dropped.status_code == 503
     _ = await get_when(
         client,
@@ -256,12 +271,12 @@ async def _assert_explicit_replay(
 ) -> None:
     _ = await get_when(client, timeline, lambda r: r.status_code == 200)
     assert proxy.lost_attempts == 1
-    replayed = await _send(client, _LOST_KEY, "delivered once")
+    replayed = await _scoped_send(client, _LOST_KEY, "delivered once")
     assert replayed.status_code == 200
     receipt = _VALUES.validate_json(replayed.content)
     assert receipt["inserted"] is False and proxy.lost_attempts == 2
     assert len(_timeline(await client.get(timeline))) == 1
-    assert (await _send(client, _LOST_KEY, "different")).status_code == 409
+    assert (await _scoped_send(client, _LOST_KEY, "different")).status_code == 409
 
     await _verify_cancel(client, timeline)
 
@@ -333,7 +348,7 @@ async def test_operator_live_agents_requires_a_local_grant_and_reports_each_acti
 ) -> None:
     home = tmp_path.resolve()
     operator_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, operator_port)
+    config = configure_node(home, operator_port, legacy_aliases=True)
     candidate = _VALUES.validate_json(config.read_bytes())
     candidate["operator_peer_grants"] = [_operator_grant("mini", ["timeline", "send"])]
     _ = config.write_text(json.dumps(candidate))
@@ -353,6 +368,14 @@ async def test_operator_live_agents_requires_a_local_grant_and_reports_each_acti
             submit=True,
             stop=False,
         )
+        assert (await client.get(f"{_LIVE_TARGET}/timeline?generation=1")).status_code == 409
+        assert (
+            await _scoped_send(client, "stale-scope", "must be refused", generation=1)
+        ).status_code == 409
+        rejected = await _scoped_send(client, "before-admission", "")
+        assert rejected.status_code == 422
+        assert rejected.headers["X-Meiva-Inbox-Disposition"] == "rejected-before-admission"
+        assert _timeline(await client.get(f"{_LIVE_TARGET}/timeline?generation=0")) == []
         assert (await client.post(_LIVE_AGENTS)).status_code == 405
         assert (
             await _send(client, "local-signed-capability", "runnable target")

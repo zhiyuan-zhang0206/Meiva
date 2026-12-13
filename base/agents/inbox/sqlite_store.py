@@ -192,6 +192,7 @@ def read_inbound_facts(
     limit: int,
     before_id: int | None = None,
     descending: bool = False,
+    generation: int | None = None,
 ) -> list[OwnerInboundFact]:
     if (
         type(after_id) is not int
@@ -212,6 +213,7 @@ def read_inbound_facts(
         through_id=MAX_SEQ if before_id is None else before_id - 1,
         limit=limit,
         descending=descending,
+        generation=generation,
     )
 
 
@@ -225,10 +227,10 @@ def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> OwnerInbo
 _INBOX_FACT_QUERY = """
 WITH input_ids(id) AS (
     SELECT id FROM owner_inbox
-    WHERE id > ? AND id <= ? ORDER BY id {order} LIMIT ?
+    WHERE id > ? AND id <= ? {inbox_generation} ORDER BY id {order} LIMIT ?
 ), receipt_ids(id) AS (
     SELECT inbox_id FROM owner_inbox_receipts
-    WHERE inbox_id > ? AND inbox_id <= ? ORDER BY inbox_id {order} LIMIT ?
+    WHERE inbox_id > ? AND inbox_id <= ? {receipt_generation} ORDER BY inbox_id {order} LIMIT ?
 ), inbox_ids(id) AS (
     SELECT id FROM input_ids
     UNION
@@ -244,8 +246,19 @@ LEFT JOIN owner_inbox AS inbox ON inbox.id = inbox_ids.id
 LEFT JOIN owner_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
 ORDER BY inbox_ids.id {order}
 """
-_INBOX_FACT_ASC = _INBOX_FACT_QUERY.format(order="ASC")
-_INBOX_FACT_DESC = _INBOX_FACT_QUERY.format(order="DESC")
+_INBOX_FACT_ASC, _INBOX_FACT_DESC = (
+    _INBOX_FACT_QUERY.format(order=order, inbox_generation="", receipt_generation="")
+    for order in ("ASC", "DESC")
+)
+_INBOX_GENERATION_ASC, _INBOX_GENERATION_DESC = (
+    _INBOX_FACT_QUERY.format(
+        order=order,
+        inbox_generation="AND EXISTS (SELECT 1 FROM owner_inbox_receipts "
+        "WHERE inbox_id = owner_inbox.id AND generation = ?)",
+        receipt_generation="AND generation = ?",
+    )
+    for order in ("ASC", "DESC")
+)
 
 
 def _read_inbound_facts(
@@ -256,13 +269,20 @@ def _read_inbound_facts(
     through_id: int,
     limit: int,
     descending: bool = False,
+    generation: int | None = None,
 ) -> list[OwnerInboundFact]:
     if not conn.in_transaction:
         raise RuntimeError("inbox facts must share the owner snapshot transaction")
-    rows = conn.execute(
-        _INBOX_FACT_DESC if descending else _INBOX_FACT_ASC,
-        (after_id, through_id, limit, after_id, through_id, limit, limit),
-    )
+    if generation is not None and (type(generation) is not int or not 0 <= generation <= MAX_SEQ):
+        raise ValueError("invalid inbox generation")
+    cursor = (after_id, through_id)
+    if generation is None:
+        query = _INBOX_FACT_DESC if descending else _INBOX_FACT_ASC
+        parameters = (*cursor, limit, *cursor, limit, limit)
+    else:
+        query = _INBOX_GENERATION_DESC if descending else _INBOX_GENERATION_ASC
+        parameters = (*cursor, generation, limit, *cursor, generation, limit, limit)
+    rows = conn.execute(query, parameters)
     return [_inbound_fact(agent, row) for row in object_sequence(rows.fetchall())]
 
 

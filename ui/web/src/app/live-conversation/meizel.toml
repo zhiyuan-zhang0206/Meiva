@@ -1,0 +1,8 @@
+exports = ["index.tsx"]
+
+[uses]
+"index.tsx" = ["view.tsx"]
+"view.tsx" = ["send.ts", "timeline.ts"]
+
+[purity]
+"timeline.ts" = "strict"

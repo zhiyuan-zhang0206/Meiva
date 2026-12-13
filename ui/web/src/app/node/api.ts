@@ -204,7 +204,7 @@ export function createNodeClient(token: string, transport: Pick<HttpTransport, "
 export type NodeClient = ReturnType<typeof createNodeClient>;
 
 export function prepareMessage(agent: string, content: string): PendingMessage {
-  return { agent, content, operation_key: `node-send-v1:${newOperationKey()}` };
+  return { agent, content, operation_key: `node-send-v2:${newOperationKey()}` };
 }
 
 export class NodeRequestError extends Error {

@@ -2,6 +2,8 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
+import type { BackendTimelineItem } from "../contracts/types";
+
 import type { Api } from "./gateway/api-factory";
 import type { StreamHub } from "./stream/stream-hub";
 
@@ -52,4 +54,25 @@ export function useWallNow(): () => number {
   const wallNow = useContext(WallClockContext);
   if (wallNow === null) throw new Error("useWallNow must be used inside <WallClockProvider>");
   return wallNow;
+}
+
+export interface LiveContinuationView {
+  readonly alias: string;
+  readonly items: readonly BackendTimelineItem[];
+  readonly status: ReactNode;
+  readonly active: boolean;
+  readonly canSend: boolean;
+  readonly canStop: boolean;
+  readonly hasMoreOlder: boolean;
+  readonly loadingOlder: boolean;
+  readonly readerLoadingOlder: boolean;
+  readonly loadOlder: (reader: boolean) => void;
+  readonly submit: (content: string, files: string[], composerKey: string, quote?: unknown) => Promise<boolean>;
+  readonly stop: () => void;
+}
+
+const LiveContinuationContext = createContext<LiveContinuationView | undefined>(undefined);
+export const LiveContinuationProvider = LiveContinuationContext.Provider;
+export function useLiveContinuation() {
+  return useContext(LiveContinuationContext);
 }

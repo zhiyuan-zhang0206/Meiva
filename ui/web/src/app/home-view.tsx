@@ -46,7 +46,7 @@ import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
-import { useApi, useFrozenChat, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
+import { type LiveContinuationView, useApi, useFrozenChat, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
 
 // meiva:note
 // The home route splits in two: `page.tsx` is the composition root that reads every hook and
@@ -121,6 +121,7 @@ export interface HomePageProps {
   sidebar: SidebarView;
   agents: AgentsView;
   switchingConversation: boolean;
+  continuation?: LiveContinuationView;
   inspector: InspectorView;
   settings: SettingsView;
   timeline: TimelineViewState;
@@ -142,6 +143,7 @@ export function HomePageView(props: HomePageProps) {
   const {
     agents,
     switchingConversation,
+    continuation,
     AgentSidebar,
     bfcacheId,
     breakpoint,
@@ -269,6 +271,7 @@ export function HomePageView(props: HomePageProps) {
         settings={settings}
         store={store}
         timeline={timeline}
+        continuation={continuation}
         bfcacheId={bfcacheId}
         alerts={alerts}
         HeaderBar={HeaderBar}
@@ -332,6 +335,7 @@ interface HomeContentProps {
   settings: SettingsView;
   store: StoreView;
   timeline: TimelineViewState;
+  continuation?: LiveContinuationView;
   bfcacheId: string;
   alerts: AlertsSignal;
   HeaderBar: HeaderBarSlot;
@@ -357,6 +361,7 @@ function HomeContent({
   settings,
   store,
   timeline,
+  continuation,
   bfcacheId,
   alerts,
   HeaderBar,
@@ -507,16 +512,25 @@ function HomeContent({
   const activeLabel = activeAgent
     ? `Agent #${activeAgent.agent_id}${activeAgent.label ? ` \u00b7 ${activeAgent.label}` : ""}`
     : "\u2026";
-  const timelineWorking = turnActive && activeAgentRunning;
-  const composerMode: "disabled" | "idle" | "busy" =
-    frozenChat || activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
+  const resumed = frozenChat && activeId !== null && continuation?.alias === String(activeId)
+    ? continuation : undefined;
+  const timelineWorking = resumed?.active === true || (turnActive && activeAgentRunning);
+  const composerMode: "disabled" | "idle" | "busy" = frozenChat
+    ? resumed?.canStop ? "busy" : resumed?.canSend ? "idle" : "disabled"
+    : activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
   const readablePublicationTarget = frozenChat ? null : publicationTarget;
   const publications = useUserMessages(activeId, readablePublicationTarget);
   const questions = useQuestions(frozenChat ? null : activeId);
   const pendingQuestions = questions.awaiting;
   const showMobileAttention = !frozenChat && breakpoint.isNarrow;
   const mobileAttention = useMobileAttention(showMobileAttention);
-  const displayedItems = useMemo(() => withUserMessages(items, publications.data?.items ?? []), [items, publications.data]);
+  const liveItems = resumed?.items;
+  const displayedItems = useMemo(() => {
+    const archive = withUserMessages(items, publications.data?.items ?? []);
+    return liveItems?.length ? [...archive, ...liveItems] : archive;
+  }, [items, liveItems, publications.data]);
+  const pageOlder: TimelineViewState["loadOlder"] = resumed?.hasMoreOlder
+    ? (origin) => resumed.loadOlder(origin === "reader") : loadOlder;
   const loadOlderForReveal = useCallback(() => loadOlder("background"), [loadOlder]);
   // meiva:note
   // A first visit or a warm tail return whose live timeline is already ready and unchanged past
@@ -619,7 +633,7 @@ function HomeContent({
               </InlineError>
             </div>
           )}
-          {timeline.historyUnmigrated && (
+          {timeline.historyUnmigrated && !liveItems?.length && (
             <p role="status" className="pointer-events-none absolute inset-0 z-10 grid place-content-center px-6 text-center text-sm text-muted-foreground">
               {timelineText("historyUnmigrated")}
             </p>
@@ -636,17 +650,17 @@ function HomeContent({
             turnActive={timelineWorking}
             activeTurnStartedAt={timeline.activeTurnStartedAt}
             serverClockOffsetMs={timeline.serverClockOffsetMs}
-            hasMoreOlder={hasMoreOlder}
-            loadingOlder={loadingOlder}
-            readerLoadingOlder={readerLoadingOlder}
-            onLoadOlder={loadOlder}
+            hasMoreOlder={hasMoreOlder || resumed?.hasMoreOlder}
+            loadingOlder={loadingOlder || (resumed?.hasMoreOlder && resumed.loadingOlder)}
+            readerLoadingOlder={readerLoadingOlder || resumed?.readerLoadingOlder}
+            onLoadOlder={pageOlder}
             onLoadAround={timeline.loadAround}
             onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
-            loading={isLoading || (agentsLoading && activeId === null)}
+            loading={(isLoading && !liveItems?.length) || (agentsLoading && activeId === null)}
             maxWidthCss={contentColumnMaxWidth}
             onOpeningShown={onOpeningShown}
-            reveal={openedQuiet ? NO_UNREAD_REVEAL : seenReveal}
-            onQuote={acceptQuote}
+            reveal={openedQuiet || liveItems?.length ? NO_UNREAD_REVEAL : seenReveal}
+            onQuote={resumed ? undefined : acceptQuote}
             bottomOverlayHeight={bottomOverlayHeight}
           />
           <HeaderBar
@@ -698,17 +712,20 @@ function HomeContent({
                 </p>
               )}
               <div className="relative">
+                {resumed?.status}
                 {!frozenChat && activeId !== null && <PendingQuestions key={activeId} agentId={activeId} questions={pendingQuestions} failed={questions.error} maxWidthCss={composerMaxWidth} />}
                 <Composer
                   diagnostics={diagnostics}
-                  quoteSelection={quoteSelection}
+                  quoteSelection={resumed ? undefined : quoteSelection}
+                  supportsRichDelivery={resumed === undefined}
+                  canSend={resumed?.canSend}
                   maxWidthCss={composerMaxWidth}
                   mode={composerMode}
                   emptyConversation={activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError &&
                     !timelineWorking && !hasMoreOlder && displayedItems.length === 0 &&
                     visiblePendingMessages.length === 0 && visibleSendingChat === null && pendingQuestions.length === 0}
-                  onSend={handleSend}
-                  onStop={handleStop}
+                  onSend={resumed?.submit ?? handleSend}
+                  onStop={resumed?.stop ?? handleStop}
                   stageQueue={stageQueue}
                   onDeliveringBatchChange={setDeliveringBatch}
                   onUploadError={handleUploadError}

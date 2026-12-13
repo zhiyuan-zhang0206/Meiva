@@ -1,4 +1,4 @@
-import type { FrozenChatAgent, FrozenChatRoster, FrozenChatTimelineOptions, FrozenChatTimelinePage, RuntimeTimelinePage } from "../../contracts/types";
+import type { AgentUuid, FrozenChatAgent, FrozenChatRoster, FrozenChatTimelineOptions, FrozenChatTimelinePage, RuntimeTimelinePage } from "../../contracts/types";
 import type { HttpTransport } from "../transport";
 
 import { createApi, type Api, type FrozenInspectorReader } from "../gateway/api-factory";
@@ -7,6 +7,9 @@ import { createHttp } from "../gateway/http";
 import { frozenContextUnavailable, readFrozenContext, readFrozenInspector, type FrozenContextKind } from "./context";
 import { ApiError } from "../gateway/plans";
 import { readFrozenUsage, readNodeStatus } from "./status";
+
+import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "./live";
+import type { LiveChatAgent } from "./live-wire";
 
 type RuntimeTimelineSelector = Parameters<Api["getRuntimeTimeline"]>[1];
 
@@ -20,15 +23,19 @@ interface FrozenSession {
   readonly bearer: string;
   readonly roster: FrozenChatRoster;
   readonly heads: Map<number, string>;
+  liveAgents: ReadonlyMap<AgentUuid, LiveChatAgent>;
 }
 
 function missingAction(): ApiError {
   return new ApiError(405, "This action is unavailable in the archived conversation.");
 }
 
-async function readSigned(transport: HttpTransport, path: string, bearer: string, signal?: AbortSignal): Promise<unknown> {
+async function readSigned(transport: HttpTransport, path: string, bearer: string, signal?: AbortSignal, body?: unknown): Promise<unknown> {
   const response = await transport.fetch(path, {
-    method: "GET", signal, headers: { Authorization: `Bearer ${bearer}` },
+    method: body === undefined ? "GET" : "POST", signal, headers: {
+      Authorization: `Bearer ${bearer}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
   });
   if (response.status === 409) {
@@ -37,7 +44,12 @@ async function readSigned(transport: HttpTransport, path: string, bearer: string
       throw new ApiError(409, FROZEN_CHAT_CHANGED_MESSAGE);
     }
   }
-  if (!response.ok) throw new ApiError(response.status, "The node could not verify the Chat request.");
+  if (!response.ok) {
+    const proven = body !== undefined && response.status === 422 &&
+      response.headers.get("X-Meiva-Inbox-Disposition") === INBOX_REJECTED_BEFORE_ADMISSION;
+    throw new ApiError(response.status, "The node could not verify the Chat request.",
+      proven ? { code: INBOX_REJECTED_BEFORE_ADMISSION } : undefined);
+  }
   return response.json();
 }
 
@@ -55,7 +67,7 @@ function timelineRequest(selector?: RuntimeTimelineSelector) {
   return { direction: "tail" as const, cursor: "0" };
 }
 
-export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatTimelineAdapter, sessionInvalid: () => void): Api & { readonly frozenInspector: FrozenInspectorReader; readonly nodeStatus: NonNullable<Api["nodeStatus"]> } {
+export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatTimelineAdapter, sessionInvalid: () => void): Api & { readonly liveChat: LiveChatClient; readonly frozenInspector: FrozenInspectorReader; readonly nodeStatus: NonNullable<Api["nodeStatus"]> } {
   let session: FrozenSession | null = null;
   let sessionRevision = 0;
   const closedApi = createApi(createHttp({
@@ -68,6 +80,21 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
     if (session === null) throw new ApiError(401, "Sign in to view these conversations.");
     return session;
   }
+
+  async function requestLive(path: string, signal?: AbortSignal, body?: unknown) {
+    const current = authorized();
+    const payload = await readSigned(transport, path, current.bearer, signal, body).catch((error: unknown) => {
+      if (session === current && error instanceof ApiError && error.status === 401) {
+        session = null;
+        sessionInvalid();
+      }
+      throw error;
+    });
+    if (session !== current || signal?.aborted) throw new DOMException("Chat request expired", "AbortError");
+    return payload;
+  }
+
+  const liveChat = createLiveChatClient(authorized, requestLive);
 
   function findSignedAgent(current: FrozenSession | null, id: number) {
     if (!Number.isSafeInteger(id) || id <= 0) return undefined;
@@ -155,6 +182,7 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
 
   return {
     ...closedApi,
+    liveChat,
     nodeStatus: {
       async read(signal) {
         const current = authorized();
@@ -179,7 +207,7 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
       const revision = ++sessionRevision;
       const roster = readFrozenRoster(await readSigned(transport, CHAT, password));
       if (revision !== sessionRevision) throw new DOMException("Chat session changed", "AbortError");
-      session = { bearer: password, roster, heads: new Map() };
+      session = { bearer: password, roster, heads: new Map(), liveAgents: new Map() };
       return { ok: true };
     },
     logout() {

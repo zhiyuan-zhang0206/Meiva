@@ -83,6 +83,7 @@ class _AfterTimeline(StrictJSON):
 class _Timeline(_AfterTimeline):
     before_id: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None = None
     order: Literal["asc", "desc"] = "asc"
+    scope_generation: Annotated[int, Field(ge=0, le=MAX_SEQ)] | None = None
 
 
 class _History(StrictJSON):
@@ -216,6 +217,9 @@ class LocalRoutes:
         _ = StrictJSON.model_validate_json(body)
         return _json(200, {"agents": []})
 
+    async def refuse_scoped_operator(self, _body: bytes) -> JSONAnswer:
+        return _json(404, {"error": "operator relay is not granted for this Agent"})
+
     def operator_activity(
         self,
         agent: UUID,
@@ -231,12 +235,14 @@ class LocalRoutes:
         ):
             if not state.writable:
                 return None
+            alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
             return LiveOperatorAgent(
                 agent=agent,
                 generation=state.placement.generation,
                 harness=harness,
                 node=self.writes.node.local_node,
                 capabilities=capabilities,
+                alias=None if alias is None else str(alias),
             )
 
     async def apply_operator(
@@ -263,6 +269,8 @@ class LocalRoutes:
             timeline = _Timeline.model_validate_json(raw)
             if timeline.agent != agent:
                 raise ValueError("operator timeline targets a different Agent")
+            if timeline.scope_generation is not None and timeline.scope_generation != generation:
+                raise OwnerTurnGenerationMismatchError("operator timeline scope changed")
             return await self._query_timeline(timeline, authorize=authorize)
 
         return await _errors(call)(body)
@@ -391,6 +399,7 @@ class LocalRoutes:
             descending=descending,
             limit=query.limit + 1,
             authorize=authorize,
+            current_generation_only=authorize is not None and query.scope_generation is not None,
         )
         entries: list[dict[str, object]] = []
         for turn, fact in page[: query.limit]:

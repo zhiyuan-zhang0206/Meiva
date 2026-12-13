@@ -10,7 +10,7 @@ import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
 
 import { NodeRequestError, prepareMessage, type CancelTurn, type NodeClient, type NodeTurn } from "./api";
-import { hashPendingContent, loadPendingSends, storePendingSends, type PendingSend, type PendingSendIO } from "./pending-send";
+import { hashPendingContent, loadPendingSends, storePendingSends, type PendingSend, type PendingSendIO } from "@/lib/transport/api";
 
 interface ConversationProps {
   readonly agent: string;

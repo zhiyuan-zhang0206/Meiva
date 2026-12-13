@@ -44,6 +44,7 @@ from .operator_wire import (
     OperatorPeerGrant,
     OperatorQuery,
     OperatorReply,
+    ScopedOperatorCall,
     accept_operator_call,
     decode_operator_packet,
     encode_operator_packet,
@@ -66,6 +67,11 @@ _EXCHANGE_TIMEOUT = 5.0
 _UNAVAILABLE: JSONAnswer = (
     503,
     b'{"error":"operator peer unavailable; operation outcome may be unconfirmed"}',
+    _JSON_CONTENT,
+)
+_SCOPE_REFUSED: JSONAnswer = (
+    404,
+    b'{"error":"operator relay is not granted for this Agent"}',
     _JSON_CONTENT,
 )
 _PEER_REFUSED: JSONAnswer = (403, b'{"error":"operator peer proof refused"}', _JSON_CONTENT)
@@ -189,7 +195,31 @@ class OperatorRelay:
             raise NotCurrentOwnerError("operator relay placement changed while awaiting the reply")
         return attempt.answer(current_trust, decode_operator_packet(reply))
 
-    async def forward(self, action: OperatorAction, agent: UUID, raw: bytes) -> JSONAnswer | None:
+    async def scoped(self, raw: bytes) -> JSONAnswer:
+        try:
+            call = ScopedOperatorCall.model_validate_json(raw)
+            if call.values.get("agent") != str(call.agent):
+                return 400, b'{"error":"operator request targets a different Agent"}', _JSON_CONTENT
+        except ValueError:
+            return 400, b'{"error":"invalid operator request"}', _JSON_CONTENT
+        return (
+            await self.forward(
+                call.action,
+                call.agent,
+                canonical_json(dict[str, object](call.values)),
+                expected_generation=call.generation,
+            )
+            or _SCOPE_REFUSED
+        )
+
+    async def forward(
+        self,
+        action: OperatorAction,
+        agent: UUID,
+        raw: bytes,
+        *,
+        expected_generation: int | None = None,
+    ) -> JSONAnswer | None:
         node = self.writes.node.local_node
         configured = [
             grant for grant in self.grants if grant.ingress == node and grant.agent == agent
@@ -198,22 +228,13 @@ class OperatorRelay:
             return None
         try:
             trust, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, agent)
-            grant = next(
-                (
-                    grant
-                    for grant in configured
-                    if grant.audience == target.owner_node and grant.generation == target.generation
-                ),
-                None,
-            )
+            grant = self._matching_route(configured, target)
+            if expected_generation is not None and target.generation != expected_generation:
+                return 409, b'{"error":"operator placement has changed"}', _JSON_CONTENT
             if grant is None and target.owner_node == node:
                 return None
             if grant is None or action not in grant.actions:
-                return (
-                    404,
-                    b'{"error":"operator relay is not granted for this Agent"}',
-                    _JSON_CONTENT,
-                )
+                return _SCOPE_REFUSED
             if grant.audience == node:
                 return await self.apply(
                     action, agent, grant.generation, raw, self._bound_scope(grant, target, action)
@@ -224,6 +245,19 @@ class OperatorRelay:
             return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
         except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
+
+    @staticmethod
+    def _matching_route(
+        grants: list[OperatorPeerGrant], target: PlacementPrefix
+    ) -> OperatorPeerGrant | None:
+        return next(
+            (
+                grant
+                for grant in grants
+                if grant.audience == target.owner_node and grant.generation == target.generation
+            ),
+            None,
+        )
 
     async def live_roster(self, raw: bytes) -> JSONAnswer:
         try:

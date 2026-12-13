@@ -14,7 +14,11 @@ from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
@@ -91,10 +95,25 @@ def _owner_origin(value: str) -> str:
 
 
 type CallOwner = Callable[[str, dict[str, object]], Awaitable[Response]]
+type RequestedGeneration = Annotated[int | None, Query(ge=0, le=MAX_SEQ)]
 
 
 def _agent_routes(authenticate: Callable[..., None], call_owner: CallOwner) -> APIRouter:
     router = APIRouter(prefix="/api/node/agents", dependencies=[Depends(authenticate)])
+
+    async def invoke(
+        action: Literal["send", "cancel", "timeline"],
+        agent: UUID7,
+        generation: int | None,
+        values: dict[str, object],
+    ) -> Response:
+        payload = {**values, "agent": str(agent)}
+        if generation is None:
+            return await call_owner("inbox" if action == "send" else action, payload)
+        return await call_owner(
+            "operator-scoped",
+            {"action": action, "agent": str(agent), "generation": generation, "values": payload},
+        )
 
     @router.get("")
     async def roster() -> Response:
@@ -111,8 +130,9 @@ def _agent_routes(authenticate: Callable[..., None], call_owner: CallOwner) -> A
         limit: int | None = None,
         before_id: int | None = None,
         order: Literal["asc", "desc"] | None = None,
+        generation: RequestedGeneration = None,
     ) -> Response:
-        payload: dict[str, object] = {"agent": str(agent)}
+        payload: dict[str, object] = {}
         if after_id is not None:
             payload["after_id"] = after_id
         if before_id is not None:
@@ -121,7 +141,9 @@ def _agent_routes(authenticate: Callable[..., None], call_owner: CallOwner) -> A
             payload["order"] = order
         if limit is not None:
             payload["limit"] = limit
-        return await call_owner("timeline", payload)
+        if generation is not None:
+            payload["scope_generation"] = generation
+        return await invoke("timeline", agent, generation, payload)
 
     @router.get("/{agent}/history")
     async def history(
@@ -138,25 +160,40 @@ def _agent_routes(authenticate: Callable[..., None], call_owner: CallOwner) -> A
 
     @router.post("/{agent}/turns/{inbox_id}/cancel")
     async def cancel(
-        agent: UUID7, inbox_id: ConfirmedSeq, submission: CancelSubmission
+        agent: UUID7,
+        inbox_id: ConfirmedSeq,
+        submission: CancelSubmission,
+        generation: RequestedGeneration = None,
     ) -> Response:
-        return await call_owner(
-            "cancel",
-            {"agent": str(agent), "inbox_id": inbox_id, "generation": submission.generation},
+        if generation is not None and generation != submission.generation:
+            raise HTTPException(409, "Operator cancellation scope changed")
+        return await invoke(
+            "cancel", agent, generation, {"inbox_id": inbox_id, "generation": submission.generation}
         )
 
-    @router.post("/{agent}/inbox")
-    async def inbox(agent: UUID7, submission: InboxSubmission) -> Response:
-        return await call_owner(
-            "inbox",
-            {
-                "agent": str(agent),
-                "operation_key": submission.operation_key,
-                "content": submission.content,
-            },
-        )
+    @router.post("/{agent}/inbox", name="agent_inbox")
+    async def inbox(
+        agent: UUID7, submission: InboxSubmission, generation: RequestedGeneration = None
+    ) -> Response:
+        return await invoke("send", agent, generation, submission.model_dump())
 
     return router
+
+
+async def _invalid_request(request: Request, error: Exception) -> Response:
+    if not isinstance(error, RequestValidationError):
+        raise error
+    route = request.scope.get("route")
+    if isinstance(route, APIRoute) and route.name == "agent_inbox":
+        return JSONResponse(
+            {"detail": "The Node rejected this message before admission."},
+            status_code=422,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Meiva-Inbox-Disposition": "rejected-before-admission",
+            },
+        )
+    return await request_validation_exception_handler(request, error)
 
 
 def create_app(
@@ -226,6 +263,8 @@ def create_app(
     @app.get("/api/node/chat/live/agents", dependencies=[Depends(authenticate)])
     async def operator_live_agents() -> Response:
         return await call_owner("operator-live-agents", {})
+
+    app.add_exception_handler(RequestValidationError, _invalid_request)
 
     if frozen_chat is not None:
         app.include_router(frozen_chat_router(frozen_chat, authenticate, frozen_chat_relay))

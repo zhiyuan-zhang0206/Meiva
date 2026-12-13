@@ -11,7 +11,7 @@ import { Composer } from "@/components/conversation/composer";
 import { UploadButton } from "@/components/conversation/upload-button";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { FocusReporter } from "@/lib/focus/focus-reporter";
-import { useFrozenChat } from "@/lib/transport/transport-context";
+import { useFrozenChat, useLiveContinuation } from "@/lib/transport/transport-context";
 import { AgentEventStreamProvider } from "@/lib/transport/useEventStream";
 import { TimelineView } from "@/components/timeline";
 import { useAgent, useAgents } from "@/lib/agents/use-agents";
@@ -89,6 +89,7 @@ function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
   const breakpoint = useBreakpoint();
   const sidebar = useSidebarCollapsed();
   const agents = useAgents(showError);
+  const continuation = useLiveContinuation();
   const inspector = useInspectorOpen();
   const settings = useUserSettings();
   const [contextPanelOpen, setContextPanelOpen] = useContextPanelOpen();
@@ -120,6 +121,7 @@ function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
       sidebar={sidebar}
       agents={{ ...agents, activeId: agentId, activeAgent: agent }}
       switchingConversation={switchingConversation}
+      continuation={continuation}
       inspector={inspector}
       settings={settings}
       timeline={timeline}

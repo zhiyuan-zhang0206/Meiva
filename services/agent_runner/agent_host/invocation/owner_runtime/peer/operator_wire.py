@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import ConfirmedSeq
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
@@ -93,12 +94,20 @@ class LiveOperations(_Wire):
     stop: bool
 
 
+class ScopedOperatorCall(_Wire):
+    action: OperatorAction
+    agent: UUID7
+    generation: Generation
+    values: dict[str, JsonValue]
+
+
 class LiveOperatorAgent(_Wire):
     agent: UUID7
     generation: Generation
     harness: Harness
     node: NodeID
     capabilities: LiveOperations
+    alias: ConfirmedSeq | None = None
 
 
 def live_operations(grant: OperatorPeerGrant) -> LiveOperations:
