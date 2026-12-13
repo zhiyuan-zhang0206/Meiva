@@ -116,8 +116,6 @@ class AgentConfig(RouteConfig):
     claude_config_dir: Path | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
-    initial_session_id: str | None = None
-    forward_resume_registry: Path | None = None
     migration_receipt_sha256: HexKey | None = None
     migration_references_sha256: HexKey | None = None
     blocked_history_receipt_sha256: HexKey | None = None
@@ -185,8 +183,6 @@ class AgentConfig(RouteConfig):
                 self.schedule_script_digests,
                 self.schedule_message_targets,
                 self.native,
-                self.initial_session_id,
-                self.forward_resume_registry,
                 self.migration_references_sha256,
                 self.blocked_history_receipt_sha256,
             )
@@ -207,8 +203,6 @@ class AgentConfig(RouteConfig):
             or self.schedule_script_digests
             or self.schedule_message_targets
             or self.native is not None
-            or self.initial_session_id is not None
-            or self.forward_resume_registry is not None
         ):
             raise ValueError("blocked history requires a pinned inactive import")
         chain = self.chain()
@@ -232,8 +226,6 @@ class AgentConfig(RouteConfig):
         if (
             self.provider_home is not None
             or self.reasoning_effort is not None
-            or self.initial_session_id is not None
-            or self.forward_resume_registry is not None
             or self.enable_schedules
             or self.schedule_script_digests
             or self.schedule_message_targets

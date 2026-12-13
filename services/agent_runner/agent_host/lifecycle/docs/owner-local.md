@@ -578,31 +578,19 @@ the effect unresolved and holds the occurrence. The lookup never inserts an
 inbox message or reruns the Python script. A different target placement needs
 a newly approved route and leaves the original ambiguous occurrence held.
 
-An imported external session starts from a provider binding selected in the
-Agent's own SQLite database during offline conversion. The host verifies the
-committed Agent placement and the selected record's sealed bytes at the
-configured workspace and provider home before authorizing launch. A supplied
-`initial_session_id` is a consistency check against that evidence. A
-contradiction keeps the Agent outside the active roster. Once an owner has
-completed a turn, its SQLite turn and sealed provider evidence take precedence
-over the conversion binding. A fresh Agent without resume evidence starts a
-fresh provider session and accepts no configured resume hint.
+An external Agent's first turn opens a new provider session. On restart or
+handoff, the owner verifies the most recent completed turn and its provider
+record before resuming its session. A conflicting harness, missing evidence,
+or a different provider record prevents activation. Imported external
+provider bindings and legacy forward-resume proofs remain in the archive for
+read-only history. An Agent database with only those legacy markers remains
+inactive and requires a fresh Agent birth for execution.
 
-For Codex, select the binding for the frozen source Agent's current legacy
-harness epoch and reconcile its pending work before staging. The binding
-must cover the complete logical rollout from byte zero through EOF. Keep the
-rollout bytes and ordinals and stage one matching record under the configured
-`CODEX_HOME/sessions/YYYY/MM/DD`. A native `.jsonl.zst` copy is valid when it
-decompresses to those bytes. Move an archived thread into its standard sessions
-location as part of staging and preserve the corresponding provider companion
-state required by the app-server. Before submission the owner verifies the
-rollout path reported by the app-server. A partial binding, a competing
-rollout, or a different path keeps the Agent or turn fenced.
+Before resuming a completed Codex turn, the owner checks that the app-server
+opens the verified rollout. The rollout must be in the configured sessions
+directory and its owner receipt must match the recorded reply.
 
-For Antigravity, use the frozen current legacy harness epoch and a complete
-binding for the configured provider home and native conversation UUID. Keep
-its transcript and provider companion state, including the input journal when
-present. A foreground operation can include multiple native planner and tool
+An Antigravity foreground operation can include multiple native planner and tool
 steps when the ACP adapter attributes a unique completed span. A proved
 provider refusal, permission denial or limit settles the input and exposes
 its `provider_status` while preserving the resume identity. An unproved
@@ -620,21 +608,3 @@ covers a provider that exits before its descendants can be observed, even
 when no foreground turn is running. The resident does not open another
 provider transport after that loss of custody. Source handoff remains
 fenced until isolation is independently established.
-
-An old Agent with a usable native session and gaps in its historical bindings
-can use a separate forward resume proof. The offline operator fences the old
-writer, reconciles outstanding operations and signs the frozen source, original
-placement, registry generation and provider EOF. The evidence records the
-historical prefix as archived and unproved. Stage it with the Agent database in
-the frozen conversion scope. The node requires `forward_resume_registry` to
-name the private directory containing the frozen original registry copy.
-
-Startup verifies the operator signature, committed placement and staging scope,
-original registry identity and generation, workspace, and native record prefix.
-The first startup matches the whole frozen record and the applicable Antigravity
-companion files. A conflicting historical selection, missing opt-in or evidence
-mismatch keeps the Agent outside the active roster. The first new turn opens the
-reviewed session. Subsequent starts validate the frozen prefix and the completed
-local turn on that same session. New receipt and timeline ownership begins with
-the forward cut. Any older inputs and effects still requiring adjudication must
-be resolved before an operator signs the boundary.

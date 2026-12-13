@@ -478,7 +478,6 @@ def test_directory_only_profile_stays_outside_execution_and_history(tmp_path: Pa
     for forbidden in (
         {"activate": True},
         {"enable_schedules": True},
-        {"initial_session_id": "fixture"},
         {"migration_references_sha256": "1" * 64},
     ):
         with pytest.raises(ValidationError, match="directory-only Agents cannot"):

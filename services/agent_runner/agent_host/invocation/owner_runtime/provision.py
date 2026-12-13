@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,7 +34,7 @@ from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWr
 
 from .config import AgentConfig, LegacyAliasConfig, NodeConfig
 from .history import read_verified_directory_facts
-from .resume import ResumeEvidenceError, verify_initial_session
+from .resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
 
@@ -51,7 +51,6 @@ class _ConfiguredPlacement:
 class ProvisionedNode:
     trust: ClusterTrust
     local_agents: frozenset[UUID]
-    initial_sessions: Mapping[UUID, str]
     aliases: LegacyAgentAliases | None = None
 
 
@@ -74,7 +73,6 @@ def provision(
     trust = _install_membership(writes, documents)
     aliases = _install_legacy_aliases(writes, trust, config.legacy_aliases)
     active: set[UUID] = set()
-    sessions: dict[UUID, str] = {}
     entries = {entry.agent: entry for entry in config.agents}
     for placement in placements:
         directory = _placement_directory(writes, placement.agent)
@@ -87,7 +85,7 @@ def provision(
         if not placement.activate:
             writes.observe(placement.agent, placement.chain)
             continue
-        admitted, initial_session = _open_local_placement(
+        if _open_local_placement(
             writes,
             trust,
             placement,
@@ -96,12 +94,9 @@ def provision(
             aliases=aliases,
             home=home,
             euid=euid,
-        )
-        if admitted:
+        ):
             active.add(placement.agent)
-            if initial_session is not None:
-                sessions[placement.agent] = initial_session
-    return ProvisionedNode(trust, frozenset(active), sessions, aliases)
+    return ProvisionedNode(trust, frozenset(active), aliases)
 
 
 def _placement_directory(writes: OwnerLocalWrites, agent: UUID) -> Path:
@@ -235,14 +230,14 @@ def _open_local_placement(
     aliases: LegacyAgentAliases | None,
     home: Path,
     euid: int | None,
-) -> tuple[bool, str | None]:
+) -> bool:
     with _agent_snapshot(writes, placement.agent) as conn:
         current = _stored_authority(writes, placement.agent, conn)
         if not _allows_start(trust, placement, current):
-            return False, None
+            return False
         try:
             _verify_local_native_alias(entry, placement.chain[0], aliases)
-            session = verify_initial_session(
+            verify_startup_session(
                 conn,
                 entry,
                 config,
@@ -256,16 +251,14 @@ def _open_local_placement(
                 entry.agent,
                 exc,
             )
-            return False, None
+            return False
         native_import = entry.native is not None and entry.migration_receipt_sha256 is not None
-        if (native_import or session is not None) and (
-            current is None or current.placement.generation < 0
-        ):
+        if native_import and (current is None or current.placement.generation < 0):
             _log.error("Agent %s cannot resume an import without committed placement", entry.agent)
-            return False, None
+            return False
     if placement.chain[-1].generation == 0:
         writes.activate(placement.agent, placement.chain)
-    return True, session
+    return True
 
 
 def _verify_local_native_alias(

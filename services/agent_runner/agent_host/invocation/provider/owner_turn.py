@@ -89,7 +89,6 @@ class OwnerHarnessConfig:
     provider_home: Path
     model: str | None = None
     reasoning_effort: str | None = None
-    initial_session_id: str | None = None
     tools: OwnerToolLaunch | None = None
     codex_workspace_tools: bool = False
     antigravity_workspace_reads: Mapping[str, PinnedWorkspaceRead] = field(
@@ -108,8 +107,6 @@ class OwnerHarnessConfig:
                 raise ValueError("Owner harness paths must be absolute")
         if not Path(self.environ.get("HOME", "")).is_absolute():
             raise ValueError("Owner harness requires an explicit absolute HOME")
-        if self.initial_session_id is not None:
-            _ = _require_session_id(self.initial_session_id)
 
 
 @dataclass(frozen=True, slots=True)

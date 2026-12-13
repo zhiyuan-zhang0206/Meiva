@@ -97,7 +97,7 @@ class OwnerHarnessAdapter:
             )
         if previous is not None:
             _ = await asyncio.to_thread(_read_reply, config, previous)
-        resume = previous.session_id if previous is not None else config.initial_session_id
+        resume = previous.session_id if previous is not None else None
         input_key = inbound.receipt.inbox_operation_id
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
