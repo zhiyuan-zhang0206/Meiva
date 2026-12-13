@@ -89,6 +89,7 @@ class _NativeTurnGraph(Protocol):
         home: Path,
         clock: Clock,
         timeout_s: float,
+        sdk: OwnerSDKServer | None,
     ) -> OwnerTurnResult: ...
 
 
@@ -140,6 +141,7 @@ def _owner_turns(
     harness_configs: Mapping[UUID, OwnerHarnessConfig],
     active: set[UUID],
     harness: OwnerHarnessAdapter,
+    sdk: OwnerSDKServer | None,
 ) -> tuple[OwnerTurnExecutor, dict[UUID, Harness]]:
     timeout = process.config.turn_timeout_s
     native = {agent: graph for agent, graph in process.native.items() if agent in active}
@@ -156,6 +158,7 @@ def _owner_turns(
             home=home,
             clock=process.clock,
             timeout_s=timeout,
+            sdk=sdk if process.config.enable_sdk else None,
         )
 
     async def read_reply(agent: UUID, result: OwnerTurnResult) -> str:
@@ -231,7 +234,7 @@ async def serve_owner(
         harness, agy_background = _harness_runner(process, writes, harness_configs, sdk)
         _ = await serving.enter_async_context(harness.resident_scope())
         turns, provider_roster = _owner_turns(
-            writes, process, home, harness_configs, active, harness
+            writes, process, home, harness_configs, active, harness, sdk
         )
         for agent in active:
             _ = await asyncio.to_thread(turns.recover, agent)

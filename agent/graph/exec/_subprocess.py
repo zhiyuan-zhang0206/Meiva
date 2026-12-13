@@ -199,7 +199,7 @@ async def _await_leader_exit(
 # The write end closes only after the reap: a child that reads EOF kills its group.
 def _close_domain(domain: ExecProcessDomain) -> None:
     try:
-        domain.kill_and_reap()
+        _ = domain.kill_and_reap()
     finally:
         if domain.proc.stdin is not None:
             domain.proc.stdin.close()
@@ -270,13 +270,14 @@ async def _run_local_child(
                 exc=exc,
             )
 
-        leader = psutil.Process(proc.pid)
-        reader = ExecOutputPipe(proc, stream, timers)
-        reader.watch()
-
-        cancelled, timed_out = await _poll_child(
-            domain, leader, stream, chunk_publisher, cancel_event, timeout, reader, timers
-        )
+        attachment = parent.owner_sdk
+        with contextlib.nullcontext() if attachment is None else attachment.register(proc.pid):
+            leader = psutil.Process(proc.pid)
+            reader = ExecOutputPipe(proc, stream, timers)
+            reader.watch()
+            cancelled, timed_out = await _poll_child(
+                domain, leader, stream, chunk_publisher, cancel_event, timeout, reader, timers
+            )
         if cancelled or timed_out:
             await _await_leader_exit(domain, leader, timers, agent_id)
         _close_domain(domain)
@@ -359,20 +360,22 @@ async def run_in_subprocess(
         env[BROWSER_CALLER_ENV] = caller
     parent = replace(parent, environ=env)
     try:
-        outcome = await run_via_exec_host(
-            exec_dir=exec_dir,
-            parent=parent,
-            agent_id=agent_id,
-            request_path=request_path,
-            result_path=result_path,
-            timeout=timeout,
-            stream=stream,
-            chunk_publisher=chunk_publisher,
-            cancel_event=cancel_event,
-            config_overlay=config_overlay,
-            birth_config=birth_config,
-            timers=clock,
-        )
+        outcome = None
+        if parent.owner_sdk is None:
+            outcome = await run_via_exec_host(
+                exec_dir=exec_dir,
+                parent=parent,
+                agent_id=agent_id,
+                request_path=request_path,
+                result_path=result_path,
+                timeout=timeout,
+                stream=stream,
+                chunk_publisher=chunk_publisher,
+                cancel_event=cancel_event,
+                config_overlay=config_overlay,
+                birth_config=birth_config,
+                timers=clock,
+            )
         if outcome is None:
             outcome = await _run_local_child(
                 parent=parent,

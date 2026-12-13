@@ -4,7 +4,8 @@ import logging
 import random
 from collections.abc import Mapping, Sequence
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid5
 
@@ -12,7 +13,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 
 from agent.checkpoint import AgentGraph
-from agent.execution.parent_facts import ParentFacts
+from agent.execution.parent_facts import OwnerExecAttachment, ParentFacts
 from agent.graph import build_graph
 from agent.graph.node_log import flush_node_exit_aggregate
 from agent.runtime.native.graph_hooks import CompleteAbort
@@ -46,14 +47,28 @@ from services.agent_runner.agent_host.invocation.owner_native import OwnerNative
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
+    OwnerTurnNotSubmittedError,
     OwnerTurnResult,
 )
 
 from .config import NodeConfig, read_native_model_key, require_external_directory
+from .owner_sdk import OwnerSDKServer
 
 _log = logging.getLogger(__name__)
 _DISCONNECTED_GATEWAY = "http://127.0.0.1:1"
-_UNAVAILABLE_SDK = ("agents", "files", "mcps", "schedules", "self", "ui", "understand")
+_UNAVAILABLE_SDK = ("files", "mcps", "schedules", "ui", "understand")
+_LEGACY_SDK = (
+    "agents.get_last_message",
+    "agents.get_status",
+    "agents.interrupt",
+    "agents.list_agents",
+    "agents.send_system_note",
+    "agents.spawn",
+    "agents.spawn_impl",
+    "self.attach",
+    "self.compact",
+    "self.set_label",
+)
 
 
 class _GraphHooks:
@@ -100,7 +115,7 @@ class NativeGraph:
     parent: ParentFacts
     slices: AgentSlices
     catalog: ModelCatalog
-    llm: BaseChatModel
+    llm: BaseChatModel | None
     rng: random.Random
     imported: bool = False
 
@@ -112,8 +127,12 @@ class NativeGraph:
         home: Path,
         clock: Clock,
         timeout_s: float,
+        sdk: OwnerSDKServer | None = None,
     ) -> OwnerTurnResult:
         agent = request.inbound.receipt.agent
+        llm = self.llm
+        if llm is None:
+            raise OwnerTurnNotSubmittedError("Native model is unavailable")
         machine = executor.writes.node.local_node
         generation = uuid5(agent, f"meiva:placement:{request.generation}")
         owner = uuid5(generation, f"meiva:owner:{machine}")
@@ -148,10 +167,18 @@ class NativeGraph:
             user_home=home,
             environ=self.parent.environ,
             rng=self.rng,
-            llm=self.llm,
+            llm=llm,
             event_publisher=events,
         )
-        graph = build_graph(saver, EMPTY, parent=self.parent, rng=self.rng)
+        parent = self.parent
+        if sdk is not None:
+            parent = replace(
+                parent,
+                owner_sdk=OwnerExecAttachment(
+                    sdk.path, partial(sdk.register_native_child, request, self.prompt.workspace)
+                ),
+            )
+        graph = build_graph(saver, EMPTY, parent=parent, rng=self.rng)
         hooks = _GraphHooks()
         session = TurnCheckpoints(saver, graph, hooks).session(
             self.thread_id,
@@ -183,6 +210,32 @@ async def _no_open_questions() -> Sequence[OpenQuestion]:
     return ()
 
 
+def _bind_native_model(
+    model: str, slices: AgentSlices, catalog: ModelCatalog, key_file: Path, home: Path
+) -> BaseChatModel | None:
+    binding = next(
+        (binding for prefix, binding in catalog.bindings.items() if model.startswith(prefix)),
+        None,
+    )
+    if binding is None or model not in catalog.models:
+        _log.warning("Native model %s is not in the configured catalog", model)
+        return None
+    try:
+        keys = ProviderKeys({binding.key_env: read_native_model_key(key_file, home=home)})
+        llm, _ = build_chat_model_bound(
+            model,
+            overrides=slices.overrides,
+            meter=False,
+            catalog=catalog,
+            keys=keys,
+            llm_override="",
+        )
+        return llm
+    except (OSError, ValueError):
+        _log.warning("Native model profile %s is unavailable", model)
+        return None
+
+
 def native_graphs(
     config: NodeConfig,
     *,
@@ -207,42 +260,37 @@ def native_graphs(
     catalog = build_model_catalog(home=home)
     source_root = current_interpreter_source_root(executable)
     graphs: dict[UUID, NativeGraph] = {}
+    models: dict[tuple[str, Path], BaseChatModel | None] = {}
+    model_slices: dict[str, AgentSlices] = {}
+    disabled_sdk = _UNAVAILABLE_SDK + (_LEGACY_SDK if config.enable_sdk else ("agents", "self"))
     for entry in entries:
         native, model = entry.native, entry.model
         if native is None or model is None:
             raise ValueError("Native requires its explicit prefix profile and model")
-        binding = next(
-            (binding for prefix, binding in catalog.bindings.items() if model.startswith(prefix)),
-            None,
-        )
-        if binding is None or model not in catalog.models:
-            raise ValueError("Native model must be a registered chat model")
-        keys = ProviderKeys({binding.key_env: read_native_model_key(native.key_file, home=home)})
-        slices = AgentSlices.resolve(
-            {
-                "llm_model": model,
-                "user_delivery_mode": native.delivery,
-                "eval_isolation": False,
-                "sdk_disable": _UNAVAILABLE_SDK,
-            },
-            default_reader=lambda _domain, field: boot.get_field(field),
-        )
-        llm, _ = build_chat_model_bound(
-            model,
-            overrides=slices.overrides,
-            meter=False,
-            catalog=catalog,
-            keys=keys,
-            llm_override="",
-        )
+        if model not in model_slices:
+            model_slices[model] = AgentSlices.resolve(
+                {
+                    "llm_model": model,
+                    "user_delivery_mode": native.delivery,
+                    "eval_isolation": False,
+                    "sdk_disable": disabled_sdk,
+                },
+                default_reader=lambda _domain, field: boot.get_field(field),
+            )
+        slices = model_slices[model]
         workspace = require_external_directory(entry.workspace, home=home)
+        model_profile = (model, native.key_file)
+        if model_profile not in models:
+            models[model_profile] = _bind_native_model(
+                model, slices, catalog, native.key_file, home
+            )
         graphs[entry.agent] = NativeGraph(
             native.thread_id,
             NativeOwnerPrompt(workspace, native.label, _no_open_questions),
             ParentFacts(environment, workspace, executable, source_root, ()),
             slices,
             catalog,
-            llm,
+            models[model_profile],
             rng,
             imported=entry.migration_receipt_sha256 is not None,
         )

@@ -164,6 +164,13 @@ class OwnerSDKServer:
             owner_mcp,
         )
 
+    @contextmanager
+    def register_native_child(
+        self, turn: OwnerTurnInput, workspace: Path, pid: int
+    ) -> Generator[None]:
+        with self._register(turn, workspace, {}, pid):
+            yield
+
     def has_schedule_read(self, owner: str | UUID, slot: OccurrenceKey) -> bool:
         return self._directory is not None and bool(self._directory.capabilities(owner, slot))
 

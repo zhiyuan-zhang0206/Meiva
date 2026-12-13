@@ -14,7 +14,11 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
     verify_legacy_aliases,
 )
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import PlacementLink, verify_placement_chain
+from base.cluster.authority.peer_contract.placement import (
+    LinkKind,
+    PlacementLink,
+    verify_placement_chain,
+)
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
@@ -84,7 +88,14 @@ def provision(
             writes.observe(placement.agent, placement.chain)
             continue
         admitted, initial_session = _open_local_placement(
-            writes, trust, placement, entries[placement.agent], config, home=home, euid=euid
+            writes,
+            trust,
+            placement,
+            entries[placement.agent],
+            config,
+            aliases=aliases,
+            home=home,
+            euid=euid,
         )
         if admitted:
             active.add(placement.agent)
@@ -221,6 +232,7 @@ def _open_local_placement(
     entry: AgentConfig,
     config: NodeConfig,
     *,
+    aliases: LegacyAgentAliases | None,
     home: Path,
     euid: int | None,
 ) -> tuple[bool, str | None]:
@@ -229,6 +241,7 @@ def _open_local_placement(
         if not _allows_start(trust, placement, current):
             return False, None
         try:
+            _verify_local_native_alias(entry, placement.chain[0], aliases)
             session = verify_initial_session(
                 conn,
                 entry,
@@ -253,6 +266,17 @@ def _open_local_placement(
     if placement.chain[-1].generation == 0:
         writes.activate(placement.agent, placement.chain)
     return True, session
+
+
+def _verify_local_native_alias(
+    entry: AgentConfig, origin: PlacementLink, aliases: LegacyAgentAliases | None
+) -> None:
+    if entry.native is None or entry.migration_receipt_sha256 is not None:
+        return
+    if origin.kind is LinkKind.ORIGIN and (
+        aliases is None or aliases.by_agent.get(entry.agent) != entry.native.thread_id
+    ):
+        raise ResumeEvidenceError("Native Agent lacks its verified original alias")
 
 
 def _allows_start(

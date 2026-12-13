@@ -31,7 +31,9 @@ from base.db.sqlite.write import read_transaction
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_runtime.config import (
+    AgentConfig,
     LegacyAliasConfig,
+    NativeConfig,
     NodeConfig,
     SignedDocument,
 )
@@ -119,6 +121,62 @@ def test_cold_provision_preserves_committed_legacy_aliases(tmp_path: Path) -> No
     config.legacy_aliases = None
     with pytest.raises(PeerContractError, match="cut is missing"):
         _ = provision(writes, config, home=home)
+
+
+@pytest.mark.parametrize("state", ["local", "wrong_alias", "mixed_archive", "orphan_checkpoint"])
+def test_native_original_identity_requires_its_alias_and_local_checkpoint_custody(
+    tmp_path: Path, state: str
+) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    genesis = signed_membership()
+    origin = signed_origin()
+    cut = "a" * 64
+    alias = 43 if state == "wrong_alias" else 42
+    payload = legacy_alias_payload(CLUSTER, cut, [(alias, AGENT)])
+    model_key = home / "model-key"
+    config = NodeConfig(
+        node="mini",
+        cluster=CLUSTER,
+        operator_key=public_key(KEYS["operator"]).hex(),
+        genesis_digest=verify_document(genesis).revision.digest,
+        membership=[
+            SignedDocument(
+                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
+            )
+        ],
+        agents=[
+            AgentConfig(
+                agent=AGENT,
+                workspace=home,
+                activate=True,
+                harness=Harness.MEIVA,
+                model="claude-haiku-4-5-20251001",
+                native=NativeConfig(thread_id=42, key_file=model_key, delivery="prefix"),
+                placement=[
+                    SignedDocument(
+                        payload=origin.signing_bytes().decode(), signature=origin.signature.hex()
+                    )
+                ],
+            )
+        ],
+        port=1,
+        local_token_file=home / "not-used",
+        legacy_aliases=LegacyAliasConfig(
+            source_sha256=cut,
+            document=SignedDocument(
+                payload=payload.decode(), signature=KEYS["operator"].sign(payload).hex()
+            ),
+        ),
+    )
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _state):
+        if state == "mixed_archive":
+            _ = conn.execute("CREATE TABLE legacy_offline_scope (scope TEXT)")
+        elif state == "orphan_checkpoint":
+            _ = conn.execute("CREATE TABLE native_checkpoints (thread_id TEXT)")
+            _ = conn.execute("INSERT INTO native_checkpoints VALUES ('42')")
+    result = provision(writes, config, home=home)
+    assert result.local_agents == ({AGENT} if state == "local" else set())
 
 
 @asynccontextmanager

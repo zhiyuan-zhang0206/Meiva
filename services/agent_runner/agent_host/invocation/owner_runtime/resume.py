@@ -14,9 +14,11 @@ from base.agents.runtime_events.provider_binding import (
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.codex.transcript.window import unique_resume_rollout
+from services.agent_runner.agent_host.invocation.owner_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
     has_turn_schema,
     latest_completed,
+    latest_turn,
 )
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnResult
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
@@ -62,9 +64,28 @@ def verify_initial_session(
                 euid=euid,
             )
             return None
+        if connection is not None and entry.native is not None:
+            _require_local_native_checkpoints(connection)
         return _verify_provider_initial_session(connection, entry, config, home=home)
     except (OSError, RuntimeError, SQLiteError, ValueError) as exc:
         raise ResumeEvidenceError(str(exc)) from exc
+
+
+def _require_local_native_checkpoints(conn: Connection) -> None:
+    if conn.execute("""
+        SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'legacy_offline_scope'
+    """).fetchone():
+        raise ResumeEvidenceError("unbound Native execution requires a separate live database")
+    if (
+        not conn.execute("""
+        SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'native_checkpoints'
+    """).fetchone()
+        or not conn.execute("SELECT 1 FROM native_checkpoints LIMIT 1").fetchone()
+    ):
+        return
+    latest = (latest_completed(conn) or latest_turn(conn)) if has_turn_schema(conn) else None
+    if latest is None or not has_native_admission(conn, latest.inbox_id):
+        raise ResumeEvidenceError("Native checkpoints lack a local owner admission")
 
 
 def _verify_native_import_session(

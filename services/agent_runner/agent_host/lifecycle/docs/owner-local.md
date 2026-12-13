@@ -83,6 +83,10 @@ leave a turn in reconciliation after restart.
 
 For a new Agent with a signed local `BIRTH` and an existing workspace, select
 `harness: "meiva"`, a registered chat model in `model`, and this additional entry.
+An existing identity may start with an empty live database under its verified
+local placement. An original placement requires the operator-signed legacy alias
+to match `thread_id`. Keep frozen checkpoint and inbox archives outside the
+runtime directory.
 
 ```json
 "native": {
@@ -94,13 +98,14 @@ For a new Agent with a signed local `BIRTH` and an existing workspace, select
 ```
 
 Keep the positive thread ID unique on the node and stable across restarts. Give
-the model credential file mode `0600`. The model client reads the key at startup
-and retains it in the owner process. The ordinary CodeAct exec child runs in the
-Agent workspace under the Node account.
+the model credential file mode `0600`. Agents with the same model and credential
+file share a client. An unavailable client fails the affected Agent's new turn
+before model submission. The ordinary CodeAct exec child runs in the Agent
+workspace under the Node account.
 
 This profile accepts text chat, runs `execute_code` in a local subprocess, and
 commits prefix replies and cancellation evidence through SQLite. Node gateway
-reads expose committed replies. Plugin state, live SSE, SDK-side delivery,
+reads expose committed replies. Plugin state, live SSE,
 open questions, Agent schedules, heartbeat, and central usage accounting
 require separate owner-local implementations. The profile disables SDK
 modules that depend on cluster or legacy workspace authority.
@@ -276,10 +281,13 @@ its original sealed file proof. Missing or changed body evidence preserves
 the publication marker with unavailable content. The blocked migration
 receipt continues to govern execution, retries, schedules and Native resume.
 
-## External harness SDK
+## Owner SDK
 
 Set `enable_sdk` in Node configuration to grant tools launched by a running
-Claude, Codex, or Antigravity turn a local SDK attachment. The provider gets
+Native, Claude, Codex, or Antigravity turn a local SDK attachment. For Native,
+the Owner directly registers each `execute_code` process during the running
+claim. Its supported SDK includes verified identity and Agent message sending.
+The external provider gets
 the local Unix socket address and Python interpreter path. It gets no Node
 operator bearer, peer key, or Postgres credentials. Invoke the local SDK with
 `MEIVA_PYTHON` as the Python executable.

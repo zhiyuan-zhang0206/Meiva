@@ -227,8 +227,10 @@ class AgentConfig(RouteConfig):
         ):
             raise ValueError("Native prefix profile requires local checkpoint ownership")
         chain = self.chain()
-        origin = LinkKind.ORIGIN if self.migration_receipt_sha256 else LinkKind.BIRTH
-        if len(chain) != 1 or chain[0].kind is not origin:
+        if self.migration_receipt_sha256 is None:
+            if chain[0].kind not in {LinkKind.BIRTH, LinkKind.ORIGIN}:
+                raise ValueError("Native requires a signed birth or original placement")
+        elif len(chain) != 1 or chain[0].kind is not LinkKind.ORIGIN:
             raise ValueError("Native prefix profile requires its signed birth or pinned import")
 
 
