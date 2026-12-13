@@ -123,6 +123,14 @@ class ChatBirthConfig(StrictJSON):
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
 
+    codex_workspace_tools: bool = False
+
+    @model_validator(mode="after")
+    def validate_workspace_tools(self) -> Self:
+        if self.codex_workspace_tools and self.harness is not Harness.CODEX:
+            raise ValueError("Managed Codex workspace tools require a Codex birth profile")
+        return self
+
 
 class AgentConfig(RouteConfig):
     workspace: Path

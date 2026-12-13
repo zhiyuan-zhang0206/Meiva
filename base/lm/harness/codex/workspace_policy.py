@@ -42,6 +42,10 @@ class CodexWorkspaceSDK:
     tools: tuple[str, ...]
     python: Path
     socket: Path
+    arguments: tuple[str, ...] = ()
+
+    def argv(self) -> list[str]:
+        return ["-I", "-m", self.module, *self.arguments]
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +118,7 @@ class CodexWorkspacePolicy:
         if sdk is not None:
             if sdk.name in self.disabled_mcp:
                 raise ValueError("Original Codex configuration already owns the managed SDK name")
-            args = json.dumps(["-I", "-m", sdk.module])
+            args = json.dumps(sdk.argv())
             environment = f"{{{OWNER_SDK_SOCKET_ENV}={json.dumps(str(sdk.socket))}}}"
             servers.append(
                 f"{json.dumps(sdk.name)}={{command={json.dumps(str(sdk.python))},args={args},"
@@ -146,7 +150,7 @@ class CodexWorkspacePolicy:
             return
         if set(active) != {sdk.name} or _reported_mapping(active[sdk.name]) != {
             "command": str(sdk.python),
-            "args": ["-I", "-m", sdk.module],
+            "args": sdk.argv(),
             "env": {OWNER_SDK_SOCKET_ENV: str(sdk.socket)},
             "environment_id": "local",
             "enabled": True,

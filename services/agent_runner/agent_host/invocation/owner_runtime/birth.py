@@ -305,6 +305,7 @@ def _new_agent(
             model=profile.model,
             reasoning_effort=profile.reasoning_effort,
             provider_home=profile.provider_home,
+            codex_workspace_tools=profile.codex_workspace_tools,
             placement=[document],
             managed_birth=intent.managed,
         )
@@ -368,6 +369,8 @@ def managed_profile_digest(profile: ChatBirthConfig | None) -> str:
         optional.add("label")
     if profile.reasoning_effort is None:
         optional.add("reasoning_effort")
+    if not profile.codex_workspace_tools:
+        optional.add("codex_workspace_tools")
     return body_digest(canonical_json(profile.model_dump(mode="json", exclude=optional)))
 
 
@@ -578,12 +581,19 @@ class ManagedBirthService:
         with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
             return self._numbers.number(conn, agent)
 
+    def allows_parent(self, parent: UUID) -> bool:
+        permit = self._state.permit
+        return (
+            self._numbers is not None
+            and parent in permit.sdk_parents
+            and permit.not_before <= self._now() < permit.expires_at
+            and not self._stopping.is_set()
+        )
+
     def _check_request(self, parent: UUID, request: SpawnAgent) -> None:
+        if not self.allows_parent(parent):
+            raise PrincipalNotAuthorizedError("Caller has no active managed child birth grant")
         state = self._state
-        if not state.permit.not_before <= self._now() < state.permit.expires_at:
-            raise PrincipalNotAuthorizedError("Managed birth permit is inactive")
-        if parent not in state.permit.sdk_parents or self._numbers is None:
-            raise PrincipalNotAuthorizedError("Caller has no managed child birth grant")
         profile = state.profile
         if (
             request.machine not in (None, state.config.node)
@@ -606,7 +616,9 @@ class ManagedBirthService:
             self._check_request(parent, request)
             if numbers is None:
                 raise PeerContractError("Managed birth has no Agent number slot")
-            caller_key = OperationKey(request.operation_key)
+            caller_key = OperationKey(
+                str(self._allocate()) if request.operation_key is None else request.operation_key
+            )
             scoped_key = OperationKey(
                 "sdk-birth-v1:"
                 + body_digest(canonical_json({"parent": str(parent), "key": caller_key.value}))

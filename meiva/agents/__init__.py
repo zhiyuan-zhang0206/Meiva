@@ -240,11 +240,7 @@ def spawn_impl(
             raise ValueError("Node child model and reasoning effort must be strings")
         return owner.spawn(
             SpawnAgent(
-                operation_key=(
-                    process_context.current_context().sdk_operation_uid()
-                    if operation_key is None
-                    else operation_key
-                ),
+                operation_key=operation_key,
                 prompt=prompt,
                 label=label,
                 harness=harness,

@@ -46,7 +46,7 @@ class ReadWorkspace(_Wire):
 
 class SpawnAgent(_Wire):
     action: Literal["spawn"] = "spawn"
-    operation_key: Annotated[str, Field(min_length=1, max_length=256)]
+    operation_key: Annotated[str, Field(min_length=1, max_length=256)] | None = None
     prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None
     label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
     harness: Harness | None = None

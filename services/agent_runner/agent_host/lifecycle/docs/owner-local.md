@@ -463,7 +463,14 @@ present, the full alias map's source must match membership and its greatest
 number must fit within the signed maximum. The local node persists the number
 and UUID before creating the workspace. Retrying the same parent and operation
 key returns the same number and delivers the initial prompt once. A different
-request using the same key is rejected.
+request using the same key is rejected. An SDK call without a key starts a
+fresh operation. A provider tool must supply its key before submitting a birth.
+
+Managed Codex and Antigravity expose `spawn_agent` through the ordinary Owner
+MCP server only for an approved parent. The tool accepts the operation key and
+optional prompt, label, and visibility. Owner policy selects the local
+provider and parent identity. The MCP tool returns the local numeric Agent
+alias, and the Owner checks the birth grant again before reserving anything.
 
 The local SDK resolves the new number to its UUID before using the ordinary
 inbox and outbox. An operator may resolve it through the local gateway when the

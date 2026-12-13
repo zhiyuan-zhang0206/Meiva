@@ -166,12 +166,16 @@ class OwnerSDKServer:
             name: _WorkspaceReadPermit(scope)
             for name, scope in config.antigravity_workspace_reads.items()
         }
+        may_spawn = self._births is not None and self._births.allows_parent(
+            turn.inbound.receipt.agent
+        )
         owner_mcp = (
             owner_action_scopes(
                 self.interpreter,
                 self.path,
                 self._approve_current_provider,
                 allow_send=self._delivery is not None,
+                authorize_spawn=self._approve_spawn if may_spawn else None,
             )
             if config.harness is Harness.ANTIGRAVITY
             else ()
@@ -182,6 +186,7 @@ class OwnerSDKServer:
             partial(self._register, turn, config.workspace, reads),
             workspace_read_scopes(self.interpreter, self.path, reads, self._approve_workspace_read),
             owner_mcp,
+            may_spawn=may_spawn,
         )
 
     @contextmanager
@@ -223,6 +228,15 @@ class OwnerSDKServer:
             return False
         permit.session = UUID(session)
         return True
+
+    def _approve_spawn(self, pid: int, session: str) -> bool:
+        launch = self._launched.get(pid)
+        return (
+            isinstance(launch, _Launch)
+            and self._births is not None
+            and self._births.allows_parent(launch.turn.inbound.receipt.agent)
+            and self._approve_current_provider(pid, session)
+        )
 
     def _approve_current_provider(self, pid: int, session: str) -> bool:
         launch = self._launched.get(pid)

@@ -259,3 +259,40 @@ def test_antigravity_sdk_scope_requires_known_tool_and_matching_single_use_revie
         )
         == 1
     )
+
+
+def test_managed_spawn_scope_requires_its_separate_parent_grant(tmp_path: Path) -> None:
+    python = Path(sys.executable)
+    socket = tmp_path / "owner.sock"
+
+    def same_claim(pid: int, session: str) -> bool:
+        return pid == 7 and session == "current"
+
+    without = owner_action_scopes(python, socket, same_claim, allow_send=True)
+    with_spawn = owner_action_scopes(
+        python, socket, same_claim, allow_send=True, authorize_spawn=same_claim
+    )
+    assert len(without) == 2
+    spawn = with_spawn[-1]
+    assert spawn.name == "mcp_meiva_owner_spawn_agent"
+    assert "--allow-spawn" in spawn.server.args
+    assert all("--allow-spawn" not in item.server.args for item in without)
+    assert spawn.authorize(7, "current")
+    assert not spawn.authorize(8, "current")
+    options = [{"kind": "allow_once", "optionId": "yes"}]
+
+    def request(raw: dict[str, object]) -> dict[str, object]:
+        return {
+            "sessionId": "current",
+            "options": options,
+            "toolCall": {"toolCallId": "x", "name": spawn.name, "rawInput": raw},
+        }
+
+    label: dict[str, object] = {"toolSummary": "Spawn managed agent"}
+    valid: dict[str, object] = {**label, "operation_key": "stable", "prompt": "fixture"}
+    assert spawn.option(request(valid), "current") == "yes"
+    assert spawn.option(request(valid), "other-session") is None
+    assert spawn.option(request(label), "current") is None
+    assert spawn.option(request({**valid, "operation_key": None}), "current") is None
+    assert spawn.option(request({**valid, "parent": "caller-chosen"}), "current") is None
+    assert spawn.option(request({**valid, "model": "caller-chosen"}), "current") is None

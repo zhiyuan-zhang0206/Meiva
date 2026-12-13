@@ -7,8 +7,11 @@ from base.lm.harness.session.acp.transport import StdioMcpServer, StdioMcpToolSc
 from .owner_sdk_mcp import (
     OWNER_MCP_MODULE,
     OWNER_MCP_SERVER_NAME,
+    OWNER_SPAWN_ARGUMENT,
+    OWNER_SPAWN_TOOL,
     OWNER_TOOL_SUMMARIES,
     parse_owner_send,
+    parse_owner_spawn,
 )
 
 
@@ -18,29 +21,57 @@ def owner_action_scopes(
     authorize: Callable[[int, str], bool],
     *,
     allow_send: bool,
+    authorize_spawn: Callable[[int, str], bool] | None = None,
 ) -> tuple[StdioMcpToolScope, ...]:
     server = StdioMcpServer(
         name=OWNER_MCP_SERVER_NAME,
         command=python,
-        args=("-I", "-m", OWNER_MCP_MODULE),
+        args=("-I", "-m", OWNER_MCP_MODULE, *((OWNER_SPAWN_ARGUMENT,) if authorize_spawn else ())),
         env=((OWNER_SDK_SOCKET_ENV, str(socket)),),
     )
-    return tuple(
+    summaries = dict(OWNER_TOOL_SUMMARIES)
+    operations = [
         StdioMcpToolScope(
             server,
-            f"mcp_{server.name}_{tool}",
-            (("toolSummary", summary),),
+            f"mcp_{server.name}_agent_identity",
+            (("toolSummary", summaries["agent_identity"]),),
             authorize,
-            _valid_send if tool == "send_message" else None,
         )
-        for tool, summary in OWNER_TOOL_SUMMARIES
-        if tool == "agent_identity" or (allow_send and tool == "send_message")
-    )
+    ]
+    if allow_send:
+        operations.append(
+            StdioMcpToolScope(
+                server,
+                f"mcp_{server.name}_send_message",
+                (("toolSummary", summaries["send_message"]),),
+                authorize,
+                _valid_send,
+            )
+        )
+    if authorize_spawn is not None:
+        operations.append(
+            StdioMcpToolScope(
+                server,
+                f"mcp_{server.name}_{OWNER_SPAWN_TOOL}",
+                (("toolSummary", summaries[OWNER_SPAWN_TOOL]),),
+                authorize_spawn,
+                _valid_spawn,
+            )
+        )
+    return tuple(operations)
 
 
 def _valid_send(arguments: dict[str, object]) -> bool:
     try:
         _ = parse_owner_send(arguments)
+    except ValueError:
+        return False
+    return True
+
+
+def _valid_spawn(arguments: dict[str, object]) -> bool:
+    try:
+        _ = parse_owner_spawn(arguments)
     except ValueError:
         return False
     return True

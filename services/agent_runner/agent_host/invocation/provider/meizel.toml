@@ -12,5 +12,5 @@ exports = ["agy_background_record.py", "agy_mcp_sdk.py", "agy_mcp_workspace.py",
 "tests" = ["agy_background_record.py", "agy_mcp_sdk.py", "agy_record.py", "claude_record.py", "codex_record.py", "owner_turn.py"]
 
 [roots]
-"owner_sdk_mcp.py" = { kinds = ["environ"], why = "a managed provider child receives the existing local SDK endpoint from the parent Owner launcher" }
+"owner_sdk_mcp.py" = { kinds = ["argv", "environ"], why = "a managed provider child receives the existing SDK endpoint and specific tool scopes from its Owner launcher" }
 "agy_mcp_workspace.py" = { kinds = ["argv", "environ"], why = "stdio entry receives the fixed tool names and owner SDK address from the ACP session descriptor" }

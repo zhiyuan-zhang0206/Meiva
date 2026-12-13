@@ -48,7 +48,13 @@ from .agy_background_record import AgyBackgroundRecord, prove_agy_background_rep
 from .agy_mcp_workspace import PinnedWorkspaceRead
 from .agy_record import AgyOwnerRecordError, AgyTerminalReason
 from .codex_record import CodexOwnerRecordError, CodexRecordFloor, capture_codex_record_floor
-from .owner_sdk_mcp import OWNER_MCP_MODULE, OWNER_MCP_SERVER_NAME, OWNER_TOOL_SUMMARIES
+from .owner_sdk_mcp import (
+    OWNER_MCP_MODULE,
+    OWNER_MCP_SERVER_NAME,
+    OWNER_SPAWN_ARGUMENT,
+    OWNER_SPAWN_TOOL,
+    OWNER_TOOL_SUMMARIES,
+)
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -78,6 +84,7 @@ class OwnerToolLaunch:
     register: Callable[[int | None], AbstractContextManager[None]]
     workspace_mcp: tuple[StdioMcpToolScope, ...] = ()
     owner_mcp: tuple[StdioMcpToolScope, ...] = ()
+    may_spawn: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,9 +235,12 @@ def _codex_sdk_scope(tools: OwnerToolLaunch | None) -> CodexWorkspaceSDK | None:
     return CodexWorkspaceSDK(
         OWNER_MCP_SERVER_NAME,
         OWNER_MCP_MODULE,
-        tuple(name for name, _ in OWNER_TOOL_SUMMARIES),
+        tuple(
+            name for name, _ in OWNER_TOOL_SUMMARIES if name != OWNER_SPAWN_TOOL or tools.may_spawn
+        ),
         tools.python,
         tools.socket_path,
+        (OWNER_SPAWN_ARGUMENT,) if tools.may_spawn else (),
     )
 
 

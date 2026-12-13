@@ -1,5 +1,7 @@
 import asyncio
+import json
 import os
+import sys
 from pathlib import Path
 from uuid import UUID
 
@@ -7,15 +9,18 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, TextContent, Tool
 
-from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError, SendToAgent
+from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError, SendToAgent, SpawnAgent
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 
 OWNER_MCP_SERVER_NAME = "meiva_owner"
 OWNER_MCP_MODULE = "services.agent_runner.agent_host.invocation.provider.owner_sdk_mcp"
+OWNER_SPAWN_TOOL = "spawn_agent"
+OWNER_SPAWN_ARGUMENT = "--allow-spawn"
 OWNER_TOOL_SUMMARIES = (
     ("agent_identity", "Read agent identity"),
     ("send_message", "Send agent message"),
+    (OWNER_SPAWN_TOOL, "Spawn managed agent"),
 )
 
 
@@ -42,7 +47,43 @@ def _send(client: OwnerSDKClient, arguments: object) -> str:
     return "accepted"
 
 
-async def serve_owner_sdk(client: OwnerSDKClient) -> None:
+def parse_owner_spawn(arguments: object) -> SpawnAgent:
+    allowed = {"operation_key", "prompt", "label", "display_to_user"}
+    if (
+        not is_object_dict(arguments)
+        or not isinstance(arguments.get("operation_key"), str)
+        or arguments.keys() - allowed
+    ):
+        raise ValueError("Managed birth requires its operation key and approved input fields")
+    return SpawnAgent.model_validate(arguments)
+
+
+def _spawn(client: OwnerSDKClient, arguments: object) -> str:
+    return json.dumps({"agent_id": client.spawn(parse_owner_spawn(arguments))})
+
+
+def _spawn_tool() -> Tool:
+    return Tool(
+        name=OWNER_SPAWN_TOOL,
+        description=_description(
+            OWNER_SPAWN_TOOL,
+            "Create a local child with the approved profile. Reuse the operation key after an uncertain result.",
+        ),
+        input_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["operation_key"],
+            "properties": {
+                "operation_key": {"type": "string"},
+                "prompt": {"type": "string"},
+                "label": {"type": "string"},
+                "display_to_user": {"type": "boolean"},
+            },
+        },
+    )
+
+
+async def serve_owner_sdk(client: OwnerSDKClient, *, allow_spawn: bool = False) -> None:
     async def list_tools(_context: object, _params: object) -> ListToolsResult:
         return ListToolsResult(
             tools=[
@@ -73,6 +114,7 @@ async def serve_owner_sdk(client: OwnerSDKClient) -> None:
                         },
                     },
                 ),
+                *([_spawn_tool()] if allow_spawn else []),
             ]
         )
 
@@ -83,6 +125,8 @@ async def serve_owner_sdk(client: OwnerSDKClient) -> None:
                     content = (await asyncio.to_thread(client.identity)).model_dump_json()
                 case "send_message":
                     content = await asyncio.to_thread(_send, client, params.arguments)
+                case "spawn_agent" if allow_spawn:
+                    content = await asyncio.to_thread(_spawn, client, params.arguments)
                 case _:
                     return _denied()
         except (OwnerSDKError, ValueError):
@@ -102,4 +146,11 @@ def _denied() -> CallToolResult:
 
 
 if __name__ == "__main__":
-    asyncio.run(serve_owner_sdk(OwnerSDKClient(Path(os.environ[OWNER_SDK_SOCKET_ENV]))))
+    options = sys.argv[1:]
+    if options not in ([], [OWNER_SPAWN_ARGUMENT]):
+        raise ValueError("Invalid Owner SDK tools launch options")
+    asyncio.run(
+        serve_owner_sdk(
+            OwnerSDKClient(Path(os.environ[OWNER_SDK_SOCKET_ENV])), allow_spawn=bool(options)
+        )
+    )
