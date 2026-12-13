@@ -1,0 +1,324 @@
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from sqlite3 import IntegrityError
+from threading import Lock
+from uuid import UUID, uuid5
+
+import pytest
+
+from base.agents.inbox.owner_write import (
+    DeliveryReceipt,
+    InboundRequest,
+    NotCurrentOwnerError,
+    OperationKey,
+    OriginPrincipal,
+)
+from base.agents.runtime_events.owner_provider_writer import (
+    acquire_provider_writer,
+    holds_provider_writer,
+    provider_writer_pending,
+    release_provider_writer,
+)
+from base.cluster.authority.peer_contract.membership_store import MembershipLog
+from base.cluster.authority.peer_contract.tests.signing import (
+    AGENT,
+    CLUSTER,
+    KEYS,
+    OTHER_AGENT,
+    public_key,
+    signed_membership,
+    signed_origin,
+    verify_document,
+)
+from base.host.boundary.untyped import object_of
+from services.agent_runner.agent_host.invocation.external.owner_turn_interruption import (
+    AgyTurnInterruption,
+    interrupt_unknown_agy_turn,
+)
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerTurnFailure,
+    OwnerTurnInput,
+    OwnerTurnResult,
+    OwnerTurnStatus,
+)
+
+_LEGACY_TURNS = """
+CREATE TABLE owner_turns (
+    inbox_id INTEGER PRIMARY KEY REFERENCES owner_inbox (id),
+    inbox_operation_id TEXT NOT NULL UNIQUE CHECK (length(inbox_operation_id) = 64),
+    receipt_digest TEXT NOT NULL CHECK (length(receipt_digest) = 64),
+    generation INTEGER NOT NULL CHECK (generation >= 0),
+    status TEXT NOT NULL,
+    result_json TEXT,
+    publication_id INTEGER UNIQUE REFERENCES agent_publications (id),
+    publication_key BLOB UNIQUE CHECK (publication_key IS NULL OR length(publication_key) = 32),
+    failure_reason TEXT,
+    CHECK (inbox_id > 0),
+    CHECK ((publication_id IS NULL) = (publication_key IS NULL)),
+    CHECK (publication_id IS NULL OR status = 'completed'),
+    CHECK (
+        (status = 'running' AND result_json IS NULL AND failure_reason IS NULL)
+        OR (status = 'completed' AND result_json IS NOT NULL AND failure_reason IS NULL)
+        OR (status = 'failed' AND result_json IS NULL AND failure_reason IS 'not_submitted')
+        OR (
+            status = 'reconciliation_required' AND result_json IS NULL
+            AND (failure_reason IS 'execution_uncertain' OR failure_reason IS 'daemon_restart')
+        )
+    )
+) STRICT
+"""
+_SESSION = "eebee02d-7b1d-431b-b1a5-faa2aafaa102"
+_EVIDENCE = "45" * 32
+_CONFIRMED = OwnerTurnResult(
+    harness="antigravity",
+    session_id=_SESSION,
+    provider_turn_id="agy:549",
+    evidence_ref="fixture-confirmed",
+    reply_ref="fixture-confirmed",
+)
+
+
+class _Wake:
+    def wake(self, agent: UUID) -> None:
+        assert agent == AGENT
+
+
+def _now() -> datetime:
+    return datetime(2026, 12, 14, tzinfo=UTC)
+
+
+def _owner(path: Path) -> OwnerLocalWrites:
+    (path / str(AGENT)).mkdir(exist_ok=True)
+    genesis = signed_membership()
+    log = MembershipLog(
+        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    )
+    config = OwnerLocalNode(path, path / "node.db", log, "mini", False, 2, Lock())
+    return OwnerLocalWrites(config, lambda _, target: target == AGENT, _Wake())
+
+
+def _inbound(text: str) -> InboundRequest:
+    return InboundRequest(
+        AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+    )
+
+
+async def _seed(
+    path: Path, *, legacy: bool = True
+) -> tuple[OwnerLocalWrites, AgyTurnInterruption, DeliveryReceipt]:
+    writes = _owner(path)
+    writes.append_membership(signed_membership())
+    writes.activate(AGENT, (signed_origin(),))
+    if legacy:
+        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            _ = conn.execute(_LEGACY_TURNS)
+
+    first = writes.accept(_inbound("establish resident")).receipt
+    writer = uuid5(AGENT, first.inbox_operation_id)
+    second = writes.accept(_inbound("submission whose outcome is unknown")).receipt
+
+    async def execute(turn: OwnerTurnInput) -> OwnerTurnResult:
+        if turn.inbound.receipt == first:
+            with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+                acquire_provider_writer(conn, writer=writer, generation=0)
+            return _CONFIRMED
+        assert turn.inbound.receipt == second
+        assert turn.previous == _CONFIRMED
+        raise RuntimeError("connection lost after submission")
+
+    turns = OwnerTurnExecutor(writes, execute, _now)
+    assert (await turns.run_next(AGENT)) is not None
+    pending = await turns.run_next(AGENT)
+    assert pending and pending.failure_reason is OwnerTurnFailure.EXECUTION_UNCERTAIN
+    request = AgyTurnInterruption(
+        agent=AGENT,
+        generation=0,
+        writer=writer,
+        writer_inbox_id=first.inbox_id,
+        session_id=_SESSION,
+        inbox_id=second.inbox_id,
+        operation_id=second.inbox_operation_id,
+        receipt_digest=second.digest,
+        operator=f"operator:{CLUSTER}",
+        decision="interrupt_without_replay",
+        decided_at=_now(),
+        isolation_sha256=_EVIDENCE,
+    )
+    return writes, request, second
+
+
+def _verify_isolation(interruption: AgyTurnInterruption) -> str:
+    assert interruption.isolation_sha256 == _EVIDENCE
+    return _EVIDENCE
+
+
+@pytest.mark.parametrize("legacy", [True, False], ids=["legacy-journal", "new-journal"])
+async def test_offline_interruption_preserves_receipt_and_resumes_only_new_input(
+    tmp_path: Path, legacy: bool
+) -> None:
+    writes, request, previous_receipt = await _seed(tmp_path, legacy=legacy)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("CREATE INDEX turn_status_lookup ON owner_turns(status)")
+        _ = conn.execute("""
+            CREATE TRIGGER preserve_completed_turn BEFORE UPDATE ON owner_turns
+            WHEN OLD.status = 'completed' BEGIN SELECT RAISE(ABORT, 'completed turn is sealed'); END
+        """)
+        _ = conn.execute("""
+            CREATE TABLE owner_turn_cancel_requests (
+                inbox_id INTEGER PRIMARY KEY REFERENCES owner_turns(inbox_id)
+            ) STRICT
+        """)
+        _ = conn.execute("INSERT INTO owner_turn_cancel_requests VALUES (?)", (request.inbox_id,))
+        if legacy:
+            with pytest.raises(IntegrityError, match="CHECK"):
+                _ = conn.execute(
+                    """
+                    UPDATE owner_turns SET status='failed', failure_reason='interrupted'
+                    WHERE inbox_id=?
+                """,
+                    (request.inbox_id,),
+                )
+    resumed = writes.accept(_inbound("a distinct message")).receipt
+    sent: list[OwnerTurnInput] = []
+
+    async def execute(turn: OwnerTurnInput) -> OwnerTurnResult:
+        sent.append(turn)
+        return _CONFIRMED.model_copy(update={"reply_ref": None, "provider_turn_id": "agy:999"})
+
+    before = OwnerTurnExecutor(writes, execute, _now)
+    assert await before.run_next(AGENT) is None
+    settled = interrupt_unknown_agy_turn(writes, request, verify_isolation=_verify_isolation)
+    assert settled.status is OwnerTurnStatus.FAILED
+    assert settled.failure_reason is OwnerTurnFailure.INTERRUPTED and settled.cancel_requested
+    assert settled.result is None and settled.publication_id is None
+    assert settled.matches(previous_receipt)
+    with pytest.raises(ValueError, match="latest unresolved"):
+        _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=_verify_isolation)
+
+    reopened = _owner(tmp_path)
+    _assert_reopened_journal(reopened)
+    assert (
+        reopened.accept(_inbound("submission whose outcome is unknown")).receipt == previous_receipt
+    )
+    cold = OwnerTurnExecutor(reopened, execute, _now)
+    assert cold.recover(AGENT) is None
+    assert cold.read(AGENT, request.inbox_id) == settled
+    assert (await cold.run_next(AGENT)) is not None
+    assert len(sent) == 1 and sent[0].inbound.receipt == resumed and sent[0].previous == _CONFIRMED
+    assert await cold.run_next(AGENT) is None
+
+
+def _assert_reopened_journal(writes: OwnerLocalWrites) -> None:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert not provider_writer_pending(conn)
+        assert object_of(conn.execute("PRAGMA foreign_key_check").fetchall) == []
+        assert object_of(conn.execute("PRAGMA integrity_check").fetchall) == [("ok",)]
+        assert object_of(
+            conn.execute("""
+            SELECT name FROM sqlite_schema
+            WHERE name IN ('turn_status_lookup', 'preserve_completed_turn') ORDER BY name
+        """).fetchall
+        ) == [("preserve_completed_turn",), ("turn_status_lookup",)]
+        assert object_of(conn.execute("SELECT count(*) FROM agent_publications").fetchone) == (1,)
+
+
+@pytest.mark.parametrize(
+    ("update", "error"),
+    [
+        ({"generation": 1}, "writable Owner generation"),
+        ({"writer": OTHER_AGENT}, "writer and confirmed session"),
+        ({"writer_inbox_id": 2}, "writer and confirmed session"),
+        ({"session_id": "different-session"}, "writer and confirmed session"),
+        ({"receipt_digest": "fe" * 32}, "latest unresolved"),
+        ({"operation_id": "fe" * 32}, "latest unresolved"),
+        ({"inbox_id": 1}, "latest unresolved"),
+        ({"operator": "operator:different"}, "cluster's operator"),
+    ],
+)
+async def test_interruption_rejects_wrong_scope(
+    tmp_path: Path, update: dict[str, object], error: str
+) -> None:
+    writes, request, _ = await _seed(tmp_path)
+    wrong = AgyTurnInterruption.model_validate(request.model_dump() | update)
+    with pytest.raises(ValueError, match=error):
+        _ = interrupt_unknown_agy_turn(writes, wrong, verify_isolation=_verify_isolation)
+    with pytest.raises(NotCurrentOwnerError):
+        _ = interrupt_unknown_agy_turn(
+            writes,
+            request.model_copy(update={"agent": OTHER_AGENT}),
+            verify_isolation=_verify_isolation,
+        )
+    _assert_original(writes, request)
+
+
+def _assert_original(writes: OwnerLocalWrites, request: AgyTurnInterruption) -> None:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert holds_provider_writer(conn, writer=request.writer, generation=0)
+        assert object_of(
+            conn.execute(
+                """
+            SELECT status,failure_reason FROM owner_turns WHERE inbox_id=?
+        """,
+                (request.inbox_id,),
+            ).fetchone
+        ) == ("reconciliation_required", "execution_uncertain")
+        assert object_of(
+            conn.execute("""
+            SELECT sql FROM sqlite_schema WHERE name='owner_turns'
+        """).fetchone
+        ) == (_LEGACY_TURNS.lstrip(),)
+
+
+async def test_writer_isolation_and_background_are_required(tmp_path: Path) -> None:
+    writes, request, _ = await _seed(tmp_path)
+    with pytest.raises(ValueError, match="isolation evidence"):
+        _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=lambda _: "00" * 32)
+    _assert_original(writes, request)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        release_provider_writer(conn, writer=request.writer, generation=0)
+        acquire_provider_writer(conn, writer=OTHER_AGENT, generation=0)
+    with pytest.raises(ValueError, match="exact reserved writer"):
+        _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=_verify_isolation)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        release_provider_writer(conn, writer=OTHER_AGENT, generation=0)
+        acquire_provider_writer(conn, writer=request.writer, generation=0)
+        _ = conn.execute("CREATE TABLE owner_agy_background_uncertain (unconfirmed INTEGER)")
+        _ = conn.execute("INSERT INTO owner_agy_background_uncertain VALUES (1)")
+    with pytest.raises(ValueError, match="unconfirmed background"):
+        _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=_verify_isolation)
+    _assert_original(writes, request)
+
+
+async def test_interruption_rolls_back_settlement_and_schema_on_release_failure(
+    tmp_path: Path,
+) -> None:
+    writes, request, _ = await _seed(tmp_path)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("""
+            CREATE TRIGGER block_provider_release BEFORE DELETE ON owner_provider_writer
+            BEGIN SELECT RAISE(ABORT, 'fixture blocks release'); END
+        """)
+    with pytest.raises(IntegrityError, match="blocks release"):
+        _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=_verify_isolation)
+    _assert_original(writes, request)
+
+
+async def test_concurrent_maintenance_settles_once(tmp_path: Path) -> None:
+    writes, request, _ = await _seed(tmp_path)
+    other = replace(writes, node=replace(writes.node, commit_gate=Lock()))
+
+    def interrupt(owner: OwnerLocalWrites) -> OwnerTurnStatus | None:
+        try:
+            return interrupt_unknown_agy_turn(
+                owner, request, verify_isolation=_verify_isolation
+            ).status
+        except ValueError as error:
+            assert "latest unresolved" in str(error)
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(interrupt, (writes, other))).count(OwnerTurnStatus.FAILED) == 1

@@ -27,6 +27,7 @@ class OwnerTurnStatus(StrEnum):
 
 class OwnerTurnFailure(StrEnum):
     NOT_SUBMITTED = "not_submitted"
+    INTERRUPTED = "interrupted"
     EXECUTION_UNCERTAIN = "execution_uncertain"
     DAEMON_RESTART = "daemon_restart"
 

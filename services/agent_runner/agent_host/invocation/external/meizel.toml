@@ -1,4 +1,4 @@
-exports = ["owner_agy_background.py", "owner_harness.py"]
+exports = ["owner_agy_background.py", "owner_harness.py", "owner_turn_interruption.py"]
 
 [uses]
 "owner_agy_background.py" = ["reply.py"]

@@ -4,7 +4,7 @@ from hashlib import sha256
 from sqlite3 import Connection
 
 from base.agents.inbox.sqlite_store import OwnerInboundFact
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnFailure,
     OwnerTurnRecord,
@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS owner_turns (
     CHECK (
         (status = 'running' AND result_json IS NULL AND failure_reason IS NULL)
         OR (status = 'completed' AND result_json IS NOT NULL AND failure_reason IS NULL)
-        OR (status = 'failed' AND result_json IS NULL AND failure_reason IS 'not_submitted')
+        OR (status = 'failed' AND result_json IS NULL
+            AND (failure_reason IS 'not_submitted' OR failure_reason IS 'interrupted'))
         OR (
             status = 'reconciliation_required' AND result_json IS NULL
             AND (failure_reason IS 'execution_uncertain' OR failure_reason IS 'daemon_restart')
@@ -37,6 +38,16 @@ CREATE TABLE IF NOT EXISTS owner_turns (
     )
 ) STRICT
 """
+_PRE_INTERRUPTION_SCHEMA = _SCHEMA.replace(
+    "OR (status = 'failed' AND result_json IS NULL\n"
+    "            AND (failure_reason IS 'not_submitted' OR failure_reason IS 'interrupted'))",
+    "OR (status = 'failed' AND result_json IS NULL AND failure_reason IS 'not_submitted')",
+    1,
+)
+_COLUMNS = (
+    "inbox_id, inbox_operation_id, receipt_digest, generation, status, "
+    "result_json, publication_id, publication_key, failure_reason"
+)
 _SELECT = (
     "SELECT inbox_id, inbox_operation_id, receipt_digest, generation, status, "
     "result_json, publication_id, failure_reason FROM owner_turns"
@@ -82,6 +93,68 @@ def read_directory_activity(conn: Connection) -> tuple[int, datetime] | None:
 
 def ensure_turn_schema(conn: Connection) -> None:
     _ = conn.execute(_SCHEMA)
+
+
+def upgrade_turn_schema_for_interruption(conn: Connection) -> None:
+    if not conn.in_transaction:
+        raise ValueError("turn journal upgrade requires an Owner write transaction")
+    actual = object_of(
+        conn.execute(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'owner_turns'"
+        ).fetchone
+    )
+    match actual:
+        case (str() as sql,):
+            schema = sql.strip().replace(
+                'CREATE TABLE "owner_turns"', "CREATE TABLE owner_turns", 1
+            )
+        case _:
+            raise ValueError("turn journal does not have a valid table definition")
+    if schema == _stored_turn_schema(_SCHEMA):
+        return
+    if schema != _stored_turn_schema(_PRE_INTERRUPTION_SCHEMA):
+        raise ValueError("turn journal does not match the supported legacy schema")
+    if object_of(conn.execute("PRAGMA foreign_keys").fetchone) != (0,):
+        raise ValueError("turn journal upgrade requires the offline Owner connection")
+    _rebuild_turn_journal(conn)
+    if object_of(conn.execute("PRAGMA foreign_key_check").fetchone) is not None or object_of(
+        conn.execute("PRAGMA integrity_check").fetchall
+    ) != [("ok",)]:
+        raise ValueError("turn journal upgrade failed SQLite integrity checks")
+
+
+def _stored_turn_schema(statement: str) -> str:
+    return statement.strip().replace("IF NOT EXISTS owner_turns", "owner_turns", 1)
+
+
+def _rebuild_turn_journal(conn: Connection) -> None:
+    objects = object_sequence(
+        conn.execute(
+            "SELECT sql FROM sqlite_schema WHERE tbl_name = 'owner_turns' "
+            "AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name"
+        ).fetchall()
+    )
+    _ = conn.execute(_SCHEMA.replace("IF NOT EXISTS owner_turns", "owner_turns_upgrade", 1))
+    _ = conn.execute(
+        f"INSERT INTO owner_turns_upgrade ({_COLUMNS}) SELECT {_COLUMNS} FROM owner_turns"  # noqa: S608
+    )
+    if (
+        object_of(
+            conn.execute(
+                f"SELECT {_COLUMNS} FROM owner_turns EXCEPT SELECT {_COLUMNS} FROM owner_turns_upgrade"  # noqa: S608
+            ).fetchone
+        )
+        is not None
+    ):
+        raise ValueError("turn journal upgrade changed existing turn rows")
+    _ = conn.execute("DROP TABLE owner_turns")
+    _ = conn.execute("ALTER TABLE owner_turns_upgrade RENAME TO owner_turns")
+    for row in objects:
+        match row:
+            case (str() as sql,):
+                _ = conn.execute(sql)
+            case _:
+                raise ValueError("turn journal has an invalid schema object")
 
 
 def has_turn_schema(conn: Connection) -> bool:

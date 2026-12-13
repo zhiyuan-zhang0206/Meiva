@@ -745,3 +745,20 @@ covers a provider that exits before its descendants can be observed, even
 when no foreground turn is running. The resident does not open another
 provider transport after that loss of custody. Source handoff remains
 fenced until isolation is independently established.
+
+Offline maintenance can close the latest unresolved Antigravity turn when the
+operator accepts that the provider outcome and its effects may remain unknown.
+Keep the previous Owner and provider stopped under exclusive local custody.
+Retain a verified backup of the Agent database and pin the operator decision
+and isolation evidence in the maintenance audit. Have the isolation verifier
+recheck the old process and writer scope while exclusive custody is held.
+
+The internal `interrupt_unknown_agy_turn` function requires the exact current
+Agent generation, inbox operation and receipt, writer reservation, and previously
+confirmed Antigravity session. Unconfirmed background work blocks this action.
+The function upgrades a legacy turn journal in the selected Agent database as
+needed, verifies SQLite integrity, and records `failed / interrupted` while
+releasing that writer in the same transaction. The interruption describes the
+Owner-side execution and preserves the provider record and original inbox
+receipt. The next input uses the usual previous completed session and inbox
+cursor. Reusing the original operation key still returns its original receipt.
