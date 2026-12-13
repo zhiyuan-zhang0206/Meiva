@@ -74,7 +74,7 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const canSend = available && row?.capabilities.submit === true && journal !== null &&
     sendIssue !== "sendJournalUnavailable";
   const latest = entries.at(-1);
-  const status = active ?? latest;
+  const status = active ?? (latest?.status === "completed" ? undefined : latest);
 
   async function submit(content: string, files: string[], _composerKey: string, quote?: unknown) {
     if (!row || !canSend || files.length !== 0 || quote !== undefined) return false;
@@ -129,7 +129,7 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     status: (
       <>
         {timeline.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("timelineUnavailable")}</p>}
-        {(status !== undefined || sendIssue != null || target?.isError === true) && (
+        {(status !== undefined || latest?.reply_unavailable === true || sendIssue != null || target?.isError === true) && (
           <div className="px-4 py-1 text-sm text-muted-foreground">
             {status && <p role="status">{t(status.status === "reconciliation_required" && requested ? "stopNeedsReview" :
               requested ? "stopRequested" : `status.${status.status}`)}</p>}
