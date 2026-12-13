@@ -122,6 +122,7 @@ def test_codex_reply_proof_pins_native_input_turn_and_prefix(tmp_path: Path) -> 
         "wrong_client_id",
         "missing_final",
         "duplicate_final",
+        "final_before_input",
         "missing_mirror",
         "duplicate_mirror",
         "unrelated_assistant_row",
@@ -170,6 +171,8 @@ def _empty_completion_rows(fault: str | None) -> list[dict[str, object]]:
     _, start, *_, user_input, _, _ = _messages()
     final = _empty_final_item(fault)
     mirror = _empty_final_mirror(fault)
+    if fault == "final_before_input":
+        return [start, final, mirror, user_input, _empty_completion_stop(fault)]
     rows = [start, user_input]
     if fault != "missing_final":
         rows.append(final)

@@ -303,6 +303,8 @@ def _observe(turn: _Turn, row: RecordRow, anchor: CodexInputReceipt) -> bool:
         if isinstance(native_turn, str) and native_turn:
             return _foreign_event(turn, row, native_turn, anchor.turn_id)
     if turn.started and kind == "response_item":
+        if row.offset == turn.empty_final_mirror:
+            return turn.input_seen
         return _observe_response(turn, row, payload, anchor.turn_id)
     if not turn.started or turn.successor_cut is not None:
         return True
@@ -370,7 +372,7 @@ def _observe_response(
         entries = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
         return not any(isinstance(entry, (Anomaly, Notice)) for entry in entries)
     if kind == "agent_message" or (kind == "message" and role == "assistant"):
-        turn.unattributed_output |= row.offset != turn.empty_final_mirror
+        turn.unattributed_output = True
         return True
     return kind in ("reasoning", "configuration_update", "additional_tools")
 
