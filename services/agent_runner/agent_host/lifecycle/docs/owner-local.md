@@ -393,6 +393,20 @@ response reuses the committed inbox receipt. Machine rounds use the original
 node's schedule principal. Other owner SDK operations use their own caller
 authorization.
 
+For a machine schedule that sends to a remote owner, both nodes must configure
+the same operator-signed `machine_schedule_peer_grants` entry alongside their
+enrolled peer configuration. The grant binds the original node and schedule,
+reviewed script SHA-256, target UUID and exact destination node and ownership
+generation. The source reserves the call in its machine SQLite database before
+its first signed peer submission. The SDK returns success only after verifying
+the signed receipt of the destination inbox transaction.
+
+When the first submission has an uncertain result, subsequent attempts and
+owner restart use the signed receipt lookup action. An absent receipt keeps
+the effect unresolved and holds the occurrence. The lookup never inserts an
+inbox message or reruns the Python script. A different target placement needs
+a newly approved route and leaves the original ambiguous occurrence held.
+
 An imported external session starts from a provider binding selected in the
 Agent's own SQLite database during offline conversion. The host verifies the
 committed Agent placement and the selected record's sealed bytes at the

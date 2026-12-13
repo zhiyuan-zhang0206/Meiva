@@ -9,15 +9,13 @@ from base.agents.inbox.owner_write import (
     PrincipalNotAuthorizedError,
     StaleOwnerRouteError,
     UnprovenFutureRouteError,
+    machine_schedule_principal,
 )
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
 from base.daemon.schedules.occurrence import OccurrenceKey
 from base.daemon.schedules.owner_definition import ScheduleWake
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
-from services.agent_runner.agent_host.invocation.owner_local import (
-    OwnerLocalWrites,
-    machine_schedule_principal,
-)
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.wake.schedule_manager.owner_local import OwnerScheduleConfigurationError
 
 _REFUSED = (

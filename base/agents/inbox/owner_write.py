@@ -66,6 +66,10 @@ class OperationKey:
         _ = _token("operation key", self.value)
 
 
+def machine_schedule_principal(node: str) -> OriginPrincipal:
+    return OriginPrincipal(f"machine-schedule:{node}")
+
+
 @dataclass(frozen=True, slots=True)
 class InboundRequest:
     agent: uuid.UUID

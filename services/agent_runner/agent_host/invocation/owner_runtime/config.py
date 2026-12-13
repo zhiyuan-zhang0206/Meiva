@@ -190,6 +190,7 @@ class NodeConfig(StrictJSON):
     local_token_file: Path
     peer: PeerConfig | None = None
     machine_schedules: MachineSchedulesConfig | None = None
+    machine_schedule_peer_grants: list[SignedDocument] = Field(default_factory=list)
     legacy_aliases: LegacyAliasConfig | None = None
     enable_sdk: bool = False
     poll_s: PositiveSeconds = 1.0
@@ -226,9 +227,16 @@ class NodeConfig(StrictJSON):
         targets = self.approved_schedule_targets()
         if targets and self.legacy_aliases is None:
             raise ValueError("schedule message targets require verified legacy aliases")
+        if self.machine_schedule_peer_grants and self.peer is None:
+            raise ValueError("machine schedule peer grants require the authenticated peer listener")
         local = {entry.agent for entry in self.agents}
-        if any(target.agent not in local for target in targets):
-            raise ValueError("schedule message targets require a configured local Agent")
+        if any(
+            item.agent not in local
+            for profile in self.agents
+            for entries in profile.schedule_message_targets.values()
+            for item in entries
+        ):
+            raise ValueError("Agent schedule message targets require a configured local Agent")
 
     def history_receipts(self) -> dict[UUID, str]:
         return {

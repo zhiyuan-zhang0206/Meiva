@@ -1,7 +1,7 @@
 import asyncio
 import os
 import stat
-from collections.abc import AsyncGenerator, Generator, Iterator, Mapping
+from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import partial
@@ -49,6 +49,7 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
 )
 
 _REQUEST_TIMEOUT = 3.0
+type MachineScheduleSender = Callable[[OccurrenceKey, UUID, str, int, str], bool]
 
 
 class _UnverifiedCallerError(PermissionError): ...
@@ -91,6 +92,7 @@ class OwnerSDKServer:
         writes: OwnerLocalWrites,
         delivery: AgentMessageDelivery | None,
         aliases: LegacyAgentAliases | None = None,
+        machine_sender: MachineScheduleSender | None = None,
     ) -> None:
         self.path = path
         self.interpreter = interpreter
@@ -98,6 +100,7 @@ class OwnerSDKServer:
         self._writes = writes
         self._delivery = delivery
         self._aliases = aliases
+        self._machine_sender = machine_sender
         self._launched: dict[int, _Launch | ScheduleProcess] = {}
 
     def tools(self, turn: OwnerTurnInput, config: OwnerHarnessConfig) -> OwnerToolLaunch:
@@ -225,6 +228,15 @@ class OwnerSDKServer:
             if reserved[0] != target or reserved[1] not in {None, content_digest}:
                 raise OperationKeyConflictError("schedule call ordinal identifies another effect")
             launch.calls[call] = (target, content_digest)
+        birth_digest = body_digest(
+            canonical_json({"pid": peer.pid, "type": birth[1], "birth": str(birth[2])})
+        )
+        if isinstance(launch.owner, str) and self._machine_sender is not None:
+            delivered = self._machine_sender(
+                launch.slot, target, birth_digest, request.ordinal, request.content
+            )
+            if delivered:
+                return SendAccepted()
         key_digest = body_digest(
             canonical_json(
                 {

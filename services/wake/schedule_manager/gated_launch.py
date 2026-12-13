@@ -260,6 +260,7 @@ def _await_gated_child_and_settle(
     timeout_s: float,
     process_control: ProcessControl,
     identity_control: ProcessIdentityControl,
+    effects_resolved: Callable[[], bool] | None,
 ) -> GatedChildSettlement:
     timed_out = False
     returncode: int | None = None
@@ -279,6 +280,7 @@ def _await_gated_child_and_settle(
         and returncode is not None
         and returncode
         == _read_outcome_exit_code(handle.outcome_path, expected_run_id=handle.run_claim.run_id)
+        and (effects_resolved is None or effects_resolved())
     )
     trans_res = settle_occurrence(
         store,
@@ -303,6 +305,7 @@ def dispatch_gated_occurrence[Owner: UUID | str](
     wait_timeout_s: float,
     identity_control: ProcessIdentityControl = SYSTEM_PROCESS_IDENTITY_CONTROL,
     before_gate_release: Callable[[GatedChildHandle], None] | None = None,
+    effects_resolved: Callable[[], bool] | None = None,
 ) -> GatedOccurrenceDispatchResult:
     claim_res, handle = host.start_occurrence(
         request.owner,
@@ -327,6 +330,7 @@ def dispatch_gated_occurrence[Owner: UUID | str](
         timeout_s=wait_timeout_s,
         process_control=process_control,
         identity_control=identity_control,
+        effects_resolved=effects_resolved,
     )
     return GatedOccurrenceDispatchResult(
         launched=True,

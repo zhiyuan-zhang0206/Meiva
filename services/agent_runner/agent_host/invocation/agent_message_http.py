@@ -124,10 +124,19 @@ class AgentMessagePeerExchange:
         return _decode(bytes(raw))
 
 
-def agent_message_peer_route(delivery: AgentMessageDelivery) -> RouteHandler:
+def agent_message_peer_route(
+    delivery: AgentMessageDelivery,
+    *,
+    additional_receiver: Callable[[AgentMessagePacket], AgentMessagePacket] | None = None,
+    additional_actions: frozenset[str] = frozenset(),
+) -> RouteHandler:
     async def handler(raw: bytes) -> tuple[int, bytes, str]:
         try:
-            reply = await asyncio.to_thread(delivery.receive, _decode(raw))
+            packet = _decode(raw)
+            receive = delivery.receive
+            if packet.envelope.action in additional_actions and additional_receiver is not None:
+                receive = additional_receiver
+            reply = await asyncio.to_thread(receive, packet)
             return 200, _encode(reply), _JSON
         except OperationKeyConflictError:
             return 409, b'{"error":"agent message operation key conflict"}', _JSON
@@ -140,6 +149,7 @@ def agent_message_peer_route(delivery: AgentMessageDelivery) -> RouteHandler:
             NotCurrentOwnerError,
             StaleOwnerRouteError,
             UnprovenFutureRouteError,
+            ConnectionError,
         ):
             return 503, b'{"error":"agent message owner unavailable"}', _JSON
 

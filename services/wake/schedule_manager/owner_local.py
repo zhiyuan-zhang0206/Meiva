@@ -68,6 +68,7 @@ class OwnerScheduleRunner[Owner: UUID | str]:
     process_control: ProcessControl
     permit_script: Callable[[Owner, int, str], bool]
     send_wake: Callable[[Owner, OccurrenceKey, ScheduleWake], bool] | None = None
+    effects_resolved: Callable[[OccurrenceKey], bool] | None = None
     register_script: (
         Callable[[Owner, OccurrenceKey, int, int], AbstractContextManager[None]] | None
     ) = None
@@ -167,6 +168,9 @@ class OwnerScheduleRunner[Owner: UUID | str]:
                 process_control=self.process_control,
                 wait_timeout_s=float(definition.timeout_seconds),
                 before_gate_release=materialize,
+                effects_resolved=None
+                if self.effects_resolved is None
+                else lambda: self._effects_clear(key),
             )
         _ = self._admit_or_advance(owner, definition, key, self.now())
         return dispatched
@@ -217,6 +221,8 @@ class OwnerScheduleRunner[Owner: UUID | str]:
     def _recover(
         self, owner: Owner, definition: OwnerScheduleDefinition, existing: OccurrenceRecord
     ) -> None:
+        if not self._effects_clear(existing.key):
+            return
         state_dir, run_id = self._run_location(owner, existing.key, existing.owner_generation)
         if not read_outcome_ok(state_dir / "outcome.json", expected_run_id=run_id):
             return
@@ -237,6 +243,9 @@ class OwnerScheduleRunner[Owner: UUID | str]:
             known_completed=True,
         )
         _ = self._admit_or_advance(owner, definition, existing.key, self.now())
+
+    def _effects_clear(self, key: OccurrenceKey) -> bool:
+        return self.effects_resolved is None or self.effects_resolved(key)
 
     def _run_location(self, owner: Owner, key: OccurrenceKey, generation: int) -> tuple[Path, int]:
         identity = f"{owner}:{key.schedule_id}:{key.nominal_fire_at_iso}:{generation}"

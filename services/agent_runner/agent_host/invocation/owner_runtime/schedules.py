@@ -28,6 +28,7 @@ from .config import (
     read_schedule_secret_env,
     require_external_directory,
 )
+from .machine_peer import MachineSchedulePeer
 from .machine_schedules import MachineScheduleHost
 from .owner_sdk import OwnerSDKServer
 from .schedule_wakes import ScheduleWakeDelivery
@@ -55,6 +56,7 @@ def start_schedule_tasks(
     *,
     delivery: AgentMessageDelivery | None,
     sdk: OwnerSDKServer | None,
+    machine_peer: MachineSchedulePeer | None,
 ) -> None:
     wake_delivery = ScheduleWakeDelivery(writes, delivery)
     environment = dict(launch.environment)
@@ -67,7 +69,7 @@ def start_schedule_tasks(
     }
     if config.machine_schedules is not None:
         machine, workspace = _machine_runner(
-            wake_delivery, config.machine_schedules, launch, now, sdk=sdk
+            wake_delivery, config.machine_schedules, launch, now, sdk=sdk, machine_peer=machine_peer
         )
         _ = tasks.create_task(_run_schedules(machine, config.node, workspace, stop, config.poll_s))
     if not enabled:
@@ -99,6 +101,7 @@ def _machine_runner(
     now: Callable[[], datetime],
     *,
     sdk: OwnerSDKServer | None,
+    machine_peer: MachineSchedulePeer | None,
 ) -> tuple[OwnerScheduleRunner[str], Path]:
     host = MachineScheduleHost(wake_delivery.writes.node)
     key = Ed25519PrivateKey.from_private_bytes(
@@ -132,6 +135,9 @@ def _machine_runner(
         permit_script=permit,
         send_wake=wake_delivery.machine,
         resolve_secrets=resolve,
+        effects_resolved=None
+        if machine_peer is None
+        else lambda slot: not machine_peer.has_pending(slot),
         register_script=_schedule_registration(
             sdk, {wake_delivery.writes.node.local_node: config.schedule_message_targets}
         ),

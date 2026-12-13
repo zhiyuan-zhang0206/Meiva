@@ -16,6 +16,7 @@ from base.agents.inbox.owner_write import (
     Insert,
     NotCurrentOwnerError,
     OperationKey,
+    OperationKeyConflictError,
     OriginPrincipal,
     OwnerFacts,
     OwnerWake,
@@ -23,6 +24,8 @@ from base.agents.inbox.owner_write import (
     StaleOwnerRouteError,
     UnprovenFutureRouteError,
     decide_inbound,
+    machine_schedule_principal,
+    request_digest,
     require_inbound_authority,
 )
 from base.agents.inbox.sqlite_store import insert_inbound, install_inbox_schema, read_receipt
@@ -112,10 +115,6 @@ from .owner_outbox import (
     record_attempt,
     settle_attempt,
 )
-
-
-def machine_schedule_principal(node: str) -> OriginPrincipal:
-    return OriginPrincipal(f"machine-schedule:{node}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -464,6 +463,28 @@ class OwnerLocalWrites:
 
     def accept(self, request: InboundRequest) -> DeliveryResult:
         with self._local_agent_transaction(request.agent) as (conn, _):
+            result = self._accept(conn, request, target=request.agent)
+        self.waker.wake(request.agent)
+        return result
+
+    def peer_schedule_receipt(
+        self,
+        request: InboundRequest,
+        *,
+        commit: bool,
+        authorize: Callable[[ClusterTrust, PlacementPrefix], None],
+    ) -> DeliveryResult | None:
+        with self.local_turn_transaction(request.agent, write=commit) as (conn, state):
+            authorize(self._read_trust(), state.placement)
+            if not commit:
+                receipt = read_receipt(
+                    conn, request.agent, request.principal, request.operation_key
+                )
+                if receipt is not None and receipt.digest != request_digest(request):
+                    raise OperationKeyConflictError(
+                        "machine schedule receipt has different content"
+                    )
+                return None if receipt is None else DeliveryResult(receipt, inserted=False)
             result = self._accept(conn, request, target=request.agent)
         self.waker.wake(request.agent)
         return result
