@@ -11,6 +11,7 @@ type RuntimeTimelineSelector = Parameters<Api["getRuntimeTimeline"]>[1];
 export type FrozenChatTimelineAdapter = (page: FrozenChatTimelinePage, options: FrozenChatTimelineOptions) => RuntimeTimelinePage;
 
 const CHAT = "/api/node/chat/agents";
+export const FROZEN_CHAT_CHANGED_MESSAGE = "Frozen Chat changed. Reload the Chat history.";
 
 interface FrozenSession {
   readonly bearer: string;
@@ -27,6 +28,12 @@ async function readSigned(transport: HttpTransport, path: string, bearer: string
     method: "GET", signal, headers: { Authorization: `Bearer ${bearer}` },
     cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
   });
+  if (response.status === 409) {
+    const issue: unknown = await response.json().catch(() => null);
+    if (typeof issue === "object" && issue !== null && "detail" in issue && issue.detail === FROZEN_CHAT_CHANGED_MESSAGE) {
+      throw new ApiError(409, FROZEN_CHAT_CHANGED_MESSAGE);
+    }
+  }
   if (!response.ok) throw new ApiError(response.status, "The node could not verify the Chat request.");
   return response.json();
 }
@@ -70,6 +77,7 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
     const current = authorized();
     row(agentId);
     const query = new URLSearchParams({ order, after_id: cursor });
+    if (current.roster.manifest_sha256 !== undefined) query.set("manifest_sha256", current.roster.manifest_sha256);
     const payload = await readSigned(transport, `${CHAT}/${agentId}/timeline?${query}`, current.bearer, signal).catch((error: unknown) => {
       if (session === current && error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         session = null;
@@ -143,6 +151,7 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
         : await fetchTimeline(agentId, direction === "forward" ? "asc" : "desc", cursor, signal);
       if (direction === "tail") current.heads.set(agentId, page.entries[0]?.id ?? "0");
       return adapt(page, { agentId, snapshotAt: current.roster.snapshot_at, direction,
+        manifestSha256: current.roster.manifest_sha256,
         headSeq: current.heads.get(agentId), afterSeq: direction === "forward" ? cursor : undefined,
         throughSeq: request.direction === "forward" ? request.throughSeq : undefined });
     },

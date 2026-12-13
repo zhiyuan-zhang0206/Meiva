@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { FrozenChatTimelineOptions, FrozenChatTimelinePage } from "../../contracts/types";
 import type { HttpTransport } from "../transport";
 
-import { createFrozenChatApi } from "./api";
+import { createFrozenChatApi, FROZEN_CHAT_CHANGED_MESSAGE } from "./api";
 
 const roster = {
   agents: [
@@ -112,6 +112,40 @@ describe("original Chat's Node API adapter", () => {
     await api.login("operator", "fixture");
     await expect(api.getRuntimeTimeline(42, { around_seq: "1" })).rejects.toMatchObject({ status: 502 });
     expect(adapt).not.toHaveBeenCalled();
+  });
+
+  it("pins every archive window to the authenticated manifest and reports its rotation", async () => {
+    const digest = "ab".repeat(32);
+    const { api, adapt, fetch, expire } = setup((path) => {
+      if (path.endsWith("agents")) return Promise.resolve(Response.json({ ...roster, manifest_sha256: digest }));
+      const query = new URL(path, "https://fixture.invalid").searchParams;
+      expect(query.get("manifest_sha256")).toBe(digest);
+      if (query.get("after_id") === "0") {
+        return Promise.resolve(Response.json({ entries: [item("9")], next_after_id: "9" }));
+      }
+      if (query.get("order") === "desc" && query.get("after_id") === "4") {
+        return Promise.resolve(Response.json({ entries: [item("3")], next_after_id: "3" }));
+      }
+      if (query.get("order") === "asc" && query.get("after_id") === "3") {
+        return Promise.resolve(Response.json({ entries: [item("4")], next_after_id: "4" }));
+      }
+      return Promise.resolve(Response.json({ detail: FROZEN_CHAT_CHANGED_MESSAGE }, { status: 409 }));
+    });
+    await api.login("operator", "fixture");
+    await expect(api.getRuntimeTimeline(42, { around_seq: "4" })).rejects.toThrow("adapter reached");
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(adapt).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ manifestSha256: digest }));
+    await expect(api.getRuntimeTimeline(42, { before_seq: "9" })).rejects.toMatchObject({ status: 409, message: FROZEN_CHAT_CHANGED_MESSAGE });
+    await expect(api.getRuntimeTimeline(42, { after_seq: "9" })).rejects.toMatchObject({ status: 409, message: FROZEN_CHAT_CHANGED_MESSAGE });
+    expect(expire).not.toHaveBeenCalled();
+    expect(await api.checkAuth()).toEqual({ authenticated: true });
+  });
+
+  it("rejects a roster with an invalid advertised manifest digest", async () => {
+    const { api, fetch } = setup(() => Promise.resolve(Response.json({ ...roster, manifest_sha256: "unverified" })));
+    await expect(api.login("operator", "fixture")).rejects.toThrow("Invalid signed Chat manifest digest");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await api.checkAuth()).toEqual({ authenticated: false });
   });
 
   it("reports denial as a session end and refuses to provide the signed roster afterward", async () => {

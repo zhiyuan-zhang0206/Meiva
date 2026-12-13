@@ -11,6 +11,7 @@ export interface FrozenChatAgent {
 export interface FrozenChatRoster {
   readonly agents: readonly FrozenChatAgent[];
   readonly snapshot_at: string;
+  readonly manifest_sha256?: string;
 }
 
 export interface FrozenChatTimelineEntry {
@@ -32,6 +33,7 @@ export interface FrozenChatTimelinePage {
 export interface FrozenChatTimelineOptions {
   readonly agentId: number;
   readonly snapshotAt: string;
+  readonly manifestSha256?: string;
   readonly direction: "tail" | "older" | "forward" | "around";
   readonly headSeq?: string;
   readonly afterSeq?: string;

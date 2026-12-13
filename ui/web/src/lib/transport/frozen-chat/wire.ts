@@ -54,7 +54,14 @@ export function readFrozenRoster(value: unknown): FrozenChatRoster {
       !date(value.snapshot_at) || !tree(value.agents)) {
     throw new Error("Invalid signed Chat roster");
   }
-  return { agents: value.agents, snapshot_at: value.snapshot_at };
+  const digest = value.manifest_sha256;
+  if (digest !== undefined && (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest))) {
+    throw new Error("Invalid signed Chat manifest digest");
+  }
+  return {
+    agents: value.agents, snapshot_at: value.snapshot_at,
+    ...(digest !== undefined ? { manifest_sha256: digest } : {}),
+  };
 }
 
 function timelineEntry(value: unknown): value is FrozenChatTimelineEntry {
