@@ -19,6 +19,7 @@ export interface LiveTurn {
   readonly inbox_id_decimal?: string;
   readonly generation: number;
   readonly status: TurnStatus;
+  readonly failure_reason?: string | null;
   readonly input: string;
   readonly input_source?: "operator" | "other";
   readonly reply: string | null;
@@ -111,6 +112,7 @@ function turn(value: unknown): value is LiveTurn {
   return record(value) && integer(value.inbox_id, 1) &&
     (value.inbox_id_decimal === undefined || value.inbox_id_decimal === String(value.inbox_id)) &&
     integer(value.generation, 0) && status(value.status) && typeof value.input === "string" &&
+    (value.failure_reason == null || typeof value.failure_reason === "string") &&
     (value.input_source === undefined || value.input_source === "operator" || value.input_source === "other") &&
     (value.reply === null || typeof value.reply === "string") &&
     (value.publication_id_decimal == null || frozenId(value.publication_id_decimal)) &&

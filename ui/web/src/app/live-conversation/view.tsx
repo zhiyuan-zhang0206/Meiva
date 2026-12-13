@@ -94,7 +94,8 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     sendIssue !== "sendJournalUnavailable";
   const latest = entries.at(-1);
   const terminal = active === null ? latest : undefined;
-  const turnIssue = terminal?.status === "failed" ? "status.failed" :
+  const turnIssue = terminal?.status === "failed" ?
+    (terminal.failure_reason === "interrupted" ? "status.interrupted" : "status.failed") :
     terminal?.status === "reconciliation_required" ?
       (terminal.cancel_requested ? "stopNeedsReview" : "status.reconciliation_required") : null;
   const stopUnconfirmed = target?.isError === true && !requested;

@@ -11,6 +11,7 @@
   "replyUnavailable": "Provider evidence for this reply is currently unavailable.",
   "status": {
     "failed": "Failed",
+    "interrupted": "Interrupted",
     "reconciliation_required": "Needs reconciliation"
   }
 }

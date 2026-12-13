@@ -80,6 +80,13 @@ it.each([
   expect((await screen.findByRole("alert")).textContent).toBe(notice);
 });
 
+it("keeps the accepted message visible when the Owner reports an interruption", async () => {
+  renderTurn({ ...initial, status: "failed", failure_reason: "interrupted", reply: null });
+  expect((await screen.findByRole("alert")).textContent).toBe("Interrupted");
+  expect(screen.getByText(initial.input)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(false);
+});
+
 it("reports when stopping leaves a turn to review", async () => {
   renderTurn({ ...initial, status: "reconciliation_required", cancel_requested: true, reply: null });
   expect((await screen.findByRole("alert")).textContent).toBe(
