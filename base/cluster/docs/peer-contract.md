@@ -105,7 +105,9 @@ against the committed prefix, when present, and reject earlier generations.
 Rows must match an advertised scope and public identifier. Public projections
 use an allowlist of fields. Schedule program text and environment bindings
 remain in the owner database. A paused machine can present its persisted
-read-only scope through its enrolled peer.
+read-only scope through its enrolled peer. Requests are bounded at 16 KiB and
+a whole signed owner response is bounded at 16 MiB. An oversized response
+makes the full query unavailable.
 
 The requesting owner gathers every active signed node twice under a single
 membership revision. Both observations must have matching scopes, rows,

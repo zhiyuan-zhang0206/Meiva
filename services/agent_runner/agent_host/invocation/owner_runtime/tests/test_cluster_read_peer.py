@@ -50,6 +50,7 @@ from services.agent_runner.agent_host.invocation.agent_message_http import Agent
 
 from ..peer.cluster_read import (
     CLUSTER_READ_PEER_PATH,
+    MAX_CLUSTER_READ_PACKET_BYTES,
     MAX_CLUSTER_READ_REQUEST_BYTES,
     ClusterReadCollector,
     cluster_read_exchange,
@@ -323,6 +324,31 @@ async def test_http_rejects_request_forgery_and_replayed_valid_reply(tmp_path: P
 
         with pytest.raises(ClusterReadError, match="this exact request"):
             _ = await replace(mini, exchange=replay, nonce=lambda: "f" * 64).collect(_QUERY)
+
+
+async def test_http_refuses_oversized_signed_reply_without_publishing(tmp_path: Path) -> None:
+    original = _air_page()
+    row = original.rows[0]
+    oversized = row.model_copy(
+        update={"values": {**row.values, "name": "x" * MAX_CLUSTER_READ_PACKET_BYTES}}
+    )
+    state = {"mini": _mini_page(), "air": original.model_copy(update={"rows": (oversized,)})}
+    async with _two_peers(tmp_path, state) as (mini, _, _):
+        with pytest.raises(ClusterReadError, match="complete cluster projection"):
+            _ = await mini.collect(_QUERY)
+        assert not (tmp_path / "mini.db").exists()
+
+        async def oversized_exchange(node: str, payload: bytes) -> bytes:
+            assert node == "air" and payload
+            return b"x" * (MAX_CLUSTER_READ_PACKET_BYTES + 1)
+
+        client_bound = replace(mini, exchange=oversized_exchange)
+        with pytest.raises(ClusterReadError, match="reply exceeds its limit"):
+            _ = await client_bound.collect(_QUERY)
+        assert not (tmp_path / "mini.db").exists()
+
+        state["air"] = original
+        assert len(await mini.collect(_QUERY)) == 2
 
 
 def test_signed_read_checks_current_membership_placement_and_public_fields() -> None:

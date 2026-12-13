@@ -30,7 +30,7 @@ from .read_floor import SQLiteReadFloor
 
 CLUSTER_READ_PEER_PATH = "/owner-local/cluster-read"
 MAX_CLUSTER_READ_REQUEST_BYTES = 16 * 1024
-MAX_CLUSTER_READ_PACKET_BYTES = 8 * 1024 * 1024
+MAX_CLUSTER_READ_PACKET_BYTES = 16 * 1024 * 1024
 
 _JSON = "application/json"
 
