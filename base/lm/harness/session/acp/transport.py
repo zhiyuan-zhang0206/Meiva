@@ -6,6 +6,7 @@ import json
 import signal
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
@@ -30,6 +31,26 @@ MAX_FRAME_BYTES = 256 * 1024 * 1024
 
 CANCEL_POLL_SECONDS = 0.02
 STDERR_TAIL_LINES = 40
+
+
+@dataclass(frozen=True, slots=True)
+class StdioMcpServer:
+    name: str
+    command: Path
+    args: tuple[str, ...] = ()
+    env: tuple[tuple[str, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.name or not self.command.is_absolute():
+            raise ValueError("ACP stdio MCP requires a name and an absolute executable path")
+
+    def as_wire(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "command": str(self.command),
+            "args": list(self.args),
+            "env": [{"name": name, "value": value} for name, value in self.env],
+        }
 
 
 class TransportClosedError(RuntimeError):
@@ -164,8 +185,13 @@ class AcpTransport:
             raise RuntimeError(f"{self._label} does not support ACP protocol version 1")
         return result
 
-    async def open_session(self, *, resume: str | None) -> str:
-        params: dict[str, object] = {"cwd": str(self._cwd), "mcpServers": []}
+    async def open_session(
+        self, *, resume: str | None, mcp_servers: tuple[StdioMcpServer, ...] = ()
+    ) -> str:
+        params: dict[str, object] = {
+            "cwd": str(self._cwd),
+            "mcpServers": [server.as_wire() for server in mcp_servers],
+        }
         if resume is not None:
             params["sessionId"] = resume
         result = await self.request("session/load" if resume else "session/new", params)

@@ -45,6 +45,7 @@ from base.lm.harness.process import (
 from base.lm.harness.session.acp.transport import (
     MAX_FRAME_BYTES,
     AcpTransport,
+    StdioMcpServer,
     StreamEndError,
 )
 from base.lm.harness.session.acp.transport import (
@@ -197,7 +198,9 @@ class AgyTransport:
                 "antigravity stderr: {}", text, agent_id=self._agent_id, harness="antigravity"
             )
 
-    async def open_session(self, *, resume: str | None) -> str:
+    async def open_session(
+        self, *, resume: str | None, mcp_servers: tuple[StdioMcpServer, ...] = ()
+    ) -> str:
         opening = self._clock.monotonic()
         try:
             initialized = await self.acp.initialize()
@@ -205,7 +208,7 @@ class AgyTransport:
             raise await self._startup_error(exc) from exc
         require_steering_version(initialized)
         initialized_at = self._clock.monotonic()
-        session_id = await self.acp.open_session(resume=resume)
+        session_id = await self.acp.open_session(resume=resume, mcp_servers=mcp_servers)
         opened_at = self._clock.monotonic()
         _ = await self.acp.request(
             "session/set_model", {"sessionId": session_id, "modelId": self._config.model}
