@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from ipaddress import ip_address
 from pathlib import Path
+from secrets import token_hex
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -18,7 +19,15 @@ from pydantic import UUID7, BaseModel, ConfigDict, Field
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.host.net.auth import bearer_header, verify_bearer_digest
-from gateway.http.frozen_chat import FrozenChatStore, frozen_chat_router
+from gateway.http.frozen_chat import (
+    FrozenChatArguments,
+    FrozenChatRelay,
+    FrozenChatStore,
+    frozen_chat_arguments,
+    frozen_chat_router,
+    load_frozen_chat,
+)
+from gateway.http.frozen_chat_peer import FrozenChatPeer
 
 
 class InboxSubmission(BaseModel):
@@ -70,6 +79,7 @@ def create_app(
     gateway_token: str,
     owner_token: str,
     frozen_chat: FrozenChatStore | None = None,
+    frozen_chat_relay: FrozenChatRelay | None = None,
 ) -> FastAPI:
     if gateway_token == owner_token or not (gateway_token and owner_token):
         raise ValueError("The Node gateway and owner must use distinct, nonempty tokens")
@@ -170,11 +180,11 @@ def create_app(
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(router)
     if frozen_chat is not None:
-        app.include_router(frozen_chat_router(frozen_chat, authenticate))
+        app.include_router(frozen_chat_router(frozen_chat, authenticate, frozen_chat_relay))
     return app
 
 
-class _Arguments(argparse.Namespace):
+class _Arguments(FrozenChatArguments):
     home: Path
     owner_url: str
     token_file: Path
@@ -183,45 +193,7 @@ class _Arguments(argparse.Namespace):
     port: int
     tls_cert_file: Path | None
     tls_key_file: Path | None
-    frozen_chat_directory: Path | None
-    frozen_chat_operator_key: str | None
-    frozen_chat_cluster: str | None
-    frozen_chat_archive_sha256: str | None
-    frozen_chat_manifest_sha256: str | None
-
-
-def _load_frozen_chat(args: _Arguments, *, euid: int) -> FrozenChatStore | None:
-    directory, public_key, cluster, archive, manifest = (
-        args.frozen_chat_directory,
-        args.frozen_chat_operator_key,
-        args.frozen_chat_cluster,
-        args.frozen_chat_archive_sha256,
-        args.frozen_chat_manifest_sha256,
-    )
-    if (directory, public_key, cluster, archive, manifest) == (None, None, None, None, None):
-        return None
-    if (
-        directory is None
-        or not directory.is_absolute()
-        or not cluster
-        or public_key is None
-        or archive is None
-        or manifest is None
-        or re.fullmatch(r"[0-9a-f]{64}", public_key) is None
-        or re.fullmatch(r"[0-9a-f]{64}", archive) is None
-        or re.fullmatch(r"[0-9a-f]{64}", manifest) is None
-    ):
-        raise ValueError(
-            "Frozen Chat requires a private absolute directory, public key, cluster and both digests"
-        )
-    return FrozenChatStore.load(
-        directory,
-        operator_key=bytes.fromhex(public_key),
-        cluster=cluster,
-        archive_sha256=archive,
-        manifest_sha256=manifest,
-        euid=euid,
-    )
+    frozen_chat_relay_profile: Path | None
 
 
 def main() -> None:
@@ -236,11 +208,8 @@ def main() -> None:
     _ = parser.add_argument("--port", type=int, default=8080)
     _ = parser.add_argument("--tls-cert-file", type=Path)
     _ = parser.add_argument("--tls-key-file", type=Path)
-    _ = parser.add_argument("--frozen-chat-directory", type=Path)
-    _ = parser.add_argument("--frozen-chat-operator-key")
-    _ = parser.add_argument("--frozen-chat-cluster")
-    _ = parser.add_argument("--frozen-chat-archive-sha256")
-    _ = parser.add_argument("--frozen-chat-manifest-sha256")
+    frozen_chat_arguments(parser)
+    _ = parser.add_argument("--frozen-chat-relay-profile", type=Path)
     args = parser.parse_args(namespace=_Arguments())
 
     try:
@@ -250,11 +219,20 @@ def main() -> None:
         if not ip_address(args.host).is_loopback and not tls:
             raise ValueError("A non-loopback gateway bind requires TLS")  # noqa: TRY301
         home = args.home.resolve(strict=True)
+        frozen_chat = load_frozen_chat(args, euid=os.geteuid())
+        relay = None
+        if args.frozen_chat_relay_profile is not None:
+            if frozen_chat is None:
+                raise ValueError("Frozen Chat relay requires approved frozen Chat evidence")  # noqa: TRY301
+            relay = FrozenChatPeer.load(
+                frozen_chat, home, args.frozen_chat_relay_profile, nonce=lambda: token_hex(32)
+            )
         app = create_app(
             args.owner_url,
             gateway_token=_read_token(home, args.token_file),
             owner_token=_read_token(home, args.owner_token_file),
-            frozen_chat=_load_frozen_chat(args, euid=os.geteuid()),
+            frozen_chat=frozen_chat,
+            frozen_chat_relay=relay,
         )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))

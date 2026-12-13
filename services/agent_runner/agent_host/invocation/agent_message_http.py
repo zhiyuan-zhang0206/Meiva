@@ -17,6 +17,7 @@ from base.agents.inbox.owner_write import (
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.cluster.authority.peer_contract.wire import decode_peer_request, decode_placement_link
 from base.daemon.http_transport import RouteHandler
+from base.host.net.peer_exchange import PeerReplyTooLargeError, post_peer_bytes
 
 from .agent_message_delivery import AgentMessageDelivery
 from .agent_message_wire import AgentMessagePacket
@@ -111,24 +112,10 @@ class AgentMessagePeerExchange:
         if self.resolve_endpoint is not None:
             endpoint = await self.resolve_endpoint(endpoint)
         url = endpoint.copy_with(path=path, query=None, fragment=None)
-        raw = bytearray()
         try:
-            async with self.client.stream(
-                "POST",
-                url,
-                content=payload,
-                headers={"Content-Type": _JSON, "Accept-Encoding": "identity"},
-                follow_redirects=False,
-            ) as response:
-                if response.status_code != 200:
-                    raise ConnectionError("peer refused or could not satisfy the request")
-                async for part in response.aiter_raw(chunk_size=65536):
-                    if len(raw) + len(part) > limit:
-                        raise PeerContractError("peer reply exceeds the limit")
-                    raw.extend(part)
-        except httpx.RequestError as exc:
-            raise ConnectionError("peer exchange failed") from exc
-        return bytes(raw)
+            return await post_peer_bytes(self.client, url, payload, limit=limit)
+        except PeerReplyTooLargeError as exc:
+            raise PeerContractError("peer reply exceeds the limit") from exc
 
 
 def agent_message_peer_route(

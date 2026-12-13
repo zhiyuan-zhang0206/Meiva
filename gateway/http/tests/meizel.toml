@@ -1,3 +1,4 @@
 [uses]
 "test_node_gateway_process.py" = ["node_fixture.py"]
 "test_node_history_process.py" = ["node_fixture.py"]
+"test_node_frozen_chat_peer.py" = ["node_fixture.py", "frozen_chat_peer_fixture.py"]

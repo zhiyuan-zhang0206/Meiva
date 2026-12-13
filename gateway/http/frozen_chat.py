@@ -1,6 +1,9 @@
 # meiva:link gateway/docs/entry-points.md
 
+import argparse
+import asyncio
 import os
+import re
 import stat
 from bisect import bisect_right
 from collections.abc import Callable, Generator
@@ -8,7 +11,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import accumulate
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Final, Literal, Protocol, Self
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import (
@@ -28,7 +32,7 @@ from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
 
 _MAX_MANIFEST_BYTES = 1 << 20
-_MAX_PAGE_BYTES = 8 << 20
+MAX_FROZEN_CHAT_PAGE_BYTES: Final = 8 << 20
 _MAX_PAGE_ROWS = 128
 _JSON_OBJECT = TypeAdapter(dict[str, object])
 
@@ -141,6 +145,23 @@ class _Window:
     has_more: bool
 
 
+@dataclass(frozen=True, slots=True)
+class FrozenChatPageKey:
+    agent: UUID
+    alias: str
+    owner: str
+    index: int
+    sha256: str
+    count: int
+
+
+class FrozenChatRelay(Protocol):
+    @property
+    def node(self) -> str: ...
+
+    async def fetch(self, page: FrozenChatPageKey) -> bytes: ...
+
+
 def _window(boundaries: tuple[int, ...], cursor: int, order: _Order) -> _Window | None:
     total = boundaries[-1]
     if order == "desc":
@@ -174,7 +195,7 @@ def _directory(path: Path | str, euid: int, *, parent: int | None = None) -> Gen
         os.close(fd)
 
 
-def _read(parent: int, name: str, euid: int, maximum: int) -> bytes:
+def read_frozen_chat_file(parent: int | None, name: Path | str, euid: int, maximum: int) -> bytes:
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
     with os.fdopen(fd, "rb") as file:
         info = os.fstat(file.fileno())
@@ -197,6 +218,8 @@ class FrozenChatStore:
     directory: Path
     euid: int
     manifest: _Manifest
+    manifest_sha256: str
+    operator_key: bytes
 
     @classmethod
     def load(
@@ -212,7 +235,7 @@ class FrozenChatStore:
         try:
             with _directory(directory, euid) as root:
                 envelope = _SignedManifest.model_validate_json(
-                    _read(root, "manifest.json", euid, _MAX_MANIFEST_BYTES)
+                    read_frozen_chat_file(root, "manifest.json", euid, _MAX_MANIFEST_BYTES)
                 )
             payload = envelope.payload.encode("utf-8")
             if body_digest(payload) != manifest_sha256:
@@ -231,20 +254,37 @@ class FrozenChatStore:
                 )
         except (OSError, ValueError) as exc:
             raise FrozenChatEvidenceError("Frozen Chat manifest is unavailable") from exc
-        return cls(directory, euid, manifest)
+        return cls(directory, euid, manifest, manifest_sha256, operator_key)
 
     def roster(self) -> _Directory:
         return _Directory(agents=self.manifest.agents, snapshot_at=self.manifest.snapshot_at)
 
-    def timeline(self, alias: str, *, cursor: int, order: _Order) -> _Timeline:
+    def _agent(self, alias: str) -> _Agent:
         agent = next((row for row in self.manifest.agents if row.alias == alias), None)
         if agent is None:
             raise KeyError(alias)
+        return agent
+
+    @property
+    def owners(self) -> frozenset[str]:
+        return frozenset(agent.owner for agent in self.manifest.agents)
+
+    def page_key(self, alias: str, index: int) -> FrozenChatPageKey:
+        agent = self._agent(alias)
+        if not 0 <= index < len(agent.pages):
+            raise FrozenChatEvidenceError("Unknown frozen Chat page")
+        ref = agent.pages[index]
+        return FrozenChatPageKey(
+            agent.agent, agent.alias, agent.owner, index, ref.sha256, ref.count
+        )
+
+    def _timeline_window(self, alias: str, cursor: int, order: _Order) -> _Window | None:
+        agent = self._agent(alias)
         boundaries = tuple(accumulate((ref.count for ref in agent.pages), initial=0))
-        window = _window(boundaries, cursor, order)
-        if window is None:
-            return _Timeline()
-        page = self._page(agent, window.page)
+        return _window(boundaries, cursor, order)
+
+    def _timeline(self, key: FrozenChatPageKey, window: _Window, raw: bytes) -> _Timeline:
+        page = self._decode_page(key, raw)
         entries: list[_TimelineEntry] = []
         for position in window.rows:
             entry = page[position]
@@ -263,21 +303,32 @@ class FrozenChatStore:
         next_id = entries[-1].id if window.has_more else None
         return _Timeline(entries=tuple(entries), next_after_id=next_id)
 
-    def _page(self, agent: _Agent, index: int) -> tuple[_Entry, ...]:
-        expected = agent.pages[index]
+    def read_page(self, key: FrozenChatPageKey) -> bytes:
         try:
+            if self.page_key(key.alias, key.index) != key:
+                raise FrozenChatEvidenceError("Frozen Chat page key differs from the manifest")
             with (
                 _directory(self.directory, self.euid) as root,
-                _directory(str(agent.agent), self.euid, parent=root) as pages,
+                _directory(str(key.agent), self.euid, parent=root) as pages,
             ):
-                raw = _read(pages, f"page-{index:05d}.json", self.euid, _MAX_PAGE_BYTES)
-            if body_digest(raw) != expected.sha256:
+                raw = read_frozen_chat_file(
+                    pages, f"page-{key.index:05d}.json", self.euid, MAX_FROZEN_CHAT_PAGE_BYTES
+                )
+            if body_digest(raw) != key.sha256:
+                raise FrozenChatEvidenceError("Frozen Chat page digest differs from the manifest")
+            return raw
+        except (OSError, KeyError, ValueError) as exc:
+            raise FrozenChatEvidenceError("Frozen Chat page is unavailable") from exc
+
+    def _decode_page(self, key: FrozenChatPageKey, raw: bytes) -> tuple[_Entry, ...]:
+        try:
+            if len(raw) > MAX_FROZEN_CHAT_PAGE_BYTES or body_digest(raw) != key.sha256:
                 raise FrozenChatEvidenceError("Frozen Chat page digest differs from the manifest")
             page = _Page.model_validate_json(raw)
             if (page.agent, page.archive_sha256, len(page.entries)) != (
-                agent.agent,
+                key.agent,
                 self.manifest.archive_sha256,
-                expected.count,
+                key.count,
             ):
                 raise FrozenChatEvidenceError("Frozen Chat page is outside its approved scope")
             return page.entries
@@ -285,7 +336,9 @@ class FrozenChatStore:
             raise FrozenChatEvidenceError("Frozen Chat page is unavailable") from exc
 
 
-def frozen_chat_router(store: FrozenChatStore, authenticate: Callable[..., None]) -> APIRouter:
+def frozen_chat_router(
+    store: FrozenChatStore, authenticate: Callable[..., None], relay: FrozenChatRelay | None = None
+) -> APIRouter:
     router = APIRouter(prefix="/api/node/chat/agents", dependencies=[Depends(authenticate)])
 
     @router.get("")
@@ -293,9 +346,19 @@ def frozen_chat_router(store: FrozenChatStore, authenticate: Callable[..., None]
         return _response(store.roster())
 
     @router.get("/{alias}/timeline")
-    def timeline(alias: _Decimal, after_id: _Cursor = "0", order: _Order = "asc") -> Response:
+    async def timeline(alias: _Decimal, after_id: _Cursor = "0", order: _Order = "asc") -> Response:
         try:
-            return _response(store.timeline(alias, cursor=int(after_id), order=order))
+            window = store._timeline_window(alias, int(after_id), order)
+            if window is None:
+                return _response(_Timeline())
+            key = store.page_key(alias, window.page)
+            raw = (
+                await relay.fetch(key)
+                if relay is not None and relay.node != key.owner
+                else await asyncio.to_thread(store.read_page, key)
+            )
+            timeline = await asyncio.to_thread(store._timeline, key, window, raw)
+            return _response(timeline)
         except KeyError as exc:
             raise HTTPException(404, "Unknown frozen Chat Agent") from exc
         except FrozenChatEvidenceError as exc:
@@ -307,4 +370,54 @@ def frozen_chat_router(store: FrozenChatStore, authenticate: Callable[..., None]
 def _response(data: BaseModel) -> Response:
     return Response(
         data.model_dump_json(), media_type="application/json", headers={"Cache-Control": "no-store"}
+    )
+
+
+class FrozenChatArguments(argparse.Namespace):
+    frozen_chat_directory: Path | None
+    frozen_chat_operator_key: str | None
+    frozen_chat_cluster: str | None
+    frozen_chat_archive_sha256: str | None
+    frozen_chat_manifest_sha256: str | None
+
+
+def frozen_chat_arguments(parser: argparse.ArgumentParser) -> None:
+    _ = parser.add_argument("--frozen-chat-directory", type=Path)
+    _ = parser.add_argument("--frozen-chat-operator-key")
+    _ = parser.add_argument("--frozen-chat-cluster")
+    _ = parser.add_argument("--frozen-chat-archive-sha256")
+    _ = parser.add_argument("--frozen-chat-manifest-sha256")
+
+
+def load_frozen_chat(args: FrozenChatArguments, *, euid: int) -> FrozenChatStore | None:
+    directory, public_key, cluster, archive, manifest = (
+        args.frozen_chat_directory,
+        args.frozen_chat_operator_key,
+        args.frozen_chat_cluster,
+        args.frozen_chat_archive_sha256,
+        args.frozen_chat_manifest_sha256,
+    )
+    if (directory, public_key, cluster, archive, manifest) == (None, None, None, None, None):
+        return None
+    if (
+        directory is None
+        or not directory.is_absolute()
+        or not cluster
+        or public_key is None
+        or archive is None
+        or manifest is None
+        or re.fullmatch(r"[0-9a-f]{64}", public_key) is None
+        or re.fullmatch(r"[0-9a-f]{64}", archive) is None
+        or re.fullmatch(r"[0-9a-f]{64}", manifest) is None
+    ):
+        raise ValueError(
+            "Frozen Chat requires a private absolute directory, public key, cluster and both digests"
+        )
+    return FrozenChatStore.load(
+        directory,
+        operator_key=bytes.fromhex(public_key),
+        cluster=cluster,
+        archive_sha256=archive,
+        manifest_sha256=manifest,
+        euid=euid,
     )

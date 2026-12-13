@@ -111,6 +111,36 @@ and publications retain their original seen status. Both routes use the Node
 Gateway bearer check. The bundle grants read access to those two routes without
 affecting the live Owner roster, placements, inbox, SDK or schedules.
 
+### Original-owner Chat relay
+
+For a distributed frozen bundle, install the same pinned signed manifest on
+each Node and keep each page only on its signed original owner. Configure
+`--frozen-chat-relay-profile` on the browser Gateway. The private JSON profile
+names the local enrolled Node, pins the approved `genesis_digest` and
+`membership_sha256`, carries the signed `membership` chain, and maps the
+other signed owners to `endpoints`. Supply the enrolled secret as
+`node_key_file` under the explicit Node home. When the established Node key
+lives in a separate protected home, set `node_key_home` to that absolute
+owner-only directory and keep the key in place. All Nodes verify the key and
+the chain with the approved operator key. The optional `peer_tls_ca_file`
+is a private local file with the CA for HTTPS peer verification.
+
+Run a separate `python -m gateway.http.frozen_chat_peer` listener with the same
+Node home, frozen evidence and relay profile options. Supply `--host`,
+`--port`, `--tls-cert-file`, and `--tls-key-file` on the protected network.
+Use literal peer IP origins to enforce source-IP matching at the listener.
+An existing secured tunnel can terminate the peer HTTP hop on loopback.
+The dedicated listener serves one signed page request route. Deploy it
+with a network allowlist for the enrolled peer endpoints.
+
+Each browser Gateway serves the complete signed directory locally. For a
+timeline it either reads its own page or sends one Node-signed request to
+the owner named in the manifest. The reply is signed over the request
+digest and page digest. The Gateway then verifies the page against its own
+pinned manifest. A peer timeout or invalid reply returns 503 for that
+remote owner's page, while the directory and other owners remain available.
+Browser and Owner bearer credentials stay on their original hops.
+
 Parent node: [Gateway](gateway.md).
 
 The route-contract test recursively follows the current FastAPI include
